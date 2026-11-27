@@ -1,0 +1,8 @@
+{
+  "id": "ark.extended_chart_rules",
+  "name": "扩展谱面规则",
+  "version": "1.0.0",
+  "description": "离线开放全谱面 scenecontrol、camera、绿蛇/多色 Arc 与镜像保护，以及可选扩展规则。",
+  "entry_script": "main.lua",
+  "capabilities": ["custom_chart"]
+}

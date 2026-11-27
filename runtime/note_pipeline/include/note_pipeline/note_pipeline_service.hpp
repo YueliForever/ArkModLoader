@@ -1,0 +1,178 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "ark/core/native_hook_registry.hpp"
+#include "ark/core/rtti_resolver.hpp"
+#include "game/views/gameplay_views.hpp"
+#include "note_pipeline/note_pipeline_port.hpp"
+
+namespace ark::runtime {
+
+struct NotePipelineSignatureStatus {
+    bool parse_note_dispatch_ok = false;
+    bool logic_factory_ok = false;
+    bool render_factory_ok = false;
+    bool track_render_prepare_ok = false;
+    bool touch_start_ok = false;
+    bool register_judge_ok = false;
+    bool register_miss_ok = false;
+
+    [[nodiscard]] bool all_ok() const noexcept {
+        return parse_note_dispatch_ok && logic_factory_ok && render_factory_ok &&
+               track_render_prepare_ok && touch_start_ok &&
+               register_judge_ok && register_miss_ok;
+    }
+};
+
+/**
+ * Universal 6-Stage Custom LogicNote / RenderNote & AFF Extension Pipeline.
+ */
+class NotePipelineService : public INotePipelinePort {
+public:
+    using PostRenderNoteHook = ark::runtime::PostRenderNoteHook;
+
+    explicit NotePipelineService(const core::RttiResolver* resolver = nullptr);
+    ~NotePipelineService() override;
+
+    NotePipelineService(const NotePipelineService&) = delete;
+    NotePipelineService& operator=(const NotePipelineService&) = delete;
+
+    void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
+        bindings_.set(std::move(bindings));
+    }
+    bool bind_vtables(const core::RttiResolver& resolver);
+    [[nodiscard]] const NotePipelineVTables& vtables() const noexcept override { return vtables_; }
+
+    [[nodiscard]] NotePipelineSignatureStatus verify_host_signatures(const core::IBinaryImage& image) const;
+
+    bool install_render_hooks(const core::RttiResolver& resolver,
+                              core::NativeHookRegistry& hook_registry,
+                              core::ILogger* logger = nullptr);
+    void uninstall_render_hooks();
+    [[nodiscard]] bool render_hooks_installed() const noexcept { return render_hooks_installed_; }
+    void set_post_render_note_hook(PostRenderNoteHook cb) override;
+    void handle_native_render_update(StockNoteKind kind, void* render_note, int32_t time_ms,
+                                     void (*orig)(void*, int32_t));
+
+    bool install_long_note_hooks(const core::RttiResolver& resolver,
+                                 core::NativeHookRegistry& hook_registry,
+                                 LongNoteContinuationHandler continuation_cb,
+                                 core::ILogger* logger = nullptr) override;
+    void uninstall_long_note_hooks();
+    [[nodiscard]] bool long_note_hooks_installed() const noexcept override { return long_note_hooks_installed_; }
+    void handle_native_long_note_update(StockNoteKind kind, void* logic_note, int32_t time_ms, float floor_pos,
+                                        void (*orig)(void*, int32_t, float));
+
+    [[nodiscard]] bool has_custom_judgement_notes() const override;
+    [[nodiscard]] std::optional<NoteJudgementWindow> judgement_window_for_note(const void* logic_note) const override;
+    [[nodiscard]] std::optional<NoteJudgementDecision> evaluate_custom_judgement(
+        const void* logic_note,
+        StockNoteKind kind,
+        int32_t hit_time_ms,
+        uint64_t track_lane_handle,
+        float hit_x,
+        float hit_y,
+        float hit_z) const override;
+    [[nodiscard]] std::vector<void*> custom_controlled_notes() const override;
+
+    bool register_aff_keyword(std::string mod_id, std::string keyword, AffKeywordHandler handler);
+    bool register_type(std::string mod_id, NoteTypeDefinition definition) override;
+    [[nodiscard]] bool has_aff_keyword(std::string_view keyword) const;
+    [[nodiscard]] bool has_registered_aff_carriers() const override;
+    [[nodiscard]] std::optional<StockNoteKind> registered_aff_carrier(std::string_view keyword) const override;
+    [[nodiscard]] std::optional<CustomNoteMetadata> dispatch_aff_event(const AffParsedEvent& ev) const override;
+
+    void attach_logic_note(void* logic_note_ptr, CustomNoteMetadata meta) override;
+    void mark_synthetic_carrier_arc(void* logic_arc_ptr, const void* owner_chart) override;
+    [[nodiscard]] bool is_synthetic_carrier_arc(const void* logic_arc_ptr) const override;
+    [[nodiscard]] std::optional<CustomNoteMetadata> find_logic_note(const void* logic_note_ptr) const override;
+    void forget_logic_note(const void* logic_note_ptr);
+    size_t forget_chart(const void* logic_chart_ptr) override;
+    [[nodiscard]] bool has_chart_notes(const void* logic_chart_ptr) const override;
+    [[nodiscard]] size_t active_side_table_count() const;
+    void track_chart_notes(const void* scene, std::span<void* const> notes) override;
+    [[nodiscard]] bool is_live_note(uint64_t handle) const;
+    [[nodiscard]] void* resolve_live_note(uint64_t handle) const override;
+    [[nodiscard]] void* resolve_owned_note(uint64_t handle, std::string_view owner_mod_id) const override;
+    [[nodiscard]] NoteComponents resolve_components(
+        const void* logic_note, const void* scene, std::optional<NoteHitbox> stock) override;
+    [[nodiscard]] std::optional<NoteHitbox> logic_hitbox(const void* logic_note) const;
+    [[nodiscard]] bool matches_custom_input(const void* logic_note, NoteHitboxPlane plane,
+                                            float x, float v, int32_t time_ms) const;
+    bool set_custom_hitbox(const void* logic_note, std::string_view owner_mod_id, NoteHitbox hitbox);
+    void forget_scene_notes(const void* scene) override;
+
+    uint64_t add_render_transform(std::string mod_id, int32_t priority, RenderTransformHandler handler) override;
+    bool remove_render_transform(std::string_view mod_id, uint64_t transform_id) override;
+    void remove_render_transforms_for_mod(std::string_view mod_id);
+    void remove_types_for_mod(std::string_view mod_id) override;
+    [[nodiscard]] bool has_render_work(const void* logic_note) const;
+    void dispatch_render_updated(RenderTransformContext& ctx) const;
+
+private:
+    struct TransformEntry {
+        uint64_t id = 0;
+        std::string mod_id;
+        int32_t priority = 0;
+        RenderTransformHandler handler;
+    };
+
+    struct SavedRenderBaseline {
+        float scale_x = 1.0f;
+        float scale_y = 1.0f;
+        float scale_z = 1.0f;
+        float rot_x = 0.0f;
+        float rot_y = 0.0f;
+        float rot_z = 0.0f;
+        uint8_t opacity = 255;
+        bool visible = true;
+        std::optional<uint8_t> arc_tap_model_opacity;
+        bool arc_tap_shadow_visible = false;
+    };
+
+    NotePipelineVTables vtables_{};
+    core::NativeHookRegistry* render_hook_registry_ = nullptr;
+    core::NativeHookRegistry* long_note_hook_registry_ = nullptr;
+    core::ILogger* logger_ = nullptr;
+    bindings::BindingsHolder bindings_{};
+    uint64_t render_hook_handles_[5]{};
+    uint64_t long_note_hook_handles_[2]{};
+    bool render_hooks_installed_ = false;
+    bool long_note_hooks_installed_ = false;
+    LongNoteContinuationHandler long_note_continuation_;
+    PostRenderNoteHook post_render_note_hook_;
+    mutable std::mutex mutex_;
+    struct TypeEntry {
+        std::string owner;
+        NoteTypeDefinition definition;
+        bool requires_hitbox = false;
+    };
+    [[nodiscard]] const TypeEntry* type_for_note_locked(const CustomNoteMetadata& note) const;
+    std::unordered_map<std::string, TypeEntry> aff_handlers_;
+    std::unordered_map<const void*, CustomNoteMetadata> side_table_;
+    std::unordered_map<const void*, const void*> synthetic_carrier_arcs_;
+    struct LiveNoteEntry {
+        const void* scene = nullptr;
+        uint64_t handle = 0;
+        std::optional<NoteHitbox> stock_hitbox;
+    };
+    LiveNoteEntry& track_note_locked(const void* scene, const void* note);
+    std::unordered_map<const void*, LiveNoteEntry> live_notes_;
+    std::unordered_map<uint64_t, const void*> note_handles_;
+    std::unordered_map<const void*, SavedRenderBaseline> saved_render_baselines_;
+    uint64_t next_note_handle_ = 1;
+    std::vector<TransformEntry> transforms_;
+    uint64_t next_transform_id_ = 1;
+};
+
+} // namespace ark::runtime

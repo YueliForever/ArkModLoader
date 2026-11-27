@@ -1,0 +1,46 @@
+#pragma once
+
+#include <functional>
+#include <string_view>
+
+#include "host/node_handle.hpp"
+#include "host/scene_events.hpp"
+
+namespace ark::runtime {
+
+/**
+ * Domain-Neutral Scene Activity Delegate Registry Port (`scene_lifecycle`).
+ */
+class ISceneDelegateRegistryPort {
+public:
+    static constexpr std::string_view kPortName = "ISceneDelegateRegistryPort";
+
+    virtual ~ISceneDelegateRegistryPort() = default;
+
+    virtual void register_scene_delegate(
+        std::string_view scene_name,
+        std::function<bool(void* scene_ptr)> is_active_fn,
+        std::function<void(const RuntimeSceneEvent&)> on_exit_fn) = 0;
+
+    virtual void unregister_scene_delegate(std::string_view scene_name) = 0;
+};
+
+/**
+ * Narrow Pure-Virtual Service Port for Custom Scene Presentation (`scene_lifecycle`).
+ */
+class ISceneLifecyclePort {
+public:
+    static constexpr std::string_view kPortName = "ISceneLifecyclePort";
+
+    virtual ~ISceneLifecyclePort() = default;
+
+    virtual ArkNodeHandle create_and_present_custom_scene(std::string_view scene_id,
+                                                          bool push_mode = true,
+                                                          void** out_native_scene = nullptr) = 0;
+    virtual bool dismiss_custom_scene(ArkNodeHandle root, bool was_pushed = true) = 0;
+    [[nodiscard]] virtual bool can_return_to_start_scene() const noexcept = 0;
+    virtual bool return_to_start_scene() = 0;
+    virtual bool purge_texture_cache() = 0;
+};
+
+} // namespace ark::runtime

@@ -1,0 +1,42 @@
+# ArkModLoader Runtime Module Manifest (input_pipeline)
+schema_version: 1
+id: input_pipeline
+kind: kernel
+layer: kernel
+factory: create_input_pipeline_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/input_pipeline/include
+sources:
+  - runtime/input_pipeline/advanced_input_service.cpp
+  - runtime/input_pipeline/input_pipeline_module.cpp
+public_depends:
+  - gameplay
+  - isolation
+depends:
+  - chart_pipeline
+  - registry
+public_links:
+  - ark_arcaea_bindings
+requires_ports:
+  - ISandboxIsolationPort
+required_binding_keys:
+  - symbol:AdvancedInput::arctap_judge_call_site
+  - symbol:InputPipeline::arctap_hit_check
+  - symbol:InputPipeline::continuous_update
+  - symbol:InputPipeline::tap_settle
+  - symbol:InputPipeline::touch_move_active
+  - symbol:InputPipeline::touch_start
+  - symbol:ScoreState::registerJudge
+  - symbol:ScoreState::registerMiss
+provided_capabilities:
+  - input_pipeline
+optional_ports:
+  - IChartPipelinePort
+  - IGameplayPort
+core_facets:
+  - hook
+  - mod_bus
+lua_registrars:
+  - input_pipeline

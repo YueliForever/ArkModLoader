@@ -1,0 +1,1128 @@
+#include "input_pipeline/advanced_input_service.hpp"
+#include "host/generated/ark_input_pipeline_api.generated.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <unordered_set>
+
+#include "ark/core/signature_resolver.hpp"
+#include "chart_pipeline/chart_pipeline_port.hpp"
+#include "game/arctap_entry.hpp"
+#include "game/targets.hpp"
+
+namespace ark::runtime {
+
+namespace {
+
+using TouchMoveActiveFn  = void* (*)(void* game_model);
+using ContinuousUpdateFn = void (*)(void* game_model, void* unused);
+using ArcTapHitCheckFn   = bool (*)(void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad);
+using ClockFn            = int32_t (*)(void* game_model);
+using RegisterJudgeFn    = uintptr_t (*)(void* score_state, void* logic_note,
+                                         uint32_t judge_type, uint32_t early_late,
+                                         int32_t hit_time_ms, int32_t extra);
+using RegisterMissFn     = void (*)(void* score_state, void* logic_note);
+
+struct InputHookState {
+    std::atomic<AdvancedInputService*> instance{nullptr};
+    std::atomic<void* const*> next_touch_move{nullptr};
+    std::atomic<void* const*> next_continuous{nullptr};
+    std::atomic<void* const*> next_arctap_hit{nullptr};
+};
+
+InputHookState& input_hook_state() {
+    static InputHookState s;
+    return s;
+}
+
+template <typename Fn>
+Fn load_next(const std::atomic<void* const*>& slot_atomic) noexcept {
+    void* const* slot = slot_atomic.load(std::memory_order_acquire);
+    if (!slot) return nullptr;
+    return reinterpret_cast<Fn>(
+        reinterpret_cast<const std::atomic<void*>*>(slot)->load(std::memory_order_acquire));
+}
+
+const bindings::ResolvedBindings& active_bindings() noexcept {
+    if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+        return svc->resolved_bindings();
+    }
+    return bindings::ResolvedBindings::baseline();
+}
+
+bool is_note_live_and_unjudged(const void* logic_note, const bindings::ResolvedBindings& b) noexcept {
+    if (!logic_note) return false;
+    const bindings::LogicNoteView nv(logic_note, b);
+    return nv.active_flag() != 0 && nv.group_hidden() == 0 && nv.missed_flag() == 0 && nv.judged_flag() == 0;
+}
+
+void* hooked_touch_move_active(void* game_model) {
+    auto next = load_next<TouchMoveActiveFn>(input_hook_state().next_touch_move);
+    void* result = next ? next(game_model) : nullptr;
+    if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+        svc->on_touch_move_active(game_model);
+    }
+    return result;
+}
+
+void hooked_continuous_update(void* game_model, void* unused) {
+    if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+        svc->on_continuous_update(game_model);
+    }
+    auto next = load_next<ContinuousUpdateFn>(input_hook_state().next_continuous);
+    if (next) next(game_model, unused);
+}
+
+} // namespace
+
+extern "C" bool ark_dispatch_arctap_hit_check(
+    void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad,
+    const void* tap, uintptr_t caller) {
+    auto next = load_next<ArcTapHitCheckFn>(input_hook_state().next_arctap_hit);
+    if (!next) return false;
+    if ((is_arctap & 1) != 0 && touch_pos && target_pos) {
+        if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+            if (auto authored = svc->authored_arctap_pad(tap, caller)) {
+                const auto& b = svc->resolved_bindings();
+                const auto logic_chart = game_model
+                    ? bindings::GameModelView(game_model, b).logic_chart()
+                    : bindings::LogicChartView(nullptr, b);
+                const bool chart_honors_pad = logic_chart && logic_chart.sky_input_flip() != 0;
+                if (!chart_honors_pad) {
+                    float synth_touch[3] = {
+                        AdvancedInputService::authored_arctap_probe_x(
+                            touch_pos[0], target_pos[0], *authored, false),
+                        touch_pos[1], touch_pos[2]};
+                    return next(game_model, synth_touch, target_pos, is_arctap, *authored);
+                }
+                return next(game_model, touch_pos, target_pos, is_arctap, *authored);
+            }
+            float probe_x = touch_pos[0];
+            if (svc->match_widened_arctap_probe(touch_pos[0], target_pos[0], probe_x)) {
+                float synth_touch[3] = {probe_x, touch_pos[1], touch_pos[2]};
+                return next(game_model, synth_touch, target_pos, is_arctap, pad);
+            }
+        }
+    }
+    return next(game_model, touch_pos, target_pos, is_arctap, pad);
+}
+
+AdvancedInputService::AdvancedInputService(IGameplayPort* gameplay,
+                                           ISandboxIsolationPort* isolator,
+                                           core::ILogger* logger)
+    : gameplay_(gameplay), isolator_(isolator), logger_(logger) {
+    init_exported_api_table();
+}
+
+AdvancedInputService::~AdvancedInputService() {
+    uninstall();
+}
+
+void AdvancedInputService::log(ArkLogLevel level, std::string_view msg) const {
+    if (logger_) logger_->log(level, "InputPipeline", msg);
+}
+
+bool AdvancedInputService::is_input_bypassed(const void* game_model) noexcept {
+    if (!game_model) return true;
+    return bindings::GameModelView(game_model, active_bindings()).input_bypass() != 0;
+}
+
+AdvancedInputSignatureStatus AdvancedInputService::verify_host_signatures(
+    const core::IBinaryImage& image) const {
+    using S = bindings::AdvancedInputSignatures;
+    using NP = bindings::NotePipelineSignatures;
+    core::SignatureResolver sig(image);
+    AdvancedInputSignatureStatus st{};
+    st.touch_start_ok       = sig.verify_entry(S::kTouchStart).has_value();
+    st.touch_move_active_ok = sig.verify_entry(S::kTouchMoveActive).has_value();
+    st.continuous_update_ok = sig.verify_entry(S::kContinuousUpdate).has_value();
+    st.arctap_hit_check_ok  = sig.verify_entry(S::kArcTapHitCheck).has_value();
+    st.tap_settle_ok        = sig.verify_entry(S::kTapSettle).has_value();
+    st.score_helpers_ok     = sig.verify_entry(NP::kScoreStateRegisterJudge).has_value() &&
+                              sig.verify_entry(NP::kScoreStateRegisterMiss).has_value();
+    return st;
+}
+
+void AdvancedInputService::init_exported_api_table() {
+    const auto input_pipeline_is_ready = []() -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && svc->is_installed();
+    };
+    const auto input_pipeline_is_input_bypassed = [](void* gm) -> bool {
+        return AdvancedInputService::is_input_bypassed(gm);
+    };
+    const auto input_pipeline_register_touch_move_hook = [](const char* mod, ArkActiveTouchMoveFn fn, void* ud) -> uint64_t {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod) ? svc->register_native_touch_move_hook(mod, fn, ud) : 0;
+    };
+    const auto input_pipeline_register_continuous_hook = [](const char* mod, ArkContinuousTickFn fn, void* ud) -> uint64_t {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod) ? svc->register_native_continuous_hook(mod, fn, ud) : 0;
+    };
+    const auto input_pipeline_register_gesture_rule = [](const char* mod, const ArkGestureRuleSpec* spec,
+                                             ArkGestureTriggeredFn cb, void* ud) -> uint64_t {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod && spec) ? svc->register_native_gesture_rule(mod, *spec, cb, ud) : 0;
+    };
+    const auto input_pipeline_register_dynamic_area = [](const char* mod, void* note,
+                                             ArkDynamicAreaEvalFn eval, void* ud) -> uint64_t {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod) ? svc->register_native_dynamic_area(mod, note, eval, ud) : 0;
+    };
+    const auto input_pipeline_set_arctap_horizontal_span = [](const char* mod, void* note, float cx, float hw) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->set_arctap_horizontal_span(mod, note, cx, hw);
+    };
+    const auto input_pipeline_set_autoplay = [](const char* mod, bool enabled, int32_t delta) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->set_autoplay(mod, enabled, delta);
+    };
+    const auto input_pipeline_set_timing_window_override = [](const char* mod, const ArkTimingWindowOverride* win) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && win && svc->set_timing_window_override(mod, *win);
+    };
+    const auto input_pipeline_clear_timing_window_override = [](const char* mod) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->clear_timing_window_override(mod);
+    };
+    const auto input_pipeline_settle_note_judge = [](void* gm, void* note, int32_t jt, int32_t el, int32_t t) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && svc->settle_note_judge(gm, note, jt, el, t);
+    };
+    const auto input_pipeline_settle_note_miss = [](void* gm, void* note) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && svc->settle_note_miss(gm, note);
+    };
+    const auto input_pipeline_unregister_callback = [](const char* mod, uint64_t h) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->unregister_callback(mod, h);
+    };
+    const auto input_pipeline_unregister_mod = [](const char* mod) {
+        if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire); svc && mod) {
+            svc->unregister_mod(mod);
+        }
+    };
+
+    exported_api_ = idl::make_ArkInputPipelineAPI(
+        input_pipeline_is_ready,
+        input_pipeline_is_input_bypassed,
+        input_pipeline_register_touch_move_hook,
+        input_pipeline_register_continuous_hook,
+        input_pipeline_register_gesture_rule,
+        input_pipeline_register_dynamic_area,
+        input_pipeline_set_arctap_horizontal_span,
+        input_pipeline_set_autoplay,
+        input_pipeline_set_timing_window_override,
+        input_pipeline_clear_timing_window_override,
+        input_pipeline_settle_note_judge,
+        input_pipeline_settle_note_miss,
+        input_pipeline_unregister_callback,
+        input_pipeline_unregister_mod);
+}
+
+bool AdvancedInputService::export_to_mod_bus(core::ModBus& mod_bus) {
+    input_hook_state().instance.store(this, std::memory_order_release);
+    mod_bus_ = &mod_bus;
+    return idl::export_api(*mod_bus_, exported_api_);
+}
+
+bool AdvancedInputService::install(const core::IBinaryImage& image,
+                                   core::NativeHookRegistry& registry,
+                                   core::ModBus* mod_bus) {
+    if (installed_) return true;
+
+    bindings_.set_from_image(image);
+    using S = bindings::AdvancedInputSignatures;
+    using NP = bindings::NotePipelineSignatures;
+    core::SignatureResolver sig(image);
+    if (auto a = sig.verify_entry(NP::kScoreStateRegisterJudge)) register_judge_addr_ = *a;
+    if (auto a = sig.verify_entry(NP::kScoreStateRegisterMiss)) register_miss_addr_ = *a;
+    if (auto a = sig.verify_entry(S::kArcTapJudgeCallSite)) arctap_judge_return_ = *a + 16;
+    if (auto a = sig.verify_entry(bindings::GameplayTimelineSignatures::kClockUpdate)) {
+        clock_fn_addr_ = *a;
+    }
+
+    auto& st = input_hook_state();
+    st.instance.store(this, std::memory_order_release);
+
+    if (mod_bus) {
+        (void)export_to_mod_bus(*mod_bus);
+    }
+
+    if (!registry.is_inline_hooking_available()) {
+        return false;
+    }
+
+    registry_ = &registry;
+    constexpr std::string_view kOwner = "ark:input_pipeline";
+    constexpr int32_t kPrio = 400;
+
+    ArkHookResult res{};
+    if (registry.hook_inline_verified(kOwner, S::kTouchMoveActive,
+                                      reinterpret_cast<void*>(&hooked_touch_move_active),
+                                      kPrio, &res)) {
+        st.next_touch_move.store(res.next_fn_slot, std::memory_order_release);
+        hook_handles_.push_back(res.handle);
+        touch_move_hooked_ = true;
+    }
+    if (registry.hook_inline_verified(kOwner, S::kContinuousUpdate,
+                                      reinterpret_cast<void*>(&hooked_continuous_update),
+                                      kPrio, &res)) {
+        st.next_continuous.store(res.next_fn_slot, std::memory_order_release);
+        hook_handles_.push_back(res.handle);
+        continuous_hooked_ = true;
+    }
+    if (registry.hook_inline_verified(kOwner, S::kArcTapHitCheck,
+                                      reinterpret_cast<void*>(&bindings::arctap_hit_check_entry),
+                                      kPrio, &res)) {
+        st.next_arctap_hit.store(res.next_fn_slot, std::memory_order_release);
+        hook_handles_.push_back(res.handle);
+        arctap_hit_hooked_ = true;
+    }
+
+    installed_ = touch_move_hooked_ || continuous_hooked_ || arctap_hit_hooked_;
+    log(ARK_LOG_INFO,
+        "Installed M5.2 advanced input pipeline: touch_move=" +
+            std::string(touch_move_hooked_ ? "1" : "0") +
+            " continuous=" + (continuous_hooked_ ? "1" : "0") +
+            " arctap_hit=" + (arctap_hit_hooked_ ? "1" : "0"));
+    return installed_;
+}
+
+void AdvancedInputService::uninstall() {
+    if (mod_bus_) {
+        idl::unexport_api(*mod_bus_, exported_api_);
+        mod_bus_ = nullptr;
+    }
+    if (registry_) {
+        for (uint64_t h : hook_handles_) {
+            registry_->unhook(h);
+        }
+        hook_handles_.clear();
+        registry_ = nullptr;
+    }
+    installed_ = false;
+    touch_move_hooked_ = false;
+    continuous_hooked_ = false;
+    arctap_hit_hooked_ = false;
+
+    auto& st = input_hook_state();
+    st.next_touch_move.store(nullptr, std::memory_order_release);
+    st.next_continuous.store(nullptr, std::memory_order_release);
+    st.next_arctap_hit.store(nullptr, std::memory_order_release);
+    st.instance.store(nullptr, std::memory_order_release);
+}
+
+void AdvancedInputService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
+    std::lock_guard lock(mutex_);
+    sandbox_mode_ = mode;
+}
+
+AdvancedInputStatus AdvancedInputService::status() const {
+    std::lock_guard lock(mutex_);
+    AdvancedInputStatus st{};
+    st.installed = installed_;
+    st.touch_move_hooked = touch_move_hooked_;
+    st.continuous_hooked = continuous_hooked_;
+    st.arctap_hit_hooked = arctap_hit_hooked_;
+    st.autoplay_active = !autoplay_mods_.empty();
+    st.timing_override_active = !timing_overrides_.empty();
+    st.gesture_rule_count = gesture_rules_.size();
+    st.dynamic_area_count = dynamic_areas_.size();
+    st.touch_move_hook_count = touch_move_hooks_.size();
+    st.continuous_hook_count = continuous_hooks_.size();
+    return st;
+}
+
+uint64_t AdvancedInputService::register_native_touch_move_hook(std::string_view mod_id,
+                                                               ArkActiveTouchMoveFn fn,
+                                                               void* user_data) {
+    if (mod_id.empty() || !fn) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    touch_move_hooks_.push_back({h, std::string(mod_id), fn, user_data, {}});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_native_continuous_hook(std::string_view mod_id,
+                                                               ArkContinuousTickFn fn,
+                                                               void* user_data) {
+    if (mod_id.empty() || !fn) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    continuous_hooks_.push_back({h, std::string(mod_id), fn, user_data, {}});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_native_gesture_rule(std::string_view mod_id,
+                                                            const ArkGestureRuleSpec& spec,
+                                                            ArkGestureTriggeredFn on_trigger,
+                                                            void* user_data) {
+    if (mod_id.empty()) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    gesture_rules_.push_back({h, std::string(mod_id), spec, {}, on_trigger, user_data, {}, {}});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_native_dynamic_area(std::string_view mod_id,
+                                                            void* logic_note,
+                                                            ArkDynamicAreaEvalFn evaluator,
+                                                            void* user_data) {
+    if (mod_id.empty() || !logic_note || !evaluator) return 0;
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
+    const uint64_t h = next_handle_++;
+    dynamic_areas_.push_back({h, std::string(mod_id), logic_note, evaluator, user_data, {}, {}});
+    has_dynamic_areas_.store(true, std::memory_order_release);
+    return h;
+}
+
+uint64_t AdvancedInputService::register_lua_touch_move_hook(std::string_view mod_id,
+                                                            LuaTouchMoveFn fn) {
+    if (mod_id.empty() || !fn) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    touch_move_hooks_.push_back({h, std::string(mod_id), nullptr, nullptr, std::move(fn)});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_lua_continuous_hook(std::string_view mod_id,
+                                                            LuaContinuousFn fn) {
+    if (mod_id.empty() || !fn) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    continuous_hooks_.push_back({h, std::string(mod_id), nullptr, nullptr, std::move(fn)});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_lua_gesture_rule(std::string_view mod_id,
+                                                         const ArkGestureRuleSpec& spec,
+                                                         LuaGestureTriggerFn on_trigger,
+                                                         std::function<void*()> resolve_note) {
+    if (mod_id.empty()) return 0;
+    std::lock_guard lock(mutex_);
+    const uint64_t h = next_handle_++;
+    gesture_rules_.push_back({h, std::string(mod_id), spec, {}, nullptr, nullptr,
+                              std::move(on_trigger), std::move(resolve_note)});
+    return h;
+}
+
+uint64_t AdvancedInputService::register_lua_dynamic_area(std::string_view mod_id,
+                                                         void* logic_note,
+                                                         LuaDynamicAreaFn evaluator,
+                                                         std::function<void*()> resolve_note) {
+    if (mod_id.empty() || (!logic_note && !resolve_note) || !evaluator) return 0;
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
+    const uint64_t h = next_handle_++;
+    dynamic_areas_.push_back({h, std::string(mod_id), logic_note, nullptr, nullptr,
+                              std::move(evaluator), std::move(resolve_note)});
+    has_dynamic_areas_.store(true, std::memory_order_release);
+    return h;
+}
+
+bool AdvancedInputService::set_arctap_horizontal_span(std::string_view mod_id,
+                                                      void* logic_arctap,
+                                                      float center_x,
+                                                      float half_width_px) {
+    if (mod_id.empty() || !logic_arctap || !std::isfinite(center_x) ||
+        !std::isfinite(half_width_px) || half_width_px < 0.0f) {
+        return false;
+    }
+    HighRiskEditCallback hr_cb;
+    {
+        std::lock_guard lock(mutex_);
+        hr_cb = high_risk_edit_cb_;
+    }
+    if (hr_cb) hr_cb(mod_id, "修改 ArcTap 判定宽度 (EDIT)");
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_arctap_span");
+    arctap_spans_[logic_arctap] = ArcTapSpanEntry{std::string(mod_id), center_x, half_width_px};
+    has_arctap_spans_.store(true, std::memory_order_release);
+    return true;
+}
+
+std::optional<float> AdvancedInputService::authored_arctap_pad(const void* tap, uintptr_t caller) const {
+    if (!tap || caller != arctap_judge_return_ || !chart_pipeline_) return std::nullopt;
+    const auto width = chart_pipeline_->authored_arctap_width(tap);
+    if (!width) return std::nullopt;
+    return *width * (212.0f / 446.25f);
+}
+
+float AdvancedInputService::widened_probe_x(float touch_x, float target_x,
+                                            float center_x, float half_width_px) noexcept {
+    if (!std::isfinite(touch_x) || !std::isfinite(target_x) ||
+        !std::isfinite(center_x) || !std::isfinite(half_width_px) || half_width_px <= 0.0f) {
+        return touch_x;
+    }
+    const float clamped = std::clamp(touch_x, center_x - half_width_px, center_x + half_width_px);
+    return target_x + (touch_x - clamped);
+}
+
+float AdvancedInputService::authored_arctap_half_width(float width_px, float cam_scale) noexcept {
+    return IGameplayInputDelegate::authored_arctap_half_width(width_px, cam_scale);
+}
+
+float AdvancedInputService::authored_arctap_probe_x(float touch_x, float target_x,
+                                                    float authored_pad,
+                                                    bool chart_honors_pad) noexcept {
+    if (chart_honors_pad || !std::isfinite(touch_x) || !std::isfinite(target_x) ||
+        !std::isfinite(authored_pad) || authored_pad < 0.0f) {
+        return touch_x;
+    }
+    // When [LogicChart+0x110]==0, native 0x8B9078 ignores `pad` (s0) and hardcodes w24=212
+    // (half-width = 302 * cam_scale). Scaling (touch_x - target_x) by 302 / (90 + trunc(pad))
+    // reproduces the exact authored half-width for any cam_scale (widening and narrowing alike).
+    const float desired_half = 90.0f + std::trunc(authored_pad);
+    const float stock_half = bindings::GameplayConstants::kWorldArcTapHalfWidth;
+    return target_x + (touch_x - target_x) * (stock_half / desired_half);
+}
+
+bool AdvancedInputService::match_widened_arctap_probe(float touch_x, float target_x,
+                                                      float& out_probe_x) const noexcept {
+    if (!has_arctap_spans_.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(mutex_);
+    if (arctap_spans_.empty()) return false;
+    bool matched = false;
+    float best_center = target_x;
+    float best_half = 0.0f;
+    for (const auto& [_, entry] : arctap_spans_) {
+        if (std::fabs(target_x - entry.center_x) <= 2.0f && entry.half_width_px > best_half) {
+            matched = true;
+            best_center = entry.center_x;
+            best_half = entry.half_width_px;
+        }
+    }
+    if (!matched) return false;
+    out_probe_x = widened_probe_x(touch_x, target_x, best_center, best_half);
+    return true;
+}
+
+std::optional<std::pair<float, float>> AdvancedInputService::arctap_span_for(
+    const void* logic_arctap) const {
+    if (!logic_arctap) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    auto it = arctap_spans_.find(logic_arctap);
+    if (it == arctap_spans_.end()) return std::nullopt;
+    return std::make_pair(it->second.center_x, it->second.half_width_px);
+}
+
+bool AdvancedInputService::set_autoplay(std::string_view mod_id, bool enabled, int32_t target_delta_ms) {
+    if (mod_id.empty()) return false;
+    if (enabled) {
+        HighRiskEditCallback hr_cb;
+        {
+            std::lock_guard lock(mutex_);
+            hr_cb = high_risk_edit_cb_;
+        }
+        if (hr_cb) hr_cb(mod_id, "启用自动游玩/判定注入 (EDIT)");
+    }
+    std::lock_guard lock(mutex_);
+    if (enabled) {
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+        autoplay_mods_[std::string(mod_id)] = std::clamp(target_delta_ms, -100, 100);
+        if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_autoplay");
+    } else {
+        autoplay_mods_.erase(std::string(mod_id));
+    }
+    return true;
+}
+
+bool AdvancedInputService::set_timing_window_override(std::string_view mod_id,
+                                                      const ArkTimingWindowOverride& win) {
+    if (mod_id.empty() || win.max_pure_ms < 0 || win.pure_ms < win.max_pure_ms ||
+        win.far_ms < win.pure_ms || win.lost_ms < win.far_ms) {
+        return false;
+    }
+    HighRiskEditCallback hr_cb;
+    {
+        std::lock_guard lock(mutex_);
+        hr_cb = high_risk_edit_cb_;
+    }
+    if (hr_cb) hr_cb(mod_id, "修改音符判定窗口 (EDIT)");
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    timing_overrides_[std::string(mod_id)] = win;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_timing_windows");
+    return true;
+}
+
+bool AdvancedInputService::clear_timing_window_override(std::string_view mod_id) {
+    if (mod_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    return timing_overrides_.erase(std::string(mod_id)) > 0;
+}
+
+std::optional<ArkTimingWindowOverride> AdvancedInputService::active_timing_window_override() const {
+    std::lock_guard lock(mutex_);
+    if (timing_overrides_.empty()) return std::nullopt;
+    return timing_overrides_.begin()->second;
+}
+
+bool AdvancedInputService::settle_note_judge(void* game_model,
+                                             void* logic_note,
+                                             int32_t judge_type,
+                                             int32_t early_late,
+                                             int32_t hit_time_ms) const {
+    if (!game_model || !logic_note || !register_judge_addr_) return false;
+    {
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    }
+    const auto& b = bindings_.get();
+    if (is_input_bypassed(game_model) || !is_note_live_and_unjudged(logic_note, b)) return false;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_judge");
+
+    const bindings::GameModelView gm(game_model, b);
+    void* score_state = gm.score_state().raw();
+    void* delegate = gm.delegate();
+    if (!score_state || !delegate) return false;
+
+    reinterpret_cast<RegisterJudgeFn>(register_judge_addr_)(
+        score_state, logic_note,
+        static_cast<uint32_t>(std::clamp(judge_type, 0, 3)),
+        static_cast<uint32_t>(std::clamp(early_late, 0, 2)),
+        hit_time_ms, -1);
+
+    const bindings::LogicNoteView nview(logic_note, b);
+    const uint8_t done = nview.missed_flag() | nview.judged_flag();
+    if (!done) return false;
+
+    using OnJudgedFn = void (*)(void*, void*, uint32_t, uint32_t);
+    if (auto fn = bindings::detail::vslot_fn<OnJudgedFn>(delegate, b.gameplay.model_delegate_note_judged_slot)) {
+        fn(delegate, logic_note,
+           static_cast<uint32_t>(std::clamp(judge_type, 0, 3)),
+           static_cast<uint32_t>(std::clamp(early_late, 0, 2)));
+    }
+    return true;
+}
+
+bool AdvancedInputService::settle_note_miss(void* game_model, void* logic_note) const {
+    if (!game_model || !logic_note || !register_miss_addr_) return false;
+    {
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    }
+    const auto& b = bindings_.get();
+    if (is_input_bypassed(game_model) || !is_note_live_and_unjudged(logic_note, b)) return false;
+    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_miss");
+
+    const bindings::GameModelView gm(game_model, b);
+    void* score_state = gm.score_state().raw();
+    void* delegate = gm.delegate();
+    if (!score_state || !delegate) return false;
+
+    reinterpret_cast<RegisterMissFn>(register_miss_addr_)(score_state, logic_note);
+    using OnMissedFn = void (*)(void*, void*);
+    if (auto fn = bindings::detail::vslot_fn<OnMissedFn>(delegate, b.gameplay.model_delegate_note_missed_slot)) {
+        fn(delegate, logic_note);
+    }
+    return true;
+}
+
+void AdvancedInputService::reset_session_state() {
+    std::lock_guard lock(mutex_);
+    have_clock_ = false;
+    last_clock_ms_ = 0;
+    last_fingers_.clear();
+    for (auto& g : gesture_rules_) g.state.reset();
+    dynamic_areas_.clear();
+    has_dynamic_areas_.store(false, std::memory_order_release);
+    arctap_spans_.clear();
+    has_arctap_spans_.store(false, std::memory_order_release);
+}
+
+bool AdvancedInputService::unregister_callback(std::string_view mod_id, uint64_t handle) {
+    if (handle == 0) return false;
+    std::lock_guard lock(mutex_);
+    auto erase_from = [&](auto& vec) -> bool {
+        const size_t before = vec.size();
+        std::erase_if(vec, [&](const auto& e) {
+            return e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
+        });
+        return vec.size() != before;
+    };
+    const bool erased = erase_from(touch_move_hooks_) || erase_from(continuous_hooks_) ||
+                        erase_from(gesture_rules_) || erase_from(dynamic_areas_);
+    has_dynamic_areas_.store(!dynamic_areas_.empty(), std::memory_order_release);
+    return erased;
+}
+
+size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
+    if (mod_id.empty()) return 0;
+    std::lock_guard lock(mutex_);
+    size_t removed = 0;
+    auto erase_mod = [&](auto& vec) {
+        const size_t before = vec.size();
+        std::erase_if(vec, [&](const auto& e) { return e.owner_mod_id == mod_id; });
+        removed += (before - vec.size());
+    };
+    erase_mod(touch_move_hooks_);
+    erase_mod(continuous_hooks_);
+    erase_mod(gesture_rules_);
+    erase_mod(dynamic_areas_);
+    has_dynamic_areas_.store(!dynamic_areas_.empty(), std::memory_order_release);
+    removed += autoplay_mods_.erase(std::string(mod_id));
+    removed += timing_overrides_.erase(std::string(mod_id));
+    for (auto it = arctap_spans_.begin(); it != arctap_spans_.end();) {
+        if (it->second.owner_mod_id == mod_id) {
+            it = arctap_spans_.erase(it);
+            ++removed;
+        } else {
+            ++it;
+        }
+    }
+    has_arctap_spans_.store(!arctap_spans_.empty(), std::memory_order_release);
+    return removed;
+}
+
+void AdvancedInputService::collect_active_fingers(void* game_model,
+                                                  std::vector<ArkActiveFingerSample>& out) const {
+    out.clear();
+    if (!game_model) return;
+    const auto& b = bindings_.get();
+    const bindings::GameModelView gm(game_model, b);
+    const auto* begin = gm.active_touches_begin();
+    const auto* end = gm.active_touches_end();
+    const size_t stride = gm.active_touch_stride();
+    if (!begin || !end || end <= begin || stride == 0) return;
+
+    const size_t bytes = static_cast<size_t>(end - begin);
+    if ((bytes % stride) != 0 || bytes > stride * 64u) return;
+
+    const float win_h = gameplay_ ? gameplay_->win_size().y : 720.0f;
+    const size_t count = bytes / stride;
+    for (size_t i = 0; i < count; ++i) {
+        const auto touch = gm.active_touch_at(i).touch();
+        if (!touch) continue;
+        ArkActiveFingerSample s{};
+        s.touch_id = touch.id();
+        s.native_touch = touch.raw();
+        // cocos2d::Touch::_point (+0x1C/+0x20, Touch::getLocationInView 0x170536C) is top-down
+        // design points; Camera::unproject (0x1333F60) flips Y via (win.height - y) to GL space.
+        s.screen_x = touch.point_x();
+        s.screen_y = touch.point_y();
+        if (gameplay_ && std::isfinite(s.screen_x) && std::isfinite(s.screen_y)) {
+            const float gl_y = win_h - s.screen_y;
+            if (auto ray = gameplay_->unproject_screen_ray(s.screen_x, gl_y)) {
+                if (std::fabs(ray->direction.z) > 1e-6f) {
+                    const float tz = -ray->origin.z / ray->direction.z;
+                    s.sky_x = ray->origin.x + tz * ray->direction.x;
+                    s.sky_y = ray->origin.y + tz * ray->direction.y;
+                    s.has_sky = (std::isfinite(s.sky_x) && std::isfinite(s.sky_y)) ? 1 : 0;
+                }
+                if (std::fabs(ray->direction.y) > 1e-6f) {
+                    const float ty = -ray->origin.y / ray->direction.y;
+                    s.ground_x = ray->origin.x + ty * ray->direction.x;
+                    s.ground_z = ray->origin.z + ty * ray->direction.z;
+                    s.has_ground = (std::isfinite(s.ground_x) && std::isfinite(s.ground_z)) ? 1 : 0;
+                }
+            }
+        }
+        out.push_back(s);
+    }
+}
+
+std::vector<ArkActiveFingerSample> AdvancedInputService::active_fingers() const {
+    std::lock_guard lock(mutex_);
+    return last_fingers_;
+}
+
+void AdvancedInputService::on_touch_begin(void* game_model, int32_t touch_id, float design_x, float design_y) {
+    if (!game_model || is_input_bypassed(game_model) || !gameplay_) return;
+    if (!std::isfinite(design_x) || !std::isfinite(design_y)) return;
+
+    {
+        std::lock_guard lock(mutex_);
+        if (gesture_rules_.empty()) return;
+    }
+
+    const int32_t now_ms = clock_fn_addr_
+        ? reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model)
+        : gameplay_->current_time_ms();
+
+    float sky_x = 0.0f, sky_y = 0.0f;
+    bool has_sky = false;
+    if (auto ray = gameplay_->unproject_screen_ray(design_x, design_y)) {
+        if (std::fabs(ray->direction.z) > 1e-6f) {
+            const float tz = -ray->origin.z / ray->direction.z;
+            sky_x = ray->origin.x + tz * ray->direction.x;
+            sky_y = ray->origin.y + tz * ray->direction.y;
+            has_sky = std::isfinite(sky_x) && std::isfinite(sky_y);
+        }
+    }
+
+    std::lock_guard lock(mutex_);
+    if (have_clock_ && now_ms < last_clock_ms_) {
+        for (auto& g : gesture_rules_) g.state.reset();
+    }
+    last_clock_ms_ = now_ms;
+    have_clock_ = true;
+
+    // Reset any rule previously armed by a recycled pointer id, then arm matching unarmed rules at touchdown.
+    for (auto& g : gesture_rules_) {
+        if (g.state.armed && g.state.finger_id == touch_id) {
+            g.state.reset();
+        }
+        if (!has_sky || g.state.armed) continue;
+        void* target = g.resolve_note ? g.resolve_note() : g.spec.logic_note;
+        if ((g.resolve_note || target) && !is_note_live_and_unjudged(target, bindings_.get())) continue;
+        const int64_t delta = static_cast<int64_t>(now_ms) - g.spec.timing_ms;
+        if (delta < -g.spec.early_ms || delta > g.spec.late_ms) continue;
+        if (sky_x >= g.spec.min_x && sky_x <= g.spec.max_x &&
+            sky_y >= g.spec.min_y && sky_y <= g.spec.max_y) {
+            g.state.armed = true;
+            g.state.finger_id = touch_id;
+            g.state.anchor_x = sky_x;
+            g.state.anchor_y = sky_y;
+        }
+    }
+}
+
+void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
+                                             const std::vector<ArkActiveFingerSample>& fingers) {
+    struct FiredGesture {
+        void* logic_note = nullptr;
+        int32_t touch_id = -1;
+        int32_t delta_ms = 0;
+        bool auto_settle = false;
+        uint8_t judge_type = 0;
+        ArkGestureTriggeredFn native_cb = nullptr;
+        void* user_data = nullptr;
+        LuaGestureTriggerFn lua_cb;
+    };
+    std::vector<FiredGesture> fired;
+
+    std::unordered_set<int32_t> present_ids;
+    present_ids.reserve(fingers.size());
+    for (const auto& f : fingers) present_ids.insert(f.touch_id);
+
+    {
+        std::lock_guard lock(mutex_);
+        if (have_clock_ && now_ms < last_clock_ms_) {
+            for (auto& g : gesture_rules_) g.state.reset();
+        }
+        last_clock_ms_ = now_ms;
+        have_clock_ = true;
+
+        for (auto& g : gesture_rules_) {
+            void* target = g.resolve_note ? g.resolve_note() : g.spec.logic_note;
+            if ((g.resolve_note || target) && !is_note_live_and_unjudged(target, bindings_.get())) {
+                g.state.reset();
+                continue;
+            }
+            if (g.state.armed && present_ids.find(g.state.finger_id) == present_ids.end()) {
+                g.state.reset();
+            }
+
+            const int64_t delta = static_cast<int64_t>(now_ms) - g.spec.timing_ms;
+            if (delta < -g.spec.early_ms || delta > g.spec.late_ms) continue;
+
+            for (const auto& f : fingers) {
+                if (!f.has_sky) continue;
+                const bool in_box = (f.sky_x >= g.spec.min_x && f.sky_x <= g.spec.max_x &&
+                                     f.sky_y >= g.spec.min_y && f.sky_y <= g.spec.max_y);
+                if (!g.state.armed) {
+                    if (in_box) {
+                        g.state.armed = true;
+                        g.state.finger_id = f.touch_id;
+                        g.state.anchor_x = f.sky_x;
+                        g.state.anchor_y = f.sky_y;
+                    }
+                    continue;
+                }
+                if (g.state.finger_id != f.touch_id) continue;
+
+                const float dx = f.sky_x - g.state.anchor_x;
+                const float dy = f.sky_y - g.state.anchor_y;
+                const float dist = std::hypot(dx, dy);
+                if (g.resolve_note ? dist <= g.spec.min_displacement : dist < g.spec.min_displacement) continue;
+
+                bool dir_ok = true;
+                const float dir_len = std::hypot(g.spec.dir_x, g.spec.dir_y);
+                if (dir_len > 1e-4f && g.spec.max_angle_deg > 0.0f && g.spec.max_angle_deg < 180.0f) {
+                    const float cos_a = (dx * g.spec.dir_x + dy * g.spec.dir_y) / (dist * dir_len);
+                    const float min_cos = std::cos(g.spec.max_angle_deg * 3.14159265358979323846f / 180.0f);
+                    dir_ok = g.resolve_note ? cos_a > min_cos : cos_a >= min_cos;
+                }
+                if (dir_ok) {
+                    fired.push_back({target, f.touch_id, static_cast<int32_t>(delta),
+                                     g.spec.auto_settle != 0, g.spec.judge_type,
+                                     g.native_cb, g.user_data, g.lua_cb});
+                    g.state.reset();
+                    break;
+                }
+            }
+        }
+    }
+
+    for (const auto& f : fired) {
+        if (f.auto_settle && f.logic_note) {
+            const int32_t el = (f.delta_ms < 0) ? 1 : (f.delta_ms > 0 ? 2 : 0);
+            (void)settle_note_judge(game_model, f.logic_note, f.judge_type, el, now_ms);
+        }
+        if (f.native_cb) f.native_cb(game_model, f.logic_note, f.touch_id, now_ms, f.delta_ms, f.user_data);
+        if (f.lua_cb) f.lua_cb(f.touch_id, now_ms, f.delta_ms);
+    }
+}
+
+bool AdvancedInputService::has_dynamic_area(const void* logic_note) const {
+    if (!logic_note || !has_dynamic_areas_.load(std::memory_order_acquire)) return false;
+    std::vector<DynamicAreaEntry> snap;
+    {
+        std::lock_guard lock(mutex_);
+        snap = dynamic_areas_;
+    }
+    for (const auto& area : snap) {
+        void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
+        if (resolved == logic_note) return true;
+    }
+    return false;
+}
+
+bool AdvancedInputService::evaluate_dynamic_area_for_note(const void* logic_note,
+                                                          int32_t now_ms,
+                                                          ArkDynamicAreaBounds& out_bounds) const {
+    out_bounds = {};
+    if (!logic_note || !has_dynamic_areas_.load(std::memory_order_acquire)) return false;
+    std::vector<DynamicAreaEntry> snap;
+    {
+        std::lock_guard lock(mutex_);
+        snap = dynamic_areas_;
+    }
+    bool found_active = false;
+    for (const auto& area : snap) {
+        void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
+        if (resolved != logic_note) continue;
+        ArkDynamicAreaBounds b{};
+        bool ok = false;
+        if (area.native_eval) ok = area.native_eval(resolved, now_ms, &b, area.user_data);
+        else if (area.lua_eval) ok = area.lua_eval(now_ms, b);
+        if (!ok || !b.active) continue;
+        if (!found_active) {
+            out_bounds = b;
+            found_active = true;
+        } else if (b.plane == out_bounds.plane) {
+            out_bounds.min_x = std::min(out_bounds.min_x, b.min_x);
+            out_bounds.max_x = std::max(out_bounds.max_x, b.max_x);
+            out_bounds.min_v = std::min(out_bounds.min_v, b.min_v);
+            out_bounds.max_v = std::max(out_bounds.max_v, b.max_v);
+        }
+    }
+    return found_active;
+}
+
+void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_ms,
+                                                  const std::vector<ArkActiveFingerSample>& fingers) {
+    (void)game_model;
+    if (!has_dynamic_areas_.load(std::memory_order_acquire)) return;
+    std::vector<DynamicAreaEntry> snap;
+    {
+        std::lock_guard lock(mutex_);
+        snap = dynamic_areas_;
+    }
+    if (snap.empty()) return;
+
+    const auto& b = bindings_.get();
+    std::unordered_map<void*, bool> note_held;
+    for (const auto& area : snap) {
+        void* note = area.resolve_note ? area.resolve_note() : area.logic_note;
+        if (!note) continue;
+        ArkDynamicAreaBounds bounds{};
+        bool ok = false;
+        if (area.native_eval) ok = area.native_eval(note, now_ms, &bounds, area.user_data);
+        else if (area.lua_eval) ok = area.lua_eval(now_ms, bounds);
+        if (!ok || !bounds.active) continue;
+
+        auto& held = note_held[note];
+        if (held) continue;
+        for (const auto& f : fingers) {
+            if (bounds.plane == 1) {
+                if (f.has_sky && f.sky_x >= bounds.min_x && f.sky_x <= bounds.max_x &&
+                    f.sky_y >= bounds.min_v && f.sky_y <= bounds.max_v) {
+                    held = true;
+                    break;
+                }
+            } else {
+                if (f.has_ground && f.ground_x >= bounds.min_x && f.ground_x <= bounds.max_x &&
+                    f.ground_z >= bounds.min_v && f.ground_z <= bounds.max_v) {
+                    held = true;
+                    break;
+                }
+            }
+        }
+    }
+    for (const auto& [note, held] : note_held) {
+        // Only write LogicLongNoteBase fields (+0x5C/+0x5D/+0xA0) on Hold/Arc notes
+        // (dynamic_area can also supply mirrored bounds for Tap notes without long-note flags).
+        const NoteKind nk = gameplay_ ? gameplay_->classify_note(note) : NoteKind::Hold;
+        if (nk == NoteKind::Tap || nk == NoteKind::ArcTap || nk == NoteKind::Flick) continue;
+
+        const bindings::LogicLongNoteView ln(note, b);
+        const uint8_t flag = held ? 1 : 0;
+        if (nk == NoteKind::Hold && held) {
+            const uint8_t prev_touched = ln.hold_touched_flag();
+            ln.set_hold_touched_flag(1);
+            if (prev_touched == 0 && clock_fn_addr_ != 0) {
+                (void)ln.try_on_held_vcall(0, now_ms);
+            }
+        }
+        // Authoritatively drive LogicLongNoteBase held flags through ContinuousUpdate (0xCEA488),
+        // clearing any false ground-carrier hold when the finger leaves the dynamic area or lifts.
+        ln.set_held_flag0(flag);
+        ln.set_held_flag1(flag);
+    }
+}
+
+void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
+    bool active = false;
+    int32_t target_delta = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ == ARK_SANDBOX_OFFLINE && !autoplay_mods_.empty()) {
+            active = true;
+            target_delta = autoplay_mods_.begin()->second;
+        }
+    }
+    if (!active || !game_model || is_input_bypassed(game_model)) return;
+
+    const auto& b = bindings_.get();
+    using C = bindings::GameplayConstants;
+    const bindings::GameModelView gm(game_model, b);
+    auto** begin = gm.notes_begin();
+    auto** end = gm.notes_end();
+    if (!begin || !end || end <= begin) return;
+    const size_t count = static_cast<size_t>(end - begin);
+    if (count > 20000u) return;
+
+    // Require GameplayContext RTTI note classification to avoid corrupting LogicCameraControl /
+    // LogicSceneControl entries in GameModel->notes (offset +0x5c collides with SceneControl::type!).
+    if (!gameplay_) return;
+
+    for (size_t i = 0; i < count; ++i) {
+        void* note = begin[i];
+        if (!note) continue;
+        const NoteKind kind = gameplay_->classify_note(note);
+        if (kind == NoteKind::Unknown) continue;
+
+        // Always settle child LogicArcTapNotes carried by both solid arcs and void skylines.
+        if (kind == NoteKind::Arc) {
+            const bindings::LogicArcNoteView aview(note, b);
+            auto* at_begin = aview.arctaps_begin();
+            auto* at_end = aview.arctaps_end();
+            if (at_begin && at_end && at_end > at_begin && static_cast<size_t>(at_end - at_begin) <= 4096u) {
+                for (auto* it = at_begin; it != at_end; ++it) {
+                    void* arctap = *it;
+                    if (!is_note_live_and_unjudged(arctap, b)) continue;
+                    const int32_t t_ms = bindings::LogicNoteView(arctap, b).start_time_ms();
+                    if (now_ms >= t_ms + target_delta && now_ms <= t_ms + target_delta + 35) {
+                        (void)settle_note_judge(game_model, arctap, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
+                    }
+                }
+            }
+            // Skip void/skyline traces (only solid arcs carry held-state flags).
+            if (aview.void_type() != 0) continue;
+        }
+
+        if (!is_note_live_and_unjudged(note, b)) continue;
+        const bindings::LogicLongNoteView lnv(note, b);
+        const int32_t start_ms = lnv.start_time_ms();
+        const int32_t end_ms = lnv.end_time_ms();
+        if (kind == NoteKind::Hold || kind == NoteKind::Arc) {
+            if (now_ms >= start_ms - 10 && now_ms <= end_ms + 10) {
+                lnv.set_held_flag0(1);
+                lnv.set_held_flag1(1);
+            }
+        } else if (kind == NoteKind::Tap || kind == NoteKind::ArcTap || kind == NoteKind::Flick) {
+            if (now_ms >= start_ms + target_delta && now_ms <= start_ms + target_delta + 35) {
+                (void)settle_note_judge(game_model, note, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
+            }
+        }
+    }
+}
+
+void AdvancedInputService::on_touch_move_active(void* game_model) {
+    if (!game_model || is_input_bypassed(game_model) || !clock_fn_addr_) return;
+
+    std::vector<TouchMoveEntry> hooks_snap;
+    bool has_work = false;
+    {
+        std::lock_guard lock(mutex_);
+        hooks_snap = touch_move_hooks_;
+        has_work = !hooks_snap.empty() || !gesture_rules_.empty() || !dynamic_areas_.empty();
+    }
+    if (!has_work) return;
+
+    const int32_t now_ms = reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model);
+    std::vector<ArkActiveFingerSample> fingers;
+    collect_active_fingers(game_model, fingers);
+    {
+        std::lock_guard lock(mutex_);
+        last_fingers_ = fingers;
+    }
+
+    evaluate_gestures(game_model, now_ms, fingers);
+    for (const auto& h : hooks_snap) {
+        if (h.native_fn) {
+            h.native_fn(game_model, now_ms,
+                        fingers.empty() ? nullptr : fingers.data(),
+                        fingers.size(), h.user_data);
+        } else if (h.lua_fn) {
+            h.lua_fn(now_ms, fingers);
+        }
+    }
+}
+
+void AdvancedInputService::on_continuous_update(void* game_model) {
+    if (!game_model) return;
+    if (!clock_fn_addr_ && (!gameplay_ || !gameplay_->is_active())) return;
+
+    std::vector<ContinuousEntry> hooks_snap;
+    std::vector<ArkActiveFingerSample> fingers_snap;
+    bool has_work = false;
+    bool need_fingers = false;
+    {
+        std::lock_guard lock(mutex_);
+        hooks_snap = continuous_hooks_;
+        fingers_snap = last_fingers_;
+        need_fingers = !dynamic_areas_.empty() || !gesture_rules_.empty();
+        has_work = !hooks_snap.empty() || need_fingers || !autoplay_mods_.empty();
+    }
+    if (!has_work) return;
+
+    if (need_fingers) {
+        const bindings::GameModelView gm(game_model, bindings_.get());
+        const auto* t_begin = gm.active_touches_begin();
+        const auto* t_end = gm.active_touches_end();
+        if (t_begin != nullptr || t_end != nullptr) {
+            // Refresh live fingers directly from GameModel::m_activeTouches so stationary holds
+            // sustain continuously and lifted fingers release immediately without waiting for move.
+            collect_active_fingers(game_model, fingers_snap);
+            std::lock_guard lock(mutex_);
+            last_fingers_ = fingers_snap;
+        }
+    }
+
+    const int32_t now_ms = clock_fn_addr_
+        ? reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model)
+        : gameplay_->current_time_ms();
+    if (!is_input_bypassed(game_model)) {
+        if (!gesture_rules_.empty()) {
+            evaluate_gestures(game_model, now_ms, fingers_snap);
+        }
+        evaluate_dynamic_areas(game_model, now_ms, fingers_snap);
+        tick_autoplay(game_model, now_ms);
+    }
+    for (const auto& h : hooks_snap) {
+        if (h.native_fn) h.native_fn(game_model, now_ms, h.user_data);
+        else if (h.lua_fn) h.lua_fn(now_ms);
+    }
+}
+
+} // namespace ark::runtime

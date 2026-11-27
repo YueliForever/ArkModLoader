@@ -1,0 +1,15 @@
+{
+  "name": "arkmodloader-wiki",
+  "version": "1.0.0-alpha",
+  "private": true,
+  "description": "ArkModLoader 官方中文文档与全量双端 SDK API Wiki",
+  "scripts": {
+    "dev": "vitepress dev .",
+    "build": "vitepress build .",
+    "preview": "vitepress preview .",
+    "sync-api": "python scripts/sync_api_docs.py"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.3"
+  }
+}

@@ -1,0 +1,1168 @@
+# ArkModLoader SDK Contract IDL — Domain: story_vn
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: story_vn
+summary: "Story Mode, VNScene Extensions & Offline World Mode"
+stability: stable
+c_api:
+  header: ark_story_vn_api.h
+  guard: ARK_STORY_VN_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: story_vn
+  version: "1.1"
+  declarations:
+    - kind: macro
+      name: ARK_STORY_VN_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_STORY_VN_API_NAME
+      value: "\"story_vn\""
+    - kind: macro
+      name: ARK_STORY_VN_API_VERSION
+      value: "0x00010001u"
+    - kind: struct
+      name: ArkNativeVnCommandEvent
+      fields:
+        - name: command_type
+          type: "const char*"
+        - name: entry_id
+          type: "const char*"
+        - name: text_or_arg
+          type: "const char*"
+        - name: command_index
+          type: int32_t
+        - name: override_text_buf
+          type: "char*"
+        - name: override_text_cap
+          type: size_t
+        - name: text_overridden
+          type: bool
+    - kind: callback
+      name: ArkNativeVnCommandFn
+      return_type: void
+      params: "ArkNativeVnCommandEvent* event, void* user_data"
+    - kind: struct
+      name: ArkStoryVnStatus
+      fields:
+        - name: story_hooks_installed
+          type: bool
+        - name: hooked_vn_command_classes
+          type: uint32_t
+        - name: browser_active
+          type: bool
+        - name: native_vn_active
+          type: bool
+        - name: custom_routes
+          type: uint32_t
+        - name: custom_acts
+          type: uint32_t
+        - name: custom_entries
+          type: uint32_t
+        - name: dialogue_overrides
+          type: uint32_t
+        - name: vn_interceptors
+          type: uint32_t
+        - name: variables_count
+          type: uint32_t
+    - kind: api_table
+      name: ArkStoryVnAPI
+      methods:
+        - name: register_vn_command_interceptor
+          return_type: uint64_t
+          params: "const char* mod_id, const char* command_filter, ArkNativeVnCommandFn cb, void* user_data"
+        - name: unregister_vn_command_interceptor
+          return_type: bool
+          params: "uint64_t handle"
+        - name: register_dialogue_override
+          return_type: bool
+          params: "const char* mod_id, const char* match_key, const char* replacement_utf8"
+          lua_equiv: ark.story.register_dialogue_override
+        - name: clear_mod_story_extensions
+          return_type: void
+          params: "const char* mod_id"
+        - name: set_var
+          return_type: bool
+          params: "const char* key, const char* value"
+          lua_equiv: ark.story.set_var
+        - name: get_var
+          return_type: bool
+          params: "const char* key, char* out_buf, size_t out_cap"
+          lua_equiv: ark.story.get_var
+        - name: set_post_game_return_entry
+          return_type: bool
+          params: "const char* entry_id, int32_t segment_index"
+        - name: clear_post_game_return
+          return_type: void
+          params: void
+          lua_equiv: ark.story.clear_post_game_return
+        - name: get_status
+          return_type: bool
+          params: "ArkStoryVnStatus* out_status"
+        - name: mount_native_vn_asset
+          return_type: bool
+          params: "const char* mod_id, const char* asset_name, const char* host_file_path, int32_t priority"
+        - name: mount_native_vn_script
+          return_type: bool
+          params: "const char* mod_id, const char* script_name, const char* host_file_path, int32_t priority"
+        - name: register_vn_script_override
+          return_type: bool
+          params: "const char* mod_id, const char* target_script_name, const char* replacement_vfs_path"
+          lua_equiv: ark.story.register_vn_script_override
+lua:
+  codecs:
+    encoders:
+      - name: encode_story_choice
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: StoryChoiceSpec
+        fields:
+          - [string, id, id]
+          - [string, label, label]
+          - [integer, next_segment_index, next_segment_index]
+          - [string, launch_song_id, launch_song_id]
+          - [integer, launch_difficulty, launch_difficulty]
+      - name: encode_story_segment
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: StorySegment
+        fields:
+          - [integer, index, index]
+          - [string, speaker, speaker]
+          - [string, text, text]
+          - [string, background, background]
+          - [string, bgm, bgm]
+          - [string, character_sprite, character_sprite]
+          - [string, command, command]
+          - [string_array, args, command_args]
+          - [encoder_array, choices, encode_story_choice, choices]
+      - name: encode_story_playback
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: StoryPlaybackState
+        fields:
+          - [bool, active, active]
+          - [string, entry_id, entry_id]
+          - [string, script_path, script_path]
+          - [integer, segment_index, segment_index]
+          - [integer, segment_count, segment_count]
+          - [string, speaker, speaker]
+          - [string, text, text]
+          - [string, background, background]
+          - [string, bgm, bgm]
+          - [string, character_sprite, character_sprite]
+          - [bool, completed, completed]
+          - [bool, waiting_choice, waiting_choice]
+          - [bool, native_vn_active, native_vn_active]
+          - [encoder_array, choices, encode_story_choice, choices]
+      - name: encode_story_script_hook_ctx
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: StoryScriptHookContext
+        fields:
+          - [string, entry_id, entry_id]
+          - [integer, segment_index, segment_index]
+          - [string, speaker, speaker]
+          - [string, text, text]
+          - [string, background, background]
+          - [string, bgm, bgm]
+          - [string, command, command]
+          - [bool, skip_segment, skip_segment]
+      - name: encode_story_command_ctx
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: StoryCommandContext
+        fields:
+          - [string, entry_id, entry_id]
+          - [integer, segment_index, segment_index]
+          - [string, command, command]
+          - [string_array, args, args]
+      - name: encode_native_vn_inv
+        source: extensions/story/story_lua_bridge.cpp
+        cpp_type: NativeVnCommandInvocation
+        fields:
+          - [string, command_type, command_type]
+          - [string, entry_id, entry_id]
+          - [string, text, text_or_arg]
+          - [string, arg, text_or_arg]
+          - [integer, index, command_index]
+      - name: encode_reward
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldRewardSpec
+        fields:
+          - [string, id, id]
+          - [string, kind, kind]
+          - [string, target_id, target_id]
+          - [string, label, label]
+          - [integer, amount, amount]
+      - name: encode_chapter
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldChapterSpec
+        fields:
+          - [string, id, id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [string, title, title]
+          - [string, subtitle, subtitle]
+          - [string, banner_path, banner_path]
+          - [integer, order, order]
+      - name: encode_map
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldMapSpec
+        fields:
+          - [string, id, id]
+          - [string, chapter_id, chapter_id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [string, title, title]
+          - [string, description, description]
+          - [bool, is_beyond, is_beyond]
+          - [bool, repeatable, repeatable]
+          - - inline_array
+            - steps
+            - steps
+            - - [integer, index, index]
+              - [number, required_steps, required_steps]
+              - [string, restrict_song_id, restrict_song_id]
+              - [string, restrict_pack_id, restrict_pack_id]
+              - [integer, restrict_difficulty, restrict_difficulty]
+              - [string_array, random_pool, random_pool]
+              - [opt_encoder, reward, encode_reward, reward]
+            - index
+      - name: encode_progress
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldMapProgress
+        fields:
+          - [string, map_id, map_id]
+          - [integer, current_step, current_step_index]
+          - [number, step_progress, step_progress]
+          - [number, total_steps, total_steps_climbed]
+          - [bool, completed, completed]
+          - [string_array, claimed_reward_ids, claimed_reward_ids]
+      - name: encode_formula
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldStepFormulaContext
+        fields:
+          - [string, map_id, map_id]
+          - [string, song_id, song_id]
+          - [integer, step_index, step_index]
+          - [integer, difficulty, difficulty]
+          - [integer, score, score]
+          - [bool, cleared, cleared]
+          - [number, partner_step_stat, partner_step_stat]
+          - [number, base_progress, base_progress]
+          - [number, final_progress, final_progress]
+      - name: encode_outcome
+        source: extensions/world/world_lua_bridge.cpp
+        cpp_type: WorldAttemptOutcome
+        fields:
+          - [string, map_id, map_id]
+          - [string, error, error]
+          - [bool, ok, ok]
+          - [integer, from_step, from_step]
+          - [integer, to_step, to_step]
+          - [number, progress_added, progress_added]
+          - [bool, map_completed, map_completed]
+          - [encoder_array, newly_claimed_rewards, encode_reward, newly_claimed_rewards]
+  namespaces:
+    - path: story
+      since: "0.3"
+      doc: "Custom story routes, VN playback, and native VN asset hooks"
+      source_files:
+        - extensions/story/story_lua_bridge.cpp
+      c_abi_table: ArkStoryVnAPI
+      registrations:
+        - id: story
+          source: extensions/story/story_lua_bridge.cpp
+          bridge:
+            state_type: BridgeState
+            user_data: "&g_bridge"
+            allow_null_ext: true
+            missing_error: "StoryService unavailable"
+      functions:
+        - name: register_route
+          c_fn: lua_story_register_route
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_route
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - StoryRouteSpec
+                  - - [mod_id, owner_mod_id]
+                    - [string, id, id]
+                    - [string, title, title]
+                    - [string, description, description]
+                    - [string, banner, banner_path]
+                    - [i32, order, order, 0]
+            result: bool_error
+        - name: register_act
+          c_fn: lua_story_register_act
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_act
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - StoryActSpec
+                  - - [mod_id, owner_mod_id]
+                    - [string, id, id]
+                    - [string, route_id, route_id]
+                    - [string, title, title]
+                    - [string, subtitle, subtitle]
+                    - [i32, order, order, 0]
+            result: bool_error
+        - name: register_entry
+          c_fn: lua_story_register_entry
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_entry
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - StoryEntrySpec
+                  - - [mod_id, owner_mod_id]
+                    - [string, id, id]
+                    - [string, act_id, act_id]
+                    - [string, route_id, route_id]
+                    - [string, title, title]
+                    - [string, summary, summary]
+                    - [string, launch_song_id, launch_song_id]
+                    - [i32, launch_difficulty, launch_difficulty, 2]
+                    - [string, script, script_text]
+                    - [string_array, prerequisites, prerequisites, false]
+            result: bool_error
+        - name: register_command
+          c_fn: lua_story_register_command
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: parse_script
+          c_fn: lua_story_parse_script
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            function: "StandaloneStoryExtension::parse_vn_script"
+            args: [[string_view, 1]]
+            result: array
+            encoder: encode_story_segment
+        - name: list_routes
+          c_fn: lua_story_list_routes
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_routes
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, owner_mod_id, owner_mod_id]
+              - [string, title, title]
+              - [string, description, description]
+              - [string, banner, banner_path]
+              - [integer, order, order]
+        - name: list_acts
+          c_fn: lua_story_list_acts
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_acts
+            args: [[opt_string_view, 1, ""]]
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, route_id, route_id]
+              - [string, owner_mod_id, owner_mod_id]
+              - [string, title, title]
+              - [string, subtitle, subtitle]
+              - [integer, order, order]
+        - name: list_entries
+          c_fn: lua_story_list_entries
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_entries
+            args: [[opt_string_view, 1, ""]]
+            result: array
+            encoder: encode_story_entry
+            encoder_pass_ext: true
+        - name: get_entry
+          c_fn: lua_story_get_entry
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_entry
+            args: [[string_view, 1]]
+            result: optional_encoder
+            encoder: encode_story_entry
+            encoder_pass_ext: true
+        - name: is_unlocked
+          c_fn: lua_story_is_unlocked
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: is_entry_unlocked
+            args: [[string_view, 1]]
+            result: bool_error_opt
+            missing: ""
+        - name: is_completed
+          c_fn: lua_story_is_completed
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: is_entry_completed
+            args: [[string_view, 1]]
+            result: bool
+        - name: mark_completed
+          c_fn: lua_story_mark_completed
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: mark_entry_completed
+            args: [[string_view, 1], [bool, 2, true]]
+            result: bool_error
+            missing: ""
+        - name: select_route
+          c_fn: lua_story_select_route
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_route
+            args: [[string_view, 1]]
+            result: bool
+        - name: select_act
+          c_fn: lua_story_select_act
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_act
+            args: [[string_view, 1]]
+            result: bool
+        - name: select_entry
+          c_fn: lua_story_select_entry
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_entry
+            args: [[string_view, 1]]
+            result: bool
+        - name: start_entry
+          c_fn: lua_story_start_entry
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: start_entry
+            args: [[string_view, 1]]
+            result: bool_error
+            missing: ""
+        - name: advance
+          c_fn: lua_story_advance
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: choose
+          c_fn: lua_story_choose
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: choose_branch
+            args: [[string_view, 1]]
+            result: bool_error
+            missing: ""
+        - name: stop
+          c_fn: lua_story_stop
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: stop_playback
+            result: void
+        - name: get_playback_state
+          c_fn: lua_story_get_playback_state
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: playback_state
+            result: encoder
+            encoder: encode_story_playback
+            missing: default
+            default_type: StoryPlaybackState
+        - name: on_segment
+          c_fn: lua_story_on_segment
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: add_segment_lua_listener
+            needs_ctx: true
+            args: [[mod_id_str], [retained_callback, 1]]
+            read_order: [2, 1]
+            before_service: 0
+            result: integer
+        - name: on_native_vn_command
+          c_fn: lua_story_on_native_vn_command
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: unregister_native_vn_command
+          c_fn: lua_story_unregister_native_vn_command
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: unregister_native_vn_command_interceptor
+            args: [[u64, 1], [mod_id]]
+            require_nonempty_caller: true
+            result: bool
+        - name: register_dialogue_override
+          c_fn: lua_story_register_dialogue_override
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkStoryVnAPI.register_dialogue_override
+          bind:
+            method: register_dialogue_override
+            args: [[mod_id_str], [string, 1], [string, 2]]
+            read_order: [2, 3, 1]
+            result: bool
+        - name: set_var
+          c_fn: lua_story_set_var
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkStoryVnAPI.set_var
+          bind:
+            method: set_var
+            args: [[string_view, 1], [string_view, 2]]
+            result: bool
+        - name: get_var
+          c_fn: lua_story_get_var
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkStoryVnAPI.get_var
+          bind:
+            method: get_var
+            args: [[string_view, 1]]
+            result: optional_string
+        - name: eval_condition
+          c_fn: lua_story_eval_condition
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: eval_condition
+            args: [[string_view, 1]]
+            result: bool
+        - name: set_post_game_return
+          c_fn: lua_story_set_post_game_return
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_post_game_return
+            args: [[string_view, 1], [opt_ranged_i32, 2, 0, 0, "cpp:INT32_MAX"]]
+            result: bool
+        - name: clear_post_game_return
+          c_fn: lua_story_clear_post_game_return
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkStoryVnAPI.clear_post_game_return
+          bind:
+            method: clear_post_game_return
+            result: void
+        - name: native_vn_status
+          c_fn: lua_story_native_vn_status
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: native_vn_status
+            result: record
+            missing: default
+            default_type: ArkStoryVnStatus
+            fields:
+              - [bool, story_hooks_installed, story_hooks_installed]
+              - [integer, hooked_vn_command_classes, hooked_vn_command_classes]
+              - [bool, browser_active, browser_active]
+              - [bool, native_vn_active, native_vn_active]
+              - [integer, custom_routes, custom_routes]
+              - [integer, custom_acts, custom_acts]
+              - [integer, custom_entries, custom_entries]
+              - [integer, dialogue_overrides, dialogue_overrides]
+              - [integer, vn_interceptors, vn_interceptors]
+              - [integer, variables_count, variables_count]
+        - name: mount_vn_asset
+          c_fn: lua_story_mount_vn_asset
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: mount_native_vn_asset
+            args: [[owner], [string_view, 1], [string_view, 2], [i32, 3, 10]]
+            read_order: [2, 3, 4, 1]
+            result: bool_error
+        - name: mount_vn_audio
+          c_fn: lua_story_mount_vn_audio
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: mount_native_vn_audio
+            args: [[owner], [string_view, 1], [string_view, 2], [i32, 3, 10]]
+            read_order: [2, 3, 4, 1]
+            result: bool_error
+        - name: mount_vn_script
+          c_fn: lua_story_mount_vn_script
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: mount_native_vn_script
+            args: [[owner], [string_view, 1], [string_view, 2], [i32, 3, 10]]
+            read_order: [2, 3, 4, 1]
+            result: bool_error
+        - name: mount_vn_script_text
+          c_fn: lua_story_mount_vn_script_text
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: mount_native_vn_script_text
+            args: [[owner], [string_view, 1], [string_view, 2], [i32, 3, 10]]
+            read_order: [2, 3, 4, 1]
+            result: bool_error
+        - name: register_vn_script_override
+          c_fn: lua_story_register_vn_script_override
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkStoryVnAPI.register_vn_script_override
+          bind:
+            method: register_native_vn_script_override
+            args: [[owner], [string_view, 1], [string_view, 2]]
+            read_order: [2, 3, 1]
+            result: bool_error
+        - name: list_vn_assets
+          c_fn: lua_story_list_vn_assets
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_mounted_vn_assets
+            args: [[opt_string_view, 1, ""]]
+            result: array
+            fields:
+              - [string, owner_mod_id, owner_mod_id]
+              - [string, kind, kind]
+              - [string, logical_name, logical_name]
+              - [string, virtual_path, virtual_path]
+              - [string, host_path, host_path]
+              - [integer, priority, priority]
+        - name: register_character_tab
+          c_fn: lua_story_register_character_tab
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_character_tab
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - StoryCharacterTabSpec
+                  - - [owner, owner_mod_id]
+                    - [string, id, id]
+                    - [string_alias, [character_name, name], character_name]
+                    - [string, subtitle, subtitle]
+                    - [string, icon_path, icon_path]
+                    - [string, route_id, route_id]
+                    - [i32, order, order, 0]
+                    - [string_array, entry_ids, entry_ids, false]
+            result: bool_error
+        - name: list_character_tabs
+          c_fn: lua_story_list_character_tabs
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_character_tabs
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, owner_mod_id, owner_mod_id]
+              - [string, character_name, character_name]
+              - [string, subtitle, subtitle]
+              - [string, icon_path, icon_path]
+              - [string, route_id, route_id]
+              - [integer, order, order]
+        - name: select_character_tab
+          c_fn: lua_story_select_character_tab
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_character_tab
+            args: [[nil_or_string_view, 1]]
+            result: bool
+        - name: set_graph_layout
+          c_fn: lua_story_set_graph_layout
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_entry_graph_layout
+            args:
+              - - move
+                - - build_struct
+                  - StoryGraphNodeLayout
+                  - - [arg_string, 1, entry_id]
+                    - [owner, owner_mod_id]
+                    - [arg_float, 2, x]
+                    - [arg_float, 3, y]
+                    - [arg_opt_nonempty_string, 4, style, "main"]
+            result: bool_error
+        - name: render_graph_overlay
+          c_fn: lua_story_render_graph_overlay
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: render_story_graph_overlay
+            args: [[owner]]
+            result: bool_error
+        - name: clear_graph_overlay
+          c_fn: lua_story_clear_graph_overlay
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: clear_story_graph_overlay
+            result: void
+        - name: set_hide_locked_progress_entries
+          c_fn: lua_story_set_hide_locked_progress_entries
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_hide_locked_progress_entries
+            args: [[owner], [bool, 1, false]]
+            result: bool
+        - name: get_hide_locked_progress_entries
+          c_fn: lua_story_get_hide_locked_progress_entries
+          capability: ARK_CAP_STORY_SCRIPT
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: hide_locked_progress_entries_active
+            result: bool
+    - path: world
+      since: "0.3"
+      doc: "Offline custom World Mode chapters, maps, step formulas, and rewards"
+      source_files:
+        - extensions/world/world_lua_bridge.cpp
+      c_abi_table: ArkStoryVnAPI
+      registrations:
+        - id: world
+          source: extensions/world/world_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+      functions:
+        - name: register_chapter
+          c_fn: lua_world_register_chapter
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_chapter
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - WorldChapterSpec
+                  - - [mod_id, owner_mod_id]
+                    - [string, id, id]
+                    - [string, title, title]
+                    - [string, subtitle, subtitle]
+                    - [string, banner_path, banner_path]
+                    - [i32, order, order, 0]
+            result: bool_error
+        - name: register_map
+          c_fn: lua_world_register_map
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: list_chapters
+          c_fn: lua_world_list_chapters
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_chapters
+            result: array
+            encoder: encode_chapter
+        - name: list_maps
+          c_fn: lua_world_list_maps
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_maps
+            args: [[call_fn, world_id, [mod_id], [opt_string_view, 1, ""]]]
+            result: array
+            encoder: encode_map
+        - name: get_map
+          c_fn: lua_world_get_map
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_map
+            args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
+            result: optional_encoder
+            encoder: encode_map
+        - name: select_chapter
+          c_fn: lua_world_select_chapter
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_chapter
+            args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
+            result: bool
+        - name: select_map
+          c_fn: lua_world_select_map
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_map
+            args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
+            result: bool
+        - name: select_step
+          c_fn: lua_world_select_step
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_step
+            args: [[ranged_i32, 1, 0, "cpp:INT32_MAX"]]
+            result: bool
+        - name: get_progress
+          c_fn: lua_world_get_progress
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_progress
+            args: [[call_fn, world_id, [mod_id], [string_view, 1]]]
+            result: optional_encoder
+            encoder: encode_progress
+        - name: reset_progress
+          c_fn: lua_world_reset_progress
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: reset_progress
+            args: [[mod_id], [call_fn, world_id, [mod_id], [string_view, 1]]]
+            read_order: [2, 1]
+            result: bool_error
+        - name: compute_step
+          c_fn: lua_world_compute_step
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: start_attempt
+          c_fn: lua_world_start_attempt
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: start_attempt
+            args:
+              - [call_fn, world_id, [mod_id], [string_view, 1]]
+              - [string_view, 2]
+              - [ranged_i32, 3, 0, 4, "difficulty must be between 0 and 4"]
+            result: bool_error
+        - name: cancel_pending_attempt
+          c_fn: lua_world_cancel_pending_attempt
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: cancel_pending_attempt
+            args: [[mod_id]]
+            result: bool
+        - name: render_map_overlay
+          c_fn: lua_world_render_map_overlay
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: render_map_overlay
+            args:
+              - [mod_id]
+              - - opt_table_struct
+                - 1
+                - WorldPresentationOptions
+                - - [convert_nonempty_string, map_id, map_id, world_id, mod_id]
+                  - [float, origin_x, origin_x, "cpp:keep"]
+                  - [float, origin_y, origin_y, "cpp:keep"]
+                  - [float, tile_width, tile_width, "cpp:keep"]
+                  - [float, tile_height, tile_height, "cpp:keep"]
+                  - [float, tile_spacing, tile_spacing, "cpp:keep"]
+                  - [i32, max_visible_tiles, max_visible_tiles, "cpp:keep"]
+                  - [i32, z_order, z_order, "cpp:keep"]
+                  - [bool, hide_native_map, hide_native_map, false]
+            result: bool_error
+        - name: clear_map_overlay
+          c_fn: lua_world_clear_map_overlay
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: clear_map_overlay
+            result: success
+        - name: play_step_animation
+          c_fn: lua_world_play_step_animation
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: play_step_animation
+            args: [[i32, 1], [i32, 2], [float, 3, 0.65], [bool, 4, false]]
+            result: bool
+        - name: set_native_map_hidden
+          c_fn: lua_world_set_native_map_hidden
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_native_map_hidden
+            args: [[bool, 1, false]]
+            result: bool
+        - name: get_presentation_state
+          c_fn: lua_world_get_presentation_state
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: presentation_state
+            result: record
+            fields:
+              - [bool, active, active]
+              - [bool, native_map_hidden, native_map_hidden]
+              - [string, map_id, rendered_map_id]
+              - [integer, window_start_step, window_start_step]
+              - [integer, visible_tiles, visible_tile_count]
+              - [integer, marker_step, marker_step_index]
+              - [bool, animating, animating]
+              - [integer, root, root_node]
+              - [integer, marker, marker_node]

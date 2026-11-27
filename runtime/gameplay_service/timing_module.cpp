@@ -1,0 +1,97 @@
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "gameplay_service/gameplay_timing_service.hpp"
+#include "generated/timing_deps.generated.hpp"
+
+namespace ark::runtime {
+namespace {
+
+class TimingModule final : public TimingModuleBase {
+public:
+    bool on_init(RuntimeContext& ctx) override {
+        chart_pipeline_ = deps().chart_pipeline;
+        note_pipeline_ = deps().note_pipeline;
+        timing_ = std::make_unique<GameplayTimingService>(
+            deps().audio,
+            deps().sandbox_isolation, ctx.logger);
+        timing_->set_bindings(ctx.bindings);
+        ctx.publish->provide_service(timing_.get());
+        ctx.publish->provide_port<IGameplayTimingPort>(timing_.get());
+        if (ctx.events) {
+            subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
+                if (ev.scene.name == "GameScene" && ev.scene.scene && timing_) {
+                    timing_->attach_scene(ev.scene.scene);
+                }
+            });
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (ev.scene.active_game && ev.scene.scene && timing_) {
+                    timing_->attach_scene(ev.scene.scene);
+                }
+            });
+            subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
+                if (timing_) timing_->set_sandbox_mode(ev.mode);
+            }, event_priority::kSandboxModule);
+            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
+                if (timing_) timing_->unregister_mod(ev.mod_id);
+            }, ctx.mod_unload_priority());
+        }
+        return true;
+    }
+
+    bool install_hooks(RuntimeContext& ctx) override {
+        if (!timing_ || !ctx.has_rtti() || !ctx.inline_hooks_available || !deps().hook_facet) return true;
+        const bool ok = timing_->install(*ctx.image, deps().hook_facet->hook_registry());
+        if (chart_pipeline_) {
+            (void)chart_pipeline_->register_native_logic_post_build(
+                "ark:gameplay_timing", -1000,
+                [](void* logic_chart, void*, uint32_t, void* ud) {
+                    auto* self = static_cast<TimingModule*>(ud);
+                    if (self && self->timing_) self->timing_->apply_note_cutoff_to_logic_chart(logic_chart);
+                },
+                this);
+        }
+        if (note_pipeline_) {
+            note_pipeline_->set_post_render_note_hook(
+                [this](void* render_note, void* logic_note, StockNoteKind kind) {
+                    if (chart_pipeline_) {
+                        chart_pipeline_->apply_render_note_effects(
+                            render_note, logic_note, static_cast<uint8_t>(kind));
+                    }
+                    if (timing_) {
+                        timing_->apply_note_visibility_cutoff(
+                            render_note, logic_note, static_cast<uint8_t>(kind));
+                    }
+                });
+        }
+        return ok;
+    }
+
+    void shutdown() override {
+        subs_.clear();
+        if (timing_) timing_->uninstall();
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        if (!timing_ || !timing_->clock_hooked()) return {};
+        std::vector<std::string> out{"gameplay_timeline"};
+        if (timing_->scroll_speed_hooked()) out.emplace_back("scroll_speed_hold");
+        return out;
+    }
+
+private:
+    EventSubscriptionScope subs_;
+    IChartPipelinePort* chart_pipeline_ = nullptr;
+    INotePipelinePort* note_pipeline_ = nullptr;
+    std::unique_ptr<GameplayTimingService> timing_;
+};
+
+} // namespace
+
+std::unique_ptr<IRuntimeModule> create_timing_module() {
+    return std::make_unique<TimingModule>();
+}
+
+} // namespace ark::runtime

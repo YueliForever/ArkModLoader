@@ -1,0 +1,1502 @@
+# ArkModLoader SDK Contract IDL — Domain: lua_services
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: lua_services
+summary: "Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)"
+stability: stable
+lua:
+  codecs:
+    encoders:
+      - name: encode_completed_run
+        source: runtime/lua_projection/history_lua_bind.cpp
+        cpp_type: CompletedRunRecord
+        fields:
+          - [string, song_id, song_id]
+          - [string, pack_id, pack_id]
+          - [integer, difficulty, difficulty]
+          - [integer, game_mode, game_mode]
+          - [integer, partner_id, partner_id]
+          - [integer, score, score]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [integer, max_combo, max_combo]
+          - [number, hp, hp]
+          - [convert, clear_lamp, "HistoryService::clear_lamp_name", clear_lamp, cstr]
+          - [string, grade, grade]
+          - [bool, is_new_best, is_new_best]
+          - [bool, is_new_lamp, is_new_lamp]
+          - [bool, not_saved, not_saved]
+          - [bool, is_custom_song, is_custom_song]
+          - [integer, timestamp, timestamp]
+      - name: encode_history_best
+        source: runtime/lua_projection/history_lua_bind.cpp
+        cpp_type: HistoryBestRecord
+        fields:
+          - [string, song_id, song_id]
+          - [integer, difficulty, difficulty]
+          - [integer, best_score, best_score]
+          - [convert, best_lamp, "HistoryService::clear_lamp_name", best_lamp, cstr]
+          - [string, best_grade, best_grade]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [integer, max_combo, max_combo]
+          - [integer, play_count, play_count]
+          - [integer, clear_count, clear_count]
+          - [integer, updated_epoch, updated_epoch]
+      - name: push_song_selection_table
+        source: runtime/lua_projection/song_select_lua_bind.cpp
+        cpp_type: SongSelectionState
+        fields:
+          - [bool, active, active]
+          - [c_string, song_id, song_id]
+          - [c_string, pack_id, pack_id]
+          - [integer, difficulty, difficulty]
+          - [integer, partner_id, partner_id]
+          - [bool, native_ui_hidden, native_ui_hidden]
+      - name: push_play_result_hook_table
+        source: runtime/lua_projection/song_select_lua_bind.cpp
+        cpp_type: PlayResultInfo
+        fields:
+          - [string, song_id, song_id]
+          - [integer, difficulty, difficulty]
+          - [integer, score, score]
+          - [number, hp, hp]
+          - [integer, combo, combo]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [bool, cleared, cleared]
+          - [bool, track_lost, track_lost]
+      - name: encode_play_launch_request
+        source: runtime/lua_projection/song_select_lua_bind.cpp
+        cpp_type: PlayLaunchRequest
+        fields:
+          - [c_string, song_id, song_id]
+          - [integer, difficulty, difficulty]
+          - [integer, game_mode, game_mode]
+          - [bool, programmatic, programmatic]
+          - [integer, partner_id, partner_id]
+          - [bool, has_aff_override, has_aff_override]
+          - [number, scroll_speed, scroll_speed]
+      - name: push_intro_cutscene_table
+        source: runtime/lua_projection/song_select_lua_bind.cpp
+        cpp_type: IntroCutsceneContext
+        fields:
+          - [string, layer, layer_name]
+          - [integer, root, root]
+          - [string, song_id, song_id]
+          - [integer, difficulty, difficulty]
+          - [bool, skip, skip]
+      - name: push_results_before_show_table
+        source: runtime/lua_projection/song_select_lua_bind.cpp
+        cpp_type: ResultsBeforeShowContext
+        fields:
+          - [encoder, run, push_completed_run_table, run]
+          - [bool, custom_handled, custom_handled]
+          - [string, return_route, custom_return_route]
+    decoders: []
+  namespaces:
+    - path: audio
+      since: "0.1"
+      doc: "FMOD BGM/SFX playback, rate control, and SFX resolvers"
+      source_files:
+        - runtime/lua_projection/audio_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: audio
+          source: runtime/lua_projection/audio_lua_bind.cpp
+      functions:
+        - name: is_ready
+          bind:
+            service: "FmodAudioService"
+            function: "any_audio_backend_ready"
+            result: "bool"
+          c_fn: lua_audio_is_ready
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: play_sfx
+          bind:
+            service: IUiBridgePort
+            method: play_ui_sfx
+            args:
+              - [int, 1, 13]
+            before_service: 1
+            result: bool
+          c_fn: lua_audio_play_sfx
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.play_sfx
+        - name: play_sfx_file
+          bind:
+            service: FmodAudioService
+            method: play_sfx_file
+            args:
+              - [cstr, 1]
+              - [bool, 2]
+              - [float, 3, 1.0]
+            before_service: 3
+            result: bool
+          c_fn: lua_audio_play_sfx_file
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: stop_sfx_file
+          bind:
+            service: FmodAudioService
+            method: stop_sfx_file
+            args:
+              - [cstr, 1]
+            result: bool
+          c_fn: lua_audio_stop_sfx_file
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: preload_sfx_file
+          bind:
+            service: FmodAudioService
+            method: preload_sfx_file
+            args:
+              - [cstr, 1]
+            result: bool
+          c_fn: lua_audio_preload_sfx_file
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_sfx_volume
+          bind:
+            service: FmodAudioService
+            method: set_sfx_volume
+            args:
+              - [cstr, 1]
+              - [float, 2]
+            result: bool
+          c_fn: lua_audio_set_sfx_volume
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: load_bgm
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::load_bgm"]
+              - ["host"]
+              - ["constant", "lua_audio_load_bgm"]
+              - ["cstr", 1]
+              - ["int", 2, 0]
+            read_order: [4, 5, 1, 2, 3]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_audio_load_bgm
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: play_bgm
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::play_bgm"]
+              - ["host"]
+              - ["constant", "lua_audio_play_bgm"]
+              - ["bool", 1, true]
+              - ["int", 2, 0]
+              - ["int", 3, 0]
+            read_order: [4, 5, 6, 1, 2, 3]
+            before_service: 3
+            result: "bool"
+          c_fn: lua_audio_play_bgm
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: unload_bgm
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::unload_bgm"]
+              - ["host"]
+              - ["constant", "lua_audio_unload_bgm"]
+              - ["int", 1, 0]
+            read_order: [4, 1, 2, 3]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_audio_unload_bgm
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_bgm_volume
+          bind:
+            service: FmodAudioService
+            method: set_bgm_volume
+            args:
+              - [float, 1]
+              - [int, 2, 0]
+            before_service: 2
+            result: bool
+          c_fn: lua_audio_set_bgm_volume
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_bgm_paused
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::set_bgm_paused"]
+              - ["host"]
+              - ["constant", "lua_audio_set_bgm_paused"]
+              - ["bool", 1]
+              - ["int", 2, 0]
+            read_order: [4, 5, 1, 2, 3]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_audio_set_bgm_paused
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_bgm_position
+          bind:
+            service: FmodAudioService
+            method: get_bgm_position
+            args:
+              - [int, 1, 0]
+            before_service: 1
+            result: integer
+          c_fn: lua_audio_get_bgm_position
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_bgm_position
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::set_bgm_position"]
+              - ["host"]
+              - ["constant", "lua_audio_set_bgm_position"]
+              - ["i32", 1]
+              - ["int", 2, 0]
+            read_order: [4, 5, 1, 2, 3]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_audio_set_bgm_position
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_rate
+          bind:
+            service: "FmodAudioService"
+            function: "change_gameplay_audio"
+            host_guard: "allow_live_gameplay_audio_mutation"
+            args:
+              - ["member", "FmodAudioService::set_active_bgm_rate"]
+              - ["host"]
+              - ["constant", "lua_audio_set_rate"]
+              - ["float", 1]
+            read_order: [4, 1, 2, 3]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_audio_set_rate
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_length_ms
+          c_fn: lua_audio_get_length_ms
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_song_length_ms
+          c_fn: lua_audio_get_length_ms
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: add_sfx_resolver
+          c_fn: lua_audio_add_sfx_resolver
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: remove_sfx_resolver
+          bind:
+            service: FmodAudioService
+            method: remove_sfx_path_resolver
+            args:
+              - [u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_audio_remove_sfx_resolver
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: has_sfx_hook
+          bind:
+            service: FmodAudioService
+            method: sfx_hook_installed
+            result: bool
+          c_fn: lua_audio_has_sfx_hook
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: ipc
+      since: "0.2"
+      doc: "Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge"
+      source_files:
+        - runtime/lua_projection/ipc_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: ipc
+          source: runtime/lua_projection/ipc_lua_bind.cpp
+          stability: experimental
+      functions:
+        - name: start_server
+          c_fn: lua_ipc_start_server
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: stop_server
+          bind:
+            service: IpcBridgeService
+            method: stop_server
+            args:
+              - [mod_id]
+            capability_guard: [ARK_CAP_LOCAL_IPC]
+            result: bool
+          c_fn: lua_ipc_stop_server
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: is_running
+          bind:
+            service: IpcBridgeService
+            method: is_running
+            result: bool
+          c_fn: lua_ipc_is_running
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: port
+          bind:
+            service: IpcBridgeService
+            method: bound_port
+            result: integer
+          c_fn: lua_ipc_port
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: client_count
+          bind:
+            service: IpcBridgeService
+            method: client_count
+            result: integer
+          c_fn: lua_ipc_client_count
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: send
+          bind:
+            service: IpcBridgeService
+            method: send_to_client
+            args:
+              - [pos_u64, 1]
+              - [string_view, 2]
+            before_service: 2
+            capability_guard: [ARK_CAP_LOCAL_IPC]
+            result: bool
+          c_fn: lua_ipc_send
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: broadcast
+          bind:
+            service: IpcBridgeService
+            method: broadcast
+            args:
+              - [string_view, 1]
+            before_service: 1
+            capability_guard: [ARK_CAP_LOCAL_IPC]
+            result: integer
+          c_fn: lua_ipc_broadcast
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: on_message
+          c_fn: lua_ipc_on_message
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: on_client
+          c_fn: lua_ipc_on_client
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: "off"
+          bind:
+            service: IpcBridgeService
+            method: unsubscribe
+            args:
+              - [pos_u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_ipc_off
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: protocol_version
+          bind:
+            function: IpcBridgeService::protocol_version
+            result: string
+          c_fn: lua_ipc_protocol_version
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: any
+          since: "1.0"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> string"
+          doc: "Return active IPC JSON-RPC 2.0 protocol version ('1.0')"
+        - name: register_rpc
+          c_fn: lua_ipc_register_rpc
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "1.0"
+          stability: experimental
+          auto_gate: false
+          signature: "(method: string, handler: function) -> boolean, string?"
+          doc: "Register a mod-scoped custom JSON-RPC 2.0 method handler on the loopback IPC router"
+        - name: unregister_rpc
+          bind:
+            service: IpcBridgeService
+            function: unregister_ipc_rpc
+            args:
+              - [cstr, 1]
+              - [mod_id]
+            before_service: 1
+            capability_guard: [ARK_CAP_LOCAL_IPC]
+            result: bool
+          c_fn: lua_ipc_unregister_rpc
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "1.0"
+          stability: experimental
+          auto_gate: false
+          signature: "(method: string) -> boolean"
+          doc: "Unregister a previously registered custom JSON-RPC 2.0 method owned by the calling mod"
+        - name: notify
+          c_fn: lua_ipc_notify
+          capability: ARK_CAP_LOCAL_IPC
+          tier: privileged
+          thread: main_gl
+          since: "1.0"
+          stability: experimental
+          auto_gate: false
+          signature: "(method: string, params?: any, client_id?: integer) -> integer"
+          doc: "Send a JSON-RPC 2.0 notification to a specific client or broadcast to all connected clients"
+        - name: pairing_info
+          c_fn: lua_ipc_pairing_info
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> table?, string?"
+          doc: "Return active IPC session pairing token, file path, developer mode, and authorized mod scopes (restricted to ark.mod_manager or server owner)"
+        - name: rotate_token
+          c_fn: lua_ipc_rotate_token
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "() -> string?, string?"
+          doc: "Rotate the random IPC session pairing token and revoke all existing paired sessions (restricted to ark.mod_manager or server owner)"
+        - name: set_developer_mode
+          c_fn: lua_ipc_set_developer_mode
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(enabled: boolean) -> boolean, string?"
+          doc: "Explicitly enable or disable IPC developer mode gating ark.eval and dap.* (restricted to ark.mod_manager or server owner)"
+        - name: set_dev_mod_scope
+          c_fn: lua_ipc_set_dev_mod_scope
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(mod_ids: string[] | string) -> boolean, string?"
+          doc: "Configure mod IDs authorized for IPC REPL/DAP debugging (server owner limited to self+ark.repl; ark.mod_manager may authorize user mods)"
+    - path: song_select
+      since: "0.1"
+      doc: "SongSelect view model, sorting, filtering, and presentation takeover"
+      source_files:
+        - runtime/lua_projection/song_select_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: song_select
+          source: runtime/lua_projection/song_select_lua_bind.cpp
+      functions:
+        - name: is_active
+          bind:
+            service: SongSelectService
+            method: is_scene_active
+            result: bool
+          c_fn: lua_song_select_is_active
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_selection
+          bind:
+            service: "SongSelectService"
+            method: "current_selection"
+            result: "custom"
+            pusher: "push_song_selection_table"
+            missing: "default"
+          c_fn: lua_song_select_get_selection
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: select_pack
+          bind:
+            service: SongSelectService
+            method: select_pack
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_song_select_select_pack
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_selected_pack
+          bind:
+            service: SongSelectService
+            method: selected_pack
+            result: string
+          c_fn: lua_song_select_get_selected_pack
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: select_song
+          bind:
+            service: SongSelectService
+            method: select_song
+            args:
+              - [cstr, 1]
+              - [i32, 2, 2]
+              - [bool, 3, true]
+            before_service: 3
+            result: bool
+          c_fn: lua_song_select_select_song
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_difficulty
+          bind:
+            service: SongSelectService
+            method: set_difficulty
+            args:
+              - [i32, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_song_select_set_difficulty
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_partner
+          bind:
+            service: SongSelectService
+            method: set_partner
+            args:
+              - [i32, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_song_select_set_partner
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_partner
+          bind:
+            service: SongSelectService
+            method: get_partner
+            result: integer
+          c_fn: lua_song_select_get_partner
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_layer
+          bind:
+            service: SongSelectService
+            method: get_layer_handle
+            missing: cpp:kInvalidNodeHandle
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: integer
+          c_fn: lua_song_select_get_layer
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_native_ui_visible
+          bind:
+            service: SongSelectService
+            method: set_native_ui_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_song_select_set_native_ui_visible
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_native_ui_visible
+          bind:
+            service: "SongSelectService"
+            method: "is_native_ui_visible"
+            result: "bool"
+            missing: true
+          c_fn: lua_song_select_is_native_ui_visible
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_pack_list_visible
+          bind:
+            service: SongSelectService
+            method: set_pack_list_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_song_select_set_pack_list_visible
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_pack_list_visible
+          bind:
+            service: "SongSelectService"
+            method: "is_pack_list_visible"
+            result: "bool"
+            missing: true
+          c_fn: lua_song_select_is_pack_list_visible
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_filter
+          bind:
+            service: SongSelectService
+            method: set_filter
+            args:
+              - - move
+                - - opt_table_struct
+                  - 1
+                  - SongSelectFilter
+                  - - [string, pack_id, pack_id]
+                    - [string, query, query]
+                    - [i32, side, side, strict_int]
+                    - [i32, min_rating, min_rating, strict_int]
+                    - [i32, max_rating, max_rating, strict_int]
+                    - [i32, difficulty, difficulty, strict_int]
+                    - [bool, custom_only, custom_only]
+                    - [bool, cleared_only, cleared_only]
+                    - [bool, uncleared_only, uncleared_only]
+            result: success
+          c_fn: lua_song_select_set_filter
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_filter
+          bind:
+            service: "SongSelectService"
+            method: "get_filter"
+            result: "record"
+            fields:
+              - ["string", "pack_id", "pack_id"]
+              - ["string", "query", "query"]
+              - ["integer", "side", "side"]
+              - ["integer", "min_rating", "min_rating"]
+              - ["integer", "max_rating", "max_rating"]
+              - ["integer", "difficulty", "difficulty"]
+              - ["bool", "custom_only", "custom_only"]
+              - ["bool", "cleared_only", "cleared_only"]
+              - ["bool", "uncleared_only", "uncleared_only"]
+            missing: "default"
+          c_fn: lua_song_select_get_filter
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: clear_filter
+          bind:
+            service: "SongSelectService"
+            method: "clear_filter"
+            result: "success"
+            missing: true
+          c_fn: lua_song_select_clear_filter
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_sort
+          bind:
+            service: SongSelectService
+            method: set_sort
+            args:
+              - [convert, parse_song_sort_key, [cstr, 1]]
+              - [bool, 2, true]
+            before_service: 2
+            result: success
+          c_fn: lua_song_select_set_sort
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_sort
+          bind:
+            service: SongSelectService
+            method: get_sort
+            missing_record_fields:
+              - [cstr, key, default]
+              - [bool, ascending, true]
+            result: record
+            fields:
+              - [convert, key, song_sort_key_name, first, cstr]
+              - [bool, ascending, second]
+          c_fn: lua_song_select_get_sort
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_visible_packs
+          c_fn: lua_song_select_get_visible_packs
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_visible_songs
+          c_fn: lua_song_select_get_visible_songs
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_display_override
+          bind:
+            service: SongSelectService
+            method: set_display_override
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - - move
+                - - table_struct
+                  - 2
+                  - SongDisplayOverride
+                  - - [string, title, title]
+                    - [string, artist, artist]
+                    - [string, difficulty_text, difficulty_text]
+                    - [string, jacket, jacket_path]
+            read_order: [2, 3, 1]
+            before_service: 2
+            result: success
+          c_fn: lua_song_select_set_display_override
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: clear_display_override
+          bind:
+            service: "SongSelectService"
+            method: "clear_display_override"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1, ""]
+            read_order: [2, 1]
+            before_service: 1
+            result: "success"
+            missing: true
+          c_fn: lua_song_select_clear_display_override
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_selection_changed
+          c_fn: lua_song_select_on_selection_changed
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: play
+      since: "0.1"
+      doc: "Programmatic play launch, intro cutscene hooks, and result listeners"
+      source_files:
+        - runtime/lua_projection/song_select_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: play
+          source: runtime/lua_projection/song_select_lua_bind.cpp
+      functions:
+        - name: launch
+          c_fn: lua_play_launch
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.launch_song
+        - name: retry
+          bind:
+            service: SongSelectService
+            method: retry_last_song
+            missing: "SongSelectService unavailable"
+            result: bool_error
+          c_fn: lua_play_retry
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_before_launch
+          c_fn: lua_play_on_before_launch
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_intro_cutscene
+          c_fn: lua_play_on_intro_cutscene
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_result
+          c_fn: lua_play_on_result
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_last_session
+          bind:
+            service: "SongSelectService"
+            method: "last_launched_session"
+            result: "record"
+            fields:
+              - ["c_string", "song_id", "song_id"]
+              - ["integer", "difficulty", "difficulty"]
+              - ["integer", "game_mode", "game_mode"]
+              - ["bool", "programmatic", "programmatic"]
+              - ["integer", "partner_id", "partner_id"]
+              - ["bool", "has_aff_override", "has_aff_override"]
+              - ["number", "scroll_speed", "scroll_speed"]
+            missing: "default"
+          c_fn: lua_play_get_last_session
+          capability: ARK_CAP_SONG_SELECT
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: results
+      since: "0.2"
+      doc: "Independent Results scene snapshot and return routing"
+      source_files:
+        - runtime/lua_projection/song_select_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: results
+          source: runtime/lua_projection/song_select_lua_bind.cpp
+      functions:
+        - name: is_active
+          bind:
+            host_method: "is_scene_handle_alive"
+            args:
+              - ["constant", "Results"]
+              - ["constant", "cpp:kInvalidNodeHandle"]
+            result: "bool"
+          c_fn: lua_results_is_active
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: get_last_run
+          c_fn: lua_results_get_last_run
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: retry
+          bind:
+            service: SongSelectService
+            method: retry_last_song
+            missing: "SongSelectService unavailable"
+            result: bool_error
+          c_fn: lua_results_retry
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: set_return_route
+          bind:
+            service: "SongSelectService"
+            method: "set_results_return_route"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "success"
+          c_fn: lua_results_set_return_route
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+        - name: get_return_route
+          bind:
+            service: SongSelectService
+            method: results_return_route
+            missing: SongSelect
+            result: string
+          c_fn: lua_results_get_return_route
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: experimental
+          auto_gate: false
+    - path: scenes
+      since: "0.2"
+      doc: "Canonical scene objects, lifetime-bound scene handles, aliases, and custom scene types"
+      source_files:
+        - runtime/lua_projection/scenes_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: scenes
+          source: runtime/lua_projection/scenes_lua_bind.cpp
+      functions:
+        - name: bind
+          c_fn: lua_scene_alias_bind
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(alias: string, target?: string) -> boolean"
+          doc: "Bind a per-mod shorthand alias in ark.scenes"
+        - name: of
+          c_fn: lua_scenes_of
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(root_handle: integer) -> table?"
+          doc: "Obtain a lifetime-bound scene proxy for a scene root handle"
+        - name: current
+          c_fn: lua_scenes_current
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table?"
+          doc: "Obtain a lifetime-bound scene proxy for the active top scene"
+        - name: list
+          c_fn: lua_scenes_list
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table[]"
+          doc: "List active primary and custom scenes"
+        - name: register_type
+          c_fn: lua_scenes_register_type
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(local_name: string, spec: table) -> string?, string?"
+          doc: "Register a mod-owned custom scene type"
+        - name: unregister_type
+          c_fn: lua_scenes_unregister_type
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(type_id: string) -> boolean"
+          doc: "Unregister a mod-owned custom scene type"
+        - name: list_types
+          c_fn: lua_scenes_list_types
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table[]"
+          doc: "List all registered custom scene types"
+        - name: open
+          c_fn: lua_scenes_open
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(type_id: string, params?: any, mode?: 'push' | 'replace') -> table?, string?"
+          doc: "Instantiate and present a custom scene"
+        - name: close
+          c_fn: lua_scenes_close
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(scene_or_root?: table | integer) -> boolean"
+          doc: "Dismiss an active custom scene"
+        - name: pop
+          c_fn: lua_scenes_close
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "(scene_or_root?: table | integer) -> boolean"
+          doc: "Alias for ark.scenes.close"
+        - name: return_to_start
+          c_fn: lua_scenes_return_to_start
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+          signature: "(purge_caches?: boolean) -> boolean"
+          doc: "Safely transition to StartScene via verified Director::replaceScene"
+          c_equiv: ArkRuntimeServicesAPI.lifecycle_return_to_start_scene
+        - name: purge_caches
+          c_fn: lua_scenes_purge_caches
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> boolean"
+          doc: "Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures"
+          c_equiv: ArkRuntimeServicesAPI.lifecycle_purge_caches
+    - path: history
+      since: "0.2"
+      doc: "Offline play history, best scores, and clear lamps"
+      source_files:
+        - runtime/lua_projection/history_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: history
+          source: runtime/lua_projection/history_lua_bind.cpp
+      functions:
+        - name: get_best
+          bind:
+            service: "HistoryService"
+            method: "get_best"
+            args:
+              - ["cstr", 1]
+              - ["i32", 2, 2]
+            before_service: 2
+            result: "optional_encoder"
+            encoder: "encode_history_best"
+          c_fn: lua_history_get_best
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: list_bests
+          bind:
+            service: "HistoryService"
+            method: "list_bests"
+            args:
+              - ["cstr", 1, ""]
+            before_service: 1
+            result: "array"
+            encoder: "encode_history_best"
+          c_fn: lua_history_list_bests
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: recent_runs
+          bind:
+            service: HistoryService
+            method: recent_runs
+            args:
+              - [clamped_min_size, 1, 20, 1]
+            before_service: 1
+            result: array
+            encoder: encode_completed_run
+          c_fn: lua_history_recent_runs
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: last_run
+          bind:
+            service: "HistoryService"
+            method: "last_completed_run"
+            result: "optional_encoder"
+            encoder: "encode_completed_run"
+          c_fn: lua_history_last_run
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: record_run
+          bind:
+            service: HistoryService
+            method: record_run
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - CompletedRunRecord
+                  - - [string, song_id, song_id]
+                    - [string, pack_id, pack_id]
+                    - [i32, difficulty, difficulty, strict_int]
+                    - [i32, game_mode, game_mode, strict_int]
+                    - [i32, partner_id, partner_id, strict_int]
+                    - [i32, score, score, strict_int]
+                    - [i32, max_pure, max_pure, strict_int]
+                    - [i32, pure, pure, strict_int]
+                    - [i32, far, far, strict_int]
+                    - [i32, lost, lost, strict_int]
+                    - [i32, max_combo, max_combo, strict_int]
+                    - [float, hp, hp]
+                    - [convert_string, clear_lamp, clear_lamp, "HistoryService::parse_clear_lamp"]
+                    - [bool, is_custom_song, is_custom_song]
+                    - [const, not_saved, true]
+              - [i32, 2, 0]
+            before_service: 2
+            missing: nil
+            result: encoder
+            encoder: encode_completed_run
+          c_fn: lua_history_record_run
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: clear_chart
+          bind:
+            service: HistoryService
+            method: clear_chart_record
+            args:
+              - [cstr, 1]
+              - [i32, 2, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_history_clear_chart
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: compute_grade
+          bind:
+            function: HistoryService::compute_grade
+            args:
+              - [i32, 1]
+            result: string
+          c_fn: lua_history_compute_grade
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: compute_clear_lamp
+          bind:
+            function: "HistoryService::compute_clear_lamp"
+            args:
+              - [i32, 1]
+              - [i32, 2]
+              - [i32, 3]
+              - [i32, 4]
+              - [float, 5]
+              - [i32, 6, 0]
+            convert_result: ["HistoryService::clear_lamp_name", cstr]
+            result: cstr
+          c_fn: lua_history_compute_clear_lamp
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+    - path: profile
+      since: "0.2"
+      doc: "Offline player profile display state"
+      source_files:
+        - runtime/lua_projection/history_lua_bind.cpp
+      c_abi_status: lua_only
+      registrations:
+        - id: profile
+          source: runtime/lua_projection/history_lua_bind.cpp
+      functions:
+        - name: get
+          bind:
+            service: "HistoryService"
+            method: "profile"
+            result: "record"
+            fields:
+              - ["string", "display_name", "display_name"]
+              - ["integer", "selected_partner_id", "selected_partner_id"]
+              - ["integer", "total_plays", "total_plays"]
+              - ["integer", "total_clears", "total_clears"]
+              - ["integer", "total_full_recalls", "total_full_recalls"]
+              - ["integer", "total_pure_memories", "total_pure_memories"]
+              - ["integer", "unique_charts_played", "unique_charts_played"]
+            missing: "default"
+          c_fn: lua_profile_get
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: set_display_name
+          bind:
+            service: "HistoryService"
+            method: "set_display_name"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "success"
+          c_fn: lua_profile_set_display_name
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: get_partner
+          bind:
+            service: HistoryService
+            method: selected_partner
+            result: integer
+          c_fn: lua_profile_get_partner
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: set_partner
+          bind:
+            service: HistoryService
+            method: set_selected_partner
+            args:
+              - [ranged_i32, 1, 0, "cpp:INT32_MAX"]
+            before_service: 1
+            result: success
+          c_fn: lua_profile_set_partner
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false

@@ -1,0 +1,57 @@
+# ArkModLoader SDK Contract IDL — Domain: host_binding
+# Authoritative source for layered C-ABI header (ADR-004).
+
+domain: host_binding
+summary: "Layered Host Binding Profile Queries & Key-Addressed Code Patches Service (ark:binding)"
+stability: stable
+c_api:
+  header: ark_host_binding_api.h
+  guard: ARK_HOST_BINDING_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: binding
+  version: "1.0"
+  doc: |-
+    Layered Host Binding Profile & Code-Patch ModBus service (`"ark"`, `"binding"`, ADR-004).
+    Discovered via `host->import_mod_api("ark", "binding", ARK_HOST_BINDING_API_VERSION, &exp)`.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_BINDING_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_BINDING_API_NAME
+      value: "\"binding\""
+    - kind: macro
+      name: ARK_HOST_BINDING_API_VERSION
+      value: "0x00010000u"
+    - kind: api_table
+      name: ArkHostBindingAPI
+      methods:
+        - name: has_verified_binding_profile
+          return_type: bool
+          params: void
+        - name: query_symbol
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* key, ArkVerifiedSymbolInfo* out_info"
+        - name: query_vtable_slot
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* key, size_t* out_slot"
+        - name: query_struct_offset
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* key, size_t* out_offset"
+        - name: has_code_patch
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* patch_key"
+        - name: apply_code_patch
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* patch_key"
+        - name: restore_code_patch
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* patch_key"
+lua:
+  namespaces: []

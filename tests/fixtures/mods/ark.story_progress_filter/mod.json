@@ -1,0 +1,8 @@
+{
+  "id": "ark.story_progress_filter",
+  "name": "剧情进度过滤",
+  "version": "1.0.0",
+  "description": "在故事章节 X/Y 进度计数分母中隐藏未解锁条目（对照 PatchedGame 故事计数补丁）。",
+  "entry_script": "main.lua",
+  "capabilities": ["story_script"]
+}

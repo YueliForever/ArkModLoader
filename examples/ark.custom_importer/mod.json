@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "id": "ark.custom_importer",
+  "name": "自制曲导入",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "通过系统选择器或暂存目录导入自制曲与自定义曲包封面，曲包默认位于 Arcaea 之后且免登录可游玩，支持配置是否允许使用收藏功能删除曲目。",
+  "loader_api": "^1.2.0",
+  "type": "FUN",
+  "sandbox": true,
+  "experimental_apis": true,
+  "entry_script": "main.lua",
+  "permissions": ["custom_chart", "platform_ui", "file_import", "vfs_overlay", "hud_overlay"]
+}

@@ -1,0 +1,1 @@
+{"manifest_version":3,"id":"demo.seed_v3","name":"Seed V3","version":"2.0.0","loader_api":"^1.2.0","abi_min":"2.0","depends":["demo.base"],"permissions":["ark.cap.vfs_overlay","demo_ext.cap.custom"],"capability_ids":["ark.cap.local_ipc"],"required_binding_keys":["symbol:GameScene::init","code_patch:StoryProgress.hide_locked_entries"]}

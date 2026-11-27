@@ -1,0 +1,398 @@
+{
+  "sbom_format": "ark-vendor-sbom-v1",
+  "schema_version": 1,
+  "repository": "ArkModLoader",
+  "components": [
+    {
+      "id": "lua54",
+      "name": "Lua",
+      "version": "5.4.7",
+      "spdx_license": "MIT",
+      "license_file": "third_party/lua54/lua.h",
+      "directory": "third_party/lua54",
+      "upstream_url": "https://www.lua.org/",
+      "release_artifact": "lua-5.4.7.tar.gz",
+      "rationale": "Pure ANSI C sandboxed Lua 5.4 script runtime (W^X and non-jailbroken iOS safe).",
+      "files": [
+        {
+          "path": "third_party/lua54/lapi.c",
+          "bytes": 37646,
+          "sha256": "33a5488d93dc6ffc43c0b7c9fdb33ac842120e56df9953ebe50369eb91f1d228"
+        },
+        {
+          "path": "third_party/lua54/lapi.h",
+          "bytes": 1479,
+          "sha256": "76342a7de5ca300d2c49178ecfc0fe3499b0b50697adc72db130ab0d834e532c"
+        },
+        {
+          "path": "third_party/lua54/lauxlib.c",
+          "bytes": 34669,
+          "sha256": "b60020b30246b87962055be20d91b678b2a5f1986f2c6aef34cc43e096c054bc"
+        },
+        {
+          "path": "third_party/lua54/lauxlib.h",
+          "bytes": 9615,
+          "sha256": "4c8bf271755392ffa7addb6cd22c056c000e794ccdb085e518f2684bfe88455d"
+        },
+        {
+          "path": "third_party/lua54/lbaselib.c",
+          "bytes": 16027,
+          "sha256": "6a875894f4ae101b91a88fe776202e44b19e52e7edef33f5da18193f5e1a1787"
+        },
+        {
+          "path": "third_party/lua54/lcode.c",
+          "bytes": 55021,
+          "sha256": "22de2c3d2fa3f13e1353734833d482a394a5706414d9ac8b044361ef7d6dc51e"
+        },
+        {
+          "path": "third_party/lua54/lcode.h",
+          "bytes": 3737,
+          "sha256": "395deb68a8d52dcd2a6f0b09d71c3efba01e11896ff2164b2f63c10f58dd9566"
+        },
+        {
+          "path": "third_party/lua54/lcorolib.c",
+          "bytes": 5066,
+          "sha256": "30a1f5e4c17377151164fb5eccfa7b13ca03e0bdcc3aeaa162b34174557881f6"
+        },
+        {
+          "path": "third_party/lua54/lctype.c",
+          "bytes": 2525,
+          "sha256": "1918fa8b835efb432c23b9673358e6dd80992be4f4054b91327341a6af3be47f"
+        },
+        {
+          "path": "third_party/lua54/lctype.h",
+          "bytes": 2216,
+          "sha256": "0782eed81557e705a60a8dacc4ed1b205c723a81b964acb13bf51b864ebf790e"
+        },
+        {
+          "path": "third_party/lua54/ldblib.c",
+          "bytes": 13839,
+          "sha256": "a4cfa3752b00ca7a332acfd49ff3db787da5a8d7764ebb35672fe8b762836b87"
+        },
+        {
+          "path": "third_party/lua54/ldebug.c",
+          "bytes": 30300,
+          "sha256": "a3e627c04c82d85d46a9f06a2f86ea3a1f215df0c5279e752ae94af5d23cc634"
+        },
+        {
+          "path": "third_party/lua54/ldebug.h",
+          "bytes": 2279,
+          "sha256": "3da1cf3782223fc2639af12d90ee0c96bc8a41ad3d3c460a4d5d26dffa602688"
+        },
+        {
+          "path": "third_party/lua54/ldo.c",
+          "bytes": 35923,
+          "sha256": "6a28900b7763718f457b9ffbf6c8b136ee48c182a278289f7f4d1fdebd25c79d"
+        },
+        {
+          "path": "third_party/lua54/ldo.h",
+          "bytes": 3290,
+          "sha256": "2e6ed4832f2278b033ea919453ffbbdb9813ffaf43eef84fad1feec09a78334b"
+        },
+        {
+          "path": "third_party/lua54/ldump.c",
+          "bytes": 5109,
+          "sha256": "c818c449b98fd845df84b60ad8fe836d72790047341ff7e579fb6829b9cad951"
+        },
+        {
+          "path": "third_party/lua54/lfunc.c",
+          "bytes": 8717,
+          "sha256": "f44fc2085fb0beea6c57aca0bd449e06d0c85168dfe8660543319e99ac8fe009"
+        },
+        {
+          "path": "third_party/lua54/lfunc.h",
+          "bytes": 1772,
+          "sha256": "d1b7e6bf9a684c4743fb69a2334a30fa6bee647f324c9164cdd4f858c624eb5d"
+        },
+        {
+          "path": "third_party/lua54/lgc.c",
+          "bytes": 58535,
+          "sha256": "62dfe4522390de8136e6726836729d7163ec25bd324b36081ba6c563529a7dac"
+        },
+        {
+          "path": "third_party/lua54/lgc.h",
+          "bytes": 6633,
+          "sha256": "387f35061188e3d6f0e77018e8d4001bbf99fae4b4aa8f61aeb5eae04d8e2c3b"
+        },
+        {
+          "path": "third_party/lua54/linit.c",
+          "bytes": 1686,
+          "sha256": "a8a365eefea83afd2f80eb198db1df677b07c549180001ff12967ec30cb1cb5a"
+        },
+        {
+          "path": "third_party/lua54/liolib.c",
+          "bytes": 23052,
+          "sha256": "7320f3e0770e7e9e966d97b1bb29158bf0b33199f52a1f60a90bb4d9e810c919"
+        },
+        {
+          "path": "third_party/lua54/ljumptab.h",
+          "bytes": 1775,
+          "sha256": "5b87e65e062378ffdf8cf7ff9dfe336a556a914dbc1185fce019deddec2b0af1"
+        },
+        {
+          "path": "third_party/lua54/llex.c",
+          "bytes": 17681,
+          "sha256": "38842f76bc4b4cc5921586f9fe9d09154118edb403bd45513a0ad00fab465ded"
+        },
+        {
+          "path": "third_party/lua54/llex.h",
+          "bytes": 2493,
+          "sha256": "200a59396cb30c51b756ab5c436c1c51b7f03fdbe1f67f530e1e0fbde646d4f2"
+        },
+        {
+          "path": "third_party/lua54/llimits.h",
+          "bytes": 9674,
+          "sha256": "220f0257ab46fb25e4c6ab11bad8908ac619e20c53012f2db5e770429a3b468a"
+        },
+        {
+          "path": "third_party/lua54/lmathlib.c",
+          "bytes": 20397,
+          "sha256": "904d4dbbc48283f1afc76f85a9b9eccad7066ec6f3415b09548f56cb62eceb4e"
+        },
+        {
+          "path": "third_party/lua54/lmem.c",
+          "bytes": 6389,
+          "sha256": "fe3382840032b032bba4c8547af6c84785832f8797e655e114e557a7e4ed437a"
+        },
+        {
+          "path": "third_party/lua54/lmem.h",
+          "bytes": 3461,
+          "sha256": "8935543cfd7c10f275e6f9f95822dc5c7c1476d109e2a3f0e160ce4a638ca9c2"
+        },
+        {
+          "path": "third_party/lua54/loadlib.c",
+          "bytes": 23650,
+          "sha256": "027e13ca3832498d253f7b14cd72c935bb5880f2d0d5c9d798678702d043645d"
+        },
+        {
+          "path": "third_party/lua54/lobject.c",
+          "bytes": 20106,
+          "sha256": "8f49baf3496159e7d774e12577b66f0f16ab23d7aafe3578101520811bf7cee3"
+        },
+        {
+          "path": "third_party/lua54/lobject.h",
+          "bytes": 23586,
+          "sha256": "c5b7602d6953995def9dba89bba470b6f0e5289d65e5fd04c77338758dbb4391"
+        },
+        {
+          "path": "third_party/lua54/lopcodes.c",
+          "bytes": 4230,
+          "sha256": "693a89067492733624700c37d1456615329be10dcbf63d5d5ed9547cdcaac6e4"
+        },
+        {
+          "path": "third_party/lua54/lopcodes.h",
+          "bytes": 13772,
+          "sha256": "1c99419abe059e11d7327c4688fd06f84471f7e15dc64b942877b833e4f405c5"
+        },
+        {
+          "path": "third_party/lua54/lopnames.h",
+          "bytes": 1246,
+          "sha256": "68cafae23d57cf34e1b19b132c2c3e3c931f0b089720741417061a96bfb56fa0"
+        },
+        {
+          "path": "third_party/lua54/loslib.c",
+          "bytes": 12255,
+          "sha256": "46caaff435fb573797fb7fdd1604582bfb50c776edc3dfc92727840a2152295e"
+        },
+        {
+          "path": "third_party/lua54/lparser.c",
+          "bytes": 58315,
+          "sha256": "57e4ef1355349d52d69bb47a88e1f55438ae60de0c479f351292fb872df2db3e"
+        },
+        {
+          "path": "third_party/lua54/lparser.h",
+          "bytes": 6098,
+          "sha256": "1193b5b3c790c98a0d2f24772f269d8256baa37e7691e5d503989fda61e5807e"
+        },
+        {
+          "path": "third_party/lua54/lprefix.h",
+          "bytes": 873,
+          "sha256": "16057fc35e47fec6997a37df9b129b85824858d03b2fec7a2f2b1ed2d41da456"
+        },
+        {
+          "path": "third_party/lua54/lstate.c",
+          "bytes": 11832,
+          "sha256": "f4650734641a68d8a8da1fdc3875140079f11d9f3d384dffbd68bca19e551dd7"
+        },
+        {
+          "path": "third_party/lua54/lstate.h",
+          "bytes": 15710,
+          "sha256": "6020d672341caf10bc91f9a6ac40d7780f0140b02babecf0e1581582513a26de"
+        },
+        {
+          "path": "third_party/lua54/lstring.c",
+          "bytes": 7854,
+          "sha256": "69aefd23c4967ef645ace06aa3bdbb716ba27bda6112146cf2ffe89c4b4ec5a3"
+        },
+        {
+          "path": "third_party/lua54/lstring.h",
+          "bytes": 1660,
+          "sha256": "497da2af006ec6c9d2716833bb086815029331ce155515d5bb4b799965b03b39"
+        },
+        {
+          "path": "third_party/lua54/lstrlib.c",
+          "bytes": 58415,
+          "sha256": "27cca4e4792b16182428aabf1d63d041c3f6289cb7ea471a2af6e04eefa5b529"
+        },
+        {
+          "path": "third_party/lua54/ltable.c",
+          "bytes": 33752,
+          "sha256": "6182ad8b69358602ddef0750145cb3d8b2639b8b20e5cf93277829be7ce12fb7"
+        },
+        {
+          "path": "third_party/lua54/ltable.h",
+          "bytes": 2115,
+          "sha256": "f399fe35526aa285e5026ff04db4f090d40e9b7702df04405beff7d78cb79d2e"
+        },
+        {
+          "path": "third_party/lua54/ltablib.c",
+          "bytes": 13657,
+          "sha256": "99efc8954ab4bbab3bd5af3d03dc3253383ba25a21458961661d90c212e521e2"
+        },
+        {
+          "path": "third_party/lua54/ltm.c",
+          "bytes": 8539,
+          "sha256": "85c7c00783379773f8cf72c958150940664b526ca9e6c82bcc8b5a2bce963470"
+        },
+        {
+          "path": "third_party/lua54/ltm.h",
+          "bytes": 3010,
+          "sha256": "ebd747fbd3f69f367a5f6711103ac716925cf6608540c6c7d098123bdc514774"
+        },
+        {
+          "path": "third_party/lua54/lua.h",
+          "bytes": 16472,
+          "sha256": "8d92dd8c495629724f0a6b59f5f201abbd41ddafdc3589556d0802ef423d2233"
+        },
+        {
+          "path": "third_party/lua54/luaconf.h",
+          "bytes": 22545,
+          "sha256": "645b103e79cd38ad2f36be3e631be35c9c8075db5b81b1c12cc9ff36c3611e16"
+        },
+        {
+          "path": "third_party/lua54/lualib.h",
+          "bytes": 1168,
+          "sha256": "fe3668187ef62817276fb2571a687d0c5e9d2874387185120b392400dd5590aa"
+        },
+        {
+          "path": "third_party/lua54/lundump.c",
+          "bytes": 8311,
+          "sha256": "5645ab6056b21f362aedf49435f3ac4020ec099209a59332c975e69418a17602"
+        },
+        {
+          "path": "third_party/lua54/lundump.h",
+          "bytes": 840,
+          "sha256": "ec417be365310a5290c53df1ad3ab80c5cff234e6b49a0529869e2fe0fc6e303"
+        },
+        {
+          "path": "third_party/lua54/lutf8lib.c",
+          "bytes": 8439,
+          "sha256": "9e5dd032f79d0099b2485e6505811f59322fa41d2b7f2c17266a8246c110c920"
+        },
+        {
+          "path": "third_party/lua54/lvm.c",
+          "bytes": 60893,
+          "sha256": "7c033b3b436dea163e24ca29666c7a1667cde5fd0d9c2868ad29e3939abd9a22"
+        },
+        {
+          "path": "third_party/lua54/lvm.h",
+          "bytes": 4693,
+          "sha256": "2b4d00ea9bf220b319aed141259eb21e89a7922249efccccbf352b8f06d37a78"
+        },
+        {
+          "path": "third_party/lua54/lzio.c",
+          "bytes": 1390,
+          "sha256": "5dd819f7a11854e2f44b42f36fb8d3f94bcdc1647cfe098a200f033bc2107b08"
+        },
+        {
+          "path": "third_party/lua54/lzio.h",
+          "bytes": 1504,
+          "sha256": "7f24db774a43ebb553e7d0e5eb5073d4565df1306ae59fe9cefa496c3f3fedd0"
+        },
+        {
+          "path": "third_party/lua54/README.md",
+          "bytes": 449,
+          "sha256": "ecef6d67844daec6ed5eea654556b4f3f772401200f35c31a013f93d53c53eec"
+        }
+      ]
+    },
+    {
+      "id": "miniz",
+      "name": "miniz",
+      "version": "3.1.2",
+      "spdx_license": "MIT",
+      "license_file": "third_party/miniz/LICENSE",
+      "directory": "third_party/miniz",
+      "upstream_url": "https://github.com/richgel999/miniz",
+      "release_artifact": "miniz-3.1.2.zip",
+      "archive_sha256": "f0446d863f9c19926ad9483c523fdc42e42b8d4a6a431d27e09d49c79a140d9a",
+      "rationale": "Single-file cross-platform streaming ZIP/DEFLATE engine for .amod packages and built-in mod bundles.",
+      "files": [
+        {
+          "path": "third_party/miniz/LICENSE",
+          "bytes": 1184,
+          "sha256": "0115478d567121238cf6cc1c0c361926cf07a49d9e4c9e66da97fac6a01646b3"
+        },
+        {
+          "path": "third_party/miniz/miniz.c",
+          "bytes": 350352,
+          "sha256": "e2c1aeb66eef9191d8c3feb164db2def2335a61d039bf04ed849f6b042433b30"
+        },
+        {
+          "path": "third_party/miniz/miniz.h",
+          "bytes": 76822,
+          "sha256": "b53b62ed122e559b8f679e3cb787a0b0035fe87a58f909da0e44931678f4e85f"
+        },
+        {
+          "path": "third_party/miniz/README.md",
+          "bytes": 959,
+          "sha256": "e9be1beb08462cf24306289038cf31332f48d83cc1724494fe0d50bb7922690e"
+        }
+      ]
+    },
+    {
+      "id": "monocypher",
+      "name": "Monocypher",
+      "version": "4.0.3",
+      "spdx_license": "BSD-2-Clause OR CC0-1.0",
+      "license_file": "third_party/monocypher/LICENCE.md",
+      "directory": "third_party/monocypher",
+      "upstream_url": "https://monocypher.org/",
+      "release_artifact": "monocypher-4.0.3.tar.gz",
+      "archive_sha256": "8cc9bc341a66249016db9bd70e9142d8d0aef9945973744b1ac05dbc55d8ee66",
+      "rationale": "Audited constant-time SHA-512 and RFC 8032 Ed25519 verification for .amod package and repository trust chain.",
+      "files": [
+        {
+          "path": "third_party/monocypher/LICENCE.md",
+          "bytes": 9085,
+          "sha256": "5f8360e4c06ddcc584bdb4b210c6af824c4bb301e6a9a521869b6d90795ca4b3"
+        },
+        {
+          "path": "third_party/monocypher/monocypher-ed25519.c",
+          "bytes": 16524,
+          "sha256": "60fce3578fb00b00da96490653d993c4cb427b1e1be38183285c66e04d22cc18"
+        },
+        {
+          "path": "third_party/monocypher/monocypher-ed25519.h",
+          "bytes": 5449,
+          "sha256": "abc4fad381879f5c29176ebe014b9189956b3dfe0a3e36459b6990bc57212380"
+        },
+        {
+          "path": "third_party/monocypher/monocypher.c",
+          "bytes": 102580,
+          "sha256": "57eb914fc88136119bd41655cccb8c250048bf54d470540625186f8ab16f64be"
+        },
+        {
+          "path": "third_party/monocypher/monocypher.h",
+          "bytes": 12175,
+          "sha256": "c494da712122da7ff679fdcf318a5317e84972b6c950fe9d896212947797facd"
+        },
+        {
+          "path": "third_party/monocypher/README.md",
+          "bytes": 878,
+          "sha256": "7c7be665b407fefd48684833b7ffa99242787a1e497dfdb23d18c201ec0a0f90"
+        }
+      ]
+    }
+  ]
+}

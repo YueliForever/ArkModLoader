@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://arkmodloader.local/schemas/mod.manifest.schema.json",
+  "title": "ArkModLoader Mod & Extension Manifest (v1 / v2 / v3)",
+  "description": "Validates Lua mods (v1/v2) and native C-ABI extensions (v3) across examples/, extensions/, and mods_builtin/.",
+  "type": "object",
+  "required": ["id", "version"],
+  "additionalProperties": false,
+  "properties": {
+    "manifest_version": {
+      "type": "integer",
+      "enum": [1, 2, 3],
+      "description": "Schema revision: 1 (legacy), 2 (SemVer loader_api + permissions), 3 (native C-ABI extension DAG & binding gates)."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 2,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{1,95}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+    },
+    "author": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "loader_api": {
+      "type": "string",
+      "pattern": "^(\\^|~|>=|<=|>|<|=)?[0-9]+\\.[0-9]+(\\.[0-9]+)?(\\s+(>=|<=|>|<|=)[0-9]+\\.[0-9]+(\\.[0-9]+)?)?$"
+    },
+    "abi_min": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "extension_group": {
+      "type": "string",
+      "enum": ["presentation", "play"]
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": -10000,
+      "maximum": 10000
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "experimental_apis": {
+      "type": "boolean"
+    },
+    "type": {
+      "type": "string",
+      "enum": ["HACK", "FUN", "FIX", "HELP", "VIS"],
+      "description": "Declared mod category for fine-grained sandbox & risk-warning policy."
+    },
+    "sandbox": {
+      "anyOf": [
+        { "type": "boolean" },
+        { "type": "string", "enum": ["standard", "offline"] }
+      ],
+      "description": "Declared sandbox isolation switch (true/\"offline\" or false/\"standard\")."
+    },
+    "entry_script": {
+      "type": "string"
+    },
+    "native_entry": {
+      "type": "string",
+      "description": "Optional native library (.so/.dll/.dylib) paired with entry_script for hybrid native+Lua mods."
+    },
+    "asset_root": {
+      "type": "string"
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "depends": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": ["id"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "min_version": { "type": "string", "minLength": 1 },
+                  "version": { "type": "string", "minLength": 1 },
+                  "optional": { "type": "boolean" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "dependencies": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "object",
+                "required": ["id"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "min_version": { "type": "string", "minLength": 1 },
+                  "version": { "type": "string", "minLength": 1 },
+                  "optional": { "type": "boolean" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "required_binding_keys": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(symbol|rtti|vtable_slot|struct_offset|code_patch|data_rva):.+"
+      }
+    },
+    "provided_capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_.-]{1,95}$"
+      }
+    }
+  }
+}

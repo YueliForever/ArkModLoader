@@ -1,0 +1,8 @@
+{
+  "id": "ark.backend_router",
+  "name": "社区/测试服务器路由",
+  "version": "1.0.0",
+  "description": "可选将游戏认证与 API 请求前缀重定向至用户显式配置的社区或本地测试后端（不修改 .so，默认关闭）。",
+  "entry_script": "main.lua",
+  "capabilities": ["net_route", "net_observe"]
+}

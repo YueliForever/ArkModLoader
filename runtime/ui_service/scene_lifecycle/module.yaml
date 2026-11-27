@@ -1,0 +1,60 @@
+# ArkModLoader Runtime Module Manifest (scene_lifecycle)
+schema_version: 1
+id: scene_lifecycle
+kind: kernel
+layer: kernel
+factory: create_scene_lifecycle_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/ui_service/scene_lifecycle/include
+sources:
+  - runtime/ui_service/scene_lifecycle_service.cpp
+  - runtime/ui_service/scene_lifecycle_module.cpp
+public_depends:
+  - ui_bridge
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - ISceneDelegateRegistryPort
+  - ISceneLifecyclePort
+requires_ports:
+  - ITweenPort
+  - IUiBridgePort
+optional_ports:
+  - IRuntimeServicesRegistryPort
+required_binding_keys:
+  - rtti:ChapterSelectScene
+  - rtti:CourseGameResultScene
+  - rtti:CourseSelectScene
+  - rtti:FinaleSongIntroLayer
+  - rtti:GameScene
+  - rtti:HiddenSongIntroLayer
+  - rtti:MainMenuScene
+  - rtti:MapScene
+  - rtti:MapSelectScene
+  - rtti:NormalGameResultScene
+  - rtti:PartnerSelectDialog
+  - rtti:PauseLayer
+  - rtti:SettingsLayerV2
+  - rtti:SongSelectScene
+  - rtti:StartScene
+  - rtti:StorySceneV2
+  - rtti:TopBar
+  - rtti:VNScene
+  - rtti:WorldGameResultScene
+  - symbol:Gfx::texture_cache_get
+  - symbol:StartScene::StartScene
+  - symbol:cocos2d::Director::getInstance
+  - symbol:cocos2d::Director::pushScene
+  - symbol:cocos2d::Director::replaceScene
+  - symbol:cocos2d::Ref::autorelease
+  - symbol:cocos2d::Ref::release
+  - symbol:cocos2d::Scene::Scene
+  - symbol:cocos2d::TextureCache::removeUnusedTextures
+  - "symbol:operator new@plt"
+provided_capabilities:
+  - custom_scenes
+core_facets:
+  - hook
+  - rtti

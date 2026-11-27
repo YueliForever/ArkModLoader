@@ -1,0 +1,16 @@
+{
+  "id": "demo.special_challenge_resonance",
+  "name": "Special Challenge: Resonance Overdrive (Demo)",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "enabled": true,
+  "priority": 120,
+  "entry_script": "main.lua",
+  "asset_root": "assets",
+  "capabilities": [
+    "vfs_overlay",
+    "hud_overlay",
+    "custom_chart",
+    "anomaly_visual"
+  ]
+}

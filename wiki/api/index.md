@@ -1,0 +1,95 @@
+# 双端 SDK API 总览与约定
+
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
+
+::: warning 内部测试版说明（`1.0.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：44 个命名空间、720 个函数（621 标注 stable / 84 experimental / 15 deprecated）、16 个根常量
+- **原生 C-ABI（`v2.0`）**：23 张接口表、397 个 C 函数、98 个结构体、16 个枚举
+- **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
+:::
+
+---
+
+## 一、API 导航索引
+
+### Lua 5.4.7 SDK（按功能域分组）
+
+| 文档页面 | 包含命名空间 | 说明 |
+| :--- | :--- | :--- |
+| [核心、事件与场景](/api/lua-core-events) | `ark`, `ark.events`, `ark.scenes`, `ark.registry`, `ark.hooks`, `ark.mods`, `ark.json` | 版本与沙箱查询、生命周期事件、场景句柄、反射、Hook 仲裁、跨 Mod 通信、JSON |
+| [玩法、时间轴与输入](/api/lua-gameplay) | `ark.game`, `ark.play`, `ark.results`, `ark.input_pipeline`, `ark.anomaly` | 打歌遥测、Seek/倍速/A-B 练习、3D 轨道与相机、判定框绘制、输入手势、异常演出 |
+| [曲库、谱面与自定义音符](/api/lua-charts-notes) | `ark.catalog`, `ark.charts`, `ark.aff`, `ark.chart_pipeline`, `ark.notes`, `ark.song_select`, `ark.unlocks` | 自制曲注册、AFF AST 读写、4 阶段谱面编译钩子、自定义音符、选曲视图控制 |
+| [UI、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.anim`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
+| [音频、VFS 与存储设置](/api/lua-audio-storage) | `ark.audio`, `ark.vfs`, `ark.storage`, `ark.settings`, `ark.mod_settings`, `ark.history`, `ark.profile` | FMOD 音频与 SFX 解析器、VFS 挂载、每 Mod 存储、设置页与私人 2 级配置 |
+| [剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 由独立第一方扩展提供的剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
+| [平台、网络、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.ipc`, `ark.manager` | Android 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、本地回环 IPC、管理器接口 |
+
+### 原生 C-ABI v2.0 & C++20 SDK
+
+| 文档页面 | 涵盖内容 |
+| :--- | :--- |
+| [C-ABI v2.0 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
+| [宿主内核接口表 (7 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
+| [运行时服务接口表 (11 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
+| [第一方扩展接口表 (5 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI` |
+| [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
+
+---
+
+## 二、通用标记说明
+
+### 1. 稳定性等级 (`Stability`, ADR-003)
+- <span class="ark-badge ark-badge-stable">stable</span> **stable**：常规接口，尽量在 `loader_api ^1.x` 内保持向后兼容（内测期间仍建议留意更新日志）。
+- <span class="ark-badge ark-badge-experimental">experimental</span> **experimental**：实验接口，需在 `mod.json` 显式声明 `"experimental_apis": true`。
+- <span class="ark-badge ark-badge-deprecated">deprecated</span> **deprecated**：历史兼容接口（如 `ark.anim.*` 已由 `ark.live_art.*` 替代），不建议新代码继续使用。
+
+### 2. 沙箱层级 (`Tier`)
+- `standard`：标准模式与离线模式均可调用。
+- <span class="ark-badge ark-badge-offline">offline</span>：仅在离线沙箱（`ARK_SANDBOX_OFFLINE`）下生效。
+- <span class="ark-badge ark-badge-privileged">privileged</span>：需在 `permissions` 中声明并获授权。
+
+### 3. 线程亲和性 (`Thread`)
+- `main_gl`：需在 Cocos2d-x GL 主线程调用。
+- `any`：可在任意回调中调用。
+
+### 4. 运行时能力探测示例
+
+```lua
+local ver = ark.get_version()         -- "1.0.0-alpha"
+local bid = ark.get_build_id()
+local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
+
+local hp = ark.registry.host_profile()
+if hp and hp.capability_statuses and hp.capability_statuses.gameplay_camera then
+    local cam = hp.capability_statuses.gameplay_camera
+    if not cam.active then
+        ark.log("warn", "3D 相机能力已降级: " .. tostring(cam.reason))
+    end
+end
+
+local meta = ark.registry.api_metadata("ark.game", "stable")
+```
+
+---
+
+## 三、Lua 根常量 (`ark.*`)
+
+| 常量名 | 类型 | 语义说明 |
+| :--- | :---: | :--- |
+| `ark.JUDGE_MAX_PURE` | `integer` (`0`) | 音符判定：大 Pure（±25ms） |
+| `ark.JUDGE_PURE` | `integer` (`1`) | 音符判定：小 Pure（±50ms） |
+| `ark.JUDGE_FAR` | `integer` (`2`) | 音符判定：Far（±100ms） |
+| `ark.JUDGE_LOST` | `integer` (`3`) | 音符判定：Lost（漏击） |
+| `ark.EARLY_LATE_NONE` | `integer` (`0`) | 偏差方向：无（精确或 Lost） |
+| `ark.EARLY_LATE_EARLY` | `integer` (`1`) | 偏差方向：Early（偏早） |
+| `ark.EARLY_LATE_LATE` | `integer` (`2`) | 偏差方向：Late（偏晚） |
+| `ark.CAP_LOCAL_IPC` | `integer` | 权限位标志：`local_ipc` |
+| `ark.CAP_AUDIO_CONTROL` | `integer` | 权限位标志：`audio_control` |
+| `ark.CAP_SONG_SELECT` | `integer` | 权限位标志：`song_select` |
+| `ark.CAP_NET_ROUTE` | `integer` | 权限位标志：`net_route` |
+| `ark.CAP_NATIVE_HOOK` | `integer` | 权限位标志：`native_hook` |
+| `ark.CAP_PLATFORM_UI` | `integer` | 权限位标志：`platform_ui` |
+| `ark.CAP_FILE_IMPORT` | `integer` | 权限位标志：`file_import` |
+| `ark.CAP_TIMELINE_CONTROL` | `integer` | 权限位标志：`timeline_control` |
+| `ark.CAP_COMMUNITY_SERVER` | `integer` | 权限位标志：`community_server` |

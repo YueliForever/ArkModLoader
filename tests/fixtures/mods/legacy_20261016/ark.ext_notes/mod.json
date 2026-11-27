@@ -1,0 +1,9 @@
+{
+  "id": "ark.ext_notes",
+  "name": "扩展音符",
+  "version": "0.3.4",
+  "description": "离线 3D 纹理 Flick、宽键 LongNote/LongHold 与纹理带状 ArcHold 扩展音符。",
+  "entry_script": "main.lua",
+  "asset_root": "assets",
+  "capabilities": ["custom_chart", "vfs_overlay"]
+}

@@ -1,0 +1,631 @@
+# ArkModLoader SDK Contract IDL — Domain: replay
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: replay
+summary: "Deterministic Replay Recorder, Offline Playback & Ghost Pace Delta"
+stability: stable
+c_api:
+  header: ark_replay_api.h
+  guard: ARK_REPLAY_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: replay
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_REPLAY_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_REPLAY_API_NAME
+      value: "\"replay\""
+    - kind: macro
+      name: ARK_REPLAY_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_REPLAY_TOPIC_GHOST_PACE
+      value: "\"ark.replay.ghost_pace\""
+    - kind: macro
+      name: ARK_REPLAY_TAG_GHOST_PACE
+      value: "0x41524750u"
+    - kind: struct
+      name: ArkGhostPaceSnapshot
+      fields:
+        - name: active
+          type: bool
+        - name: time_ms
+          type: int32_t
+        - name: live_score
+          type: int32_t
+        - name: ghost_score
+          type: int32_t
+        - name: score_delta
+          type: int32_t
+        - name: live_ex_score
+          type: int32_t
+        - name: ghost_ex_score
+          type: int32_t
+        - name: ex_delta
+          type: int32_t
+        - name: live_combo
+          type: int32_t
+        - name: ghost_combo
+          type: int32_t
+        - name: combo_delta
+          type: int32_t
+        - name: ghost_hp
+          type: float
+        - name: progress_ratio
+          type: float
+        - name: pace_sign
+          type: int32_t
+        - name: ghost_max_pure
+          type: int32_t
+        - name: ghost_pure
+          type: int32_t
+        - name: ghost_far
+          type: int32_t
+        - name: ghost_lost
+          type: int32_t
+        - name: ghost_id
+          type: char
+          array: "128"
+        - name: ghost_label
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkReplayPlaybackSnapshot
+      fields:
+        - name: active
+          type: bool
+        - name: free_camera
+          type: bool
+        - name: time_ms
+          type: int32_t
+        - name: duration_ms
+          type: int32_t
+        - name: difficulty
+          type: int32_t
+        - name: expected_score
+          type: int32_t
+        - name: expected_combo
+          type: int32_t
+        - name: expected_hp
+          type: float
+        - name: touch_cursor
+          type: size_t
+        - name: judge_cursor
+          type: size_t
+        - name: replay_id
+          type: char
+          array: "128"
+        - name: song_id
+          type: char
+          array: "128"
+    - kind: api_table
+      name: ArkReplayAPI
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.replay.is_ready
+        - name: set_auto_record
+          return_type: void
+          params: "bool enabled"
+          lua_equiv: ark.replay.set_auto_record
+        - name: is_auto_record_enabled
+          return_type: bool
+          params: void
+          lua_equiv: ark.replay.is_auto_record
+        - name: is_recording
+          return_type: bool
+          params: void
+          lua_equiv: ark.replay.is_recording
+        - name: start_recording
+          return_type: bool
+          params: "const char* song_id, int32_t difficulty"
+          lua_equiv: ark.replay.start_recording
+        - name: stop_and_save_recording
+          return_type: bool
+          params: "char* out_replay_id, size_t out_cap"
+          lua_equiv: ark.replay.stop_recording
+        - name: start_playback
+          return_type: bool
+          params: "const char* mod_id, const char* replay_id, bool launch_song, bool free_camera"
+          lua_equiv: ark.replay.start_playback
+        - name: stop_playback
+          return_type: void
+          params: void
+          lua_equiv: ark.replay.stop_playback
+        - name: seek_playback
+          return_type: bool
+          params: "int32_t target_ms"
+          lua_equiv: ark.replay.seek_playback
+        - name: set_free_camera
+          return_type: bool
+          params: "bool enabled"
+          lua_equiv: ark.replay.set_free_camera
+        - name: get_playback_snapshot
+          return_type: bool
+          params: "ArkReplayPlaybackSnapshot* out_snapshot"
+          lua_equiv: ark.replay.get_playback_state
+        - name: set_auto_pb_ghost
+          return_type: void
+          params: "bool enabled"
+          lua_equiv: ark.replay.set_auto_pb_ghost
+        - name: set_ghost_hud_enabled
+          return_type: void
+          params: "bool enabled"
+          lua_equiv: ark.replay.set_ghost_hud_enabled
+        - name: load_ghost
+          return_type: bool
+          params: "const char* mod_id, const char* replay_id, const char* label"
+          lua_equiv: ark.replay.load_ghost
+        - name: clear_ghost
+          return_type: void
+          params: void
+          lua_equiv: ark.replay.clear_ghost
+        - name: get_ghost_pace
+          return_type: bool
+          params: "ArkGhostPaceSnapshot* out_snapshot"
+          lua_equiv: ark.replay.get_ghost_pace
+        - name: get_pb_replay_id
+          return_type: bool
+          params: "const char* song_id, int32_t difficulty, char* out_replay_id, size_t out_cap"
+          lua_equiv: ark.replay.get_pb
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  codecs:
+    encoders:
+      - name: encode_replay_summary
+        source: extensions/replay/replay_lua_bridge.cpp
+        cpp_type: ReplaySummary
+        fields:
+          - [integer, format_version, format_version]
+          - [string, replay_id, replay_id]
+          - [string, song_id, song_id]
+          - [integer, difficulty, difficulty]
+          - [integer, recorded_at, recorded_at_unix]
+          - [integer, duration_ms, duration_ms]
+          - [integer, chart_revision, chart_revision]
+          - [string_array, active_modifiers, active_modifiers]
+          - [integer, total_score, total_score]
+          - [integer, ex_score, ex_score]
+          - [integer, max_combo, max_combo]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [number, final_hp, final_hp]
+          - [bool, cleared, cleared]
+          - [number, mean_delta_ms, mean_delta_ms]
+          - [number, unstable_rate, unstable_rate]
+          - [integer, touch_count, touch_count]
+          - [integer, judge_count, judge_count]
+      - name: encode_ghost_pace
+        source: extensions/replay/replay_lua_bridge.cpp
+        cpp_type: ArkGhostPaceSnapshot
+        fields:
+          - [bool, active, active]
+          - [string, ghost_id, ghost_id]
+          - [string, ghost_label, ghost_label]
+          - [integer, time_ms, time_ms]
+          - [integer, live_score, live_score]
+          - [integer, ghost_score, ghost_score]
+          - [integer, score_delta, score_delta]
+          - [integer, live_ex_score, live_ex_score]
+          - [integer, ghost_ex_score, ghost_ex_score]
+          - [integer, ex_delta, ex_delta]
+          - [integer, live_combo, live_combo]
+          - [integer, ghost_combo, ghost_combo]
+          - [integer, combo_delta, combo_delta]
+          - [number, ghost_hp, ghost_hp]
+          - [number, progress_ratio, progress_ratio]
+          - [integer, pace_sign, pace_sign]
+          - [convert, pace_status, pace_status_name, pace_sign, cstr]
+          - [integer, ghost_max_pure, ghost_max_pure]
+          - [integer, ghost_pure, ghost_pure]
+          - [integer, ghost_far, ghost_far]
+          - [integer, ghost_lost, ghost_lost]
+  namespaces:
+    - path: replay
+      since: "0.6"
+      doc: "Replay recording, playback, rewind, and ghost pace comparison"
+      source_files:
+        - extensions/replay/replay_lua_bridge.cpp
+      c_abi_table: ArkReplayAPI
+      registrations:
+        - id: replay
+          source: extensions/replay/replay_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->mod_context()"
+      functions:
+        - name: is_ready
+          c_fn: lua_replay_is_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.is_ready
+          bind:
+            constant_result: true
+            result: bool
+        - name: set_auto_record
+          c_fn: lua_replay_set_auto_record
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.set_auto_record
+          bind:
+            method: set_auto_record
+            args: [[bool, 1, false]]
+            result: void
+        - name: is_auto_record
+          c_fn: lua_replay_is_auto_record
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.is_auto_record_enabled
+          bind:
+            method: is_auto_record_enabled
+            result: bool
+        - name: is_recording
+          c_fn: lua_replay_is_recording
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.is_recording
+          bind:
+            method: is_recording
+            result: bool
+        - name: start_recording
+          c_fn: lua_replay_start_recording
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.start_recording
+          bind:
+            method: start_recording
+            args: [[string_view, 1], [i32, 2, 2], [u64, 3, 0], [ext_call, snapshot_active_modifiers]]
+            result: bool_error
+        - name: stop_recording
+          c_fn: lua_replay_stop_recording
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.stop_and_save_recording
+          bind:
+            method: stop_recording
+            args: [[bool, 1, true]]
+            result: optional_encoder
+            encoder: encode_replay_summary
+        - name: list
+          c_fn: lua_replay_list
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_replays
+            args: [[opt_string_view, 1, ""], [opt_i32_checked, 2, -1]]
+            result: array
+            encoder: encode_replay_summary
+        - name: get
+          c_fn: lua_replay_get
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: load_replay
+            args: [[string_view, 1]]
+            result: optional_record
+            fields:
+              - [encoder, summary, encode_replay_summary, summary]
+              - [size, touch_count, touches]
+              - [size, judge_count, judgements]
+              - [size, checkpoint_count, checkpoints]
+        - name: delete
+          c_fn: lua_replay_delete
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: delete_replay
+            args: [[string_view, 1]]
+            result: bool
+        - name: get_pb
+          c_fn: lua_replay_get_pb
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.get_pb_replay_id
+          bind:
+            method: get_pb_replay_id_str
+            args: [[string_view, 1], [i32, 2, 2]]
+            result: optional_string
+        - name: start_playback
+          c_fn: lua_replay_start_playback
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.start_playback
+          bind:
+            method: start_playback
+            args:
+              - [owner]
+              - [string_view, 1]
+              - - opt_table_struct
+                - 2
+                - ReplayPlaybackOptions
+                - - [bool, launch_song, launch_song, "cpp:keep"]
+                  - [bool, free_camera, free_camera, "cpp:keep"]
+                  - [i32, start_ms, start_ms, "cpp:keep"]
+            read_order: [2, 3, 1]
+            result: bool_error
+        - name: stop_playback
+          c_fn: lua_replay_stop_playback
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.stop_playback
+          bind:
+            method: stop_playback
+            result: void
+        - name: seek_playback
+          c_fn: lua_replay_seek_playback
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.seek_playback
+          bind:
+            method: seek_playback
+            args: [[i32, 1]]
+            result: bool_error
+        - name: set_free_camera
+          c_fn: lua_replay_set_free_camera
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.set_free_camera
+          bind:
+            method: set_free_camera
+            args: [[bool, 1, false]]
+            result: bool_error
+        - name: set_free_camera_pose
+          c_fn: lua_replay_set_free_camera_pose
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_free_camera_pose
+            args:
+              - - table_struct
+                - 1
+                - FreeCameraPose
+                - - [raw_float, pos_x, pos_x, 0.0]
+                  - [raw_float, pos_y, pos_y, 0.0]
+                  - [raw_float, pos_z, pos_z, 0.0]
+                  - [raw_float, rot_x, rot_x, 0.0]
+                  - [raw_float, rot_y, rot_y, 0.0]
+                  - [raw_float, rot_z, rot_z, 0.0]
+            result: bool_error
+        - name: get_playback_state
+          c_fn: lua_replay_get_playback_state
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.get_playback_snapshot
+          bind:
+            method: playback_state
+            result: record
+            fields:
+              - [bool, active, active]
+              - [bool, free_camera, free_camera]
+              - [string, replay_id, replay_id]
+              - [string, song_id, song_id]
+              - [integer, difficulty, difficulty]
+              - [integer, time_ms, time_ms]
+              - [integer, duration_ms, duration_ms]
+              - [integer, expected_score, expected_score]
+              - [integer, expected_combo, expected_combo]
+              - [number, expected_hp, expected_hp]
+              - [integer, touch_cursor, touch_cursor]
+              - [integer, judge_cursor, judge_cursor]
+              - - inline_array
+                - active_touches
+                - active_touches
+                - - [integer, id, touch_id]
+                  - [number, x, x]
+                  - [number, y, y]
+        - name: set_auto_pb_ghost
+          c_fn: lua_replay_set_auto_pb_ghost
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.set_auto_pb_ghost
+          bind:
+            method: set_auto_pb_ghost
+            args: [[bool, 1, false]]
+            result: void
+        - name: is_auto_pb_ghost
+          c_fn: lua_replay_is_auto_pb_ghost
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: is_auto_pb_ghost_enabled
+            result: bool
+        - name: set_ghost_hud_enabled
+          c_fn: lua_replay_set_ghost_hud_enabled
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.set_ghost_hud_enabled
+          bind:
+            method: set_ghost_hud_enabled
+            args: [[bool, 1, false]]
+            result: void
+        - name: is_ghost_hud_enabled
+          c_fn: lua_replay_is_ghost_hud_enabled
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: is_ghost_hud_enabled
+            result: bool
+        - name: load_ghost
+          c_fn: lua_replay_load_ghost
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.load_ghost
+          bind:
+            method: load_ghost
+            args: [[owner], [string_view, 1], [opt_string_view, 2, ""]]
+            read_order: [2, 3, 1]
+            result: bool_error
+        - name: clear_ghost
+          c_fn: lua_replay_clear_ghost
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.clear_ghost
+          bind:
+            method: clear_ghost
+            result: void
+        - name: get_ghost_pace
+          c_fn: lua_replay_get_ghost_pace
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkReplayAPI.get_ghost_pace
+          bind:
+            method: get_ghost_pace
+            out_param: ArkGhostPaceSnapshot
+            result: encoder
+            encoder: encode_ghost_pace
+        - name: on_ghost_update
+          c_fn: lua_replay_on_ghost_update
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: add_ghost_update_listener
+            needs_ctx: true
+            args: [[owner], [retained_callback, 1]]
+            read_order: [2, 1]
+            result: integer
+        - name: off_ghost_update
+          c_fn: lua_replay_off_ghost_update
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: remove_ghost_update_listener
+            args: [[u64, 1]]
+            result: bool
+        - name: on_replay_recorded
+          c_fn: lua_replay_on_replay_recorded
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: add_replay_recorded_listener
+            needs_ctx: true
+            args: [[owner], [retained_callback, 1]]
+            read_order: [2, 1]
+            result: integer
+        - name: off_replay_recorded
+          c_fn: lua_replay_off_replay_recorded
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: remove_replay_recorded_listener
+            args: [[u64, 1]]
+            result: bool

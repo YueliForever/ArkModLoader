@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://arkmodloader.local/schemas/binding_profile.schema.json",
+  "title": "ArkModLoader Multi-Build-ID Binding Profile (Schema v2)",
+  "description": "Validates verified game binary binding profiles under bindings/profiles/*.profile.json.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "profile_id",
+    "platform",
+    "arch",
+    "build_id",
+    "game_version",
+    "rtti_aliases",
+    "platform_symbols",
+    "vtable_slots",
+    "struct_offsets",
+    "symbols",
+    "code_patches"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "profile_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{2,95}$"
+    },
+    "platform": {
+      "type": "string",
+      "enum": ["android-arm64", "ios-arm64"]
+    },
+    "arch": {
+      "type": "string",
+      "enum": ["arm64-v8a", "arm64"]
+    },
+    "build_id": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{32,64}$"
+    },
+    "game_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "review_required": {
+      "type": "boolean"
+    },
+    "rtti_aliases": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "platform_symbols": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "vtable_slots": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "struct_offsets": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "data_rvas": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          { "type": "integer", "minimum": 0 },
+          { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" }
+        ]
+      }
+    },
+    "symbols": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["rva", "bytes"],
+        "additionalProperties": false,
+        "properties": {
+          "rva": {
+            "anyOf": [
+              { "type": "integer", "minimum": 0 },
+              { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" }
+            ]
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{2}(\\s+[0-9a-fA-F]{2})*)?$"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "relocation": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "code_patches": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["sites"],
+        "additionalProperties": false,
+        "properties": {
+          "disabled": {
+            "type": "boolean"
+          },
+          "sites": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["symbol", "word_offset", "expected_word", "replacement_word"],
+              "additionalProperties": false,
+              "properties": {
+                "symbol": { "type": "string", "minLength": 1 },
+                "word_offset": { "type": "integer", "minimum": 0 },
+                "expected_word": {
+                  "anyOf": [
+                    { "type": "integer", "minimum": 0 },
+                    { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                  ]
+                },
+                "replacement_word": {
+                  "anyOf": [
+                    { "type": "integer", "minimum": 0 },
+                    { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1 @@
+{"repo_schema":1,"repository_id":"ark.fuzz","name":"Fuzz Repo","base_url":"https://mods.example.org","packages":[{"package_type":"mod","id":"demo.seed","name":"Seed","version":"1.0.0","loader_api":"^1.0.0","download_url":"https://mods.example.org/demo.amod","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size_bytes":128}]}

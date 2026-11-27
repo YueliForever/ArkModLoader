@@ -1,0 +1,105 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "ark_api.h"
+
+namespace ark::runtime {
+
+/**
+ * Two-Tier Score Isolation Policy for Custom Songs:
+ *  - NotSaved  : All runs on protected custom songs latch NOT SAVED (no local SQLite save)
+ *                and block online submission & cloud sync.
+ *  - LocalOnly : Clean (unmodified) runs on custom songs retain local SQLite best scores & clear
+ *                lamps on Song Select while strictly blocking online submission and stripping
+ *                custom IDs from cloud sync exports.
+ */
+enum class CustomSongScorePolicy : uint8_t {
+    NotSaved  = 0,
+    LocalOnly = 1
+};
+
+struct CommunityIsolationPolicy {
+    bool active = false;
+    std::string server_id;
+    std::string api_origin; /* Verified non-official origin (NEVER *.lowiro.com) */
+    bool allow_custom_song_scores = false;
+    bool allow_modified_gameplay_scores = false;
+    bool allow_cloud_sync_custom_songs = false;
+};
+
+struct IsolationRuntimeStatus {
+    bool online_eligible_hooked = false;
+    bool normal_submit_hooked = false;
+    size_t result_submits_hooked = 0;
+    bool http_send_guard_hooked = false;
+    bool cloud_scores_hooked = false;
+    bool cloud_clears_hooked = false;
+    size_t result_builders_hooked = 0;
+    bool sqlite_ready = false;
+    size_t pending_purge_count = 0;
+    CustomSongScorePolicy custom_song_policy = CustomSongScorePolicy::NotSaved;
+    ArkSandboxMode sandbox_mode = ARK_SANDBOX_STANDARD;
+    ArkNetworkMode network_mode = ARK_NET_MODE_OFFICIAL;
+    bool community_mode_active = false;
+};
+
+/**
+ * Narrow Pure-Virtual Service Port for Sandbox & Official-Server Isolation (`isolation`).
+ */
+class ISandboxIsolationPort {
+public:
+    static constexpr std::string_view kPortName = "ISandboxIsolationPort";
+
+    virtual ~ISandboxIsolationPort() = default;
+
+    [[nodiscard]] virtual bool inline_hooks_installed() const noexcept = 0;
+    [[nodiscard]] virtual IsolationRuntimeStatus runtime_status() const = 0;
+    [[nodiscard]] virtual ArkSandboxMode sandbox_mode() const noexcept = 0;
+    [[nodiscard]] virtual ArkNetworkMode network_mode() const noexcept = 0;
+    virtual void set_network_mode(ArkNetworkMode mode, const CommunityIsolationPolicy& policy = {}) = 0;
+
+    virtual void set_custom_song_score_policy(CustomSongScorePolicy policy) = 0;
+    [[nodiscard]] virtual CustomSongScorePolicy custom_song_score_policy() const = 0;
+
+    virtual void set_official_song_ids(std::set<std::string> official_ids) = 0;
+    [[nodiscard]] virtual bool is_official_song(std::string_view song_id) const = 0;
+
+    virtual bool register_protected_song(std::string_view song_id, bool keep_local_scores = false) = 0;
+    virtual std::vector<bool> register_protected_songs_batch(
+        const std::vector<std::pair<std::string, bool>>& entries) = 0;
+    virtual bool unregister_protected_song(std::string_view song_id) = 0;
+    [[nodiscard]] virtual bool is_protected_song(std::string_view song_id) const = 0;
+
+    virtual void begin_gameplay_session_for_scene(void* scene_ptr) = 0;
+    virtual void begin_gameplay_session(std::string_view song_id, void* scene_ptr = nullptr) = 0;
+    virtual void end_gameplay_session() = 0;
+    [[nodiscard]] virtual std::string active_song_id() const = 0;
+
+    virtual void mark_session_modified(std::string_view reason) = 0;
+    virtual void latch_chart_not_saved(std::string_view reason) = 0;
+    virtual void set_force_not_saved(bool force) = 0;
+    [[nodiscard]] virtual bool is_session_modified() const = 0;
+    [[nodiscard]] virtual std::vector<std::string> modification_reasons() const = 0;
+
+    [[nodiscard]] virtual bool should_force_result_not_saved(std::string_view song_id = {}) const = 0;
+    [[nodiscard]] virtual bool should_block_online_submit(std::string_view song_id = {},
+                                                          uintptr_t return_rva = 0) const = 0;
+    [[nodiscard]] virtual bool should_block_http_score_upload(std::string_view target_url,
+                                                              std::string_view song_id = {}) const = 0;
+    [[nodiscard]] virtual bool should_exclude_from_cloud_sync(std::string_view song_id) const = 0;
+
+    virtual bool purge_custom_song_scores(const std::vector<std::string>& song_ids,
+                                          std::string* out_error = nullptr) = 0;
+    virtual size_t flush_pending_score_purges(std::string* out_error = nullptr) = 0;
+};
+
+[[nodiscard]] bool is_valid_custom_song_id(std::string_view song_id) noexcept;
+
+} // namespace ark::runtime

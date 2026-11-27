@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "id": "demo.judgement_bar",
+  "name": "实时判定条",
+  "version": "1.1.0",
+  "author": "ArkModLoader",
+  "description": "在打歌界面绘制 osu! 风格实时判定误差条，并显示当前 UR 与平均偏差，支持在空白校准场景中拖拽调整位置并保存。",
+  "loader_api": "^1.2.0",
+  "type": "VIS",
+  "sandbox": false,
+  "priority": 80,
+  "entry_script": "main.lua",
+  "permissions": ["hud_overlay"]
+}

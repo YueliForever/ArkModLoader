@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":3,"method":"dap.setBreakpoints","params":{"source":"demo.fuzz/main.lua","lines":[1,10,25]}}

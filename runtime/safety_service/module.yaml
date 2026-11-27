@@ -1,0 +1,14 @@
+# ArkModLoader Runtime Infrastructure Target Manifest (safety)
+schema_version: 1
+id: safety
+kind: library
+layer: infra
+cmake_target: ark_safety
+includes:
+  - runtime/safety_service/include
+sources:
+  - runtime/safety_service/crash_guard.cpp
+depends:
+  - data
+public_links:
+  - ark_fabric

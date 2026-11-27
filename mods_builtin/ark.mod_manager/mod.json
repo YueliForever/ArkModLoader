@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "id": "ark.mod_manager",
+  "name": "ArkModLoader Mod Manager",
+  "version": "1.0.0",
+  "loader_api": "^1.0.0",
+  "priority": -1000,
+  "enabled": true,
+  "asset_root": "assets",
+  "entry_script": "main.lua",
+  "experimental_apis": true,
+  "permissions": ["vfs_overlay", "hud_overlay", "file_import", "platform_ui"]
+}

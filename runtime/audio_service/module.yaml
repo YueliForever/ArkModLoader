@@ -1,0 +1,31 @@
+# ArkModLoader Runtime Module Manifest (audio)
+schema_version: 1
+id: audio
+kind: kernel
+layer: kernel
+factory: create_audio_module
+required_in_safe_mode: false
+boot_phase: 0
+includes:
+  - runtime/audio_service/include
+sources:
+  - runtime/audio_service/fmod_audio_service.cpp
+  - runtime/audio_service/audio_module.cpp
+depends:
+  - isolation
+  - ui_bridge
+order_depends:
+  - vfs
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IAudioPort
+provided_capabilities:
+  - audio_control
+  - sfx_path_resolver
+optional_ports:
+  - IRuntimeServicesRegistryPort
+core_facets:
+  - hook
+lua_registrars:
+  - audio

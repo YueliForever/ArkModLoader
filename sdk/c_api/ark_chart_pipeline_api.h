@@ -1,0 +1,90 @@
+#ifndef ARK_CHART_PIPELINE_API_H
+#define ARK_CHART_PIPELINE_API_H
+
+/* AUTO-GENERATED from sdk/idl/chart_pipeline.yaml via tools/sdk_idl.py (M8.6). */
+/* Do not edit manually; update the IDL and run `python tools/sdk_idl.py`. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ARK_CHART_PIPELINE_API_MOD_ID "ark"
+#define ARK_CHART_PIPELINE_API_NAME "chart_pipeline"
+#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 0u)
+
+typedef struct ArkTokenStreamOps {
+    bool (*peek_token_text)(void* token_stream, char* out_buf, size_t buf_size);
+    bool (*read_ident)(void* token_stream, const char* label, char* out_buf, size_t buf_size);
+    bool (*read_int)(void* token_stream, const char* label, int32_t* out_val);
+    bool (*read_float)(void* token_stream, const char* label, float* out_val);
+    bool (*expect_lparen)(void* token_stream);
+    bool (*expect_rparen)(void* token_stream);
+    bool (*expect_comma)(void* token_stream);
+    bool (*expect_semicolon)(void* token_stream);
+} ArkTokenStreamOps;
+
+typedef struct ArkTimingGroupProps {
+    int32_t anglex_tenths;
+    int32_t angley_tenths;
+    uint8_t has_trace_color;
+    uint8_t trace_r;
+    uint8_t trace_g;
+    uint8_t trace_b;
+    uint8_t override_solid_arc_color;
+    uint8_t reserved[3];
+} ArkTimingGroupProps;
+
+typedef struct ArkTimingInjectionEvent {
+    int32_t timing_group;
+    int32_t time_ms;
+    float raw_bpm;
+    float beats_per_bar;
+    float scroll_speed;
+} ArkTimingInjectionEvent;
+
+typedef void* (*ArkNativeNoteParserFn)(void* token_stream, const char* keyword, const ArkTokenStreamOps* ops, void* user_data);
+typedef bool (*ArkNativeDirectiveFn)(void* ast_chart, const char* keyword, const char* const* args, size_t arg_count, void* user_data);
+typedef void (*ArkTimingGroupAttrFn)(void* ast_chart, int32_t group_index, const char* raw_attrs, ArkTimingGroupProps* io_props, void* user_data);
+typedef void (*ArkLogicPreBuildFn)(void* logic_chart, void* ast_chart, uint32_t parse_mode, void* user_data);
+typedef void (*ArkLogicPostBuildFn)(void* logic_chart, void* ast_chart, uint32_t parse_mode, void* user_data);
+typedef void (*ArkChartLifetimeFn)(void* ptr, void* user_data);
+typedef void (*ArkRenderArcTapBuiltFn)(void* render_arctap, void* logic_arctap, void* logic_chart, void* user_data);
+typedef float (*ArkNoteOpacityFn)(void* logic_note, int32_t progress_z, uint8_t note_kind, void* user_data);
+
+typedef struct ArkChartPipelineAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    bool (*is_ready)(void);
+    bool (*set_extended_ast_mode)(const char* mod_id, bool enabled);
+    uint64_t (*register_note_parser)(const char* mod_id, const char* keyword, ArkNativeNoteParserFn fn, void* user_data);
+    uint64_t (*register_directive)(const char* mod_id, const char* keyword, ArkNativeDirectiveFn fn, void* user_data);
+    uint64_t (*register_timinggroup_hook)(const char* mod_id, ArkTimingGroupAttrFn fn, void* user_data);
+    uint64_t (*register_logic_pre_build)(const char* mod_id, int32_t priority, ArkLogicPreBuildFn fn, void* user_data);
+    uint64_t (*register_logic_post_build)(const char* mod_id, int32_t priority, ArkLogicPostBuildFn fn, void* user_data);
+    uint64_t (*register_ast_destroy)(const char* mod_id, ArkChartLifetimeFn fn, void* user_data);
+    uint64_t (*register_chart_destroy)(const char* mod_id, ArkChartLifetimeFn fn, void* user_data);
+    uint64_t (*register_render_arctap_hook)(const char* mod_id, ArkRenderArcTapBuiltFn fn, void* user_data);
+    uint64_t (*register_note_opacity_hook)(const char* mod_id, ArkNoteOpacityFn fn, void* user_data);
+    bool (*unregister_callback)(const char* mod_id, uint64_t handle);
+    void (*unregister_mod)(const char* mod_id);
+    bool (*set_ast_flag)(void* ast_chart, const char* flag_key, bool value);
+    bool (*get_chart_flag)(void* logic_chart, const char* flag_key);
+    bool (*set_note_props)(void* logic_chart, void* logic_note, const ArkTimingGroupProps* props);
+    bool (*set_note_maya_hidden)(void* logic_chart, void* logic_note, bool hidden);
+    bool (*set_note_arctap_scale_x)(void* logic_chart, void* logic_arctap, float scale_x);
+    bool (*inject_timing_events)(void* logic_chart, const ArkTimingInjectionEvent* events, size_t count);
+    bool (*resolve_note_position)(void* ast_lane_num, bool mirror, float* out_x, float* out_y, float* out_lane);
+    void* (*parse_synthetic_aff)(const char* aff_text, uint32_t parse_mode);
+    void (*destroy_synthetic_ast)(void* ast_chart);
+} ArkChartPipelineAPI;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ARK_CHART_PIPELINE_API_H */

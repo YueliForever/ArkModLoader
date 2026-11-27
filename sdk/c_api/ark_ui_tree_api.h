@@ -1,0 +1,144 @@
+#ifndef ARK_UI_TREE_API_H
+#define ARK_UI_TREE_API_H
+
+/* AUTO-GENERATED from sdk/idl/ui_tree.yaml via tools/sdk_idl.py (M8.6). */
+/* Do not edit manually; update the IDL and run `python tools/sdk_idl.py`. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ARK_UI_TREE_API_MOD_ID "ark"
+#define ARK_UI_TREE_API_NAME "ui_tree"
+#define ARK_UI_TREE_API_VERSION 0x00010002u
+
+typedef struct ArkUiVisibleRect {
+    float origin_x;
+    float origin_y;
+    float width;
+    float height;
+} ArkUiVisibleRect;
+
+typedef struct ArkUiNodeInfo {
+    void* node_ptr;
+    void* parent_ptr;
+    char rtti_class[128];
+    char name[128];
+    int32_t tag;
+    int32_t local_z;
+    uint32_t child_count;
+    float x;
+    float y;
+    float z;
+    float scale_x;
+    float scale_y;
+    float scale_z;
+    float rotation;
+    float skew_x;
+    float skew_y;
+    float anchor_x;
+    float anchor_y;
+    float width;
+    float height;
+    uint8_t opacity;
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t visible;
+    uint8_t is_widget;
+    uint8_t is_layout;
+    uint8_t touch_enabled;
+} ArkUiNodeInfo;
+
+typedef void (*ArkCsbLoadCallback)(const char* csb_path, void* root_node, void* user_data);
+typedef void (*ArkUiButtonClickFn)(void* user_data);
+typedef void (*ArkTweenCompleteFn)(void* user_data);
+
+typedef struct ArkTweenHandleSpec {
+    uint64_t node_handle;
+    uint32_t prop;
+    uint32_t ease;
+    float from_x;
+    float from_y;
+    float to_x;
+    float to_y;
+    float duration_sec;
+    float delay_sec;
+    int32_t repeat_count;
+    uint8_t ping_pong;
+    uint8_t has_from;
+    uint8_t reserved[2];
+    ArkTweenCompleteFn on_complete;
+    void* user_data;
+} ArkTweenHandleSpec;
+
+typedef struct ArkUiTreeAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    bool (*is_ready)(void);
+    bool (*is_csb_hook_installed)(void);
+    void* (*get_running_scene)(void);
+    bool (*inspect_node)(void* cocos_node, ArkUiNodeInfo* out_info);
+    void* (*find_by_path)(void* root_node, const char* path_expr);
+    void* (*find_by_tag)(void* root_node, int32_t tag, int32_t max_depth);
+    void* (*find_by_rtti)(void* root_node, const char* rtti_substr, int32_t max_depth);
+    bool (*reparent_node)(void* cocos_node, void* new_parent, int32_t z_order);
+    void* (*clone_widget)(void* cocos_widget);
+    bool (*set_name)(void* cocos_node, const char* name);
+    bool (*set_tag)(void* cocos_node, int32_t tag);
+    bool (*set_skew)(void* cocos_node, float skew_x, float skew_y);
+    bool (*set_widget_enabled)(void* cocos_widget, bool enabled);
+    bool (*set_widget_touch_enabled)(void* cocos_widget, bool enabled);
+    bool (*set_layout_clipping)(void* cocos_layout, bool enabled);
+    void* (*create_node)(void);
+    void* (*create_layout)(float width, float height, bool clipping);
+    void* (*create_clipping_node)(void* stencil_node);
+    void* (*create_scale9_sprite)(void);
+    uint64_t (*register_csb_callback)(const char* mod_id, const char* path_pattern, int32_t priority, ArkCsbLoadCallback cb, void* user_data);
+    bool (*unregister_csb_callback)(const char* mod_id, uint64_t handle);
+    void (*unregister_mod)(const char* mod_id);
+    bool (*get_visible_rect)(ArkUiVisibleRect* out_rect);
+    bool (*is_handle_valid)(uint64_t node_handle);
+    uint64_t (*create_draw_node)(const char* mod_id, uint64_t parent_handle, int32_t z_order);
+    bool (*draw_solid_rect)(uint64_t draw_node_handle, float x, float y, float w, float h, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    bool (*draw_rect)(uint64_t draw_node_handle, float x, float y, float w, float h, float border_width, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    uint64_t (*create_label)(const char* mod_id, uint64_t parent_handle, const char* text, float font_scale, int32_t z_order);
+    bool (*set_handle_position)(uint64_t node_handle, float x, float y);
+    bool (*set_handle_text)(uint64_t label_handle, const char* text);
+    bool (*remove_handle_node)(uint64_t node_handle);
+    uint64_t (*create_container_handle)(const char* mod_id, uint64_t parent_handle, int32_t z_order);
+    uint64_t (*create_sprite_handle)(const char* mod_id, uint64_t parent_handle, const char* texture_path, int32_t z_order);
+    uint64_t (*create_native_button_handle)(const char* mod_id, uint64_t parent_handle, const char* normal_tex, const char* pressed_tex, int32_t z_order, ArkUiButtonClickFn on_click, void* user_data);
+    bool (*draw_line)(uint64_t draw_node_handle, float x1, float y1, float x2, float y2, float thickness, uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+    bool (*set_handle_scale)(uint64_t node_handle, float sx, float sy);
+    bool (*set_handle_rotation)(uint64_t node_handle, float degrees);
+    bool (*set_handle_anchor)(uint64_t node_handle, float ax, float ay);
+    bool (*set_handle_opacity)(uint64_t node_handle, uint8_t opacity);
+    bool (*set_handle_visible)(uint64_t node_handle, bool visible);
+    bool (*is_handle_visible)(uint64_t node_handle, bool* out_visible);
+    bool (*set_handle_skew)(uint64_t node_handle, float skew_x, float skew_y);
+    bool (*set_handle_sprite_texture)(uint64_t node_handle, const char* texture_path);
+    bool (*size_handle_sprite)(uint64_t node_handle, float width, float height);
+    bool (*set_handle_transform_3d)(uint64_t node_handle, uint32_t transform_kind, float x, float y, float z);
+    size_t (*get_handle_children)(uint64_t parent_handle, uint64_t* out_handles, size_t capacity);
+    void* (*raw_node_of)(uint64_t node_handle);
+    void* (*owner_scene_of)(uint64_t node_handle);
+    uint64_t (*wrap_mod_node)(const char* mod_id, void* native_ptr, void* owner_scene, uint64_t parent_handle);
+    uint64_t (*wrap_borrowed_node)(void* native_ptr, void* owner_scene);
+    bool (*add_child_raw)(void* parent_ptr, void* child_ptr, int32_t z_order);
+    uint64_t (*start_tween)(const ArkTweenHandleSpec* spec);
+    bool (*cancel_tween)(uint64_t tween_handle);
+    uint64_t (*fx_fade)(uint64_t node_handle, uint8_t from_alpha, uint8_t to_alpha, float duration_sec, uint32_t ease);
+    uint64_t (*fx_move)(uint64_t node_handle, float target_x, float target_y, float duration_sec, uint32_t ease);
+} ArkUiTreeAPI;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ARK_UI_TREE_API_H */

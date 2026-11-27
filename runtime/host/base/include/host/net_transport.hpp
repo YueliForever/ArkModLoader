@@ -1,0 +1,62 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "ark_api.h"
+
+namespace ark::runtime {
+
+inline std::string_view network_mode_name(ArkNetworkMode mode) noexcept {
+    switch (mode) {
+        case ARK_NET_MODE_OFFICIAL:  return "official";
+        case ARK_NET_MODE_COMMUNITY: return "community";
+        case ARK_NET_MODE_OFFLINE:   return "offline";
+    }
+    return "official";
+}
+
+struct NetRequest {
+    std::string endpoint;
+    std::string method = "GET";
+    std::string path;
+    std::string body;
+
+    /* Extended HTTP & streaming download options */
+    std::string url; /* Optional full dynamic non-official URL (overrides endpoint+path) */
+    std::vector<std::pair<std::string, std::string>> headers;
+    bool follow_redirects = true;
+    uint32_t max_redirects = 5;
+    uint32_t connect_timeout_ms = 10000;
+    uint32_t read_timeout_ms = 30000;
+    uint32_t total_timeout_ms = 120000;
+    size_t max_body_bytes = 16u << 20; /* 16 MiB default for in-memory responses */
+    std::string download_path;         /* Non-empty: stream body directly to disk via atomic rename */
+    std::string expected_sha256;       /* Optional lowercase hex SHA-256 verification for downloads */
+    std::function<void(uint64_t bytes_received, int64_t total_bytes)> on_progress;
+    std::shared_ptr<std::atomic<bool>> cancel_flag;
+};
+
+struct NetResponse {
+    int32_t status = 0;
+    std::string body;
+    std::string error;
+
+    /* Extended response metadata */
+    std::vector<std::pair<std::string, std::string>> headers;
+    std::string final_url;
+    std::string downloaded_path;
+    uint64_t bytes_received = 0;
+    std::string sha256;
+};
+
+using NetTransport = std::function<NetResponse(const std::string& url, const NetRequest&)>;
+
+} // namespace ark::runtime

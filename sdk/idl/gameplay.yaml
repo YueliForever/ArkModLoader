@@ -1,0 +1,1644 @@
+# ArkModLoader SDK Contract IDL — Domain: gameplay
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: gameplay
+summary: "Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies"
+stability: stable
+events:
+  - id: gameplay_active_enter
+    frequency: lifecycle
+    thread: main_gl
+    c_struct: ArkGameplayActiveSceneEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_ACTIVE_ENTER
+    modbus_tag: ARK_GAMEPLAY_TAG_ACTIVE_ENTER
+    doc: "Broadcast over ModBus binary channel when an active GameScene enters"
+  - id: gameplay_active_exit
+    frequency: lifecycle
+    thread: main_gl
+    c_struct: ArkGameplayActiveSceneEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_ACTIVE_EXIT
+    modbus_tag: ARK_GAMEPLAY_TAG_ACTIVE_EXIT
+    doc: "Broadcast over ModBus binary channel when an active GameScene exits"
+  - id: chart_ready
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: ChartReadyEvent
+    c_struct: ArkGameplayChartReadyEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_CHART_READY
+    modbus_tag: ARK_GAMEPLAY_TAG_CHART_READY
+    doc: "Fired when a gameplay chart finishes loading and compiling"
+  - id: gameplay_frame
+    frequency: frame_hot
+    thread: main_gl
+    cpp_type: GameplayFrameEvent
+    c_struct: ArkGameplayFrameEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_FRAME
+    modbus_tag: ARK_GAMEPLAY_TAG_FRAME
+    doc: "Per-frame live gameplay snapshot broadcast during active play"
+  - id: note_judged
+    frequency: high
+    thread: main_gl
+    cpp_type: NoteJudgedBusEvent
+    c_struct: ArkGameplayNoteJudgedEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_NOTE_JUDGED
+    modbus_tag: ARK_GAMEPLAY_TAG_NOTE_JUDGED
+    lua_event: ark.events.on_note_judged
+    lua_slot: NoteJudged
+    lua_phase: "lua.on_note_judged"
+    lua_arg_count: 4
+    doc: "Fired on every settled note judgement with timing delta and telemetry"
+  - id: touch_sample
+    frequency: frame_hot
+    thread: main_gl
+    cpp_type: TouchSampleEvent
+    c_struct: ArkGameplayTouchSampleEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_TOUCH_SAMPLE
+    modbus_tag: ARK_GAMEPLAY_TAG_TOUCH_SAMPLE
+    doc: "High-frequency track touch sample delivered during gameplay"
+  - id: gameplay_exit
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: GameplayExitEvent
+    c_struct: ArkGameplayExitEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_EXIT
+    modbus_tag: ARK_GAMEPLAY_TAG_EXIT
+    doc: "Fired when exiting an active gameplay session with final snapshot and telemetry"
+  - id: gameplay_settle
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: SettleGameplayEvent
+    c_struct: ArkGameplaySettleEvent
+    modbus_topic: ARK_GAMEPLAY_TOPIC_SETTLE
+    modbus_tag: ARK_GAMEPLAY_TAG_SETTLE
+    doc: "Fired to settle gameplay results (courses, replays, offline history)"
+  - id: anomaly_event
+    frequency: high
+    thread: main_gl
+    lua_event: ark.anomaly.on_event
+    lua_slot: AnomalyEvent
+    lua_phase: "lua.on_anomaly"
+    lua_arg_count: 3
+    lua_returns_veto_bool: true
+    doc: "Vetoable SpecialScene anomaly update hook dispatched to Lua mods"
+  - id: specialscene_action
+    frequency: high
+    thread: main_gl
+    lua_event: ark.anomaly.on_specialscene_action
+    lua_slot: SpecialSceneAction
+    lua_phase: "lua.on_specialscene"
+    lua_arg_count: 2
+    doc: "Custom SpecialScene timeline action callback dispatched to Lua mods"
+c_api:
+  header: ark_gameplay_api.h
+  guard: ARK_GAMEPLAY_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: gameplay
+  version: "1.2"
+  declarations:
+    - kind: macro
+      name: ARK_GAMEPLAY_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_GAMEPLAY_API_NAME
+      value: "\"gameplay\""
+    - kind: macro
+      name: ARK_GAMEPLAY_API_VERSION
+      value: "0x00010002u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_CHART_READY
+      value: "\"ark.gameplay.chart_ready\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_CHART_READY
+      value: "0x41474352u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_FRAME
+      value: "\"ark.gameplay.frame\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_FRAME
+      value: "0x41474652u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_NOTE_JUDGED
+      value: "\"ark.gameplay.note_judged\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_NOTE_JUDGED
+      value: "0x41474E4Au"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_TOUCH_SAMPLE
+      value: "\"ark.gameplay.touch_sample\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_TOUCH_SAMPLE
+      value: "0x41475453u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_EXIT
+      value: "\"ark.gameplay.exit\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_EXIT
+      value: "0x41474558u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_SETTLE
+      value: "\"ark.gameplay.settle\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_SETTLE
+      value: "0x41475354u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_ACTIVE_ENTER
+      value: "\"ark.gameplay.active_enter\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_ACTIVE_ENTER
+      value: "0x41474145u"
+    - kind: macro
+      name: ARK_GAMEPLAY_TOPIC_ACTIVE_EXIT
+      value: "\"ark.gameplay.active_exit\""
+    - kind: macro
+      name: ARK_GAMEPLAY_TAG_ACTIVE_EXIT
+      value: "0x41474158u"
+    - kind: struct
+      name: ArkGameplaySnapshot
+      fields:
+        - name: active
+          type: uint8_t
+        - name: paused
+          type: uint8_t
+        - name: finished
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+        - name: time_ms
+          type: int32_t
+        - name: hp
+          type: float
+        - name: score
+          type: int32_t
+        - name: combo
+          type: int32_t
+        - name: max_pure
+          type: int32_t
+        - name: pure
+          type: int32_t
+        - name: far
+          type: int32_t
+        - name: lost
+          type: int32_t
+    - kind: struct
+      name: ArkNoteJudgedInfo
+      fields:
+        - name: judge_type
+          type: int32_t
+        - name: early_late
+          type: int32_t
+        - name: note_kind
+          type: uint8_t
+        - name: has_timing_delta
+          type: uint8_t
+        - name: _pad0
+          type: uint16_t
+        - name: note_id
+          type: int32_t
+        - name: timing_group
+          type: int32_t
+        - name: note_time_ms
+          type: int32_t
+        - name: note_end_ms
+          type: int32_t
+        - name: hit_time_ms
+          type: int32_t
+        - name: delta_ms
+          type: int32_t
+        - name: lane
+          type: float
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: mean_delta_ms
+          type: double
+        - name: unstable_rate
+          type: double
+    - kind: struct
+      name: ArkGameplayChartReadyEvent
+      fields:
+        - name: root_node_handle
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: difficulty
+          type: int32_t
+        - name: _pad0
+          type: uint32_t
+        - name: song_id
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkGameplayFrameEvent
+      fields:
+        - name: snapshot
+          type: ArkGameplaySnapshot
+    - kind: struct
+      name: ArkGameplayNoteJudgedEvent
+      fields:
+        - name: note
+          type: ArkNoteJudgedInfo
+        - name: snapshot
+          type: ArkGameplaySnapshot
+        - name: _pad0
+          type: uint32_t
+    - kind: struct
+      name: ArkGameplayTouchSampleEvent
+      fields:
+        - name: touch_id
+          type: int64_t
+        - name: time_ms
+          type: int32_t
+        - name: phase
+          type: uint32_t
+        - name: design_x
+          type: float
+        - name: design_y
+          type: float
+    - kind: struct
+      name: ArkGameplayExitEvent
+      fields:
+        - name: root_node_handle
+          type: uint64_t
+        - name: final_state
+          type: ArkGameplaySnapshot
+        - name: has_final_state
+          type: uint8_t
+        - name: has_telemetry
+          type: uint8_t
+        - name: _pad0
+          type: uint16_t
+        - name: mean_delta_ms
+          type: double
+        - name: unstable_rate
+          type: double
+    - kind: callback
+      name: ArkNoteJudgedCallback
+      return_type: void
+      params: "const ArkNoteJudgedInfo* info, void* user_data"
+    - kind: struct
+      name: ArkGameplaySettleEvent
+      fields:
+        - name: root_node_handle
+          type: uint64_t
+        - name: active_game
+          type: uint8_t
+        - name: has_result
+          type: uint8_t
+        - name: cleared
+          type: uint8_t
+        - name: track_lost
+          type: uint8_t
+        - name: chart_difficulty
+          type: int32_t
+        - name: result_difficulty
+          type: int32_t
+        - name: score
+          type: int32_t
+        - name: hp
+          type: float
+        - name: max_combo
+          type: int32_t
+        - name: max_pure
+          type: int32_t
+        - name: pure
+          type: int32_t
+        - name: far
+          type: int32_t
+        - name: lost
+          type: int32_t
+        - name: chart_song_id
+          type: char
+          array: "128"
+        - name: result_song_id
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkGameplayActiveSceneEvent
+      fields:
+        - name: root_node_handle
+          type: uint64_t
+        - name: active_game
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "7"
+    - kind: struct
+      name: ArkPlayLaunchOptions
+      fields:
+        - name: game_mode
+          type: int32_t
+        - name: has_scroll_speed
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+        - name: scroll_speed
+          type: float
+        - name: _pad0
+          type: uint32_t
+        - name: aff_override
+          type: "const char*"
+        - name: title_override
+          type: "const char*"
+    - kind: struct
+      name: ArkNoteRenderTransformCtx
+      fields:
+        - name: time_ms
+          type: int32_t
+        - name: kind
+          type: uint8_t
+        - name: flipped_sky
+          type: uint8_t
+        - name: hidden
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+        - name: pos_x
+          type: float
+        - name: pos_y
+          type: float
+        - name: pos_z
+          type: float
+        - name: offset_x
+          type: float
+        - name: offset_y
+          type: float
+        - name: offset_z
+          type: float
+        - name: rot_x
+          type: float
+        - name: rot_y
+          type: float
+        - name: rot_z
+          type: float
+        - name: scale_x
+          type: float
+        - name: scale_y
+          type: float
+        - name: scale_z
+          type: float
+        - name: alpha
+          type: float
+        - name: _pad0
+          type: uint32_t
+    - kind: callback
+      name: ArkGlobalNoteRenderTransformFn
+      return_type: void
+      params: "ArkNoteRenderTransformCtx* ctx, void* user_data"
+    - kind: api_table
+      name: ArkGameplayAPI
+      runtime_export: ARK_GAMEPLAY_API
+      methods:
+        - name: get_gameplay_snapshot
+          return_type: bool
+          params: "ArkGameplaySnapshot* out_snapshot"
+          lua_equiv: ark.game.get_state
+        - name: subscribe_note_judged
+          return_type: uint64_t
+          params: "ArkNoteJudgedCallback cb, void* user_data"
+          lua_equiv: ark.events.on_note_judged
+        - name: unsubscribe_note_judged
+          return_type: void
+          params: "uint64_t handle"
+        - name: play_sfx
+          return_type: bool
+          params: "int32_t sfx_id"
+          lua_equiv: ark.audio.play_sfx
+        - name: launch_song
+          return_type: bool
+          params: "const char* song_id, int32_t difficulty, int32_t game_mode"
+          lua_equiv: ark.play.launch
+        - name: apply_chart_aff
+          return_type: bool
+          params: "const char* aff_text"
+          lua_equiv: ark.game.apply_chart_aff
+        - name: seek_to_ms
+          return_type: bool
+          params: "int32_t target_ms, bool pause_after, bool keep_combo"
+          lua_equiv: ark.game.seek
+        - name: latch_chart_not_saved
+          return_type: bool
+          params: "const char* reason"
+        - name: set_hp
+          return_type: bool
+          params: "float new_hp"
+          lua_equiv: ark.game.set_hp
+        - name: end_game
+          return_type: bool
+          params: "bool track_lost"
+          lua_equiv: ark.game.end_game
+        - name: get_hp_bar_handle
+          return_type: uint64_t
+          params: void
+          lua_equiv: ark.game.get_hp_bar
+        - name: get_ui_layer_handle
+          return_type: uint64_t
+          params: void
+          lua_equiv: ark.game.get_ui_layer
+        - name: get_scene_handle
+          return_type: uint64_t
+          params: void
+          lua_equiv: ark.game.get_scene
+        - name: get_telemetry_elapsed_ms
+          return_type: double
+          params: void
+        - name: is_isolation_inline_hooks_installed
+          return_type: bool
+          params: void
+        - name: launch_song_ex
+          return_type: bool
+          params: "const char* song_id, int32_t difficulty, const ArkPlayLaunchOptions* options, char* out_err, size_t out_err_cap"
+        - name: get_selected_partner
+          return_type: int32_t
+          params: void
+        - name: add_note_render_transform
+          return_type: uint64_t
+          params: "const char* owner_mod_id, int32_t priority, ArkGlobalNoteRenderTransformFn fn, void* user_data"
+          lua_equiv: ark.notes.add_render_transform
+        - name: remove_note_render_transform
+          return_type: bool
+          params: "const char* owner_mod_id, uint64_t transform_id"
+          lua_equiv: ark.notes.remove_render_transform
+lua:
+  codecs:
+    encoders:
+      - name: encode_specialscene_action
+        source: runtime/lua_projection/anomaly_lua_bind.cpp
+        cpp_type: SpecialSceneAction
+        fields:
+          - [string, op, op]
+          - [string, file, file]
+          - [string, shader, shader]
+          - [string, slot, slot]
+          - [string, target, target]
+          - [string, key, key]
+          - [bool, enabled, enabled]
+          - [integer, side, side]
+          - [integer, offset_ms, offset_ms]
+          - [integer, opacity, opacity]
+          - [string_map, textures, textures]
+          - [number_map, floats, floats]
+          - [string_map, strings, strings]
+      - name: encode_telemetry
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: GameplayTelemetry
+        fields:
+          - [integer, max_pure, max_pure_count]
+          - [integer, pure, pure_count]
+          - [integer, far, far_count]
+          - [integer, lost, lost_count]
+          - [integer, early, early_count]
+          - [integer, late, late_count]
+          - [integer, combo, current_combo]
+          - [integer, max_combo, max_combo]
+          - [number, elapsed_ms, elapsed_ms]
+          - [bool, paused, paused]
+          - [integer, timed_hits, timed_hit_count]
+          - [integer, last_delta_ms, last_delta_ms]
+          - [number, mean_delta_ms, mean_delta_ms]
+          - [number, unstable_rate, unstable_rate]
+      - name: encode_live_game_state
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: LiveGameplayState
+        fields:
+          - [bool, active, active]
+          - [integer, time_ms, time_ms]
+          - [number, hp, hp]
+          - [integer, score, score]
+          - [integer, combo, combo]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [bool, paused, paused]
+          - [bool, finished, finished]
+      - name: encode_note_hitbox
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: NoteHitbox
+        fields:
+          - - enum_str
+            - plane
+            - plane
+            - "cpp:NoteHitboxPlane::GroundXZ": xz
+            - xy
+          - [number, min_x, min_x]
+          - [number, max_x, max_x]
+          - [number, min_v, min_v]
+          - [number, max_v, max_v]
+          - [number, depth, depth]
+      - name: encode_track_point
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: ArkVec3
+        fields:
+          - [number, x, x]
+          - [number, y, y]
+          - [number, z, z]
+      - name: encode_track_hit
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: ArkTrackLaneHit
+        fields:
+          - [integer, lane, lane]
+          - [encoder, world, encode_track_point, world]
+          - [number, lane_x, lane_x]
+          - [number, lane_z, lane_z]
+          - [number, distance, distance]
+      - name: encode_track_touch
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: ArkTrackTouch
+        fields:
+          - [integer, sequence, sequence]
+          - [integer, touch_id, touch_id]
+          - [integer, phase, phase]
+          - [number, x, x]
+          - [number, y, y]
+      - name: encode_isolation_status
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: IsolationRuntimeStatus
+        fields:
+          - - enum_str
+            - custom_score_policy
+            - custom_song_policy
+            - "cpp:CustomSongScorePolicy::LocalOnly": local_only
+            - not_saved
+          - [integer, builders_hooked, result_builders_hooked]
+          - [bool, online_eligible_hooked, online_eligible_hooked]
+          - [bool, normal_submit_hooked, normal_submit_hooked]
+          - [integer, result_submits_hooked, result_submits_hooked]
+          - [bool, http_send_guard_hooked, http_send_guard_hooked]
+          - [bool, sqlite_ready, sqlite_ready]
+          - [integer, pending_purge_count, pending_purge_count]
+      - name: encode_active_note
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: LiveNoteSnapshot
+        fields:
+          - [integer, note_id, note_id]
+          - [cond_field, handle, components.handle, integer, components.handle]
+          - [convert, kind, note_kind_name, kind, string]
+          - [integer, timing_group, timing_group]
+          - [integer, timing_group_index, timing_group_index]
+          - [integer, start_time_ms, start_time_ms]
+          - [integer, end_time_ms, end_time_ms]
+          - [number, lane, lane]
+          - [number, sky_x, sky_x]
+          - [number, sky_y, sky_y]
+          - [number, end_sky_x, end_sky_x]
+          - [number, end_sky_y, end_sky_y]
+          - [number, world_x, world_x]
+          - [number, world_y, world_y]
+          - [number, world_z, world_z]
+          - [integer, arc_color, arc_color]
+          - [bool, is_skyline, is_skyline]
+          - [bool, judged, judged]
+          - [bool, missed, missed]
+          - [bool, active, active_in_window]
+          - [bool, held, held]
+          - [bool, hitbox_visible, hitbox_visible]
+          - [opt_encoder, hitbox, encode_note_hitbox, components.hitbox]
+          - [nonempty_string, track_lane, components.track_lane_id]
+          - - inline_array
+            - hitbox_screen
+            - hitbox_screen
+            - - [number, x, x]
+              - [number, y, y]
+      - name: encode_note_judged_detail
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: NoteJudgedEvent
+        fields:
+          - [convert, note_kind, note_kind_name, note_kind, string]
+          - [integer, note_id, note_id]
+          - [integer, timing_group, timing_group]
+          - [integer, note_time_ms, note_time_ms]
+          - [integer, note_end_ms, note_end_ms]
+          - [integer, hit_time_ms, hit_time_ms]
+          - [integer, delta_ms, delta_ms]
+          - [bool, has_timing_delta, has_timing_delta]
+          - [number, lane, lane]
+          - [number, x, x]
+          - [number, y, y]
+      - name: encode_aff_parsed_event
+        source: runtime/lua_projection/note_pipeline_lua_bind.cpp
+        cpp_type: AffParsedEvent
+        fields:
+          - [c_string, keyword, keyword]
+          - [integer, line, line_number]
+          - [integer, timing_group, timing_group]
+          - [string_array, args, args]
+      - name: encode_render_transform_ctx
+        source: runtime/lua_projection/note_pipeline_lua_bind.cpp
+        cpp_type: RenderTransformContext
+        fields:
+          - [integer, time_ms, time_ms]
+          - - enum_str
+            - kind
+            - kind
+            - "cpp:StockNoteKind::Hold": hold
+              "cpp:StockNoteKind::Arc": arc
+              "cpp:StockNoteKind::ArcTap": arctap
+              "cpp:StockNoteKind::Flick": flick
+            - tap
+          - [number, pos_x, pos_x]
+          - [number, pos_y, pos_y]
+          - [number, pos_z, pos_z]
+          - [number, offset_x, offset_x]
+          - [number, offset_y, offset_y]
+          - [number, offset_z, offset_z]
+          - [number, rot_x, rot_x]
+          - [number, rot_y, rot_y]
+          - [number, rot_z, rot_z]
+          - [number, scale_x, scale_x]
+          - [number, scale_y, scale_y]
+          - [number, scale_z, scale_z]
+          - [number, alpha, alpha]
+          - [bool, flipped_sky, flipped_sky]
+          - [bool, hidden, hidden]
+      - name: encode_custom_judgement_ctx
+        source: runtime/lua_projection/note_pipeline_lua_bind.cpp
+        cpp_type: CustomJudgementContext
+        fields:
+          - [integer, note_time_ms, note_time_ms]
+          - [integer, note_end_ms, note_end_ms]
+          - [integer, hit_time_ms, hit_time_ms]
+          - [integer, delta_ms, delta_ms]
+          - [integer, track_lane_handle, track_lane_handle]
+          - [number, hit_x, hit_x]
+          - [number, hit_y, hit_y]
+          - [number, hit_z, hit_z]
+  namespaces:
+    - path: game
+      since: "0.1"
+      doc: "Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks"
+      source_files:
+        - runtime/lua_projection/gameplay_lua_bind.cpp
+      c_abi_table: ArkGameplayAPI
+      registrations:
+        - id: game
+          source: runtime/lua_projection/gameplay_lua_bind.cpp
+      functions:
+        - name: is_active
+          bind:
+            service: IGameplayPort
+            method: is_active
+            result: bool
+          c_fn: lua_game_is_active
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_time_ms
+          bind:
+            service: IGameplayPort
+            method: current_time_ms
+            result: integer
+          c_fn: lua_game_get_time_ms
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_hp
+          bind:
+            service: IGameplayPort
+            method: current_hp
+            missing: cpp:0.0f
+            result: number
+          c_fn: lua_game_get_hp
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_state
+          bind:
+            service: "IGameplayPort"
+            method: "read_state"
+            result: "custom"
+            pusher: "push_live_game_state"
+            missing: "default"
+          c_fn: lua_game_get_state
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.get_gameplay_snapshot
+        - name: set_hp
+          bind:
+            service: IGameplayPort
+            method: set_hp
+            args:
+              - [float, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_hp
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: add_hp
+          bind:
+            service: IGameplayPort
+            method: add_hp
+            args:
+              - [float, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_add_hp
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: end_game
+          bind:
+            service: IGameplayPort
+            method: end_game
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_end_game
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_not_saved
+          bind:
+            service: IGameplayPort
+            method: set_not_saved
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_not_saved
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_not_saved_state
+          c_fn: lua_game_get_not_saved_state
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_ui_layer
+          bind:
+            service: IGameplayPort
+            method: ui_layer_handle
+            missing: cpp:kInvalidNodeHandle
+            result: integer
+          c_fn: lua_game_get_ui_layer
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_hp_bar
+          bind:
+            service: IGameplayPort
+            method: hp_bar_handle
+            missing: cpp:kInvalidNodeHandle
+            result: integer
+          c_fn: lua_game_get_hp_bar
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_track_layer
+          bind:
+            service: IGameplayPort
+            method: track_layer_handle
+            missing: cpp:kInvalidNodeHandle
+            result: integer
+          c_fn: lua_game_get_track_layer
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_track_camera_mask
+          bind:
+            service: "IGameplayPort"
+            method: "track_camera_mask"
+            flag_guard: gameplay_camera_available
+            result: "integer"
+          c_fn: lua_game_get_track_camera_mask
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: register_track_lane
+          c_fn: lua_game_register_track_lane
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.register_track_lane
+        - name: unregister_track_lane
+          bind:
+            service: IGameplayPort
+            method: unregister_track_lane
+            flag_guard: track_lanes_available
+            args:
+              - [mod_id]
+              - [handle, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_unregister_track_lane
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.unregister_track_lane
+        - name: set_track_lane_mesh
+          c_fn: lua_game_set_track_lane_mesh
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.set_track_lane_mesh
+        - name: register_mesh_3d
+          bind:
+            service: IGameplayPort
+            function: register_mesh_3d_checked
+            flag_guard: track_mesh_3d_available
+            args:
+              - [handle, 1]
+              - [mod_id]
+              - [cstr, 2]
+            read_order: [1, 3, 2]
+            before_service: 2
+            result: integer
+          c_fn: lua_game_register_mesh_3d
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_mesh_3d
+          c_fn: lua_game_set_mesh_3d
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: unregister_mesh_3d
+          bind:
+            service: IGameplayPort
+            method: unregister_track_mesh_3d
+            flag_guard: track_mesh_3d_available
+            args:
+              - [mod_id]
+              - [handle, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_unregister_mesh_3d
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: pick_track_lane
+          bind:
+            service: IGameplayPort
+            method: pick_track_lane
+            flag_guard: track_lanes_available
+            args:
+              - [float, 1]
+              - [float, 2]
+            before_service: 2
+            result: optional_encoder
+            encoder: encode_track_hit
+          c_fn: lua_game_pick_track_lane
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.pick_track_lane
+        - name: get_track_lane_quad
+          bind:
+            service: IGameplayPort
+            method: track_lane_quad
+            flag_guard: track_lanes_available
+            args:
+              - [handle, 1]
+            before_service: 1
+            result: optional_custom
+            pusher: push_track_quad
+          c_fn: lua_game_get_track_lane_quad
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.get_track_lane_quad
+        - name: read_track_touches
+          c_fn: lua_game_read_track_touches
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.read_track_touches
+        - name: project_world_to_screen
+          c_fn: lua_game_project_world_to_screen
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGeometryAPI.project_world_to_screen
+        - name: get_active_notes
+          bind:
+            service: GameplayContext
+            method: query_active_notes
+            args:
+              - [i32, 1, 200]
+              - [i32, 2, 1200]
+              - [bool, 3]
+              - [bool, 4, true]
+            before_service: 4
+            result: array
+            pusher: push_active_note
+          c_fn: lua_game_get_active_notes
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_scene
+          c_fn: lua_game_get_scene
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: draw_hitboxes
+          bind:
+            service: GameplayContext
+            method: draw_active_hitboxes
+            args:
+              - [handle, 1]
+              - [i32, 2, 150]
+              - [i32, 3, 900]
+              - [float, 4, 2.0]
+              - [bool, 5, true]
+            before_service: 5
+            result: integer
+          c_fn: lua_game_draw_hitboxes
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: seek
+          bind:
+            service: "IGameplayPort"
+            method: "seek_to_ms"
+            result: "bool"
+            args:
+              - ["checked_i32", 1]
+              - ["bool", 2, true]
+              - ["bool", 3]
+            before_service: 3
+          c_fn: lua_game_seek
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.seek_to_ms
+        - name: set_time_frozen
+          bind:
+            service: "GameplayContext"
+            method: "set_time_frozen"
+            result: "bool"
+            args:
+              - ["bool", 1]
+              - ["checked_i32", 2, -1]
+            before_service: 2
+          c_fn: lua_game_set_time_frozen
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_time_frozen
+          bind:
+            service: GameplayContext
+            method: is_time_frozen
+            result: bool
+          c_fn: lua_game_is_time_frozen
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_finish_suppressed
+          bind:
+            service: GameplayContext
+            method: set_finish_suppressed
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_finish_suppressed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_finish_suppressed
+          bind:
+            service: GameplayContext
+            method: is_finish_suppressed
+            result: bool
+          c_fn: lua_game_is_finish_suppressed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_blank_sandbox
+          bind:
+            service: GameplayContext
+            method: set_blank_sandbox_mode
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_blank_sandbox
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_blank_sandbox
+          bind:
+            service: GameplayContext
+            method: is_blank_sandbox_mode
+            result: bool
+          c_fn: lua_game_is_blank_sandbox
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: exit_sandbox
+          bind:
+            service: GameplayContext
+            method: exit_sandbox
+            result: bool
+          c_fn: lua_game_exit_sandbox
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: spawn_sandbox
+          bind:
+            service: GameplayContext
+            method: spawn_sandbox
+            args:
+              - - move
+                - - opt_table_struct
+                  - 1
+                  - SandboxLaunchOptions
+                  - - [string, song_id, song_id]
+                    - [i32, difficulty, difficulty]
+                    - [i32, side, side]
+                    - [string, track_texture, track_texture]
+                    - [string, background, background_texture]
+                    - [string, title, title]
+                    - [string, artist, artist]
+                    - [string, difficulty_text, difficulty_text]
+                    - [string, jacket, jacket_path]
+                    - [bool, blank, blank]
+                    - [bool, suppress_finish, suppress_finish]
+                    - [opt_i32, frozen_ms, frozen_ms]
+            missing: "GameplayContext unavailable"
+            result: bool_error_opt
+          c_fn: lua_game_spawn_sandbox
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: has_pending_sandbox
+          bind:
+            service: GameplayContext
+            method: has_pending_sandbox
+            result: bool
+          c_fn: lua_game_has_pending_sandbox
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_side
+          c_fn: lua_game_set_side
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_background
+          c_fn: lua_game_set_background
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_metadata
+          c_fn: lua_game_set_metadata
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_chart_revision
+          c_fn: lua_game_get_chart_revision
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_chart_aff
+          c_fn: lua_game_get_chart_aff
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_chart_doc
+          c_fn: lua_game_get_chart_doc
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: apply_chart_aff
+          c_fn: lua_game_apply_chart_aff
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.apply_chart_aff
+        - name: edit_chart
+          c_fn: lua_game_edit_chart
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: add_note
+          c_fn: lua_game_add_note
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: update_note
+          c_fn: lua_game_update_note
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: remove_note
+          c_fn: lua_game_remove_note
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_scroll_speed
+          c_fn: lua_game_get_scroll_speed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_track_depth_at
+          bind:
+            service: GameplayContext
+            method: track_depth_at
+            args:
+              - [checked_i32, 1]
+              - [checked_i32, 2]
+              - [checked_i32, 3]
+            before_service: 3
+            result: optional_number
+          c_fn: lua_game_get_track_depth_at
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_scroll_speed
+          c_fn: lua_game_set_scroll_speed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_bpm_base
+          c_fn: lua_game_set_bpm_base
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: has_hot_rebuild
+          bind:
+            service: GameplayContext
+            method: has_hot_rebuild_runtime
+            result: bool
+          c_fn: lua_game_has_hot_rebuild
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: timeline_ready
+          bind:
+            service: IGameplayTimingPort
+            method: clock_hooked
+            result: bool
+          c_fn: lua_game_timeline_ready
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_telemetry
+          bind:
+            service: "ITelemetryPort"
+            method: "telemetry"
+            result: "custom"
+            pusher: "push_telemetry_table"
+            missing: "default"
+          c_fn: lua_game_get_telemetry
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_clock_rate
+          bind:
+            service: "IGameplayTimingPort"
+            function: "change_owned_timing"
+            args:
+              - ["member", "IGameplayTimingPort::set_clock_rate"]
+              - ["mod_id"]
+              - ["float", 1]
+            read_order: [3, 1, 2]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_game_set_clock_rate
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_clock_rate
+          bind:
+            service: IGameplayTimingPort
+            method: clock_rate
+            missing: cpp:1.0f
+            result: number
+          c_fn: lua_game_get_clock_rate
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_preserve_scroll_speed
+          bind:
+            service: "IGameplayTimingPort"
+            function: "change_owned_timing"
+            args:
+              - ["member", "IGameplayTimingPort::set_preserve_scroll_speed"]
+              - ["mod_id"]
+              - ["bool", 1]
+            read_order: [3, 1, 2]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_game_set_preserve_scroll_speed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_preserve_scroll_speed
+          bind:
+            service: IGameplayTimingPort
+            method: preserve_scroll_speed
+            result: bool
+          c_fn: lua_game_get_preserve_scroll_speed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_chart_time_ms
+          bind:
+            function: "current_chart_time"
+            result: "integer"
+            args:
+              - ["host"]
+          c_fn: lua_game_get_chart_time_ms
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_note_hide_before_ms
+          bind:
+            service: "IGameplayTimingPort"
+            function: "change_owned_timing"
+            args:
+              - ["member", "IGameplayTimingPort::set_note_hide_before_ms"]
+              - ["mod_id"]
+              - ["checked_i32", 1, "cpp:INT32_MIN"]
+            read_order: [3, 1, 2]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_game_set_note_hide_before_ms
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: seek_to
+          bind:
+            service: "IGameplayTimingPort"
+            method: "seek_to"
+            result: "bool"
+            args:
+              - ["checked_i32", 1]
+              - ["bool", 2, true]
+            before_service: 2
+          c_fn: lua_game_seek_to
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: restart_at
+          bind:
+            service: "IGameplayTimingPort"
+            method: "restart_at"
+            result: "bool"
+            args:
+              - ["checked_i32", 1]
+            before_service: 1
+          c_fn: lua_game_restart_at
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: is_relaunching
+          bind:
+            service: IGameplayTimingPort
+            method: is_relaunching
+            result: bool
+          c_fn: lua_game_is_relaunching
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: notes
+      since: "0.4"
+      doc: "Composable custom AFF keywords, note types, and render transforms"
+      source_files:
+        - runtime/lua_projection/note_pipeline_lua_bind.cpp
+      c_abi_table: ArkGameplayAPI
+      registrations:
+        - id: notes
+          source: runtime/lua_projection/note_pipeline_lua_bind.cpp
+      functions:
+        - name: register_aff_keyword
+          c_fn: lua_notes_register_aff_keyword
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.4"
+          stability: stable
+          auto_gate: false
+        - name: register_type
+          c_fn: lua_notes_register_type
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.4"
+          stability: stable
+          auto_gate: false
+        - name: add_render_transform
+          c_fn: lua_notes_add_render_transform
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.4"
+          stability: stable
+          auto_gate: false
+        - name: remove_render_transform
+          bind:
+            service: NotePipelineService
+            method: remove_render_transform
+            args:
+              - [mod_id]
+              - [pos_u64, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_notes_remove_render_transform
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.4"
+          stability: stable
+          auto_gate: false
+        - name: is_live
+          bind:
+            service: NotePipelineService
+            method: is_live_note
+            args:
+              - [pos_u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_notes_is_live
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.4"
+          stability: stable
+          auto_gate: false
+    - path: anomaly
+      since: "0.1"
+      doc: "SpecialSceneModifier policies and timeline events"
+      source_files:
+        - runtime/lua_projection/anomaly_lua_bind.cpp
+      c_abi_table: ArkGameplayAPI
+      registrations:
+        - id: anomaly
+          source: runtime/lua_projection/anomaly_lua_bind.cpp
+      functions:
+        - name: set_policy
+          bind:
+            service: AnomalyHookService
+            method: set_policy
+            args:
+              - [cstr, 1]
+              - - enum_map
+                - 2
+                - suppress: "cpp:AnomalyPolicy::Suppress"
+                  custom: "cpp:AnomalyPolicy::CustomHook"
+                - "cpp:AnomalyPolicy::Passthrough"
+              - [mod_id]
+            before_service: 2
+            result: void
+          c_fn: lua_anomaly_set_policy
+          capability: ARK_CAP_ANOMALY_VISUAL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_event
+          bind:
+            host_event: "anomaly_event"
+          c_fn: lua_anomaly_on_event
+          capability: ARK_CAP_ANOMALY_VISUAL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: load_specialscene_json
+          bind:
+            service: ISpecialSceneTimelinePort
+            method: register_json
+            args:
+              - [cstr, 1]
+              - [cstr, 2]
+              - [mod_id]
+            before_service: 2
+            error_at: 2
+            missing: "SpecialSceneTimelineEngine unavailable"
+            result: bool_error
+          c_fn: lua_anomaly_load_specialscene_json
+          capability: ARK_CAP_ANOMALY_VISUAL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: unregister_specialscene
+          bind:
+            service: "ISpecialSceneTimelinePort"
+            method: "unregister_song"
+            result: "success"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+          c_fn: lua_anomaly_unregister_specialscene
+          capability: ARK_CAP_ANOMALY_VISUAL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_specialscene_action
+          bind:
+            host_event: "specialscene_action"
+          c_fn: lua_anomaly_on_specialscene_action
+          capability: ARK_CAP_ANOMALY_VISUAL
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false

@@ -1,0 +1,402 @@
+# ArkModLoader SDK Contract IDL — Domain: geometry
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: geometry
+summary: "3D Camera Projection, Tilted Track Lanes, Meshes & Custom Note Types"
+stability: stable
+c_api:
+  header: ark_geometry_api.h
+  guard: ARK_GEOMETRY_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: geometry
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_GEOMETRY_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_GEOMETRY_API_NAME
+      value: "\"geometry\""
+    - kind: macro
+      name: ARK_GEOMETRY_API_VERSION
+      value: "0x00010000u"
+    - kind: struct
+      name: ArkVec3
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: z
+          type: float
+    - kind: struct
+      name: ArkProjectedPoint
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: ndc_z
+          type: float
+        - name: clip_w
+          type: float
+        - name: visible
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+    - kind: struct
+      name: ArkWorldRay
+      fields:
+        - name: origin
+          type: ArkVec3
+        - name: direction
+          type: ArkVec3
+    - kind: enum
+      name: ArkNodeTransform3D
+      values:
+        - name: ARK_NODE_POSITION_3D
+          value: "0"
+        - name: ARK_NODE_ROTATION_3D
+          value: "1"
+        - name: ARK_NODE_SCALE_3D
+          value: "2"
+    - kind: struct
+      name: ArkTrackLaneSpec
+      fields:
+        - name: origin
+          type: ArkVec3
+        - name: width
+          type: float
+        - name: tilt_deg
+          type: float
+        - name: min_z
+          type: float
+        - name: max_z
+          type: float
+    - kind: macro
+      name: ARK_TRACK_MESH_MAX_VERTICES
+      value: "65535u"
+    - kind: macro
+      name: ARK_TRACK_MESH_3D_MAX_VERTICES
+      value: "65535u"
+    - kind: struct
+      name: ArkTrackMeshVertex
+      fields:
+        - name: lane_x
+          type: float
+        - name: lane_z
+          type: float
+        - name: r
+          type: uint8_t
+        - name: g
+          type: uint8_t
+        - name: b
+          type: uint8_t
+        - name: a
+          type: uint8_t
+    - kind: struct
+      name: ArkTrackMesh3DVertex
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: z
+          type: float
+        - name: r
+          type: uint8_t
+        - name: g
+          type: uint8_t
+        - name: b
+          type: uint8_t
+        - name: a
+          type: uint8_t
+    - kind: struct
+      name: ArkTrackLaneHit
+      fields:
+        - name: lane
+          type: uint64_t
+        - name: world
+          type: ArkVec3
+        - name: lane_x
+          type: float
+        - name: lane_z
+          type: float
+        - name: distance
+          type: float
+    - kind: enum
+      name: ArkTrackTouchPhase
+      values:
+        - name: ARK_TRACK_TOUCH_BEGIN
+          value: "0"
+        - name: ARK_TRACK_TOUCH_MOVE
+          value: "1"
+        - name: ARK_TRACK_TOUCH_END
+          value: "2"
+    - kind: struct
+      name: ArkTrackTouch
+      fields:
+        - name: sequence
+          type: uint64_t
+        - name: touch_id
+          type: int64_t
+        - name: phase
+          type: ArkTrackTouchPhase
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: hit
+          type: ArkTrackLaneHit
+    - kind: enum
+      name: ArkCustomNoteCarrier
+      values:
+        - name: ARK_NOTE_CARRIER_TAP
+          value: "0"
+        - name: ARK_NOTE_CARRIER_HOLD
+          value: "1"
+        - name: ARK_NOTE_CARRIER_ARC
+          value: "2"
+        - name: ARK_NOTE_CARRIER_ARCTAP
+          value: "3"
+    - kind: struct
+      name: ArkNoteHitboxSpec
+      fields:
+        - name: plane
+          type: uint8_t
+        - name: valid
+          type: uint8_t
+        - name: reserved
+          type: uint16_t
+        - name: min_x
+          type: float
+        - name: max_x
+          type: float
+        - name: min_v
+          type: float
+        - name: max_v
+          type: float
+        - name: depth
+          type: float
+    - kind: struct
+      name: ArkCustomAffParseInput
+      fields:
+        - name: keyword
+          type: "const char*"
+        - name: args
+          type: "const char* const*"
+        - name: arg_count
+          type: size_t
+        - name: line_number
+          type: int32_t
+        - name: default_time_ms
+          type: int32_t
+    - kind: struct
+      name: ArkCustomAffParseOutput
+      fields:
+        - name: time_ms
+          type: int32_t
+        - name: end_ms
+          type: int32_t
+        - name: carrier_lane
+          type: int32_t
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: x_end
+          type: float
+        - name: y_end
+          type: float
+        - name: has_x_end
+          type: uint8_t
+        - name: has_y_end
+          type: uint8_t
+        - name: reserved
+          type: uint16_t
+        - name: hitbox
+          type: ArkNoteHitboxSpec
+        - name: track_lane_id
+          type: char
+          array: "128"
+    - kind: struct
+      name: ArkNoteRenderContext
+      fields:
+        - name: time_ms
+          type: int32_t
+        - name: kind
+          type: uint8_t
+        - name: flipped_sky
+          type: uint8_t
+        - name: hidden
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+        - name: custom_type
+          type: "const char*"
+        - name: track_lane_id
+          type: "const char*"
+        - name: note_time_ms
+          type: int32_t
+        - name: note_end_ms
+          type: int32_t
+        - name: pos_x
+          type: float
+        - name: pos_y
+          type: float
+        - name: pos_z
+          type: float
+        - name: offset_x
+          type: float
+        - name: offset_y
+          type: float
+        - name: offset_z
+          type: float
+        - name: rot_x
+          type: float
+        - name: rot_y
+          type: float
+        - name: rot_z
+          type: float
+        - name: scale_x
+          type: float
+        - name: scale_y
+          type: float
+        - name: scale_z
+          type: float
+        - name: alpha
+          type: float
+    - kind: struct
+      name: ArkNoteJudgeContext
+      fields:
+        - name: note_time_ms
+          type: int32_t
+        - name: note_end_ms
+          type: int32_t
+        - name: hit_time_ms
+          type: int32_t
+        - name: delta_ms
+          type: int32_t
+        - name: kind
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+        - name: track_lane_handle
+          type: uint64_t
+        - name: custom_type
+          type: "const char*"
+        - name: track_lane_id
+          type: "const char*"
+        - name: hit_world
+          type: ArkVec3
+    - kind: struct
+      name: ArkNoteJudgeDecision
+      fields:
+        - name: judge_type
+          type: int32_t
+        - name: early_late
+          type: int32_t
+        - name: consume_touch
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+    - kind: callback
+      name: ArkCustomAffParseFn
+      return_type: bool
+      params: "const ArkCustomAffParseInput* in, ArkCustomAffParseOutput* out, void* user_data"
+    - kind: callback
+      name: ArkNoteRenderTransformFn
+      return_type: void
+      params: "ArkNoteRenderContext* ctx, void* user_data"
+    - kind: callback
+      name: ArkNoteCustomJudgeFn
+      return_type: bool
+      params: "const ArkNoteJudgeContext* ctx, ArkNoteJudgeDecision* out_decision, void* user_data"
+    - kind: struct
+      name: ArkCustomNoteTypeDesc
+      fields:
+        - name: id
+          type: "const char*"
+        - name: aff_keyword
+          type: "const char*"
+        - name: carrier
+          type: ArkCustomNoteCarrier
+        - name: early_ms
+          type: int32_t
+        - name: late_ms
+          type: int32_t
+        - name: parse
+          type: ArkCustomAffParseFn
+        - name: render
+          type: ArkNoteRenderTransformFn
+        - name: judge
+          type: ArkNoteCustomJudgeFn
+        - name: user_data
+          type: "void*"
+    - kind: api_table
+      name: ArkGeometryAPI
+      runtime_export: ARK_GEOMETRY_API
+      methods:
+        - name: project_world_to_screen
+          return_type: bool
+          params: "const ArkVec3* world, ArkProjectedPoint* out_point"
+          lua_equiv: ark.game.project_world_to_screen
+        - name: unproject_screen_ray
+          return_type: bool
+          params: "float x, float y, ArkWorldRay* out_ray"
+        - name: get_gameplay_track_node
+          return_type: uint64_t
+          params: void
+        - name: set_node_transform_3d
+          return_type: bool
+          params: "uint64_t node, ArkNodeTransform3D transform, const ArkVec3* value"
+        - name: register_track_lane
+          return_type: uint64_t
+          params: "uint64_t track, const char* mod_id, const char* lane_id, const ArkTrackLaneSpec* spec"
+          lua_equiv: ark.game.register_track_lane
+        - name: unregister_track_lane
+          return_type: bool
+          params: "const char* mod_id, uint64_t lane"
+          lua_equiv: ark.game.unregister_track_lane
+        - name: pick_track_lane
+          return_type: bool
+          params: "float x, float y, ArkTrackLaneHit* out_hit"
+          lua_equiv: ark.game.pick_track_lane
+        - name: get_track_lane_quad
+          return_type: bool
+          params: "uint64_t lane, ArkVec3 out_corners[4]"
+          lua_equiv: ark.game.get_track_lane_quad
+        - name: read_track_touches
+          return_type: size_t
+          params: "uint64_t after, ArkTrackTouch* out, size_t capacity"
+          lua_equiv: ark.game.read_track_touches
+        - name: set_track_lane_mesh
+          return_type: bool
+          params: "const char* mod_id, uint64_t lane, const ArkTrackMeshVertex* vertices, size_t count"
+          lua_equiv: ark.game.set_track_lane_mesh
+        - name: register_custom_note_type
+          return_type: bool
+          params: "const char* mod_id, const ArkCustomNoteTypeDesc* desc"
+        - name: unregister_mod_note_types
+          return_type: void
+          params: "const char* mod_id"
+        - name: apply_chart_aff
+          return_type: bool
+          params: "const char* aff_text"
+          lua_equiv: ark.game.apply_chart_aff
+        - name: register_track_mesh_3d
+          return_type: uint64_t
+          params: "uint64_t track, const char* mod_id, const char* mesh_id"
+        - name: set_track_mesh_3d
+          return_type: bool
+          params: "const char* mod_id, uint64_t mesh, const ArkTrackMesh3DVertex* vertices, size_t count"
+        - name: unregister_track_mesh_3d
+          return_type: bool
+          params: "const char* mod_id, uint64_t mesh"

@@ -1,0 +1,617 @@
+# ArkModLoader SDK Contract IDL — Domain: live_catalog
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: live_catalog
+summary: "Live SongDatabase & PackList Hot Registration"
+stability: stable
+c_api:
+  header: ark_live_catalog_api.h
+  guard: ARK_LIVE_CATALOG_API_H
+  includes:
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: live_catalog
+  version: "1.1"
+  declarations:
+    - kind: macro
+      name: ARK_LIVE_CATALOG_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_LIVE_CATALOG_API_NAME
+      value: "\"live_catalog\""
+    - kind: macro
+      name: ARK_LIVE_CATALOG_API_VERSION
+      value: "0x00010001u"
+    - kind: struct
+      name: ArkLivePackSpec
+      fields:
+        - name: pack_id
+          type: "const char*"
+        - name: pack_json
+          type: "const char*"
+        - name: after_pack_id
+          type: "const char*"
+        - name: before_pack_id
+          type: "const char*"
+    - kind: struct
+      name: ArkLiveSongSpec
+      fields:
+        - name: song_id
+          type: "const char*"
+        - name: pack_id
+          type: "const char*"
+        - name: song_json
+          type: "const char*"
+        - name: directory
+          type: "const char*"
+        - name: aff_filename
+          type: "const char*"
+        - name: jacket_filename
+          type: "const char*"
+        - name: small_jacket_filename
+          type: "const char*"
+        - name: audio_filename
+          type: "const char*"
+        - name: background_filename
+          type: "const char*"
+        - name: revision
+          type: "const char*"
+        - name: rating_class
+          type: int32_t
+        - name: declared_class_mask
+          type: uint32_t
+    - kind: struct
+      name: ArkLiveCatalogStatus
+      fields:
+        - name: hooks_installed
+          type: int32_t
+        - name: file_utils_hooked
+          type: int32_t
+        - name: catalogue_ready
+          type: int32_t
+        - name: has_active_list_view
+          type: int32_t
+        - name: active_custom_songs
+          type: uint32_t
+        - name: active_custom_packs
+          type: uint32_t
+        - name: live_song_count
+          type: uint32_t
+        - name: live_pack_count
+          type: uint32_t
+        - name: retired_index_bytes
+          type: uint64_t
+        - name: collision_count
+          type: uint32_t
+    - kind: callback
+      name: ArkCustomFavoriteClickFn
+      return_type: int32_t
+      params: "const char* song_id, const char* pack_id, void* cell_ptr, int32_t is_active, void* user_data"
+    - kind: callback
+      name: ArkCustomCellUpdateFn
+      return_type: void
+      params: "const char* song_id, int32_t rating_class, void* cell_ptr, void* user_data"
+    - kind: callback
+      name: ArkCollisionNoticeFn
+      return_type: void
+      params: "const char* const* collided_ids, size_t count, const char* summary_utf8, void* user_data"
+    - kind: api_table
+      name: ArkLiveCatalogAPI
+      runtime_export: ARK_LIVE_CATALOG_API
+      runtime_unexport: false
+      methods:
+        - name: get_status
+          return_type: void
+          params: "ArkLiveCatalogStatus* out_status"
+        - name: hot_register_pack
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkLivePackSpec* spec, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.hot_register_pack
+        - name: hot_register_song
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkLiveSongSpec* spec, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.hot_register_song
+        - name: hot_unregister_song
+          return_type: int32_t
+          params: "const char* song_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.hot_unregister_song
+        - name: refresh_song_list
+          return_type: int32_t
+          params: void
+          lua_equiv: ark.catalog.refresh_song_list
+        - name: check_and_purge_collisions
+          return_type: size_t
+          params: "const char* const* candidate_ids, size_t count, char* out_summary, size_t out_summary_cap"
+        - name: on_custom_favorite_click
+          return_type: uint64_t
+          params: "const char* owner_mod_id, ArkCustomFavoriteClickFn cb, void* user_data, int32_t priority"
+        - name: unregister_favorite_click
+          return_type: int32_t
+          params: "uint64_t handle"
+        - name: on_custom_cell_update
+          return_type: uint64_t
+          params: "const char* owner_mod_id, ArkCustomCellUpdateFn cb, void* user_data, int32_t priority"
+          lua_equiv: ark.catalog.on_custom_cell_update
+        - name: unregister_cell_update
+          return_type: int32_t
+          params: "uint64_t handle"
+        - name: on_collision_notice
+          return_type: uint64_t
+          params: "const char* owner_mod_id, ArkCollisionNoticeFn cb, void* user_data"
+          lua_equiv: ark.catalog.on_collision_notice
+        - name: unregister_collision_notice
+          return_type: int32_t
+          params: "uint64_t handle"
+          lua_equiv: ark.catalog.unregister_collision_notice
+        - name: unregister_mod
+          return_type: void
+          params: "const char* owner_mod_id"
+        - name: hot_register_songs_batch
+          return_type: size_t
+          params: "const char* owner_mod_id, const ArkLiveSongSpec* specs, size_t count, char* out_first_err, size_t out_first_err_cap"
+        - name: hot_unregister_songs_batch
+          return_type: size_t
+          params: "const char* const* song_ids, size_t count, char* out_first_err, size_t out_first_err_cap"
+lua:
+  codecs:
+    encoders:
+      - name: encode_collision_report
+        source: runtime/lua_projection/live_catalog_lua_bind.cpp
+        cpp_type: CollisionReport
+        fields:
+          - [string_array, collided, collided_ids]
+          - [string, summary, summary]
+      - name: encode_live_catalog_status
+        source: runtime/lua_projection/live_catalog_lua_bind.cpp
+        cpp_type: LiveCatalogStatus
+        fields:
+          - [bool, hooks_installed, hooks_installed]
+          - [bool, file_utils_hooked, file_utils_hooked]
+          - [bool, catalogue_ready, catalogue_ready]
+          - [bool, has_active_list_view, has_active_list_view]
+          - [integer, active_custom_songs, active_custom_songs]
+          - [integer, active_custom_packs, active_custom_packs]
+          - [integer, live_song_count, live_song_count]
+          - [integer, live_pack_count, live_pack_count]
+          - [integer, retired_index_bytes, retired_index_bytes]
+          - [integer, collision_count, collision_count]
+          - [integer, index_swaps, index_swaps]
+    decoders:
+      - name: decode_live_song_spec
+        source: runtime/lua_projection/live_catalog_lua_bind.cpp
+        cpp_type: LiveSongSpec
+        pass_owner: true
+        fields:
+          - [string_alias, [song_id, id], song_id]
+          - [string_alias, [pack_id, set], pack_id]
+          - [string_alias, [song_json, json], song_json]
+          - [lstring, directory, directory]
+          - [lstring, aff_filename, aff_filename]
+          - [lstring, jacket_filename, jacket_filename]
+          - [lstring, small_jacket_filename, small_jacket_filename]
+          - [lstring, audio_filename, audio_filename]
+          - [lstring, background_filename, background_filename]
+          - [lstring, revision, revision]
+          - [i32, rating_class, rating_class, 2]
+          - [u32, declared_class_mask, declared_class_mask, 0]
+          - [bool, keep_local_scores, keep_local_scores, false]
+  namespaces:
+    - path: catalog
+      since: "0.1"
+      doc: "Song/pack catalog lookup and hot registration"
+      source_files:
+        - runtime/lua_projection/live_catalog_lua_bind.cpp
+      c_abi_table: ArkLiveCatalogAPI
+      registrations:
+        - id: catalog
+          source: runtime/lua_projection/live_catalog_lua_bind.cpp
+      functions:
+        - name: reload
+          bind:
+            service: ICatalogPort
+            method: reload
+            result: bool
+          c_fn: lua_catalog_reload
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: list_packs
+          bind:
+            service: "ICatalogPort"
+            method: "list_packs"
+            result: "array"
+            pusher: "push_pack_table"
+          c_fn: lua_catalog_list_packs
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_pack
+          bind:
+            service: "ICatalogPort"
+            method: "get_pack"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "optional_custom"
+            pusher: "push_pack_table"
+          c_fn: lua_catalog_get_pack
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: list_songs
+          bind:
+            service: ICatalogPort
+            method: list_songs
+            args:
+              - - opt_table_struct
+                - 1
+                - CatalogSongFilter
+                - - [string, pack_id, pack_id]
+                  - [i32, side, side, strict_int]
+                  - [i32, min_rating, min_rating, strict_int]
+                  - [i32, max_rating, max_rating, strict_int]
+                  - [string, query, query]
+                  - [bool, custom_only, custom_only]
+            result: array
+            pusher: push_song_table
+          c_fn: lua_catalog_list_songs
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_song
+          bind:
+            service: "ICatalogPort"
+            method: "get_song"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "optional_custom"
+            pusher: "push_song_table"
+          c_fn: lua_catalog_get_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_chart_path
+          bind:
+            service: ICatalogPort
+            method: get_chart_path
+            args:
+              - [cstr, 1]
+              - [i32, 2, 2]
+            before_service: 2
+            result: string
+          c_fn: lua_catalog_get_chart_path
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_jacket_path
+          bind:
+            service: ICatalogPort
+            method: get_jacket_path
+            args:
+              - [cstr, 1]
+              - [i32, 2, -1]
+            before_service: 2
+            result: string
+          c_fn: lua_catalog_get_jacket_path
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_audio_path
+          bind:
+            service: ICatalogPort
+            method: get_audio_path
+            args:
+              - [cstr, 1]
+              - [i32, 2, -1]
+            before_service: 2
+            result: string
+          c_fn: lua_catalog_get_audio_path
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: read_aff
+          bind:
+            service: "ICatalogPort"
+            method: "read_aff"
+            args:
+              - ["cstr", 1]
+              - ["i32", 2, 2]
+            before_service: 2
+            result: "optional_string"
+          c_fn: lua_catalog_read_aff
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_custom_score_policy
+          bind:
+            service: ISandboxIsolationPort
+            method: set_custom_song_score_policy
+            args:
+              - [enum_parse, 1, parse_custom_score_policy, "expected 'not_saved' or 'local_only'"]
+            missing_error: "isolator unavailable"
+            result: success
+          c_fn: lua_catalog_set_custom_score_policy
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_custom_score_policy
+          bind:
+            service: ISandboxIsolationPort
+            method: custom_song_score_policy
+            convert_result: [custom_score_policy_name, cstr]
+            missing: not_saved
+            result: cstr
+          c_fn: lua_catalog_get_custom_score_policy
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: purge_custom_scores
+          bind:
+            service: ISandboxIsolationPort
+            method: purge_custom_song_scores
+            args:
+              - [string_or_array, 1, "expected song_id string or array of song_ids"]
+            missing: "isolator unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_purge_custom_scores
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: hot_register_pack
+          bind:
+            service: LiveCatalogService
+            method: hot_register_pack
+            args:
+              - - table_struct
+                - 1
+                - LivePackSpec
+                - - [owner, owner_mod_id]
+                  - [string_alias, [pack_id, id], pack_id]
+                  - [string_alias, [pack_json, json], pack_json]
+                  - [lstring, after_pack_id, after_pack_id]
+                  - [lstring, before_pack_id, before_pack_id]
+            before_service: 1
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_hot_register_pack
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.hot_register_pack
+        - name: hot_register_song
+          bind:
+            service: LiveCatalogService
+            method: hot_register_song
+            args:
+              - [decoder, 1, decode_live_song_spec, [owner]]
+            before_service: 1
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_hot_register_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.hot_register_song
+        - name: hot_register_songs
+          bind:
+            service: LiveCatalogService
+            method: hot_register_songs
+            args:
+              - [decoder_array, 1, decode_live_song_spec, LiveSongSpec, [owner]]
+            before_service: 1
+            missing_nil_error: "live_catalog unavailable"
+            result: record
+            fields:
+              - [string_array, registered, succeeded_ids]
+              - - inline_array
+                - failed
+                - failed
+                - - [string, song_id, first]
+                  - [string, error, second]
+              - [integer, index_swaps, index_swaps]
+          c_fn: lua_catalog_hot_register_songs
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: hot_unregister_song
+          bind:
+            service: "LiveCatalogService"
+            method: "hot_unregister_song"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "bool_error"
+            error_encoding: "c_string"
+            missing: "live_catalog unavailable"
+          c_fn: lua_catalog_hot_unregister_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.hot_unregister_song
+        - name: hot_unregister_songs
+          bind:
+            service: LiveCatalogService
+            method: hot_unregister_songs
+            args:
+              - [string_array, 1, true, true]
+            before_service: 1
+            missing_nil_error: "live_catalog unavailable"
+            result: record
+            fields:
+              - [string_array, unregistered, succeeded_ids]
+              - - inline_array
+                - failed
+                - failed
+                - - [string, song_id, first]
+                  - [string, error, second]
+              - [integer, index_swaps, index_swaps]
+          c_fn: lua_catalog_hot_unregister_songs
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: refresh_song_list
+          bind:
+            service: LiveCatalogService
+            method: refresh_song_list
+            result: bool
+          c_fn: lua_catalog_refresh_song_list
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.refresh_song_list
+        - name: check_official_collisions
+          bind:
+            service: LiveCatalogService
+            method: check_and_purge_collisions
+            args:
+              - [string_or_array, 1]
+            before_service: 1
+            missing: default
+            result: encoder
+            encoder: encode_collision_report
+          c_fn: lua_catalog_check_official_collisions
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+        - name: on_custom_favorite
+          c_fn: lua_catalog_on_custom_favorite
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+        - name: unregister_custom_favorite
+          bind:
+            service: LiveCatalogService
+            method: unregister_favorite_click
+            args:
+              - [u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_catalog_unregister_custom_favorite
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+        - name: on_custom_cell_update
+          c_fn: lua_catalog_on_custom_cell_update
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.on_custom_cell_update
+        - name: unregister_custom_cell_update
+          bind:
+            service: LiveCatalogService
+            method: unregister_cell_update
+            args:
+              - [u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_catalog_unregister_custom_cell_update
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+        - name: on_collision_notice
+          c_fn: lua_catalog_on_collision_notice
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.on_collision_notice
+        - name: unregister_collision_notice
+          bind:
+            service: LiveCatalogService
+            method: unregister_collision_notice
+            args:
+              - [u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_catalog_unregister_collision_notice
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.unregister_collision_notice
+        - name: live_status
+          c_fn: lua_catalog_live_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false

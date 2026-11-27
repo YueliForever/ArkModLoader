@@ -1,0 +1,63 @@
+# ArkModLoader SDK Contract IDL — Domain: host_vfs
+# Authoritative source for layered C-ABI header (ADR-005).
+
+domain: host_vfs
+summary: "Layered Host Virtual File System Overlay Service (ark:vfs)"
+stability: stable
+c_api:
+  header: ark_host_vfs_api.h
+  guard: ARK_HOST_VFS_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: vfs
+  version: "1.1"
+  doc: |-
+    Layered Host Virtual File System ModBus service (`"ark"`, `"vfs"`, ADR-005).
+    Discovered via `host->import_mod_api("ark", "vfs", ARK_HOST_VFS_API_VERSION, &exp)`.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_VFS_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_VFS_API_NAME
+      value: "\"vfs\""
+    - kind: macro
+      name: ARK_HOST_VFS_API_VERSION
+      value: "0x00010001u"
+    - kind: api_table
+      name: ArkHostVfsAPI
+      methods:
+        - name: mount_file
+          return_type: bool
+          params: "const ArkModContext* ctx, int32_t priority, const char* virtual_path, const char* host_file_path"
+          lua_equiv: ark.vfs.mount_file
+        - name: mount_directory
+          return_type: bool
+          params: "const ArkModContext* ctx, int32_t priority, const char* virtual_prefix, const char* host_dir_path"
+          lua_equiv: ark.vfs.mount_dir
+        - name: unmount_mod
+          return_type: void
+          params: "const ArkModContext* ctx"
+        - name: mount_file_scoped
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* sub_owner, int32_t priority, const char* virtual_path, const char* host_file_path"
+          lua_equiv: ark.vfs.mount_file_scoped
+        - name: unmount_scoped
+          return_type: void
+          params: "const ArkModContext* ctx, const char* sub_owner"
+          lua_equiv: ark.vfs.unmount_scoped
+        - name: mount_directory_scoped
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* sub_owner, int32_t priority, const char* virtual_prefix, const char* host_dir_path"
+          lua_equiv: ark.vfs.mount_dir_scoped
+        - name: unmount_directory
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* virtual_prefix"
+          lua_equiv: ark.vfs.unmount_dir
+lua:
+  namespaces: []

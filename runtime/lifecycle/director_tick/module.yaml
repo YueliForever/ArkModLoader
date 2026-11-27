@@ -1,0 +1,22 @@
+# ArkModLoader Runtime Module Manifest (director_tick)
+schema_version: 1
+id: director_tick
+kind: kernel
+layer: kernel
+factory: create_director_tick_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/lifecycle/director_tick/include
+sources:
+  - runtime/lifecycle/director_tick_service.cpp
+  - runtime/lifecycle/director_tick_module.cpp
+order_depends:
+  - ui_bridge
+extra_links:
+  - ark_arcaea_bindings
+required_binding_keys:
+  - rtti:N7cocos2d19DisplayLinkDirectorE
+core_facets:
+  - hook
+  - rtti

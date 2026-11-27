@@ -1,0 +1,72 @@
+#ifndef ARK_PLATFORM_BRIDGE_API_H
+#define ARK_PLATFORM_BRIDGE_API_H
+
+/* AUTO-GENERATED from sdk/idl/platform_bridge.yaml via tools/sdk_idl.py (M8.6). */
+/* Do not edit manually; update the IDL and run `python tools/sdk_idl.py`. */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define ARK_PLATFORM_BRIDGE_API_MOD_ID "ark"
+#define ARK_PLATFORM_BRIDGE_API_NAME "platform_bridge"
+#define ARK_PLATFORM_BRIDGE_API_VERSION 0x00010001u
+
+typedef struct ArkFormFieldSpec {
+    const char* key;
+    const char* label;
+    const char* hint;
+    const char* initial_value;
+    uint8_t is_password;
+    uint8_t reserved[7];
+} ArkFormFieldSpec;
+
+typedef struct ArkPlatformBridgeStatus {
+    int32_t jni_bridge_available;
+    int32_t zlib_deflate_available;
+    uint32_t pending_requests;
+    char store_root[256];
+    char staging_root[256];
+} ArkPlatformBridgeStatus;
+
+typedef struct ArkAssetStoreRecord {
+    char ns[64];
+    char item_id[128];
+    char revision[64];
+    char sha256[65];
+    char root_dir[512];
+    uint32_t file_count;
+    uint64_t total_bytes;
+} ArkAssetStoreRecord;
+
+typedef void (*ArkDialogResultFn)(uint64_t req_id, int32_t accepted, const char* text_utf8, void* user_data);
+typedef void (*ArkPickerResultFn)(uint64_t req_id, int32_t ok, const char* staged_path, const char* error_utf8, void* user_data);
+
+typedef struct ArkPlatformBridgeAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    void (*get_status)(ArkPlatformBridgeStatus* out_status);
+    uint64_t (*show_alert)(const char* owner_mod_id, const char* title, const char* message, const char* ok_label, ArkDialogResultFn cb, void* user_data);
+    uint64_t (*show_confirm)(const char* owner_mod_id, const char* title, const char* message, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data);
+    uint64_t (*show_text_input)(const char* owner_mod_id, const char* title, const char* hint, const char* initial_text, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data);
+    uint64_t (*pick_directory)(const char* owner_mod_id, ArkPickerResultFn cb, void* user_data);
+    uint64_t (*pick_file)(const char* owner_mod_id, const char* mime_type, ArkPickerResultFn cb, void* user_data);
+    int32_t (*extract_zip_secure)(const char* zip_path, const char* dest_dir, uint32_t* out_file_count, uint64_t* out_total_bytes, char* out_err, size_t out_err_cap);
+    int32_t (*sha256_file)(const char* file_path, char out_hex[65], char* out_err, size_t out_err_cap);
+    int32_t (*store_commit)(const char* ns, const char* item_id, const char* staged_dir, ArkAssetStoreRecord* out_record, char* out_err, size_t out_err_cap);
+    int32_t (*store_get)(const char* ns, const char* item_id, ArkAssetStoreRecord* out_record);
+    int32_t (*store_delete)(const char* ns, const char* item_id, char* out_err, size_t out_err_cap);
+    uint32_t (*store_gc)(const char* ns, const char* item_id);
+    void (*unregister_mod)(const char* owner_mod_id);
+    uint64_t (*show_form)(const char* owner_mod_id, const char* title, const char* message, const ArkFormFieldSpec* fields, size_t field_count, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data);
+} ArkPlatformBridgeAPI;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* ARK_PLATFORM_BRIDGE_API_H */

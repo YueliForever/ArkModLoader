@@ -1,0 +1,6 @@
+{
+  "id": "example.native_tilted_lanes",
+  "name": "Native Tilted Lanes",
+  "version": "1.0.0",
+  "entry_script": "libark_native_tilted_lanes_mod.so"
+}

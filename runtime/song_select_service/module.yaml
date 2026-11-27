@@ -1,0 +1,50 @@
+# ArkModLoader Runtime Module Manifest (song_select)
+schema_version: 1
+id: song_select
+kind: kernel
+layer: kernel
+factory: create_song_select_module
+required_in_safe_mode: true
+boot_phase: 1
+includes:
+  - runtime/song_select_service/include
+sources:
+  - runtime/song_select_service/song_select_service.cpp
+  - runtime/song_select_service/song_select_module.cpp
+public_depends:
+  - catalog
+  - gameplay
+  - registry
+  - storage
+  - ui_bridge
+depends:
+  - scene_lifecycle
+  - telemetry
+extra_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IGameplayLaunchSourcePort
+  - ISongSelectPort
+requires_ports:
+  - ICatalogPort
+  - IHistoryPort
+  - IHookArbitrationPort
+  - IUiBridgePort
+required_binding_keys:
+  - rtti:PackListLayer
+  - rtti:SelectedSongLayer
+  - rtti:SongListLayer
+  - rtti:SongSelectScene
+  - symbol:SongDatabase::getSongById
+provided_capabilities:
+  - song_select
+optional_ports:
+  - IGameplayPort
+core_facets:
+  - hook
+  - rtti
+lua_registrars:
+  - song_select
+  - play
+  - results
+  - scenes

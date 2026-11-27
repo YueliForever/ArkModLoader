@@ -1,0 +1,14 @@
+{
+  "id": "demo.editor_sync",
+  "name": "PC Chart Editor Live Sync Bridge",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "Loopback 127.0.0.1 TCP/WebSocket IPC bridge (adb forward) for live PC chart editor synchronization (note placement, AFF push, side/meta hot-switch, and bidirectional clock scrubbing).",
+  "priority": 50,
+  "entry_script": "main.lua",
+  "capabilities": [
+    "local_ipc",
+    "timeline_control",
+    "hud_overlay"
+  ]
+}

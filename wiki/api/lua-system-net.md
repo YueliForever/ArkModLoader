@@ -1,0 +1,150 @@
+# Lua SDK：平台、网络、IPC 与管理器
+
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **4 个命名空间 / 81 个 Lua 函数**。
+
+涵盖 Android 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
+
+## 本页命名空间速览
+
+| 命名空间 | 函数数 | 引入版本 | 功能简介 |
+| :--- | :---: | :---: | :--- |
+| [`ark.platform`](#arkplatform) | 20 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
+| [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
+| [`ark.manager`](#arkmanager) | 24 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+
+## 常用代码示例
+
+```lua
+-- 检测当前连接的服务器类型（official / community / offline）
+local srv = ark.net.server_info()
+ark.log("info", "Server mode=" .. tostring(srv.mode) .. " official=" .. tostring(srv.is_official))
+
+-- 弹出原生多字段配置表单
+ark.platform.show_form("连接社区服", {
+    { key = "url", label = "服务器地址", kind = "text", default_value = "https://example.org" },
+    { key = "remember", label = "记住配置", kind = "toggle", default_value = "1" }
+}, function(ok, values)
+    if ok and values then
+        ark.log("info", "Submitted URL: " .. tostring(values.url))
+    end
+end)
+```
+
+---
+
+## `ark.platform`
+
+Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 20 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.platform.import_entries` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.read_import_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.validate_import_media` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.ensure_import_dropzone` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.release_import_stage` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.verify_assets` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | - | - |
+| `ark.platform.status` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | - | - |
+| `ark.platform.show_alert` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.show_alert` | - |
+| `ark.platform.show_confirm` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.show_confirm` | - |
+| `ark.platform.show_input` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | - | - |
+| `ark.platform.show_form` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.show_form` | - |
+| `ark.platform.pick_directory` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.pick_directory` | - |
+| `ark.platform.pick_file` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.pick_file` | - |
+| `ark.platform.extract_zip_secure` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.extract_zip_secure` | - |
+| `ark.platform.sha256_file` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.sha256_file` | - |
+| `ark.platform.store_commit` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_commit` | - |
+| `ark.platform.store_get` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_get` | - |
+| `ark.platform.store_list` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | - | - |
+| `ark.platform.store_delete` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_delete` | - |
+| `ark.platform.store_gc` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_gc` | - |
+
+---
+
+## `ark.net`
+
+Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection *（引入版本：`0.3`，所属契约域：`net`，共 19 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.net.register_mock` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.request` | `(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.request` | Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming |
+| `ark.net.download` | `(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.request` | Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback |
+| `ark.net.cancel` | `(request_id: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.cancel_request` | Cancel an in-flight or queued HTTP request or download |
+| `ark.net.poll` | `(request_id: integer) -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | Poll for completion of an async HTTP request or download submitted without a completion callback |
+| `ark.net.diagnostics` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.native_diagnostics` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.has_native_observer` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.has_native_router` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.register_backend_route` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.register_backend_route` | - |
+| `ark.net.clear_backend_routes` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.clear_backend_routes` | - |
+| `ark.net.list_backend_routes` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | - | - |
+| `ark.net.get_mode` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.get_mode` | - |
+| `ark.net.set_mode` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.set_mode` | - |
+| `ark.net.server_info` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkNetAPI.get_server_info` | Query detected official vs. community server status based on actual connected URL and active profile |
+| `ark.net.set_community_profile` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.configure_community_server` | - |
+| `ark.net.get_community_profile` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.get_community_server` | - |
+| `ark.net.clear_community_profile` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.clear_community_server` | - |
+| `ark.net.is_official_url` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `net_route` | `main_gl` | `ArkNetAPI.is_official_url` | - |
+
+---
+
+## `ark.ipc`
+
+Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge *（引入版本：`0.2`，所属契约域：`lua_services`，共 18 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.ipc.start_server` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.stop_server` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.is_running` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.port` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.client_count` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.send` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.broadcast` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.on_message` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.on_client` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.off` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | - |
+| `ark.ipc.protocol_version` | `() -> string` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `any` | - | Return active IPC JSON-RPC 2.0 protocol version ('1.0') |
+| `ark.ipc.register_rpc` | `(method: string, handler: function) -> boolean, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | Register a mod-scoped custom JSON-RPC 2.0 method handler on the loopback IPC router |
+| `ark.ipc.unregister_rpc` | `(method: string) -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | Unregister a previously registered custom JSON-RPC 2.0 method owned by the calling mod |
+| `ark.ipc.notify` | `(method: string, params?: any, client_id?: integer) -> integer` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `local_ipc` | `main_gl` | - | Send a JSON-RPC 2.0 notification to a specific client or broadcast to all connected clients |
+| `ark.ipc.pairing_info` | `() -> table?, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Return active IPC session pairing token, file path, developer mode, and authorized mod scopes (restricted to ark.mod_manager or server owner) |
+| `ark.ipc.rotate_token` | `() -> string?, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Rotate the random IPC session pairing token and revoke all existing paired sessions (restricted to ark.mod_manager or server owner) |
+| `ark.ipc.set_developer_mode` | `(enabled: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Explicitly enable or disable IPC developer mode gating ark.eval and dap.* (restricted to ark.mod_manager or server owner) |
+| `ark.ipc.set_dev_mod_scope` | `(mod_ids: string[] \| string) -> boolean, string?` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Configure mod IDs authorized for IPC REPL/DAP debugging (server owner limited to self+ark.repl; ark.mod_manager may authorize user mods) |
+
+---
+
+## `ark.manager`
+
+Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版本：`0.1`，所属契约域：`core`，共 24 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.manager.list_mods` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.set_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.reload_all` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.reload_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.vm_memory_bytes` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.import_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.import_archive` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.import_pending` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.delete_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.in_safe_mode` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.exit_safe_mode` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.clear_quarantine` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.get_mods_dir` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.get_import_dir` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.mark_boot_stable` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.grant_permissions` | `(mod_id: string, mask?: integer, auto_reload?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Persist user consent for a Manifest v2 mod's high-risk permissions (ark.mod_manager only) |
+| `ark.manager.revoke_permissions` | `(mod_id: string, auto_reload?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Revoke persisted permission consent for a mod (ark.mod_manager only) |
+| `ark.manager.get_granted_permissions` | `(mod_id: string) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query persisted granted high-risk permission bitmask for a mod |
+| `ark.manager.mod_metrics` | `(mod_id?: string) -> table\|table[]\|nil` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas |
+| `ark.manager.reset_mod_metrics` | `(mod_id?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Reset accumulated per-mod resource accounting metrics for one mod or all mods |
+| `ark.manager.crash_status` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state |
+| `ark.manager.server_info` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
+| `ark.manager.verify_amod` | `(path: string, require_trusted?: boolean) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
+| `ark.manager.install_profile` | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
+

@@ -1,0 +1,34 @@
+# ArkModLoader Runtime Module Manifest (vfs)
+schema_version: 1
+id: vfs
+kind: kernel
+layer: kernel
+factory: create_vfs_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/vfs_service/include
+sources:
+  - runtime/vfs_service/vfs_hook_service.cpp
+  - runtime/vfs_service/vfs_module.cpp
+depends:
+  - isolation
+order_depends:
+  - storage
+extra_links:
+  - ark_data
+  - ark_arcaea_bindings
+provides_ports:
+  - IVfsCachePort
+  - IVfsPort
+provided_capabilities:
+  - vfs
+optional_ports:
+  - IRuntimeServicesRegistryPort
+core_facets:
+  - hook
+  - rtti
+  - vfs
+lua_registrars:
+  - vfs
+  - song_assets

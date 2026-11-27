@@ -1,0 +1,39 @@
+# ArkModLoader Runtime Module Manifest (ui_bridge)
+schema_version: 1
+id: ui_bridge
+kind: kernel
+layer: kernel
+factory: create_ui_bridge_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/ui_service/ui_bridge/include
+sources:
+  - runtime/ui_service/cocos_bridge.cpp
+  - runtime/ui_service/cocos_node_ops.cpp
+  - runtime/ui_service/ui_tree_service.cpp
+  - runtime/ui_service/tween_engine.cpp
+  - runtime/ui_service/ui_bridge_module.cpp
+order_depends:
+  - registry
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - ITweenPort
+  - IUiBridgePort
+  - IUiTreePort
+required_binding_keys:
+  - symbol:Gfx::shader_set_float
+  - symbol:cocos2d::Director::getInstance
+  - symbol:cocos2d::Ref::release
+  - symbol:cocos2d::Ref::retain
+provided_capabilities:
+  - csb_patcher
+  - ui_tree
+core_facets:
+  - hook
+  - rtti
+  - vfs
+  - mod_bus
+lua_registrars:
+  - ui_extensions

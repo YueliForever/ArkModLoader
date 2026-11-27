@@ -1,0 +1,63 @@
+# ArkModLoader Runtime Module Manifest (live_catalog)
+schema_version: 1
+id: live_catalog
+kind: kernel
+layer: kernel
+factory: create_live_catalog_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/chart_service/live_catalog/include
+sources:
+  - runtime/chart_service/live_catalog_json.cpp
+  - runtime/chart_service/live_catalog_service.cpp
+  - runtime/chart_service/live_catalog_module.cpp
+depends:
+  - catalog
+  - isolation
+  - ui_bridge
+order_depends:
+  - vfs
+public_links:
+  - ark_arcaea_bindings
+extra_links:
+  - ark_data
+requires_ports:
+  - ICatalogPort
+  - ICustomChartPort
+required_binding_keys:
+  - symbol:Song::getAffPath
+  - symbol:Song::getAudioPath
+  - symbol:Song::getDifficulty
+  - symbol:Song::getJacketPath
+  - symbol:Song::isUnlocked
+  - symbol:SongDatabase::SongDatabase
+  - symbol:SongDatabase::addFavorite
+  - symbol:SongDatabase::packsById::insert
+  - symbol:SongDatabase::parsePacklist
+  - symbol:SongDatabase::parseSonglist
+  - symbol:SongDatabase::removeFavorite
+  - symbol:SongDatabase::songsById::destroy
+  - symbol:SongDatabase::songsById::insert
+  - symbol:SongDatabase::songsByIdx::destroy
+  - symbol:SongDifficulty::isUnlocked
+  - symbol:SongListLayer::updateSongList
+  - "symbol:SongListLayer::~SongListLayer"
+  - symbol:SongSelectionCell::onFavoriteClick
+  - symbol:SongSelectionCell::setSong
+  - symbol:SongUnlockCondition::SongUnlockCondition
+  - symbol:UserData::isPackOwned
+  - "symbol:operator new@plt"
+  - symbol:std::__tree_balance_after_insert
+provided_capabilities:
+  - live_catalog
+  - live_catalog_hooks
+optional_ports:
+  - ISandboxIsolationPort
+core_facets:
+  - hook
+  - rtti
+  - vfs
+  - mod_bus
+lua_registrars:
+  - catalog

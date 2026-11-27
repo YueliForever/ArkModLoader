@@ -1,0 +1,59 @@
+# ArkModLoader Runtime Module Manifest (gfx)
+schema_version: 1
+id: gfx
+kind: kernel
+layer: kernel
+factory: create_gfx_module
+required_in_safe_mode: true
+boot_phase: 1
+includes:
+  - runtime/graphics_service/include
+sources:
+  - runtime/graphics_service/graphics_media_service.cpp
+  - runtime/graphics_service/gfx_module.cpp
+public_depends:
+  - gameplay
+  - ui_bridge
+depends:
+  - anomaly
+  - audio
+  - vfs
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - ISpecialSceneTimelinePort
+required_binding_keys:
+  - symbol:Gfx::gameplay_effect_root
+  - symbol:Gfx::node_shader_state
+  - symbol:Gfx::screen_fx_host_create
+  - symbol:Gfx::shader_cache_find
+  - symbol:Gfx::shader_cache_instance
+  - symbol:Gfx::shader_create
+  - symbol:Gfx::shader_refresh
+  - symbol:Gfx::shader_set_float
+  - symbol:Gfx::shader_set_texture
+  - symbol:Gfx::shader_set_vec2
+  - symbol:Gfx::shader_set_vec4
+  - symbol:Gfx::texture_cache_get
+  - symbol:Gfx::texture_cache_load
+  - symbol:Gfx::track_display_hide
+  - symbol:Gfx::track_display_show
+  - symbol:Gfx::track_info_mask
+  - symbol:Gfx::ui_group_opacity
+  - symbol:Gfx::video_factory
+  - symbol:cocos2d::Director::getInstance
+  - symbol:cocos2d::Ref::release
+  - symbol:cocos2d::Ref::retain
+provided_capabilities:
+  - graphics_media
+  - specialscene_runtime
+optional_ports:
+  - IAudioPort
+  - IGameplayPort
+  - IUiBridgePort
+  - IVfsPort
+core_facets:
+  - rtti
+  - mod_bus
+lua_registrars:
+  - gfx

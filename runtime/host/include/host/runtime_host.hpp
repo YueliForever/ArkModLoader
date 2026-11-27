@@ -1,0 +1,182 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <functional>
+#include <future>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ark/core/hal.hpp"
+#include "ark/core/loader.hpp"
+#include "ark/core/loader_facets.hpp"
+#include "host/c_abi_event_projection.hpp"
+#include "host/main_thread_dispatcher.hpp"
+#include "host/module_registry.hpp"
+#include "host/net_transport.hpp"
+#include "host/reload_summary.hpp"
+
+namespace ark::runtime {
+
+class CrashGuard;
+class GameplayCAbiBridge;
+class HotReloadManager;
+class INodeOps;
+class LuaScriptHost;
+class NetService;
+class OnlineSyncIsolator;
+class RegistryService;
+
+struct LoadedFirstPartyExtension {
+    ArkModApiVersionFn min_api_version = nullptr;
+    ArkModInitFn init = nullptr;
+    ArkModShutdownFn shutdown = nullptr;
+    std::function<void()> close_library;   /* Invoked AFTER ArkLoader::shutdown_native_mods() */
+};
+
+/**
+ * Platform-provided HAL handles and optional OS adapters passed into RuntimeHost::start().
+ *
+ * Keeps all Android JNI/ELF/POSIX/dlopen details inside `platforms/android/` and lets
+ * future iOS (`platforms/ios/`) and Windows host unit tests boot the exact same
+ * platform-neutral RuntimeHost composition root.
+ */
+struct RuntimeHostConfig {
+    std::string platform = "unknown"; /* "android-arm64", "ios-arm64", "host-test" */
+    std::string arch;                 /* Target image architecture, e.g. "arm64-v8a" */
+    std::string base_files_dir;
+    std::string profiles_dir;         /* Optional external BindingProfile override dir */
+    bool native_bridge = false;
+    bool auto_provision_builtin_manager = true;
+    bool enforce_binding_coverage = false; /* Force strict required_binding_keys enforcement even on stub images */
+    bool defer_phase1_hooks_to_gl_ready = false; /* Opt-in phased boot: install boot_phase>=1 hooks on GL Ready */
+    bool async_phase2_diagnostics = false; /* Run read-only Boot-2 diagnostics on a joinable worker thread */
+
+    std::unique_ptr<core::IBinaryImage> image;
+    std::unique_ptr<core::IHookBackend> hook_backend;
+    std::unique_ptr<core::ILogger> logger;
+    std::unique_ptr<core::IStorageProvider> storage;
+    const core::IProfileSource* profile_source = nullptr; /* Defaults to ark_arcaea_bindings embedded source */
+
+    /* Optional platform-specific adapters (all safe no-ops / portable defaults when null) */
+    std::function<void(const std::string& dir)> ensure_dir;
+    std::function<void(const std::string& crash_marker_path)> install_crash_signal_handler;
+    std::function<bool(core::IHookBackend&, core::ILogger*)> probe_inline_hooks;
+    std::function<bool(ModuleRegistry&, std::string&)> register_kernel_modules;
+    std::function<bool(ModuleRegistry&, std::string&)> register_extensions;
+    std::vector<core::ModManifest> first_party_extensions;
+    std::function<bool(const core::ModManifest&, LoadedFirstPartyExtension&, std::string&)>
+        open_first_party_extension;
+    NetTransport http_transport;
+    PlatformAdapters platform_adapters;
+    std::function<void()> on_gl_ready_platform;
+    std::function<std::function<bool(const core::ModManifest&, std::string&)>(core::ArkLoader&)>
+        create_native_plugin_loader;
+    std::function<std::unique_ptr<INodeOps>(const core::IBinaryImage&,
+                                            core::ILogger*,
+                                            const core::RttiResolver*)> create_node_ops;
+};
+
+/**
+ * Platform-Neutral ArkModLoader Composition Root.
+ *
+ * Orchestrates `ArkLoader`, `ModuleRegistry`, `MainThreadDispatcher`, `LuaScriptHost`, and
+ * `HotReloadManager` without owning concrete domain services. Every kernel and extension
+ * service is owned by its independent `IRuntimeModule` and shared through the single
+ * unified `ModuleRegistry::services()` locator.
+ */
+class RuntimeHost {
+public:
+    RuntimeHost();
+    ~RuntimeHost();
+
+    RuntimeHost(const RuntimeHost&) = delete;
+    RuntimeHost& operator=(const RuntimeHost&) = delete;
+
+    RuntimeHostSummary start(RuntimeHostConfig config);
+    void shutdown();
+    void handle_director_frame(float dt);
+    void notify_gl_ready();
+    void wait_for_phase2_diagnostics();
+
+    [[nodiscard]] bool is_started() const noexcept { return started_; }
+    [[nodiscard]] const RuntimeHostSummary& summary() const noexcept { return summary_; }
+    [[nodiscard]] core::ArkLoader* loader() noexcept { return loader_.get(); }
+    [[nodiscard]] const core::ArkLoader* loader() const noexcept { return loader_.get(); }
+    [[nodiscard]] ModuleRegistry& module_registry() noexcept { return modules_; }
+    [[nodiscard]] const ModuleRegistry& module_registry() const noexcept { return modules_; }
+    [[nodiscard]] CAbiEventProjection& c_abi_event_projection() noexcept { return c_abi_events_; }
+    [[nodiscard]] const CAbiEventProjection& c_abi_event_projection() const noexcept { return c_abi_events_; }
+    [[nodiscard]] MainThreadDispatcher* main_thread() noexcept { return main_thread_.get(); }
+    [[nodiscard]] LuaScriptHost* lua_host() noexcept { return lua_host_.get(); }
+    [[nodiscard]] HotReloadManager* hot_reload() noexcept { return hot_reload_.get(); }
+
+    template <typename T>
+    [[nodiscard]] T* service() const noexcept {
+        return modules_.service<T>();
+    }
+
+    /* Convenience forwarding accessors resolved via unified ModuleRegistry::services() */
+    [[nodiscard]] NetService* net_service() noexcept { return modules_.service<NetService>(); }
+    [[nodiscard]] OnlineSyncIsolator* online_isolator() noexcept { return modules_.service<OnlineSyncIsolator>(); }
+    [[nodiscard]] RegistryService* registry_service() noexcept { return modules_.service<RegistryService>(); }
+    [[nodiscard]] GameplayCAbiBridge* gameplay_c_abi_bridge() noexcept { return modules_.service<GameplayCAbiBridge>(); }
+
+    [[nodiscard]] std::shared_ptr<const core::BindingProfile> binding_profile() const {
+        return image_raw_ ? image_raw_->binding_profile() : nullptr;
+    }
+
+    static RuntimeHost* active_instance() noexcept;
+
+private:
+    void wire_script_and_hot_reload();
+    void load_first_party_extensions();
+    void sync_capability_graph_to_host();
+    void unload_first_party_extensions();
+    void handle_gl_ready();
+    void run_phase2_diagnostics(bool async_mode);
+
+    // Core loader declared FIRST so C++ reverse destruction destroys it LAST.
+    std::unique_ptr<core::ArkLoader> loader_;
+    std::unique_ptr<core::LoaderCoreFacets> loader_facets_;
+    core::IBinaryImage* image_raw_ = nullptr;
+    core::ILogger* logger_raw_ = nullptr;
+
+    std::string mods_root_;
+    std::string import_dir_;
+    std::string profiles_dir_;
+    bool auto_provision_builtin_manager_ = true;
+
+    std::function<void()> on_gl_ready_platform_cb_;
+    std::function<bool(const core::ModManifest&, std::string&)> load_native_mod_cb_;
+    std::vector<core::ModManifest> first_party_extensions_;
+    std::function<bool(const core::ModManifest&, LoadedFirstPartyExtension&, std::string&)>
+        open_first_party_extension_cb_;
+    std::vector<std::function<void()>> first_party_extension_closers_;
+
+    // Core host infrastructure (all domain services live inside their own IRuntimeModule)
+    std::unique_ptr<CrashGuard> crash_guard_;
+    std::unique_ptr<MainThreadDispatcher> main_thread_;
+    std::unique_ptr<LuaScriptHost> lua_host_;
+    std::unique_ptr<HotReloadManager> hot_reload_;
+
+    RuntimeContext runtime_ctx_{};
+    RuntimeHostSummary summary_{};
+    bool started_ = false;
+    bool boot_marked_stable_ = false;
+    std::future<void> phase2_diagnostics_future_;
+    std::atomic<bool> phase2_diagnostics_done_{false};
+
+    // Declared LAST so its destructor runs reverse-topological module shutdown FIRST.
+    core::ServiceInstanceSlot<RuntimeHost>::Guard active_slot_guard_;
+    ModuleRegistry modules_;
+    CAbiEventProjection c_abi_events_;
+    EventSubscriptionScope host_subs_;
+    TypedEventBus::FastChannel<PreFrameEvent> pre_frame_ch_;
+    TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
+    TypedEventBus::FastChannel<PostFrameEvent> post_frame_ch_;
+};
+
+} // namespace ark::runtime

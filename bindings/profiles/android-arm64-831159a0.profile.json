@@ -1,0 +1,1396 @@
+{
+  "schema_version": 2,
+  "profile_id": "android-arm64-831159a0",
+  "platform": "android-arm64",
+  "arch": "arm64-v8a",
+  "build_id": "831159a0f34cdb35295c9c190968ac75686ed23c",
+  "game_version": "7.3.1",
+  "rtti_aliases": {
+    "app_delegate": "AppDelegate",
+    "audio_manager": "AudioManager",
+    "file_utils": "N7cocos2d16FileUtilsAndroidE",
+    "file_utils_base": "N7cocos2d9FileUtilsE",
+    "game_scene": "GameScene",
+    "settings_layer": "SettingsLayerV2"
+  },
+  "platform_symbols": {
+    "audio_provider_get_bgm_position": "_ZN24AudioProviderFMODAndroid14getBGMPositionEi",
+    "audio_provider_lib": "libfmodProvider.so",
+    "audio_provider_load_bgm": "_ZN24AudioProviderFMODAndroid7loadBGMEPKci",
+    "audio_provider_play_bgm": "_ZN24AudioProviderFMODAndroid7playBGMEbii",
+    "audio_provider_play_sfx": "_ZN24AudioProviderFMODAndroid7playSFXEPKcbbfii",
+    "audio_provider_preload_sfx": "_ZN24AudioProviderFMODAndroid10preloadSFXEPKc",
+    "audio_provider_preload_sfx_internal": "_ZN24AudioProviderFMODAndroid18preloadSFXInternalEPKc",
+    "audio_provider_set_bgm_paused": "_ZN24AudioProviderFMODAndroid12setBGMPausedEbi",
+    "audio_provider_set_bgm_position": "_ZN24AudioProviderFMODAndroid14setBGMPositionEii",
+    "audio_provider_set_bgm_volume": "_ZN24AudioProviderFMODAndroid12setBGMVolumeEfi",
+    "audio_provider_set_sfx_volume": "_ZN24AudioProviderFMODAndroid12setSFXVolumeEPKcf",
+    "audio_provider_stop_sfx": "_ZN24AudioProviderFMODAndroid7stopSFXEPKc",
+    "audio_provider_unload_bgm": "_ZN24AudioProviderFMODAndroid9unloadBGMEi",
+    "fmod_lib": "libfmod.so"
+  },
+  "vtable_slots": {
+    "AppDelegateSlots.ApplicationDidEnterBackground": 3,
+    "AppDelegateSlots.ApplicationDidFinishLaunching": 2,
+    "AppDelegateSlots.ApplicationWillEnterForeground": 4,
+    "AppDelegateSlots.ExpectedSlotCount": 13,
+    "AppDelegateSlots.InitGLContextAttrs": 6,
+    "CocosLayoutSlots.ForceDoLayout": 210,
+    "CocosLayoutSlots.GetLayoutType": 207,
+    "CocosLayoutSlots.IsClippingEnabled": 205,
+    "CocosLayoutSlots.SetClippingEnabled": 204,
+    "CocosLayoutSlots.SetLayoutType": 206,
+    "CocosNodeSlots.AddChild": 61,
+    "CocosNodeSlots.AddChildZOrder": 62,
+    "CocosNodeSlots.Cleanup": 100,
+    "CocosNodeSlots.ExpectedSlotCount": 161,
+    "CocosNodeSlots.GetChildByName": 66,
+    "CocosNodeSlots.GetChildByTag": 65,
+    "CocosNodeSlots.GetChildren": 68,
+    "CocosNodeSlots.GetChildrenCount": 70,
+    "CocosNodeSlots.GetColor": 146,
+    "CocosNodeSlots.GetDisplayedColor": 147,
+    "CocosNodeSlots.GetDisplayedOpacity": 141,
+    "CocosNodeSlots.GetLocalZOrder": 6,
+    "CocosNodeSlots.GetName": 85,
+    "CocosNodeSlots.GetNodeToWorldTransform": 130,
+    "CocosNodeSlots.GetOpacity": 140,
+    "CocosNodeSlots.GetParent": 72,
+    "CocosNodeSlots.GetPositionX": 24,
+    "CocosNodeSlots.GetPositionY": 26,
+    "CocosNodeSlots.GetRotation": 45,
+    "CocosNodeSlots.GetRotation3D": 47,
+    "CocosNodeSlots.GetScaleX": 11,
+    "CocosNodeSlots.GetScaleY": 13,
+    "CocosNodeSlots.GetScaleZ": 15,
+    "CocosNodeSlots.GetSkewX": 34,
+    "CocosNodeSlots.GetSkewY": 36,
+    "CocosNodeSlots.GetTag": 83,
+    "CocosNodeSlots.Init": 155,
+    "CocosNodeSlots.IsCascadeColor": 150,
+    "CocosNodeSlots.IsCascadeOpacity": 144,
+    "CocosNodeSlots.IsIgnoreAnchor": 60,
+    "CocosNodeSlots.IsVisible": 43,
+    "CocosNodeSlots.OnEnter": 96,
+    "CocosNodeSlots.OnEnterTransFinish": 97,
+    "CocosNodeSlots.OnExit": 98,
+    "CocosNodeSlots.OnExitTransStart": 99,
+    "CocosNodeSlots.RemoveAllChildren": 79,
+    "CocosNodeSlots.RemoveAllCleanup": 80,
+    "CocosNodeSlots.RemoveChild": 76,
+    "CocosNodeSlots.RemoveFromParent": 74,
+    "CocosNodeSlots.RemoveWithCleanup": 75,
+    "CocosNodeSlots.SetAnchorPoint": 37,
+    "CocosNodeSlots.SetCameraMask": 154,
+    "CocosNodeSlots.SetCascadeColor": 151,
+    "CocosNodeSlots.SetCascadeOpacity": 145,
+    "CocosNodeSlots.SetColor": 148,
+    "CocosNodeSlots.SetGlobalZOrder": 8,
+    "CocosNodeSlots.SetIgnoreAnchor": 58,
+    "CocosNodeSlots.SetLocalZOrder": 3,
+    "CocosNodeSlots.SetName": 86,
+    "CocosNodeSlots.SetNodeToParentTransform": 125,
+    "CocosNodeSlots.SetOpacity": 142,
+    "CocosNodeSlots.SetPosition": 19,
+    "CocosNodeSlots.SetPosition3D": 27,
+    "CocosNodeSlots.SetPositionX": 23,
+    "CocosNodeSlots.SetPositionY": 25,
+    "CocosNodeSlots.SetRotation": 44,
+    "CocosNodeSlots.SetRotation3D": 46,
+    "CocosNodeSlots.SetScale": 16,
+    "CocosNodeSlots.SetScaleX": 10,
+    "CocosNodeSlots.SetScaleXY": 18,
+    "CocosNodeSlots.SetScaleY": 12,
+    "CocosNodeSlots.SetScaleZ": 14,
+    "CocosNodeSlots.SetSkewX": 33,
+    "CocosNodeSlots.SetSkewY": 35,
+    "CocosNodeSlots.SetTag": 84,
+    "CocosNodeSlots.SetVisible": 42,
+    "CocosNodeSlots.Update": 119,
+    "CocosNodeSlots.Visit": 103,
+    "CocosWidgetSlots.CopySpecialProperties": 202,
+    "CocosWidgetSlots.CreateCloneInstance": 201,
+    "CocosWidgetSlots.IsSwallowTouches": 177,
+    "CocosWidgetSlots.IsTouchEnabled": 175,
+    "CocosWidgetSlots.LabelRequestSystemFontRefreshSlot": 171,
+    "CocosWidgetSlots.LabelSetSystemFontSizeSlot": 169,
+    "CocosWidgetSlots.SetEnabled": 171,
+    "CocosWidgetSlots.SetSwallowTouches": 176,
+    "CocosWidgetSlots.SetTouchEnabled": 174,
+    "CourseModeSeams.CourseCardExpectedSlots": 161,
+    "CourseModeSeams.CourseCardInitSlot": 155,
+    "CourseModeSeams.CourseResultExpectedSlots": 162,
+    "CourseModeSeams.CourseResultInitSlot": 155,
+    "CourseModeSeams.CourseResultOnEnterSlot": 97,
+    "CourseModeSeams.CourseSelectExpectedSlots": 186,
+    "CourseModeSeams.CourseSelectInitSlot": 155,
+    "CourseModeSeams.CourseSelectUpdateSlot": 119,
+    "CourseModeSeams.ParallelEventExpectedSlots": 197,
+    "CourseModeSeams.ParallelResultExpectedSlots": 162,
+    "CustomSceneFactorySignatures.SceneInitSlot": 155,
+    "DirectorSlots.ExpectedSlotCount": 9,
+    "DirectorSlots.MainLoop": 7,
+    "FileUtilsSlots.ExpectedSlotCount": 53,
+    "FileUtilsSlots.FullPathForFilename": 10,
+    "FileUtilsSlots.GetContents": 7,
+    "FileUtilsSlots.GetDataFromFile": 6,
+    "FileUtilsSlots.GetFileData": 8,
+    "FileUtilsSlots.GetStringFromFile": 5,
+    "FileUtilsSlots.GetWritablePath": 19,
+    "FileUtilsSlots.Init": 44,
+    "FileUtilsSlots.IsAbsolutePath": 36,
+    "FileUtilsSlots.IsDirectoryExistInternal": 47,
+    "FileUtilsSlots.IsFileExistInternal": 46,
+    "FileUtilsSlots.PurgeCachedEntries": 2,
+    "GLViewImplSlots.ExpectedSlotCount": 33,
+    "GLViewImplSlots.HandleTouchesBegin": 28,
+    "GLViewImplSlots.HandleTouchesEnd": 30,
+    "GLViewImplSlots.HandleTouchesMove": 29,
+    "GameplaySeams.GameSceneExpectedSlots": 169,
+    "GameplaySeams.GameSceneFinishSlot": 168,
+    "GameplaySeams.GameSceneInitSlot": 155,
+    "GameplaySeams.GameSceneIsFinishedSlot": 164,
+    "GameplaySeams.GameSceneNoteEventSlot": 166,
+    "GameplaySeams.GameSceneNoteJudgedSlot": 167,
+    "GameplaySeams.GameSceneOnEnterSlot": 96,
+    "GameplaySeams.GameSceneOnExitSlot": 98,
+    "GameplaySeams.GameSceneQuitRequestedSlot": 165,
+    "GameplaySeams.GameSceneSetPausedSlot": 162,
+    "GameplaySeams.GameSceneSpecialModSlot": 163,
+    "GameplaySeams.GameSceneUpdateSlot": 119,
+    "GameplaySeams.GameSceneVisitSlot": 103,
+    "GameplaySeams.LogicChartParseAffSlot": 2,
+    "GameplaySeams.LogicLongNoteExpectedSlots": 14,
+    "GameplaySeams.LogicLongNoteOnHeldSlot": 12,
+    "GameplaySeams.LogicNoteExpectedSlots": 10,
+    "GameplaySeams.LogicNoteUpdateSlot": 3,
+    "GameplaySeams.ModelDelegateNoteJudgedSlot": 1,
+    "GameplaySeams.ModelDelegateNoteMissedSlot": 0,
+    "GameplaySeams.PauseLayerCreateOverlaySlot": 197,
+    "GameplaySeams.PauseLayerExpectedSlots": 198,
+    "GameplaySeams.RenderNoteExpectedSlots": 168,
+    "GameplaySeams.RenderNoteGetLogicNoteSlot": 161,
+    "GameplaySeams.RenderNoteUpdatePosSlot": 162,
+    "GameplaySeams.RenderNoteUpdateSlot": 163,
+    "GameplaySeams.SpecialSceneAnomalyTickSlot": 161,
+    "GameplaySeams.SpecialSceneAnomalyTriggerSlot": 162,
+    "GameplaySeams.SpecialSceneAudioFadeSlot": 163,
+    "GameplaySeams.SpecialSceneFinishDelaySlot": 164,
+    "GameplaySeams.SpecialSceneModifierBaseSlots": 173,
+    "GraphicsMediaSignatures.NodeSetGLProgramSlot": 93,
+    "PartnerAbilitySeams.AbilityGetDrainIntervalSlot": 31,
+    "PartnerAbilitySeams.AbilityGetExtraLostDamageSlot": 18,
+    "PartnerAbilitySeams.AbilityGetGaugeTypeSlot": 11,
+    "PartnerAbilitySeams.AbilityGetGaugeVisualSlot": 12,
+    "PartnerAbilitySeams.BackgroundCharExpectedSlots": 198,
+    "PartnerAbilitySeams.BackgroundCharSetCharSlot": 197,
+    "PartnerAbilitySeams.CharacterAbilityExpectedSlots": 37,
+    "SongSelectSeams.SongSelectExpectedSlots": 197,
+    "SongSelectSeams.SongSelectOnDiffChangedSlot": 172,
+    "SongSelectSeams.SongSelectSelectSongSlot": 191,
+    "SongSelectSeams.SongSelectSongSelectedSlot": 190,
+    "StorySeams.StorySceneExpectedSlots": 170,
+    "StorySeams.StorySceneOpenEntrySlot": 162,
+    "StorySeams.VNSceneExpectedSlots": 164,
+    "StorySeams.VNSceneInitWithScriptSlot": 162,
+    "StorySeams.VNScriptExpectedSlots": 3,
+    "StorySeams.VNScriptLoadSlot": 2,
+    "StoryVnCommandSeams.VnCommandExecuteSlot": 2,
+    "StoryVnCommandSeams.VnCommandExpectedSlots": 3
+  },
+  "struct_offsets": {
+    "AdvancedInputSignatures.ActiveTouchRecordTouchPtrOff": 24,
+    "AdvancedInputSignatures.CocosTouchIdOffset": 12,
+    "AdvancedInputSignatures.CocosTouchPointXOffset": 28,
+    "AdvancedInputSignatures.CocosTouchPointYOffset": 32,
+    "AdvancedInputSignatures.GameModelInputBypassOffset": 313,
+    "AudioManagerOffsets.AudioManagerFieldOffset": 16,
+    "AudioManagerOffsets.AudioProviderChannelGroupOff": 24,
+    "AudioManagerOffsets.AudioProviderFieldOffset": 704,
+    "ChartCompilationSignatures.AstNotesVecOffset": 24,
+    "ChartCompilationSignatures.AstTimingGroupsVecOffset": 48,
+    "ChartCompilationSignatures.LogicChartSongIdPtrOffset": 16,
+    "ChartCompilationSignatures.LogicNoteProgressZOffset": 48,
+    "ChartCompilationSignatures.RenderArcMeshChildOffset": 696,
+    "ChartCompilationSignatures.RenderArcTapMayaHiddenOffset": 729,
+    "CocosCameraOffsets.CameraControllerCameraPtr": 680,
+    "CocosCameraOffsets.CameraFlag": 1042,
+    "CocosCameraOffsets.ProjectionMat4": 680,
+    "CocosCameraOffsets.ViewMat4": 744,
+    "CocosCameraOffsets.ViewProjectionDirty": 1040,
+    "CocosCameraOffsets.ViewProjectionMat4": 872,
+    "CocosDrawNodeOffsets.BufferCapacity": 696,
+    "CocosDrawNodeOffsets.BufferCount": 700,
+    "CocosDrawNodeOffsets.BufferPtr": 704,
+    "CocosDrawNodeOffsets.Dirty": 1024,
+    "CocosNodeOffsets.AnchorInPoints": 76,
+    "CocosNodeOffsets.AnchorPoint": 84,
+    "CocosNodeOffsets.CameraMask": 474,
+    "CocosNodeOffsets.CascadeColor": 472,
+    "CocosNodeOffsets.CascadeOpacity": 473,
+    "CocosNodeOffsets.ChildrenPtr": 320,
+    "CocosNodeOffsets.ContentSize": 92,
+    "CocosNodeOffsets.DisplayedColor": 466,
+    "CocosNodeOffsets.DisplayedOpacity": 464,
+    "CocosNodeOffsets.GLProgramState": 400,
+    "CocosNodeOffsets.IgnoreAnchorPoint": 450,
+    "CocosNodeOffsets.Name": 352,
+    "CocosNodeOffsets.Parent": 328,
+    "CocosNodeOffsets.Position": 56,
+    "CocosNodeOffsets.PositionZ": 64,
+    "CocosNodeOffsets.RealColor": 469,
+    "CocosNodeOffsets.RealOpacity": 465,
+    "CocosNodeOffsets.RefCount": 8,
+    "CocosNodeOffsets.Rotation3D": 12,
+    "CocosNodeOffsets.ScaleX": 44,
+    "CocosNodeOffsets.ScaleY": 48,
+    "CocosNodeOffsets.ScaleZ": 52,
+    "CocosNodeOffsets.SkewX": 68,
+    "CocosNodeOffsets.SkewY": 72,
+    "CocosNodeOffsets.Tag": 344,
+    "CocosNodeOffsets.Visible": 449,
+    "CocosNodeSlots.SetContentSize": 40,
+    "CocosWidgetSlots.ButtonTitleRendererOffset": 1192,
+    "CocosWidgetSlots.CustomSizeHeightOffset": 816,
+    "CocosWidgetSlots.CustomSizeWidthOffset": 812,
+    "CocosWidgetSlots.EnabledOffset": 786,
+    "CocosWidgetSlots.IgnoreContentAdaptOffset": 791,
+    "CocosWidgetSlots.LabelCurrentTypeOffset": 688,
+    "CocosWidgetSlots.SwallowTouchesOffset": 881,
+    "CocosWidgetSlots.TextFontNameOffset": 1176,
+    "CocosWidgetSlots.TextFontSizeOffset": 1200,
+    "CocosWidgetSlots.TextLabelRendererOffset": 1208,
+    "CocosWidgetSlots.TextTypeOffset": 1220,
+    "CocosWidgetSlots.TouchEnabledOffset": 880,
+    "CustomSceneFactorySignatures.SceneAllocSize": 744,
+    "CustomSceneFactorySignatures.StartSceneAllocSize": 1056,
+    "DirectorOffsets.NextScene": 328,
+    "DirectorOffsets.OpenGLView": 240,
+    "DirectorOffsets.RunningScene": 320,
+    "DirectorOffsets.ScenesStackBegin": 344,
+    "DirectorOffsets.ScenesStackEnd": 352,
+    "DirectorOffsets.SendCleanupToScene": 336,
+    "FmodProviderBgmAbi.ChannelInRecord": 8,
+    "FmodProviderBgmAbi.ChannelRecordSize": 16,
+    "FmodProviderBgmAbi.ChannelVector": 56,
+    "FmodProviderBgmAbi.GetPositionCodeOff": 32,
+    "GLViewImplSlots.GetDesignResolutionSize": 22,
+    "GLViewOffsets.DesignHeight": 24,
+    "GLViewOffsets.DesignWidth": 20,
+    "GLViewOffsets.ResolutionPolicy": 80,
+    "GLViewOffsets.ScaleX": 72,
+    "GLViewOffsets.ScaleY": 76,
+    "GLViewOffsets.SurfaceHeight": 16,
+    "GLViewOffsets.SurfaceWidth": 12,
+    "GLViewOffsets.ViewportHeight": 40,
+    "GLViewOffsets.ViewportWidth": 36,
+    "GLViewOffsets.ViewportX": 28,
+    "GLViewOffsets.ViewportY": 32,
+    "GameplaySeams.BackgroundHpBarOffset": 712,
+    "GameplaySeams.BackgroundImageSpriteOffset": 736,
+    "GameplaySeams.GameActiveTouchAliveOffset": 32,
+    "GameplaySeams.GameActiveTouchStride": 40,
+    "GameplaySeams.GameActiveTouchesBeginOffset": 288,
+    "GameplaySeams.GameActiveTouchesEndOffset": 296,
+    "GameplaySeams.GameCameraControllerOffset": 32,
+    "GameplaySeams.GameCurrentEffectiveBpmOffset": 76,
+    "GameplaySeams.GameCurrentRawBpmOffset": 80,
+    "GameplaySeams.GameDelegateOffset": 64,
+    "GameplaySeams.GameEnwidenCamDurMsOffset": 92,
+    "GameplaySeams.GameEnwidenCamEnableOffset": 88,
+    "GameplaySeams.GameEnwidenCamFactorOffset": 96,
+    "GameplaySeams.GameEnwidenCamPrevFactorOffset": 100,
+    "GameplaySeams.GameEnwidenCamStartMsOffset": 84,
+    "GameplaySeams.GameEnwidenLaneDurMsOffset": 112,
+    "GameplaySeams.GameEnwidenLaneEnableOffset": 108,
+    "GameplaySeams.GameEnwidenLaneStartMsOffset": 104,
+    "GameplaySeams.GameExtraLanesAlphaOffset": 116,
+    "GameplaySeams.GameFlag13DOffset": 317,
+    "GameplaySeams.GameFlag78Offset": 120,
+    "GameplaySeams.GameIsPausedOffset": 312,
+    "GameplaySeams.GameLogicChartOffset": 40,
+    "GameplaySeams.GameModelDelegateOffset": 744,
+    "GameplaySeams.GameNotesVectorBeginOffset": 160,
+    "GameplaySeams.GameNotesVectorEndOffset": 168,
+    "GameplaySeams.GameSceneBackgroundLayerOffset": 952,
+    "GameplaySeams.GameSceneCharacterAbilityOffset": 824,
+    "GameplaySeams.GameSceneDifficultyOffset": 800,
+    "GameplaySeams.GameSceneFlag344Offset": 836,
+    "GameplaySeams.GameSceneFlag348Offset": 840,
+    "GameplaySeams.GameSceneFlag4B8Offset": 1208,
+    "GameplaySeams.GameSceneGameModeOffset": 784,
+    "GameplaySeams.GameSceneGameModelOffset": 992,
+    "GameplaySeams.GameSceneGaugeTypeOffset": 804,
+    "GameplaySeams.GameSceneInitialHpOffset": 888,
+    "GameplaySeams.GameSceneIsFinishedOffset": 1178,
+    "GameplaySeams.GameSceneIsPausedOffset": 1200,
+    "GameplaySeams.GameSceneLogicChartOffset": 1000,
+    "GameplaySeams.GameSceneOverrideSpeedIntOffset": 1212,
+    "GameplaySeams.GameSceneReplayCursorObjOffset": 896,
+    "GameplaySeams.GameSceneSizeBytes": 1264,
+    "GameplaySeams.GameSceneSongPtrOffset": 792,
+    "GameplaySeams.GameSceneSpecialModifierOffset": 776,
+    "GameplaySeams.GameSceneTrackLayerOffset": 944,
+    "GameplaySeams.GameSceneUILayerOffset": 960,
+    "GameplaySeams.GameSceneVisualHandlerOffset": 768,
+    "GameplaySeams.GameStateComboOffset": 28,
+    "GameplaySeams.GameStateDeltaSumOffset": 188,
+    "GameplaySeams.GameStateFarEarlyOffset": 68,
+    "GameplaySeams.GameStateFarLateOffset": 64,
+    "GameplaySeams.GameStateFarOffset": 40,
+    "GameplaySeams.GameStateFarShadowOffset": 56,
+    "GameplaySeams.GameStateFinalScorePtrOffset": 104,
+    "GameplaySeams.GameStateHpOffset": 28,
+    "GameplaySeams.GameStateInitialHpOffset": 84,
+    "GameplaySeams.GameStateLifeBarActiveIdxOffset": 156,
+    "GameplaySeams.GameStateLifeBarVecBeginOffset": 160,
+    "GameplaySeams.GameStateLifeBarVecEndOffset": 168,
+    "GameplaySeams.GameStateLostOffset": 44,
+    "GameplaySeams.GameStateMaxComboOffset": 16,
+    "GameplaySeams.GameStateMaxPureOffset": 32,
+    "GameplaySeams.GameStateMaxPureShadowOffset": 48,
+    "GameplaySeams.GameStateOffset": 56,
+    "GameplaySeams.GameStatePartnerComboTrigOffset": 112,
+    "GameplaySeams.GameStatePureEarlyOffset": 76,
+    "GameplaySeams.GameStatePureLateOffset": 72,
+    "GameplaySeams.GameStatePureOffset": 36,
+    "GameplaySeams.GameStatePureShadowOffset": 52,
+    "GameplaySeams.GameStateScoreOffset": 20,
+    "GameplaySeams.GameStateScoreShadowOffset": 24,
+    "GameplaySeams.GameStateTimedCountOffset": 192,
+    "GameplaySeams.GameTimelineOffset": 48,
+    "GameplaySeams.LifeBarStateHpOffset": 16,
+    "GameplaySeams.LifeBarStateInitialHpOffset": 72,
+    "GameplaySeams.LogicArcArcTapsBeginOffset": 288,
+    "GameplaySeams.LogicArcArcTapsEndOffset": 296,
+    "GameplaySeams.LogicArcColorOffset": 348,
+    "GameplaySeams.LogicArcEndYFactorOffset": 172,
+    "GameplaySeams.LogicArcGroupHighlightTimerOff": 52,
+    "GameplaySeams.LogicArcGroupHoldingOffset": 48,
+    "GameplaySeams.LogicArcGroupLastTouchMsOffset": 56,
+    "GameplaySeams.LogicArcGroupLockExpireMsOffset": 20,
+    "GameplaySeams.LogicArcGroupLockFlag0Offset": 16,
+    "GameplaySeams.LogicArcGroupLockFlag1Offset": 17,
+    "GameplaySeams.LogicArcGroupLockFlag2Offset": 18,
+    "GameplaySeams.LogicArcGroupTouchedFrameOffset": 34,
+    "GameplaySeams.LogicArcStartYFactorOffset": 168,
+    "GameplaySeams.LogicArcTapWorldPosOffset": 128,
+    "GameplaySeams.LogicArcTouchPointOffset": 212,
+    "GameplaySeams.LogicArcVoidTypeOffset": 164,
+    "GameplaySeams.LogicCameraControlDurMsOffset": 152,
+    "GameplaySeams.LogicChartAllNotesBeginOffset": 32,
+    "GameplaySeams.LogicChartAllNotesEndOffset": 40,
+    "GameplaySeams.LogicChartArcGroupsBeginOffset": 104,
+    "GameplaySeams.LogicChartArcGroupsEndOffset": 112,
+    "GameplaySeams.LogicChartAudioOffsetOffset": 196,
+    "GameplaySeams.LogicChartCustomMirrorMapFlagOffset": 212,
+    "GameplaySeams.LogicChartIsMirrorOffset": 205,
+    "GameplaySeams.LogicChartMaxNoteMsOffset": 188,
+    "GameplaySeams.LogicChartNoteSpeedOffset": 240,
+    "GameplaySeams.LogicChartPreserveExtraArcColorOffset": 273,
+    "GameplaySeams.LogicChartScrollFactorOffset": 244,
+    "GameplaySeams.LogicChartSkyInputFlipOffset": 272,
+    "GameplaySeams.LogicChartTimingDensityOffset": 200,
+    "GameplaySeams.LogicChartTimingGrpBeginOffset": 80,
+    "GameplaySeams.LogicChartTimingGrpEndOffset": 88,
+    "GameplaySeams.LogicChartTimingVecsBeginOffset": 56,
+    "GameplaySeams.LogicChartTimingVecsEndOffset": 64,
+    "GameplaySeams.LogicHoldTouchedFlagOffset": 168,
+    "GameplaySeams.LogicLongNoteHeldFlag0Offset": 100,
+    "GameplaySeams.LogicLongNoteHeldFlag1Offset": 101,
+    "GameplaySeams.LogicLongNoteJudgePtJudgedOff": 8,
+    "GameplaySeams.LogicLongNoteJudgePtStride": 12,
+    "GameplaySeams.LogicLongNoteJudgePtTimeOff": 0,
+    "GameplaySeams.LogicLongNoteJudgePtsBeginOff": 120,
+    "GameplaySeams.LogicLongNoteJudgePtsEndOff": 128,
+    "GameplaySeams.LogicLongNoteTickedFlagOffset": 102,
+    "GameplaySeams.LogicNoteActiveFlagOffset": 84,
+    "GameplaySeams.LogicNoteEndPosOffset": 40,
+    "GameplaySeams.LogicNoteEndTimeMsOffset": 28,
+    "GameplaySeams.LogicNoteGroupHiddenOffset": 85,
+    "GameplaySeams.LogicNoteIdOffset": 96,
+    "GameplaySeams.LogicNoteJudgeResultOffset": 16,
+    "GameplaySeams.LogicNoteJudgedFlagOffset": 13,
+    "GameplaySeams.LogicNoteMissedFlagOffset": 12,
+    "GameplaySeams.LogicNoteRenderNoteOffset": 64,
+    "GameplaySeams.LogicNoteStartPosOffset": 32,
+    "GameplaySeams.LogicNoteStartTimeMsOffset": 24,
+    "GameplaySeams.LogicNoteTimingEventOffset": 72,
+    "GameplaySeams.LogicNoteTimingGroupIdxOffset": 80,
+    "GameplaySeams.LogicNoteTimingGroupOffset": 20,
+    "GameplaySeams.LogicSceneControlParam1Offset": 104,
+    "GameplaySeams.LogicSceneControlParam2Offset": 108,
+    "GameplaySeams.LogicSceneControlTypeOffset": 100,
+    "GameplaySeams.LogicTimingEventBeatsOffset": 28,
+    "GameplaySeams.LogicTimingEventEffBpmOffset": 24,
+    "GameplaySeams.LogicTimingEventEndMsOffset": 20,
+    "GameplaySeams.LogicTimingEventRawBpmOffset": 32,
+    "GameplaySeams.LogicTimingEventSecPerBeatOff": 40,
+    "GameplaySeams.LogicTimingEventStartMsOffset": 16,
+    "GameplaySeams.MainMenuCustomizeButtonOffset": 872,
+    "GameplaySeams.NotePosLaneOffset": 20,
+    "GameplaySeams.NotePosSkyTouchOffset": 20,
+    "GameplaySeams.NotePosTouchLaneOffset": 16,
+    "GameplaySeams.NotePosXOffset": 12,
+    "GameplaySeams.NotePosYOffset": 16,
+    "GameplaySeams.PauseLayerOverlayRootOffset": 752,
+    "GameplaySeams.RenderArcBodyNodeOffset": 696,
+    "GameplaySeams.RenderArcCapSpriteOffset": 720,
+    "GameplaySeams.RenderArcHeadNodeOffset": 704,
+    "GameplaySeams.RenderArcTapGroundShadowOffset": 720,
+    "GameplaySeams.RenderArcTapModelOffset": 712,
+    "GameplaySeams.RenderNoteJudgeXOffset": 672,
+    "GameplaySeams.RenderNoteJudgeYOffset": 676,
+    "GameplaySeams.RenderNoteLogicNoteOffset": 680,
+    "GameplaySeams.ReplayQueueCursorOffset": 56,
+    "GameplaySeams.ReplayQueueEntryStride": 12,
+    "GameplaySeams.ReplayQueueVecBeginOffset": 32,
+    "GameplaySeams.ReplayQueueVecEndOffset": 40,
+    "GameplaySeams.TimelineAudioOffsetMsOffset": 40,
+    "GameplaySeams.TimelineAudioStartChartMsOffset": 56,
+    "GameplaySeams.TimelineAudioStartedOffset": 46,
+    "GameplaySeams.TimelineOverrideMsOffset": 32,
+    "GameplaySeams.TimelinePausedTimeBaseOffset": 36,
+    "GameplaySeams.TimelineRawAudioMsOffset": 52,
+    "GameplaySeams.TimelineStartMonoMsOffset": 16,
+    "GameplaySeams.TimelineUseOverrideOffset": 45,
+    "GameplaySeams.TimingGroupHiddenFlagOffset": 2,
+    "GameplaySeams.TrackBaseSpriteOffset": 768,
+    "GameplaySeams.TrackLayerCameraOffset": 760,
+    "GameplaySeams.TrackLayerFlag3C0Offset": 984,
+    "GameplaySeams.TrackLayerSizeBytes": 1008,
+    "GameplaySeams.TrackLayerTail3C4Offset": 988,
+    "GameplaySeams.UILayerDifficultyOffset": 816,
+    "GameplaySeams.UILayerPauseButtonOffset": 920,
+    "GameplaySeams.UILayerSongOffset": 808,
+    "GameplaySeams.VisualHandlerCameraCtrlOffset": 680,
+    "GameplaySeams.VisualHandlerGameModelOffset": 672,
+    "GameplaySeams.VisualHandlerLogicChartOffset": 704,
+    "GameplaySeams.VisualHandlerTrackAlphaOffset": 716,
+    "GameplaySeams.VisualHandlerTrackLayerOffset": 696,
+    "GameplayTimelineOffsets.ClockArrivedOffset": 45,
+    "GameplayTimelineOffsets.ClockCurrentOffset": 32,
+    "GameplayTimelineOffsets.ClockFrozenOffset": 44,
+    "GameplayTimelineOffsets.ClockOffsetField": 40,
+    "GameplayTimelineOffsets.ClockOriginOffset": 16,
+    "GameplayTimelineOffsets.ClockReferenceOffset": 36,
+    "GameplayTimelineOffsets.ClockSeekOffset": 52,
+    "GameplayTimelineOffsets.GameSceneMidStartMsOffset": 1204,
+    "GraphicsMediaSignatures.GameSceneScreenFxHostOffset": 984,
+    "GraphicsMediaSignatures.SpriteQuadOffset": 988,
+    "HttpClientOffsets.RequestTypeOffset": 12,
+    "HttpClientOffsets.RequestUrlOffset": 16,
+    "HttpClientOffsets.ResponseCodeOffset": 80,
+    "HttpClientOffsets.ResponseRequestOffset": 16,
+    "HttpClientOffsets.ResponseSucceedOffset": 24,
+    "LiveCatalogOffsets.CellFlagLockedOffset": 1264,
+    "LiveCatalogOffsets.CellRatingClassOffset": 1224,
+    "LiveCatalogOffsets.CellSongPtrOffset": 1232,
+    "LiveCatalogOffsets.DiffBgInverseOffset": 160,
+    "LiveCatalogOffsets.DiffBgOffset": 136,
+    "LiveCatalogOffsets.DiffRatingClassOffset": 292,
+    "LiveCatalogOffsets.DiffUnlockPtrOffset": 0,
+    "LiveCatalogOffsets.FavoriteClosureCellOffset": 8,
+    "LiveCatalogOffsets.FavoritesByIdTreeOffset": 144,
+    "LiveCatalogOffsets.GameManagerCatalogueOffset": 32,
+    "LiveCatalogOffsets.PackIdOffset": 8,
+    "LiveCatalogOffsets.PackOrdinalOffset": 0,
+    "LiveCatalogOffsets.PacksByIdTreeOffset": 96,
+    "LiveCatalogOffsets.PacksOrderVectorOffset": 72,
+    "LiveCatalogOffsets.SongBgInverseOffset": 280,
+    "LiveCatalogOffsets.SongBgOffset": 256,
+    "LiveCatalogOffsets.SongDiffPresentOffset": 592,
+    "LiveCatalogOffsets.SongDiffPtrsOffset": 552,
+    "LiveCatalogOffsets.SongIdOffset": 0,
+    "LiveCatalogOffsets.SongIdxOffset": 24,
+    "LiveCatalogOffsets.SongListSelectedPackOffset": 72,
+    "LiveCatalogOffsets.SongListStateHandleOffset": 2344,
+    "LiveCatalogOffsets.SongPackPtrOffset": 400,
+    "LiveCatalogOffsets.SongsByIdTreeOffset": 24,
+    "LiveCatalogOffsets.SongsByIdxTreeOffset": 48,
+    "LiveCatalogOffsets.SongsOrderVectorOffset": 0,
+    "LiveCatalogOffsets.TempCatalogueSize": 176,
+    "LiveCatalogOffsets.UnlockObjectSize": 104,
+    "NativeMenuOffsets.PauseOverlayInteractiveOffset": 728,
+    "NativeMenuOffsets.PauseOverlayQuitBtnOffset": 776,
+    "NativeMenuOffsets.PauseOverlayResumeBtnOffset": 760,
+    "NativeMenuOffsets.PauseOverlayRetryBtnOffset": 768,
+    "NativeMenuOffsets.PauseOverlayRootOffset": 752,
+    "OnlineIsolationSignatures.GameManagerScoreManagerOffset": 48,
+    "OnlineIsolationSignatures.ResultDataNotSavedOffset": 180,
+    "OnlineIsolationSignatures.ResultDataSongIdOffset": 56,
+    "OnlineIsolationSignatures.ResultHolderDataOffset": 24,
+    "OnlineIsolationSignatures.ResultSceneHolderOffset": 744,
+    "OnlineIsolationSignatures.ScoreManagerClearsVecOffset": 288,
+    "OnlineIsolationSignatures.ScoreManagerDbOffset": 0,
+    "OnlineIsolationSignatures.ScoreManagerScoresVecOffset": 264,
+    "OnlineIsolationSignatures.ScoreManagerShadowSize": 336,
+    "SongSelectSeams.GameManagerSongDbOffset": 32,
+    "SongSelectSeams.SelectedDifficultyOffset": 1048,
+    "SongSelectSeams.SelectedSongPtrOffset": 1040,
+    "SongSelectSeams.SongIdStringOffset": 0,
+    "StorySeams.StoryEntryIdOffset": 8,
+    "StorySeams.VNSceneEntryPtrOffset": 968,
+    "StorySeams.VNSceneScriptPtrOffset": 864,
+    "StoryVnCommandSeams.VnPlayGameSongIdOffset": 16,
+    "StoryVnCommandSeams.VnSayTextOffset": 16
+  },
+  "data_rvas": {
+    "AudioManagerOffsets.GameManagerGlobalRva": "0x1c92968",
+    "ChartCompilationSignatures.DescriptorCommaRva": "0x1c4fa50",
+    "ChartCompilationSignatures.DescriptorLParenRva": "0x1c4aa78",
+    "ChartCompilationSignatures.DescriptorRParenRva": "0x1c49f30",
+    "ChartCompilationSignatures.DescriptorSemicolonRva": "0x1c427c8",
+    "ChartCompilationSignatures.TimingEventVtableRva": "0x1b72998",
+    "ChartCompilationSignatures.TokenGlobalRva": "0x1c9a808",
+    "LiveCatalogOffsets.GameManagerSingletonRva": "0x1c92968",
+    "NativeMenuOffsets.AutoCalAudioIdxWordRva": "0xf577e8",
+    "NativeMenuOffsets.GameplayPageReturnRva": "0x11b82ac",
+    "NativeMenuOffsets.GameplayTitleReturnRva": "0x11b6ec4",
+    "NativeMenuOffsets.PerfVisualIdxWordRva": "0x11e8468",
+    "NativeMenuOffsets.PerfVisualPagePtrWordRva": "0x11e84c0",
+    "OnlineIsolationSignatures.GameManagerSingletonRva": "0x1c92968",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.0": "0x18413dc",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.1": "0x1841a28",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.2": "0x10180ac",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.3": "0x1008728",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.4": "0xc5536c",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.5": "0x108036c",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.6": "0x17ddd7c",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.7": "0x14d99e0",
+    "OnlineIsolationSignatures.ResultUploadCheckReturnRvas.8": "0x115d2ec"
+  },
+  "symbols": {
+    "AdvancedInput::arctap_judge_call_site": {
+      "rva": "0x17c0ca4",
+      "bytes": "23 00 80 52 e0 02 27 1e e0 03 13 aa 23 64 df 97"
+    },
+    "AffTokenizer::parse": {
+      "rva": "0xc2d1e8",
+      "bytes": "ff 03 04 d1 fd 7b 0b a9 fa 67 0c a9 f8 5f 0d a9"
+    },
+    "AudioManager::playSfx": {
+      "rva": "0xe34598",
+      "bytes": "fd 7b ba a9 fb 0b 00 f9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "CSLoader::createNode": {
+      "rva": "0x11d8a54",
+      "bytes": "ff 83 02 d1 fd 7b 07 a9 f6 57 08 a9 f4 4f 09 a9"
+    },
+    "CSLoader::getInstance": {
+      "rva": "0xcf7d90",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 d4 7c 00 f0"
+    },
+    "CameraController::reset": {
+      "rva": "0xf03a6c",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f5 1b 00 f9 f4 4f 04 a9"
+    },
+    "ChartCompile::aff_parse": {
+      "rva": "0xc2d1e8",
+      "bytes": "ff 03 04 d1 fd 7b 0b a9 fa 67 0c a9 f8 5f 0d a9"
+    },
+    "ChartCompile::arc_material": {
+      "rva": "0x10251c0",
+      "bytes": "ff 43 02 d1 fd 7b 03 a9 fc 6f 04 a9 fa 67 05 a9"
+    },
+    "ChartCompile::arc_mesh_init": {
+      "rva": "0x14b0d84",
+      "bytes": "ff 03 04 d1 fd 7b 0a a9 fc 6f 0b a9 fa 67 0c a9"
+    },
+    "ChartCompile::arctap_position": {
+      "rva": "0x19b1e24",
+      "bytes": "ff 03 03 d1 e8 43 00 fd fd fb 08 a9 f7 4f 00 f9"
+    },
+    "ChartCompile::ast_destroy": {
+      "rva": "0x11c418c",
+      "bytes": "fd 7b bc a9 f8 5f 01 a9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "ChartCompile::authored_arctap_gate": {
+      "rva": "0xfb7220",
+      "bytes": "29 14 00 34 69 4b 40 b9 3f 0d 00 71 c1 13 00 54"
+    },
+    "ChartCompile::camera_control_gate": {
+      "rva": "0xfb6794",
+      "bytes": "33 c1 ff 34 d7 1a 40 b9 33 35 43 39 ce a2 43 2d"
+    },
+    "ChartCompile::chart_destroy": {
+      "rva": "0xc908ac",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "ChartCompile::get_or_create_arc_group": {
+      "rva": "0xbc72cc",
+      "bytes": "fd 7b ba a9 fb 0b 00 f9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "ChartCompile::logic_factory": {
+      "rva": "0xfb4c60",
+      "bytes": "ef 3b b6 6d ed 33 01 6d eb 2b 02 6d e9 23 03 6d"
+    },
+    "ChartCompile::note_pos_resolve": {
+      "rva": "0x16fa8ac",
+      "bytes": "e8 0f 1d fc fd fb 00 a9 f5 0f 00 f9 f4 4f 02 a9"
+    },
+    "ChartCompile::parse_ast": {
+      "rva": "0x195cfcc",
+      "bytes": "ff 43 03 d1 fd 7b 08 a9 f9 4b 00 f9 f8 5f 0a a9"
+    },
+    "ChartCompile::parse_group": {
+      "rva": "0x15e41e8",
+      "bytes": "ff 83 04 d1 fd 7b 0c a9 fc 6f 0d a9 fa 67 0e a9"
+    },
+    "ChartCompile::parse_note": {
+      "rva": "0x169c0dc",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f5 2b 00 f9 f4 4f 06 a9"
+    },
+    "ChartCompile::parse_statement": {
+      "rva": "0x1acd8f8",
+      "bytes": "fd 7b bd a9 f6 57 01 a9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "ChartCompile::ref_autorelease": {
+      "rva": "0x19204d0",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "ChartCompile::render_arctap_ctor": {
+      "rva": "0x10cd2f4",
+      "bytes": "ff c3 02 d1 e8 2b 00 fd fd 7b 06 a9 fa 67 07 a9"
+    },
+    "ChartCompile::render_factory": {
+      "rva": "0x126a358",
+      "bytes": "ff 83 06 d1 fd 7b 14 a9 fc 6f 15 a9 fa 67 16 a9"
+    },
+    "ChartCompile::scenecontrol_gate": {
+      "rva": "0xfb638c",
+      "bytes": "68 25 00 34 77 1b 40 b9 e0 c3 08 91 61 83 00 91"
+    },
+    "ChartCompile::string_split": {
+      "rva": "0xe40e8c",
+      "bytes": "ff 43 02 d1 fd 7b 03 a9 fc 6f 04 a9 fa 67 05 a9"
+    },
+    "ChartCompile::timing_event_ctor": {
+      "rva": "0xb866b0",
+      "bytes": "c8 84 00 d0 08 e1 02 91 29 00 80 52 08 00 00 f9"
+    },
+    "ChartCompile::timing_event_init": {
+      "rva": "0x858f58",
+      "bytes": "ea 0f 1c fc e9 23 01 6d fd 7b 02 a9 f4 4f 03 a9"
+    },
+    "ChartCompile::timing_vec_push": {
+      "rva": "0xa92f10",
+      "bytes": "fd 7b bb a9 fa 67 01 a9 f8 5f 02 a9 f6 57 03 a9"
+    },
+    "ChartCompile::token_expect": {
+      "rva": "0x9cb3dc",
+      "bytes": "ff 43 03 d1 fd 7b 0a a9 f5 5b 00 f9 f4 4f 0c a9"
+    },
+    "ChartCompile::token_read_float": {
+      "rva": "0x11f3778",
+      "bytes": "ff c3 02 d1 fd 7b 08 a9 f5 4b 00 f9 f4 4f 0a a9"
+    },
+    "ChartCompile::token_read_ident": {
+      "rva": "0x1908018",
+      "bytes": "ff c3 02 d1 fd 7b 08 a9 f5 4b 00 f9 f4 4f 0a a9"
+    },
+    "ChartCompile::token_read_int": {
+      "rva": "0x10c2df4",
+      "bytes": "ff c3 02 d1 fd 7b 08 a9 f5 4b 00 f9 f4 4f 0a a9"
+    },
+    "ClippingNode::create": {
+      "rva": "0xd05cc4",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 61 79 00 d0"
+    },
+    "ClippingNode::create(stencil)": {
+      "rva": "0x15795e4",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 c1 35 00 d0"
+    },
+    "Cocos2dxAccelerometer::onSensorChanged": {
+      "rva": "0x152c92c",
+      "bytes": "ff 83 03 d1 e8 5b 00 fd fd 7b 0c a9 f4 4f 0d a9"
+    },
+    "DeformableSprite::create(file,isFrame)": {
+      "rva": "0x11e1e10",
+      "bytes": "ff 43 01 d1 e8 0b 00 fd fd 7b 02 a9 f6 57 03 a9"
+    },
+    "Director::getInstance": {
+      "rva": "0x7f8224",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 14 a5 00 d0"
+    },
+    "Director::getVisibleSize": {
+      "rva": "0x137dd70",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91",
+      "relocation": {
+        "pattern": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91 ?? ?? ?? ?? ?? ?? ?? f9 f3 03 08 aa e9 01 00 b5 ?? ?? ?? ?? ?? ?? ?? ??"
+      }
+    },
+    "DrawNode::create": {
+      "rva": "0xcfe3f0",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 a1 79 00 b0"
+    },
+    "FileUtils::getInstance": {
+      "rva": "0x8c5dd0",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 74 9b 00 f0"
+    },
+    "GLProgram::create": {
+      "rva": "0x10d3154",
+      "bytes": "48 00 00 12 e2 5d 00 90 64 00 00 12 42 e0 39 91"
+    },
+    "GLProgramState::setUniformFloat": {
+      "rva": "0xdd1810",
+      "bytes": "ff 43 01 d1 e8 13 00 fd fd fb 02 a9 f5 1f 00 f9"
+    },
+    "GLProgramState::setUniformVec2": {
+      "rva": "0x176ac60",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "GLProgramState::setUniformVec4": {
+      "rva": "0x1511954",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "Game::currentTimeMs": {
+      "rva": "0x1325f3c",
+      "bytes": "08 18 40 f9 09 b5 40 39 a9 00 00 34 09 21 40 b9"
+    },
+    "GameLoadingScene::create": {
+      "rva": "0x96ede8",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "GameModel::create": {
+      "rva": "0x1826830",
+      "bytes": "ff 83 02 d1 fd 7b 04 a9 fb 2b 00 f9 fa 67 06 a9"
+    },
+    "GameModel::seek": {
+      "rva": "0xe55404",
+      "bytes": "ff 83 02 d1 fd 7b 04 a9 fc 6f 05 a9 fa 67 06 a9"
+    },
+    "GameModel::setPaused": {
+      "rva": "0xa2d53c",
+      "bytes": "08 18 40 f9 21 00 00 12 01 e0 04 39 e0 03 08 aa"
+    },
+    "GameModelDelegate::onNoteJudged thunk": {
+      "rva": "0x135da64",
+      "bytes": "00 a0 0b d1 50 24 19 14 fd 7b be a9 f4 4f 01 a9"
+    },
+    "GameModelDelegate::onNoteMissed thunk": {
+      "rva": "0x15eba60",
+      "bytes": "00 a0 0b d1 2e 9f db 17 fd 7b be a9 f3 0b 00 f9"
+    },
+    "GameScene::GameScene": {
+      "rva": "0xc3adc8",
+      "bytes": "fd 7b bb a9 fa 67 01 a9 f8 5f 02 a9 f6 57 03 a9"
+    },
+    "GameScene::relaunch": {
+      "rva": "0x183ef04",
+      "bytes": "ff 03 04 d1 fd 7b 0c a9 f7 6b 00 f9 f6 57 0e a9"
+    },
+    "GameScene::swapModel": {
+      "rva": "0x9136cc",
+      "bytes": "ff c3 02 d1 fd 7b 06 a9 fa 67 07 a9 f8 5f 08 a9"
+    },
+    "GameSceneVisualControlHandler::applyCameraControl": {
+      "rva": "0x10c1d98",
+      "bytes": "ff 83 02 d1 fd 7b 07 a9 f6 57 08 a9 f4 4f 09 a9"
+    },
+    "GameSceneVisualControlHandler::applySceneControl": {
+      "rva": "0x16393bc",
+      "bytes": "ff c3 03 d1 e9 23 09 6d fd 7b 0a a9 f9 5b 00 f9"
+    },
+    "GameTimeline::updateClock": {
+      "rva": "0xddf0b4",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "Gfx::gameplay_effect_root": {
+      "rva": "0x8c2434",
+      "bytes": "08 64 41 f9 00 6d 41 f9 c0 03 5f d6 ff 03 05 d1"
+    },
+    "Gfx::node_shader_state": {
+      "rva": "0x1197bf8",
+      "bytes": "00 c8 40 f9 c0 03 5f d6 fd 7b bd a9 f6 57 01 a9"
+    },
+    "Gfx::screen_fx_host_create": {
+      "rva": "0x116d454",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "Gfx::shader_cache_find": {
+      "rva": "0x13482fc",
+      "bytes": "fd 7b bf a9 fd 03 00 91 00 40 00 91 8b 2e 00 94"
+    },
+    "Gfx::shader_cache_instance": {
+      "rva": "0x1070374",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 74 61 00 b0"
+    },
+    "Gfx::shader_create": {
+      "rva": "0x10d3154",
+      "bytes": "48 00 00 12 e2 5d 00 90 64 00 00 12 42 e0 39 91"
+    },
+    "Gfx::shader_refresh": {
+      "rva": "0x18d6510",
+      "bytes": "00 0c 40 b9 d4 df ef 17 fd 7b be a9 f4 4f 01 a9"
+    },
+    "Gfx::shader_register": {
+      "rva": "0x1252a00",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
+    "Gfx::shader_set_float": {
+      "rva": "0xdd1810",
+      "bytes": "ff 43 01 d1 e8 13 00 fd fd fb 02 a9 f5 1f 00 f9"
+    },
+    "Gfx::shader_set_texture": {
+      "rva": "0xf37a10",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 f4 03 00 aa"
+    },
+    "Gfx::shader_set_vec2": {
+      "rva": "0x176ac60",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "Gfx::shader_set_vec4": {
+      "rva": "0x1511954",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "Gfx::texture_cache_get": {
+      "rva": "0x10b9e60",
+      "bytes": "00 7c 40 f9 c0 03 5f d6 fd 7b be a9 f3 0b 00 f9"
+    },
+    "Gfx::texture_cache_load": {
+      "rva": "0x17329c8",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f7 2b 00 f9 f6 57 06 a9"
+    },
+    "Gfx::track_display_hide": {
+      "rva": "0xe0b590",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "Gfx::track_display_show": {
+      "rva": "0x123ea9c",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 f4 03 01 2a"
+    },
+    "Gfx::track_info_mask": {
+      "rva": "0xe694cc",
+      "bytes": "ff 83 01 d1 fd 7b 02 a9 f8 5f 03 a9 f6 57 04 a9"
+    },
+    "Gfx::ui_group_opacity": {
+      "rva": "0x1745c80",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "Gfx::video_factory": {
+      "rva": "0x95dae0",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "InputPipeline::arctap_hit_check": {
+      "rva": "0xf99d3c",
+      "bytes": "ff 83 02 d1 ea 23 00 fd e9 23 05 6d fd 7b 06 a9"
+    },
+    "InputPipeline::continuous_update": {
+      "rva": "0x192472c",
+      "bytes": "e8 0f 19 fc fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "InputPipeline::tap_settle": {
+      "rva": "0x857d68",
+      "bytes": "fd 7b bc a9 f7 0b 00 f9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "InputPipeline::touch_move_active": {
+      "rva": "0xd68f70",
+      "bytes": "ff 83 05 d1 ea 73 00 fd e9 23 0f 6d fd 7b 10 a9"
+    },
+    "InputPipeline::touch_start": {
+      "rva": "0x17c0858",
+      "bytes": "ff 43 06 d1 ea 8b 00 fd e9 23 12 6d fd 7b 13 a9"
+    },
+    "LogicChart::create": {
+      "rva": "0x1af7cd4",
+      "bytes": "ff 83 02 d1 e8 1b 00 fd fd 7b 04 a9 fc 6f 05 a9"
+    },
+    "LogicChart::getFloorPosition": {
+      "rva": "0x164dbf4",
+      "bytes": "fd 7b bf a9 fd 03 00 91 09 a8 c3 a9 48 7c 40 93"
+    },
+    "LogicChart::setTimingGroupHidden": {
+      "rva": "0xddfa7c",
+      "bytes": "fd 7b bc a9 f8 5f 01 a9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "Mat4::invert": {
+      "rva": "0x1aa9f2c",
+      "bytes": "ff 43 04 d1 ef 3b 0b 6d ed 33 0c 6d eb 2b 0d 6d"
+    },
+    "Node::create": {
+      "rva": "0x16734f0",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 01 2e 00 90"
+    },
+    "NotePipeline::logic_factory": {
+      "rva": "0xfb4c60",
+      "bytes": "ef 3b b6 6d ed 33 01 6d eb 2b 02 6d e9 23 03 6d"
+    },
+    "NotePipeline::parse_note_dispatch": {
+      "rva": "0x169c0dc",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f5 2b 00 f9 f4 4f 06 a9"
+    },
+    "NotePipeline::render_factory": {
+      "rva": "0x126a358",
+      "bytes": "ff 83 06 d1 fd 7b 14 a9 fc 6f 15 a9 fa 67 16 a9"
+    },
+    "NotePipeline::touch_start": {
+      "rva": "0x17c0858",
+      "bytes": "ff 43 06 d1 ea 8b 00 fd e9 23 12 6d fd 7b 13 a9"
+    },
+    "PauseLayer::createOverlay": {
+      "rva": "0xa67b04",
+      "bytes": "ff 03 04 d1 ea 4b 00 fd e9 a3 09 6d fd fb 0a a9"
+    },
+    "Ref::release": {
+      "rva": "0x10c1aa0",
+      "bytes": "08 08 40 b9 08 05 00 71 08 08 00 b9 40 00 00 54"
+    },
+    "Ref::retain": {
+      "rva": "0x12e63ec",
+      "bytes": "08 08 40 b9 08 05 00 11 08 08 00 b9 c0 03 5f d6"
+    },
+    "ResultPanel::build_alt1": {
+      "rva": "0xc0d440",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "ResultPanel::build_alt2": {
+      "rva": "0x184fd90",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "ResultPanel::build_alt3": {
+      "rva": "0x125bd80",
+      "bytes": "ff c3 07 d1 e9 23 18 6d fd 7b 19 a9 fc 6f 1a a9"
+    },
+    "ResultPanel::build_alt4": {
+      "rva": "0x1a73338",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "ResultPanel::build_normal": {
+      "rva": "0x1046418",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "ScorePolicy::beyond_offline": {
+      "rva": "0x105c1b8",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::beyond_submit": {
+      "rva": "0x17c3bdc",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScorePolicy::breached_offline": {
+      "rva": "0x1977548",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::breached_submit": {
+      "rva": "0x19f8410",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScorePolicy::cloud_clears": {
+      "rva": "0x151dabc",
+      "bytes": "ff c3 07 d1 fd 7b 19 a9 fc 6f 1a a9 fa 67 1b a9"
+    },
+    "ScorePolicy::cloud_scores": {
+      "rva": "0x132d11c",
+      "bytes": "ff 43 07 d1 fd 7b 17 a9 fc 6f 18 a9 fa 67 19 a9"
+    },
+    "ScorePolicy::linkplay_offline": {
+      "rva": "0x15494b8",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::linkplay_submit": {
+      "rva": "0x8598c0",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScorePolicy::normal_offline": {
+      "rva": "0x18cc700",
+      "bytes": "ff 03 03 d1 e8 3b 00 fd fd 7b 08 a9 f8 5f 09 a9"
+    },
+    "ScorePolicy::normal_submit": {
+      "rva": "0xa045a4",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScorePolicy::online_eligible": {
+      "rva": "0x1436cbc",
+      "bytes": "e8 3f 00 b0 08 a5 41 f9 08 01 40 f9 08 41 40 f9"
+    },
+    "ScorePolicy::parallel_linkplay_offline": {
+      "rva": "0xcf70d4",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::parallel_linkplay_submit": {
+      "rva": "0x9d450c",
+      "bytes": "ff 43 03 d1 fd 7b 08 a9 fa 67 09 a9 f8 5f 0a a9"
+    },
+    "ScorePolicy::parallel_offline": {
+      "rva": "0xc40968",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::parallel_submit": {
+      "rva": "0x1af8508",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScorePolicy::rebuild_score_objects": {
+      "rva": "0x859a44",
+      "bytes": "ff 03 06 d1 e8 8b 00 fd fd 7b 12 a9 fc 6f 13 a9"
+    },
+    "ScorePolicy::reload_score_rows": {
+      "rva": "0x160acc4",
+      "bytes": "ff c3 05 d1 fd 7b 11 a9 fc 6f 12 a9 fa 67 13 a9"
+    },
+    "ScorePolicy::world_offline": {
+      "rva": "0x8136d8",
+      "bytes": "ff 43 02 d1 fd 7b 06 a9 f5 3b 00 f9 f4 4f 08 a9"
+    },
+    "ScorePolicy::world_submit": {
+      "rva": "0x7c9718",
+      "bytes": "ff 83 02 d1 fd 7b 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "ScoreState::registerJudge": {
+      "rva": "0x1af5dac",
+      "bytes": "ff 83 02 d1 fd 7b 04 a9 fb 2b 00 f9 fa 67 06 a9"
+    },
+    "ScoreState::registerMiss": {
+      "rva": "0xa467fc",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f8 5f 05 a9 f6 57 06 a9"
+    },
+    "SettingsLayerTabContent::create": {
+      "rva": "0xc8c418",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "SettingsLayerV2::addTabTitle": {
+      "rva": "0x17b8a7c",
+      "bytes": "ff 83 03 d1 e9 23 09 6d fd 7b 0a a9 f7 5b 00 f9"
+    },
+    "SettingsLayerV2::appendPage": {
+      "rva": "0x15496a8",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 08 00 40 f9"
+    },
+    "SettingsLayerV2::create": {
+      "rva": "0xcec46c",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f8 5f 05 a9 f6 57 06 a9"
+    },
+    "SettingsLayerV2::createRow": {
+      "rva": "0x142caa0",
+      "bytes": "ff 03 02 d1 fd 7b 02 a9 fb 1b 00 f9 fa 67 04 a9"
+    },
+    "SettingsLayerV2TextToggle::create": {
+      "rva": "0x142caa0",
+      "bytes": "ff 03 02 d1 fd 7b 02 a9 fb 1b 00 f9 fa 67 04 a9"
+    },
+    "Song::getAffPath": {
+      "rva": "0x173ba44",
+      "bytes": "ff 83 03 d1 fd 7b 0b a9 f6 57 0c a9 f4 4f 0d a9"
+    },
+    "Song::getAudioPath": {
+      "rva": "0x1a91bd8",
+      "bytes": "ff 43 05 d1 fd 7b 10 a9 fc 8b 00 f9 f8 5f 12 a9"
+    },
+    "Song::getBpmBase": {
+      "rva": "0x16f74c0",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 f3 03 00 aa"
+    },
+    "Song::getChartFlag": {
+      "rva": "0x83957c",
+      "bytes": "00 b0 41 b9 c0 03 5f d6 fd 7b be a9 f3 0b 00 f9"
+    },
+    "Song::getDifficulty": {
+      "rva": "0x153bc84",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "Song::getJacketPath": {
+      "rva": "0x96d98c",
+      "bytes": "ff c3 02 d1 fd 7b 07 a9 f8 5f 08 a9 f6 57 09 a9"
+    },
+    "Song::isUnlocked": {
+      "rva": "0x157489c",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 08 40 49 39"
+    },
+    "SongDatabase::SongDatabase": {
+      "rva": "0xfe9d4c",
+      "bytes": "e8 03 00 aa 1f 0d 02 f8 1f 20 01 a9 e8 03 00 aa"
+    },
+    "SongDatabase::addFavorite": {
+      "rva": "0x1452e0c",
+      "bytes": "ff 43 03 d1 fd 7b 09 a9 f7 53 00 f9 f6 57 0b a9"
+    },
+    "SongDatabase::getSongById": {
+      "rva": "0xc9ccd4",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "SongDatabase::packsById::insert": {
+      "rva": "0xcc29b8",
+      "bytes": "ff 43 01 d1 fd 7b 01 a9 f7 13 00 f9 f6 57 03 a9"
+    },
+    "SongDatabase::parsePacklist": {
+      "rva": "0x1a47074",
+      "bytes": "fd 7b ba a9 fc 6f 01 a9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "SongDatabase::parseSonglist": {
+      "rva": "0xba96fc",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "SongDatabase::removeFavorite": {
+      "rva": "0x1849434",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
+    "SongDatabase::songsById::destroy": {
+      "rva": "0x913988",
+      "bytes": "61 02 00 b4 fd 7b be a9 f4 4f 01 a9 fd 03 00 91"
+    },
+    "SongDatabase::songsById::insert": {
+      "rva": "0xb0eedc",
+      "bytes": "ff 43 01 d1 fd 7b 01 a9 f7 13 00 f9 f6 57 03 a9"
+    },
+    "SongDatabase::songsByIdx::destroy": {
+      "rva": "0x1288cf4",
+      "bytes": "e1 01 00 b4 fd 7b be a9 f4 4f 01 a9 fd 03 00 91"
+    },
+    "SongDifficulty::isUnlocked": {
+      "rva": "0xc37d74",
+      "bytes": "ff 03 02 d1 fd 7b 05 a9 f6 57 06 a9 f4 4f 07 a9"
+    },
+    "SongListLayer::updateSongList": {
+      "rva": "0x197c37c",
+      "bytes": "ea 0f 18 fc e9 23 01 6d fd 7b 02 a9 fc 6f 03 a9"
+    },
+    "SongListLayer::~SongListLayer": {
+      "rva": "0xc56850",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "SongSelectionCell::onFavoriteClick": {
+      "rva": "0xd41940",
+      "bytes": "ff 43 04 d1 fd 7b 0d a9 f7 73 00 f9 f6 57 0f a9"
+    },
+    "SongSelectionCell::setSong": {
+      "rva": "0x1838468",
+      "bytes": "e8 0f 19 fc fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "SongUnlockCondition::SongUnlockCondition": {
+      "rva": "0xc9d168",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f8 5f 05 a9 f6 57 06 a9"
+    },
+    "Sprite3D::create()": {
+      "rva": "0x18a24dc",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 81 1c 00 b0"
+    },
+    "Sprite3D::create(modelPath)": {
+      "rva": "0xf052b0",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "Sprite::create": {
+      "rva": "0xba2924",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 81 84 00 b0"
+    },
+    "Sprite::setTexture(file)": {
+      "rva": "0x11c17c8",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9",
+      "relocation": {
+        "pattern": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9 fd 83 00 91 55 d0 3b d5 a8 16 40 f9 f4 03 01 aa f3 03 00 aa a8 83 1f f8",
+        "rtti": {
+          "name": "N7cocos2d6SpriteE",
+          "slot": 163
+        }
+      }
+    },
+    "StartScene::StartScene": {
+      "rva": "0x115dd50",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 f3 03 00 aa"
+    },
+    "StoryProgress::act_overview_gate": {
+      "rva": "0x1a2f4f8",
+      "bytes": "88 00 00 34 e0 03 18 aa 34 87 dc 97 00 ff 07 36"
+    },
+    "StoryProgress::act_selection_gate": {
+      "rva": "0x1ad4038",
+      "bytes": "88 00 00 34 e0 03 15 aa 64 f4 d9 97 00 ff 07 36"
+    },
+    "StoryProgress::part_progress_gate": {
+      "rva": "0x15754c8",
+      "bytes": "88 00 00 34 e0 03 1a aa 40 6f ef 97 00 ff 07 36"
+    },
+    "TrackLayer::init": {
+      "rva": "0x8782bc",
+      "bytes": "ff 03 04 d1 ea 43 00 fd e9 23 09 6d fd 7b 0a a9"
+    },
+    "TrackLayer::prepare_render": {
+      "rva": "0xb8d4bc",
+      "bytes": "ff 43 03 d1 ef 3b 03 6d ed 33 04 6d eb 2b 05 6d"
+    },
+    "UserData::isPackOwned": {
+      "rva": "0x13365f0",
+      "bytes": "ff 83 02 d1 fd 7b 04 a9 fc 6f 05 a9 fa 67 06 a9"
+    },
+    "cocos2d::Director::getInstance": {
+      "rva": "0x7f8224",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 14 a5 00 d0"
+    },
+    "cocos2d::Director::pushScene": {
+      "rva": "0xd2ec74",
+      "bytes": "fd 7b ba a9 fb 0b 00 f9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "cocos2d::Director::replaceScene": {
+      "rva": "0x125ed18",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "cocos2d::FileUtils::getInstance": {
+      "rva": "0x8c5dd0",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 74 9b 00 f0"
+    },
+    "cocos2d::Layer::Layer": {
+      "rva": "0xc8ffe8",
+      "bytes": "ff c3 00 d1 fd 7b 01 a9 f4 4f 02 a9 fd 43 00 91"
+    },
+    "cocos2d::Ref::autorelease": {
+      "rva": "0x19204d0",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "cocos2d::Ref::release": {
+      "rva": "0x10c1aa0",
+      "bytes": "08 08 40 b9 08 05 00 71 08 08 00 b9 40 00 00 54"
+    },
+    "cocos2d::Ref::retain": {
+      "rva": "0x12e63ec",
+      "bytes": "08 08 40 b9 08 05 00 11 08 08 00 b9 c0 03 5f d6"
+    },
+    "cocos2d::Scene::Scene": {
+      "rva": "0x116a860",
+      "bytes": "ff c3 02 d1 fd 7b 06 a9 f9 3b 00 f9 f8 5f 08 a9"
+    },
+    "cocos2d::TextureCache::removeUnusedTextures": {
+      "rva": "0x18a9964",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "cocos2d::Vector<SettingsWidget>::pushBack": {
+      "rva": "0x7ef944",
+      "bytes": "fd 7b bb a9 fa 67 01 a9 f8 5f 02 a9 f6 57 03 a9"
+    },
+    "cocos2d::network::HttpClient::processResponse": {
+      "rva": "0xfc23c8",
+      "bytes": "ff 83 01 d1 fd 7b 02 a9 f7 1b 00 f9 f6 57 04 a9"
+    },
+    "cocos2d::network::HttpClient::send": {
+      "rva": "0xb008b0",
+      "bytes": "ff 83 01 d1 fd 7b 03 a9 f5 23 00 f9 f4 4f 05 a9"
+    },
+    "cocos2d::ui::Button::create": {
+      "rva": "0x133fe04",
+      "bytes": "fd 7b bc a9 f7 0b 00 f9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "cocos2d::ui::Button::setTitleFontName": {
+      "rva": "0xab48a8",
+      "bytes": "ff 83 02 d1 fd 7b 06 a9 f8 5f 07 a9 f6 57 08 a9"
+    },
+    "cocos2d::ui::Button::setTitleFontSize": {
+      "rva": "0x14e696c",
+      "bytes": "ff c3 01 d1 e8 23 00 fd fd fb 04 a9 f5 2f 00 f9"
+    },
+    "cocos2d::ui::Button::setTitleText": {
+      "rva": "0x7fa588",
+      "bytes": "ff 83 01 d1 fd 7b 02 a9 f7 1b 00 f9 f6 57 04 a9"
+    },
+    "cocos2d::ui::Widget::addTouchEventListener": {
+      "rva": "0xc8ef3c",
+      "bytes": "ff 83 01 d1 fd 7b 04 a9 f4 4f 05 a9 fd 03 01 91"
+    },
+    "cocos2d::ui::Widget::updateSizeAndPosition": {
+      "rva": "0x19fd75c",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f5 1b 00 f9 f4 4f 04 a9"
+    },
+    "operator new@plt": {
+      "rva": "0x1b05b60",
+      "bytes": "90 09 00 b0 11 8a 40 f9 10 42 04 91 20 02 1f d6"
+    },
+    "std::__tree_balance_after_insert": {
+      "rva": "0x106dcfc",
+      "bytes": "3f 00 00 eb e8 17 9f 1a 28 60 00 39 80 0c 00 54"
+    },
+    "ui::Button::create": {
+      "rva": "0x133fe04",
+      "bytes": "fd 7b bc a9 f7 0b 00 f9 f6 57 02 a9 f4 4f 03 a9",
+      "relocation": {
+        "pattern": "fd 7b bc a9 f7 0b 00 f9 f6 57 02 a9 f4 4f 03 a9 fd 03 00 91 f6 03 01 aa ?? ?? ?? ?? ?? ?? ?? f9 f7 03 00 aa 00 b0 80 52"
+      }
+    },
+    "ui::ImageView::loadTexture(file,type)": {
+      "rva": "0x1572290",
+      "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "ui::Layout::create": {
+      "rva": "0x13bb2a8",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 c1 43 00 90"
+    },
+    "ui::Scale9Sprite::create": {
+      "rva": "0x13f9850",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 c1 41 00 d0"
+    },
+    "ui::Text::getString": {
+      "rva": "0x14b43a4",
+      "bytes": "00 5c 42 f9 08 00 40 f9 01 b5 42 f9 20 00 1f d6"
+    },
+    "ui::Text::setFontName": {
+      "rva": "0x831f9c",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
+    "ui::Text::setString": {
+      "rva": "0x11ce308",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 f3 03 00 aa"
+    },
+    "ui::Widget::addClickEventListener": {
+      "rva": "0xc53edc",
+      "bytes": "ff 83 01 d1 fd 7b 04 a9 f4 4f 05 a9 fd 03 01 91"
+    },
+    "ui::Widget::addTouchEventListener": {
+      "rva": "0xc8ef3c",
+      "bytes": "ff 83 01 d1 fd 7b 04 a9 f4 4f 05 a9 fd 03 01 91"
+    },
+    "ui::Widget::clone": {
+      "rva": "0x1219fec",
+      "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 08 00 40 f9"
+    }
+  },
+  "code_patches": {
+    "ChartCompile.authored_arctap_gate": {
+      "sites": [
+        {
+          "symbol": "ChartCompile::authored_arctap_gate",
+          "word_offset": 0,
+          "expected_word": "0x34001429",
+          "replacement_word": "0xd503201f"
+        }
+      ]
+    },
+    "ChartCompile.camera_control_gate": {
+      "sites": [
+        {
+          "symbol": "ChartCompile::camera_control_gate",
+          "word_offset": 0,
+          "expected_word": "0x34ffc133",
+          "replacement_word": "0xd503201f"
+        }
+      ]
+    },
+    "ChartCompile.scenecontrol_gate": {
+      "sites": [
+        {
+          "symbol": "ChartCompile::scenecontrol_gate",
+          "word_offset": 0,
+          "expected_word": "0x34002568",
+          "replacement_word": "0xd503201f"
+        }
+      ]
+    },
+    "StoryProgress.hide_locked_entries": {
+      "sites": [
+        {
+          "symbol": "StoryProgress::act_selection_gate",
+          "word_offset": 0,
+          "expected_word": "0x34000088",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "StoryProgress::act_overview_gate",
+          "word_offset": 0,
+          "expected_word": "0x34000088",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "StoryProgress::part_progress_gate",
+          "word_offset": 0,
+          "expected_word": "0x34000088",
+          "replacement_word": "0xd503201f"
+        }
+      ]
+    }
+  }
+}

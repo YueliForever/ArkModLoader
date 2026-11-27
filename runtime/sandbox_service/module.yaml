@@ -1,0 +1,34 @@
+# ArkModLoader Runtime Module Manifest (isolation)
+schema_version: 1
+id: isolation
+kind: kernel
+layer: kernel
+factory: create_isolation_module
+required_in_safe_mode: false
+boot_phase: 0
+includes:
+  - runtime/sandbox_service/include
+sources:
+  - runtime/sandbox_service/online_sync_isolator.cpp
+  - runtime/sandbox_service/isolation_module.cpp
+public_links:
+  - ark_arcaea_bindings
+extra_links:
+  - ark_data
+provides_ports:
+  - ISandboxIsolationPort
+required_binding_keys:
+  - symbol:ScorePolicy::cloud_clears
+  - symbol:ScorePolicy::cloud_scores
+  - symbol:ScorePolicy::normal_offline
+  - symbol:ScorePolicy::normal_submit
+  - symbol:ScorePolicy::online_eligible
+  - symbol:ScorePolicy::rebuild_score_objects
+  - symbol:ScorePolicy::reload_score_rows
+  - symbol:cocos2d::network::HttpClient::send
+provided_capabilities:
+  - cloud_sync_filter
+  - custom_sqlite_purge
+  - not_saved_builders
+core_facets:
+  - hook

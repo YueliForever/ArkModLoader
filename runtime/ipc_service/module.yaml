@@ -1,0 +1,19 @@
+# ArkModLoader Runtime Module Manifest (ipc)
+schema_version: 1
+id: ipc
+kind: kernel
+layer: kernel
+factory: create_ipc_module
+required_in_safe_mode: true
+boot_phase: 2
+includes:
+  - runtime/ipc_service/include
+sources:
+  - runtime/ipc_service/ipc_bridge_service.cpp
+  - runtime/ipc_service/ipc_jsonrpc.cpp
+  - runtime/ipc_service/ipc_module.cpp
+order_depends:
+  - director_tick
+optional_script_debug: true
+lua_registrars:
+  - ipc

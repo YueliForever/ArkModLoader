@@ -1,0 +1,425 @@
+# ArkModLoader SDK Contract IDL — Domain: i18n_theme
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: i18n_theme
+summary: ".mo Localization, Translation Overrides, Fonts & Themes"
+stability: stable
+c_api:
+  header: ark_i18n_theme_api.h
+  guard: ARK_I18N_THEME_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: i18n_theme
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_I18N_THEME_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_I18N_THEME_API_NAME
+      value: "\"i18n_theme\""
+    - kind: macro
+      name: ARK_I18N_THEME_API_VERSION
+      value: "0x00010000u"
+    - kind: api_table
+      name: ArkI18nThemeAPI
+      runtime_export: ARK_I18N_THEME_API
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.i18n.is_ready
+        - name: is_mo_hooked
+          return_type: bool
+          params: void
+        - name: is_bin_loc_hooked
+          return_type: bool
+          params: void
+        - name: set_locale
+          return_type: void
+          params: "const char* locale"
+          lua_equiv: ark.i18n.set_locale
+        - name: set_translation
+          return_type: bool
+          params: "const char* mod_id, const char* locale, const char* key, const char* value, int32_t priority"
+          lua_equiv: ark.i18n.set
+        - name: load_mo_bytes
+          return_type: bool
+          params: "const char* mod_id, const char* locale, const uint8_t* data, size_t size, int32_t priority"
+          lua_equiv: ark.i18n.load_mo
+        - name: lookup_translation
+          return_type: bool
+          params: "const char* key, char* out_buf, size_t out_cap"
+        - name: register_font_override
+          return_type: bool
+          params: "const char* mod_id, const char* target_vfs_path, const char* host_file_path, int32_t priority"
+        - name: activate_theme
+          return_type: bool
+          params: "const char* theme_id"
+          lua_equiv: ark.theme.activate
+        - name: deactivate_theme
+          return_type: bool
+          params: void
+          lua_equiv: ark.theme.deactivate
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  namespaces:
+    - path: i18n
+      since: "0.6"
+      doc: "Gettext .mo localization and string lookup overrides"
+      source_files:
+        - runtime/lua_projection/i18n_theme_lua_bind.cpp
+      c_abi_table: ArkI18nThemeAPI
+      registrations:
+        - id: i18n
+          source: runtime/lua_projection/i18n_theme_lua_bind.cpp
+      functions:
+        - name: is_ready
+          bind:
+            service: I18nThemeService
+            method: is_ready
+            result: bool
+          c_fn: lua_i18n_is_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.is_ready
+        - name: status
+          bind:
+            service: "I18nThemeService"
+            method: "status"
+            result: "record"
+            fields:
+              - ["bool", "mo_hooked", "mo_hooked"]
+              - ["bool", "bin_loc_hooked", "bin_loc_hooked"]
+              - ["string", "locale", "active_locale"]
+              - ["integer", "translation_entries", "translation_entries"]
+              - ["integer", "registered_themes", "registered_themes"]
+              - ["string", "active_theme", "active_theme_id"]
+              - ["string", "scoped_theme", "active_scoped_theme_id"]
+              - ["integer", "font_overrides", "font_overrides"]
+              - ["integer", "lookup_hits", "lookup_hits"]
+            missing: "default"
+          c_fn: lua_i18n_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: set_locale
+          bind:
+            service: I18nThemeService
+            method: set_locale
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: void
+          c_fn: lua_i18n_set_locale
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.set_locale
+        - name: get_locale
+          bind:
+            service: I18nThemeService
+            method: locale
+            missing: "*"
+            result: string
+          c_fn: lua_i18n_get_locale
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: set
+          bind:
+            service: "I18nThemeService"
+            method: "set_translation"
+            args:
+              - ["owner"]
+              - ["cstr", 3, "*"]
+              - ["cstr", 1]
+              - ["cstr", 2]
+              - ["i32", 4, 0]
+            read_order: [3, 4, 2, 5, 1]
+            before_service: 5
+            result: "bool"
+          c_fn: lua_i18n_set
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.set_translation
+        - name: load_table
+          c_fn: lua_i18n_load_table
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: load_mo
+          bind:
+            service: "I18nThemeService"
+            method: "load_mo_vfs"
+            args:
+              - ["owner"]
+              - ["cstr", 2, "*"]
+              - ["cstr", 1]
+              - ["i32", 3, 0]
+            read_order: [3, 2, 4, 1]
+            before_service: 4
+            result: "integer"
+          c_fn: lua_i18n_load_mo
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.load_mo_bytes
+        - name: remove
+          bind:
+            service: "I18nThemeService"
+            method: "remove_translation"
+            args:
+              - ["mod_id"]
+              - ["cstr", 2, ""]
+              - ["cstr", 1]
+            read_order: [3, 2, 1]
+            before_service: 3
+            result: "bool"
+          c_fn: lua_i18n_remove
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: clear
+          bind:
+            service: I18nThemeService
+            method: clear_mod_translations
+            args:
+              - [mod_id]
+            before_service: 1
+            result: integer
+          c_fn: lua_i18n_clear
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: lookup
+          bind:
+            service: I18nThemeService
+            method: lookup
+            args:
+              - [cstr, 1]
+            before_service: 1
+            missing_arg: 2
+            result: optional_string
+          c_fn: lua_i18n_lookup
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: recent_keys
+          bind:
+            service: I18nThemeService
+            method: recent_keys
+            result: array
+            element: string
+          c_fn: lua_i18n_recent_keys
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+    - path: theme
+      since: "0.6"
+      doc: "Multi-mod UI theme tokens and asset overrides"
+      source_files:
+        - runtime/lua_projection/i18n_theme_lua_bind.cpp
+      c_abi_table: ArkI18nThemeAPI
+      registrations:
+        - id: theme
+          source: runtime/lua_projection/i18n_theme_lua_bind.cpp
+      functions:
+        - name: register_font
+          bind:
+            service: "I18nThemeService"
+            method: "register_font_override"
+            args:
+              - ["owner"]
+              - ["cstr", 1]
+              - ["cstr", 2]
+              - ["i32", 3, 250]
+            read_order: [2, 3, 4, 1]
+            before_service: 4
+            result: "bool"
+          c_fn: lua_theme_register_font
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: register
+          bind:
+            service: I18nThemeService
+            method: register_theme
+            args:
+              - - move
+                - - table_struct
+                  - 2
+                  - ThemeSpec
+                  - - [arg_cstr, 1, id]
+                    - [owner, owner_mod_id]
+                    - [string, name, name]
+                    - [string, author, author]
+                    - [string, menu_bgm, menu_bgm]
+                    - [string, song_select_bgm, song_select_bgm]
+                    - [i32, priority, priority, strict_int]
+                    - [string_map, assets, assets]
+                    - [string_map, sfx, sfx]
+                    - [string_map, i18n, i18n]
+            before_service: 1
+            result: bool
+          c_fn: lua_theme_register
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: unregister
+          bind:
+            service: "I18nThemeService"
+            method: "unregister_theme"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1]
+            read_order: [2, 1]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_theme_unregister
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: activate
+          bind:
+            service: I18nThemeService
+            method: activate_theme
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_theme_activate
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.activate_theme
+        - name: deactivate
+          bind:
+            service: I18nThemeService
+            method: deactivate_theme
+            result: bool
+          c_fn: lua_theme_deactivate
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkI18nThemeAPI.deactivate_theme
+        - name: get_active
+          bind:
+            service: I18nThemeService
+            method: active_theme_id
+            result: string
+          c_fn: lua_theme_get_active
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: list
+          bind:
+            service: I18nThemeService
+            method: list_themes
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, name, name]
+              - [string, author, author]
+              - [integer, priority, priority]
+              - [sum_size, asset_count, assets, sfx]
+          c_fn: lua_theme_list
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: bind_song
+          bind:
+            service: "I18nThemeService"
+            method: "bind_scoped_theme"
+            args:
+              - ["owner"]
+              - ["cstr", 1]
+              - ["cstr", 2]
+            read_order: [2, 3, 1]
+            before_service: 3
+            result: "bool"
+          c_fn: lua_theme_bind_song
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: unbind_song
+          bind:
+            service: "I18nThemeService"
+            method: "unbind_scoped_theme"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1]
+            read_order: [2, 1]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_theme_unbind_song
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false

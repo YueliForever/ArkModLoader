@@ -1,0 +1,50 @@
+# 常见问题 (FAQ)
+
+## 安装与启动
+
+### Q1：游戏启动后看不到 Mod 管理器入口，如何排查？
+1. 通过 `adb logcat -s "ArkModLoader/Bootstrap:I" "ArkModLoader/LuaHost:I"` 确认加载器是否已启动，正常日志中会包含 `version=1.0.0-alpha` 与 `dir=<数据目录>`。
+2. 检查 APK 是否已集成 DEX Bootstrap（`ArkLoaderInitProvider`）：
+   ```powershell
+   python tools/patcher/ark_patcher.py inspect <your.apk>
+   ```
+3. 确认 `libarkloader.so` 已放入 APK 的 `lib/arm64-v8a/` 且通过 `verify-loader` 16KB 页对齐校验。
+
+### Q2：提示进入了安全模式（Safe Mode），怎么处理？
+若连续启动发生崩溃，`CrashGuard` 会尝试将可疑 Mod 或扩展加入隔离列表，并在当前进程内进入安全模式（仅加载内置 `ark.mod_manager`）：
+1. 打开主界面的 **Mod 管理器**，查看安全模式提示与被隔离项的原因。
+2. 禁用或移除故障 Mod，点击 **退出安全模式**。
+3. **完全关闭并重新启动游戏进程**即可按正常模式尝试启动。
+
+### Q3：升级新版 Arcaea 后部分功能失效？
+当新版本 `libcocos2dcpp.so` 的 Build-ID 未命中内嵌档案，或部分序言校验失败时，加载器会对受影响能力执行降级：
+- 在 Lua 中调用 `ark.registry.host_profile()`，查看 `binding_profile_id` 与 `capability_statuses` 中的降级原因。
+- 如当前 Build-ID 尚无对应档案，可参考 [Arcaea 版本升级流程](/guide/version-upgrade) 完成迁移核对，并将 `.profile.json` 放入 `<base_files_dir>/profiles/` 下重启测试。
+
+### Q4：目前支持 iOS 吗？
+**暂不支持（待支持状态）**。仓库中仅保留了部分架构占位与 CMake 预设，目前全部实际测试与绑定档案均面向 Android `arm64-v8a`。
+
+---
+
+## Mod 开发与调试
+
+### Q5：调用某些 `ark.*` API 返回 `nil` 和 `Permission denied`？
+1. 在 [API 文档](/api/) 查看该函数的 `所需权限`，在 `mod.json` 的 `permissions` 数组中声明并在 Mod 管理器中授权。
+2. 若函数标记为 `experimental`，需要在 Manifest v2/v3 中显式添加 `"experimental_apis": true`。
+3. 若沙箱层级为 `offline`，则仅在离线沙箱下允许调用。
+
+### Q6：为什么在官方服环境下练习模式或自定义音符不生效，或者结算显示 `NOT SAVED`？
+设计上，任何修改谱面、判定、倍速或注册自制曲的功能都不应用于 `*.lowiro.com` 官方服在线计分；判定条、判定框和修复特殊天键音频等不修改游玩逻辑的 Mod 则在 `standard` 模式下运行。
+
+### Q7：为什么 Android 10+ 不能从外部目录加载 `.so`？
+受 Android API 29+ SELinux W^X 限制，无法直接对可写数据目录中的二进制执行 `dlopen`。原生 C++ Mod 的 `.so` 需要随 APK 打包到 `lib/arm64-v8a/`（使用 `ark_patcher.py patch --mod-so ...`），并在 `mods/<id>/mod.json` 中填写对应文件名。
+
+### Q8：为什么 `on_frame` 里不能执行耗时操作或死循环？
+`on_frame` 运行于游戏渲染主线程，且受 **500,000 Lua 指令上限**限制，超限会中止本次回调并记录错误。HTTP 请求与下载应使用异步的 `ark.net.*` 接口。
+
+---
+
+## 构建与检查
+
+### Q9：本地运行 `audit_sdk_static.py --require-so` 提示找不到 `libcocos2dcpp.so`？
+仓库不跟踪专有游戏二进制文件。可将本地基线 `libcocos2dcpp.so` 放入已忽略的 `Others/game_binaries/baseline/libcocos2dcpp.so`（或仓库根目录），检查脚本与宿主机测试会自动识别；无 `.so` 时直接运行 `python tools/audit_sdk_static.py` 即可基于 `*.facts.json` 完成离线检查。

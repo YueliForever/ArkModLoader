@@ -1,0 +1,183 @@
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "anomaly_service/specialscene_manifest.hpp"
+#include "gameplay_service/gameplay_events.hpp"
+#include "generated/gfx_deps.generated.hpp"
+#include "graphics_service/graphics_media_service.hpp"
+
+namespace ark::runtime {
+namespace {
+
+class GfxModule final : public GfxModuleBase {
+public:
+    bool on_init(RuntimeContext& ctx) override {
+        events_ = ctx.events;
+        cocos_bridge_ = deps().ui_bridge;
+        gameplay_ctx_ = deps().gameplay;
+        fmod_audio_ = deps().audio;
+        vfs_hooks_ = deps().vfs;
+
+        specialscene_timeline_ = std::make_unique<SpecialSceneTimelineEngine>();
+        gfx_service_ = std::make_unique<GraphicsMediaService>(cocos_bridge_, gameplay_ctx_, ctx.logger);
+        gfx_service_->set_bindings(ctx.bindings);
+        gfx_service_->set_asset_reader([this](std::string_view vpath) -> std::optional<std::string> {
+            return vfs_hooks_ ? vfs_hooks_->read_effective_string(vpath) : std::nullopt;
+        });
+        auto* bus = deps().mod_bus_facet ? &deps().mod_bus_facet->mod_bus() : nullptr;
+        const auto* rtti = deps().rtti_facet ? &deps().rtti_facet->rtti_resolver() : nullptr;
+        (void)gfx_service_->bind_host(*ctx.image, bus, rtti);
+        specialscene_timeline_->set_action_dispatcher(
+            [this](std::string_view song_id, const SpecialSceneAction& act) {
+                dispatch_specialscene_action(song_id, act);
+            });
+
+        ctx.publish->provide_service(specialscene_timeline_.get());
+        ctx.publish->provide_port<ISpecialSceneTimelinePort>(specialscene_timeline_.get());
+        ctx.publish->provide_service(gfx_service_.get());
+        if (ctx.events) {
+            subs_.subscribe<PreFrameEvent>(*ctx.events, [this](const PreFrameEvent& ev) {
+                if (gfx_service_) gfx_service_->dispatch_render_passes(ARK_RENDER_PASS_PRE_FRAME, ev.dt);
+            });
+            subs_.subscribe<PostFrameEvent>(*ctx.events, [this](const PostFrameEvent& ev) {
+                if (gfx_service_) gfx_service_->dispatch_render_passes(ARK_RENDER_PASS_POST_FRAME, ev.dt);
+            });
+            subs_.subscribe<ChartReadyEvent>(*ctx.events, [this](const ChartReadyEvent& ev) {
+                if (specialscene_timeline_) (void)specialscene_timeline_->begin_song(ev.chart.song_id);
+            });
+            subs_.subscribe<GameplayFrameEvent>(*ctx.events, [this](const GameplayFrameEvent& ev) {
+                if (specialscene_timeline_ && ev.state) (void)specialscene_timeline_->tick_song(ev.state->time_ms);
+            });
+            subs_.subscribe<GameplayExitEvent>(*ctx.events, [this](const GameplayExitEvent& ev) {
+                if (!ev.exit || !ev.exit->scene.active_game) return;
+                if (specialscene_timeline_) specialscene_timeline_->end_song();
+                if (gfx_service_) gfx_service_->on_gameplay_exit();
+            });
+            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
+                if (specialscene_timeline_) specialscene_timeline_->unregister_mod(ev.mod_id);
+                if (gfx_service_) gfx_service_->unregister_mod(ev.mod_id);
+            }, ctx.mod_unload_priority());
+        }
+        return true;
+    }
+
+    void shutdown() override {
+        events_ = nullptr;
+        subs_.clear();
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        std::vector<std::string> out;
+        if (gfx_service_ && gfx_service_->is_ready()) out.emplace_back("graphics_media");
+        if (specialscene_timeline_) out.emplace_back("specialscene_runtime");
+        return out;
+    }
+
+private:
+    void dispatch_specialscene_action(std::string_view song_id, const SpecialSceneAction& act) {
+        if (gameplay_ctx_) {
+            if (act.op == "set_background" && !act.file.empty()) {
+                (void)gameplay_ctx_->set_background_texture(act.file);
+            } else if (act.op == "set_side" && act.side >= 0) {
+                (void)gameplay_ctx_->set_side(act.side, {}, act.file);
+            } else if (act.op == "set_metadata") {
+                auto sget = [&](const char* k) -> std::string_view {
+                    auto it = act.strings.find(k);
+                    return it != act.strings.end() ? std::string_view(it->second) : std::string_view{};
+                };
+                (void)gameplay_ctx_->set_song_metadata(
+                    sget("title"), sget("artist"), sget("difficulty_text"),
+                    !act.file.empty() ? std::string_view(act.file) : sget("jacket"));
+            }
+        }
+        if (gfx_service_) {
+            if (act.op == "show_hud") {
+                (void)gfx_service_->set_hud_visible(act.enabled);
+            } else if (act.op == "show_health") {
+                (void)gfx_service_->set_health_visible(act.enabled);
+            } else if (act.op == "show_track") {
+                (void)gfx_service_->set_track_visible(act.enabled);
+            } else if (act.op == "set_track_display") {
+                (void)gfx_service_->set_track_display(act.enabled);
+            } else if (act.op == "set_jacket_visibility") {
+                (void)gfx_service_->set_jacket_visible(act.enabled);
+            } else if (act.op == "mask_song_info") {
+                (void)gfx_service_->mask_song_info(act.enabled);
+            } else if (act.op == "ui_group_opacity") {
+                if (gameplay_ctx_ && cocos_bridge_) {
+                    const auto hud = gameplay_ctx_->ui_layer_handle();
+                    auto target = hud;
+                    if (!act.target.empty() && hud != kInvalidNodeHandle) {
+                        const auto child = cocos_bridge_->find_child_recursive(hud, act.target);
+                        if (child != kInvalidNodeHandle) target = child;
+                    }
+                    if (target != kInvalidNodeHandle) {
+                        (void)gfx_service_->set_ui_group_opacity(target, act.opacity);
+                    }
+                }
+            } else if (act.op == "shader_filter" || act.op == "screen_shader") {
+                const std::string key = !act.key.empty() ? act.key : act.shader;
+                if (!act.shader.empty()) {
+                    (void)gfx_service_->compile_shader_file(key, act.shader);
+                }
+                if (!key.empty()) {
+                    if (act.target.empty() || act.target == "screen") {
+                        (void)gfx_service_->apply_screen_shader(key);
+                        for (const auto& [u, v] : act.floats)   (void)gfx_service_->set_screen_uniform_float(u, v);
+                        for (const auto& [u, v] : act.vec2s)    (void)gfx_service_->set_screen_uniform_vec2(u, v[0], v[1]);
+                        for (const auto& [u, v] : act.vec4s)    (void)gfx_service_->set_screen_uniform_vec4(u, v[0], v[1], v[2], v[3]);
+                        for (const auto& [u, p] : act.textures) (void)gfx_service_->set_screen_uniform_texture(u, p);
+                    } else if (gameplay_ctx_ && cocos_bridge_) {
+                        ArkNodeHandle tgt = kInvalidNodeHandle;
+                        if (act.target == "background") tgt = gameplay_ctx_->background_layer_handle();
+                        else if (act.target == "hud")   tgt = gameplay_ctx_->ui_layer_handle();
+                        else if (act.target == "track") tgt = gameplay_ctx_->track_layer_handle();
+                        else tgt = cocos_bridge_->find_child_recursive(gameplay_ctx_->scene_handle(), act.target);
+                        if (tgt != kInvalidNodeHandle) {
+                            (void)gfx_service_->apply_shader_to_handle(tgt, key);
+                            for (const auto& [u, v] : act.floats)   (void)gfx_service_->set_handle_uniform_float(tgt, u, v);
+                            for (const auto& [u, v] : act.vec2s)    (void)gfx_service_->set_handle_uniform_vec2(tgt, u, v[0], v[1]);
+                            for (const auto& [u, v] : act.vec4s)    (void)gfx_service_->set_handle_uniform_vec4(tgt, u, v[0], v[1], v[2], v[3]);
+                            for (const auto& [u, p] : act.textures) (void)gfx_service_->set_handle_uniform_texture(tgt, u, p);
+                        }
+                    }
+                }
+            } else if (act.op == "clear_screen_shader") {
+                (void)gfx_service_->clear_screen_shader();
+            } else if (act.op == "set_shader_uniform") {
+                for (const auto& [u, v] : act.floats)   (void)gfx_service_->set_screen_uniform_float(u, v);
+                for (const auto& [u, v] : act.vec2s)    (void)gfx_service_->set_screen_uniform_vec2(u, v[0], v[1]);
+                for (const auto& [u, v] : act.vec4s)    (void)gfx_service_->set_screen_uniform_vec4(u, v[0], v[1], v[2], v[3]);
+                for (const auto& [u, p] : act.textures) (void)gfx_service_->set_screen_uniform_texture(u, p);
+            } else if (act.op == "play_video" && !act.file.empty()) {
+                (void)gfx_service_->play_video(act.file, act.offset_ms);
+            }
+        }
+        if (act.op == "play_audio" && fmod_audio_ && !act.file.empty()) {
+            (void)fmod_audio_->play_sfx_file(act.file, false, 1.0f);
+        }
+        if (events_) {
+            events_->publish(SpecialSceneActionBusEvent{song_id, &act});
+        }
+    }
+
+    EventSubscriptionScope subs_;
+    TypedEventBus* events_ = nullptr;
+    IUiBridgePort* cocos_bridge_ = nullptr;
+    IGameplayPort* gameplay_ctx_ = nullptr;
+    IAudioPort* fmod_audio_ = nullptr;
+    IVfsPort* vfs_hooks_ = nullptr;
+    std::unique_ptr<SpecialSceneTimelineEngine> specialscene_timeline_;
+    std::unique_ptr<GraphicsMediaService> gfx_service_;
+};
+
+} // namespace
+
+std::unique_ptr<IRuntimeModule> create_gfx_module() {
+    return std::make_unique<GfxModule>();
+}
+
+} // namespace ark::runtime

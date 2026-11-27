@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "id": "ark.story",
+  "name": "Ark Story Mode & Native VN Engine Extension",
+  "version": "1.0.0",
+  "loader_api": "^1.2.0",
+  "abi_min": "2.0",
+  "extension_group": "presentation",
+  "priority": 0,
+  "enabled": true,
+  "entry_script": "libark_story_ext.so",
+  "permissions": ["vfs_overlay", "hud_overlay", "story_script", "audio_control", "song_select", "native_hook"],
+  "depends": ["ark.live_art"],
+  "required_binding_keys": [
+    "rtti:StorySceneV2",
+    "rtti:VNScene",
+    "rtti:VNScript",
+    "vtable_slot:StorySeams.StorySceneExpectedSlots",
+    "vtable_slot:StorySeams.StorySceneOpenEntrySlot",
+    "vtable_slot:StorySeams.VNSceneExpectedSlots",
+    "vtable_slot:StorySeams.VNSceneInitWithScriptSlot",
+    "vtable_slot:StorySeams.VNScriptExpectedSlots",
+    "vtable_slot:StorySeams.VNScriptLoadSlot",
+    "vtable_slot:StoryVnCommandSeams.VnCommandExpectedSlots",
+    "vtable_slot:StoryVnCommandSeams.VnCommandExecuteSlot",
+    "struct_offset:StorySeams.StoryEntryIdOffset",
+    "struct_offset:StoryVnCommandSeams.VnSayTextOffset",
+    "struct_offset:StoryVnCommandSeams.VnPlayGameSongIdOffset",
+    "code_patch:StoryProgress.hide_locked_entries"
+  ],
+  "provided_capabilities": ["story_native_vn_assets", "story_graph_injection"]
+}

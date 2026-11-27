@@ -1,0 +1,534 @@
+# ArkModLoader SDK Contract IDL — Domain: live_art
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: live_art
+summary: "Multi-Backend Live-Art Engine & Animation Controllers"
+stability: stable
+c_api:
+  header: ark_live_art_api.h
+  guard: ARK_LIVE_ART_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: live_art
+  version: "1.1"
+  declarations:
+    - kind: macro
+      name: ARK_LIVE_ART_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_LIVE_ART_API_NAME
+      value: "\"live_art\""
+    - kind: macro
+      name: ARK_LIVE_ART_API_VERSION
+      value: "0x00010001u"
+    - kind: struct
+      name: ArkLiveArtTilt
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: z
+          type: float
+    - kind: callback
+      name: ArkLiveArtPluginCreateFn
+      return_type: "void*"
+      params: "void* parent_cocos_node, const char* model_path, const char* config_json, void* user_data"
+    - kind: callback
+      name: ArkLiveArtPluginDestroyFn
+      return_type: void
+      params: "void* instance, void* user_data"
+    - kind: callback
+      name: ArkLiveArtPluginUpdateFn
+      return_type: void
+      params: "void* instance, float dt, const ArkLiveArtTilt* tilt, void* user_data"
+    - kind: callback
+      name: ArkLiveArtPluginSetExprFn
+      return_type: bool
+      params: "void* instance, const char* expr_name, void* user_data"
+    - kind: callback
+      name: ArkLiveArtPluginTriggerMotionFn
+      return_type: bool
+      params: "void* instance, const char* motion_name, float intensity, void* user_data"
+    - kind: struct
+      name: ArkLiveArtBackendDriver
+      fields:
+        - name: backend_name
+          type: "const char*"
+        - name: create
+          type: ArkLiveArtPluginCreateFn
+        - name: destroy
+          type: ArkLiveArtPluginDestroyFn
+        - name: update
+          type: ArkLiveArtPluginUpdateFn
+        - name: set_expression
+          type: ArkLiveArtPluginSetExprFn
+        - name: trigger_motion
+          type: ArkLiveArtPluginTriggerMotionFn
+        - name: user_data
+          type: "void*"
+    - kind: struct
+      name: ArkLiveArtSimplePart
+      fields:
+        - name: id
+          type: "const char*"
+        - name: texture
+          type: "const char*"
+        - name: breath_amp_y
+          type: float
+        - name: reserved
+          type: uint32_t
+    - kind: struct
+      name: ArkLiveArtSimpleExpr
+      fields:
+        - name: name
+          type: "const char*"
+        - name: part_id
+          type: "const char*"
+        - name: texture
+          type: "const char*"
+    - kind: struct
+      name: ArkLiveArtSimpleSpawnSpec
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: scale_x
+          type: float
+        - name: scale_y
+          type: float
+        - name: z_order
+          type: int32_t
+        - name: reserved
+          type: uint32_t
+        - name: parts
+          type: "const ArkLiveArtSimplePart*"
+        - name: part_count
+          type: size_t
+        - name: expressions
+          type: "const ArkLiveArtSimpleExpr*"
+        - name: expression_count
+          type: size_t
+    - kind: api_table
+      name: ArkLiveArtAPI
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.live_art.is_ready
+        - name: get_tilt
+          return_type: void
+          params: "ArkLiveArtTilt* out_tilt"
+          lua_equiv: ark.live_art.get_tilt
+        - name: set_synthetic_tilt
+          return_type: void
+          params: "float x, float y, float z, bool enabled"
+          lua_equiv: ark.live_art.set_synthetic_tilt
+        - name: create_sprite_3d
+          return_type: "void*"
+          params: "const char* model_vfs_path"
+        - name: register_backend
+          return_type: bool
+          params: "const char* mod_id, const ArkLiveArtBackendDriver* driver"
+        - name: unregister_backend
+          return_type: bool
+          params: "const char* mod_id, const char* backend_name"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+        - name: spawn_layered
+          return_type: uint64_t
+          params: "const char* owner_mod_id, uint64_t parent_handle, const ArkLiveArtSimpleSpawnSpec* spec"
+          lua_equiv: ark.live_art.spawn
+        - name: destroy_instance
+          return_type: bool
+          params: "const char* owner_mod_id, uint64_t art_handle"
+          lua_equiv: ark.live_art.destroy
+        - name: set_expression
+          return_type: bool
+          params: "uint64_t art_handle, const char* expression_name"
+          lua_equiv: ark.live_art.set_expression
+        - name: trigger_motion
+          return_type: bool
+          params: "uint64_t art_handle, const char* motion_name, float intensity"
+          lua_equiv: ark.live_art.trigger_motion
+lua:
+  codecs:
+    decoders:
+      - name: decode_live_art_part
+        source: extensions/live_art/live_art_lua_bridge.cpp
+        cpp_type: LiveArtPartSpec
+        fields:
+          - [string, id, id]
+          - [string, parent_part, parent_part]
+          - [string, texture, texture]
+          - [float, x, x, "cpp:keep"]
+          - [float, y, y, "cpp:keep"]
+          - [float, anchor_x, anchor_x, "cpp:keep"]
+          - [float, anchor_y, anchor_y, "cpp:keep"]
+          - [float, scale_x, scale_x, "cpp:keep"]
+          - [float, scale_y, scale_y, "cpp:keep"]
+          - [float, rotation, rotation, "cpp:keep"]
+          - [i32, z_order, z_order, "cpp:keep"]
+          - [byte, opacity, opacity, 255]
+          - [float, breath_amp_y, breath_amp_y, "cpp:keep"]
+          - [float, breath_scale_y, breath_scale_y, "cpp:keep"]
+          - [float, breath_freq_hz, breath_freq_hz, "cpp:keep"]
+          - [float, float_amp_x, float_amp_x, "cpp:keep"]
+          - [float, float_amp_y, float_amp_y, "cpp:keep"]
+          - [float, float_freq_hz, float_freq_hz, "cpp:keep"]
+          - [float, sway_rot_deg, sway_rot_deg, "cpp:keep"]
+          - [float, sway_skew_x, sway_skew_x, "cpp:keep"]
+          - [float, sway_freq_hz, sway_freq_hz, "cpp:keep"]
+          - [float, phase, phase, "cpp:keep"]
+          - [float, parallax_x, parallax_x, "cpp:keep"]
+          - [float, parallax_y, parallax_y, "cpp:keep"]
+          - [string, blink_texture, blink_texture]
+          - [float, blink_interval_s, blink_interval_s, "cpp:keep"]
+          - [float, blink_duration_s, blink_duration_s, "cpp:keep"]
+  namespaces:
+    - path: live_art
+      since: "0.6"
+      doc: "Dynamic Live-Art sprites, flipbooks, and Sprite3D backends"
+      source_files:
+        - extensions/live_art/live_art_lua_bridge.cpp
+      c_abi_table: ArkLiveArtAPI
+      registrations:
+        - id: live_art
+          source: extensions/live_art/live_art_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+      functions:
+        - name: is_ready
+          c_fn: lua_live_art_is_ready
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.is_ready
+          bind:
+            method: is_ready
+            result: bool
+        - name: status
+          c_fn: lua_live_art_status
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: status
+            result: record
+            fields:
+              - [bool, bound, bound]
+              - [bool, sprite3d_ready, sprite3d_ready]
+              - [bool, gyro_hook_installed, gyro_hook_installed]
+              - [bool, alpha_video_ready, alpha_video_ready]
+              - [integer, active_instances, active_instances]
+              - [integer, external_backends, registered_external_backends]
+              - [integer, partner_bindings, partner_bindings]
+              - [number, tilt_x, tilt.x]
+              - [number, tilt_y, tilt.y]
+              - [number, tilt_z, tilt.z]
+        - name: spawn
+          c_fn: lua_live_art_spawn
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: spawn
+            args: [[owner], [u64, 1], [decoder, 2, parse_live_art_spec]]
+            read_order: [2, 3, 1]
+            result: integer
+        - name: destroy
+          c_fn: lua_live_art_destroy
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: destroy
+            args: [[mod_id], [u64, 1]]
+            result: bool
+        - name: get_root
+          c_fn: lua_live_art_get_root
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: root_node_of
+            args: [[u64, 1]]
+            result: integer
+        - name: set_expression
+          c_fn: lua_live_art_set_expression
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_expression
+            args: [[u64, 1], [string_view, 2]]
+            result: bool
+        - name: trigger_motion
+          c_fn: lua_live_art_trigger_motion
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: trigger_motion
+            args: [[u64, 1], [string_view, 2], [float, 3, 1.0]]
+            result: bool
+        - name: set_paused
+          c_fn: lua_live_art_set_paused
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_paused
+            args: [[u64, 1], [bool, 2, false]]
+            result: bool
+        - name: set_speed
+          c_fn: lua_live_art_set_speed
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_speed
+            args: [[u64, 1], [float, 2]]
+            result: bool
+        - name: set_transform
+          c_fn: lua_live_art_set_transform
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_transform
+            args: [[u64, 1], [float, 2], [float, 3], [float, 4, 1.0], [opt_float_ref, 5, 4], [float, 6, 0.0]]
+            result: bool
+        - name: bind_background_character
+          c_fn: lua_live_art_bind_background_character
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: bind_background_character
+            args: [[owner], [opt_i32_checked, 1, -1], [bool, 3, true], [decoder, 2, parse_live_art_spec]]
+            read_order: [2, 4, 3, 1]
+            result: integer
+        - name: unbind_background_character
+          c_fn: lua_live_art_unbind_background_character
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: unbind_background_character
+            args: [[mod_id], [u64, 1]]
+            result: bool
+        - name: get_tilt
+          c_fn: lua_live_art_get_tilt
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.get_tilt
+          bind:
+            method: current_tilt
+            result: tuple
+            fields: [x, y, z]
+        - name: set_synthetic_tilt
+          c_fn: lua_live_art_set_synthetic_tilt
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveArtAPI.set_synthetic_tilt
+          bind:
+            method: set_synthetic_tilt
+            args: [[float, 1, 0.0], [float, 2, 0.0], [float, 3, 0.0], [bool, 4, true]]
+            result: void
+        - name: list_backends
+          c_fn: lua_live_art_list_backends
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            function: collect_live_art_backends
+            args: [[ext]]
+            result: string_array
+    - path: anim
+      since: "0.6"
+      doc: "Deprecated alias for ark.live_art (ADR-003)"
+      source_files:
+        - extensions/live_art/live_art_lua_bridge.cpp
+      c_abi_table: ArkLiveArtAPI
+      registrations:
+        - id: anim
+          source: extensions/live_art/live_art_lua_bridge.cpp
+          stability: deprecated
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+      functions:
+        - name: is_ready
+          c_fn: lua_live_art_is_ready
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: status
+          c_fn: lua_live_art_status
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: spawn
+          c_fn: lua_live_art_spawn
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: destroy
+          c_fn: lua_live_art_destroy
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: get_root
+          c_fn: lua_live_art_get_root
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: set_expression
+          c_fn: lua_live_art_set_expression
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: trigger_motion
+          c_fn: lua_live_art_trigger_motion
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: set_paused
+          c_fn: lua_live_art_set_paused
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: set_speed
+          c_fn: lua_live_art_set_speed
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: set_transform
+          c_fn: lua_live_art_set_transform
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: bind_background_character
+          c_fn: lua_live_art_bind_background_character
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: unbind_background_character
+          c_fn: lua_live_art_unbind_background_character
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: get_tilt
+          c_fn: lua_live_art_get_tilt
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: set_synthetic_tilt
+          c_fn: lua_live_art_set_synthetic_tilt
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false
+        - name: list_backends
+          c_fn: lua_live_art_list_backends
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: deprecated
+          auto_gate: false

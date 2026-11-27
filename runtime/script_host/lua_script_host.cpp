@@ -1,0 +1,691 @@
+#include "script_host/lua_script_host.hpp"
+
+#include <array>
+#include <fstream>
+#include <sstream>
+
+extern "C" {
+#include "lauxlib.h"
+#include "lua.h"
+}
+
+namespace ark::runtime {
+
+LuaScriptHost::LuaScriptHost(ScriptHostConfig config)
+    : config_(std::move(config)),
+      vm_(config_.max_vm_memory_bytes) {
+    std::lock_guard lock(vm_.mutex());
+    init_vm_locked();
+}
+
+LuaScriptHost::~LuaScriptHost() {
+    std::lock_guard lock(vm_.mutex());
+    mod_interop_.clear_all(config_.mod_bus);
+    sandbox_.reset_for_vm_close_locked();
+    native_bridge_.clear_callbacks_on_vm_reset_locked();
+    events_.clear_all_locked();
+    debug_.reset_runtime_state_locked();
+    vm_.close_vm_locked();
+}
+
+void LuaScriptHost::init_vm_locked() {
+    static constexpr std::array<const char*, 2> kLockedMetas = {
+        LuaSandboxEnv::kGatedFnMarkerMetaName,
+        NativeLuaBridgeAdapter::kNativeLuaFnMarkerMetaName,
+    };
+    lua_State* L = vm_.open_vm_locked(
+        this, kLockedMetas.data(), kLockedMetas.size(), &LuaSandboxEnv::lua_mod_identity_gc);
+    if (!L) return;
+
+    sandbox_.init_template_locked(L, [this, L]() {
+        native_bridge_.replay_namespaces_to_template_locked(L, sandbox_.ark_template_ref());
+    });
+}
+
+void LuaScriptHost::release_registry_ref(int ref) {
+    vm_.release_registry_ref(ref);
+}
+
+void LuaScriptHost::log(ArkLogLevel level, std::string_view msg) const {
+    if (config_.logger) {
+        config_.logger->log(level, "LuaHost", msg);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * ILuaBindingRegistrar
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::register_namespace(const LuaNamespaceSpec& spec) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.register_namespace_locked(vm_.state(), spec);
+}
+
+void LuaScriptHost::register_custom_namespace_hook(std::string_view key, CustomNamespaceHook hook) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.register_custom_namespace_hook_locked(vm_.state(), key, std::move(hook));
+}
+
+void LuaScriptHost::set_per_mod_scenes_hook(PerModAttachHook hook) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.set_per_mod_scenes_hook_locked(std::move(hook));
+}
+
+void LuaScriptHost::register_scene_role(std::string_view role, LuaSceneRoleSpec spec) {
+    std::lock_guard lock(vm_.mutex());
+    scenes_.register_role(role, std::move(spec));
+}
+
+const LuaSceneRoleSpec* LuaScriptHost::find_scene_role(std::string_view role) const {
+    return scenes_.find_role(role);
+}
+
+void LuaScriptHost::register_hook_payload(std::string_view type_tag, LuaHookPayloadSpec spec) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.register_hook_payload_locked(type_tag, std::move(spec));
+}
+
+const LuaHookPayloadSpec* LuaScriptHost::find_hook_payload(std::string_view type_tag) const {
+    return sandbox_.find_hook_payload_locked(type_tag);
+}
+
+void LuaScriptHost::invoke_per_mod_scenes_hook(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx) {
+    sandbox_.invoke_per_mod_scenes_hook(L, mod_ark_cache_idx, identity_ud_idx);
+}
+
+ServiceLocator& LuaScriptHost::services() noexcept {
+    return config_.services ? *config_.services : owned_services_;
+}
+
+const ServiceLocator& LuaScriptHost::services() const noexcept {
+    return config_.services ? *config_.services : owned_services_;
+}
+
+std::vector<LuaBindingMetaEntry> LuaScriptHost::list_bindings(std::string_view ns_filter) const {
+    std::lock_guard lock(vm_.mutex());
+    std::vector<LuaBindingMetaEntry> out;
+    sandbox_.append_builtin_bindings_locked(ns_filter, out);
+    native_bridge_.append_native_bindings_locked(ns_filter, out);
+    return out;
+}
+
+/* --------------------------------------------------------------------------
+ * core::INativeLuaBridge (delegated to NativeLuaBridgeAdapter)
+ * -------------------------------------------------------------------------- */
+
+bool LuaScriptHost::register_native_lua_namespace(std::string_view owner_mod_id,
+                                                  bool allow_first_party_ark_namespace,
+                                                  const ArkNativeLuaNamespaceSpec& spec) {
+    return native_bridge_.register_namespace(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+}
+
+bool LuaScriptHost::unregister_native_lua_namespace(std::string_view owner_mod_id,
+                                                    std::string_view namespace_path) {
+    return native_bridge_.unregister_namespace(*this, owner_mod_id, namespace_path);
+}
+
+void LuaScriptHost::unregister_native_lua_owner(std::string_view owner_mod_id) {
+    native_bridge_.unregister_owner(*this, owner_mod_id);
+}
+
+ArkLuaTableHandle LuaScriptHost::lua_create_table(ArkLuaCallContext* call,
+                                                  size_t array_hint,
+                                                  size_t hash_hint) {
+    return native_bridge_.create_table(*this, call, array_hint, hash_hint);
+}
+
+bool LuaScriptHost::lua_table_get_field(ArkLuaCallContext* call,
+                                        ArkLuaTableHandle table,
+                                        const char* key,
+                                        ArkValue* out_val) {
+    return native_bridge_.table_get_field(*this, call, table, key, out_val);
+}
+
+bool LuaScriptHost::lua_table_set_field(ArkLuaCallContext* call,
+                                        ArkLuaTableHandle table,
+                                        const char* key,
+                                        const ArkValue* val) {
+    return native_bridge_.table_set_field(*this, call, table, key, val);
+}
+
+bool LuaScriptHost::lua_table_get_index(ArkLuaCallContext* call,
+                                        ArkLuaTableHandle table,
+                                        int64_t index,
+                                        ArkValue* out_val) {
+    return native_bridge_.table_get_index(*this, call, table, index, out_val);
+}
+
+bool LuaScriptHost::lua_table_set_index(ArkLuaCallContext* call,
+                                        ArkLuaTableHandle table,
+                                        int64_t index,
+                                        const ArkValue* val) {
+    return native_bridge_.table_set_index(*this, call, table, index, val);
+}
+
+size_t LuaScriptHost::lua_table_length(ArkLuaCallContext* call, ArkLuaTableHandle table) {
+    return native_bridge_.table_length(*this, call, table);
+}
+
+bool LuaScriptHost::lua_push_result(ArkLuaCallContext* call, const ArkValue* val) {
+    return native_bridge_.push_result(*this, call, val);
+}
+
+void LuaScriptHost::lua_set_error(ArkLuaCallContext* call, const char* message) {
+    native_bridge_.set_error(*this, call, message);
+}
+
+ArkLuaCallbackRef LuaScriptHost::lua_retain_callback(std::string_view owner_mod_id,
+                                                     ArkLuaCallContext* call,
+                                                     ArkLuaCallbackRef transient_ref) {
+    return native_bridge_.retain_callback(*this, owner_mod_id, call, transient_ref);
+}
+
+bool LuaScriptHost::lua_invoke_callback(std::string_view owner_mod_id,
+                                        ArkLuaCallbackRef cb_ref,
+                                        ArkLuaInvokeSetupFn setup_args,
+                                        void* setup_user_data) {
+    return native_bridge_.invoke_callback_ex(
+        *this, owner_mod_id, cb_ref, setup_args, setup_user_data, nullptr, nullptr);
+}
+
+void LuaScriptHost::lua_release_callback(std::string_view owner_mod_id,
+                                         ArkLuaCallbackRef cb_ref) {
+    native_bridge_.release_callback(*this, owner_mod_id, cb_ref);
+}
+
+bool LuaScriptHost::lua_table_foreach(ArkLuaCallContext* call,
+                                      ArkLuaTableHandle table,
+                                      ArkLuaTableEntryFn visitor,
+                                      void* user_data) {
+    return native_bridge_.table_foreach(*this, call, table, visitor, user_data);
+}
+
+bool LuaScriptHost::lua_invoke_callback_ex(std::string_view owner_mod_id,
+                                           ArkLuaCallbackRef cb_ref,
+                                           ArkLuaInvokeSetupFn setup_args,
+                                           void* setup_user_data,
+                                           ArkLuaInvokeResultFn handle_results,
+                                           void* result_user_data) {
+    return native_bridge_.invoke_callback_ex(
+        *this, owner_mod_id, cb_ref, setup_args, setup_user_data, handle_results, result_user_data);
+}
+
+bool LuaScriptHost::register_native_lua_scene_role(std::string_view owner_mod_id,
+                                                   bool allow_first_party_ark_namespace,
+                                                   const ArkNativeLuaSceneRoleSpec& spec) {
+    return native_bridge_.register_scene_role(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+}
+
+bool LuaScriptHost::unregister_native_lua_scene_role(std::string_view owner_mod_id,
+                                                     std::string_view role_name) {
+    return native_bridge_.unregister_scene_role(*this, owner_mod_id, role_name);
+}
+
+bool LuaScriptHost::register_native_lua_hook_payload(std::string_view owner_mod_id,
+                                                     bool allow_first_party_ark_namespace,
+                                                     const ArkNativeLuaHookPayloadSpec& spec) {
+    return native_bridge_.register_hook_payload(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+}
+
+bool LuaScriptHost::unregister_native_lua_hook_payload(std::string_view owner_mod_id,
+                                                       std::string_view type_tag) {
+    return native_bridge_.unregister_hook_payload(*this, owner_mod_id, type_tag);
+}
+
+/* --------------------------------------------------------------------------
+ * Integration Hooks & Scene Helpers
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::set_scene_hooks(SceneApiNameResolver name_resolver,
+                                    CustomSceneProxyPusher proxy_pusher,
+                                    CustomSceneCloser closer,
+                                    CustomSceneAliveChecker alive_checker) {
+    std::lock_guard lock(vm_.mutex());
+    scenes_.set_hooks(std::move(name_resolver), std::move(proxy_pusher),
+                      std::move(closer), std::move(alive_checker));
+}
+
+void LuaScriptHost::set_descriptor_unregistrar(DescriptorUnregistrar unregistrar) {
+    std::lock_guard lock(vm_.mutex());
+    descriptor_unregistrar_ = std::move(unregistrar);
+}
+
+void LuaScriptHost::release_custom_scene_type_refs(CustomSceneTypeSpec& spec) {
+    LuaSceneRegistry::release_type_refs(vm_.state(), spec);
+}
+
+void LuaScriptHost::push_custom_scene_proxy(lua_State* L, std::string_view type_id, ArkNodeHandle root) {
+    scenes_.push_custom_proxy(this, L, type_id, root);
+}
+
+bool LuaScriptHost::close_custom_scene(ArkNodeHandle root) {
+    return scenes_.close_custom_scene(this, root);
+}
+
+bool LuaScriptHost::is_scene_handle_alive(std::string_view role, ArkNodeHandle bound_root) const {
+    return scenes_.is_scene_handle_alive(this, role, bound_root);
+}
+
+/* --------------------------------------------------------------------------
+ * Watchdog, DAP Debugger & Sandboxed REPL
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::reset_watchdog() {
+    vm_.arm_watchdog_locked(debug_.has_active_hooks_locked());
+}
+
+int LuaScriptHost::consume_debug_watchdog_budget(int step) noexcept {
+    return vm_.consume_debug_watchdog_budget(step);
+}
+
+void LuaScriptHost::handle_debug_line_hook(lua_State* L, void* lua_debug_ptr) {
+    debug_.handle_line_hook_locked(L, lua_debug_ptr, vm_.current_exec_mod_id_locked());
+}
+
+LuaScriptHost::LuaEvalResult LuaScriptHost::eval_repl(std::string_view mod_id,
+                                                      std::string_view code,
+                                                      bool try_expression) {
+    return debug_.eval_repl(*this, mod_id, code, try_expression);
+}
+
+std::vector<int> LuaScriptHost::set_debug_breakpoints(std::string_view source,
+                                                      const std::vector<int>& lines) {
+    std::lock_guard lock(vm_.mutex());
+    return debug_.set_breakpoints_locked(source, lines);
+}
+
+void LuaScriptHost::clear_debug_breakpoints(std::string_view source) {
+    std::lock_guard lock(vm_.mutex());
+    debug_.clear_breakpoints_locked(source);
+}
+
+std::unordered_map<std::string, std::vector<int>> LuaScriptHost::list_debug_breakpoints() const {
+    std::lock_guard lock(vm_.mutex());
+    return debug_.list_breakpoints_locked();
+}
+
+void LuaScriptHost::request_debug_step(bool enable) {
+    std::lock_guard lock(vm_.mutex());
+    debug_.request_step_locked(enable);
+}
+
+void LuaScriptHost::set_debug_stop_callback(DebugStopCallback cb) {
+    std::lock_guard lock(vm_.mutex());
+    debug_.set_stop_callback_locked(std::move(cb));
+}
+
+std::optional<LuaScriptHost::LuaDebugStopEvent> LuaScriptHost::last_debug_stop() const {
+    std::lock_guard lock(vm_.mutex());
+    return debug_.last_stop_locked();
+}
+
+void LuaScriptHost::clear_debug_stop() {
+    std::lock_guard lock(vm_.mutex());
+    debug_.clear_stop_locked();
+}
+
+/* --------------------------------------------------------------------------
+ * Sandbox Policy, Lifecycle & Resource Accounting
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::set_sandbox_mode(ArkSandboxMode mode) {
+    std::lock_guard lock(vm_.mutex());
+    config_.sandbox_mode = mode;
+}
+
+void LuaScriptHost::set_manager_bindings(HotReloadManager* manager, CrashGuard* crash_guard) {
+    provide_service(manager);
+    provide_service(crash_guard);
+}
+
+void LuaScriptHost::set_mod_capabilities(std::string_view mod_id, uint32_t capabilities) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.set_mod_capabilities_locked(mod_id, capabilities);
+}
+
+void LuaScriptHost::set_mod_capability_ids(std::string_view mod_id, const std::vector<std::string>& capability_ids) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.set_mod_capability_ids_locked(mod_id, capability_ids);
+}
+
+void LuaScriptHost::set_mod_experimental_apis(std::string_view mod_id, bool allowed) {
+    std::lock_guard lock(vm_.mutex());
+    sandbox_.set_mod_experimental_apis_locked(mod_id, allowed);
+}
+
+uint32_t LuaScriptHost::mod_capabilities(std::string_view mod_id) const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.mod_capabilities_locked(mod_id);
+}
+
+bool LuaScriptHost::has_mod_capability_entry(std::string_view mod_id) const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.has_mod_capability_entry_locked(mod_id);
+}
+
+bool LuaScriptHost::has_capability(std::string_view mod_id, uint32_t cap) const {
+    return (mod_capabilities(mod_id) & cap) == cap;
+}
+
+bool LuaScriptHost::has_capability_id(std::string_view mod_id, std::string_view capability_id) const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.has_capability_id_locked(mod_id, capability_id);
+}
+
+bool LuaScriptHost::allows_experimental_apis(std::string_view mod_id) const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.allows_experimental_apis_locked(mod_id);
+}
+
+void LuaScriptHost::warn_deprecated_api_once(std::string_view mod_id, std::string_view full_api_name) {
+    std::lock_guard lock(vm_.mutex());
+    if (sandbox_.record_deprecated_warning_locked(mod_id, full_api_name)) {
+        log(ARK_LOG_WARN,
+            "Mod '" + std::string(mod_id) + "' invoked deprecated Lua API '" +
+                std::string(full_api_name) + "' (see ADR-003)");
+    }
+}
+
+size_t LuaScriptHost::deprecated_warning_count() const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.deprecated_warning_count_locked();
+}
+
+void LuaScriptHost::set_mod_error_callback(ModErrorCallback cb) {
+    std::lock_guard lock(vm_.mutex());
+    error_cb_ = std::move(cb);
+}
+
+LuaScriptHost::ModErrorCallback LuaScriptHost::error_callback() const {
+    std::lock_guard lock(vm_.mutex());
+    return error_cb_;
+}
+
+void LuaScriptHost::reset_vm() {
+    std::lock_guard lock(vm_.mutex());
+    scenes_.close_all_and_reset(this, vm_.state());
+    mod_interop_.clear_all(config_.mod_bus);
+    events_.clear_all_locked();
+    sandbox_.reset_for_vm_close_locked();
+    native_bridge_.clear_callbacks_on_vm_reset_locked();
+    debug_.reset_runtime_state_locked();
+    loaded_scripts_ = 0;
+    vm_.close_vm_locked();
+    init_vm_locked();
+}
+
+void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
+    std::lock_guard lock(vm_.mutex());
+    lua_State* L = vm_.state();
+    scenes_.prune_mod(this, L, mod_id, descriptor_unregistrar_);
+    vm_.erase_mod_metrics_locked(mod_id);
+    sandbox_.remove_mod_locked(L, mod_id);
+    native_bridge_.prune_callbacks_for_caller_locked(L, mod_id);
+    mod_interop_.prune_mod(L, config_.mod_bus, mod_id, descriptor_unregistrar_);
+    events_.prune_mod_locked(L, mod_id);
+}
+
+LuaScriptHost::ScopedModExecution::ScopedModExecution(LuaScriptHost* host,
+                                                      std::string_view mod_id,
+                                                      std::string_view phase,
+                                                      bool is_frame) noexcept
+    : host_(host), breadcrumb_(mod_id, phase), trace_(phase, mod_id) {
+    if (host_ && !mod_id.empty()) {
+        host_->vm_.begin_mod_execution_locked(mod_id, phase, is_frame);
+        active_ = true;
+    }
+}
+
+LuaScriptHost::ScopedModExecution::~ScopedModExecution() noexcept {
+    if (active_ && host_) {
+        host_->vm_.end_mod_execution_locked(had_error_);
+        active_ = false;
+    }
+}
+
+std::vector<ModResourceMetrics> LuaScriptHost::list_mod_metrics() const {
+    return vm_.list_mod_metrics();
+}
+
+std::optional<ModResourceMetrics> LuaScriptHost::mod_metrics(std::string_view mod_id) const {
+    return vm_.mod_metrics(mod_id);
+}
+
+bool LuaScriptHost::reset_mod_metrics(std::string_view mod_id) {
+    return vm_.reset_mod_metrics(mod_id);
+}
+
+int LuaScriptHost::ensure_mod_env_locked(std::string_view mod_id, int32_t priority) {
+    return sandbox_.ensure_mod_env_locked(vm_.state(), this, mod_id, priority);
+}
+
+bool LuaScriptHost::execute_script(std::string_view mod_id,
+                                   int32_t priority,
+                                   std::string_view script_source,
+                                   std::string* out_error) {
+    std::lock_guard lock(vm_.mutex());
+    lua_State* L = vm_.state();
+    if (!L) {
+        if (out_error) *out_error = "Lua VM not initialized";
+        return false;
+    }
+
+    const std::string mod_id_str(mod_id);
+    const int env_ref = ensure_mod_env_locked(mod_id_str, priority);
+    const std::string chunk_name = "@" + mod_id_str;
+
+    ScopedModExecution exec(this, mod_id_str, "lua.load", false);
+
+    if (luaL_loadbufferx(L, script_source.data(), script_source.size(), chunk_name.c_str(), "t") != LUA_OK) {
+        exec.mark_error();
+        std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Lua syntax error";
+        lua_pop(L, 1);
+        log(ARK_LOG_ERROR, "Script load failed (" + mod_id_str + "): " + err);
+        if (out_error) *out_error = std::move(err);
+        return false;
+    }
+
+    lua_rawgeti(L, LUA_REGISTRYINDEX, env_ref);
+    if (!lua_setupvalue(L, -2, 1)) {
+        lua_pop(L, 1);
+    }
+
+    reset_watchdog();
+    if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+        exec.mark_error();
+        std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Lua runtime error";
+        lua_pop(L, 1);
+        log(ARK_LOG_ERROR, "Script execution failed (" + mod_id_str + "): " + err);
+        if (out_error) *out_error = std::move(err);
+        return false;
+    }
+
+    ++loaded_scripts_;
+    return true;
+}
+
+bool LuaScriptHost::execute_file(std::string_view mod_id,
+                                 int32_t priority,
+                                 std::string_view file_path,
+                                 std::string* out_error) {
+    std::ifstream ifs(std::string(file_path), std::ios::binary);
+    if (!ifs) {
+        std::string err = "Failed to open Lua script: " + std::string(file_path);
+        if (out_error) *out_error = err;
+        return false;
+    }
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    return execute_script(mod_id, priority, ss.str(), out_error);
+}
+
+/* --------------------------------------------------------------------------
+ * Unified IDL Event Dispatch
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id) {
+    std::lock_guard lock(vm_.mutex());
+    events_.subscribe_locked(slot, ref, std::move(owner_mod_id));
+}
+
+size_t LuaScriptHost::lua_event_subscriber_count(idl::LuaEventSlot slot) const {
+    std::lock_guard lock(vm_.mutex());
+    return events_.subscriber_count_locked(slot);
+}
+
+void LuaScriptHost::set_event_payload_pusher(idl::LuaEventSlot slot, LuaEventPayloadPusher pusher) {
+    std::lock_guard lock(vm_.mutex());
+    events_.set_payload_pusher_locked(slot, std::move(pusher));
+}
+
+bool LuaScriptHost::dispatch_event_payload(idl::LuaEventSlot slot, const void* payload) {
+    return events_.dispatch_payload(*this, slot, payload);
+}
+
+void LuaScriptHost::dispatch_gl_ready() {
+    (void)events_.dispatch_slot(*this, idl::LuaEventSlot::GlReady, nullptr, nullptr);
+}
+
+void LuaScriptHost::dispatch_scene_init(std::string_view scene_name, ArkNodeHandle root_handle) {
+    struct Args {
+        std::string_view name;
+        ArkNodeHandle root;
+    } args{scene_name, root_handle};
+    (void)events_.dispatch_slot(
+        *this,
+        idl::LuaEventSlot::SceneInit,
+        [](lua_State* L, void* raw) {
+            const auto* a = static_cast<const Args*>(raw);
+            lua_pushlstring(L, a->name.data(), a->name.size());
+            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
+        },
+        &args);
+}
+
+void LuaScriptHost::dispatch_scene_enter(std::string_view scene_name, ArkNodeHandle root_handle) {
+    {
+        std::lock_guard lock(vm_.mutex());
+        scenes_.record_scene_enter(scene_name, root_handle);
+    }
+    struct Args {
+        std::string_view name;
+        ArkNodeHandle root;
+    } args{scene_name, root_handle};
+    (void)events_.dispatch_slot(
+        *this,
+        idl::LuaEventSlot::SceneEnter,
+        [](lua_State* L, void* raw) {
+            const auto* a = static_cast<const Args*>(raw);
+            lua_pushlstring(L, a->name.data(), a->name.size());
+            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
+        },
+        &args);
+}
+
+void LuaScriptHost::dispatch_scene_exit(std::string_view scene_name, ArkNodeHandle root_handle) {
+    {
+        std::lock_guard lock(vm_.mutex());
+        scenes_.record_scene_exit(scene_name, root_handle);
+    }
+    struct Args {
+        std::string_view name;
+        ArkNodeHandle root;
+    } args{scene_name, root_handle};
+    (void)events_.dispatch_slot(
+        *this,
+        idl::LuaEventSlot::SceneExit,
+        [](lua_State* L, void* raw) {
+            const auto* a = static_cast<const Args*>(raw);
+            lua_pushlstring(L, a->name.data(), a->name.size());
+            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
+        },
+        &args);
+}
+
+void LuaScriptHost::dispatch_frame(float dt) {
+    core::ScopedTraceSection frame_trace("ark.lua.frame");
+    (void)events_.dispatch_payload(*this, idl::LuaEventSlot::FrameTick, &dt);
+
+    std::vector<std::pair<std::string, std::string>> errors;
+    ModErrorCallback err_cb;
+    {
+        std::lock_guard lock(vm_.mutex());
+        lua_State* L = vm_.state();
+        const auto custom_roots = scenes_.active_custom_roots();
+        if (!L || custom_roots.empty()) return;
+        err_cb = error_cb_;
+        const auto vm_tok = vm_.token();
+        for (const auto root : custom_roots) {
+            L = vm_.state();
+            if (!L || vm_.token() != vm_tok) break;
+            const auto target = scenes_.resolve_update_target(root);
+            if (!target) continue;
+            ScopedModExecution exec(this, target->owner_mod_id, "lua.custom_scene.on_update", true);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, target->on_update_ref);
+            push_custom_scene_proxy(L, target->type_id, root);
+            lua_pushnumber(L, static_cast<lua_Number>(dt));
+            reset_watchdog();
+            if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+                exec.mark_error();
+                const char* err = lua_tostring(L, -1);
+                std::string emsg = err ? err : "custom scene on_update error";
+                log(ARK_LOG_ERROR, "custom scene on_update error (" + target->type_id + "): " + emsg);
+                lua_pop(L, 1);
+                errors.emplace_back(target->owner_mod_id, std::move(emsg));
+            }
+        }
+    }
+    if (err_cb) {
+        for (const auto& [mid, emsg] : errors) err_cb(mid, emsg, false);
+    }
+}
+
+bool LuaScriptHost::dispatch_anomaly_event(std::string_view class_name, size_t slot_index, float dt) {
+    struct Args {
+        std::string_view cls;
+        size_t slot;
+        float dt;
+    } args{class_name, slot_index, dt};
+    return events_.dispatch_slot(
+        *this,
+        idl::LuaEventSlot::AnomalyEvent,
+        [](lua_State* L, void* raw) {
+            const auto* a = static_cast<const Args*>(raw);
+            lua_pushlstring(L, a->cls.data(), a->cls.size());
+            lua_pushinteger(L, static_cast<lua_Integer>(a->slot));
+            lua_pushnumber(L, static_cast<lua_Number>(a->dt));
+        },
+        &args);
+}
+
+/* --------------------------------------------------------------------------
+ * Memory & Status Queries
+ * -------------------------------------------------------------------------- */
+
+void LuaScriptHost::collect_garbage() {
+    vm_.collect_garbage();
+}
+
+size_t LuaScriptHost::vm_memory_bytes() const {
+    return vm_.memory_bytes();
+}
+
+size_t LuaScriptHost::vm_peak_memory_bytes() const {
+    return vm_.peak_memory_bytes();
+}
+
+size_t LuaScriptHost::mod_env_count() const {
+    std::lock_guard lock(vm_.mutex());
+    return sandbox_.mod_env_count_locked();
+}
+
+void LuaScriptHost::set_memory_limit_bytes(size_t max_bytes) {
+    vm_.set_memory_limit_bytes(max_bytes);
+}
+
+size_t LuaScriptHost::loaded_script_count() const {
+    std::lock_guard lock(vm_.mutex());
+    return loaded_scripts_;
+}
+
+} // namespace ark::runtime

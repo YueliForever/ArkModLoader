@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://arkmodloader.local/schemas/vendor_sbom.schema.json",
+  "title": "ArkModLoader Vendored Third-Party SBOM & Integrity Ledger",
+  "description": "Validates third_party/SBOM.json covering all vendored third-party runtime libraries, licenses, upstream origins, and per-file SHA-256 digests.",
+  "type": "object",
+  "required": ["sbom_format", "schema_version", "repository", "components"],
+  "additionalProperties": false,
+  "properties": {
+    "sbom_format": {
+      "type": "string",
+      "const": "ark-vendor-sbom-v1"
+    },
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "repository": {
+      "type": "string",
+      "minLength": 1
+    },
+    "components": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "spdx_license",
+          "directory",
+          "upstream_url",
+          "release_artifact",
+          "rationale",
+          "files"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+          "name": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 },
+          "spdx_license": { "type": "string", "minLength": 1 },
+          "license_file": { "type": "string" },
+          "directory": { "type": "string", "pattern": "^third_party/[a-z0-9_-]+$" },
+          "upstream_url": { "type": "string", "pattern": "^https://" },
+          "release_artifact": { "type": "string", "minLength": 1 },
+          "archive_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "rationale": { "type": "string", "minLength": 1 },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["path", "bytes", "sha256"],
+              "additionalProperties": false,
+              "properties": {
+                "path": { "type": "string", "pattern": "^third_party/.+" },
+                "bytes": { "type": "integer", "minimum": 1 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

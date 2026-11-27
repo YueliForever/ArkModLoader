@@ -1,0 +1,38 @@
+# ArkModLoader Runtime Module Manifest (timing)
+schema_version: 1
+id: timing
+kind: kernel
+layer: kernel
+factory: create_timing_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/gameplay_service/timing/include
+sources:
+  - runtime/gameplay_service/gameplay_timing_service.cpp
+  - runtime/gameplay_service/timing_module.cpp
+depends:
+  - audio
+  - chart_pipeline
+  - isolation
+  - note_pipeline
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IGameplayTimingPort
+requires_ports:
+  - IAudioPort
+  - ISandboxIsolationPort
+required_binding_keys:
+  - symbol:GameModel::seek
+  - symbol:GameScene::relaunch
+  - symbol:GameTimeline::updateClock
+  - symbol:LogicChart::create
+provided_capabilities:
+  - gameplay_timeline
+  - scroll_speed_hold
+optional_ports:
+  - IChartPipelinePort
+  - INotePipelinePort
+core_facets:
+  - hook

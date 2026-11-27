@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "id": "ark.arctap_sfx_patch",
+  "name": "特殊天键音频读取补丁",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "将 FMOD 仅限 APK 包体的天键与曲目音效路径重定向至 VFS、自制曲目录与热更新资源（cb/active），未命中时自动回退原包资源。",
+  "loader_api": "^1.2.0",
+  "type": "FIX",
+  "sandbox": false,
+  "entry_script": "main.lua",
+  "permissions": ["audio_control", "vfs_overlay"]
+}

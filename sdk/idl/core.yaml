@@ -1,0 +1,1879 @@
+# ArkModLoader SDK Contract IDL — Domain: core
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: core
+summary: "Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus"
+stability: stable
+events:
+  - id: pre_frame
+    frequency: frame_hot
+    thread: main_gl
+    cpp_type: PreFrameEvent
+    doc: "Fired at the start of every Cocos2d-x director frame before main-thread drain and module ticks"
+  - id: post_frame
+    frequency: frame_hot
+    thread: main_gl
+    cpp_type: PostFrameEvent
+    doc: "Fired at the end of every Cocos2d-x director frame after module, Lua, and native frame ticks"
+  - id: gl_ready
+    frequency: lifecycle
+    thread: main_gl
+    lua_event: ark.events.on_gl_ready
+    lua_slot: GlReady
+    lua_phase: "lua.on_gl_ready"
+    lua_arg_count: 0
+    doc: "Fired once when the Cocos2d-x OpenGL / AppDelegate context finishes launching"
+  - id: scene_pre_init
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: ScenePreInitEvent
+    doc: "Fired right before a tracked native scene finishes initialization"
+  - id: scene_init
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: SceneInitEvent
+    lua_event: ark.events.on_scene_init
+    lua_slot: SceneInit
+    lua_phase: "lua.on_scene_init"
+    lua_arg_count: 2
+    doc: "Fired after a tracked native scene completes init()"
+  - id: scene_enter
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: SceneEnterEvent
+    lua_event: ark.events.on_scene_enter
+    lua_slot: SceneEnter
+    lua_phase: "lua.on_scene_enter"
+    lua_arg_count: 2
+    doc: "Fired when a tracked native scene enters onEnter()"
+  - id: post_scene_enter
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: PostSceneEnterEvent
+    doc: "Fired after core modules finish handling SceneEnterEvent"
+  - id: scene_exit_pre
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: SceneExitPreEvent
+    doc: "Fired right before a tracked native scene tears down onExit()"
+  - id: scene_exit
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: SceneExitEvent
+    lua_event: ark.events.on_scene_exit
+    lua_slot: SceneExit
+    lua_phase: "lua.on_scene_exit"
+    lua_arg_count: 2
+    doc: "Fired when a tracked native scene exits onExit()"
+  - id: frame_tick
+    frequency: frame_hot
+    thread: main_gl
+    cpp_type: FrameTickEvent
+    lua_event: ark.events.on_frame
+    lua_slot: FrameTick
+    lua_phase: "lua.on_frame"
+    lua_arg_count: 2
+    is_frame: true
+    doc: "Per-frame 60-120fps update callback delivered over TypedEventBus to runtime modules, Lua mods, and C-ABI frame subscribers"
+  - id: sandbox_changed
+    frequency: lifecycle
+    thread: any
+    cpp_type: SandboxChangedEvent
+    c_struct: ArkSandboxChangedEvent
+    modbus_topic: ARK_EVENT_TOPIC_SANDBOX_CHANGED
+    modbus_tag: ARK_EVENT_TAG_SANDBOX_CHANGED
+    doc: "Broadcast over TypedEventBus and ModBus binary channel when Offline Sandbox mode changes"
+  - id: network_mode_changed
+    frequency: lifecycle
+    thread: any
+    cpp_type: NetworkModeChangedEvent
+    doc: "Broadcast over TypedEventBus when ArkNetworkMode switches between Official, Community, and Offline"
+  - id: mod_unloaded
+    frequency: lifecycle
+    thread: main_gl
+    cpp_type: ModUnloadEvent
+    c_struct: ArkModUnloadedEvent
+    modbus_topic: ARK_EVENT_TOPIC_MOD_UNLOADED
+    modbus_tag: ARK_EVENT_TAG_MOD_UNLOADED
+    doc: "Broadcast over TypedEventBus (reverse topological priority) and ModBus binary channel when a mod is unloaded or hot-reloaded"
+c_api:
+  header: ark_api.h
+  guard: ARK_MOD_LOADER_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  is_core_header: true
+  version: "2.0"
+  declarations:
+    - kind: macro
+      name: ARK_API_VERSION_MAJOR
+      value: "2u"
+    - kind: macro
+      name: ARK_API_VERSION_MINOR
+      value: "0u"
+    - kind: macro
+      name: ARK_API_MAKE_VERSION
+      params: "major, minor"
+      value: "((((uint32_t)(major)) << 16) | ((uint32_t)(minor) & 0xFFFFu))"
+    - kind: macro
+      name: ARK_API_VERSION_MAJOR_OF
+      params: packed
+      value: "(((uint32_t)(packed)) >> 16)"
+    - kind: macro
+      name: ARK_API_VERSION_MINOR_OF
+      params: packed
+      value: "((uint32_t)(packed) & 0xFFFFu)"
+    - kind: macro
+      name: ARK_API_VERSION_PACKED
+      value: "ARK_API_MAKE_VERSION(ARK_API_VERSION_MAJOR, ARK_API_VERSION_MINOR)"
+    - kind: macro
+      name: ARK_API_HAS_FIELD
+      params: "api_ptr, struct_type, field_name"
+      value: "((api_ptr) != NULL && (api_ptr)->struct_size >= (uint32_t)(offsetof(struct_type, field_name) + sizeof((api_ptr)->field_name)))"
+    - kind: opaque
+      name: ArkModContext
+    - kind: alias
+      name: ArkSceneHandle
+      target: uint64_t
+    - kind: macro
+      name: ARK_INVALID_SCENE_HANDLE
+      value: "((ArkSceneHandle)0u)"
+    - kind: enum
+      name: ArkLogLevel
+      values:
+        - name: ARK_LOG_TRACE
+          value: "0"
+        - name: ARK_LOG_DEBUG
+          value: "1"
+        - name: ARK_LOG_INFO
+          value: "2"
+        - name: ARK_LOG_WARN
+          value: "3"
+        - name: ARK_LOG_ERROR
+          value: "4"
+    - kind: enum
+      name: ArkCapabilityFlags
+      values:
+        - name: ARK_CAP_NONE
+          value: "0"
+        - name: ARK_CAP_VFS_OVERLAY
+          value: "1u << 0"
+        - name: ARK_CAP_HUD_OVERLAY
+          value: "1u << 1"
+        - name: ARK_CAP_CUSTOM_CHART
+          value: "1u << 2"
+        - name: ARK_CAP_TIMELINE_CONTROL
+          value: "1u << 3"
+        - name: ARK_CAP_ANOMALY_VISUAL
+          value: "1u << 4"
+        - name: ARK_CAP_STORY_SCRIPT
+          value: "1u << 5"
+        - name: ARK_CAP_LOCAL_IPC
+          value: "1u << 6"
+        - name: ARK_CAP_AUDIO_CONTROL
+          value: "1u << 7"
+        - name: ARK_CAP_SONG_SELECT
+          value: "1u << 8"
+        - name: ARK_CAP_NET_OBSERVE
+          value: "1u << 9"
+        - name: ARK_CAP_NET_ROUTE
+          value: "1u << 10"
+        - name: ARK_CAP_NATIVE_HOOK
+          value: "1u << 11"
+        - name: ARK_CAP_PLATFORM_UI
+          value: "1u << 12"
+        - name: ARK_CAP_FILE_IMPORT
+          value: "1u << 13"
+        - name: ARK_CAP_COMMUNITY_SERVER
+          value: "1u << 14"
+    - kind: enum
+      name: ArkSandboxMode
+      values:
+        - name: ARK_SANDBOX_STANDARD
+          value: "0"
+        - name: ARK_SANDBOX_OFFLINE
+          value: "1"
+    - kind: enum
+      name: ArkNetworkMode
+      values:
+        - name: ARK_NET_MODE_OFFICIAL
+          value: "0"
+        - name: ARK_NET_MODE_COMMUNITY
+          value: "1"
+        - name: ARK_NET_MODE_OFFLINE
+          value: "2"
+    - kind: struct
+      name: ArkStringView
+      fields:
+        - name: data
+          type: "const char*"
+        - name: length
+          type: size_t
+    - kind: struct
+      name: ArkModMetadata
+      fields:
+        - name: id
+          type: "const char*"
+        - name: name
+          type: "const char*"
+        - name: version
+          type: "const char*"
+        - name: capabilities
+          type: uint32_t
+        - name: load_priority
+          type: int32_t
+    - kind: struct
+      name: ArkSceneEventInfo
+      fields:
+        - name: scene_handle
+          type: ArkSceneHandle
+        - name: root_node_handle
+          type: uint64_t
+        - name: scene_name
+          type: "const char*"
+    - kind: callback
+      name: ArkSceneCallback
+      return_type: void
+      params: "const ArkSceneEventInfo* event, void* user_data"
+    - kind: callback
+      name: ArkFrameTickCallback
+      return_type: void
+      params: "float dt, void* user_data"
+    - kind: struct
+      name: ArkRttiClassInfo
+      fields:
+        - name: typeinfo_addr
+          type: uintptr_t
+        - name: vtable_addr
+          type: uintptr_t
+        - name: vfunc_count
+          type: size_t
+    - kind: enum
+      name: ArkHookKind
+      values:
+        - name: ARK_HOOK_VTABLE_SLOT
+          value: "0"
+        - name: ARK_HOOK_INLINE
+          value: "1"
+    - kind: struct
+      name: ArkHookResult
+      fields:
+        - name: handle
+          type: uint64_t
+        - name: next_fn_slot
+          type: "void* const*"
+        - name: original_fn
+          type: "void*"
+    - kind: struct
+      name: ArkModApiExport
+      fields:
+        - name: owner_mod_id
+          type: "const char*"
+        - name: api_name
+          type: "const char*"
+        - name: api_version
+          type: uint32_t
+        - name: struct_size
+          type: uint32_t
+        - name: api_table
+          type: "const void*"
+    - kind: callback
+      name: ArkModBusCallback
+      return_type: void
+      params: "const char* topic, const char* sender_mod_id, const char* payload_json, void* user_data"
+    - kind: struct
+      name: ArkModBinaryEvent
+      fields:
+        - name: topic
+          type: "const char*"
+        - name: sender_mod_id
+          type: "const char*"
+        - name: type_tag
+          type: uint32_t
+        - name: struct_size
+          type: uint32_t
+        - name: payload_data
+          type: "const void*"
+    - kind: callback
+      name: ArkModBinaryEventCallback
+      return_type: void
+      params: "const ArkModBinaryEvent* event, void* user_data"
+    - kind: macro
+      name: ARK_EVENT_TOPIC_SANDBOX_CHANGED
+      value: "\"ark.sandbox_changed\""
+    - kind: macro
+      name: ARK_EVENT_TAG_SANDBOX_CHANGED
+      value: "0x41534258u"
+    - kind: macro
+      name: ARK_EVENT_TOPIC_MOD_UNLOADED
+      value: "\"ark.mod_unloaded\""
+    - kind: macro
+      name: ARK_EVENT_TAG_MOD_UNLOADED
+      value: "0x414D554Cu"
+    - kind: struct
+      name: ArkSandboxChangedEvent
+      fields:
+        - name: mode
+          type: ArkSandboxMode
+    - kind: struct
+      name: ArkModUnloadedEvent
+      fields:
+        - name: mod_id
+          type: char
+          array: "128"
+    - kind: opaque
+      name: ArkLuaCallContext
+    - kind: alias
+      name: ArkLuaTableHandle
+      target: uint64_t
+    - kind: alias
+      name: ArkLuaCallbackRef
+      target: uint64_t
+    - kind: macro
+      name: ARK_INVALID_LUA_TABLE_HANDLE
+      value: "((ArkLuaTableHandle)0u)"
+    - kind: macro
+      name: ARK_INVALID_LUA_CALLBACK_REF
+      value: "((ArkLuaCallbackRef)0u)"
+    - kind: enum
+      name: ArkValueType
+      values:
+        - name: ARK_VAL_NIL
+          value: "0"
+        - name: ARK_VAL_BOOL
+          value: "1"
+        - name: ARK_VAL_INT
+          value: "2"
+        - name: ARK_VAL_NUMBER
+          value: "3"
+        - name: ARK_VAL_STRING
+          value: "4"
+        - name: ARK_VAL_TABLE
+          value: "5"
+        - name: ARK_VAL_CALLBACK
+          value: "6"
+    - kind: enum
+      name: ArkLuaAccessTier
+      values:
+        - name: ARK_LUA_TIER_STANDARD
+          value: "0"
+        - name: ARK_LUA_TIER_OFFLINE_ONLY
+          value: "1"
+        - name: ARK_LUA_TIER_PRIVILEGED
+          value: "2"
+    - kind: enum
+      name: ArkLuaThreadAffinity
+      values:
+        - name: ARK_LUA_THREAD_ANY
+          value: "0"
+        - name: ARK_LUA_THREAD_MAIN_GL
+          value: "1"
+    - kind: enum
+      name: ArkLuaStability
+      values:
+        - name: ARK_LUA_STABILITY_STABLE
+          value: "0"
+        - name: ARK_LUA_STABILITY_EXPERIMENTAL
+          value: "1"
+        - name: ARK_LUA_STABILITY_DEPRECATED
+          value: "2"
+    - kind: struct
+      name: ArkValue
+      fields:
+        - name: type
+          type: ArkValueType
+        - name: bool_val
+          type: bool
+        - name: reserved
+          type: uint8_t
+          array: "3"
+        - name: int_val
+          type: int64_t
+        - name: num_val
+          type: double
+        - name: str_val
+          type: ArkStringView
+        - name: table_handle
+          type: ArkLuaTableHandle
+        - name: callback_ref
+          type: ArkLuaCallbackRef
+    - kind: callback
+      name: ArkNativeLuaFn
+      return_type: bool
+      params: "ArkLuaCallContext* call, const char* caller_mod_id, const ArkValue* args, size_t arg_count, void* user_data"
+    - kind: callback
+      name: ArkLuaInvokeSetupFn
+      return_type: void
+      params: "ArkLuaCallContext* call, void* user_data"
+    - kind: struct
+      name: ArkNativeLuaFunctionSpec
+      fields:
+        - name: name
+          type: "const char*"
+        - name: fn
+          type: ArkNativeLuaFn
+        - name: user_data
+          type: "void*"
+        - name: required_capability
+          type: uint32_t
+        - name: tier
+          type: ArkLuaAccessTier
+        - name: thread
+          type: ArkLuaThreadAffinity
+        - name: stability
+          type: ArkLuaStability
+        - name: signature
+          type: "const char*"
+        - name: since
+          type: "const char*"
+        - name: doc
+          type: "const char*"
+        - name: auto_gate_capability
+          type: bool
+        - name: reserved
+          type: uint8_t
+          array: "7"
+    - kind: struct
+      name: ArkNativeLuaNamespaceSpec
+      fields:
+        - name: namespace_path
+          type: "const char*"
+        - name: functions
+          type: "const ArkNativeLuaFunctionSpec*"
+        - name: function_count
+          type: size_t
+        - name: since
+          type: "const char*"
+        - name: doc
+          type: "const char*"
+        - name: default_stability
+          type: ArkLuaStability
+        - name: reserved
+          type: uint8_t
+          array: "4"
+    - kind: callback
+      name: ArkRttiClassVisitor
+      return_type: bool
+      params: "const char* class_name, const ArkRttiClassInfo* info, void* user_data"
+    - kind: struct
+      name: ArkVerifiedSymbolInfo
+      fields:
+        - name: rva
+          type: uintptr_t
+        - name: resolved_addr
+          type: uintptr_t
+        - name: expected_prologue
+          type: uint8_t
+          array: "16"
+        - name: verified
+          type: uint8_t
+        - name: has_prologue
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "6"
+    - kind: callback
+      name: ArkLuaTableEntryFn
+      return_type: bool
+      params: "ArkLuaCallContext* call, const ArkValue* key, const ArkValue* value, void* user_data"
+    - kind: callback
+      name: ArkLuaInvokeResultFn
+      return_type: void
+      params: "ArkLuaCallContext* call, const ArkValue* results, size_t result_count, void* user_data"
+    - kind: callback
+      name: ArkLuaSceneActiveRootFn
+      return_type: bool
+      params: "uint64_t* out_root, void* user_data"
+    - kind: callback
+      name: ArkLuaSceneReadFn
+      return_type: bool
+      params: "ArkLuaCallContext* call, const char* member, const char* key, void* user_data"
+    - kind: callback
+      name: ArkLuaSceneSetHiddenFn
+      return_type: bool
+      params: "bool hidden, void* user_data"
+    - kind: struct
+      name: ArkNativeLuaSceneRoleSpec
+      fields:
+        - name: role_name
+          type: "const char*"
+        - name: requires_active
+          type: bool
+        - name: reserved
+          type: uint8_t
+          array: "7"
+        - name: active_root
+          type: ArkLuaSceneActiveRootFn
+        - name: read
+          type: ArkLuaSceneReadFn
+        - name: set_native_ui_hidden
+          type: ArkLuaSceneSetHiddenFn
+        - name: user_data
+          type: "void*"
+    - kind: callback
+      name: ArkLuaHookPushFn
+      return_type: bool
+      params: "ArkLuaCallContext* call, const void* payload_data, void* user_data"
+    - kind: callback
+      name: ArkLuaHookApplyModifyFn
+      return_type: void
+      params: "ArkLuaCallContext* call, const ArkValue* result, ArkLuaTableHandle input_table, void* payload_data, void* user_data"
+    - kind: callback
+      name: ArkLuaHookApplyReplaceFn
+      return_type: bool
+      params: "ArkLuaCallContext* call, const ArkValue* result, void* payload_data, void* user_data"
+    - kind: struct
+      name: ArkNativeLuaHookPayloadSpec
+      fields:
+        - name: type_tag
+          type: "const char*"
+        - name: push
+          type: ArkLuaHookPushFn
+        - name: apply_modify
+          type: ArkLuaHookApplyModifyFn
+        - name: apply_replace
+          type: ArkLuaHookApplyReplaceFn
+        - name: user_data
+          type: "void*"
+    - kind: api_table
+      name: ArkHostAPI
+      methods:
+        - name: log
+          return_type: void
+          params: "ArkLogLevel level, const char* tag, const char* message"
+          lua_equiv: ark.log
+        - name: get_mod_id
+          return_type: "const char*"
+          params: "const ArkModContext* ctx"
+        - name: get_mod_data_dir
+          return_type: "const char*"
+          params: "const ArkModContext* ctx"
+        - name: get_sandbox_mode
+          return_type: ArkSandboxMode
+          params: void
+          lua_equiv: ark.get_sandbox_mode
+        - name: get_network_mode
+          return_type: ArkNetworkMode
+          params: void
+          lua_equiv: ark.net.get_mode
+        - name: get_mods_root_dir
+          return_type: "const char*"
+          params: void
+        - name: get_cache_dir
+          return_type: "const char*"
+          params: void
+        - name: get_game_build_id
+          return_type: "const char*"
+          params: void
+        - name: is_safe_mode
+          return_type: bool
+          params: void
+        - name: export_mod_api
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* api_name, uint32_t api_version, const void* api_table, uint32_t struct_size"
+          lua_equiv: ark.mods.export
+        - name: import_mod_api
+          return_type: bool
+          params: "const char* owner_mod_id, const char* api_name, uint32_t min_api_version, ArkModApiExport* out_export"
+        - name: unexport_mod_api
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* api_name"
+        - name: publish_mod_event
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* topic, const char* payload_json"
+          lua_equiv: ark.mods.emit
+        - name: subscribe_mod_event
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, const char* topic, ArkModBusCallback cb, void* user_data"
+        - name: unsubscribe_mod_event
+          return_type: void
+          params: "const ArkModContext* ctx, uint64_t sub_handle"
+        - name: publish_binary_event
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* topic, uint32_t type_tag, const void* payload_data, uint32_t struct_size"
+        - name: subscribe_binary_event
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, const char* topic, ArkModBinaryEventCallback cb, void* user_data"
+        - name: unsubscribe_binary_event
+          return_type: void
+          params: "const ArkModContext* ctx, uint64_t sub_handle"
+    - kind: callback
+      name: ArkModApiVersionFn
+      return_type: uint32_t
+      params: void
+    - kind: callback
+      name: ArkModInitFn
+      return_type: bool
+      params: "const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out_meta"
+    - kind: callback
+      name: ArkModShutdownFn
+      return_type: void
+      params: void
+lua:
+  codecs:
+    encoders:
+      - name: push_reload_summary_table
+        source: runtime/lua_projection/manager_lua_bind.cpp
+        cpp_type: ReloadSummary
+        fields:
+          - [bool, safe_mode, safe_mode]
+          - [bool, requires_restart, requires_restart]
+          - [bool, safe_mode_exit_scheduled, safe_mode_exit_scheduled]
+          - [integer, discovered, discovered]
+          - [integer, loaded, loaded]
+          - [integer, quarantined, quarantined]
+          - - enum_str
+            - sandbox
+            - effective_sandbox
+            - "cpp:ARK_SANDBOX_OFFLINE": offline
+            - standard
+      - name: push_mod_metrics_table
+        source: runtime/lua_projection/manager_lua_bind.cpp
+        cpp_type: ModResourceMetrics
+        fields:
+          - [string, mod_id, mod_id]
+          - [integer, callback_count, callback_count]
+          - [integer, frame_callback_count, frame_callback_count]
+          - [integer, error_count, error_count]
+          - [integer, total_time_us, total_time_us]
+          - [integer, max_call_time_us, max_call_time_us]
+          - [number, last_frame_time_ms, last_frame_time_ms]
+          - [number, avg_frame_time_ms, avg_frame_time_ms]
+          - [integer, total_alloc_bytes, total_alloc_bytes]
+          - [integer, net_alloc_bytes, net_alloc_bytes]
+          - [string, last_phase, last_phase]
+      - name: push_type_descriptor
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: TypeDescriptor
+        fields:
+          - [string, kind, kind]
+          - [string, id, id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [string, base_id, base_id]
+          - [string, version, version]
+          - [string, description, description]
+          - [convert, access_tier, access_tier_name, access_tier, string]
+          - [string, required_capability, required_capability]
+          - [bool, builtin, builtin]
+          - [string_map, attributes, attributes]
+      - name: push_active_claim_table
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: ActiveClaimInfo
+        fields:
+          - [integer, handle, handle]
+          - [string, point_id, point_id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [integer, priority, priority]
+          - [string, reason, reason]
+      - name: push_hook_point_status
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: HookPointStatus
+        fields:
+          - [string, id, descriptor.id]
+          - [string, description, descriptor.description]
+          - [string, default_provider, descriptor.default_provider]
+          - [convert, access_tier, access_tier_name, descriptor.access_tier, string]
+          - [string, required_capability, descriptor.required_capability]
+          - - nested_record
+            - modes
+            - - [bit_bool, observe, descriptor.allowed_modes, "cpp:kHookModeObserve"]
+              - [bit_bool, modify, descriptor.allowed_modes, "cpp:kHookModeModify"]
+              - [bit_bool, replace, descriptor.allowed_modes, "cpp:kHookModeReplace"]
+          - [integer, observer_count, observer_count]
+          - [integer, modifier_count, modifier_count]
+          - [opt_encoder, active_claim, push_active_claim_table, active_claim]
+      - name: encode_host_profile_base
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: HostProfile
+        fields:
+          - [string, platform, platform]
+          - [string, build_id, build_id]
+          - [string, loader_version, loader_version]
+          - [integer, api_version, api_version]
+          - [bool, native_bridge, native_bridge]
+          - [bool, inline_hooks_available, inline_hooks_available]
+          - [bool, safe_mode, safe_mode]
+          - - enum_str
+            - sandbox_mode
+            - sandbox_mode
+            - "cpp:ARK_SANDBOX_OFFLINE": offline
+            - standard
+          - [convert, network_mode, network_mode_name, network_mode, string]
+          - [string_or_nil, community_server_id, community_server_id]
+          - [string, binding_profile_id, binding_profile_id]
+          - [string, binding_profile_source, binding_profile_source]
+          - [bool, binding_enforcement_active, binding_enforcement_active]
+          - [number, binding_coverage_ratio, binding_coverage_ratio]
+          - [integer, required_bindings_total, total_required_bindings]
+          - [integer, required_bindings_satisfied, satisfied_required_bindings]
+          - [string_array, capabilities, supported_capabilities]
+          - [string_array, degraded_capabilities, degraded_capabilities]
+          - [string_array, degraded_modules, degraded_modules]
+      - name: encode_capability_status
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: CapabilityStatus
+        fields:
+          - [string, capability, capability]
+          - [string, owner_module, owner_module_id]
+          - [bool, active, active]
+          - [string, reason, reason]
+          - [integer, required_bindings, required_bindings_total]
+          - [integer, satisfied_bindings, required_bindings_satisfied]
+          - [method_number, coverage_ratio, coverage_ratio]
+          - [string_array, missing_bindings, missing_bindings]
+          - [string_array, missing_prerequisites, missing_prerequisites]
+      - name: encode_module_capability
+        source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+        cpp_type: ModuleCapabilityStatus
+        fields:
+          - [convert, state, module_activation_state_name, state, string]
+          - [method_bool, active, is_active]
+          - [string, reason, reason]
+          - [integer, required_bindings, required_bindings_total]
+          - [integer, satisfied_bindings, required_bindings_satisfied]
+          - [method_number, coverage_ratio, coverage_ratio]
+          - [string_array, missing_bindings, missing_bindings]
+          - [string_array, active_capabilities, active_capabilities]
+          - [string_array, degraded_capabilities, degraded_capabilities]
+  root_constants:
+    - name: JUDGE_MAX_PURE
+      type: integer
+    - name: JUDGE_PURE
+      type: integer
+    - name: JUDGE_FAR
+      type: integer
+    - name: JUDGE_LOST
+      type: integer
+    - name: EARLY_LATE_NONE
+      type: integer
+    - name: EARLY_LATE_EARLY
+      type: integer
+    - name: EARLY_LATE_LATE
+      type: integer
+    - name: CAP_LOCAL_IPC
+      type: integer
+    - name: CAP_AUDIO_CONTROL
+      type: integer
+    - name: CAP_SONG_SELECT
+      type: integer
+    - name: CAP_NET_ROUTE
+      type: integer
+    - name: CAP_NATIVE_HOOK
+      type: integer
+    - name: CAP_PLATFORM_UI
+      type: integer
+    - name: CAP_FILE_IMPORT
+      type: integer
+    - name: CAP_TIMELINE_CONTROL
+      type: integer
+    - name: CAP_COMMUNITY_SERVER
+      type: integer
+  namespaces:
+    - path: ""
+      since: "0.1"
+      doc: "Core ArkModLoader runtime info, logging, and constants"
+      source_files:
+        - runtime/script_host/bindings/lua_bind_root.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: root
+          source: runtime/script_host/bindings/lua_bind_root.cpp
+      functions:
+        - name: log
+          c_fn: lua_ark_log
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          signature: "(level_or_msg: string, msg?: string)"
+          doc: "Write a message to the ArkModLoader log"
+          c_equiv: ArkHostAPI.log
+        - name: get_sandbox_mode
+          bind:
+            function: "sandbox_mode_name"
+            result: "cstr"
+            args:
+              - ["host"]
+          c_fn: lua_ark_get_sandbox_mode
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> 'standard' | 'offline'"
+          doc: "Query active sandbox mode"
+          c_equiv: ArkHostAPI.get_sandbox_mode
+        - name: get_build_id
+          bind:
+            host_method: "build_id"
+            result: "c_string"
+          c_fn: lua_ark_get_build_id
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> string"
+          doc: "Query detected target game ELF Build-ID"
+        - name: get_version
+          bind:
+            function: "loader_version_name"
+            result: "cstr"
+            args:
+              - ["host"]
+          c_fn: lua_ark_get_version
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> string"
+          doc: "Query ArkModLoader runtime version"
+    - path: events
+      since: "0.1"
+      doc: "Lifecycle, scene, note judgement, and per-frame event hooks"
+      source_files:
+        - runtime/script_host/bindings/lua_bind_root.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: events
+          source: runtime/script_host/bindings/lua_bind_root.cpp
+      functions:
+        - name: on_note_judged
+          bind:
+            host_event: "note_judged"
+          c_fn: lua_events_on_note_judged
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGameplayAPI.subscribe_note_judged
+        - name: on_gl_ready
+          bind:
+            host_event: "gl_ready"
+          c_fn: lua_events_on_gl_ready
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_scene_init
+          bind:
+            host_event: "scene_init"
+          c_fn: lua_events_on_scene_init
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: on_scene_enter
+          bind:
+            host_event: "scene_enter"
+          c_fn: lua_events_on_scene_enter
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostLifecycleAPI.subscribe_scene_enter
+        - name: on_scene_exit
+          bind:
+            host_event: "scene_exit"
+          c_fn: lua_events_on_scene_exit
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostLifecycleAPI.subscribe_scene_exit
+        - name: on_frame
+          bind:
+            host_event: "frame_tick"
+          c_fn: lua_events_on_frame
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostLifecycleAPI.subscribe_frame_tick
+    - path: json
+      since: "0.6"
+      doc: "Safe bounded JSON encoder and decoder"
+      source_files:
+        - runtime/script_host/bindings/lua_bind_json.cpp
+      c_abi_table: ArkHostAPI
+      extra_fields:
+        - name: "null"
+          type: lightuserdata
+          doc: "Sentinel userdata representing JSON `null`"
+        - name: array
+          type: table
+          doc: "Metatable tag forcing empty tables to encode as JSON `[]`"
+      registrations:
+        - id: json
+          source: runtime/script_host/bindings/lua_bind_json.cpp
+      functions:
+        - name: decode
+          c_fn: lua_json_decode
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          signature: "(json_text: string) -> any, string?"
+          doc: "Parse a JSON string (up to 2 MiB) into Lua values"
+        - name: encode
+          c_fn: lua_json_encode
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          signature: "(value: any) -> string?, string?"
+          doc: "Serialize a JSON-compatible Lua value to a JSON string"
+    - path: vfs
+      since: "0.1"
+      doc: "Virtual file system asset mounting and resolution"
+      source_files:
+        - runtime/lua_projection/vfs_lua_bind.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: vfs
+          source: runtime/lua_projection/vfs_lua_bind.cpp
+        - id: song_assets
+          source: runtime/lua_projection/vfs_lua_bind.cpp
+          since: "0.6"
+          doc: "Song directory asset resolution and staging helpers"
+      functions:
+        - name: mount_file
+          bind:
+            service: core::VirtualFileSystem
+            method: mount_file
+            args:
+              - [mod_id]
+              - [caller_priority]
+              - [cstr, 1]
+              - [cstr, 2]
+            read_order: [3, 4, 1, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_vfs_mount_file
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.mount_file
+        - name: mount_dir
+          bind:
+            service: core::VirtualFileSystem
+            method: mount_directory
+            args:
+              - [mod_id]
+              - [caller_priority]
+              - [cstr, 1]
+              - [cstr, 2]
+            read_order: [3, 4, 1, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_vfs_mount_dir
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.mount_directory
+        - name: mount_file_scoped
+          c_fn: lua_vfs_mount_file_scoped
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.mount_file_scoped
+          signature: "(scope: string, virtual_path: string, host_file_path: string) -> boolean"
+          doc: "Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped"
+        - name: mount_dir_scoped
+          c_fn: lua_vfs_mount_dir_scoped
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.mount_directory_scoped
+          signature: "(scope: string, virtual_prefix: string, host_dir_path: string) -> boolean"
+          doc: "Mount a directory under a named sub-scope so it can be unmounted independently via unmount_scoped"
+        - name: unmount_scoped
+          c_fn: lua_vfs_unmount_scoped
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.unmount_scoped
+          signature: "(scope: string) -> boolean"
+          doc: "Unmount all file and directory mounts owned by the given sub-scope"
+        - name: unmount_dir
+          bind:
+            service: core::VirtualFileSystem
+            method: unmount_directory
+            args:
+              - [mod_id]
+              - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_vfs_unmount_dir
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.unmount_directory
+          signature: "(virtual_prefix: string) -> boolean"
+          doc: "Unmount a single directory mount registered by this mod at virtual_prefix"
+        - name: resolve_host_path
+          c_fn: lua_vfs_resolve_host_path
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: read_song_text
+          registration: song_assets
+          c_fn: lua_vfs_read_song_text
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: find_song_asset
+          registration: song_assets
+          c_fn: lua_vfs_find_song_asset
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+    - path: mods
+      since: "0.5"
+      doc: "Cross-mod Lua API export/require and ModBus pub/sub events"
+      source_files:
+        - runtime/lua_projection/mods_lua_bind.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: mods
+          source: runtime/lua_projection/mods_lua_bind.cpp
+      functions:
+        - name: export
+          c_fn: lua_mods_export
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostAPI.export_mod_api
+        - name: unexport
+          c_fn: lua_mods_unexport
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: require
+          c_fn: lua_mods_require
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: has_api
+          c_fn: lua_mods_has_api
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: list_apis
+          c_fn: lua_mods_list_apis
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: emit
+          c_fn: lua_mods_emit
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostAPI.publish_mod_event
+        - name: on_event
+          c_fn: lua_mods_on_event
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: off_event
+          c_fn: lua_mods_off_event
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: is_loaded
+          c_fn: lua_mods_is_loaded
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+    - path: manager
+      since: "0.1"
+      doc: "Built-in Mod Manager control, single-mod reload, and diagnostics"
+      source_files:
+        - runtime/lua_projection/manager_lua_bind.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: manager
+          source: runtime/lua_projection/manager_lua_bind.cpp
+      functions:
+        - name: list_mods
+          bind:
+            service: HotReloadManager
+            method: list_mods
+            result: array
+            fields:
+              - [c_string, id, id]
+              - [c_string, name, name]
+              - [c_string, version, version]
+              - [integer, manifest_version, manifest_version]
+              - [string, loader_api, loader_api]
+              - [integer, priority, priority]
+              - [bool, enabled, enabled]
+              - [bool, loaded, loaded]
+              - [bool, quarantined, quarantined]
+              - [bool, protected, protected_mod]
+              - [bool, is_native, is_native_binary]
+              - [bool, native_active, native_active]
+              - [bool, requires_restart, requires_restart]
+              - [bool, incompatible_api, incompatible_api]
+              - [bool, awaiting_consent, awaiting_consent]
+              - [c_string, last_error, last_error]
+              - [integer, capabilities, capabilities]
+              - [integer, high_risk_capabilities, high_risk_capabilities]
+              - [integer, granted_capabilities, granted_capabilities]
+              - [string_array, pending_permissions, pending_permissions]
+              - [string, declared_type, declared_type]
+              - [string, display_type, display_type]
+              - [bool, sandbox_declared, sandbox_declared]
+              - [bool, sandbox_enforced, sandbox_enforced]
+              - [bool, risk_warning, risk_warning]
+              - [bool, high_risk_edit, high_risk_edit]
+              - [string, risk_reason, risk_reason]
+              - [bool, server_is_official, server_is_official]
+          c_fn: lua_manager_list_mods
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_enabled
+          bind:
+            service: HotReloadManager
+            method: set_mod_enabled
+            args:
+              - [cstr, 1]
+              - [bool, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_manager_set_enabled
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: reload_all
+          bind:
+            service: "HotReloadManager"
+            method: "reload_all_mods"
+            result: "custom"
+            pusher: "push_reload_summary_table"
+          c_fn: lua_manager_reload_all
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: reload_mod
+          bind:
+            service: HotReloadManager
+            method: reload_mod
+            args:
+              - [cstr, 1]
+            before_service: 1
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [bool, requires_restart, requires_restart]
+              - - enum_str
+                - sandbox
+                - effective_sandbox
+                - "cpp:ARK_SANDBOX_OFFLINE": offline
+                - standard
+              - [string, error, error]
+              - [string_array, reloaded_ids, reloaded_ids]
+              - [string_array, unaffected_ids, unaffected_ids]
+          c_fn: lua_manager_reload_mod
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: vm_memory_bytes
+          bind:
+            host_method: "vm_memory_bytes"
+            result: "integer"
+          c_fn: lua_manager_vm_memory_bytes
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: import_mod
+          bind:
+            service: "HotReloadManager"
+            method: "import_mod"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "bool_error"
+            error_encoding: "c_string"
+            missing: "Manager unavailable"
+          c_fn: lua_manager_import_mod
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: import_archive
+          c_fn: lua_manager_import_archive
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: import_pending
+          c_fn: lua_manager_import_pending
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: delete_mod
+          bind:
+            service: "HotReloadManager"
+            method: "delete_mod"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "bool_error"
+            error_encoding: "c_string"
+            missing: "Manager unavailable"
+          c_fn: lua_manager_delete_mod
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: in_safe_mode
+          bind:
+            service: HotReloadManager
+            method: in_safe_mode
+            result: bool
+          c_fn: lua_manager_in_safe_mode
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: exit_safe_mode
+          bind:
+            service: "HotReloadManager"
+            method: "reset_safe_mode_and_reload"
+            result: "custom"
+            pusher: "push_reload_summary_table"
+          c_fn: lua_manager_exit_safe_mode
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: clear_quarantine
+          bind:
+            service: CrashGuard
+            method: clear_quarantine
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_manager_clear_quarantine
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_mods_dir
+          bind:
+            service: "HotReloadManager"
+            method: "mods_root_dir"
+            result: "c_string"
+          c_fn: lua_manager_get_mods_dir
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_import_dir
+          bind:
+            service: "HotReloadManager"
+            method: "import_dir"
+            result: "c_string"
+          c_fn: lua_manager_get_import_dir
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: mark_boot_stable
+          bind:
+            service: "CrashGuard"
+            method: "mark_boot_stable"
+            result: "success"
+          c_fn: lua_manager_mark_boot_stable
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: grant_permissions
+          bind:
+            service: HotReloadManager
+            method: grant_mod_permissions
+            args:
+              - [cstr, 1]
+              - [u32, 2, "cpp:0xFFFFFFFFu"]
+              - [bool, 3, true]
+            before_service: 3
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Permission consent can only be granted by ark.mod_manager"]
+            missing_error: "Manager unavailable"
+            fail_error: "Mod not found or protected"
+            result: bool
+          c_fn: lua_manager_grant_permissions
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "0.7"
+          stability: stable
+          auto_gate: false
+          signature: "(mod_id: string, mask?: integer, auto_reload?: boolean) -> boolean, string?"
+          doc: "Persist user consent for a Manifest v2 mod's high-risk permissions (ark.mod_manager only)"
+        - name: revoke_permissions
+          bind:
+            service: HotReloadManager
+            method: revoke_mod_permissions
+            args:
+              - [cstr, 1]
+              - [bool, 2, true]
+            before_service: 2
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Permission consent can only be revoked by ark.mod_manager"]
+            missing_error: "Manager unavailable"
+            fail_error: "Mod not found or protected"
+            result: bool
+          c_fn: lua_manager_revoke_permissions
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "0.7"
+          stability: stable
+          auto_gate: false
+          signature: "(mod_id: string, auto_reload?: boolean) -> boolean, string?"
+          doc: "Revoke persisted permission consent for a mod (ark.mod_manager only)"
+        - name: get_granted_permissions
+          bind:
+            service: "HotReloadManager"
+            method: "granted_mod_permissions"
+            result: "integer"
+            missing: "cpp:ARK_CAP_NONE"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+          c_fn: lua_manager_get_granted_permissions
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.7"
+          stability: stable
+          auto_gate: false
+          signature: "(mod_id: string) -> integer"
+          doc: "Query persisted granted high-risk permission bitmask for a mod"
+        - name: mod_metrics
+          c_fn: lua_manager_mod_metrics
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.0"
+          stability: stable
+          auto_gate: false
+          signature: "(mod_id?: string) -> table|table[]|nil"
+          doc: "Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas"
+        - name: reset_mod_metrics
+          bind:
+            host_method: "reset_mod_metrics"
+            result: "bool"
+            args:
+              - ["cstr", 1, ""]
+          c_fn: lua_manager_reset_mod_metrics
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.0"
+          stability: stable
+          auto_gate: false
+          signature: "(mod_id?: string) -> boolean"
+          doc: "Reset accumulated per-mod resource accounting metrics for one mod or all mods"
+        - name: crash_status
+          c_fn: lua_manager_crash_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.0"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state"
+        - name: server_info
+          bind:
+            service: HotReloadManager
+            method: server_environment
+            missing_record_fields:
+              - [bool, is_official, true]
+              - [cstr, mode, "official"]
+              - [cstr, connected_url, ""]
+            result: record
+            fields:
+              - [bool, is_official, is_official]
+              - - enum_str
+                - mode
+                - network_mode
+                - "cpp:ARK_NET_MODE_COMMUNITY": community
+                  "cpp:ARK_NET_MODE_OFFLINE": offline
+                - official
+              - [string, connected_url, connected_url]
+          c_fn: lua_manager_server_info
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Query detected official vs. community server environment used for fine-grained sandbox & risk policy"
+        - name: verify_amod
+          bind:
+            service: HotReloadManager
+            method: verify_amod_package
+            args:
+              - [cstr, 1]
+              - [bool, 2, false]
+            before_service: 2
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [bool, signature_valid, signature_valid]
+              - [bool, signed_by_trusted_key, signed_by_trusted_key]
+              - [bool, contains_native_binary, contains_native_binary]
+              - [bool, loader_api_compatible, loader_api_compatible]
+              - [string, package_type, package_type]
+              - [string, id, id]
+              - [string, name, name]
+              - [string, version, version]
+              - [string, loader_api, loader_api]
+              - [string, publisher, publisher]
+              - [string, key_id, key_id]
+              - [string, native_abi, native_abi]
+              - [string, package_sha256, package_sha256]
+              - [string, target_platform, target_platform]
+              - [string, target_arch, target_arch]
+              - [string, target_build_id, target_build_id]
+              - [string, target_profile_id, target_profile_id]
+              - [string, target_game_version, target_game_version]
+              - [string, error, error]
+              - [string_array, permissions, permissions]
+              - [string_array, high_risk_permissions, high_risk_permissions]
+          c_fn: lua_manager_verify_amod
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.0"
+          stability: stable
+          auto_gate: false
+          signature: "(path: string, require_trusted?: boolean) -> table"
+          doc: "Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)"
+        - name: install_profile
+          bind:
+            service: HotReloadManager
+            method: install_profile_package
+            args:
+              - [cstr, 1]
+              - [cstr, 2, ""]
+              - [cstr, 3, ""]
+              - [cstr, 4, ""]
+            before_service: 4
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [bool, requires_restart, requires_restart]
+              - [string, profile_id, profile_id]
+              - [string, platform, platform]
+              - [string, arch, arch]
+              - [string, build_id, build_id]
+              - [string, game_version, game_version]
+              - [string, installed_path, installed_path]
+              - [string, publisher, publisher]
+              - [string, key_id, key_id]
+              - [string, error, error]
+          c_fn: lua_manager_install_profile
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.0"
+          stability: stable
+          auto_gate: false
+          signature: "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table"
+          doc: "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader"
+    - path: registry
+      since: "0.2"
+      doc: "Typed descriptor registry, HostProfile, and API metadata introspection"
+      source_files:
+        - runtime/lua_projection/registry_hooks_lua_bind.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: registry
+          source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+      functions:
+        - name: register
+          bind:
+            service: RegistryService
+            method: register_descriptor
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+              - - move
+                - - opt_table_struct
+                  - 3
+                  - TypeDescriptor
+                  - - [string_alias, [base, base_id], base_id]
+                    - [string, version, version]
+                    - [string, description, description]
+                    - [enum_parse, access_tier, access_tier, parse_access_tier, "invalid access_tier (expected 'standard', 'offline', or 'capability')"]
+                    - [string_alias, [capability, required_capability], required_capability]
+                    - [string_map, attributes, attributes, true]
+            read_order: [2, 3, 4, 1]
+            before_service: 2
+            missing: "RegistryService unavailable"
+            result: nil_error
+            nil_error_kind: string
+          c_fn: lua_registry_register
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: unregister
+          bind:
+            service: RegistryService
+            method: unregister_descriptor
+            args:
+              - [cstr, 1]
+              - [cstr, 2]
+              - [mod_id]
+            before_service: 2
+            result: bool
+          c_fn: lua_registry_unregister
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: get
+          bind:
+            service: "RegistryService"
+            method: "get"
+            args:
+              - ["cstr", 1]
+              - ["cstr", 2]
+            before_service: 2
+            result: "optional_custom"
+            pusher: "push_type_descriptor"
+          c_fn: lua_registry_get
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: describe
+          c_fn: lua_registry_get
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: has
+          bind:
+            service: RegistryService
+            method: has
+            args:
+              - [cstr, 1]
+              - [cstr, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_registry_has
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: list
+          bind:
+            service: "RegistryService"
+            method: "list"
+            args:
+              - ["cstr", 1, ""]
+            before_service: 1
+            result: "array"
+            pusher: "push_type_descriptor"
+          c_fn: lua_registry_list
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: kinds
+          bind:
+            service: "RegistryService"
+            method: "list_kinds"
+            result: "array"
+            element: "string"
+          c_fn: lua_registry_kinds
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: host_profile
+          c_fn: lua_registry_host_profile
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Return host diagnostics, binding_profile_id/source, binding_coverage_ratio, active capabilities, degraded_capabilities, degraded_modules, and per-module module_capabilities"
+        - name: api_metadata
+          c_fn: lua_registry_api_metadata
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "0.7"
+          stability: stable
+          auto_gate: false
+          signature: "(namespace?: string, stability?: string) -> table[]"
+          doc: "List declarative Lua API binding metadata entries (filterable by namespace and stability tier)"
+    - path: hooks
+      since: "0.2"
+      doc: "Observer, modifier, and exclusive replacement hook arbitration"
+      source_files:
+        - runtime/lua_projection/registry_hooks_lua_bind.cpp
+      c_abi_table: ArkHostAPI
+      registrations:
+        - id: hooks
+          source: runtime/lua_projection/registry_hooks_lua_bind.cpp
+      functions:
+        - name: list_points
+          bind:
+            service: "HookArbitrationService"
+            method: "list_points"
+            result: "array"
+            pusher: "push_hook_point_status"
+          c_fn: lua_hooks_list_points
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: describe
+          bind:
+            service: "HookArbitrationService"
+            method: "describe_point"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "optional_custom"
+            pusher: "push_hook_point_status"
+          c_fn: lua_hooks_describe
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: active_claim
+          bind:
+            service: "HookArbitrationService"
+            method: "active_claim"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            result: "optional_custom"
+            pusher: "push_active_claim_table"
+          c_fn: lua_hooks_active_claim
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: observe
+          c_fn: lua_hooks_observe
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: modify
+          c_fn: lua_hooks_modify
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: claim_replace
+          c_fn: lua_hooks_claim_replace
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: release
+          bind:
+            service: HookArbitrationService
+            method: release
+            args:
+              - [u64, 1]
+              - [mod_id]
+            before_service: 1
+            result: bool
+          c_fn: lua_hooks_release
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: dispatch_observers
+          c_fn: lua_hooks_dispatch_observers
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: run_modifiers
+          c_fn: lua_hooks_run_modifiers
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false
+        - name: invoke_replacement
+          c_fn: lua_hooks_invoke_replacement
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.2"
+          stability: stable
+          auto_gate: false

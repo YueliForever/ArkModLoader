@@ -1,0 +1,96 @@
+# 项目架构与实现说明
+
+ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
+
+> 注：本项目处于 `1.0.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构，部分边界与平台适配（尤其是 iOS，目前为**待支持**）仍在演进中。
+
+## 一、四层单向依赖结构
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│  生态层：用户 Lua Mod · 内置 ark.mod_manager · 6 个独立 C-ABI 扩展 · C++ Mod  │
+├─────────────────────────────────────────────────────────────────────────┤
+│  双端 SDK 层：ark_lua_projection (44 NS / 720 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│              LuaScriptHost (Lua 5.4.7 纯 ANSI C)   │ (仅依赖 sdk/c_api/)      │
+├─────────────────────────────────────────────────────────────────────────┤
+│  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
+│  27 个内核模块 · 26 个接口 Port · CapabilityGraph · MainThreadDispatcher      │
+├─────────────────────────────────────────────────────────────────────────┤
+│  版本适配层 (bindings/)：ark_arcaea_bindings                                  │
+│  Build-ID BindingProfile · ResolvedBindings · Native Views · GameStdString │
+├─────────────────────────────────────────────────────────────────────────┤
+│  核心底层库 (core/)：ark_loader (编排/句柄表/补丁) + ark_fabric (通用原语)      │
+│  RttiResolver · SignatureResolver · Arm64Trampoline · HookRegistry · VFS   │
+├─────────────────────────────────────────────────────────────────────────┤
+│  宿主游戏进程：libcocos2dcpp.so (Cocos2d-x 3.12) + libfmodProvider.so       │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+静态检查脚本（`tools/audit_sdk_static.py`）关注以下约束：
+
+1. **`core/` 与游戏布局解耦**：`ark_fabric` 与 `ark_loader` 不存放具体 Arcaea 结构体偏移或内嵌 Profile。
+2. **`bindings/` 集中维护偏移与符号**：`runtime/` 与 `extensions/` 开启 `ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS`，避免业务代码中直接硬编码 `base + 0x...`。
+3. **内核服务模块不依赖 Lua**：27 个内核模块不直接 `#include <lua.h>`，Lua 绑定统一放在组合层 `ark_lua_projection`。
+4. **独立第一方扩展不链接内核库**：`extensions/` 下的 6 个扩展仅引用 `sdk/c_api/` 与 `sdk/cpp/ark_sdk.hpp`，经 `ModBus` 调用宿主能力，仅导出 3 个 C 符号。
+
+---
+
+## 二、核心底层库 (`core/`)
+
+### 1. Itanium RTTI 与虚表解析 (`RttiResolver`)
+- 读取内存映像中的 ELF64 节区（Mach-O 解析代码暂为占位，iOS 目前**待支持**），解析 Itanium C++ ABI 的 `__class_type_info` / `__si_class_type_info` / `__vmi_class_type_info` 信息与虚表指针数组。
+- 对多继承次虚表检查 `offset_to_top` 与 thunk 调整偏移，降低跨版本虚表误判风险。
+
+### 2. 签名校验与 Hook 链 (`SignatureResolver` & `NativeHookRegistry`)
+- **序言校验**：非虚函数绑定项（`VerifiedEntry`）记录 16 字节预期序言或掩码，安装前比对目标地址字节；不匹配时跳过挂钩并降级对应功能。
+- **挂钩优先级**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式，尽量减少对可执行代码页的直接修改。
+- **AArch64 内联跳板 (`Arm64TrampolineBuilder`)**：需要内联 Hook 时生成 16 字节跳转与间接分派桩，对原始序言中常见的 `ADRP`、`ADR`、`B`、`BL`、`CBZ`/`CBNZ`、`TBZ`/`TBNZ` 指令做重定位。
+- **多 Hook 串联**：支持多个模块按优先级挂载到同一 Hook 点，并在卸载时摘除。
+
+### 3. 虚拟文件系统 (`VirtualFileSystem`) 与 `ModBus`
+- `VfsHookService` 挂钩 `cocos2d::FileUtilsAndroid` 虚表槽，按优先级与作用域把逻辑路径映射到宿主文件；提供 `read_original_string` 读取原包文本，供曲库合并等逻辑使用。
+- `ModBus` 负责进程内版本化 C-ABI 接口表注册与二进制事件分发（检查 `type_tag` 与 `struct_size`）。
+
+### 4. 崩溃记录 (`CrashBreadcrumb`)
+- 使用固定大小原子槽位记录当前执行阶段（避免在信号处理器内分配堆内存或加锁），在发生 `SIGSEGV`/`SIGABRT` 时写入 `ARKCRASH1` 记录，供下次启动时由 `CrashGuard` 识别和隔离故障 Mod。
+
+---
+
+## 三、版本适配层 (`bindings/`)
+
+当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
+
+1. **Schema v2 `BindingProfile`**：目前每份档案包含 191 个命名符号（RVA + 16B 序言）、167 个虚表槽、335 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
+2. **只读 `ResolvedBindings`**：启动时按 `.so` 的 Build-ID（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案）构建解析结果。
+3. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段，配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
+
+---
+
+## 四、模块化运行时宿主 (`runtime/`)
+
+### 1. `module.yaml` 拓扑与接口端口
+`runtime/` 下共有 **35 个构建目标**（5 个基础设施库、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（26 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.cmake` 与依赖注入代码。
+
+### 2. Boot-0 / Boot-1 / Boot-2 启动流程
+- **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。
+- **Boot-1**：按拓扑顺序初始化 27 个内核模块，并通过 `CapabilityGraph` 逐项评估绑定满足情况，缺失非关键绑定时对相关能力做局部降级。
+- **Boot-2**：在安全模式门控下加载 6 个第一方扩展与用户 Mod（单 Mod 依赖不满足时仅跳过该 Mod 及其下游）；进入稳定帧循环后调用 `CrashGuard::mark_boot_stable()`。
+
+### 3. 线程与生命周期约定
+- **GL 主线程限制**：Cocos2d-x 场景与节点读写限制在 GL 主线程；后台线程（网络、IPC、音频回调）通过 `MainThreadDispatcher` 投递任务到主线程执行，并在对应 Mod 卸载时取消未执行任务。
+- **资源回收**：Mod 可注册状态需在 `unregister_mod(mod_id)`、`cleanup_scene(scene)` 与 `uninstall()` 路径中配对清理。
+
+---
+
+## 五、双端 SDK 与 IDL (`sdk/`)
+
+公开接口集中在 `sdk/idl/*.yaml`（24 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
+
+| 生成文件 | 路径 | 说明 |
+| :--- | :--- | :--- |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（22 个文件） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码与 ModBus 适配器 |
+| IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |
+| 参考文档 | `docs/API_REFERENCE.md`、`docs/SDK_PARITY_REPORT.md` | 本 Wiki API 页面同样从该 IDL 同步生成 |
+
+脚本宿主 `runtime/script_host/` 内嵌纯 ANSI C 实现的 **Lua 5.4.7** 解释器（无 JIT），为每个 Mod 创建独立 `_ENV`、只读 `ark.*` 代理表与 50 万指令执行上限。

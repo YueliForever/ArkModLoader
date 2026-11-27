@@ -1,0 +1,342 @@
+<div align="center">
+
+# ArkModLoader
+
+面向 Arcaea（Cocos2d-x 3.12 + FMOD）的跨版本进程内 Mod 加载器与双端 SDK 框架
+
+声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成  
+可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
+
+[![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
+[![Version](https://img.shields.io/badge/version-1.0.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20待支持-3b82f6.svg)](#版本与适配状态)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
+[![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
+
+[网页版 Wiki](wiki/) · [API 参考文档](docs/API_REFERENCE.md) · [Mod 作者入门](docs/MOD_AUTHOR_GUIDE.md) · [示例 Mod](#示例-mod) · [更新日志](CHANGELOG.md)
+
+</div>
+
+---
+
+## 目录
+
+- [安全准则与免责声明](#安全准则与免责声明)
+- [项目简介](#项目简介)
+- [当前已实现的功能概览](#当前已实现的功能概览)
+- [版本与适配状态](#版本与适配状态)
+- [项目架构与实现说明](#项目架构与实现说明)
+  - [总体分层结构](#总体分层结构)
+  - [1. 底层核心与挂钩设施 (`core/`)](#1-底层核心与挂钩设施-core)
+  - [2. 多版本二进制适配层 (`bindings/`)](#2-多版本二进制适配层-bindings)
+  - [3. 模块化运行时宿主 (`runtime/`)](#3-模块化运行时宿主-runtime)
+  - [4. 双端 SDK 与沙箱机制 (`sdk/` + `runtime/script_host/`)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
+  - [5. 第一方扩展与内置 Mod 管理器 (`extensions/` + `mods_builtin/`)](#5-第一方扩展与内置-mod-管理器-extensions--mods_builtin)
+- [示例 Mod](#示例-mod)
+- [仓库目录结构](#仓库目录结构)
+- [构建与验证](#构建与验证)
+- [本地运行网页版 Wiki](#本地运行网页版-wiki)
+- [文档导航](#文档导航)
+- [第三方依赖](#第三方依赖)
+
+---
+
+## 安全准则与免责声明
+
+> **内部测试提示**：本项目当前处于 **`1.0.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+
+1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
+2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
+3. 沙箱与联机隔离规则目前仍处于测试与完善阶段，存在误判或覆盖不全的可能；**请勿使用重要官方账号在测试环境中尝试修改玩法类 Mod**，由此产生的账号或数据风险需由使用者自行承担。
+4. 本仓库**不包含**任何专有游戏二进制文件（`libcocos2dcpp.so`）、APK 安装包或官方游戏资源素材。
+
+---
+
+## 项目简介
+
+**ArkModLoader** 是一个面向 **Arcaea**（基于 Cocos2d-x 3.12、Cocos Studio `.csb`、FMOD 与 Gettext `.mo` 构建）的进程内 Mod 加载器与双端 SDK 实验框架。
+
+当前主力开发与测试平台为 **Android `arm64-v8a`**（无需 Root，通过重新打包注入加载器）；**iOS 平台目前为待支持状态**（仓库中仅保留了部分架构抽象与编译配置，尚未进行实机适配与验证）。
+
+本项目试图把底层游戏符号/偏移适配、Hook 管理、沙箱约束与业务 Mod 解耦，以支持在游戏进程内加载 **Lua 5.4.7 脚本 Mod** 与 **C11 / C++20 原生 Mod**：
+
+- **版本绑定档案（`BindingProfile`）**：将与游戏版本相关的符号 RVA、虚表槽位与结构体偏移集中到 `bindings/profiles/*.profile.json`，启动时按 `libcocos2dcpp.so` 的 GNU Build-ID 匹配并做 16 字节序言检查；校验未通过的绑定项会按能力粒度降级关闭。
+- **沙箱与官方服隔离机制**：为 Mod 区分风险分类（`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`）与权限项，在检测到官方服域名（`*.lowiro.com`）或启用玩法类修改时限制敏感能力并尝试锁存 `NOT SAVED`，同时保留离线与自定义社区服使用路径。
+- **单源契约生成双端接口**：通过 `sdk/idl/*.yaml` 维护并同步生成 Lua 绑定、C-ABI v2.0 头文件、C++20 头文件封装（`ark_sdk.hpp`）、LuaLS 类型存根（`ark.meta.lua`）与参考文档。
+
+---
+
+## 当前已实现的功能概览
+
+> 注：下表列出当前仓库代码已实现并接入宿主机测试的功能范围；在具体设备与新游戏版本上的稳定性仍在持续验证中。
+
+| 维度 | 说明 |
+| :--- | :--- |
+| **UI 与图形接口** | 封装常用 Cocos2d-x 节点操作、`.csb` 加载拦截与补丁、矢量 `DrawNode`、动态 GLSL 着色器、3D 四边形、主题与 `.mo` 本地化覆写 |
+| **玩法与谱面接口** | 判定事件与 `delta_ms`/UR 统计回调、4 阶段谱面编译钩子、`AffDocument` AST 读写、自定义音符基础管线、时间轴 Seek / A-B 循环 / 倍速与流速补偿 |
+| **内容扩展模块** | 6 个独立编译的第一方扩展（`live_art`、`world`、`partners`、`story`、`modes`、`replay`），通过公开 C-ABI 与宿主通信（仍在持续测试完善中） |
+| **音频与虚拟文件系统** | 按优先级与作用域挂载的 VFS 路径覆写、FMOD 音效路径解析回调（可用于修复部分特殊天键音频路径） |
+| **脚本隔离与故障保护** | 每 Mod 独立 Lua `_ENV`、50 万指令执行上限、启动崩溃面包屑（`CrashBreadcrumb` + `CrashGuard`）、安全模式与事务化安装回滚机制 |
+| **内置工具与调试** | 内置基础游戏内 Mod 管理面板（`ark.mod_manager`）、本地回环 JSON-RPC 2.0 IPC 与实验性 VSCode Lua DAP 调试适配脚本、Ed25519 签名 `.amod` 打包脚本 |
+
+---
+
+## 版本与适配状态
+
+### 平台支持状态
+
+| 平台 / 架构 | 当前状态 | 说明 |
+| :--- | :---: | :--- |
+| **Android `arm64-v8a`** | 内部测试中 | 当前主要开发、编译与真机验证目标，产物按 16KB 页对齐构建 |
+| **Windows / Linux / macOS (Host)** | 仅用于单元测试 | 宿主机离线单元测试、静态审计与 Fuzz 测试环境，不直接运行游戏 |
+| **iOS `arm64`** | **待支持** | 暂不支持真机运行，仅保留少量构建预设与平台抽象占位 |
+
+### 内嵌 Android 绑定档案
+
+加载器在启动时会读取 `libcocos2dcpp.so` 的 GNU Build-ID，并尝试匹配以下内嵌绑定档案（`bindings/profiles/*.profile.json`）：
+
+| Profile ID | 对应 Arcaea 版本 | 平台架构 | 符号项 | 虚表槽位 | 结构体偏移 | 代码补丁位点 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: |
+| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
+| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
+
+> **外部档案覆盖**：如需适配其他游戏版本，可参考 [`docs/GAME_VERSION_UPGRADE_SOP.md`](docs/GAME_VERSION_UPGRADE_SOP.md) 使用 `tools/upgrade_game_version.py` 辅助分析并人工核对后，将 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。运行时可通过 `ark.registry.host_profile()` 查看当前生效的 Profile 与各能力状态。
+
+---
+
+## 项目架构与实现说明
+
+### 总体分层结构
+
+仓库在目录组织与静态检查脚本（`tools/audit_sdk_static.py`）中采用单向分层结构，尽量将通用基础设施、游戏版本偏移、运行时服务与脚本绑定分开维护：
+
+```mermaid
+flowchart TB
+    subgraph Mods["Mod 与扩展层"]
+        LuaMods["Lua 5.4.7 脚本 Mod<br/>(examples/ & 用户 mods/)"]
+        BuiltinUI["内置 Mod 管理器<br/>(mods_builtin/ark.mod_manager)"]
+        FirstPartyExt["6 个独立第一方 C-ABI 扩展<br/>(live_art / world / partners / story / modes / replay)"]
+        NativeMods["第三方 C++20 原生 Mod<br/>(仅依赖 sdk/cpp + sdk/c_api)"]
+    end
+
+    subgraph DualSDK["双端 SDK 与投影层 (IDL: sdk/idl/*.yaml)"]
+        LuaProj["ark_lua_projection<br/>Lua 命名空间与函数绑定"]
+        ScriptHost["LuaScriptHost (Lua 5.4.7 ANSI C)<br/>独立 _ENV · 只读代理 · 500k 指令上限"]
+        CAbi["C-ABI v2.0 (sdk/c_api/) + ark_sdk_cpp<br/>18 方法核心表 + 22 张 ModBus 领域表"]
+    end
+
+    subgraph Runtime["模块化运行时宿主 (runtime/)"]
+        Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph"]
+        Services["27 个内核服务模块 · 26 个窄接口 Port<br/>VFS / Gameplay / Chart / Note / Input / Audio / UI / GFX / Net / Safety / Storage / IPC"]
+    end
+
+    subgraph Adaptation["Arcaea 版本适配层 (bindings/)"]
+        Bindings["ark_arcaea_bindings<br/>BindingProfile (Build-ID) · ResolvedBindings · Native Views · GameStdString"]
+    end
+
+    subgraph Core["底层核心库 (core/)"]
+        Loader["ark_loader<br/>ArkLoader · HostApiExporter · CodePatchService · SceneHandleTable"]
+        Fabric["ark_fabric<br/>RttiResolver · SignatureResolver · Arm64Trampoline · NativeHookRegistry · VFS · ModBus · Crypto · CrashBreadcrumb"]
+    end
+
+    subgraph Game["宿主游戏进程 (Arcaea / Cocos2d-x 3.12 + FMOD)"]
+        Engine["libcocos2dcpp.so & libfmodProvider.so"]
+    end
+
+    LuaMods & BuiltinUI --> ScriptHost
+    FirstPartyExt & NativeMods --> CAbi
+    ScriptHost <--> LuaProj
+    LuaProj --> Services
+    CAbi --> Host
+    Host <--> Services
+    Services --> Bindings
+    Services --> Loader
+    Bindings --> Fabric
+    Loader --> Fabric
+    Fabric --> Engine
+```
+
+### 1. 底层核心与挂钩设施 (`core/`)
+
+`core/` 拆分为两个尽量不依赖具体游戏布局的静态库：
+
+- **`ark_fabric`（底层原语库）**：
+  - **RTTI 与虚表解析（`RttiResolver`）**：解析内存映像中的 Itanium C++ ABI `typeinfo` 与 `vtable`（包含多重继承次虚表的 `offset_to_top` 检查），用于定位游戏内 Cocos2d-x 与业务类。
+  - **签名与序言核验（`SignatureResolver`）**：对 `VerifiedEntry` 声明的非虚函数目标执行 16 字节序言比对（或掩码匹配），校验不通过时跳过挂钩并降级对应功能。
+  - **Hook 管理与跳板（`NativeHookRegistry` + `Arm64TrampolineBuilder`）**：优先使用虚表槽位或 GOT/PLT 挂钩，必要时再使用 AArch64 内联跳板（处理常见 PC 相对指令重定位），并支持多个 Hook 按优先级串联。
+  - **虚拟文件系统（`VirtualFileSystem`）**：按 Mod 优先级与作用域维护虚拟路径到宿主文件的映射。
+  - **进程内总线（`ModBus`）**：按 `(namespace, table_name, version)` 发布和查询版本化 C-ABI 表与二进制事件主题。
+  - **加密与崩溃记录**：内嵌 `Monocypher 4.0.3`（Ed25519 + SHA-512）用于 `.amod` 验签；`CrashBreadcrumb` 在无锁固定缓冲区记录执行阶段，辅助下次启动识别崩溃来源。
+- **`ark_loader`（加载编排库）**：管理宿主 API 导出、场景句柄表（`SceneHandleTable`）、原生 Mod 生命周期以及基于 Profile 的 `CodePatchService`。
+
+### 2. 多版本二进制适配层 (`bindings/`)
+
+与 Arcaea 具体内存布局相关的定义集中在 `ark_arcaea_bindings` 中：
+
+- **限制原始偏移散落**：`runtime/` 与 `extensions/` 开启 `ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS`，通过 `ResolvedBindings` 与 `bindings/game/views/` 下的类型化视图访问游戏对象。
+- **宿主字符串桥接（`GameStdString`）**：按宿主 libc++ `std::string` 布局封装读写，并尽量通过宿主分配器申请/释放内存，降低跨 STL 内存错误风险。
+- **半自动版本升级脚本（`tools/upgrade_game_version.py`）**：结合 `.eh_frame` 函数边界、指令指纹与 RTTI 对比生成草稿档案与待人工核对清单，再输出不含专有字节的 `*.facts.json` 用于离线校验。
+
+### 3. 模块化运行时宿主 (`runtime/`)
+
+- **拓扑声明（`runtime/**/module.yaml`）**：35 个构建目标（5 个基础设施库、27 个内核服务模块、3 个组合层）的依赖关系、26 个端口接口（`I*Port`）与 Lua 注册入口通过 `module.yaml` 声明，由 `tools/gen_module_topology.py` 生成 CMake 与依赖胶水代码。
+- **分阶段启动（Boot-0 / Boot-1 / Boot-2）**：
+  - `Boot-0`：读取崩溃记录、判断是否进入安全模式、加载 Profile 并尝试恢复中断的安装事务。
+  - `Boot-1`：按依赖顺序初始化内核模块，并由 `CapabilityGraph` 评估模块及细分能力的绑定就绪状态。
+  - `Boot-2`：在安全模式检查下加载第一方扩展与用户 Mod，稳定运行若干帧后清除启动崩溃计数。
+- **线程约束**：Cocos2d-x 场景与节点操作限定在 GL 主线程执行；网络、IPC 等后台线程通过 `MainThreadDispatcher` 投递主线程任务。
+
+### 4. 双端 SDK 与沙箱机制 (`sdk/` + `runtime/script_host/`)
+
+- **单源 IDL（`sdk/idl/*.yaml`）**：24 个 YAML 文件定义当前公开的 Lua 函数、C-ABI 表/结构体/枚举及领域事件；运行 `python tools/sdk_idl.py` 同步生成头文件、桥接代码、`ark.meta.lua` 与文档。
+- **Lua 5.4.7 沙箱运行时**：嵌入纯 ANSI C Lua 5.4.7 解释器（无 JIT）；每个 Mod 分配独立 `_ENV`、只读 `ark.*` 代理表、裁剪高危标准库（移除 `os`/`io`/`package`/`debug` 等）并设置 50 万指令执行上限；Lua 绑定层（`ark_lua_projection`）与内核服务模块分开编译。
+- **C-ABI v2.0 与 C++20 封装**：`ArkHostAPI` 固定 18 个基础方法，其余 22 张表通过 ModBus 按需导入；`sdk/cpp/ark_sdk.hpp` 提供轻量 RAII 包装。
+- **Mod 分类与沙箱策略**：根据 `mod.json` 中的 `type`（`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`）、权限声明与运行时域名检测决定开放的能力边界。
+
+### 5. 第一方扩展与内置 Mod 管理器 (`extensions/` + `mods_builtin/`)
+
+- **6 个独立第一方扩展（`extensions/`）**：`live_art`、`world`、`partners`、`story`、`modes`、`replay`。均以仅依赖 `sdk/c_api/` + `sdk/cpp/` 的独立 `.so` 形式构建，仅导出 `ark_mod_min_api_version`、`ark_mod_init`、`ark_mod_shutdown` 三个符号。
+- **内置 Mod 管理器（`mods_builtin/ark.mod_manager/`）**：构建期经 `tools/pack_builtin_mods.py` 打包入加载器，在游戏内提供基础 Mod 列表、详情查看、单 Mod 配置页、启停、热重载与安全模式提示。
+
+---
+
+## 示例 Mod
+
+仓库 [`examples/`](examples/) 保留了 5 个示例 Mod，供测试使用或作为编写 Lua Mod 的参考：
+
+| 目录 | Mod ID | 名称 | 功能与参考点 |
+| :--- | :--- | :--- | :--- |
+| [`examples/judgement_bar_mod`](examples/judgement_bar_mod/) | `demo.judgement_bar` | **判定条** | 监听 `ark.events.on_note_judged` 绘制实时误差条与 UR，支持空白校准界面拖拽定位及 `ark.mod_settings` 配置 |
+| [`examples/hitbox_visualizer_mod`](examples/hitbox_visualizer_mod/) | `demo.hitbox_visualizer` | **判定框** | 调用 `ark.game.draw_hitboxes` 实时绘制音符 3D 判定盒与地面轨道区域 |
+| [`examples/ark.arctap_sfx_patch`](examples/ark.arctap_sfx_patch/) | `ark.arctap_sfx_patch` | **修复特殊天键音频** | 使用 `ark.audio.add_sfx_resolver` + `ark.vfs.resolve_host_path` 重定向 FMOD 特殊天键音效路径至 VFS 与热更目录，缺失时回退原包资源 |
+| [`examples/ark.practice`](examples/ark.practice/) | `ark.practice` | **练习模式** | 离线模式下的 A–B 循环、3 秒预滚、0.25×–2.00× 倍速与流速保持、暂停界面调节面板（开启后锁存 `NOT SAVED`） |
+| [`examples/ark.custom_importer`](examples/ark.custom_importer/) | `ark.custom_importer` | **自制曲导入** | 支持通过系统选择器或暂存目录导入自制曲至默认 `test` 曲包（默认排在 `Arcaea` 曲包之后且免费免登录可游玩）；支持导入/恢复自定义曲包封面，以及可选开启“在自定义曲包中使用收藏功能删除曲目” |
+
+---
+
+## 仓库目录结构
+
+```text
+ArkModLoader/
+├── core/                  # 核心底层库：ark_fabric（Hook/RTTI/签名/跳板/VFS/ModBus/加密）与 ark_loader
+├── bindings/              # Arcaea 版本适配层：Build-ID Profiles、ResolvedBindings 与 Native Views
+├── runtime/               # 27 个模块化运行时服务、module.yaml 拓扑声明、Lua 5.4 宿主与投影层
+├── extensions/            # 6 个独立 C-ABI 第一方扩展（live_art / world / partners / story / modes / replay）
+├── mods_builtin/          # 内置 Mod（ark.mod_manager 游戏内管理界面与字体资源）
+├── examples/              # 5 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入）
+├── platforms/             # 平台适配代码（Android JNI/HAL/HTTP/Bootstrap；iOS 暂为待支持占位）
+├── sdk/                   # 双端 SDK：idl/*.yaml 单源定义、c_api/*.h、cpp/ark_sdk.hpp、lua_meta/ark.meta.lua
+├── schemas/               # 5 份 JSON Schema (Draft 2020-12) 契约文件
+├── tests/                 # 宿主机 CTest 测试套件、libFuzzer 目标与内部测试夹具
+├── tools/                 # IDL 代码生成、拓扑生成、静态审计、版本升级脚本、.amod 打包、IPC/DAP 与 Patcher
+├── third_party/           # 嵌入式第三方源码（Lua 5.4.7、miniz 3.1.2、Monocypher 4.0.3）与 SBOM
+├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
+├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
+├── cmake/                 # 生成的运行时模块 CMake 拓扑文件
+├── CMakeLists.txt         # 顶层构建配置（当前版本：1.0.0-alpha）
+└── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS(待支持) 构建预设
+```
+
+---
+
+## 构建与验证
+
+### 环境要求
+
+- **CMake** >= 3.22 与 **Ninja**（或 Visual Studio 2022）
+- **Python** >= 3.12（用于代码生成、档案校验与静态检查）
+- **Android 目标**：Android NDK `28.2.13676358`（配置 `ANDROID_HOME` 环境变量）
+- **宿主机测试**：Windows MSVC（C++20）或 Linux/macOS Clang
+
+### 1. 静态检查、生成物一致性与 Python 工具测试
+
+```powershell
+python tools/audit_sdk_static.py
+python tools/check_generated_artifacts.py
+python tools/test_tools_suite.py
+```
+
+### 2. 宿主机编译与单元测试
+
+Windows（MSVC `/W4`）：
+
+```powershell
+cmake --preset host-win64
+cmake --build --preset host-win64 -- /m
+ctest --preset host-win64 --parallel 8 --output-on-failure
+
+# 纯内核精简组合（不编译第一方扩展）
+cmake --preset host-win64-kernel
+cmake --build --preset host-win64-kernel -- /m
+ctest --preset host-win64-kernel --output-on-failure
+```
+
+Linux / macOS（Clang + ASan/UBSan）：
+
+```bash
+cmake --preset host-clang-asan
+cmake --build --preset host-clang-asan
+ctest --preset host-clang-asan --parallel 4 --output-on-failure
+```
+
+### 3. 编译 Android `arm64-v8a` 加载器与第一方扩展
+
+```powershell
+$env:PATH = "$env:ANDROID_HOME\cmake\3.22.1\bin;$env:PATH"
+
+cmake --preset android-arm64
+cmake --build --preset android-arm64
+
+# 校验 16KB 页对齐与导出符号
+python tools/patcher/ark_patcher.py verify-loader build/android-arm64/libarkloader.so
+```
+
+构建产物位于 `build/android-arm64/`：
+- 核心加载器：`libarkloader.so`
+- 第一方独立扩展（可通过 `-DARK_EXT_PRESENTATION=OFF` / `-DARK_EXT_PLAY=OFF` 裁剪）：
+  - `libark_live_art_ext.so`、`libark_world_ext.so`、`libark_partners_ext.so`、`libark_story_ext.so`
+  - `libark_modes_ext.so`、`libark_replay_ext.so`
+
+---
+
+## 本地运行网页版 Wiki
+
+[`wiki/`](wiki/) 目录下包含网页版 **ArkModLoader Wiki**（基于 VitePress，包含使用与架构说明以及从 `sdk/idl/*.yaml` 同步的 Lua / C-ABI API 文档）：
+
+```bash
+cd wiki
+npm install
+npm run dev      # 启动本地开发预览
+npm run build    # 构建静态页面至 wiki/.vitepress/dist
+```
+
+修改 `sdk/idl/*.yaml` 后，可运行以下命令同步 Wiki API 文档：
+
+```bash
+python wiki/scripts/sync_api_docs.py
+```
+
+---
+
+## 文档导航
+
+- **入门与开发**：[Mod 作者入门指南](docs/MOD_AUTHOR_GUIDE.md) · [VSCode IPC / DAP 调试说明](docs/VSCODE_DEBUGGING.md) · [`.amod` 签名包规范](docs/AMOD_PACKAGE_SPEC.md)
+- **API 与仓库指标**：[双端 SDK API 参考](docs/API_REFERENCE.md) · [Lua ↔ C-ABI 对等报告](docs/SDK_PARITY_REPORT.md) · [API 绑定维护成本图](docs/API_BINDING_COST_GRAPH.md) · [仓库指标快照](docs/REPO_METRICS.md) · [LuaLS 类型存根 (`ark.meta.lua`)](sdk/lua_meta/ark.meta.lua)
+- **维护与测试 SOP**：[测试与修复流程说明](docs/SDK_TESTING_AND_FIX_SOP.md) · [Arcaea 版本升级流程](docs/GAME_VERSION_UPGRADE_SOP.md)
+- **架构决策记录 (ADR)**：
+  - [`ADR-001`](docs/adr/ADR-001-lua-isolation-and-hot-reload.md)：Lua 沙箱隔离与热重载
+  - [`ADR-002`](docs/adr/ADR-002-c-abi-v1-stability.md)：C-ABI v1 演进历史
+  - [`ADR-003`](docs/adr/ADR-003-lua-api-stability-policy.md)：Lua API 稳定性策略（`1.2.0`）
+  - [`ADR-004`](docs/adr/ADR-004-layered-host-api-and-capabilities.md)：分层宿主 API 与能力模型
+  - [`ADR-005`](docs/adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md)：C-ABI v2.0 收敛与 `ark_sdk_cpp`
+
+---
+
+## 第三方依赖
+
+详见 [`third_party/VENDOR_LEDGER.md`](third_party/VENDOR_LEDGER.md) 与 [`third_party/SBOM.json`](third_party/SBOM.json)：
+
+- **[Lua 5.4.7](third_party/lua54/)** (`MIT`) — 纯 ANSI C 嵌入式脚本解释器
+- **[miniz 3.1.2](third_party/miniz/)** (`MIT`) — 轻量级流式 ZIP 解压库
+- **[Monocypher 4.0.3](third_party/monocypher/)** (`BSD-2-Clause OR CC0-1.0`) — Ed25519 与 SHA-512 密码学实现

@@ -1,0 +1,681 @@
+# ArkModLoader SDK Contract IDL — Domain: platform_bridge
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: platform_bridge
+summary: "Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage"
+stability: stable
+c_api:
+  header: ark_platform_bridge_api.h
+  guard: ARK_PLATFORM_BRIDGE_API_H
+  includes:
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: platform_bridge
+  version: "1.1"
+  declarations:
+    - kind: macro
+      name: ARK_PLATFORM_BRIDGE_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_PLATFORM_BRIDGE_API_NAME
+      value: "\"platform_bridge\""
+    - kind: macro
+      name: ARK_PLATFORM_BRIDGE_API_VERSION
+      value: "0x00010001u"
+    - kind: struct
+      name: ArkFormFieldSpec
+      fields:
+        - name: key
+          type: "const char*"
+        - name: label
+          type: "const char*"
+        - name: hint
+          type: "const char*"
+        - name: initial_value
+          type: "const char*"
+        - name: is_password
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "7"
+    - kind: struct
+      name: ArkPlatformBridgeStatus
+      fields:
+        - name: jni_bridge_available
+          type: int32_t
+        - name: zlib_deflate_available
+          type: int32_t
+        - name: pending_requests
+          type: uint32_t
+        - name: store_root
+          type: char
+          array: "256"
+        - name: staging_root
+          type: char
+          array: "256"
+    - kind: struct
+      name: ArkAssetStoreRecord
+      fields:
+        - name: ns
+          type: char
+          array: "64"
+        - name: item_id
+          type: char
+          array: "128"
+        - name: revision
+          type: char
+          array: "64"
+        - name: sha256
+          type: char
+          array: "65"
+        - name: root_dir
+          type: char
+          array: "512"
+        - name: file_count
+          type: uint32_t
+        - name: total_bytes
+          type: uint64_t
+    - kind: callback
+      name: ArkDialogResultFn
+      return_type: void
+      params: "uint64_t req_id, int32_t accepted, const char* text_utf8, void* user_data"
+    - kind: callback
+      name: ArkPickerResultFn
+      return_type: void
+      params: "uint64_t req_id, int32_t ok, const char* staged_path, const char* error_utf8, void* user_data"
+    - kind: api_table
+      name: ArkPlatformBridgeAPI
+      runtime_export: ARK_PLATFORM_BRIDGE_API
+      runtime_unexport: false
+      methods:
+        - name: get_status
+          return_type: void
+          params: "ArkPlatformBridgeStatus* out_status"
+        - name: show_alert
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const char* title, const char* message, const char* ok_label, ArkDialogResultFn cb, void* user_data"
+          lua_equiv: ark.platform.show_alert
+        - name: show_confirm
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const char* title, const char* message, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data"
+          lua_equiv: ark.platform.show_confirm
+        - name: show_text_input
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const char* title, const char* hint, const char* initial_text, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data"
+        - name: pick_directory
+          return_type: uint64_t
+          params: "const char* owner_mod_id, ArkPickerResultFn cb, void* user_data"
+          lua_equiv: ark.platform.pick_directory
+        - name: pick_file
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const char* mime_type, ArkPickerResultFn cb, void* user_data"
+          lua_equiv: ark.platform.pick_file
+        - name: extract_zip_secure
+          return_type: int32_t
+          params: "const char* zip_path, const char* dest_dir, uint32_t* out_file_count, uint64_t* out_total_bytes, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.platform.extract_zip_secure
+        - name: sha256_file
+          return_type: int32_t
+          params: "const char* file_path, char out_hex[65], char* out_err, size_t out_err_cap"
+          lua_equiv: ark.platform.sha256_file
+        - name: store_commit
+          return_type: int32_t
+          params: "const char* ns, const char* item_id, const char* staged_dir, ArkAssetStoreRecord* out_record, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.platform.store_commit
+        - name: store_get
+          return_type: int32_t
+          params: "const char* ns, const char* item_id, ArkAssetStoreRecord* out_record"
+          lua_equiv: ark.platform.store_get
+        - name: store_delete
+          return_type: int32_t
+          params: "const char* ns, const char* item_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.platform.store_delete
+        - name: store_gc
+          return_type: uint32_t
+          params: "const char* ns, const char* item_id"
+          lua_equiv: ark.platform.store_gc
+        - name: unregister_mod
+          return_type: void
+          params: "const char* owner_mod_id"
+        - name: show_form
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const char* title, const char* message, const ArkFormFieldSpec* fields, size_t field_count, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data"
+          lua_equiv: ark.platform.show_form
+lua:
+  codecs:
+    encoders:
+      - name: push_asset_record
+        source: runtime/lua_projection/platform_lua_bind.cpp
+        cpp_type: AssetStoreRecord
+        fields:
+          - [string, namespace, ns]
+          - [string, item_id, item_id]
+          - [string, revision, revision]
+          - [string, sha256, sha256]
+          - [string, root_dir, root_dir]
+          - [integer, file_count, file_count]
+          - [integer, total_bytes, total_bytes]
+  namespaces:
+    - path: platform
+      since: "0.5"
+      doc: "Capability-gated native dialogs, SAF file pickers, ZIP, and asset store"
+      source_files:
+        - runtime/lua_projection/import_assets_lua_bind.cpp
+        - runtime/lua_projection/platform_lua_bind.cpp
+      c_abi_table: ArkPlatformBridgeAPI
+      registrations:
+        - id: import_assets
+          source: runtime/lua_projection/import_assets_lua_bind.cpp
+          since: "0.6"
+          doc: "Imported mod asset staging and verification helpers"
+        - id: platform
+          source: runtime/lua_projection/platform_lua_bind.cpp
+      functions:
+        - name: import_entries
+          c_fn: lua_platform_import_entries
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: read_import_text
+          c_fn: lua_platform_read_import_text
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: validate_import_media
+          c_fn: lua_platform_validate_import_media
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: ensure_import_dropzone
+          c_fn: lua_platform_ensure_import_dropzone
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: release_import_stage
+          c_fn: lua_platform_release_import_stage
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: verify_assets
+          c_fn: lua_platform_verify_assets
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/import_assets_lua_bind.cpp
+        - name: status
+          bind:
+            service: "PlatformBridgeService"
+            method: "status"
+            result: "record"
+            fields:
+              - ["bool", "jni_bridge_available", "jni_bridge_available"]
+              - ["bool", "zlib_deflate_available", "zlib_deflate_available"]
+              - ["integer", "pending_requests", "pending_requests"]
+              - ["string", "store_root", "store_root"]
+              - ["string", "staging_root", "staging_root"]
+          c_fn: lua_platform_status
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+        - name: show_alert
+          bind:
+            service: PlatformBridgeService
+            method: show_alert
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+              - [cstr, 3, OK]
+              - [move, [call_fn, make_lua_dialog_cb, [lua_state], [host], [constant, 4]]]
+            capability_guard: [ARK_CAP_PLATFORM_UI, "missing required capability 'platform_ui'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
+          c_fn: lua_platform_show_alert
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.show_alert
+        - name: show_confirm
+          bind:
+            service: PlatformBridgeService
+            method: show_confirm
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+              - [cstr, 3, OK]
+              - [cstr, 4, Cancel]
+              - [move, [call_fn, make_lua_dialog_cb, [lua_state], [host], [constant, 5]]]
+            capability_guard: [ARK_CAP_PLATFORM_UI, "missing required capability 'platform_ui'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
+          c_fn: lua_platform_show_confirm
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.show_confirm
+        - name: show_input
+          bind:
+            service: PlatformBridgeService
+            method: show_text_input
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2, ""]
+              - [cstr, 3, ""]
+              - [cstr, 4, OK]
+              - [cstr, 5, Cancel]
+              - [move, [call_fn, make_lua_dialog_cb, [lua_state], [host], [constant, 6]]]
+            capability_guard: [ARK_CAP_PLATFORM_UI, "missing required capability 'platform_ui'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
+          c_fn: lua_platform_show_input
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+        - name: show_form
+          c_fn: lua_platform_show_form
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.show_form
+        - name: pick_directory
+          bind:
+            service: PlatformBridgeService
+            method: pick_directory
+            args:
+              - [mod_id]
+              - [move, [call_fn, make_lua_picker_cb, [lua_state], [host], [constant, 1]]]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
+          c_fn: lua_platform_pick_directory
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.pick_directory
+        - name: pick_file
+          c_fn: lua_platform_pick_file
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.pick_file
+        - name: extract_zip_secure
+          c_fn: lua_platform_extract_zip_secure
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.extract_zip_secure
+        - name: sha256_file
+          c_fn: lua_platform_sha256_file
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.sha256_file
+        - name: store_commit
+          c_fn: lua_platform_store_commit
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.store_commit
+        - name: store_get
+          c_fn: lua_platform_store_get
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.store_get
+        - name: store_list
+          c_fn: lua_platform_store_list
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+        - name: store_delete
+          c_fn: lua_platform_store_delete
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.store_delete
+        - name: store_gc
+          c_fn: lua_platform_store_gc
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.store_gc
+    - path: storage
+      since: "0.1"
+      doc: "Per-mod sandboxed persistent key-value storage"
+      source_files:
+        - runtime/lua_projection/storage_lua_bind.cpp
+      c_abi_table: ArkPlatformBridgeAPI
+      registrations:
+        - id: storage
+          source: runtime/lua_projection/storage_lua_bind.cpp
+      functions:
+        - name: get
+          bind:
+            service: "ModStorageService"
+            method: "get_string"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "optional_string"
+            missing_arg: 2
+          c_fn: lua_storage_get
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set
+          bind:
+            service: "ModStorageService"
+            method: "set_string"
+            result: "bool"
+            args: [["mod_id"], ["cstr", 1], ["string_view", 2]]
+            before_service: 3
+          c_fn: lua_storage_set
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_num
+          bind:
+            service: "ModStorageService"
+            method: "get_number"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "optional_number"
+            missing_arg: 2
+          c_fn: lua_storage_get_num
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_num
+          bind:
+            service: "ModStorageService"
+            method: "set_number"
+            result: "bool"
+            args: [["mod_id"], ["cstr", 1], ["double", 2]]
+            before_service: 3
+          c_fn: lua_storage_set_num
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: get_bool
+          bind:
+            service: "ModStorageService"
+            method: "get_bool"
+            args:
+              - ["mod_id"]
+              - ["cstr", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "optional_bool"
+            missing_arg: 2
+          c_fn: lua_storage_get_bool
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_bool
+          bind:
+            service: "ModStorageService"
+            method: "set_bool"
+            result: "bool"
+            args: [["mod_id"], ["cstr", 1], ["bool", 2]]
+            before_service: 3
+          c_fn: lua_storage_set_bool
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: remove
+          bind:
+            service: "ModStorageService"
+            method: "remove_key"
+            result: "bool"
+            args: [["mod_id"], ["cstr", 1]]
+            before_service: 2
+          c_fn: lua_storage_remove
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: save
+          bind:
+            service: ModStorageService
+            method: save_mod
+            args:
+              - [mod_id]
+            result: bool
+          c_fn: lua_storage_save
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: data_dir
+          c_fn: lua_storage_data_dir
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: dir_stats
+          bind:
+            service: ModStorageService
+            method: dir_stats
+            args:
+              - [mod_id]
+              - [cstr, 1, ""]
+            read_order: [2, 1]
+            before_service: 1
+            result: optional_record
+            fields:
+              - [integer, file_count, file_count]
+              - [integer, total_bytes, total_bytes]
+          c_fn: lua_storage_dir_stats
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: list_files
+          bind:
+            service: ModStorageService
+            method: list_files
+            args:
+              - [mod_id]
+              - [cstr, 1, ""]
+            read_order: [2, 1]
+            before_service: 1
+            result: array
+            fields:
+              - [string, path, rel_path]
+              - [integer, size, size_bytes]
+              - [bool, is_dir, is_dir]
+          c_fn: lua_storage_list_files
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: read_file
+          bind:
+            service: ModStorageService
+            method: read_file
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [size, 2, 16777216]
+            read_order: [2, 3, 1]
+            before_service: 2
+            missing: "storage service unavailable"
+            result: nil_error
+            nil_error_kind: string
+          c_fn: lua_storage_read_file
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: write_file
+          bind:
+            service: ModStorageService
+            method: write_file
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [string_view, 2]
+            read_order: [2, 3, 1]
+            before_service: 2
+            missing: "storage service unavailable"
+            result: bool_error
+          c_fn: lua_storage_write_file
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: delete_file
+          bind:
+            service: ModStorageService
+            method: delete_file
+            args:
+              - [mod_id]
+              - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 1
+            missing: "storage service unavailable"
+            result: bool_error
+          c_fn: lua_storage_delete_file
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: clear_dir
+          bind:
+            service: ModStorageService
+            method: clear_dir
+            args:
+              - [mod_id]
+              - [cstr, 1, ""]
+            read_order: [2, 1]
+            before_service: 1
+            missing: "storage service unavailable"
+            result: bool_error
+          c_fn: lua_storage_clear_dir
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false

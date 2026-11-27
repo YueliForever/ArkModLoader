@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "id": "ark.replay",
+  "name": "Ark Replay & Ghost Extension",
+  "version": "1.0.0",
+  "loader_api": "^1.2.0",
+  "abi_min": "2.0",
+  "extension_group": "play",
+  "priority": 0,
+  "enabled": true,
+  "entry_script": "libark_replay_ext.so",
+  "permissions": ["hud_overlay", "timeline_control", "song_select"],
+  "depends": ["ark.modes"],
+  "required_binding_keys": [],
+  "provided_capabilities": ["replay_recorder", "ghost_pace"]
+}

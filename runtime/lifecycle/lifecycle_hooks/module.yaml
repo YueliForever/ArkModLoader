@@ -1,0 +1,26 @@
+# ArkModLoader Runtime Module Manifest (lifecycle_hooks)
+schema_version: 1
+id: lifecycle_hooks
+kind: kernel
+layer: kernel
+factory: create_lifecycle_hooks_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/lifecycle/lifecycle_hooks/include
+sources:
+  - runtime/lifecycle/lifecycle_hook_service.cpp
+  - runtime/lifecycle/lifecycle_hooks_module.cpp
+order_depends:
+  - audio
+  - catalog
+  - isolation
+  - platform_bridge
+  - vfs
+extra_links:
+  - ark_arcaea_bindings
+required_binding_keys:
+  - rtti:AppDelegate
+core_facets:
+  - hook
+  - rtti

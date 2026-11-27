@@ -1,0 +1,53 @@
+# ArkModLoader Runtime Module Manifest (native_menu)
+schema_version: 1
+id: native_menu
+kind: kernel
+layer: kernel
+factory: create_native_menu_module
+required_in_safe_mode: true
+boot_phase: 1
+includes:
+  - runtime/ui_service/native_menu/include
+sources:
+  - runtime/ui_service/native_menu_service.cpp
+  - runtime/ui_service/settings_ui_injector.cpp
+  - runtime/ui_service/native_menu_module.cpp
+public_depends:
+  - storage
+  - touch
+  - ui_bridge
+depends:
+  - gameplay
+public_links:
+  - ark_arcaea_bindings
+requires_ports:
+  - ISettingsPort
+  - IUiBridgePort
+required_binding_keys:
+  - symbol:PauseLayer::createOverlay
+  - symbol:SettingsLayerTabContent::create
+  - symbol:SettingsLayerV2::addTabTitle
+  - symbol:SettingsLayerV2::appendPage
+  - symbol:SettingsLayerV2::create
+  - symbol:SettingsLayerV2TextToggle::create
+  - symbol:cocos2d::Ref::release
+  - "symbol:cocos2d::Vector<SettingsWidget>::pushBack"
+  - symbol:cocos2d::ui::Button::create
+  - symbol:cocos2d::ui::Button::setTitleFontName
+  - symbol:cocos2d::ui::Button::setTitleFontSize
+  - symbol:cocos2d::ui::Button::setTitleText
+  - symbol:cocos2d::ui::Widget::addTouchEventListener
+  - symbol:cocos2d::ui::Widget::updateSizeAndPosition
+provided_capabilities:
+  - native_settings_pages
+  - pause_overlay_hooks
+optional_ports:
+  - IGameplayPort
+  - ITouchRouterPort
+core_facets:
+  - hook
+  - vfs
+lua_registrars:
+  - pause_ui
+  - settings
+  - mod_settings

@@ -1,0 +1,8 @@
+{
+  "id": "ark.special_challenge",
+  "name": "特殊挑战",
+  "version": "0.1.0",
+  "description": "离线下隐、天地翻转、滚动变速与最终挑战时间表。",
+  "entry_script": "main.lua",
+  "capabilities": ["custom_chart", "timeline_control"]
+}

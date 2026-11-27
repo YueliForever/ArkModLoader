@@ -1,0 +1,41 @@
+# ArkModLoader Runtime Module Manifest (catalog)
+schema_version: 1
+id: catalog
+kind: kernel
+layer: kernel
+factory: create_catalog_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/chart_service/catalog/include
+sources:
+  - runtime/chart_service/aff_document.cpp
+  - runtime/chart_service/aff_carrier_lowering.cpp
+  - runtime/chart_service/catalog_service.cpp
+  - runtime/chart_service/custom_chart_service.cpp
+  - runtime/chart_service/catalog_module.cpp
+public_depends:
+  - note_pipeline
+  - storage
+depends:
+  - isolation
+  - vfs
+public_links:
+  - ark_arcaea_bindings
+extra_links:
+  - ark_data
+provides_ports:
+  - ICatalogPort
+  - ICustomChartPort
+requires_ports:
+  - IModStoragePort
+optional_ports:
+  - IRuntimeServicesRegistryPort
+  - ISandboxIsolationPort
+  - IVfsPort
+core_facets:
+  - vfs
+lua_registrars:
+  - charts
+  - aff
+  - unlocks

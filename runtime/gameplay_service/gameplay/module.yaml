@@ -1,0 +1,201 @@
+# ArkModLoader Runtime Module Manifest (gameplay)
+schema_version: 1
+id: gameplay
+kind: kernel
+layer: kernel
+factory: create_gameplay_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/gameplay_service/gameplay/include
+sources:
+  - runtime/gameplay_service/gameplay_context.cpp
+  - runtime/gameplay_service/gameplay_chart.cpp
+  - runtime/gameplay_service/gameplay_notes.cpp
+  - runtime/gameplay_service/gameplay_seek.cpp
+  - runtime/gameplay_service/gameplay_track.cpp
+  - runtime/gameplay_service/gameplay_c_abi_bridge.cpp
+  - runtime/gameplay_service/gameplay_module.cpp
+public_depends:
+  - audio
+  - catalog
+  - isolation
+  - note_pipeline
+  - telemetry
+  - ui_bridge
+  - vfs
+depends:
+  - chart_pipeline
+  - registry
+  - scene_lifecycle
+  - timing
+  - touch
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IGameplayPort
+requires_ports:
+  - ISandboxIsolationPort
+  - ISceneDelegateRegistryPort
+  - IUiBridgePort
+required_binding_keys:
+  - rtti:GameScene
+  - struct_offset:GameplaySeams.GameSceneGameModelOffset
+  - struct_offset:GameplaySeams.GameSceneTrackLayerOffset
+provided_capabilities:
+  - custom_note_judgement
+  - gameplay_camera
+  - gameplay_preview
+  - track_lanes
+  - track_mesh_3d
+  - track_touches
+capability_binding_keys:
+  gameplay_camera:
+    - struct_offset:GameplaySeams.TrackLayerCameraOffset
+    - struct_offset:GameplaySeams.GameCameraControllerOffset
+    - struct_offset:CocosCameraOffsets.CameraControllerCameraPtr
+    - struct_offset:CocosCameraOffsets.ProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionDirty
+    - struct_offset:CocosCameraOffsets.CameraFlag
+    - symbol:cocos2d::Director::getInstance
+    - struct_offset:DirectorOffsets.OpenGLView
+    - struct_offset:GLViewOffsets.DesignWidth
+    - struct_offset:GLViewOffsets.DesignHeight
+  track_mesh_3d:
+    - struct_offset:GameplaySeams.TrackLayerCameraOffset
+    - struct_offset:GameplaySeams.GameCameraControllerOffset
+    - struct_offset:CocosCameraOffsets.CameraControllerCameraPtr
+    - struct_offset:CocosCameraOffsets.ProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionDirty
+    - symbol:cocos2d::Director::getInstance
+    - struct_offset:DirectorOffsets.OpenGLView
+    - struct_offset:GLViewOffsets.DesignWidth
+    - struct_offset:GLViewOffsets.DesignHeight
+    - symbol:DrawNode::create
+    - symbol:cocos2d::Ref::retain
+    - symbol:cocos2d::Ref::release
+    - vtable_slot:CocosNodeSlots.AddChildZOrder
+    - vtable_slot:CocosNodeSlots.RemoveFromParent
+    - vtable_slot:CocosNodeSlots.SetVisible
+    - struct_offset:CocosDrawNodeOffsets.BufferCapacity
+    - struct_offset:CocosDrawNodeOffsets.BufferCount
+    - struct_offset:CocosDrawNodeOffsets.BufferPtr
+    - struct_offset:CocosDrawNodeOffsets.Dirty
+  track_lanes:
+    - struct_offset:GameplaySeams.TrackLayerCameraOffset
+    - struct_offset:GameplaySeams.GameCameraControllerOffset
+    - struct_offset:CocosCameraOffsets.CameraControllerCameraPtr
+    - struct_offset:CocosCameraOffsets.ProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionDirty
+    - struct_offset:CocosCameraOffsets.CameraFlag
+    - symbol:cocos2d::Director::getInstance
+    - struct_offset:DirectorOffsets.OpenGLView
+    - struct_offset:GLViewOffsets.DesignWidth
+    - struct_offset:GLViewOffsets.DesignHeight
+    - symbol:DrawNode::create
+    - symbol:Mat4::invert
+    - symbol:cocos2d::Ref::retain
+    - symbol:cocos2d::Ref::release
+    - vtable_slot:CocosNodeSlots.AddChildZOrder
+    - vtable_slot:CocosNodeSlots.RemoveFromParent
+    - vtable_slot:CocosNodeSlots.SetVisible
+    - vtable_slot:CocosNodeSlots.GetNodeToWorldTransform
+    - vtable_slot:CocosNodeSlots.SetNodeToParentTransform
+    - vtable_slot:CocosNodeSlots.SetCameraMask
+    - struct_offset:CocosDrawNodeOffsets.BufferCapacity
+    - struct_offset:CocosDrawNodeOffsets.BufferCount
+    - struct_offset:CocosDrawNodeOffsets.BufferPtr
+    - struct_offset:CocosDrawNodeOffsets.Dirty
+  track_touches:
+    - struct_offset:GameplaySeams.TrackLayerCameraOffset
+    - struct_offset:GameplaySeams.GameCameraControllerOffset
+    - struct_offset:CocosCameraOffsets.CameraControllerCameraPtr
+    - struct_offset:CocosCameraOffsets.ProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionDirty
+    - struct_offset:CocosCameraOffsets.CameraFlag
+    - symbol:cocos2d::Director::getInstance
+    - struct_offset:DirectorOffsets.OpenGLView
+    - struct_offset:GLViewOffsets.DesignWidth
+    - struct_offset:GLViewOffsets.DesignHeight
+    - symbol:DrawNode::create
+    - symbol:Mat4::invert
+    - symbol:cocos2d::Ref::retain
+    - symbol:cocos2d::Ref::release
+    - vtable_slot:CocosNodeSlots.AddChildZOrder
+    - vtable_slot:CocosNodeSlots.RemoveFromParent
+    - vtable_slot:CocosNodeSlots.SetVisible
+    - vtable_slot:CocosNodeSlots.GetNodeToWorldTransform
+    - vtable_slot:CocosNodeSlots.SetNodeToParentTransform
+    - vtable_slot:CocosNodeSlots.SetCameraMask
+    - struct_offset:CocosDrawNodeOffsets.BufferCapacity
+    - struct_offset:CocosDrawNodeOffsets.BufferCount
+    - struct_offset:CocosDrawNodeOffsets.BufferPtr
+    - struct_offset:CocosDrawNodeOffsets.Dirty
+  gameplay_preview:
+    - rtti:BackgroundImage
+    - rtti:GameSceneVisualControlHandler
+    - rtti:LogicCameraControl
+    - rtti:LogicSceneControl
+    - rtti:ScoreState
+    - rtti:TrackBase
+    - rtti:UILayer
+    - symbol:AffTokenizer::parse
+    - symbol:CameraController::reset
+    - symbol:GameLoadingScene::create
+    - symbol:GameModel::create
+    - symbol:GameModel::setPaused
+    - symbol:GameScene::GameScene
+    - symbol:GameScene::swapModel
+    - symbol:GameSceneVisualControlHandler::applyCameraControl
+    - symbol:GameSceneVisualControlHandler::applySceneControl
+    - symbol:LogicChart::create
+    - symbol:LogicChart::getFloorPosition
+    - symbol:LogicChart::setTimingGroupHidden
+    - symbol:Song::getBpmBase
+    - symbol:Song::getChartFlag
+    - symbol:Song::getDifficulty
+    - symbol:TrackLayer::init
+    - symbol:cocos2d::Director::getInstance
+    - symbol:cocos2d::Director::replaceScene
+    - symbol:cocos2d::Layer::Layer
+    - symbol:cocos2d::Ref::autorelease
+    - symbol:cocos2d::Ref::release
+    - symbol:cocos2d::Ref::retain
+    - "symbol:operator new@plt"
+  custom_note_judgement:
+    - symbol:ScoreState::registerJudge
+    - symbol:ScoreState::registerMiss
+    - struct_offset:GameplaySeams.TrackLayerCameraOffset
+    - struct_offset:GameplaySeams.GameCameraControllerOffset
+    - struct_offset:CocosCameraOffsets.CameraControllerCameraPtr
+    - struct_offset:CocosCameraOffsets.ProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionMat4
+    - struct_offset:CocosCameraOffsets.ViewProjectionDirty
+    - symbol:cocos2d::Director::getInstance
+    - struct_offset:DirectorOffsets.OpenGLView
+    - struct_offset:GLViewOffsets.DesignWidth
+    - struct_offset:GLViewOffsets.DesignHeight
+optional_ports:
+  - IAudioPort
+  - IChartPipelinePort
+  - IGameplayLaunchSourcePort
+  - IGameplayTimingPort
+  - INotePipelinePort
+  - ITelemetryPort
+  - ITouchRouterPort
+  - IVfsPort
+core_facets:
+  - hook
+  - rtti
+  - mod_bus
+lua_registrars:
+  - game

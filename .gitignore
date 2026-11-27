@@ -1,0 +1,53 @@
+# Proprietary game binaries, packages, archives & unrelated external tools (NEVER commit to Git)
+Others/
+NativeGameAsset/
+PatchedGameAPK/
+ArcHTTPTool/
+LatestGameLibVersion/
+OtherGameLibVersion/
+libcocos2dcpp.so
+libfmod.so
+libfmodProvider.so
+*.so
+*.dylib
+*.apk
+*.apks
+*.xapk
+*.aab
+*.ipa
+*.obb
+*.log
+*.tmp
+*.bak
+
+# Build outputs & tool caches
+build/
+out/
+.cmake/
+.ruff_cache/
+.pytest_cache/
+CMakeUserPresets.json
+
+# Wiki build & Node dependencies
+wiki/node_modules/
+wiki/.vitepress/cache/
+wiki/.vitepress/dist/
+wiki/src/.vuepress/.cache/
+wiki/src/.vuepress/.temp/
+wiki/src/.vuepress/dist/
+
+# IDE & OS
+.vscode/
+.idea/
+.vs/
+*.i64
+*.idb
+*.til
+*.nam
+*.id0
+*.id1
+*.id2
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":1,"method":"ark.handshake","params":{"protocol_version":"1.0","token":"ark-fuzz-pairing-token-0123456789abcdef","client_name":"fuzz","mod_scope":"demo.fuzz"}}

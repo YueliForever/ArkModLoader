@@ -1,0 +1,41 @@
+# ArkModLoader Runtime Module Manifest (net)
+schema_version: 1
+id: net
+kind: kernel
+layer: kernel
+factory: create_net_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/net_service/include
+sources:
+  - runtime/net_service/net_service.cpp
+  - runtime/net_service/net_module.cpp
+depends:
+  - isolation
+  - registry
+  - storage
+public_links:
+  - ark_arcaea_bindings
+extra_links:
+  - ark_data
+requires_ports:
+  - IRegistryPort
+  - ISandboxIsolationPort
+win32_public_links:
+  - ws2_32
+required_binding_keys:
+  - symbol:cocos2d::network::HttpClient::processResponse
+  - symbol:cocos2d::network::HttpClient::send
+provided_capabilities:
+  - net_c_abi
+  - net_native_observe
+  - net_native_route
+  - net_observe
+  - net_route
+core_facets:
+  - hook
+  - mod_bus
+  - network_mode
+lua_registrars:
+  - net

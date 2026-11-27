@@ -1,0 +1,62 @@
+# ArkModLoader Runtime Module Manifest (chart_pipeline)
+schema_version: 1
+id: chart_pipeline
+kind: kernel
+layer: kernel
+factory: create_chart_pipeline_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/chart_pipeline/include
+sources:
+  - runtime/chart_pipeline/chart_compilation_service.cpp
+  - runtime/chart_pipeline/chart_sky_geometry.cpp
+  - runtime/chart_pipeline/chart_pipeline_module.cpp
+public_depends:
+  - catalog
+  - isolation
+depends:
+  - note_pipeline
+  - registry
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IChartPipelinePort
+requires_ports:
+  - INotePipelinePort
+  - ISandboxIsolationPort
+required_binding_keys:
+  - symbol:ChartCompile::aff_parse
+  - symbol:ChartCompile::arc_material
+  - symbol:ChartCompile::arc_mesh_init
+  - symbol:ChartCompile::arctap_position
+  - symbol:ChartCompile::ast_destroy
+  - symbol:ChartCompile::authored_arctap_gate
+  - symbol:ChartCompile::camera_control_gate
+  - symbol:ChartCompile::chart_destroy
+  - symbol:ChartCompile::get_or_create_arc_group
+  - symbol:ChartCompile::logic_factory
+  - symbol:ChartCompile::note_pos_resolve
+  - symbol:ChartCompile::parse_ast
+  - symbol:ChartCompile::parse_group
+  - symbol:ChartCompile::parse_note
+  - symbol:ChartCompile::parse_statement
+  - symbol:ChartCompile::render_arctap_ctor
+  - symbol:ChartCompile::render_factory
+  - symbol:ChartCompile::scenecontrol_gate
+  - symbol:ChartCompile::string_split
+  - symbol:ChartCompile::timing_event_ctor
+  - symbol:ChartCompile::timing_event_init
+  - symbol:ChartCompile::timing_vec_push
+  - symbol:ChartCompile::token_expect
+  - symbol:ChartCompile::token_read_float
+  - symbol:ChartCompile::token_read_ident
+  - symbol:ChartCompile::token_read_int
+  - symbol:cocos2d::Ref::autorelease
+provided_capabilities:
+  - chart_pipeline
+core_facets:
+  - hook
+  - mod_bus
+lua_registrars:
+  - chart_pipeline

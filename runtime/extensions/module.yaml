@@ -1,0 +1,18 @@
+# ArkModLoader Runtime Composition Target Manifest (runtime)
+schema_version: 1
+id: runtime
+kind: library
+layer: composition
+cmake_target: ark_runtime
+includes:
+  - runtime/extensions/include
+private_generated_include: true
+sources:
+  - runtime/extensions/first_party_extensions.cpp
+codegen_dependencies:
+  - ark_first_party_extension_manifests
+public_depends:
+  - kernel
+public_compile_definitions:
+  - ARK_EXT_PRESENTATION=$<BOOL:${ARK_EXT_PRESENTATION}>
+  - ARK_EXT_PLAY=$<BOOL:${ARK_EXT_PLAY}>

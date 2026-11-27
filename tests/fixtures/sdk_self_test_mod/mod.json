@@ -1,0 +1,18 @@
+{
+  "id": "ark.sdk_self_test",
+  "name": "Ark SDK Automated Self-Test Suite",
+  "version": "0.1.0",
+  "description": "Tier-3 on-device headless SDK verification harness exercising all runtime services across boot, MainMenuScene, SongSelectScene, and GameScene.",
+  "entry_script": "main.lua",
+  "asset_root": "",
+  "capabilities": [
+    "hud_overlay",
+    "timeline_control",
+    "anomaly_visual",
+    "audio_control",
+    "song_select",
+    "story_script",
+    "net_observe",
+    "net_route"
+  ]
+}

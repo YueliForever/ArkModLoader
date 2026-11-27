@@ -1,0 +1,81 @@
+# ArkModLoader SDK Contract IDL — Domain: host_hook
+# Authoritative source for layered C-ABI header (ADR-004).
+
+domain: host_hook
+summary: "Layered Host Native Hooking, RTTI Discovery & Module Introspection Service (ark:hook)"
+stability: stable
+c_api:
+  header: ark_host_hook_api.h
+  guard: ARK_HOST_HOOK_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: hook
+  version: "1.0"
+  doc: |-
+    Layered Host Native Hooking & RTTI ModBus service (`"ark"`, `"hook"`, ADR-004).
+    Discovered via `host->import_mod_api("ark", "hook", ARK_HOST_HOOK_API_VERSION, &exp)`.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_HOOK_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_HOOK_API_NAME
+      value: "\"hook\""
+    - kind: macro
+      name: ARK_HOST_HOOK_API_VERSION
+      value: "0x00010000u"
+    - kind: api_table
+      name: ArkHostHookAPI
+      methods:
+        - name: get_host_image_base
+          return_type: uintptr_t
+          params: "const ArkModContext* ctx"
+        - name: get_module_base
+          return_type: uintptr_t
+          params: "const ArkModContext* ctx, const char* module_name"
+        - name: find_module_symbol
+          return_type: "void*"
+          params: "const ArkModContext* ctx, const char* module_name, const char* symbol_name"
+        - name: resolve_rtti_class
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* rtti_name, ArkRttiClassInfo* out_info"
+        - name: get_rtti_class_count
+          return_type: size_t
+          params: "const ArkModContext* ctx"
+        - name: find_rtti_classes_with_prefix
+          return_type: size_t
+          params: "const ArkModContext* ctx, const char* prefix, ArkRttiClassVisitor visitor, void* user_data"
+        - name: is_rtti_derived_from
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* derived_name, const char* base_name"
+        - name: read_pristine_bytes
+          return_type: bool
+          params: "const ArkModContext* ctx, uintptr_t target_addr, uint8_t* out_buf, size_t len"
+        - name: hook_vtable_slot
+          return_type: bool
+          params: "const ArkModContext* ctx, void** vtable_slot_addr, void* detour_fn, int32_t priority, ArkHookResult* out_result"
+        - name: hook_inline_verified
+          return_type: bool
+          params: "const ArkModContext* ctx, uintptr_t rva_or_addr, bool is_rva, const uint8_t* expected_16_bytes, void* detour_fn, int32_t priority, ArkHookResult* out_result"
+        - name: unhook_native
+          return_type: bool
+          params: "const ArkModContext* ctx, uint64_t hook_handle"
+        - name: unhook_mod_all
+          return_type: size_t
+          params: "const ArkModContext* ctx"
+        - name: is_vtable_hooking_available
+          return_type: bool
+          params: void
+        - name: is_inline_hooking_available
+          return_type: bool
+          params: void
+        - name: is_code_patching_available
+          return_type: bool
+          params: void
+lua:
+  namespaces: []

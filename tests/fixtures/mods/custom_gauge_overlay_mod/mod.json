@@ -1,0 +1,14 @@
+{
+  "id": "example.custom_gauge_overlay",
+  "name": "Custom Gauge Overlay beside HPBar (Pillar 1 UI + FX Demo)",
+  "version": "0.1.0",
+  "enabled": true,
+  "priority": 120,
+  "asset_root": "assets",
+  "entry_script": "main.lua",
+  "capabilities": [
+    "vfs_overlay",
+    "hud_overlay"
+  ],
+  "dependencies": {}
+}

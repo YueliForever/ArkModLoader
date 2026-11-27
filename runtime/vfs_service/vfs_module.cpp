@@ -1,0 +1,85 @@
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ark/core/vfs.hpp"
+#include "generated/vfs_deps.generated.hpp"
+#include "host/vfs_cache_port.hpp"
+#include "vfs_service/vfs_hook_service.hpp"
+
+namespace ark::runtime {
+namespace {
+
+class VfsModule final : public VfsModuleBase, public IVfsCachePort {
+public:
+    bool on_init(RuntimeContext& ctx) override {
+        if (deps().vfs_facet) {
+            ctx.publish->provide_service(&deps().vfs_facet->vfs());
+        }
+        if (deps().rtti_facet && deps().hook_facet && deps().vfs_facet) {
+            vfs_hooks_ = std::make_unique<VfsHookService>(
+                *ctx.image, deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
+                deps().vfs_facet->vfs(), ctx.logger);
+        }
+        ctx.publish->provide_service(vfs_hooks_.get());
+        ctx.publish->provide_port<IVfsPort>(vfs_hooks_.get());
+        ctx.publish->provide_port<IVfsCachePort>(this);
+        if (ctx.events) {
+            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
+                if (deps().vfs_facet) deps().vfs_facet->vfs().unmount_mod(ev.mod_id);
+            }, ctx.mod_unload_priority());
+        }
+        return true;
+    }
+
+    void purge_cache() override {
+        if (vfs_hooks_) vfs_hooks_->purge_game_path_cache();
+    }
+
+    bool install_hooks(RuntimeContext& ctx) override {
+        if (!vfs_hooks_ || !ctx.has_rtti()) return true;
+        vfs_ok_ = vfs_hooks_->install();
+        if (ctx.summary) ctx.summary->set_health("vfs", vfs_ok_);
+        return vfs_ok_;
+    }
+
+    void on_runtime_ready(RuntimeContext&) override {
+        if (auto* rs = deps().runtime_services_registry) {
+            RuntimeServicesVfsOps ops{};
+            ops.ctx = this;
+            ops.purge_game_path_cache = [](void* ud) {
+                if (auto* self = static_cast<VfsModule*>(ud)) {
+                    self->purge_cache();
+                }
+            };
+            rs->register_vfs_ops(ops);
+        }
+    }
+
+    void on_gl_ready(RuntimeContext&) override {
+        if (vfs_hooks_) vfs_hooks_->purge_game_path_cache();
+    }
+
+    void shutdown() override {
+        subs_.clear();
+        if (vfs_hooks_) vfs_hooks_->uninstall();
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        return vfs_ok_ ? std::vector<std::string>{"vfs"} : std::vector<std::string>{};
+    }
+
+private:
+    EventSubscriptionScope subs_;
+    std::unique_ptr<VfsHookService> vfs_hooks_;
+    bool vfs_ok_ = false;
+};
+
+} // namespace
+
+std::unique_ptr<IRuntimeModule> create_vfs_module() {
+    return std::make_unique<VfsModule>();
+}
+
+} // namespace ark::runtime

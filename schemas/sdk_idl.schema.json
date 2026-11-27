@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://arkmodloader.local/schemas/sdk_idl.schema.json",
+  "title": "ArkModLoader Single-Source SDK Contract IDL (sdk/idl/*.yaml)",
+  "description": "Validates both sdk/idl/manifest.yaml and all per-domain IDL specification files under sdk/idl/*.yaml.",
+  "oneOf": [
+    { "$ref": "#/$defs/idl_manifest" },
+    { "$ref": "#/$defs/idl_domain" }
+  ],
+  "$defs": {
+    "idl_manifest": {
+      "type": "object",
+      "required": [
+        "idl_schema",
+        "c_abi_version",
+        "c_abi_frozen",
+        "host_api_frozen",
+        "host_api_max_methods",
+        "lua_sdk_version",
+        "modules"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "idl_schema": { "type": "integer", "const": 1 },
+        "c_abi_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+        "c_abi_frozen": { "type": "boolean" },
+        "host_api_frozen": { "type": "boolean" },
+        "host_api_max_methods": { "type": "integer", "minimum": 1 },
+        "lua_sdk_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+        "modules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z0-9_]+\\.yaml$" }
+        }
+      }
+    },
+    "idl_domain": {
+      "type": "object",
+      "required": ["domain", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "domain": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "summary": { "type": "string", "minLength": 1 },
+        "stability": { "type": "string", "enum": ["stable", "experimental", "deprecated"] },
+        "c_api": {
+          "type": "object",
+          "required": ["header", "guard", "declarations"],
+          "additionalProperties": false,
+          "properties": {
+            "header": { "type": "string", "pattern": "^ark_[a-z0-9_]+\\.h$" },
+            "guard": { "type": "string", "pattern": "^ARK_[A-Z0-9_]+_H$" },
+            "doc": { "type": "string" },
+            "is_core_header": { "type": "boolean" },
+            "mod_id": { "type": "string", "minLength": 1 },
+            "api_name": { "type": "string", "minLength": 1 },
+            "version": {
+              "anyOf": [
+                { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+                { "type": "string", "pattern": "^0x[0-9a-fA-F]{8}u?$" },
+                { "type": "integer", "minimum": 0 }
+              ]
+            },
+            "includes": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "local_includes": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "declarations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["kind"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "alias",
+                      "api_table",
+                      "callback",
+                      "define",
+                      "enum",
+                      "macro",
+                      "opaque",
+                      "opaque_struct",
+                      "struct",
+                      "typedef"
+                    ]
+                  },
+                  "name": { "type": "string", "minLength": 1 },
+                  "value": {},
+                  "target": { "type": "string" },
+                  "return_type": { "type": "string" },
+                  "params": { "type": ["string", "array"] },
+                  "values": { "type": "array" },
+                  "fields": { "type": "array" },
+                  "methods": { "type": "array" },
+                  "runtime_export": { "type": ["string", "boolean"] },
+                  "runtime_unexport": { "type": ["string", "boolean"] }
+                }
+              }
+            }
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "cpp_type": { "type": "string", "minLength": 1 },
+              "c_struct": { "type": "string" },
+              "doc": { "type": "string" },
+              "frequency": { "type": "string" },
+              "thread": { "type": "string" },
+              "is_frame": { "type": "boolean" },
+              "lua_event": { "type": "string" },
+              "lua_phase": { "type": "string" },
+              "lua_slot": { "type": "string" },
+              "lua_arg_count": { "type": "integer", "minimum": 0 },
+              "lua_returns_veto_bool": { "type": "boolean" },
+              "modbus_topic": { "type": "string" },
+              "modbus_tag": {}
+            }
+          }
+        },
+        "lua": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "root_constants": { "type": "array" },
+            "codecs": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "encoders": { "type": "array" },
+                "decoders": { "type": "array" }
+              }
+            },
+            "namespaces": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "functions"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string" },
+                  "since": { "type": "string" },
+                  "doc": { "type": "string" },
+                  "c_abi_table": { "type": "string" },
+                  "c_abi_status": { "type": "string" },
+                  "source_files": { "type": "array", "items": { "type": "string" } },
+                  "registrations": { "type": "array" },
+                  "extra_fields": { "type": "array" },
+                  "functions": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["name"],
+                      "additionalProperties": false,
+                      "properties": {
+                        "name": { "type": "string", "minLength": 1 },
+                        "signature": { "type": "string" },
+                        "since": { "type": "string" },
+                        "doc": { "type": "string" },
+                        "capability": { "type": "string" },
+                        "tier": { "type": "string", "enum": ["standard", "offline", "offline_only", "privileged"] },
+                        "thread": { "type": "string" },
+                        "stability": { "type": "string", "enum": ["stable", "experimental", "deprecated"] },
+                        "auto_gate": { "type": "boolean" },
+                        "c_fn": { "type": "string" },
+                        "c_equiv": { "type": "string" },
+                        "source_file": { "type": "string" },
+                        "registration": { "type": "string" },
+                        "bind": { "type": "object" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,34 @@
+# ArkModLoader Single-Source SDK Contract IDL Manifest (M8.6)
+# Edit domain files in sdk/idl/*.yaml, then run `python tools/sdk_idl.py`.
+
+idl_schema: 1
+c_abi_version: "2.0"
+c_abi_frozen: true
+host_api_frozen: true
+host_api_max_methods: 18
+lua_sdk_version: "1.0"
+modules:
+  - core.yaml
+  - host_vfs.yaml
+  - host_lifecycle.yaml
+  - host_hook.yaml
+  - host_binding.yaml
+  - host_lua_bridge.yaml
+  - capabilities.yaml
+  - gameplay.yaml
+  - geometry.yaml
+  - chart_pipeline.yaml
+  - live_catalog.yaml
+  - input_pipeline.yaml
+  - ui_tree.yaml
+  - graphics_media.yaml
+  - platform_bridge.yaml
+  - i18n_theme.yaml
+  - runtime_services.yaml
+  - live_art.yaml
+  - partners.yaml
+  - story_vn.yaml
+  - modes.yaml
+  - replay.yaml
+  - net.yaml
+  - lua_services.yaml

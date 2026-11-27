@@ -1,0 +1,34 @@
+# ArkModLoader Runtime Module Manifest (storage)
+schema_version: 1
+id: storage
+kind: kernel
+layer: kernel
+factory: create_storage_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/storage_service/include
+  - runtime/history_service/include
+sources:
+  - runtime/storage_service/mod_storage_service.cpp
+  - runtime/storage_service/settings_registry.cpp
+  - runtime/storage_service/storage_module.cpp
+  - runtime/history_service/history_service.cpp
+extra_links:
+  - ark_data
+  - ark_arcaea_bindings
+provides_ports:
+  - IHistoryPort
+  - IModStoragePort
+  - ISettingsPort
+required_binding_keys:
+  - symbol:SettingsLayerTabContent::create
+  - symbol:SettingsLayerV2TextToggle::create
+optional_ports:
+  - IRuntimeServicesRegistryPort
+core_facets:
+  - hook
+lua_registrars:
+  - storage
+  - history
+  - profile

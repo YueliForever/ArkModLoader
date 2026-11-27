@@ -1,0 +1,16 @@
+# ArkModLoader Runtime Infrastructure Target Manifest (mod_discovery)
+schema_version: 1
+id: mod_discovery
+kind: library
+layer: infra
+cmake_target: ark_mod_discovery
+includes:
+  - runtime/mod_discovery/include
+sources:
+  - runtime/mod_discovery/mod_scanner.cpp
+  - runtime/mod_discovery/hot_reload_manager.cpp
+public_depends:
+  - host_base
+  - safety
+depends:
+  - data

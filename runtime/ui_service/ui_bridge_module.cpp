@@ -1,0 +1,89 @@
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "generated/ui_bridge_deps.generated.hpp"
+#include "ui_service/cocos_bridge.hpp"
+#include "ui_service/tween_engine.hpp"
+#include "ui_service/ui_tree_service.hpp"
+
+namespace ark::runtime {
+namespace {
+
+class UiBridgeModule final : public UiBridgeModuleBase {
+public:
+    bool on_init(RuntimeContext& ctx) override {
+        const auto* rtti = deps().rtti_facet ? &deps().rtti_facet->rtti_resolver() : nullptr;
+        auto* vfs = deps().vfs_facet ? &deps().vfs_facet->vfs() : nullptr;
+        auto* bus = deps().mod_bus_facet ? &deps().mod_bus_facet->mod_bus() : nullptr;
+
+        auto ops = ctx.create_node_ops
+            ? ctx.create_node_ops(*ctx.image, ctx.logger, rtti)
+            : create_native_cocos_node_ops(*ctx.image, ctx.logger, rtti, vfs);
+        cocos_bridge_ = std::make_unique<CocosBridge>(std::move(ops), ctx.logger);
+        cocos_bridge_->set_bindings(ctx.bindings);
+        ui_tree_ = std::make_unique<UiTreeService>(cocos_bridge_.get(), ctx.logger);
+        ui_tree_->set_bindings(ctx.bindings);
+        if (rtti) {
+            (void)ui_tree_->bind_host(*ctx.image, *rtti, bus);
+        }
+        tween_engine_ = std::make_unique<TweenEngine>(*cocos_bridge_);
+        ui_tree_->set_tween_engine(tween_engine_.get());
+        ctx.publish->provide_service(cocos_bridge_.get());
+        ctx.publish->provide_port<IUiBridgePort>(cocos_bridge_.get());
+        ctx.publish->provide_service(ui_tree_.get());
+        ctx.publish->provide_port<IUiTreePort>(ui_tree_.get());
+        ctx.publish->provide_service(tween_engine_.get());
+        ctx.publish->provide_port<ITweenPort>(tween_engine_.get());
+        if (ctx.events) {
+            subs_.subscribe_raw<FrameTickEvent>(
+                *ctx.events,
+                [](void* raw, const FrameTickEvent& ev) {
+                    auto* self = static_cast<UiBridgeModule*>(raw);
+                    if (self && self->tween_engine_) self->tween_engine_->tick(ev.dt);
+                },
+                this,
+                event_priority::kFrameModule);
+            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
+                if (tween_engine_) tween_engine_->unregister_mod(ev.mod_id);
+                if (ui_tree_) ui_tree_->unregister_mod(ev.mod_id);
+                if (cocos_bridge_) cocos_bridge_->remove_nodes_for_mod(ev.mod_id);
+            }, ctx.mod_unload_priority());
+        }
+        return true;
+    }
+
+    bool install_hooks(RuntimeContext& ctx) override {
+        if (ctx.has_rtti() && !ctx.safe_mode &&
+            ctx.inline_hooks_available && ui_tree_ && deps().hook_facet) {
+            (void)ui_tree_->install_csb_hook(*ctx.image, deps().hook_facet->hook_registry());
+        }
+        return true;
+    }
+
+    void shutdown() override {
+        subs_.clear();
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        if (!ui_tree_ || !ui_tree_->is_ready()) return {};
+        std::vector<std::string> out{"ui_tree"};
+        if (ui_tree_->is_csb_hook_installed()) out.emplace_back("csb_patcher");
+        return out;
+    }
+
+private:
+    EventSubscriptionScope subs_;
+    std::unique_ptr<CocosBridge> cocos_bridge_;
+    std::unique_ptr<UiTreeService> ui_tree_;
+    std::unique_ptr<TweenEngine> tween_engine_;
+};
+
+} // namespace
+
+std::unique_ptr<IRuntimeModule> create_ui_bridge_module() {
+    return std::make_unique<UiBridgeModule>();
+}
+
+} // namespace ark::runtime

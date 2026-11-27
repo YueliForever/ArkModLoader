@@ -1,0 +1,20 @@
+# ArkModLoader Runtime Module Manifest (c_abi_bridge)
+# Zero-domain-dependency compatibility facade exporting `ark:runtime_services` (M10.2).
+schema_version: 1
+id: c_abi_bridge
+kind: kernel
+layer: kernel
+factory: create_c_abi_bridge_module
+required_in_safe_mode: false
+boot_phase: 0
+includes:
+  - runtime/c_abi_bridge/include
+sources:
+  - runtime/c_abi_bridge/c_abi_bridge_module.cpp
+extra_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IRuntimeServicesRegistryPort
+core_facets:
+  - mod_bus
+  - code_patch

@@ -1,0 +1,240 @@
+# ArkModLoader SDK Contract IDL — Domain: runtime_services
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: runtime_services
+summary: "Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services"
+stability: stable
+c_api:
+  header: ark_runtime_services_api.h
+  guard: ARK_RUNTIME_SERVICES_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: runtime_services
+  version: "1.3"
+  declarations:
+    - kind: macro
+      name: ARK_RUNTIME_SERVICES_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_RUNTIME_SERVICES_API_NAME
+      value: "\"runtime_services\""
+    - kind: macro
+      name: ARK_RUNTIME_SERVICES_API_VERSION
+      value: "0x00010003u"
+    - kind: callback
+      name: ArkKvEntryVisitor
+      return_type: bool
+      params: "const char* key, const char* value, void* user_data"
+    - kind: callback
+      name: ArkCapabilityVisitor
+      return_type: bool
+      params: "const char* capability, void* user_data"
+    - kind: callback
+      name: ArkVoidCallback
+      return_type: void
+      params: "void* user_data"
+    - kind: callback
+      name: ArkSettingOptionChangedFn
+      return_type: void
+      params: "int32_t new_option, void* user_data"
+    - kind: callback
+      name: ArkSettingFloatChangedFn
+      return_type: void
+      params: "float new_value, void* user_data"
+    - kind: callback
+      name: ArkSettingTextChangedFn
+      return_type: void
+      params: "const char* new_text, void* user_data"
+    - kind: struct
+      name: ArkRegistryAttrPair
+      fields:
+        - name: key
+          type: "const char*"
+        - name: value
+          type: "const char*"
+    - kind: struct
+      name: ArkRegistryDescriptorSpec
+      fields:
+        - name: base_id
+          type: "const char*"
+        - name: description
+          type: "const char*"
+        - name: required_capability
+          type: "const char*"
+        - name: access_tier
+          type: uint32_t
+        - name: builtin
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+        - name: attributes
+          type: "const ArkRegistryAttrPair*"
+        - name: attribute_count
+          type: size_t
+    - kind: struct
+      name: ArkLocalCustomSongInfo
+      fields:
+        - name: pack_id
+          type: char
+          array: "128"
+        - name: difficulty_mask
+          type: uint32_t
+        - name: found
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+    - kind: api_table
+      name: ArkRuntimeServicesAPI
+      runtime_export: ARK_RUNTIME_SERVICES_API
+      methods:
+        - name: storage_get_string
+          return_type: bool
+          params: "const char* bucket_id, const char* key, char* out_buf, size_t out_cap, size_t* out_len"
+        - name: storage_set_string
+          return_type: bool
+          params: "const char* bucket_id, const char* key, const char* value"
+        - name: storage_remove_key
+          return_type: bool
+          params: "const char* bucket_id, const char* key"
+        - name: storage_save
+          return_type: bool
+          params: "const char* bucket_id"
+        - name: storage_list_entries
+          return_type: size_t
+          params: "const char* bucket_id, ArkKvEntryVisitor visitor, void* user_data"
+        - name: storage_get_bool
+          return_type: bool
+          params: "const char* bucket_id, const char* key, bool* out_val"
+        - name: storage_set_bool
+          return_type: bool
+          params: "const char* bucket_id, const char* key, bool val"
+        - name: registry_register_descriptor
+          return_type: bool
+          params: "const char* owner_mod_id, const char* kind, const char* id, const ArkRegistryDescriptorSpec* spec, bool allow_internal, char* out_err, size_t out_err_cap"
+        - name: registry_unregister_descriptor
+          return_type: bool
+          params: "const char* kind, const char* id, const char* owner_mod_id"
+        - name: registry_add_host_capabilities
+          return_type: bool
+          params: "const char* const* caps, size_t count"
+        - name: hooks_set_default_fallback
+          return_type: bool
+          params: "const char* point_id, ArkVoidCallback fallback_fn, void* user_data"
+        - name: hooks_dispatch_observers
+          return_type: size_t
+          params: "const char* point_id, const char* type_tag, const void* payload_data"
+        - name: hooks_run_modifiers
+          return_type: size_t
+          params: "const char* point_id, const char* type_tag, void* payload_data"
+        - name: hooks_invoke_replacement
+          return_type: bool
+          params: "const char* point_id, const char* type_tag, void* payload_data"
+        - name: settings_register_category
+          return_type: bool
+          params: "const char* id, const char* title, int32_t order"
+        - name: settings_register_toggle
+          return_type: bool
+          params: "const char* callback_owner_id, const char* item_owner_mod_id, const char* item_id, const char* category, const char* title, const char* description, int32_t default_option, ArkSettingOptionChangedFn on_changed, void* user_data"
+        - name: settings_unregister_item
+          return_type: bool
+          params: "const char* item_id"
+        - name: settings_unregister_callback_owner
+          return_type: void
+          params: "const char* callback_owner_id"
+        - name: catalog_get_local_custom_song
+          return_type: bool
+          params: "const char* song_id, ArkLocalCustomSongInfo* out_info"
+        - name: audio_play_sfx_file
+          return_type: bool
+          params: "const char* path, bool loop, float volume"
+        - name: audio_stop_sfx_file
+          return_type: bool
+          params: "const char* path"
+        - name: vfs_purge_game_path_cache
+          return_type: void
+          params: void
+        - name: read_game_std_string
+          return_type: bool
+          params: "const void* game_str, char* out_buf, size_t out_cap, size_t* out_len"
+        - name: init_game_std_string
+          return_type: bool
+          params: "void* raw_24b_storage, const char* data, size_t len"
+        - name: destroy_game_std_string
+          return_type: void
+          params: "void* raw_24b_storage"
+        - name: registry_has_capability
+          return_type: bool
+          params: "const char* capability"
+        - name: registry_is_module_active
+          return_type: bool
+          params: "const char* module_id"
+        - name: registry_get_binding_coverage
+          return_type: double
+          params: "size_t* out_satisfied, size_t* out_total"
+        - name: registry_list_capabilities
+          return_type: size_t
+          params: "bool degraded_only, ArkCapabilityVisitor visitor, void* user_data"
+        - name: binding_has_code_patch
+          return_type: bool
+          params: "const void* mod_ctx, const char* patch_key"
+        - name: binding_apply_code_patch
+          return_type: bool
+          params: "const void* mod_ctx, const char* patch_key"
+        - name: binding_restore_code_patch
+          return_type: bool
+          params: "const void* mod_ctx, const char* patch_key"
+        - name: settings_register_slider
+          return_type: bool
+          params: "const char* callback_owner_id, const char* item_owner_mod_id, const char* item_id, const char* category, const char* title, const char* description, float min_val, float max_val, float default_val, const char* submenu_id, ArkSettingFloatChangedFn on_changed, void* user_data"
+        - name: settings_register_action
+          return_type: bool
+          params: "const char* callback_owner_id, const char* item_owner_mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* button_label, const char* submenu_id, ArkVoidCallback on_action, void* user_data"
+        - name: settings_register_text
+          return_type: bool
+          params: "const char* callback_owner_id, const char* item_owner_mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* default_text, const char* hint, bool editable, const char* submenu_id, ArkSettingTextChangedFn on_changed, void* user_data"
+        - name: settings_register_submenu
+          return_type: bool
+          params: "const char* callback_owner_id, const char* item_owner_mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* target_submenu_id, const char* button_label, const char* parent_submenu_id, ArkVoidCallback on_open, void* user_data"
+        - name: settings_mod_register_category
+          return_type: bool
+          params: "const char* mod_id, const char* id, const char* title, int32_t order"
+        - name: settings_mod_register_toggle
+          return_type: bool
+          params: "const char* mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* const* options, size_t option_count, int32_t default_option, const char* submenu_id, ArkSettingOptionChangedFn on_changed, void* user_data"
+        - name: settings_mod_register_slider
+          return_type: bool
+          params: "const char* mod_id, const char* item_id, const char* category, const char* title, const char* description, float min_val, float max_val, float default_val, const char* submenu_id, ArkSettingFloatChangedFn on_changed, void* user_data"
+        - name: settings_mod_register_action
+          return_type: bool
+          params: "const char* mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* button_label, const char* submenu_id, ArkVoidCallback on_action, void* user_data"
+        - name: settings_mod_register_text
+          return_type: bool
+          params: "const char* mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* default_text, const char* hint, bool editable, const char* submenu_id, ArkSettingTextChangedFn on_changed, void* user_data"
+        - name: settings_mod_register_submenu
+          return_type: bool
+          params: "const char* mod_id, const char* item_id, const char* category, const char* title, const char* description, const char* target_submenu_id, const char* button_label, const char* parent_submenu_id, ArkVoidCallback on_open, void* user_data"
+        - name: settings_mod_remove_item
+          return_type: bool
+          params: "const char* mod_id, const char* item_id"
+        - name: settings_mod_clear_items
+          return_type: size_t
+          params: "const char* mod_id, const char* category, const char* submenu_id"
+        - name: lifecycle_return_to_start_scene
+          return_type: bool
+          params: void
+          lua_equiv: ark.scenes.return_to_start
+        - name: lifecycle_purge_caches
+          return_type: bool
+          params: void
+          lua_equiv: ark.scenes.purge_caches
+        - name: catalog_reload
+          return_type: bool
+          params: void
+          lua_equiv: ark.catalog.reload
+lua:
+  namespaces: []

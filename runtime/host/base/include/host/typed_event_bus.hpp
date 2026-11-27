@@ -1,0 +1,378 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace ark::runtime {
+
+/* Domain-neutral engine frame-phase lifecycle events */
+struct PreFrameEvent {
+    float dt = 0.0f;
+};
+
+struct FrameTickEvent {
+    float dt = 0.0f;
+};
+
+struct PostFrameEvent {
+    float dt = 0.0f;
+};
+
+namespace detail {
+
+inline size_t next_event_type_id() noexcept {
+    static std::atomic<size_t> counter{0};
+    return counter.fetch_add(1, std::memory_order_relaxed);
+}
+
+template <typename EventT>
+inline size_t event_type_id() noexcept {
+    static const size_t id = next_event_type_id();
+    return id;
+}
+
+template <typename T>
+struct IsStdFunction : std::false_type {};
+
+template <typename Sig>
+struct IsStdFunction<std::function<Sig>> : std::true_type {};
+
+template <typename T>
+inline bool is_empty_callable(const T& fn) noexcept {
+    if constexpr (std::is_pointer_v<T> || std::is_null_pointer_v<T> || IsStdFunction<T>::value) {
+        return !fn;
+    } else {
+        (void)fn;
+        return false;
+    }
+}
+
+} // namespace detail
+
+/**
+ * Type-Safe, Domain-Free Internal Runtime Event Bus with Copy-on-Write Pre-Bound Fast Dispatch.
+ *
+ * Replaces domain virtual methods on `IRuntimeModule` so the runtime module contract
+ * stays 100% pure lifecycle with zero coupling to gameplay, geometry, or scene types.
+ *
+ * Performance & re-entrancy guarantees:
+ *  - Compile-time per-type slot IDs map directly to a flat fixed-capacity `ChannelSlot` array
+ *    (zero `std::type_index` hashing and zero bus-level locking on `publish<E>()`).
+ *  - Each channel owns an immutable Copy-on-Write `DispatchTable` (`std::shared_ptr<const DispatchTable>`):
+ *    `publish<E>()` performs ZERO heap allocations, ZERO `std::vector` copies, ZERO `std::function` copies,
+ *    and ZERO locks when the channel has no subscribers.
+ *  - Hot 60-120fps publishers can pre-bind a `FastChannel<E>` handle via `bind_channel<E>()` to dispatch
+ *    directly through a cached `ChannelSlot*` pointer.
+ *  - Listeners may safely `subscribe`, `unsubscribe`, or publish nested events during dispatch without deadlocking.
+ */
+class TypedEventBus {
+public:
+    static constexpr size_t kFastSlotCapacity = 64u;
+
+    using ErasedFn = void (*)();
+
+    struct DispatchEntry {
+        uint64_t id = 0;
+        int32_t priority = 0;
+        void (*invoke)(void*, const void*, ErasedFn) = nullptr;
+        void* ctx = nullptr;
+        ErasedFn raw_fn = nullptr;
+        std::shared_ptr<void> owned_state;
+    };
+
+    struct DispatchTable {
+        std::vector<DispatchEntry> entries;
+    };
+
+private:
+    struct ChannelSlot {
+        mutable std::mutex mutex;
+        std::atomic<size_t> count{0};
+        std::shared_ptr<const DispatchTable> table;
+
+        size_t publish_erased(const void* event_ptr) const {
+            if (count.load(std::memory_order_acquire) == 0u) return 0u;
+            std::shared_ptr<const DispatchTable> snap;
+            {
+                std::lock_guard lock(mutex);
+                snap = table;
+            }
+            if (!snap || snap->entries.empty()) return 0u;
+            for (const auto& entry : snap->entries) {
+                entry.invoke(entry.ctx, event_ptr, entry.raw_fn);
+            }
+            return snap->entries.size();
+        }
+    };
+
+public:
+    TypedEventBus() = default;
+    ~TypedEventBus() = default;
+
+    TypedEventBus(const TypedEventBus&) = delete;
+    TypedEventBus& operator=(const TypedEventBus&) = delete;
+
+    struct SubscriptionHandle {
+        size_t type_id = 0;
+        uint64_t id = 0;
+
+        [[nodiscard]] bool valid() const noexcept { return id != 0; }
+        explicit operator bool() const noexcept { return valid(); }
+    };
+
+    /**
+     * Pre-bound zero-lookup publisher handle for hot 60-120fps paths.
+     * Valid for the lifetime of the owning `TypedEventBus`.
+     */
+    template <typename EventT>
+    class FastChannel {
+    public:
+        FastChannel() = default;
+
+        [[nodiscard]] bool bound() const noexcept { return slot_ != nullptr; }
+        [[nodiscard]] size_t subscriber_count() const noexcept {
+            return slot_ ? slot_->count.load(std::memory_order_acquire) : 0u;
+        }
+        size_t publish(const EventT& event) const {
+            return slot_ ? slot_->publish_erased(&event) : 0u;
+        }
+
+    private:
+        friend class TypedEventBus;
+        explicit FastChannel(const ChannelSlot* slot) noexcept : slot_(slot) {}
+        const ChannelSlot* slot_ = nullptr;
+    };
+
+    template <typename EventT>
+    [[nodiscard]] FastChannel<EventT> bind_channel() {
+        return FastChannel<EventT>(&slot_for(detail::event_type_id<EventT>()));
+    }
+
+    template <typename EventT, typename Fn>
+    SubscriptionHandle subscribe(Fn&& callback, int32_t priority = 0) {
+        using Decayed = std::decay_t<Fn>;
+        if (detail::is_empty_callable(callback)) return {};
+
+        auto state = std::make_shared<Decayed>(std::forward<Fn>(callback));
+        const auto invoker = [](void* raw_ctx, const void* raw_ev, ErasedFn) {
+            (*static_cast<Decayed*>(raw_ctx))(*static_cast<const EventT*>(raw_ev));
+        };
+        const size_t tid = detail::event_type_id<EventT>();
+        auto& slot = slot_for(tid);
+        const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
+        insert_entry(slot, DispatchEntry{id, priority, invoker, state.get(), nullptr, std::move(state)});
+        return SubscriptionHandle{tid, id};
+    }
+
+    /**
+     * Zero-allocation raw function-pointer subscription for C-style hot-path listeners.
+     */
+    template <typename EventT>
+    SubscriptionHandle subscribe_raw(void (*fn)(void*, const EventT&), void* ctx, int32_t priority = 0) {
+        if (!fn) return {};
+        using TypedFn = void (*)(void*, const EventT&);
+        const size_t tid = detail::event_type_id<EventT>();
+        auto& slot = slot_for(tid);
+        const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
+        const auto invoker = [](void* raw_ctx, const void* raw_ev, ErasedFn erased_fn) {
+            const auto typed = reinterpret_cast<TypedFn>(erased_fn);
+            typed(raw_ctx, *static_cast<const EventT*>(raw_ev));
+        };
+        insert_entry(slot, DispatchEntry{id, priority, invoker, ctx, reinterpret_cast<ErasedFn>(fn), {}});
+        return SubscriptionHandle{tid, id};
+    }
+
+    bool unsubscribe(const SubscriptionHandle& handle) {
+        if (!handle) return false;
+        ChannelSlot* slot = find_slot(handle.type_id);
+        if (!slot) return false;
+        std::lock_guard lock(slot->mutex);
+        if (!slot->table || slot->table->entries.empty()) return false;
+        auto next = std::make_shared<DispatchTable>(*slot->table);
+        const size_t before = next->entries.size();
+        next->entries.erase(
+            std::remove_if(next->entries.begin(), next->entries.end(),
+                           [&](const DispatchEntry& e) { return e.id == handle.id; }),
+            next->entries.end());
+        if (next->entries.size() == before) return false;
+        const size_t after = next->entries.size();
+        slot->table = (after == 0u) ? nullptr : std::move(next);
+        slot->count.store(after, std::memory_order_release);
+        return true;
+    }
+
+    template <typename EventT>
+    size_t publish(const EventT& event) const {
+        const ChannelSlot* slot = find_slot_const(detail::event_type_id<EventT>());
+        return slot ? slot->publish_erased(&event) : 0u;
+    }
+
+    template <typename EventT>
+    [[nodiscard]] size_t subscriber_count() const {
+        const ChannelSlot* slot = find_slot_const(detail::event_type_id<EventT>());
+        return slot ? slot->count.load(std::memory_order_acquire) : 0u;
+    }
+
+    /**
+     * Returns the current immutable snapshot pointer address for testing COW reuse.
+     */
+    template <typename EventT>
+    [[nodiscard]] const void* dispatch_table_identity() const {
+        const ChannelSlot* slot = find_slot_const(detail::event_type_id<EventT>());
+        if (!slot) return nullptr;
+        std::lock_guard lock(slot->mutex);
+        return slot->table.get();
+    }
+
+    [[nodiscard]] size_t total_subscriptions() const {
+        size_t total = 0;
+        for (const auto& slot : fast_slots_) {
+            total += slot.count.load(std::memory_order_acquire);
+        }
+        std::lock_guard lock(overflow_mutex_);
+        for (const auto& [_, slot] : overflow_slots_) {
+            if (slot) total += slot->count.load(std::memory_order_acquire);
+        }
+        return total;
+    }
+
+    void clear() {
+        for (auto& slot : fast_slots_) {
+            std::lock_guard lock(slot.mutex);
+            slot.table.reset();
+            slot.count.store(0u, std::memory_order_release);
+        }
+        std::lock_guard lock(overflow_mutex_);
+        for (auto& [_, slot] : overflow_slots_) {
+            if (!slot) continue;
+            std::lock_guard slock(slot->mutex);
+            slot->table.reset();
+            slot->count.store(0u, std::memory_order_release);
+        }
+    }
+
+private:
+    static void insert_entry(ChannelSlot& slot, DispatchEntry entry) {
+        std::lock_guard lock(slot.mutex);
+        auto next = slot.table ? std::make_shared<DispatchTable>(*slot.table)
+                               : std::make_shared<DispatchTable>();
+        const int32_t priority = entry.priority;
+        next->entries.push_back(std::move(entry));
+        if (next->entries.size() > 1 && next->entries[next->entries.size() - 2].priority < priority) {
+            std::stable_sort(next->entries.begin(), next->entries.end(),
+                             [](const DispatchEntry& a, const DispatchEntry& b) {
+                                 return a.priority > b.priority;
+                             });
+        }
+        const size_t new_count = next->entries.size();
+        slot.table = std::move(next);
+        slot.count.store(new_count, std::memory_order_release);
+    }
+
+    ChannelSlot& slot_for(size_t tid) {
+        if (tid < kFastSlotCapacity) return fast_slots_[tid];
+        std::lock_guard lock(overflow_mutex_);
+        auto& ptr = overflow_slots_[tid];
+        if (!ptr) ptr = std::make_unique<ChannelSlot>();
+        return *ptr;
+    }
+
+    ChannelSlot* find_slot(size_t tid) {
+        if (tid < kFastSlotCapacity) return &fast_slots_[tid];
+        std::lock_guard lock(overflow_mutex_);
+        const auto it = overflow_slots_.find(tid);
+        return (it != overflow_slots_.end()) ? it->second.get() : nullptr;
+    }
+
+    const ChannelSlot* find_slot_const(size_t tid) const {
+        if (tid < kFastSlotCapacity) return &fast_slots_[tid];
+        std::lock_guard lock(overflow_mutex_);
+        const auto it = overflow_slots_.find(tid);
+        return (it != overflow_slots_.end()) ? it->second.get() : nullptr;
+    }
+
+    std::array<ChannelSlot, kFastSlotCapacity> fast_slots_;
+    mutable std::mutex overflow_mutex_;
+    std::unordered_map<size_t, std::unique_ptr<ChannelSlot>> overflow_slots_;
+    std::atomic<uint64_t> next_id_{1};
+};
+
+/**
+ * RAII subscription collector owned by each `IRuntimeModule`.
+ * Calling `clear()` in `shutdown()` (or letting the scope destruct) unsubscribes every
+ * event listener cleanly and deterministically.
+ */
+class EventSubscriptionScope {
+public:
+    EventSubscriptionScope() = default;
+    ~EventSubscriptionScope() { clear(); }
+
+    EventSubscriptionScope(const EventSubscriptionScope&) = delete;
+    EventSubscriptionScope& operator=(const EventSubscriptionScope&) = delete;
+
+    void bind(TypedEventBus* bus) noexcept {
+        if (bus_ != bus) {
+            clear();
+            bus_ = bus;
+        }
+    }
+
+    template <typename EventT, typename Fn>
+    void subscribe(TypedEventBus& bus, Fn&& callback, int32_t priority = 0) {
+        if (bus_ == nullptr) bus_ = &bus;
+        if (bus_ != &bus) {
+            clear();
+            bus_ = &bus;
+        }
+        auto h = bus.subscribe<EventT>(std::forward<Fn>(callback), priority);
+        if (h) handles_.push_back(h);
+    }
+
+    template <typename EventT, typename Fn>
+    void subscribe(Fn&& callback, int32_t priority = 0) {
+        if (!bus_) return;
+        auto h = bus_->subscribe<EventT>(std::forward<Fn>(callback), priority);
+        if (h) handles_.push_back(h);
+    }
+
+    template <typename EventT>
+    void subscribe_raw(TypedEventBus& bus,
+                       void (*fn)(void*, const EventT&),
+                       void* ctx,
+                       int32_t priority = 0) {
+        if (bus_ == nullptr) bus_ = &bus;
+        if (bus_ != &bus) {
+            clear();
+            bus_ = &bus;
+        }
+        auto h = bus.subscribe_raw<EventT>(fn, ctx, priority);
+        if (h) handles_.push_back(h);
+    }
+
+    void clear() {
+        if (bus_) {
+            for (const auto& h : handles_) {
+                (void)bus_->unsubscribe(h);
+            }
+        }
+        handles_.clear();
+    }
+
+    [[nodiscard]] size_t size() const noexcept { return handles_.size(); }
+
+private:
+    TypedEventBus* bus_ = nullptr;
+    std::vector<TypedEventBus::SubscriptionHandle> handles_;
+};
+
+} // namespace ark::runtime

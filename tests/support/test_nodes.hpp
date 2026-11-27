@@ -1,0 +1,301 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "ui_service/cocos_bridge.hpp"
+
+namespace ark::tests {
+
+struct MockNode {
+    std::string tag;
+    std::string text;
+    ark::runtime::Vec2f pos{0.0f, 0.0f};
+    ark::runtime::Vec2f scale{1.0f, 1.0f};
+    ark::runtime::Vec2f anchor{0.5f, 0.5f};
+    ark::runtime::Vec2f size{100.0f, 100.0f};
+    float rotation = 0.0f;
+    bool visible = true;
+    bool ignore_anchor = false;
+    bool cascade_opacity = false;
+    uint8_t opacity = 255;
+    ark::runtime::Color3u8 color{255, 255, 255};
+    uint16_t camera_mask = 1;
+    int z_order = 0;
+    int retained_refs = 0;
+    bool detached = false;
+    uint64_t native_click_cb_id = 0;
+    void (*native_click_dispatch)(uint64_t) = nullptr;
+    MockNode* parent = nullptr;
+    std::vector<MockNode*> children;
+    std::unordered_map<std::string, MockNode*> named_children;
+    std::unordered_map<std::string, float> shader_floats;
+    std::vector<ark::runtime::DrawVertex> draw_verts;
+    std::array<float, 16> draw_world{};
+    std::string texture;
+};
+
+class MockNodeOps final : public ark::runtime::INodeOps {
+public:
+    std::vector<std::unique_ptr<MockNode>> owned_nodes;
+    std::unordered_set<void*> known_nodes;
+    std::unordered_map<void*, void*> parent_map;
+    std::unordered_map<void*, std::vector<void*>> children_map;
+    ark::runtime::Vec2f visible_size{1280.0f, 720.0f};
+    int detach_calls = 0;
+    std::vector<int> played_sfx_ids;
+    std::unordered_map<void*, void*> dialog_v2_content_map;
+    bool draw_node_supported = true;
+
+    bool supports_draw_node() const noexcept override { return draw_node_supported; }
+
+    MockNode* alloc_node(std::string tag) {
+        auto n = std::make_unique<MockNode>();
+        n->tag = std::move(tag);
+        MockNode* ptr = n.get();
+        known_nodes.insert(ptr);
+        owned_nodes.push_back(std::move(n));
+        return ptr;
+    }
+
+    void register_external_node(MockNode* n) {
+        if (n) known_nodes.insert(n);
+    }
+
+    bool set_sprite_texture(void* sprite, std::string_view tex) override {
+        if (auto* n = as_mock(sprite)) {
+            n->texture = std::string(tex);
+            return true;
+        }
+        return false;
+    }
+
+    MockNode* as_mock(void* ptr) const {
+        return (ptr && known_nodes.count(ptr)) ? static_cast<MockNode*>(ptr) : nullptr;
+    }
+
+    void* create_sprite(std::string_view tex) override {
+        MockNode* n = alloc_node("sprite:" + std::string(tex));
+        n->texture = std::string(tex);
+        if (tex.find("dialogbase.png") != std::string_view::npos) {
+            n->size = {801.0f, 691.0f};
+        } else if (tex.find("dialogtop.png") != std::string_view::npos) {
+            n->size = {801.0f, 159.0f};
+        } else if (tex.find("mod_row_card.png") != std::string_view::npos) {
+            n->size = {1488.0f, 144.0f};
+        } else if (tex.find("mod_status_gem.png") != std::string_view::npos) {
+            n->size = {16.0f, 92.0f};
+        } else if (tex.find("btn_locked.png") != std::string_view::npos) {
+            n->size = {284.0f, 76.0f};
+        } else if (tex.find("btn_primary") != std::string_view::npos ||
+                   tex.find("btn_secondary") != std::string_view::npos ||
+                   tex.find("btn_danger") != std::string_view::npos) {
+            n->size = {224.0f, 76.0f};
+        } else if (tex.find("footer_primary") != std::string_view::npos ||
+                   tex.find("footer_secondary") != std::string_view::npos) {
+            n->size = {432.0f, 92.0f};
+        } else if (tex.find("button_single") != std::string_view::npos) {
+            n->size = {788.0f, 58.0f};
+        } else if (tex.find("button_secondary_pressed") != std::string_view::npos) {
+            n->size = {1176.0f, 88.0f};
+        } else if (tex.find("button_secondary") != std::string_view::npos) {
+            n->size = {784.0f, 58.0f};
+        } else if (tex.find("button_dual") != std::string_view::npos) {
+            n->size = {395.0f, 58.0f};
+        } else if (tex.find("mod_manager_button") != std::string_view::npos ||
+                   tex.find("themes-btn") != std::string_view::npos) {
+            n->size = {122.67f, 90.0f};
+        } else if (tex.find("white.png") != std::string_view::npos) {
+            n->size = {2.0f, 2.0f};
+        }
+        return n;
+    }
+    void* load_csb(std::string_view csb) override {
+        MockNode* root = alloc_node("csb:" + std::string(csb));
+        root->ignore_anchor = true;
+        if (csb == "layouts/dialog/Dialog.csb") {
+            MockNode* base = alloc_node("base");
+            base->size = {801.0f, 691.0f};
+            add_child(root, base, 0);
+            root->named_children["base"] = base;
+            MockNode* title = alloc_node("title");
+            add_child(root, title, 1);
+            root->named_children["title"] = title;
+        }
+        return root;
+    }
+    void* create_label(std::string_view text) override {
+        MockNode* n = alloc_node("label");
+        n->text = std::string(text);
+        return n;
+    }
+    bool set_text(void* n, std::string_view text) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->text = std::string(text);
+        return true;
+    }
+    std::optional<std::string> get_text(void* n) override {
+        const auto* node = as_mock(n);
+        return node ? std::optional{node->text} : std::nullopt;
+    }
+    void* create_ui_button(std::string_view normal_tex, std::string_view /*pressed_tex*/) override {
+        MockNode* n = alloc_node("uibtn:" + std::string(normal_tex));
+        if (normal_tex.find("mod_manager_button") != std::string_view::npos ||
+            normal_tex.find("themes-btn") != std::string_view::npos) {
+            n->size = {122.67f, 90.0f};
+        }
+        return n;
+    }
+    bool set_ui_button_click_callback(void* btn, uint64_t cb_id, void (*dispatch_fn)(uint64_t)) override {
+        auto* m = as_mock(btn);
+        if (!m) return false;
+        m->native_click_cb_id = cb_id;
+        m->native_click_dispatch = dispatch_fn;
+        return true;
+    }
+    void simulate_native_click(MockNode* btn) {
+        if (btn && btn->native_click_dispatch && btn->native_click_cb_id != 0) {
+            btn->native_click_dispatch(btn->native_click_cb_id);
+        }
+    }
+    void* get_child_by_name(void* parent, std::string_view name) override {
+        auto* p = as_mock(parent);
+        if (!p) return nullptr;
+        auto it = p->named_children.find(std::string(name));
+        return it == p->named_children.end() ? nullptr : it->second;
+    }
+    void* get_parent(void* node) override {
+        auto it = parent_map.find(node);
+        return it == parent_map.end() ? nullptr : it->second;
+    }
+    std::vector<void*> get_children(void* parent) override {
+        auto it = children_map.find(parent);
+        return it == children_map.end() ? std::vector<void*>{} : it->second;
+    }
+    void* get_dialog_v2_content_node(void* dialog_root) override {
+        auto it = dialog_v2_content_map.find(dialog_root);
+        return it == dialog_v2_content_map.end() ? nullptr : it->second;
+    }
+    std::string get_name(void* node) override {
+        auto* m = as_mock(node);
+        return m ? m->tag : std::string{};
+    }
+    ark::runtime::Vec2f get_visible_size() override { return visible_size; }
+    bool play_sfx(int sfx_id) override { played_sfx_ids.push_back(sfx_id); return true; }
+    void add_child(void* parent, void* child, int z) override {
+        if (!child) return;
+        parent_map[child] = parent;
+        if (parent) children_map[parent].push_back(child);
+        if (auto* c = as_mock(child)) {
+            c->parent = as_mock(parent);
+            c->z_order = z;
+            if (auto* p = as_mock(parent)) p->children.push_back(c);
+        }
+    }
+    void remove_from_parent(void* node) override {
+        if (!node) return;
+        if (auto pit = parent_map.find(node); pit != parent_map.end()) {
+            void* p = pit->second;
+            if (auto cit = children_map.find(p); cit != children_map.end()) {
+                auto& vec = cit->second;
+                vec.erase(std::remove(vec.begin(), vec.end(), node), vec.end());
+            }
+            parent_map.erase(pit);
+        }
+        if (auto* n = as_mock(node)) {
+            if (n->parent) {
+                auto& ch = n->parent->children;
+                ch.erase(std::remove(ch.begin(), ch.end(), n), ch.end());
+            }
+            n->detached = true;
+            n->parent = nullptr;
+        }
+        ++detach_calls;
+    }
+    void set_position(void* n, float x, float y) override { if (auto* m = as_mock(n)) m->pos = {x, y}; }
+    ark::runtime::Vec2f get_position(void* n) override { auto* m = as_mock(n); return m ? m->pos : ark::runtime::Vec2f{}; }
+    void set_scale(void* n, float sx, float sy) override { if (auto* m = as_mock(n)) m->scale = {sx, sy}; }
+    ark::runtime::Vec2f get_scale(void* n) override { auto* m = as_mock(n); return m ? m->scale : ark::runtime::Vec2f{1.0f, 1.0f}; }
+    void set_rotation(void* n, float deg) override { if (auto* m = as_mock(n)) m->rotation = deg; }
+    void set_anchor(void* n, float ax, float ay) override { if (auto* m = as_mock(n)) m->anchor = {ax, ay}; }
+    ark::runtime::Vec2f get_anchor(void* n) override { auto* m = as_mock(n); return m ? m->anchor : ark::runtime::Vec2f{0.5f, 0.5f}; }
+    bool is_ignore_anchor_point(void* n) override { auto* m = as_mock(n); return m ? m->ignore_anchor : true; }
+    bool retain_ref(void* n) override {
+        auto* node = as_mock(n);
+        if (!node) return false;
+        ++node->retained_refs;
+        return true;
+    }
+    void release_ref(void* n) override {
+        auto* node = as_mock(n);
+        if (node && node->retained_refs > 0) --node->retained_refs;
+    }
+    void set_content_size(void* n, float w, float h) override { if (auto* m = as_mock(n)) m->size = {w, h}; }
+    ark::runtime::Vec2f get_content_size(void* n) override { auto* m = as_mock(n); return m ? m->size : ark::runtime::Vec2f{}; }
+    void set_visible(void* n, bool v) override { if (auto* m = as_mock(n)) m->visible = v; }
+    bool is_visible(void* n) override { auto* m = as_mock(n); return m ? m->visible : true; }
+    void set_opacity(void* n, uint8_t o) override { if (auto* m = as_mock(n)) m->opacity = o; }
+    void set_cascade_opacity(void* n, bool en) override { if (auto* m = as_mock(n)) m->cascade_opacity = en; }
+    void set_color(void* n, ark::runtime::Color3u8 c) override { if (auto* m = as_mock(n)) m->color = c; }
+    void set_local_z_order(void* n, int z) override { if (auto* m = as_mock(n)) m->z_order = z; }
+    int get_local_z_order(void* n) override { auto* m = as_mock(n); return m ? m->z_order : 0; }
+    bool set_camera_mask(void* n, uint16_t mask, bool apply_children) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->camera_mask = mask;
+        if (apply_children) {
+            for (MockNode* child : m->children) {
+                set_camera_mask(child, mask, true);
+            }
+        }
+        return true;
+    }
+    uint16_t get_camera_mask(void* n) override {
+        auto* m = as_mock(n);
+        return m ? m->camera_mask : 0;
+    }
+    bool set_shader_float(void* n, std::string_view u, float v) override {
+        auto* m = as_mock(n);
+        if (!m) return false;
+        m->shader_floats[std::string(u)] = v;
+        return true;
+    }
+    void* create_draw_node(int /*default_line_width*/ = 2) override {
+        return alloc_node("drawnode");
+    }
+    bool draw_node_append_triangles(void* dn, const ark::runtime::DrawVertex* verts, size_t count) override {
+        auto* m = as_mock(dn);
+        if (!m || !verts || count == 0) return false;
+        m->draw_verts.insert(m->draw_verts.end(), verts, verts + count);
+        return true;
+    }
+    bool draw_node_replace_triangles(void* dn, std::span<const ark::runtime::DrawVertex> verts) override {
+        auto* m = as_mock(dn);
+        if (!m) return false;
+        m->draw_verts.assign(verts.begin(), verts.end());
+        return true;
+    }
+    bool place_draw_node_in_world(void* dn, void*, void* camera, const std::array<float, 16>& world) override {
+        auto* m = as_mock(dn);
+        if (!m || !camera) return false;
+        m->draw_world = world;
+        return true;
+    }
+    bool draw_node_clear(void* dn) override {
+        auto* m = as_mock(dn);
+        if (!m) return false;
+        m->draw_verts.clear();
+        return true;
+    }
+    size_t draw_node_vertex_count(void* dn) const override {
+        auto* m = as_mock(dn);
+        return m ? m->draw_verts.size() : 0;
+    }
+};
+
+} // namespace ark::tests

@@ -1,0 +1,28 @@
+# ArkModLoader Runtime Module Manifest (registry)
+schema_version: 1
+id: registry
+kind: kernel
+layer: kernel
+factory: create_registry_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/registry_service/include
+  - runtime/hook_service/include
+sources:
+  - runtime/registry_service/registry_service.cpp
+  - runtime/registry_service/registry_module.cpp
+  - runtime/hook_service/hook_arbitration_service.cpp
+extra_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - IHookArbitrationPort
+  - IRegistryPort
+optional_ports:
+  - IRuntimeServicesRegistryPort
+core_facets:
+  - mod_bus
+  - network_mode
+lua_registrars:
+  - registry
+  - hooks

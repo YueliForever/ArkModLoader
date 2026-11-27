@@ -1,0 +1,27 @@
+# ArkModLoader Runtime Composition Target Manifest (kernel)
+schema_version: 1
+id: kernel
+kind: library
+layer: composition
+cmake_target: ark_kernel
+includes:
+  - runtime/host/include
+private_generated_include: true
+sources:
+  - runtime/host/first_party_extension_loader.cpp
+  - runtime/host/runtime_host.cpp
+  - runtime/kernel_modules.cpp
+generated_sources:
+  - ARK_BUILTIN_BUNDLE_CPP
+codegen_dependencies:
+  - ark_builtin_mods_bundle
+public_depends:
+  - host_base
+  - script_host
+  - safety
+  - mod_discovery
+  - lua_projection
+link_all_kernel_modules: true
+extra_links:
+  - ark_arcaea_bindings
+  - ark_miniz

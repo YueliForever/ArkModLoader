@@ -1,0 +1,683 @@
+# ArkModLoader SDK Contract IDL — Domain: modes
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: modes
+summary: "Custom Courses, Composable Gameplay Modifiers & Skill Trials"
+stability: stable
+c_api:
+  header: ark_modes_api.h
+  guard: ARK_MODES_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: modes
+  declarations:
+    - kind: macro
+      name: ARK_MODES_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_MODES_API_NAME
+      value: "\"modes\""
+    - kind: macro
+      name: ARK_MODES_API_MODIFIER_VISITOR_VERSION
+      value: "0x00010001u"
+    - kind: macro
+      name: ARK_MODES_API_VERSION
+      value: ARK_MODES_API_MODIFIER_VISITOR_VERSION
+    - kind: callback
+      name: ArkActiveModifierVisitor
+      return_type: void
+      params: "const char* modifier_id, void* user_data"
+    - kind: enum
+      name: ArkModifierCategory
+      values:
+        - name: ARK_MOD_CAT_VISUAL
+          value: "0"
+        - name: ARK_MOD_CAT_CHART
+          value: "1"
+        - name: ARK_MOD_CAT_TIMING
+          value: "2"
+        - name: ARK_MOD_CAT_GAUGE
+          value: "3"
+        - name: ARK_MOD_CAT_ASSIST
+          value: "4"
+        - name: ARK_MOD_CAT_CHALLENGE
+          value: "5"
+    - kind: enum
+      name: ArkCourseGaugeMode
+      values:
+        - name: ARK_COURSE_GAUGE_NORMAL
+          value: "0"
+        - name: ARK_COURSE_GAUGE_HARD
+          value: "1"
+        - name: ARK_COURSE_GAUGE_TEMPEST
+          value: "2"
+        - name: ARK_COURSE_GAUGE_FATALIS
+          value: "3"
+        - name: ARK_COURSE_GAUGE_CARRYOVER
+          value: "4"
+    - kind: struct
+      name: ArkCourseRunSnapshot
+      fields:
+        - name: active
+          type: bool
+        - name: completed
+          type: bool
+        - name: failed
+          type: bool
+        - name: run_id
+          type: uint64_t
+        - name: stage_index
+          type: int32_t
+        - name: stage_count
+          type: int32_t
+        - name: current_hp
+          type: float
+        - name: total_score
+          type: int32_t
+        - name: max_combo
+          type: int32_t
+        - name: total_max_pure
+          type: int32_t
+        - name: total_pure
+          type: int32_t
+        - name: total_far
+          type: int32_t
+        - name: total_lost
+          type: int32_t
+        - name: course_id
+          type: char
+          array: "128"
+        - name: current_song_id
+          type: char
+          array: "128"
+        - name: current_difficulty
+          type: int32_t
+    - kind: api_table
+      name: ArkModesAPI
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.modes.is_ready
+        - name: is_course_scene_active
+          return_type: bool
+          params: void
+        - name: set_modifier_enabled
+          return_type: bool
+          params: "const char* modifier_id, bool enabled, bool replace_conflicts"
+          lua_equiv: ark.modes.set_modifier_enabled
+        - name: is_modifier_enabled
+          return_type: bool
+          params: "const char* modifier_id"
+          lua_equiv: ark.modes.is_modifier_enabled
+        - name: active_modifier_count
+          return_type: size_t
+          params: void
+        - name: has_gameplay_affecting_modifiers
+          return_type: bool
+          params: void
+        - name: set_modifier_config
+          return_type: bool
+          params: "const char* modifier_id, const char* key, const char* value"
+          lua_equiv: ark.modes.set_modifier_config
+        - name: get_modifier_config
+          return_type: bool
+          params: "const char* modifier_id, const char* key, char* out_buf, size_t out_cap"
+          lua_equiv: ark.modes.get_modifier_config
+        - name: course_count
+          return_type: size_t
+          params: void
+        - name: start_course
+          return_type: bool
+          params: "const char* course_id, uint64_t seed"
+          lua_equiv: ark.modes.start_course
+        - name: abort_course
+          return_type: bool
+          params: void
+          lua_equiv: ark.modes.abort_course
+        - name: get_active_course_run
+          return_type: bool
+          params: "ArkCourseRunSnapshot* out_snapshot"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+        - name: visit_active_modifiers
+          return_type: void
+          params: "ArkActiveModifierVisitor visitor, void* user_data"
+lua:
+  codecs:
+    encoders:
+      - name: encode_course_spec
+        source: extensions/modes/modes_lua_bridge.cpp
+        cpp_type: CourseSpec
+        fields:
+          - [string, id, id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [string, title, title]
+          - [string, subtitle, subtitle]
+          - [string, badge_label, badge_label]
+          - [string, banner_path, banner_path]
+          - [integer, tier, tier]
+          - [convert, gauge_mode, "StandaloneModesExtension::gauge_mode_name", gauge_mode, cstr]
+          - [number, initial_hp, initial_hp]
+          - [number, min_hp_clear, min_hp_clear]
+          - [bool, carryover_hp, carryover_hp]
+          - [integer, min_total_score, min_total_score]
+          - - inline_array
+            - stages
+            - stages
+            - - [string, song_id, song_id]
+              - [integer, difficulty, difficulty]
+              - [nonempty_string, title_override, title_override]
+              - [opt_number, scroll_speed, scroll_speed_override]
+              - [size, random_pool_count, random_pool]
+      - name: encode_course_progress
+        source: extensions/modes/modes_lua_bridge.cpp
+        cpp_type: CourseProgressRecord
+        fields:
+          - [string, course_id, course_id]
+          - [bool, cleared, cleared]
+          - [integer, attempts, attempts]
+          - [integer, best_total_score, best_total_score]
+          - [number, best_remaining_hp, best_remaining_hp]
+          - [string, best_grade, best_grade]
+          - [string, badge_earned, badge_earned]
+          - [integer, last_played_at, last_played_at]
+      - name: encode_course_run
+        source: extensions/modes/modes_lua_bridge.cpp
+        cpp_type: ActiveCourseRun
+        fields:
+          - [bool, active, active]
+          - [bool, completed, completed]
+          - [bool, failed, failed]
+          - [bool, awaiting_next_stage, awaiting_next_stage]
+          - [integer, run_id, run_id]
+          - [string, course_id, course_id]
+          - [string, title, title]
+          - [string, badge_label, badge_label]
+          - [convert, gauge_mode, "StandaloneModesExtension::gauge_mode_name", gauge_mode, cstr]
+          - [integer, stage_index, stage_index]
+          - [size, stage_count, resolved_stages]
+          - [number, current_hp, current_hp]
+          - [integer, total_score, total_score]
+          - [integer, max_combo, max_combo]
+          - [integer, total_max_pure, total_max_pure]
+          - [integer, total_pure, total_pure]
+          - [integer, total_far, total_far]
+          - [integer, total_lost, total_lost]
+          - [string, grade, grade]
+          - - inline_array
+            - resolved_stages
+            - resolved_stages
+            - - [string, song_id, song_id]
+              - [integer, difficulty, difficulty]
+          - - inline_array
+            - stage_results
+            - stage_results
+            - - [integer, stage_index, stage_index]
+              - [string, song_id, song_id]
+              - [integer, difficulty, difficulty]
+              - [integer, score, score]
+              - [number, hp, hp]
+              - [integer, max_combo, max_combo]
+              - [integer, max_pure, max_pure]
+              - [integer, pure, pure]
+              - [integer, far, far]
+              - [integer, lost, lost]
+              - [bool, cleared, cleared]
+      - name: encode_modifier_state
+        source: extensions/modes/modes_lua_bridge.cpp
+        cpp_type: ModifierState
+        fields:
+          - [string, id, spec.id]
+          - [string, owner_mod_id, spec.owner_mod_id]
+          - [string, name, spec.name]
+          - [string, description, spec.description]
+          - [convert, category, "StandaloneModesExtension::category_name", spec.category, cstr]
+          - [bool, affects_gameplay, spec.affects_gameplay]
+          - [bool, builtin, spec.builtin]
+          - [bool, enabled, enabled]
+          - [string, conflict_group, spec.conflict_group]
+          - [string_array, conflicts_with, spec.conflicts_with]
+          - [string_array, requires, spec.requires_ids]
+          - [integer, priority, spec.priority]
+          - [string_map, config, config]
+  namespaces:
+    - path: modes
+      since: "0.6"
+      doc: "Custom courses and composable gameplay modifiers"
+      source_files:
+        - extensions/modes/modes_lua_bridge.cpp
+      c_abi_table: ArkModesAPI
+      registrations:
+        - id: modes
+          source: extensions/modes/modes_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->ctx()"
+      functions:
+        - name: is_ready
+          c_fn: lua_modes_is_ready
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.is_ready
+          bind:
+            constant_result: true
+            result: bool
+        - name: register_course
+          c_fn: lua_modes_register_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: unregister_course
+          c_fn: lua_modes_unregister_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: unregister_course
+            args: [[mod_id], [string_view, 1]]
+            read_order: [2, 1]
+            result: bool
+        - name: list_courses
+          c_fn: lua_modes_list_courses
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_courses
+            result: array
+            encoder: encode_course_spec
+        - name: get_course
+          c_fn: lua_modes_get_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_course
+            args: [[string_view, 1]]
+            result: optional_encoder
+            encoder: encode_course_spec
+        - name: select_course
+          c_fn: lua_modes_select_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: select_course
+            args: [[string_view, 1]]
+            result: bool
+        - name: get_selected_course
+          c_fn: lua_modes_get_selected_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: selected_course_id
+            result: string
+        - name: get_course_progress
+          c_fn: lua_modes_get_course_progress
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_course_progress
+            args: [[string_view, 1]]
+            result: optional_encoder
+            encoder: encode_course_progress
+        - name: reset_course_progress
+          c_fn: lua_modes_reset_course_progress
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: reset_course_progress
+            args: [[mod_id], [string_view, 1]]
+            read_order: [2, 1]
+            result: bool_error
+        - name: start_course
+          c_fn: lua_modes_start_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.start_course
+          bind:
+            method: start_course
+            args: [[string_view, 1], [opt_table_field, 2, seed, u64, 0], [opt_table_field, 2, auto_launch, bool, true]]
+            result: bool_error
+        - name: advance_stage
+          c_fn: lua_modes_advance_stage
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: advance_next_stage
+            result: bool_error
+        - name: abort_course
+          c_fn: lua_modes_abort_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.abort_course
+          bind:
+            method: abort_course
+            args: [[opt_string_view, 1, "lua_abort"]]
+            result: bool
+        - name: get_active_course
+          c_fn: lua_modes_get_active_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: active_course_run
+            result: optional_encoder
+            encoder: encode_course_run
+        - name: get_last_course
+          c_fn: lua_modes_get_last_course
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: last_course_run
+            result: optional_encoder
+            encoder: encode_course_run
+        - name: render_course_overlay
+          c_fn: lua_modes_render_course_overlay
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: render_course_overlay
+            args:
+              - [owner]
+              - - opt_table_struct
+                - 1
+                - CoursePresentationOptions
+                - - [float, width, width, "cpp:keep"]
+                  - [float, height, height, "cpp:keep"]
+                  - [i32, z_order, z_order, "cpp:keep"]
+                  - [i32, max_visible_cards, max_visible_cards, "cpp:keep"]
+                  - [bool, hide_native_ui, hide_native_ui, "cpp:keep"]
+            result: bool_error
+        - name: clear_course_overlay
+          c_fn: lua_modes_clear_course_overlay
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: clear_course_overlay
+            result: void
+        - name: set_native_course_ui_hidden
+          c_fn: lua_modes_set_native_course_ui_hidden
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_native_course_ui_hidden
+            args: [[bool, 1, false]]
+            result: bool
+        - name: get_course_presentation
+          c_fn: lua_modes_get_course_presentation
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: presentation_state
+            result: record
+            fields:
+              - [bool, active, active]
+              - [bool, native_ui_hidden, native_ui_hidden]
+              - [integer, visible_courses, visible_course_count]
+              - [string, selected_course_id, selected_course_id]
+              - [integer, root, root_node]
+        - name: register_modifier
+          c_fn: lua_modes_register_modifier
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: register_modifier
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - ModifierSpec
+                  - - [owner, owner_mod_id]
+                    - [string, id, id]
+                    - [string, name, name]
+                    - [string, description, description]
+                    - [enum_parse, category, category, "StandaloneModesExtension::parse_category", "invalid modifier category"]
+                    - [bool, affects_gameplay, affects_gameplay, true]
+                    - [string, conflict_group, conflict_group]
+                    - [string_array, conflicts_with, conflicts_with, true]
+                    - [string_array, requires, requires_ids, true]
+                    - [i32, priority, priority, 0]
+                    - [bool, expose_in_settings, expose_in_settings, false]
+                    - [string_map, config, default_config, true]
+            result: bool_error
+        - name: unregister_modifier
+          c_fn: lua_modes_unregister_modifier
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: unregister_modifier
+            args: [[mod_id], [string_view, 1]]
+            read_order: [2, 1]
+            result: bool
+        - name: list_modifiers
+          c_fn: lua_modes_list_modifiers
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: get_modifier
+          c_fn: lua_modes_get_modifier
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: get_modifier
+            args: [[string_view, 1]]
+            result: optional_encoder
+            encoder: encode_modifier_state
+        - name: get_active_modifiers
+          c_fn: lua_modes_get_active_modifiers
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: active_modifier_ids
+            result: string_array
+        - name: set_modifier_enabled
+          c_fn: lua_modes_set_modifier_enabled
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.set_modifier_enabled
+        - name: is_modifier_enabled
+          c_fn: lua_modes_is_modifier_enabled
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.is_modifier_enabled
+          bind:
+            method: is_modifier_enabled
+            args: [[string_view, 1]]
+            result: bool
+        - name: has_gameplay_modifiers
+          c_fn: lua_modes_has_gameplay_modifiers
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: has_gameplay_affecting_modifiers
+            result: bool
+        - name: list_conflicts
+          c_fn: lua_modes_list_conflicts
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_conflicts_for
+            args: [[string_view, 1]]
+            result: string_array
+        - name: set_modifier_config
+          c_fn: lua_modes_set_modifier_config
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.set_modifier_config
+        - name: get_modifier_config
+          c_fn: lua_modes_get_modifier_config
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkModesAPI.get_modifier_config
+          bind:
+            method: get_modifier_config
+            args: [[string_view, 1], [string_view, 2]]
+            result: optional_string
+        - name: on_modifiers_changed
+          c_fn: lua_modes_on_modifiers_changed
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: add_modifiers_changed_lua_listener
+            needs_ctx: true
+            args: [[owner_str], [retained_callback, 1]]
+            read_order: [2, 1]
+            result: integer
+        - name: off_modifiers_changed
+          c_fn: lua_modes_off_modifiers_changed
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: remove_modifiers_changed_lua_listener
+            args: [[pos_u64, 1]]
+            result: bool
+        - name: on_course_event
+          c_fn: lua_modes_on_course_event
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: add_course_event_lua_listener
+            needs_ctx: true
+            args: [[owner_str], [retained_callback, 1]]
+            read_order: [2, 1]
+            result: integer
+        - name: off_course_event
+          c_fn: lua_modes_off_course_event
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: remove_course_event_lua_listener
+            args: [[pos_u64, 1]]
+            result: bool

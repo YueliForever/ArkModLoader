@@ -1,0 +1,305 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+#include "ark/core/hal.hpp"
+#include "ark/core/mod_bus.hpp"
+#include "ark/core/native_hook_registry.hpp"
+#include "ark/core/rtti_resolver.hpp"
+#include "ark/core/vfs.hpp"
+#include "ark_live_catalog_api.h"
+#include "game/views/game_system_views.hpp"
+#include "host/main_thread_dispatcher.hpp"
+
+namespace ark::runtime {
+
+class ICustomChartPort;
+class ICatalogPort;
+class ISandboxIsolationPort;
+
+struct LivePackSpec {
+    std::string owner_mod_id;
+    std::string pack_id;
+    std::string pack_json;
+    std::string after_pack_id;
+    std::string before_pack_id;
+};
+
+struct LiveSongSpec {
+    std::string owner_mod_id;
+    std::string song_id;
+    std::string pack_id;
+    std::string song_json;
+    std::string directory;
+    std::string aff_filename;
+    std::string jacket_filename;
+    std::string small_jacket_filename;
+    std::string audio_filename;
+    std::string background_filename;
+    std::string revision;
+    int32_t rating_class = 2;
+    uint32_t declared_class_mask = 0; /* 0 = auto: 0..2 + rating_class */
+    bool keep_local_scores = false;
+};
+
+struct CollisionReport {
+    std::vector<std::string> collided_ids;
+    std::string summary;
+};
+
+struct BatchCatalogResult {
+    std::vector<std::string> succeeded_ids;
+    std::vector<std::pair<std::string, std::string>> failed;
+    uint32_t index_swaps = 0;
+};
+
+struct LiveCatalogStatus {
+    bool hooks_installed = false;
+    bool file_utils_hooked = false;
+    bool catalogue_ready = false;
+    bool has_active_list_view = false;
+    uint32_t active_custom_songs = 0;
+    uint32_t active_custom_packs = 0;
+    uint32_t live_song_count = 0;
+    uint32_t live_pack_count = 0;
+    uint64_t retired_index_bytes = 0;
+    uint32_t collision_count = 0;
+    uint32_t index_swaps = 0;
+};
+
+/**
+ * LiveCatalogService — Live In-Memory SongDatabase/PackList Hot Registration,
+ * Custom-Song-Scoped Native Routing, Live SongListLayer Refresh & Startup Collision Recovery.
+ *
+ * Strictly obeys safety red lines:
+ *  - Refuses any official song ID (from pristine songs/songlist or native SongDatabase).
+ *  - All path/difficulty/unlock/favorite/cell hooks check the retained custom-song table first
+ *    and pass non-registered (official) songs straight through untouched.
+ *  - Auto-registers every hot-registered song with OnlineSyncIsolator.
+ *  - Uses retired-buffer atomic index swaps on the GL thread so live UI iterators never dangle.
+ */
+class LiveCatalogService {
+public:
+    using FavoriteClickCallback =
+        std::function<bool(const std::string& song_id, const std::string& pack_id, void* cell_ptr, bool is_active)>;
+    using CellUpdateCallback =
+        std::function<void(const std::string& song_id, int32_t rating_class, void* cell_ptr)>;
+    using CollisionNoticeCallback = std::function<void(const CollisionReport& report)>;
+
+    LiveCatalogService(core::VirtualFileSystem* vfs = nullptr,
+                       ICatalogPort* catalog = nullptr,
+                       ICustomChartPort* custom_charts = nullptr,
+                       ISandboxIsolationPort* online_isolator = nullptr,
+                       core::ILogger* logger = nullptr,
+                       MainThreadDispatcher* main_thread = nullptr);
+    ~LiveCatalogService();
+
+    LiveCatalogService(const LiveCatalogService&) = delete;
+    LiveCatalogService& operator=(const LiveCatalogService&) = delete;
+
+    void bind_main_thread(MainThreadDispatcher* main_thread) noexcept;
+    void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
+        bindings_.set(std::move(bindings));
+    }
+
+    /* Installs FileUtils::getStringFromFile VTable hook + all 11 chained native SongDatabase hooks */
+    bool install(const core::IBinaryImage& image,
+                 const core::RttiResolver& rtti,
+                 core::NativeHookRegistry& registry);
+    void uninstall();
+
+    /* Exports pure-C11 ArkLiveCatalogAPI as ("ark", "live_catalog") v1.0 on ModBus */
+    bool export_to_mod_bus(core::ModBus& bus);
+
+    /* Per-frame GL maintenance: score purge flush & native SongDatabase rebuild/restore check */
+    void on_gl_frame_tick();
+
+    /* Marks the current SongSelect list view fresh (e.g., when a dialog is open over SongSelect) */
+    void note_ui_context();
+
+    /* GL-thread-safe hot pack & song registration (runs inline if already on GL thread, or blocks up to 10s) */
+    bool hot_register_pack(const LivePackSpec& spec, std::string* out_error = nullptr);
+    bool hot_register_song(const LiveSongSpec& spec, std::string* out_error = nullptr);
+    BatchCatalogResult hot_register_songs(const std::vector<LiveSongSpec>& specs);
+    bool hot_unregister_song(std::string_view song_id, std::string* out_error = nullptr);
+    BatchCatalogResult hot_unregister_songs(const std::vector<std::string>& song_ids);
+    bool refresh_song_list();
+
+    /* Checks candidate IDs (or all registered custom IDs if empty) against pristine official songlist */
+    CollisionReport check_and_purge_collisions(const std::vector<std::string>& candidate_ids = {});
+
+    /* Custom-song-scoped UI callbacks */
+    uint64_t on_custom_favorite_click(std::string owner_mod_id, FavoriteClickCallback cb, int32_t priority = 0);
+    bool unregister_favorite_click(uint64_t handle);
+
+    uint64_t on_custom_cell_update(std::string owner_mod_id, CellUpdateCallback cb, int32_t priority = 0);
+    bool unregister_cell_update(uint64_t handle);
+
+    uint64_t on_collision_notice(std::string owner_mod_id, CollisionNoticeCallback cb);
+    bool unregister_collision_notice(uint64_t handle);
+
+    /* Cleans up callbacks & hot-registered songs owned by a mod being unloaded */
+    void unregister_mod(std::string_view mod_id);
+
+    [[nodiscard]] LiveCatalogStatus status() const;
+    [[nodiscard]] std::vector<std::string> list_live_custom_song_ids() const;
+    [[nodiscard]] std::vector<std::string> list_live_custom_pack_ids() const;
+
+    /* Internal native hook entry points (dispatched from static thunks) */
+    bool handle_get_string_override(std::string_view path, std::string* out_text) const;
+    bool handle_aff_path(void* song, uint32_t rating_class, std::string* out_path) const;
+    bool handle_jacket_path(void* song, uint32_t rating_class, bool small_img, std::string* out_path) const;
+    bool handle_audio_path(void* song, uint32_t rating_class, bool preview, std::string* out_path) const;
+    bool handle_difficulty(void* song, uint32_t rating_class, void** out_diff) const;
+    bool handle_diff_unlocked(void* diff) const;
+    bool handle_song_unlocked(void* song) const;
+    bool handle_pack_unlocked(const void* pack_id_str) const;
+    bool handle_favorite_click(void* closure) const;
+    void handle_cell_update_post(void* cell, void* song, int32_t rating_class) const;
+    void handle_list_update_pre(void* self);
+    void handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,
+                                 uint32_t group, uint32_t sort, int32_t special,
+                                 void* pack, bool flag, int32_t order);
+    void handle_list_destroy(void* self);
+
+private:
+    struct TempCatalogue {
+        alignas(8) uint8_t bytes[176]{};
+    };
+
+    struct RetainedSong {
+        LiveSongSpec spec;
+        void* native_song = nullptr;
+        void* native_catalogue = nullptr;
+        bool active = false;
+        bool was_favorite = false;
+    };
+
+    struct RetiredIndices;
+    struct DetourSlots;
+
+    struct LastListView {
+        void* self = nullptr;
+        uint32_t rc = 0;
+        int32_t filter = 0;
+        uint32_t group = 0;
+        uint32_t sort = 0;
+        int32_t special = 0;
+        bool flag = false;
+        int32_t order = 0;
+        void* pack = nullptr;
+        uint64_t frame = 0;
+        std::map<void*, int32_t> rating_class_by_song;
+    };
+
+    struct FavoriteListener {
+        uint64_t handle = 0;
+        std::string owner_mod_id;
+        int32_t priority = 0;
+        FavoriteClickCallback cb;
+    };
+
+    struct CellListener {
+        uint64_t handle = 0;
+        std::string owner_mod_id;
+        int32_t priority = 0;
+        CellUpdateCallback cb;
+    };
+
+    struct CollisionListener {
+        uint64_t handle = 0;
+        std::string owner_mod_id;
+        CollisionNoticeCallback cb;
+    };
+
+    void log(ArkLogLevel level, std::string_view msg) const;
+    bool run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error);
+
+    bool hot_register_pack_gl(const LivePackSpec& spec, std::string* out_error);
+    bool hot_register_song_gl(const LiveSongSpec& spec, std::string* out_error);
+    BatchCatalogResult hot_register_songs_gl(const std::vector<LiveSongSpec>& specs);
+    bool hot_unregister_song_gl(std::string_view song_id, std::string* out_error);
+    BatchCatalogResult hot_unregister_songs_gl(const std::vector<std::string>& song_ids);
+    bool refresh_song_list_gl();
+
+    void mount_song_vfs_locked(const LiveSongSpec& spec);
+    void unmount_song_vfs_locked(std::string_view song_id);
+    std::set<std::string> fetch_official_song_ids() const;
+    bool is_official_song_id(std::string_view song_id) const;
+    void* current_native_catalogue() const;
+    void notify_collisions(const CollisionReport& report) const;
+
+    core::VirtualFileSystem* vfs_ = nullptr;
+    ICatalogPort* catalog_ = nullptr;
+    ICustomChartPort* custom_charts_ = nullptr;
+    ISandboxIsolationPort* online_isolator_ = nullptr;
+    core::ILogger* logger_ = nullptr;
+    core::NativeHookRegistry* registry_ = nullptr;
+    bindings::BindingsHolder bindings_{};
+    std::atomic<MainThreadDispatcher*> main_thread_{nullptr};
+    std::string dispatcher_owner_;
+    std::shared_ptr<std::atomic<bool>> alive_;
+
+    uintptr_t host_base_ = 0;
+    struct NativeHelpers {
+        uintptr_t pack_parser = 0;
+        uintptr_t catalogue_ctor = 0;
+        uintptr_t pack_id_insert = 0;
+        uintptr_t song_parser = 0;
+        uintptr_t song_id_insert = 0;
+        uintptr_t rb_tree_balance = 0;
+        uintptr_t favorite_add = 0;
+        uintptr_t favorite_remove = 0;
+        uintptr_t unlock_ctor = 0;
+    } native_helpers_;
+    void* (*host_operator_new_)(size_t) = nullptr;
+    bool hooks_installed_ = false;
+    bool file_utils_hooked_ = false;
+    std::vector<uint64_t> hook_handles_;
+    std::unique_ptr<DetourSlots> slots_;
+
+    std::atomic<uint64_t> frame_counter_{0};
+
+    mutable std::mutex view_mutex_;
+    LastListView last_view_{};
+    void* selected_pack_ = nullptr;
+
+    mutable std::mutex data_mutex_;
+    std::map<std::string, LivePackSpec> registered_packs_;
+    std::set<std::string> custom_pack_ids_;
+    std::map<std::string, std::shared_ptr<RetainedSong>> active_songs_;
+    std::map<void*, std::shared_ptr<RetainedSong>> retained_songs_by_ptr_;
+    std::unordered_set<void*> retained_diff_ptrs_;
+    std::vector<std::unique_ptr<TempCatalogue>> retained_catalogues_;
+    std::vector<void*> retired_pack_buffers_;
+    std::vector<std::unique_ptr<RetiredIndices>> retired_indices_;
+    uint64_t retired_index_bytes_ = 0;
+    uint32_t index_swaps_ = 0;
+    void* last_native_catalogue_ = nullptr;
+    std::deque<LiveSongSpec> restore_queue_;
+    size_t stable_catalogue_count_ = 0;
+    std::atomic<size_t> stable_catalogue_frames_{0};
+    bool startup_collision_checked_ = false;
+    uint32_t collision_count_ = 0;
+
+    mutable std::mutex listeners_mutex_;
+    uint64_t next_listener_handle_ = 1;
+    std::vector<FavoriteListener> favorite_listeners_;
+    std::vector<CellListener> cell_listeners_;
+    std::vector<CollisionListener> collision_listeners_;
+
+    ArkLiveCatalogAPI c_api_{};
+};
+
+} // namespace ark::runtime

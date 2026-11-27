@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "id": "example.starter_cpp",
+  "name": "C++ Starter",
+  "version": "0.1.0",
+  "loader_api": "^1.2.0",
+  "abi_min": "2.0",
+  "entry_script": "libark_starter_cpp.so"
+}

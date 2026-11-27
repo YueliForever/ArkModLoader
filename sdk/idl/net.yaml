@@ -1,0 +1,575 @@
+# ArkModLoader SDK Contract IDL — Domain: net
+# Authoritative source for C-ABI header (ArkNetAPI), LuaLS stubs, API docs & parity checks.
+
+domain: net
+summary: "Sandboxed HTTP Client, Streaming Downloads, Community Server Routing & Server Classification (ark:net)"
+stability: stable
+c_api:
+  header: ark_net_api.h
+  guard: ARK_NET_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: net
+  version: "1.0"
+  doc: |-
+    Layered Host & Community Network ModBus service (`"ark"`, `"net"`).
+    Discovered via `host->import_mod_api("ark", "net", ARK_NET_API_VERSION, &exp)`.
+    Provides native C++ mods with network mode management, CommunityServerProfile
+    configuration, backend prefix routing, official-vs-community server detection,
+    full HTTP requests with custom headers/redirects, and streaming disk downloads.
+  declarations:
+    - kind: macro
+      name: ARK_NET_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_NET_API_NAME
+      value: "\"net\""
+    - kind: macro
+      name: ARK_NET_API_VERSION
+      value: "0x00010000u"
+    - kind: struct
+      name: ArkNetHeader
+      fields:
+        - name: name
+          type: "const char*"
+        - name: value
+          type: "const char*"
+    - kind: struct
+      name: ArkNetCommunityProfile
+      fields:
+        - name: id
+          type: char
+          array: "64"
+        - name: name
+          type: char
+          array: "128"
+        - name: api_origin
+          type: char
+          array: "256"
+        - name: auth_origin
+          type: char
+          array: "256"
+        - name: from_api_origin
+          type: char
+          array: "256"
+        - name: from_auth_origin
+          type: char
+          array: "256"
+        - name: allow_mod_endpoints
+          type: uint8_t
+        - name: allow_custom_song_scores
+          type: uint8_t
+        - name: allow_modified_gameplay_scores
+          type: uint8_t
+        - name: allow_cloud_sync_custom_songs
+          type: uint8_t
+        - name: _reserved
+          type: uint32_t
+    - kind: struct
+      name: ArkNetRequestSpec
+      fields:
+        - name: endpoint
+          type: "const char*"
+        - name: url
+          type: "const char*"
+        - name: method
+          type: "const char*"
+        - name: path
+          type: "const char*"
+        - name: body
+          type: "const char*"
+        - name: body_len
+          type: size_t
+        - name: headers
+          type: "const ArkNetHeader*"
+        - name: header_count
+          type: uint32_t
+        - name: connect_timeout_ms
+          type: uint32_t
+        - name: read_timeout_ms
+          type: uint32_t
+        - name: total_timeout_ms
+          type: uint32_t
+        - name: max_body_bytes
+          type: uint32_t
+        - name: follow_redirects
+          type: uint8_t
+        - name: max_redirects
+          type: uint8_t
+        - name: _pad
+          type: uint8_t
+          array: "2"
+        - name: download_path
+          type: "const char*"
+        - name: expected_sha256
+          type: "const char*"
+    - kind: struct
+      name: ArkNetResponseView
+      fields:
+        - name: request_id
+          type: uint64_t
+        - name: status
+          type: int32_t
+        - name: header_count
+          type: uint32_t
+        - name: body
+          type: "const char*"
+        - name: body_len
+          type: size_t
+        - name: error
+          type: "const char*"
+        - name: final_url
+          type: "const char*"
+        - name: downloaded_path
+          type: "const char*"
+        - name: sha256
+          type: "const char*"
+        - name: bytes_received
+          type: uint64_t
+        - name: headers
+          type: "const ArkNetHeader*"
+    - kind: struct
+      name: ArkNetServerInfo
+      fields:
+        - name: mode
+          type: ArkNetworkMode
+        - name: is_official
+          type: uint8_t
+        - name: has_community_profile
+          type: uint8_t
+        - name: _pad
+          type: uint8_t
+          array: "2"
+        - name: connected_url
+          type: char
+          array: "512"
+    - kind: callback
+      name: ArkNetResponseCallback
+      return_type: void
+      params: "const ArkNetResponseView* response, void* user_data"
+    - kind: callback
+      name: ArkNetProgressCallback
+      return_type: void
+      params: "uint64_t request_id, uint64_t bytes_received, int64_t total_bytes, void* user_data"
+    - kind: api_table
+      name: ArkNetAPI
+      runtime_export: ARK_NET_API
+      runtime_unexport: true
+      methods:
+        - name: get_mode
+          return_type: ArkNetworkMode
+          params: void
+          lua_equiv: ark.net.get_mode
+        - name: set_mode
+          return_type: bool
+          params: "const char* owner_mod_id, ArkNetworkMode mode, char* err_buf, size_t err_cap"
+          lua_equiv: ark.net.set_mode
+        - name: get_server_info
+          return_type: bool
+          params: "ArkNetServerInfo* out_info"
+          lua_equiv: ark.net.server_info
+        - name: is_official_url
+          return_type: bool
+          params: "const char* url"
+          lua_equiv: ark.net.is_official_url
+        - name: configure_community_server
+          return_type: bool
+          params: "const char* owner_mod_id, const ArkNetCommunityProfile* profile, bool activate, char* err_buf, size_t err_cap"
+          lua_equiv: ark.net.set_community_profile
+        - name: get_community_server
+          return_type: bool
+          params: "ArkNetCommunityProfile* out_profile"
+          lua_equiv: ark.net.get_community_profile
+        - name: clear_community_server
+          return_type: bool
+          params: "const char* owner_mod_id"
+          lua_equiv: ark.net.clear_community_profile
+        - name: register_backend_route
+          return_type: bool
+          params: "const char* owner_mod_id, const char* from_prefix, const char* to_prefix, char* err_buf, size_t err_cap"
+          lua_equiv: ark.net.register_backend_route
+        - name: clear_backend_routes
+          return_type: size_t
+          params: "const char* owner_mod_id"
+          lua_equiv: ark.net.clear_backend_routes
+        - name: request
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const ArkNetRequestSpec* spec, ArkNetResponseCallback on_complete, ArkNetProgressCallback on_progress, void* user_data, char* err_buf, size_t err_cap"
+          lua_equiv: ark.net.request
+        - name: cancel_request
+          return_type: bool
+          params: "const char* owner_mod_id, uint64_t request_id"
+          lua_equiv: ark.net.cancel
+        - name: unregister_mod
+          return_type: void
+          params: "const char* owner_mod_id"
+lua:
+  codecs:
+    encoders:
+      - name: encode_community_profile
+        source: runtime/lua_projection/net_lua_bind.cpp
+        cpp_type: CommunityServerProfile
+        fields:
+          - [string, id, id]
+          - [string, name, name]
+          - [string, api_origin, api_origin]
+          - [string, auth_origin, auth_origin]
+          - [string, from_api_origin, from_api_origin]
+          - [string, from_auth_origin, from_auth_origin]
+          - [bool, allow_mod_endpoints, allow_mod_endpoints]
+          - [bool, allow_custom_song_scores, allow_custom_song_scores]
+          - [bool, allow_modified_gameplay_scores, allow_modified_gameplay_scores]
+          - [bool, allow_cloud_sync_custom_songs, allow_cloud_sync_custom_songs]
+    decoders: []
+  namespaces:
+    - path: net
+      since: "0.3"
+      doc: "Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection"
+      source_files:
+        - runtime/lua_projection/net_lua_bind.cpp
+      c_abi_table: ArkNetAPI
+      registrations:
+        - id: net
+          source: runtime/lua_projection/net_lua_bind.cpp
+      functions:
+        - name: register_mock
+          bind:
+            service: NetService
+            method: register_mock
+            args:
+              - [mod_id]
+              - [decoder, 1, decode_net_request]
+              - - move
+                - - table_struct
+                  - 2
+                  - NetResponse
+                  - - [i32, status, status, 200]
+                    - [string, body, body]
+            read_order: [2, 3, 1]
+            before_service: 2
+            capability_guard: [ARK_CAP_NET_ROUTE, "net_route capability required"]
+            missing: "NetService unavailable"
+            result: bool_error_ref
+          c_fn: lua_net_register_mock
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: request
+          c_fn: lua_net_request
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.request
+          signature: "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
+          doc: "Submit an async HTTP request (named endpoint, 'community', or dynamic non-official CDN url) with optional headers, redirects, timeouts, or disk streaming"
+        - name: download
+          c_fn: lua_net_download
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.request
+          signature: "(spec: table, on_complete?: fun(resp: table, req_id: integer), on_progress?: fun(received: integer, total: integer, req_id: integer)) -> integer?, string?"
+          doc: "Stream an async HTTP download directly to disk with atomic rename, optional SHA-256 verification, and progress callback"
+        - name: cancel
+          bind:
+            service: NetService
+            method: cancel_request
+            args:
+              - [mod_id]
+              - [u64, 1]
+            read_order: [2, 1]
+            before_service: 1
+            capability_guard: [ARK_CAP_NET_ROUTE]
+            result: bool
+          c_fn: lua_net_cancel
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.cancel_request
+          signature: "(request_id: integer) -> boolean"
+          doc: "Cancel an in-flight or queued HTTP request or download"
+        - name: poll
+          c_fn: lua_net_poll
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          signature: "(request_id: integer) -> table?, string?"
+          doc: "Poll for completion of an async HTTP request or download submitted without a completion callback"
+        - name: diagnostics
+          bind:
+            service: NetService
+            method: diagnostics
+            args:
+              - [mod_id]
+            capability_guard: [ARK_CAP_NET_OBSERVE, "net_observe capability and NetService required"]
+            missing_nil_error: "net_observe capability and NetService required"
+            result: array
+            fields:
+              - [integer, id, id]
+              - [string, endpoint, endpoint]
+              - [string, method, method]
+              - [string, path, path]
+              - [integer, status, status]
+              - [number, elapsed_ms, elapsed_ms]
+              - [bool, mocked, mocked]
+          c_fn: lua_net_diagnostics
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: native_diagnostics
+          bind:
+            service: NetService
+            method: native_diagnostics
+            capability_guard: [ARK_CAP_NET_OBSERVE, "net_observe capability and NetService required"]
+            missing_nil_error: "net_observe capability and NetService required"
+            result: array
+            fields:
+              - [integer, id, id]
+              - [string, method, method]
+              - [string, url, url]
+              - [integer, status, status]
+              - [bool, succeed, succeed]
+              - [number, elapsed_ms, elapsed_ms]
+          c_fn: lua_net_native_diagnostics
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: has_native_observer
+          bind:
+            service: NetService
+            method: has_native_observer
+            result: bool
+          c_fn: lua_net_has_native_observer
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: has_native_router
+          bind:
+            service: NetService
+            method: has_native_router
+            result: bool
+          c_fn: lua_net_has_native_router
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: register_backend_route
+          bind:
+            service: NetService
+            method: register_backend_route
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+            read_order: [2, 3, 1]
+            before_service: 2
+            capability_guard: [ARK_CAP_NET_ROUTE, "net_route capability required"]
+            missing: "NetService unavailable"
+            result: bool_error_ref
+          c_fn: lua_net_register_backend_route
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.register_backend_route
+        - name: clear_backend_routes
+          bind:
+            service: NetService
+            method: clear_backend_routes
+            args:
+              - [mod_id]
+            capability_guard: [ARK_CAP_NET_ROUTE]
+            result: integer
+          c_fn: lua_net_clear_backend_routes
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.clear_backend_routes
+        - name: list_backend_routes
+          bind:
+            service: NetService
+            method: list_backend_routes
+            capability_guard: [[ARK_CAP_NET_ROUTE, ARK_CAP_NET_OBSERVE], "net_route or net_observe capability required"]
+            missing_nil_error: "net_route or net_observe capability required"
+            result: array
+            fields:
+              - [string, owner, owner]
+              - [string, from, from_prefix]
+              - [string, to, to_prefix]
+          c_fn: lua_net_list_backend_routes
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+        - name: get_mode
+          bind:
+            service: NetService
+            method: network_mode
+            convert_result: ["NetService::network_mode_name", string]
+            missing: official
+            result: string
+          c_fn: lua_net_get_mode
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.get_mode
+        - name: set_mode
+          bind:
+            service: NetService
+            method: set_network_mode
+            args:
+              - [enum_parse, 1, "NetService::parse_network_mode", "invalid network mode (expected 'official', 'community', or 'offline')"]
+            capability_guard: [[ARK_CAP_NET_ROUTE, ARK_CAP_COMMUNITY_SERVER], "net_route or community_server capability required"]
+            missing: "NetService unavailable"
+            result: bool_error_ref
+          c_fn: lua_net_set_mode
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.set_mode
+        - name: server_info
+          bind:
+            service: NetService
+            method: server_info
+            missing_record_fields:
+              - [bool, is_official, true]
+              - [cstr, mode, "official"]
+              - [bool, has_community_profile, false]
+              - [cstr, connected_url, ""]
+            result: record
+            fields:
+              - [bool, is_official, is_official]
+              - [convert, mode, "NetService::network_mode_name", mode, string]
+              - [bool, has_community_profile, has_community_profile]
+              - [string, connected_url, connected_url]
+          c_fn: lua_net_server_info
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.get_server_info
+          signature: "() -> table"
+          doc: "Query detected official vs. community server status based on actual connected URL and active profile"
+        - name: set_community_profile
+          bind:
+            service: NetService
+            method: configure_community_server
+            args:
+              - [mod_id]
+              - - move
+                - - table_struct
+                  - 1
+                  - CommunityServerProfile
+                  - - [string, id, id]
+                    - [string, name, name]
+                    - [string, api_origin, api_origin]
+                    - [string, auth_origin, auth_origin]
+                    - [nonempty_string, from_api_origin, from_api_origin]
+                    - [nonempty_string, from_auth_origin, from_auth_origin]
+                    - [bool, allow_mod_endpoints, allow_mod_endpoints, true]
+                    - [bool, allow_custom_song_scores, allow_custom_song_scores, false]
+                    - [bool, allow_modified_gameplay_scores, allow_modified_gameplay_scores, false]
+                    - [bool, allow_cloud_sync_custom_songs, allow_cloud_sync_custom_songs, false]
+              - [table_field, 1, activate, bool, true]
+            capability_guard: [[ARK_CAP_NET_ROUTE, ARK_CAP_COMMUNITY_SERVER], "community_server or net_route capability required"]
+            missing: "NetService unavailable"
+            result: bool_error_ref
+          c_fn: lua_net_set_community_profile
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.configure_community_server
+        - name: get_community_profile
+          bind:
+            service: NetService
+            method: community_server_profile
+            result: optional_encoder
+            encoder: encode_community_profile
+          c_fn: lua_net_get_community_profile
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.get_community_server
+        - name: clear_community_profile
+          bind:
+            service: NetService
+            method: clear_community_server
+            args:
+              - [mod_id]
+            capability_guard: [[ARK_CAP_NET_ROUTE, ARK_CAP_COMMUNITY_SERVER], "community_server or net_route capability required", bool]
+            missing_error: "NetService unavailable"
+            result: bool
+          c_fn: lua_net_clear_community_profile
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.clear_community_server
+        - name: is_official_url
+          bind:
+            function: "NetService::is_official_url"
+            args:
+              - [string_view, 1]
+            result: bool
+          c_fn: lua_net_is_official_url
+          capability: ARK_CAP_NET_ROUTE
+          tier: privileged
+          thread: main_gl
+          since: "0.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkNetAPI.is_official_url

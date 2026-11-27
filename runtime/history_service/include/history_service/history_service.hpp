@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "ark/core/hal.hpp"
+#include "history_service/history_port.hpp"
+
+namespace ark::runtime {
+
+/**
+ * Isolated Offline History & Profile Domain (`HistoryService`).
+ */
+class HistoryService : public IHistoryPort {
+public:
+    static constexpr size_t kMaxRecentRuns = 100u;
+
+    explicit HistoryService(std::string storage_file_path = {},
+                            core::ILogger* logger = nullptr);
+    ~HistoryService() override = default;
+
+    static std::string compute_grade(int32_t score);
+    static ClearLamp compute_clear_lamp(int32_t max_pure,
+                                        int32_t pure,
+                                        int32_t far,
+                                        int32_t lost,
+                                        float hp,
+                                        int32_t gauge_type = 0);
+    static const char* clear_lamp_name(ClearLamp lamp) noexcept;
+    static ClearLamp parse_clear_lamp(std::string_view name) noexcept;
+
+    CompletedRunRecord record_run(CompletedRunRecord run, int32_t gauge_type = 0) override;
+
+    [[nodiscard]] std::optional<HistoryBestRecord> get_best(std::string_view song_id,
+                                                            int32_t difficulty) const override;
+    [[nodiscard]] std::vector<HistoryBestRecord> list_bests(std::string_view song_id_filter = {}) const override;
+    [[nodiscard]] std::vector<CompletedRunRecord> recent_runs(size_t limit = 20) const override;
+    [[nodiscard]] std::optional<CompletedRunRecord> last_completed_run() const override;
+    bool clear_chart_record(std::string_view song_id, int32_t difficulty) override;
+
+    [[nodiscard]] OfflineProfileSummary profile() const override;
+    void set_display_name(std::string_view name) override;
+    void set_selected_partner(int32_t partner_id) override;
+    [[nodiscard]] int32_t selected_partner() const override;
+
+    bool save() const;
+    bool load();
+
+private:
+    static std::string make_key(std::string_view song_id, int32_t difficulty);
+    static std::string escape_field(std::string_view s);
+    static std::string unescape_field(std::string_view s);
+
+    std::string storage_path_;
+    core::ILogger* logger_ = nullptr;
+    mutable std::mutex mutex_;
+    std::string display_name_ = "Offline Player";
+    int32_t selected_partner_id_ = 0;
+    std::unordered_map<std::string, HistoryBestRecord> bests_;
+    std::vector<CompletedRunRecord> recent_;
+    std::optional<CompletedRunRecord> last_run_;
+};
+
+} // namespace ark::runtime

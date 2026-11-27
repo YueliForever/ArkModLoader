@@ -1,0 +1,25 @@
+# ArkModLoader Runtime Infrastructure Target Manifest (script_host)
+schema_version: 1
+id: script_host
+kind: library
+layer: infra
+cmake_target: ark_script_host
+includes:
+  - runtime/script_host/include
+sources:
+  - runtime/script_host/lua_vm_core.cpp
+  - runtime/script_host/lua_sandbox_env.cpp
+  - runtime/script_host/lua_event_dispatcher.cpp
+  - runtime/script_host/lua_scene_registry.cpp
+  - runtime/script_host/lua_mod_interop_registry.cpp
+  - runtime/script_host/lua_debug_session.cpp
+  - runtime/script_host/lua_script_host.cpp
+  - runtime/script_host/native_lua_bridge.cpp
+  - runtime/script_host/bindings/lua_bind_root.cpp
+  - runtime/script_host/bindings/lua_bind_json.cpp
+public_depends:
+  - host_base
+depends:
+  - data
+public_links:
+  - lua54

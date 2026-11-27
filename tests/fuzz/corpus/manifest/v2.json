@@ -1,0 +1,1 @@
+{"manifest_version":2,"id":"demo.seed_mod","name":"Seed Mod","version":"1.2.3","loader_api":"^1.0.0","entry_script":"main.lua","permissions":["vfs_overlay","hud_overlay"]}

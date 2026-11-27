@@ -1,0 +1,91 @@
+:root {
+  --vp-c-brand-1: #6b4eff;
+  --vp-c-brand-2: #583be6;
+  --vp-c-brand-3: #7f66ff;
+  --vp-c-brand-soft: rgba(107, 78, 255, 0.14);
+
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #5f4bff 15%, #b54bff 60%, #0ea5e9 100%);
+  --vp-home-hero-image-background-image: radial-gradient(circle, rgba(107, 78, 255, 0.28) 0%, rgba(14, 165, 233, 0.14) 55%, transparent 72%);
+  --vp-home-hero-image-filter: blur(44px);
+}
+
+.dark {
+  --vp-c-brand-1: #a18aff;
+  --vp-c-brand-2: #8a6eff;
+  --vp-c-brand-3: #b8a5ff;
+  --vp-c-brand-soft: rgba(161, 138, 255, 0.16);
+}
+
+/* API badge pills */
+.ark-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.ark-badge-stable {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+}
+.dark .ark-badge-stable {
+  color: #34d399;
+}
+
+.ark-badge-experimental {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+.dark .ark-badge-experimental {
+  color: #fbbf24;
+}
+
+.ark-badge-deprecated {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+}
+.dark .ark-badge-deprecated {
+  color: #f87171;
+}
+
+.ark-badge-offline {
+  background: rgba(139, 92, 246, 0.16);
+  color: #6d28d9;
+}
+.dark .ark-badge-offline {
+  color: #c4b5fd;
+}
+
+.ark-badge-privileged {
+  background: rgba(236, 72, 153, 0.16);
+  color: #be185d;
+}
+.dark .ark-badge-privileged {
+  color: #f472b6;
+}
+
+/* Compact readable API tables */
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+  font-size: 13.5px;
+}
+
+.vp-doc td code,
+.vp-doc th code {
+  white-space: nowrap;
+  font-size: 12.5px;
+}
+
+.vp-doc .api-summary-card {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  padding: 14px 18px;
+  margin: 14px 0 20px;
+  background: var(--vp-c-bg-soft);
+}

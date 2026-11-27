@@ -1,0 +1,449 @@
+# ArkModLoader SDK Contract IDL — Domain: graphics_media
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: graphics_media
+summary: "GLSL Shaders, Framebuffer Passes, Video & SpecialScene Timeline"
+stability: stable
+c_api:
+  header: ark_graphics_media_api.h
+  guard: ARK_GRAPHICS_MEDIA_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: graphics_media
+  version: "1.1"
+  declarations:
+    - kind: macro
+      name: ARK_GRAPHICS_MEDIA_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_GRAPHICS_MEDIA_API_NAME
+      value: "\"graphics_media\""
+    - kind: macro
+      name: ARK_GRAPHICS_MEDIA_API_VERSION
+      value: "((1u << 16) | 1u)"
+    - kind: struct
+      name: ArkQuadVertex3D
+      fields:
+        - name: x
+          type: float
+        - name: y
+          type: float
+        - name: z
+          type: float
+        - name: r
+          type: uint8_t
+        - name: g
+          type: uint8_t
+        - name: b
+          type: uint8_t
+        - name: a
+          type: uint8_t
+        - name: u
+          type: float
+        - name: v
+          type: float
+    - kind: enum
+      name: ArkRenderPassStage
+      values:
+        - name: ARK_RENDER_PASS_PRE_FRAME
+          value: "0"
+        - name: ARK_RENDER_PASS_POST_FRAME
+          value: "1"
+    - kind: callback
+      name: ArkRenderPassFn
+      return_type: void
+      params: "ArkRenderPassStage stage, float dt, void* user_data"
+    - kind: api_table
+      name: ArkGraphicsMediaAPI
+      runtime_export: ARK_GRAPHICS_MEDIA_API
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.gfx.is_ready
+        - name: compile_shader_source
+          return_type: bool
+          params: "const char* key, const char* fragment_source"
+        - name: apply_shader_to_node
+          return_type: bool
+          params: "void* cocos_node, const char* key"
+        - name: apply_screen_shader
+          return_type: bool
+          params: "const char* key"
+          lua_equiv: ark.gfx.apply_screen_shader
+        - name: clear_screen_shader
+          return_type: bool
+          params: void
+          lua_equiv: ark.gfx.clear_screen_shader
+        - name: set_node_uniform_float
+          return_type: bool
+          params: "void* cocos_node, const char* uniform_name, float value"
+        - name: set_node_uniform_vec2
+          return_type: bool
+          params: "void* cocos_node, const char* uniform_name, float x, float y"
+        - name: set_node_uniform_vec4
+          return_type: bool
+          params: "void* cocos_node, const char* uniform_name, float x, float y, float z, float w"
+        - name: set_node_uniform_texture
+          return_type: bool
+          params: "void* cocos_node, const char* uniform_name, const char* vfs_path"
+        - name: set_screen_uniform_float
+          return_type: bool
+          params: "const char* uniform_name, float value"
+        - name: set_screen_uniform_vec2
+          return_type: bool
+          params: "const char* uniform_name, float x, float y"
+        - name: set_screen_uniform_vec4
+          return_type: bool
+          params: "const char* uniform_name, float x, float y, float z, float w"
+        - name: set_screen_uniform_texture
+          return_type: bool
+          params: "const char* uniform_name, const char* vfs_path"
+        - name: set_sprite_quad_vertices
+          return_type: bool
+          params: "void* cocos_sprite, const ArkQuadVertex3D verts[4]"
+        - name: get_sprite_quad_vertices
+          return_type: bool
+          params: "void* cocos_sprite, ArkQuadVertex3D out_verts[4]"
+        - name: play_video
+          return_type: bool
+          params: "const char* resource_id, int32_t offset_ms"
+          lua_equiv: ark.gfx.play_video
+        - name: set_track_display
+          return_type: bool
+          params: "bool visible"
+          lua_equiv: ark.gfx.set_track_display
+        - name: mask_song_info
+          return_type: bool
+          params: "bool masked"
+          lua_equiv: ark.gfx.mask_song_info
+        - name: set_ui_group_opacity
+          return_type: bool
+          params: "void* cocos_node, uint8_t opacity"
+          lua_equiv: ark.gfx.set_ui_group_opacity
+        - name: register_render_pass
+          return_type: uint64_t
+          params: "const char* mod_id, ArkRenderPassStage stage, int32_t priority, ArkRenderPassFn fn, void* user_data"
+        - name: unregister_render_pass
+          return_type: bool
+          params: "const char* mod_id, uint64_t handle"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+        - name: play_video_on_node
+          return_type: uint64_t
+          params: "const char* mod_id, uint64_t parent_handle, const char* resource_id, int32_t offset_ms, int32_t z_order"
+        - name: apply_shader_to_handle
+          return_type: bool
+          params: "uint64_t node_handle, const char* key"
+          lua_equiv: ark.gfx.apply_node_shader
+        - name: get_capabilities_status
+          return_type: bool
+          params: "bool* out_video_ready, bool* out_shader_ready"
+lua:
+  codecs:
+    encoders:
+      - name: encode_quad_vertex_3d
+        source: runtime/lua_projection/gfx_lua_bind.cpp
+        cpp_type: ArkQuadVertex3D
+        fields:
+          - [number, x, x]
+          - [number, y, y]
+          - [number, z, z]
+          - [integer, r, r]
+          - [integer, g, g]
+          - [integer, b, b]
+          - [integer, a, a]
+          - [number, u, u]
+          - [number, v, v]
+  namespaces:
+    - path: gfx
+      since: "0.5"
+      doc: "Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks"
+      source_files:
+        - runtime/lua_projection/gfx_lua_bind.cpp
+      c_abi_table: ArkGraphicsMediaAPI
+      registrations:
+        - id: gfx
+          source: runtime/lua_projection/gfx_lua_bind.cpp
+      functions:
+        - name: is_ready
+          bind:
+            service: GraphicsMediaService
+            method: is_ready
+            result: bool
+          c_fn: lua_gfx_is_ready
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.is_ready
+        - name: status
+          bind:
+            service: "GraphicsMediaService"
+            method: "status"
+            result: "record"
+            fields:
+              - ["bool", "bound", "bound"]
+              - ["bool", "shader_ready", "shader_ready"]
+              - ["bool", "screen_fx_ready", "screen_fx_ready"]
+              - ["bool", "video_ready", "video_ready"]
+              - ["bool", "presentation_ready", "presentation_ready"]
+              - ["integer", "compiled_shader_count", "compiled_shader_count"]
+              - ["integer", "render_pass_count", "render_pass_count"]
+            missing: "default"
+          c_fn: lua_gfx_status
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: compile_shader
+          bind:
+            service: GraphicsMediaService
+            method: compile_shader_source
+            args:
+              - [cstr, 1]
+              - [cstr, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_gfx_compile_shader
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: compile_shader_file
+          bind:
+            service: GraphicsMediaService
+            method: compile_shader_file
+            args:
+              - [cstr, 1]
+              - [cstr, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_gfx_compile_shader_file
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: apply_node_shader
+          bind:
+            service: GraphicsMediaService
+            method: apply_shader_to_handle
+            args:
+              - [handle, 1]
+              - [cstr, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_gfx_apply_node_shader
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: apply_screen_shader
+          bind:
+            service: GraphicsMediaService
+            method: apply_screen_shader
+            args:
+              - [cstr, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_apply_screen_shader
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.apply_screen_shader
+        - name: clear_screen_shader
+          bind:
+            service: GraphicsMediaService
+            method: clear_screen_shader
+            result: bool
+          c_fn: lua_gfx_clear_screen_shader
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.clear_screen_shader
+        - name: set_shader_float
+          c_fn: lua_gfx_set_shader_float
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_shader_vec2
+          c_fn: lua_gfx_set_shader_vec2
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_shader_vec4
+          c_fn: lua_gfx_set_shader_vec4
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_shader_texture
+          c_fn: lua_gfx_set_shader_texture
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_sprite_quad_3d
+          c_fn: lua_gfx_set_sprite_quad_3d
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: get_sprite_quad_3d
+          c_fn: lua_gfx_get_sprite_quad_3d
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: play_video
+          c_fn: lua_gfx_play_video
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.play_video
+        - name: set_hud_visible
+          bind:
+            service: GraphicsMediaService
+            method: set_hud_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_set_hud_visible
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: set_health_visible
+          bind:
+            service: GraphicsMediaService
+            method: set_health_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_set_health_visible
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: set_track_visible
+          bind:
+            service: GraphicsMediaService
+            method: set_track_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_set_track_visible
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: set_track_display
+          bind:
+            service: GraphicsMediaService
+            method: set_track_display
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_set_track_display
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.set_track_display
+        - name: set_jacket_visible
+          bind:
+            service: GraphicsMediaService
+            method: set_jacket_visible
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_set_jacket_visible
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: mask_song_info
+          bind:
+            service: GraphicsMediaService
+            method: mask_song_info
+            args:
+              - [bool, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_gfx_mask_song_info
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.mask_song_info
+        - name: set_ui_group_opacity
+          bind:
+            service: GraphicsMediaService
+            method: set_ui_group_opacity
+            args:
+              - [handle, 1]
+              - [byte, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_gfx_set_ui_group_opacity
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkGraphicsMediaAPI.set_ui_group_opacity

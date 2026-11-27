@@ -1,0 +1,604 @@
+# ArkModLoader SDK Contract IDL — Domain: chart_pipeline
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: chart_pipeline
+summary: "4-Stage Native Chart Compilation Pipeline, AFF AST & Unlocks"
+stability: stable
+c_api:
+  header: ark_chart_pipeline_api.h
+  guard: ARK_CHART_PIPELINE_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: chart_pipeline
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_CHART_PIPELINE_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_CHART_PIPELINE_API_NAME
+      value: "\"chart_pipeline\""
+    - kind: macro
+      name: ARK_CHART_PIPELINE_API_VERSION
+      value: "((1u << 16) | 0u)"
+    - kind: struct
+      name: ArkTokenStreamOps
+      fields:
+        - name: peek_token_text
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream, char* out_buf, size_t buf_size"
+        - name: read_ident
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream, const char* label, char* out_buf, size_t buf_size"
+        - name: read_int
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream, const char* label, int32_t* out_val"
+        - name: read_float
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream, const char* label, float* out_val"
+        - name: expect_lparen
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream"
+        - name: expect_rparen
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream"
+        - name: expect_comma
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream"
+        - name: expect_semicolon
+          kind: fnptr
+          return_type: bool
+          params: "void* token_stream"
+    - kind: struct
+      name: ArkTimingGroupProps
+      fields:
+        - name: anglex_tenths
+          type: int32_t
+        - name: angley_tenths
+          type: int32_t
+        - name: has_trace_color
+          type: uint8_t
+        - name: trace_r
+          type: uint8_t
+        - name: trace_g
+          type: uint8_t
+        - name: trace_b
+          type: uint8_t
+        - name: override_solid_arc_color
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+    - kind: struct
+      name: ArkTimingInjectionEvent
+      fields:
+        - name: timing_group
+          type: int32_t
+        - name: time_ms
+          type: int32_t
+        - name: raw_bpm
+          type: float
+        - name: beats_per_bar
+          type: float
+        - name: scroll_speed
+          type: float
+    - kind: callback
+      name: ArkNativeNoteParserFn
+      return_type: "void*"
+      params: "void* token_stream, const char* keyword, const ArkTokenStreamOps* ops, void* user_data"
+    - kind: callback
+      name: ArkNativeDirectiveFn
+      return_type: bool
+      params: "void* ast_chart, const char* keyword, const char* const* args, size_t arg_count, void* user_data"
+    - kind: callback
+      name: ArkTimingGroupAttrFn
+      return_type: void
+      params: "void* ast_chart, int32_t group_index, const char* raw_attrs, ArkTimingGroupProps* io_props, void* user_data"
+    - kind: callback
+      name: ArkLogicPreBuildFn
+      return_type: void
+      params: "void* logic_chart, void* ast_chart, uint32_t parse_mode, void* user_data"
+    - kind: callback
+      name: ArkLogicPostBuildFn
+      return_type: void
+      params: "void* logic_chart, void* ast_chart, uint32_t parse_mode, void* user_data"
+    - kind: callback
+      name: ArkChartLifetimeFn
+      return_type: void
+      params: "void* ptr, void* user_data"
+    - kind: callback
+      name: ArkRenderArcTapBuiltFn
+      return_type: void
+      params: "void* render_arctap, void* logic_arctap, void* logic_chart, void* user_data"
+    - kind: callback
+      name: ArkNoteOpacityFn
+      return_type: float
+      params: "void* logic_note, int32_t progress_z, uint8_t note_kind, void* user_data"
+    - kind: api_table
+      name: ArkChartPipelineAPI
+      runtime_export: ARK_CHART_PIPELINE_API
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.chart_pipeline.is_ready
+        - name: set_extended_ast_mode
+          return_type: bool
+          params: "const char* mod_id, bool enabled"
+          lua_equiv: ark.chart_pipeline.set_extended_ast_mode
+        - name: register_note_parser
+          return_type: uint64_t
+          params: "const char* mod_id, const char* keyword, ArkNativeNoteParserFn fn, void* user_data"
+        - name: register_directive
+          return_type: uint64_t
+          params: "const char* mod_id, const char* keyword, ArkNativeDirectiveFn fn, void* user_data"
+          lua_equiv: ark.chart_pipeline.register_directive
+        - name: register_timinggroup_hook
+          return_type: uint64_t
+          params: "const char* mod_id, ArkTimingGroupAttrFn fn, void* user_data"
+        - name: register_logic_pre_build
+          return_type: uint64_t
+          params: "const char* mod_id, int32_t priority, ArkLogicPreBuildFn fn, void* user_data"
+        - name: register_logic_post_build
+          return_type: uint64_t
+          params: "const char* mod_id, int32_t priority, ArkLogicPostBuildFn fn, void* user_data"
+        - name: register_ast_destroy
+          return_type: uint64_t
+          params: "const char* mod_id, ArkChartLifetimeFn fn, void* user_data"
+        - name: register_chart_destroy
+          return_type: uint64_t
+          params: "const char* mod_id, ArkChartLifetimeFn fn, void* user_data"
+        - name: register_render_arctap_hook
+          return_type: uint64_t
+          params: "const char* mod_id, ArkRenderArcTapBuiltFn fn, void* user_data"
+        - name: register_note_opacity_hook
+          return_type: uint64_t
+          params: "const char* mod_id, ArkNoteOpacityFn fn, void* user_data"
+        - name: unregister_callback
+          return_type: bool
+          params: "const char* mod_id, uint64_t handle"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+        - name: set_ast_flag
+          return_type: bool
+          params: "void* ast_chart, const char* flag_key, bool value"
+        - name: get_chart_flag
+          return_type: bool
+          params: "void* logic_chart, const char* flag_key"
+        - name: set_note_props
+          return_type: bool
+          params: "void* logic_chart, void* logic_note, const ArkTimingGroupProps* props"
+        - name: set_note_maya_hidden
+          return_type: bool
+          params: "void* logic_chart, void* logic_note, bool hidden"
+        - name: set_note_arctap_scale_x
+          return_type: bool
+          params: "void* logic_chart, void* logic_arctap, float scale_x"
+        - name: inject_timing_events
+          return_type: bool
+          params: "void* logic_chart, const ArkTimingInjectionEvent* events, size_t count"
+        - name: resolve_note_position
+          return_type: bool
+          params: "void* ast_lane_num, bool mirror, float* out_x, float* out_y, float* out_lane"
+        - name: parse_synthetic_aff
+          return_type: "void*"
+          params: "const char* aff_text, uint32_t parse_mode"
+        - name: destroy_synthetic_ast
+          return_type: void
+          params: "void* ast_chart"
+lua:
+  codecs:
+    encoders:
+      - name: encode_chart_pipeline_status
+        source: runtime/lua_projection/chart_pipeline_lua_bind.cpp
+        cpp_type: ChartCompilationStatus
+        fields:
+          - [bool, installed, installed]
+          - [bool, parser_stage_hooked, parser_stage_hooked]
+          - [bool, timinggroup_stage_hooked, timinggroup_stage_hooked]
+          - [bool, logic_stage_hooked, logic_stage_hooked]
+          - [bool, render_stage_hooked, render_stage_hooked]
+          - [bool, extended_ast_mode, extended_ast_mode_active]
+          - [bool, arc_group_hooked, arc_group_hooked]
+          - [integer, registered_directives, registered_directives]
+          - [integer, registered_note_parsers, registered_note_parsers]
+          - [integer, registered_timinggroup_hooks, registered_timinggroup_hooks]
+          - [integer, registered_logic_hooks, registered_logic_hooks]
+          - [integer, registered_opacity_hooks, registered_opacity_hooks]
+          - [integer, registered_aff_preprocessors, registered_aff_preprocessors]
+      - name: encode_catalog_pack
+        source: runtime/lua_projection/charts_lua_bind.cpp
+        cpp_type: CatalogPack
+        fields:
+          - [c_string, id, id]
+          - [string_map, name_localized, name_localized]
+          - [string_map, description_localized, description_localized]
+          - [c_string, pack_parent, pack_parent]
+          - [c_string, section, section]
+          - [bool, custom_banner, custom_banner]
+          - [bool, is_custom, is_custom]
+          - [string_array, song_ids, song_ids]
+      - name: encode_catalog_song
+        source: runtime/lua_projection/charts_lua_bind.cpp
+        cpp_type: CatalogSong
+        fields:
+          - [c_string, id, id]
+          - [string_map, title_localized, title_localized]
+          - [c_string, artist, artist]
+          - [c_string, bpm, bpm]
+          - [number, bpm_base, bpm_base]
+          - [c_string, pack_id, pack_id]
+          - [integer, side, side]
+          - [c_string, bg, bg]
+          - [integer, date, date]
+          - [c_string, version, version]
+          - [integer, audio_preview, audio_preview]
+          - [integer, audio_preview_end, audio_preview_end]
+          - [bool, is_custom, is_custom]
+          - - inline_array
+            - difficulties
+            - difficulties
+            - - [integer, rating_class, rating_class]
+              - [c_string, chart_designer, chart_designer]
+              - [c_string, jacket_designer, jacket_designer]
+              - [integer, rating, rating]
+              - [bool, rating_plus, rating_plus]
+              - [bool, jacket_override, jacket_override]
+              - [bool, audio_override, audio_override]
+              - [c_string, title_override, title_override]
+              - [c_string, bpm_override, bpm_override]
+      - name: encode_aff_stats
+        source: runtime/lua_projection/charts_lua_bind.cpp
+        cpp_type: AffStats
+        fields:
+          - [integer, timings, timing_count]
+          - [integer, taps, tap_count]
+          - [integer, holds, hold_count]
+          - [integer, arcs, arc_count]
+          - [integer, skylines, skyline_count]
+          - [integer, arctaps, arctap_count]
+          - [integer, cameras, camera_count]
+          - [integer, scenecontrols, scenecontrol_count]
+          - [integer, customs, custom_count]
+          - [integer, timing_groups, timing_group_count]
+          - [integer, max_time_ms, max_time_ms]
+  namespaces:
+    - path: chart_pipeline
+      since: "0.5"
+      doc: "4-stage native chart compilation pipeline hooks"
+      source_files:
+        - runtime/lua_projection/chart_pipeline_lua_bind.cpp
+      c_abi_table: ArkChartPipelineAPI
+      registrations:
+        - id: chart_pipeline
+          source: runtime/lua_projection/chart_pipeline_lua_bind.cpp
+      functions:
+        - name: is_ready
+          bind:
+            service: ChartCompilationService
+            method: is_installed
+            result: bool
+          c_fn: lua_chart_pipeline_is_ready
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkChartPipelineAPI.is_ready
+        - name: status
+          c_fn: lua_chart_pipeline_status
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: set_extended_ast_mode
+          bind:
+            service: "ChartCompilationService"
+            method: "set_extended_ast_mode"
+            args:
+              - ["owner"]
+              - ["bool", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_chart_pipeline_set_extended_ast_mode
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkChartPipelineAPI.set_extended_ast_mode
+        - name: set_authored_arctap_spans
+          bind:
+            service: "ChartCompilationService"
+            method: "set_authored_arctap_spans"
+            args:
+              - ["mod_id"]
+              - ["bool", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_chart_pipeline_set_authored_arctap_spans
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_extended_chart_rules
+          c_fn: lua_chart_pipeline_set_extended_chart_rules
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: get_extended_chart_rules
+          bind:
+            service: "ChartCompilationService"
+            method: "active_extended_chart_rules"
+            result: "record"
+            fields:
+              - ["bool", "all_scenecontrol", "all_scenecontrol"]
+              - ["bool", "all_camera", "all_camera"]
+              - ["bool", "extended_arc_colors", "extended_arc_colors"]
+              - ["bool", "extended_arc_rules", "extended_arc_rules"]
+            missing: "default"
+          c_fn: lua_chart_pipeline_get_extended_chart_rules
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: register_directive
+          c_fn: lua_chart_pipeline_register_directive
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkChartPipelineAPI.register_directive
+        - name: on_timinggroup_attrs
+          c_fn: lua_chart_pipeline_on_timinggroup_attrs
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: on_chart_build
+          c_fn: lua_chart_pipeline_on_chart_build
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: on_aff_preprocess
+          c_fn: lua_chart_pipeline_on_aff_preprocess
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: sky_ranges
+          c_fn: lua_chart_pipeline_sky_ranges
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: parse_timinggroup_attrs
+          c_fn: lua_chart_pipeline_parse_timinggroup_attrs
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: unregister
+          bind:
+            service: "ChartCompilationService"
+            method: "unregister_callback"
+            args:
+              - ["owner"]
+              - ["u64", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_chart_pipeline_unregister
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+    - path: aff
+      since: "0.1"
+      doc: "AFF chart parsing, mutation, and serialization"
+      source_files:
+        - runtime/lua_projection/charts_lua_bind.cpp
+      c_abi_table: ArkChartPipelineAPI
+      registrations:
+        - id: aff
+          source: runtime/lua_projection/charts_lua_bind.cpp
+      functions:
+        - name: parse
+          c_fn: lua_aff_parse
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: serialize
+          c_fn: lua_aff_serialize
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: charts
+      since: "0.1"
+      doc: "Custom chart registration and offline isolation"
+      source_files:
+        - runtime/lua_projection/charts_lua_bind.cpp
+      c_abi_table: ArkChartPipelineAPI
+      registrations:
+        - id: charts
+          source: runtime/lua_projection/charts_lua_bind.cpp
+      functions:
+        - name: register
+          bind:
+            service: CustomChartService
+            function: register_custom_chart_impl
+            args:
+              - [host]
+              - [mod_id]
+              - [caller_priority]
+              - [cstr, 1]
+              - [cstr, 2]
+              - [cstr, 3, ""]
+              - [cstr, 4, ""]
+              - [cstr, 5, ""]
+            read_order: [4, 5, 6, 7, 8, 1, 2, 3]
+            before_service: 5
+            missing: false
+            error_encoding: c_string
+            result: bool_error_opt
+          c_fn: lua_charts_register
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+    - path: unlocks
+      since: "0.1"
+      doc: "Custom song unlock rules (never bypasses official DRM)"
+      source_files:
+        - runtime/lua_projection/charts_lua_bind.cpp
+      c_abi_table: ArkChartPipelineAPI
+      registrations:
+        - id: unlocks
+          source: runtime/lua_projection/charts_lua_bind.cpp
+      functions:
+        - name: register_rule
+          bind:
+            service: CatalogService
+            method: register_unlock_rule
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - CustomUnlockRule
+                  - - [mod_id, owner_mod_id]
+                    - [string, id, id]
+                    - [string, song_id, song_id]
+                    - [string, title, title]
+                    - [string, hint, hint]
+                    - [string, condition_type, condition_type]
+                    - [string, target_song_id, target_song_id]
+                    - [i32, min_score, min_score]
+                    - [i32, required_plays, required_plays]
+            before_service: 1
+            missing: false
+            error_encoding: c_string
+            result: bool_error_opt
+          c_fn: lua_unlocks_register_rule
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: evaluate
+          bind:
+            service: CatalogService
+            method: evaluate_song_unlocked
+            args:
+              - [cstr, 1]
+            before_service: 1
+            missing: true
+            result: bool_error
+          c_fn: lua_unlocks_evaluate
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: set_unlocked
+          bind:
+            service: CatalogService
+            method: set_rule_unlocked
+            args:
+              - [cstr, 1]
+              - [bool, 2]
+            result: bool
+          c_fn: lua_unlocks_set_unlocked
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: record_progress
+          bind:
+            service: CatalogService
+            method: record_play_progress
+            args:
+              - [cstr, 1]
+              - [i32, 2]
+              - [bool, 3]
+            before_service: 3
+            result: bool
+          c_fn: lua_unlocks_record_progress
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: list_rules
+          bind:
+            service: CatalogService
+            method: list_unlock_rules
+            result: array
+            fields:
+              - [c_string, id, rule.id]
+              - [c_string, song_id, rule.song_id]
+              - [c_string, title, rule.title]
+              - [c_string, hint, rule.hint]
+              - [c_string, condition_type, rule.condition_type]
+              - [c_string, target_song_id, rule.target_song_id]
+              - [bool, unlocked, unlocked]
+              - [integer, progress_plays, progress_plays]
+              - [integer, best_score, best_score]
+          c_fn: lua_unlocks_list_rules
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false

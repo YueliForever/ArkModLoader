@@ -1,0 +1,8 @@
+{
+  "id": "example.practice",
+  "name": "Practice Loop",
+  "version": "0.1.0",
+  "description": "Offline practice with a configurable Lua A–B loop and optional synchronized playback speed.",
+  "entry_script": "main.lua",
+  "capabilities": ["timeline_control"]
+}

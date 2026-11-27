@@ -1,0 +1,51 @@
+# ArkModLoader Mod 作者入门
+
+> 提示：ArkModLoader 当前处于 `1.0.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。
+
+仓库提供了 Lua 和 C++ 两个最小模板，加载和切换场景时会输出日志。Lua 模板可直接复制到测试设备目录；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 SDK 的 Mod。
+
+| 模板 | 清单 | 入口 |
+| --- | --- | --- |
+| [Lua](../tests/fixtures/mods/starter_lua_mod/) | Manifest v2，`loader_api: ^1.2.0` | `main.lua` |
+| [C++20](../tests/fixtures/starter_cpp_mod/) | Manifest v3，`loader_api: ^1.2.0`，`abi_min: 2.0` | `libark_starter_cpp.so` |
+
+仓库 [`examples/`](../examples/) 目录保留了 5 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入），可作为开发参考。
+
+需要先准备一个已集成 ArkModLoader 的 Android 测试包。启动后可用 `adb logcat -s 'ArkModLoader/Bootstrap:I'` 查看 `Ready` 行中的 `dir=`，即下文所说的加载器数据目录。
+
+## Lua
+
+1. 把 [mod.json](../tests/fixtures/mods/starter_lua_mod/mod.json) 和 [main.lua](../tests/fixtures/mods/starter_lua_mod/main.lua) 复制到加载器数据目录的 `mods/example.starter_lua/`。编写自己的 Mod 时，修改清单中的 `id`、`name` 和 `version`，保持 `entry_script` 与实际文件名一致。
+2. 启动测试包，或在 Mod 管理器中选择「热重载」。查看日志中的 `Lua starter loaded`，切换场景后应看到 `Lua starter entered` 和场景名。
+3. 修改 `main.lua` 后再次热重载，加载器会清理旧 Mod 的事件回调。
+
+```text
+adb logcat -s "ArkModLoader/LuaHost:I"
+```
+
+可以将 [`ark.meta.lua`](../sdk/lua_meta/ark.meta.lua) 加入 LuaLS 的 `workspace.library` 以获取补全。请查阅 [API 参考](API_REFERENCE.md) 中的 `Stability`、`Capability` 和线程要求。模板仅使用基础接口且无需申请权限；添加受限功能时，请在 `permissions` 中声明相应能力并做好未授权或能力降级处理。实验接口需要显式设置 `experimental_apis: true`（参见 [Lua API 稳定性约定](adr/ADR-003-lua-api-stability-policy.md)）。
+
+## C++
+
+安装 CMake 3.22 或更高版本、Ninja 和仓库预设使用的 Android NDK 28.2。以下命令从仓库根目录运行，假设 `ANDROID_HOME` 指向 Android SDK。将 [C++ 模板目录](../tests/fixtures/starter_cpp_mod/) 复制到其他项目时，把 `-DARK_SDK_ROOT` 指向含 `cpp/` 和 `c_api/` 的 `sdk/` 目录即可。
+
+```powershell
+cmake -S tests/fixtures/starter_cpp_mod -B build/starter-cpp -G Ninja `
+  -DCMAKE_TOOLCHAIN_FILE="$env:ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" `
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static `
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build/starter-cpp
+python tools/patcher/ark_patcher.py verify-extension build/starter-cpp/libark_starter_cpp.so
+```
+
+1. 在测试包的打包命令中加入 `--mod-so build/starter-cpp/libark_starter_cpp.so`，使 Android 能在 APK 的 `lib/arm64-v8a/` 中找到库（见 [测试包打包步骤](SDK_TESTING_AND_FIX_SOP.md#24-apk-打包前-dex-bootstrap-与-loader-校验)）。
+2. 将 [mod.json](../tests/fixtures/starter_cpp_mod/mod.json) 放入加载器数据目录的 `mods/example.starter_cpp/`。清单中 `entry_script` 要与 APK 内的库名一致。基于模板开发时同步修改清单和 [plugin.cpp](../tests/fixtures/starter_cpp_mod/plugin.cpp) 中的 ID、版本及权限。
+3. 完整重启测试包。原生 Mod 在启动时加载，启用和停用也在重启后生效。查看 `C++ starter loaded`，切换场景后应看到场景名。
+
+```text
+adb logcat -s "ArkModLoader/example.starter_cpp:I"
+```
+
+`ark_mod_min_api_version`、`ark_mod_init` 和 `ark_mod_shutdown` 是原生插件的三个入口。模板在 `ark_mod_init` 绑定 `HostClient` 并持有 `ScopedSceneEnterSub`，在 `ark_mod_shutdown` 释放订阅后再重置客户端（参见 [C-ABI v2.0 约定](adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md)）。
+
+本地目录适合开发迭代；如需打包 `.amod` 安装包，可参考 [`.amod` 包规范](AMOD_PACKAGE_SPEC.md)。含原生库的 `.amod` 需要由具备原生代码授权的发布者密钥签名。

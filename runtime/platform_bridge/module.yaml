@@ -1,0 +1,28 @@
+# ArkModLoader Runtime Module Manifest (platform_bridge)
+schema_version: 1
+id: platform_bridge
+kind: kernel
+layer: kernel
+factory: create_platform_bridge_module
+required_in_safe_mode: true
+boot_phase: 0
+includes:
+  - runtime/platform_bridge/include
+sources:
+  - runtime/platform_bridge/platform_bridge_service.cpp
+  - runtime/platform_bridge/platform_bridge_module.cpp
+depends:
+  - isolation
+order_depends:
+  - director_tick
+extra_links:
+  - ark_data
+provided_capabilities:
+  - platform_bridge
+  - platform_jni_bridge
+  - revisioned_asset_store
+core_facets:
+  - mod_bus
+lua_registrars:
+  - platform
+  - import_assets

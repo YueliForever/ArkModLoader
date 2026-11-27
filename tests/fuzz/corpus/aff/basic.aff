@@ -1,0 +1,13 @@
+AudioOffset:12
+TimingPointDensityFactor:1.50
+-
+timing(0,180.00,4.00);
+(500,1);
+hold(1000,1500,2);
+arc(2000,3000,0.00,1.00,si,1.00,0.00,0,none,true)[arctap(2250),arctap(2750)];
+camera(3000,0.00,100.00,-50.00,0.00,0.00,0.00,qi,500);
+scenecontrol(3500,trackhide);
+timinggroup(noinput){
+  timing(0,120.00,4.00);
+  (4000,4);
+};

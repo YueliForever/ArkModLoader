@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "id": "demo.hitbox_visualizer",
+  "name": "音符判定框显示",
+  "version": "1.0.3",
+  "author": "ArkModLoader",
+  "description": "打歌时实时以 3D 透视投影绘制活跃 Tap、Hold、Arc、ArcTap 音符的逻辑判定盒，并支持显示 4K/6K 地面触控轨道区。",
+  "loader_api": "^1.2.0",
+  "type": "VIS",
+  "sandbox": false,
+  "priority": 40,
+  "entry_script": "main.lua",
+  "permissions": ["hud_overlay"]
+}

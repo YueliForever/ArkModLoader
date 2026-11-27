@@ -1,0 +1,569 @@
+# ArkModLoader SDK Contract IDL — Domain: partners
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: partners
+summary: "Custom Partners & Polymorphic CharacterAbility Skill Engine"
+stability: stable
+c_api:
+  header: ark_partner_api.h
+  guard: ARK_PARTNER_API_H
+  includes:
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: partners
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_PARTNER_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_PARTNER_API_NAME
+      value: "\"partners\""
+    - kind: macro
+      name: ARK_PARTNER_API_VERSION
+      value: "0x00010000u"
+    - kind: enum
+      name: ArkPartnerGaugeKind
+      values:
+        - name: ARK_GAUGE_NORMAL
+          value: "0"
+        - name: ARK_GAUGE_EASY
+          value: "1"
+        - name: ARK_GAUGE_HARD
+          value: "2"
+        - name: ARK_GAUGE_TEMPEST
+          value: "3"
+        - name: ARK_GAUGE_FATALIS
+          value: "4"
+        - name: ARK_GAUGE_OVERLOAD
+          value: "5"
+        - name: ARK_GAUGE_CUSTOM
+          value: "6"
+    - kind: struct
+      name: ArkPartnerVisualOverride
+      fields:
+        - name: official_partner_id
+          type: int32_t
+        - name: standing_art_path
+          type: "const char*"
+        - name: awakened_art_path
+          type: "const char*"
+        - name: icon_path
+          type: "const char*"
+        - name: cutin_image_path
+          type: "const char*"
+        - name: cutin_sfx_path
+          type: "const char*"
+        - name: display_name
+          type: "const char*"
+        - name: flavor_quote
+          type: "const char*"
+    - kind: struct
+      name: ArkCustomPartnerSpec
+      fields:
+        - name: id
+          type: "const char*"
+        - name: name
+          type: "const char*"
+        - name: title
+          type: "const char*"
+        - name: standing_art_path
+          type: "const char*"
+        - name: awakened_art_path
+          type: "const char*"
+        - name: icon_path
+          type: "const char*"
+        - name: cutin_image_path
+          type: "const char*"
+        - name: cutin_sfx_path
+          type: "const char*"
+        - name: skill_id
+          type: "const char*"
+        - name: skill_description
+          type: "const char*"
+        - name: awakened
+          type: int32_t
+        - name: frag_stat
+          type: float
+        - name: step_stat
+          type: float
+        - name: over_stat
+          type: float
+    - kind: struct
+      name: ArkCustomSkillSpec
+      fields:
+        - name: id
+          type: "const char*"
+        - name: name
+          type: "const char*"
+        - name: description
+          type: "const char*"
+        - name: gauge_kind
+          type: int32_t
+        - name: initial_hp
+          type: float
+        - name: max_hp
+          type: float
+        - name: clear_threshold
+          type: float
+        - name: fail_on_zero
+          type: int32_t
+        - name: hide_lifebar
+          type: int32_t
+        - name: max_pure_hp_delta
+          type: float
+        - name: pure_hp_delta
+          type: float
+        - name: far_hp_delta
+          type: float
+        - name: lost_hp_delta
+          type: float
+        - name: drain_hp_per_sec
+          type: float
+        - name: world_step_multiplier
+          type: float
+    - kind: struct
+      name: ArkSkillTickState
+      fields:
+        - name: time_ms
+          type: int32_t
+        - name: hp
+          type: float
+        - name: max_hp
+          type: float
+        - name: score
+          type: int32_t
+        - name: combo
+          type: int32_t
+        - name: max_pure
+          type: int32_t
+        - name: pure
+          type: int32_t
+        - name: far
+          type: int32_t
+        - name: lost
+          type: int32_t
+        - name: last_judge_type
+          type: int32_t
+        - name: last_early_late
+          type: int32_t
+        - name: elapsed_sec
+          type: float
+    - kind: struct
+      name: ArkSkillDecision
+      fields:
+        - name: hp_delta
+          type: float
+        - name: fail_now
+          type: int32_t
+        - name: trigger_cutin
+          type: int32_t
+        - name: cutin_caption
+          type: "const char*"
+    - kind: callback
+      name: ArkSkillJudgeFn
+      return_type: void
+      params: "const ArkSkillTickState* state, ArkSkillDecision* out_decision, void* user_data"
+    - kind: callback
+      name: ArkSkillTickFn
+      return_type: void
+      params: "float dt, const ArkSkillTickState* state, ArkSkillDecision* out_decision, void* user_data"
+    - kind: struct
+      name: ArkPartnerServiceStatus
+      fields:
+        - name: background_char_hooked
+          type: int32_t
+        - name: ability_vtable_hooked
+          type: int32_t
+        - name: hooked_ability_subclasses
+          type: uint32_t
+        - name: visual_overrides_count
+          type: uint32_t
+        - name: custom_partners_count
+          type: uint32_t
+        - name: custom_skills_count
+          type: uint32_t
+        - name: selected_custom_partner
+          type: char
+          array: "128"
+        - name: active_skill_id
+          type: char
+          array: "128"
+    - kind: api_table
+      name: ArkPartnerSkillAPI
+      methods:
+        - name: get_status
+          return_type: void
+          params: "ArkPartnerServiceStatus* out_status"
+          lua_equiv: ark.partners.status
+        - name: register_override
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkPartnerVisualOverride* spec"
+          lua_equiv: ark.partners.register_override
+        - name: unregister_override
+          return_type: int32_t
+          params: "const char* owner_mod_id, int32_t official_partner_id"
+          lua_equiv: ark.partners.unregister_override
+        - name: register_custom_partner
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkCustomPartnerSpec* spec"
+        - name: unregister_custom_partner
+          return_type: int32_t
+          params: "const char* owner_mod_id, const char* partner_id"
+        - name: select_custom_partner
+          return_type: int32_t
+          params: "const char* partner_id_or_null"
+          lua_equiv: ark.partners.select_custom
+        - name: register_skill
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkCustomSkillSpec* spec, ArkSkillJudgeFn on_judge, ArkSkillTickFn on_tick, void* user_data"
+          lua_equiv: ark.partners.register_skill
+        - name: unregister_skill
+          return_type: int32_t
+          params: "const char* owner_mod_id, const char* skill_id"
+          lua_equiv: ark.partners.unregister_skill
+        - name: set_active_skill
+          return_type: int32_t
+          params: "const char* skill_id_or_null"
+          lua_equiv: ark.partners.set_active_skill
+        - name: trigger_cutin
+          return_type: int32_t
+          params: "const char* image_path, const char* caption_utf8, const char* sfx_path, float duration_sec"
+          lua_equiv: ark.partners.trigger_cutin
+        - name: unregister_mod
+          return_type: void
+          params: "const char* owner_mod_id"
+lua:
+  codecs:
+    encoders:
+      - name: encode_custom_partner
+        source: extensions/partners/partners_lua_bridge.cpp
+        cpp_type: CustomPartnerSpec
+        fields:
+          - [string, id, id]
+          - [string, owner_mod_id, owner_mod_id]
+          - [string, name, name]
+          - [string, title, title]
+          - [string, standing_art_path, standing_art_path]
+          - [string, awakened_art_path, awakened_art_path]
+          - [string, icon_path, icon_path]
+          - [string, cutin_image_path, cutin_image_path]
+          - [string, cutin_sfx_path, cutin_sfx_path]
+          - [string, skill_id, skill_id]
+          - [string, skill_description, skill_description]
+          - [bool, awakened, awakened]
+          - [number, frag_stat, frag_stat]
+          - [number, step_stat, step_stat]
+          - [number, over_stat, over_stat]
+      - name: encode_skill_tick_state
+        source: extensions/partners/partners_lua_bridge.cpp
+        cpp_type: ArkSkillTickState
+        fields:
+          - [integer, time_ms, time_ms]
+          - [number, hp, hp]
+          - [number, max_hp, max_hp]
+          - [integer, score, score]
+          - [integer, combo, combo]
+          - [integer, max_pure, max_pure]
+          - [integer, pure, pure]
+          - [integer, far, far]
+          - [integer, lost, lost]
+          - [integer, judge_type, last_judge_type]
+          - [integer, early_late, last_early_late]
+          - [number, elapsed_sec, elapsed_sec]
+    decoders:
+      - name: decode_skill_decision
+        source: extensions/partners/partners_lua_bridge.cpp
+        cpp_type: SkillRuntimeDecision
+        fields:
+          - [float, hp_delta, hp_delta, 0.0]
+          - [bool, fail_now, fail_now, false]
+          - [bool, trigger_cutin, trigger_cutin, false]
+          - [string, cutin_caption, cutin_caption]
+          - [string, cutin_image, cutin_image]
+          - [string, cutin_sfx, cutin_sfx]
+  namespaces:
+    - path: partners
+      since: "0.6"
+      doc: "Custom partners, stat overrides, and polymorphic CharacterAbility hooks"
+      source_files:
+        - extensions/partners/partners_lua_bridge.cpp
+      c_abi_table: ArkPartnerSkillAPI
+      registrations:
+        - id: partners
+          source: extensions/partners/partners_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->ctx()"
+      functions:
+        - name: register_override
+          c_fn: lua_partners_register_override
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.register_override
+          bind:
+            method: register_override
+            args:
+              - - move
+                - - table_struct
+                  - 2
+                  - PartnerVisualOverride
+                  - - [arg_i32, 1, official_partner_id]
+                    - [owner, owner_mod_id]
+                    - [string, standing_art_path, standing_art_path]
+                    - [string, awakened_art_path, awakened_art_path]
+                    - [string, icon_path, icon_path]
+                    - [string, cutin_image_path, cutin_image_path]
+                    - [string, cutin_sfx_path, cutin_sfx_path]
+                    - [string, display_name, display_name]
+                    - [string, flavor_quote, flavor_quote]
+            result: bool
+        - name: unregister_override
+          c_fn: lua_partners_unregister_override
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.unregister_override
+          bind:
+            method: unregister_override
+            args: [[mod_id], [i32, 1]]
+            result: bool
+        - name: register_custom
+          c_fn: lua_partners_register_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          bind:
+            method: register_custom_partner
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - CustomPartnerSpec
+                  - - [owner, owner_mod_id]
+                    - [string, id, id]
+                    - [string, name, name]
+                    - [string, title, title]
+                    - [string, standing_art_path, standing_art_path]
+                    - [string, awakened_art_path, awakened_art_path]
+                    - [string, icon_path, icon_path]
+                    - [string, cutin_image_path, cutin_image_path]
+                    - [string, cutin_sfx_path, cutin_sfx_path]
+                    - [string, skill_id, skill_id]
+                    - [string, skill_description, skill_description]
+                    - [bool, awakened, awakened, false]
+                    - [float, frag_stat, frag_stat, 50.0]
+                    - [float, step_stat, step_stat, 50.0]
+                    - [float, over_stat, over_stat, 50.0]
+            result: bool
+        - name: unregister_custom
+          c_fn: lua_partners_unregister_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          bind:
+            method: unregister_custom_partner
+            args: [[mod_id], [string_view, 1]]
+            result: bool
+        - name: list_custom
+          c_fn: lua_partners_list_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          bind:
+            method: list_custom_partners
+            result: array
+            encoder: encode_custom_partner
+        - name: get_custom
+          c_fn: lua_partners_get_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          bind:
+            method: get_custom_partner
+            args: [[string_view, 1]]
+            result: optional_encoder
+            encoder: encode_custom_partner
+        - name: select_custom
+          c_fn: lua_partners_select_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.select_custom_partner
+          bind:
+            method: select_custom_partner
+            args: [[nil_or_string_view, 1]]
+            result: bool
+        - name: get_selected_custom
+          c_fn: lua_partners_get_selected_custom
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: experimental
+          auto_gate: false
+          bind:
+            method: selected_custom_partner_id
+            result: nonempty_string
+        - name: register_skill
+          c_fn: lua_partners_register_skill
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.register_skill
+          bind:
+            method: register_skill
+            needs_ctx: true
+            args:
+              - - move
+                - - table_struct
+                  - 1
+                  - CustomSkillSpec
+                  - - [owner, owner_mod_id]
+                    - [string, id, id]
+                    - [string, name, name]
+                    - [string, description, description]
+                    - - enum_map
+                      - gauge_kind
+                      - gauge_kind
+                      - easy: "cpp:ARK_GAUGE_EASY"
+                        hard: "cpp:ARK_GAUGE_HARD"
+                        tempest: "cpp:ARK_GAUGE_TEMPEST"
+                        fatalis: "cpp:ARK_GAUGE_FATALIS"
+                        overload: "cpp:ARK_GAUGE_OVERLOAD"
+                        custom: "cpp:ARK_GAUGE_CUSTOM"
+                      - "cpp:ARK_GAUGE_NORMAL"
+                    - [float, initial_hp, initial_hp, 0.0]
+                    - [float, max_hp, max_hp, 100.0]
+                    - [float, clear_threshold, clear_threshold, 70.0]
+                    - [bool, fail_on_zero, fail_on_zero, false]
+                    - [bool, hide_lifebar, hide_lifebar, false]
+                    - [float, max_pure_hp_delta, max_pure_hp_delta, 0.0]
+                    - [float, pure_hp_delta, pure_hp_delta, 0.0]
+                    - [float, far_hp_delta, far_hp_delta, 0.0]
+                    - [float, lost_hp_delta, lost_hp_delta, 0.0]
+                    - [float, drain_hp_per_sec, drain_hp_per_sec, 0.0]
+                    - [float, world_step_multiplier, world_step_multiplier, 1.0]
+                    - [callback_ref, on_judge, lua_on_judge]
+                    - [callback_ref, on_tick, lua_on_tick]
+            result: bool
+        - name: unregister_skill
+          c_fn: lua_partners_unregister_skill
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.unregister_skill
+          bind:
+            method: unregister_skill
+            args: [[mod_id], [string_view, 1]]
+            result: bool
+        - name: list_skills
+          c_fn: lua_partners_list_skills
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: list_skills
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, name, name]
+              - [string, description, description]
+              - [number, initial_hp, initial_hp]
+              - [number, max_hp, max_hp]
+              - [bool, fail_on_zero, fail_on_zero]
+        - name: set_active_skill
+          c_fn: lua_partners_set_active_skill
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.set_active_skill
+          bind:
+            method: set_active_skill
+            args: [[nil_or_string_view, 1]]
+            result: bool
+        - name: get_active_skill
+          c_fn: lua_partners_get_active_skill
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: active_skill_id
+            result: nonempty_string
+        - name: trigger_cutin
+          c_fn: lua_partners_trigger_cutin
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.trigger_cutin
+          bind:
+            method: trigger_cutin
+            args:
+              - [table_field, 1, image, string, ""]
+              - [table_field, 1, caption, string, ""]
+              - [table_field, 1, sfx, string, ""]
+              - [table_field, 1, duration, float, 1.35]
+            result: bool
+        - name: status
+          c_fn: lua_partners_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.6"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_status
+          bind:
+            method: status
+            result: record
+            fields:
+              - [bool, background_char_hooked, background_char_hooked]
+              - [bool, ability_vtable_hooked, ability_vtable_hooked]
+              - [integer, hooked_ability_subclasses, hooked_ability_subclasses]
+              - [integer, visual_overrides_count, visual_overrides_count]
+              - [integer, custom_partners_count, custom_partners_count]
+              - [integer, custom_skills_count, custom_skills_count]
+              - [string, selected_custom_partner, selected_custom_partner]
+              - [string, active_skill_id, active_skill_id]

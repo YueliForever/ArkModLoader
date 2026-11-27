@@ -1,0 +1,27 @@
+# ArkModLoader Runtime Module Manifest (anomaly)
+schema_version: 1
+id: anomaly
+kind: kernel
+layer: kernel
+factory: create_anomaly_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/anomaly_service/include
+sources:
+  - runtime/anomaly_service/anomaly_service.cpp
+  - runtime/anomaly_service/specialscene_manifest.cpp
+  - runtime/anomaly_service/anomaly_module.cpp
+public_depends:
+  - isolation
+public_links:
+  - ark_arcaea_bindings
+extra_links:
+  - ark_data
+requires_ports:
+  - ISandboxIsolationPort
+core_facets:
+  - hook
+  - rtti
+lua_registrars:
+  - anomaly

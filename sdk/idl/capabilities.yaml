@@ -1,0 +1,110 @@
+# ArkModLoader SDK Contract IDL — Domain: capabilities
+# Authoritative source for extensible string capability IDs service (ADR-004).
+
+domain: capabilities
+summary: "Extensible String Capability IDs & 32-bit Legacy Bitmask Projection Service (ark:capabilities)"
+stability: stable
+c_api:
+  header: ark_capabilities_api.h
+  guard: ARK_CAPABILITIES_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: capabilities
+  version: "1.0"
+  doc: |-
+    Extensible String Capability IDs ModBus service (`"ark"`, `"capabilities"`, ADR-004).
+    Discovered via `host->import_mod_api("ark", "capabilities", ARK_CAPABILITIES_API_VERSION, &exp)`.
+    Preserves `ArkCapabilityFlags` (32-bit) strictly as a compatibility projection.
+  declarations:
+    - kind: macro
+      name: ARK_CAPABILITIES_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_CAPABILITIES_API_NAME
+      value: "\"capabilities\""
+    - kind: macro
+      name: ARK_CAPABILITIES_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_CAP_ID_VFS_OVERLAY
+      value: "\"ark.cap.vfs_overlay\""
+    - kind: macro
+      name: ARK_CAP_ID_HUD_OVERLAY
+      value: "\"ark.cap.hud_overlay\""
+    - kind: macro
+      name: ARK_CAP_ID_CUSTOM_CHART
+      value: "\"ark.cap.custom_chart\""
+    - kind: macro
+      name: ARK_CAP_ID_TIMELINE_CONTROL
+      value: "\"ark.cap.timeline_control\""
+    - kind: macro
+      name: ARK_CAP_ID_ANOMALY_VISUAL
+      value: "\"ark.cap.anomaly_visual\""
+    - kind: macro
+      name: ARK_CAP_ID_STORY_SCRIPT
+      value: "\"ark.cap.story_script\""
+    - kind: macro
+      name: ARK_CAP_ID_LOCAL_IPC
+      value: "\"ark.cap.local_ipc\""
+    - kind: macro
+      name: ARK_CAP_ID_AUDIO_CONTROL
+      value: "\"ark.cap.audio_control\""
+    - kind: macro
+      name: ARK_CAP_ID_SONG_SELECT
+      value: "\"ark.cap.song_select\""
+    - kind: macro
+      name: ARK_CAP_ID_NET_OBSERVE
+      value: "\"ark.cap.net_observe\""
+    - kind: macro
+      name: ARK_CAP_ID_NET_ROUTE
+      value: "\"ark.cap.net_route\""
+    - kind: macro
+      name: ARK_CAP_ID_NATIVE_HOOK
+      value: "\"ark.cap.native_hook\""
+    - kind: macro
+      name: ARK_CAP_ID_PLATFORM_UI
+      value: "\"ark.cap.platform_ui\""
+    - kind: macro
+      name: ARK_CAP_ID_FILE_IMPORT
+      value: "\"ark.cap.file_import\""
+    - kind: macro
+      name: ARK_CAP_ID_COMMUNITY_SERVER
+      value: "\"ark.cap.community_server\""
+    - kind: callback
+      name: ArkCapabilityIdVisitor
+      return_type: bool
+      params: "const char* capability_id, void* user_data"
+    - kind: api_table
+      name: ArkCapabilitiesAPI
+      methods:
+        - name: has_mod_capability_id
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* capability_id"
+        - name: list_mod_capability_ids
+          return_type: size_t
+          params: "const ArkModContext* ctx, ArkCapabilityIdVisitor visitor, void* user_data"
+        - name: get_legacy_capability_mask
+          return_type: uint32_t
+          params: "const ArkModContext* ctx"
+        - name: normalize_capability_id
+          return_type: bool
+          params: "const char* name_or_id, char* out_buf, size_t out_cap"
+        - name: capability_id_to_legacy_flag
+          return_type: uint32_t
+          params: "const char* capability_id"
+        - name: legacy_flag_to_capability_id
+          return_type: "const char*"
+          params: "uint32_t single_flag"
+        - name: is_high_risk_capability_id
+          return_type: bool
+          params: "const char* capability_id"
+        - name: is_offline_sandbox_capability_id
+          return_type: bool
+          params: "const char* capability_id"
+lua:
+  namespaces: []

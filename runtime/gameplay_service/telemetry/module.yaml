@@ -1,0 +1,30 @@
+# ArkModLoader Runtime Module Manifest (telemetry)
+schema_version: 1
+id: telemetry
+kind: kernel
+layer: kernel
+factory: create_telemetry_module
+required_in_safe_mode: false
+boot_phase: 1
+includes:
+  - runtime/gameplay_service/telemetry/include
+sources:
+  - runtime/gameplay_service/gameplay_telemetry.cpp
+  - runtime/gameplay_service/telemetry_module.cpp
+depends:
+  - ui_bridge
+order_depends:
+  - director_tick
+public_links:
+  - ark_arcaea_bindings
+provides_ports:
+  - ITelemetryPort
+required_binding_keys:
+  - rtti:GameScene
+  - "symbol:GameModelDelegate::onNoteJudged thunk"
+  - "symbol:GameModelDelegate::onNoteMissed thunk"
+provided_capabilities:
+  - telemetry
+core_facets:
+  - hook
+  - rtti

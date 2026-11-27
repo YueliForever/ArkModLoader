@@ -1,0 +1,93 @@
+# ArkModLoader SDK Contract IDL — Domain: host_lua_bridge
+# Authoritative source for layered C-ABI header (ADR-004).
+
+domain: host_lua_bridge
+summary: "Layered Host Native-to-Lua Marshalling Bridge Service (ark:lua_bridge)"
+stability: stable
+c_api:
+  header: ark_host_lua_bridge_api.h
+  guard: ARK_HOST_LUA_BRIDGE_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: lua_bridge
+  version: "1.0"
+  doc: |-
+    Layered Host Native-to-Lua Bridge ModBus service (`"ark"`, `"lua_bridge"`, ADR-004).
+    Discovered via `host->import_mod_api("ark", "lua_bridge", ARK_HOST_LUA_BRIDGE_API_VERSION, &exp)`.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_LUA_BRIDGE_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_LUA_BRIDGE_API_NAME
+      value: "\"lua_bridge\""
+    - kind: macro
+      name: ARK_HOST_LUA_BRIDGE_API_VERSION
+      value: "0x00010000u"
+    - kind: api_table
+      name: ArkHostLuaBridgeAPI
+      methods:
+        - name: register_lua_namespace
+          return_type: bool
+          params: "const ArkModContext* ctx, const ArkNativeLuaNamespaceSpec* spec"
+        - name: unregister_lua_namespace
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* namespace_path"
+        - name: lua_create_table
+          return_type: ArkLuaTableHandle
+          params: "ArkLuaCallContext* call, size_t array_hint, size_t hash_hint"
+        - name: lua_table_get_field
+          return_type: bool
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table, const char* key, ArkValue* out_val"
+        - name: lua_table_set_field
+          return_type: bool
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table, const char* key, const ArkValue* val"
+        - name: lua_table_get_index
+          return_type: bool
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table, int64_t index, ArkValue* out_val"
+        - name: lua_table_set_index
+          return_type: bool
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table, int64_t index, const ArkValue* val"
+        - name: lua_table_length
+          return_type: size_t
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table"
+        - name: lua_table_foreach
+          return_type: bool
+          params: "ArkLuaCallContext* call, ArkLuaTableHandle table, ArkLuaTableEntryFn visitor, void* user_data"
+        - name: lua_push_result
+          return_type: bool
+          params: "ArkLuaCallContext* call, const ArkValue* val"
+        - name: lua_set_error
+          return_type: void
+          params: "ArkLuaCallContext* call, const char* message"
+        - name: lua_retain_callback
+          return_type: ArkLuaCallbackRef
+          params: "const ArkModContext* ctx, ArkLuaCallContext* call, ArkLuaCallbackRef transient_ref"
+        - name: lua_invoke_callback
+          return_type: bool
+          params: "const ArkModContext* ctx, ArkLuaCallbackRef cb_ref, ArkLuaInvokeSetupFn setup_args, void* setup_user_data"
+        - name: lua_invoke_callback_ex
+          return_type: bool
+          params: "const ArkModContext* ctx, ArkLuaCallbackRef cb_ref, ArkLuaInvokeSetupFn setup_args, void* setup_user_data, ArkLuaInvokeResultFn handle_results, void* result_user_data"
+        - name: lua_release_callback
+          return_type: void
+          params: "const ArkModContext* ctx, ArkLuaCallbackRef cb_ref"
+        - name: register_lua_scene_role
+          return_type: bool
+          params: "const ArkModContext* ctx, const ArkNativeLuaSceneRoleSpec* spec"
+        - name: unregister_lua_scene_role
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* role_name"
+        - name: register_lua_hook_payload
+          return_type: bool
+          params: "const ArkModContext* ctx, const ArkNativeLuaHookPayloadSpec* spec"
+        - name: unregister_lua_hook_payload
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* type_tag"
+lua:
+  namespaces: []

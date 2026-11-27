@@ -1,0 +1,597 @@
+#!/usr/bin/env python3
+"""
+ArkPatcher - Non-Root Android APK Packaging, Alignment, Bootstrap & Re-Signing CLI.
+
+Commands:
+  doctor           : Verify Android SDK build-tools (zipalign/apksigner/aapt2), NDK llvm-readelf & keytool
+  verify-loader    : Verify libarkloader.so is AArch64, 16KB page-aligned (0x4000), with clean exports
+  verify-extension : Verify standalone extension libark_*_ext.so is AArch64, 16KB-aligned, 3 C-ABI exports, zero libark* DT_NEEDED
+  inspect          : Inspect native libraries inside an APK
+  bootstrap-smali  : Emit AppActivity.<clinit> Smali snippet & standalone ArkLoaderInitProvider.java
+  build-bridge-dex : Compile ArkPlatformBridge.java into a standalone classes.dex via javac + d8
+  patch            : Inject libarkloader.so (+ optional native mods & platform bridge DEX) into an APK, zipalign & sign
+  patch-project    : Inject libarkloader.so (+ optional native mods & platform bridge DEX) into an unpacked APK project dir
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+SMALI_CLINIT_SNIPPET = """\
+# Insert inside low/moe/AppActivity.smali static constructor (<clinit>) right AFTER
+# loading "cocos2dcpp" so JNI_OnLoad(JavaVM*) runs with a valid JavaVM and Scoped Storage path:
+const-string v0, "arkloader"
+invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
+"""
+
+JAVA_INIT_PROVIDER = """\
+package moe.arkmodloader.bootstrap;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.net.Uri;
+import android.util.Log;
+
+/**
+ * Zero-touch non-root bootstrap ContentProvider for ArkModLoader.
+ * Register in AndroidManifest.xml with android:initOrder="50" if you prefer
+ * not to patch low.moe.AppActivity directly.
+ */
+public final class ArkLoaderInitProvider extends ContentProvider {
+    @Override
+    public boolean onCreate() {
+        try {
+            System.loadLibrary("cocos2dcpp");
+            System.loadLibrary("arkloader");
+            Log.i("ArkModLoader", "Bootstrap provider loaded libarkloader.so");
+        } catch (Throwable t) {
+            Log.e("ArkModLoader", "Bootstrap provider load failed", t);
+        }
+        return true;
+    }
+
+    @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
+    @Override public String getType(Uri u) { return null; }
+    @Override public Uri insert(Uri u, ContentValues v) { return null; }
+    @Override public int delete(Uri u, String s, String[] a) { return 0; }
+    @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+}
+"""
+
+
+def _sdk_root() -> Path:
+    return Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or r"D:\WorkingTable\AndroidSDK\Sdk")
+
+
+def find_build_tool(tool_name: str) -> Optional[Path]:
+    bt_root = _sdk_root() / "build-tools"
+    if not bt_root.is_dir():
+        return None
+    exts = [".exe", ".bat", ""] if os.name == "nt" else [""]
+    for ver in sorted(bt_root.iterdir(), reverse=True):
+        if not ver.is_dir():
+            continue
+        for ext in exts:
+            cand = ver / f"{tool_name}{ext}"
+            if cand.is_file():
+                return cand
+    return None
+
+
+def find_ndk_tool(tool_name: str) -> Optional[Path]:
+    ndk_root = _sdk_root() / "ndk"
+    if not ndk_root.is_dir():
+        return None
+    host_tag = "windows-x86_64" if os.name == "nt" else ("darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64")
+    ext = ".exe" if os.name == "nt" else ""
+    for ver in sorted(ndk_root.iterdir(), reverse=True):
+        cand = ver / "toolchains" / "llvm" / "prebuilt" / host_tag / "bin" / f"{tool_name}{ext}"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def verify_loader_so(loader_so: Path, verbose: bool = True) -> bool:
+    if not loader_so.is_file():
+        print(f"[ERROR] Loader .so not found: {loader_so}", file=sys.stderr)
+        return False
+    readelf = find_ndk_tool("llvm-readelf")
+    if not readelf:
+        print("[WARN] llvm-readelf not found; skipping ELF header verification")
+        return True
+
+    out = subprocess.check_output([str(readelf), "-h", "-l", "--dyn-syms", str(loader_so)], text=True)
+    is_aarch64 = "AArch64" in out
+    load_aligns = re.findall(r"^\s*LOAD\s+.*\s+(0x[0-9a-fA-F]+)\s*$", out, flags=re.MULTILINE)
+    all_16k = bool(load_aligns) and all(int(a, 16) >= 0x4000 for a in load_aligns)
+
+    exported = []
+    for line in out.splitlines():
+        if "GLOBAL DEFAULT" in line and " UND " not in line:
+            parts = line.split()
+            if parts:
+                exported.append(parts[-1])
+
+    has_jni = "JNI_OnLoad" in exported
+    has_api = "ark_get_host_api" in exported
+    clean_exports = set(exported) == {"JNI_OnLoad", "ark_get_host_api"}
+
+    if verbose:
+        print(f"=== Verify Loader: {loader_so} ({loader_so.stat().st_size:,} B) ===")
+        print(f"  ELF AArch64        : {'OK' if is_aarch64 else 'FAIL'}")
+        print(f"  16KB Page Aligned  : {'OK' if all_16k else 'FAIL'} ({load_aligns})")
+        print(f"  Exported Symbols   : {exported} ({'CLEAN' if clean_exports else 'CHECK'})")
+
+    return is_aarch64 and all_16k and has_jni and has_api
+
+
+def verify_extension_so(ext_so: Path, verbose: bool = True) -> bool:
+    if not ext_so.is_file():
+        print(f"[ERROR] Extension .so not found: {ext_so}", file=sys.stderr)
+        return False
+    readelf = find_ndk_tool("llvm-readelf")
+    if not readelf:
+        print("[WARN] llvm-readelf not found; skipping ELF header verification")
+        return True
+
+    out = subprocess.check_output([str(readelf), "-h", "-l", "-d", "--dyn-syms", str(ext_so)], text=True)
+    is_aarch64 = "AArch64" in out
+    load_aligns = re.findall(r"^\s*LOAD\s+.*\s+(0x[0-9a-fA-F]+)\s*$", out, flags=re.MULTILINE)
+    all_16k = bool(load_aligns) and all(int(a, 16) >= 0x4000 for a in load_aligns)
+
+    exported = []
+    for line in out.splitlines():
+        if "GLOBAL DEFAULT" in line and " UND " not in line:
+            parts = line.split()
+            if parts:
+                exported.append(parts[-1])
+
+    expected_exports = {"ark_mod_min_api_version", "ark_mod_init", "ark_mod_shutdown"}
+    clean_exports = set(exported) == expected_exports
+
+    needed = re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", out)
+    no_ark_link = not any(lib.startswith("libark") for lib in needed)
+
+    if verbose:
+        print(f"=== Verify Extension: {ext_so} ({ext_so.stat().st_size:,} B) ===")
+        print(f"  ELF AArch64        : {'OK' if is_aarch64 else 'FAIL'}")
+        print(f"  16KB Page Aligned  : {'OK' if all_16k else 'FAIL'} ({load_aligns})")
+        print(f"  Exported Symbols   : {sorted(exported)} ({'OK' if clean_exports else 'FAIL'})")
+        print(f"  DT_NEEDED Clean    : {'OK' if no_ark_link else 'FAIL'} ({needed})")
+
+    return is_aarch64 and all_16k and clean_exports and no_ark_link
+
+
+def cmd_doctor() -> int:
+    print("=== ArkPatcher Toolchain Check ===")
+    ok = True
+    for tool in ("zipalign", "apksigner", "aapt2", "d8"):
+        p = find_build_tool(tool)
+        print(f"  {tool:14s}: {p if p else 'MISSING'}")
+        if tool in ("zipalign", "apksigner", "aapt2") and not p:
+            ok = False
+    readelf = find_ndk_tool("llvm-readelf")
+    print(f"  {'llvm-readelf':14s}: {readelf if readelf else 'MISSING'}")
+    keytool = shutil.which("keytool")
+    print(f"  {'keytool':14s}: {keytool if keytool else 'MISSING'}")
+    return 0 if ok else 1
+
+
+def inspect_dex_bootstrap(zf: zipfile.ZipFile) -> Tuple[Optional[str], Optional[str]]:
+    """Returns (bootstrap_dex_name, bridge_dex_name) found in an APK's DEX entries."""
+    bootstrap_dex: Optional[str] = None
+    bridge_dex: Optional[str] = None
+    for item in zf.infolist():
+        if not re.fullmatch(r"classes\d*\.dex", item.filename):
+            continue
+        blob = zf.read(item.filename)
+        if bootstrap_dex is None and (b"arkloader\x00" in blob or b"ArkLoaderInitProvider" in blob):
+            bootstrap_dex = item.filename
+        if bridge_dex is None and b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" in blob:
+            bridge_dex = item.filename
+    return bootstrap_dex, bridge_dex
+
+
+def cmd_inspect(apk_path: Path) -> int:
+    if not apk_path.is_file():
+        print(f"[ERROR] APK not found: {apk_path}", file=sys.stderr)
+        return 1
+    with zipfile.ZipFile(apk_path, "r") as zf:
+        libs = [zi for zi in zf.infolist() if zi.filename.startswith("lib/")]
+        bs_dex, br_dex = inspect_dex_bootstrap(zf)
+        print(f"APK: {apk_path} ({apk_path.stat().st_size:,} bytes)")
+        print(f"DEX Bootstrap       : {bs_dex if bs_dex else 'MISSING (libarkloader.so will NOT load!)'}")
+        print(f"ArkPlatformBridge   : {br_dex if br_dex else 'absent'}")
+        print(f"Native libraries ({len(libs)}):")
+        for zi in sorted(libs, key=lambda x: x.filename):
+            comp = "STORED" if zi.compress_type == zipfile.ZIP_STORED else f"DEFLATE({zi.compress_type})"
+            print(f"  {zi.filename:48s} {zi.file_size:10,d} B  [{comp}]")
+    return 0
+
+
+def cmd_bootstrap_smali(out_dir: Optional[Path]) -> int:
+    if out_dir is None:
+        print("=== Option A: AppActivity.<clinit> Smali Injection ===")
+        print(SMALI_CLINIT_SNIPPET)
+        print("=== Option B: Standalone ContentProvider (Java) ===")
+        print(JAVA_INIT_PROVIDER)
+        return 0
+    out_dir.mkdir(parents=True, exist_ok=True)
+    smali_p = out_dir / "AppActivity_clinit_patch.smali"
+    java_p = out_dir / "ArkLoaderInitProvider.java"
+    smali_p.write_text(SMALI_CLINIT_SNIPPET, encoding="utf-8")
+    java_p.write_text(JAVA_INIT_PROVIDER, encoding="utf-8")
+    print(f"[WROTE] {smali_p}")
+    print(f"[WROTE] {java_p}")
+    return 0
+
+
+def find_android_jar() -> Optional[Path]:
+    plats = _sdk_root() / "platforms"
+    if not plats.is_dir():
+        return None
+    candidates = []
+    for p in plats.iterdir():
+        jar = p / "android.jar"
+        if jar.is_file():
+            m = re.search(r"android-(\d+)", p.name)
+            api = int(m.group(1)) if m else 0
+            candidates.append((api, jar))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    return candidates[0][1]
+
+
+def build_platform_bridge_dex(java_source: Path, out_dex: Path) -> bool:
+    javac = shutil.which("javac")
+    d8 = find_build_tool("d8")
+    android_jar = find_android_jar()
+    if not javac or not d8 or not android_jar:
+        print(
+            f"[ERROR] Missing toolchain for DEX build (javac={javac}, d8={d8}, android.jar={android_jar})",
+            file=sys.stderr,
+        )
+        return False
+    if not java_source.is_file():
+        print(f"[ERROR] Platform bridge Java source not found: {java_source}", file=sys.stderr)
+        return False
+
+    with tempfile.TemporaryDirectory(prefix="arkbridge_dex_") as tmp_str:
+        tmp = Path(tmp_str)
+        classes_dir = tmp / "classes"
+        dex_dir = tmp / "dex"
+        classes_dir.mkdir()
+        dex_dir.mkdir()
+        subprocess.run(
+            [
+                javac,
+                "-encoding",
+                "UTF-8",
+                "-source",
+                "1.8",
+                "-target",
+                "1.8",
+                "-cp",
+                str(android_jar),
+                "-d",
+                str(classes_dir),
+                str(java_source),
+            ],
+            check=True,
+        )
+        class_files = [str(p) for p in classes_dir.rglob("*.class")]
+        if not class_files:
+            print("[ERROR] javac produced no .class files", file=sys.stderr)
+            return False
+        subprocess.run(
+            [
+                str(d8),
+                "--min-api",
+                "24",
+                "--lib",
+                str(android_jar),
+                "--output",
+                str(dex_dir),
+                *class_files,
+            ],
+            check=True,
+        )
+        built_dex = dex_dir / "classes.dex"
+        if not built_dex.is_file():
+            print("[ERROR] d8 did not emit classes.dex", file=sys.stderr)
+            return False
+        out_dex.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built_dex, out_dex)
+        print(f"[DEX] Built ArkPlatformBridge DEX: {out_dex} ({out_dex.stat().st_size:,} B)")
+    return True
+
+
+def cmd_build_bridge_dex(java_source: Path, out_dex: Path) -> int:
+    return 0 if build_platform_bridge_dex(java_source, out_dex) else 1
+
+
+def cmd_patch_project(project_dir: Path, loader_so: Path, extra_mods: List[Path],
+                      bridge_dex: Optional[Path] = None) -> int:
+    if not project_dir.is_dir():
+        print(f"[ERROR] Project directory not found: {project_dir}", file=sys.stderr)
+        return 1
+    if not verify_loader_so(loader_so, verbose=True):
+        print("[ERROR] Loader ELF verification failed; aborting injection", file=sys.stderr)
+        return 1
+
+    abi_dir = project_dir / "lib" / "arm64-v8a"
+    abi_dir.mkdir(parents=True, exist_ok=True)
+    dst_loader = abi_dir / loader_so.name
+    shutil.copy2(loader_so, dst_loader)
+    print(f"[COPY] {loader_so} -> {dst_loader}")
+
+    for mod_so in extra_mods:
+        if not mod_so.is_file():
+            print(f"[ERROR] Mod .so not found: {mod_so}", file=sys.stderr)
+            return 1
+        dst_mod = abi_dir / mod_so.name
+        shutil.copy2(mod_so, dst_mod)
+        print(f"[COPY] {mod_so} -> {dst_mod}")
+
+    if bridge_dex is not None:
+        if not bridge_dex.is_file():
+            print(f"[ERROR] Bridge DEX not found: {bridge_dex}", file=sys.stderr)
+            return 1
+        next_idx = 2
+        while (project_dir / f"classes{next_idx}.dex").exists():
+            next_idx += 1
+        dst_dex = project_dir / f"classes{next_idx}.dex"
+        shutil.copy2(bridge_dex, dst_dex)
+        print(f"[COPY] {bridge_dex} -> {dst_dex}")
+
+    print("\n[NEXT] Ensure AppActivity.<clinit> (or ArkLoaderInitProvider) invokes System.loadLibrary(\"arkloader\").")
+    print(SMALI_CLINIT_SNIPPET)
+    return 0
+
+
+def ensure_debug_keystore(keystore_path: Path) -> Tuple[Path, str, str]:
+    alias = "arkdebug"
+    storepass = "arkmodloader"
+    if keystore_path.is_file():
+        return keystore_path, alias, storepass
+    keytool = shutil.which("keytool")
+    if not keytool:
+        raise RuntimeError("keytool not found in PATH; install JDK or provide --keystore")
+    keystore_path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            keytool,
+            "-genkeypair",
+            "-v",
+            "-keystore",
+            str(keystore_path),
+            "-storepass",
+            storepass,
+            "-keypass",
+            storepass,
+            "-alias",
+            alias,
+            "-keyalg",
+            "RSA",
+            "-keysize",
+            "2048",
+            "-validity",
+            "3650",
+            "-dname",
+            "CN=ArkModLoader Dev,O=ArkModLoader,C=US",
+        ],
+        check=True,
+    )
+    return keystore_path, alias, storepass
+
+
+def cmd_patch(
+    apk_path: Path,
+    loader_so: Path,
+    extra_mods: List[Path],
+    out_apk: Path,
+    keystore: Optional[Path],
+    ks_alias: str,
+    ks_pass: str,
+    bridge_dex: Optional[Path] = None,
+    allow_unbootstrapped: bool = False,
+) -> int:
+    zipalign = find_build_tool("zipalign")
+    apksigner = find_build_tool("apksigner")
+    if not zipalign or not apksigner:
+        print("[ERROR] Android build-tools (zipalign/apksigner) not found under ANDROID_HOME", file=sys.stderr)
+        return 1
+    if not apk_path.is_file():
+        print(f"[ERROR] Input APK not found: {apk_path}", file=sys.stderr)
+        return 1
+    if not verify_loader_so(loader_so, verbose=True):
+        print("[ERROR] Loader ELF verification failed; aborting APK patch", file=sys.stderr)
+        return 1
+
+    with zipfile.ZipFile(apk_path, "r") as zcheck:
+        bs_dex, _ = inspect_dex_bootstrap(zcheck)
+    if bs_dex is None:
+        msg = (
+            f"Input APK '{apk_path}' has NO arkloader DEX bootstrap "
+            "(AppActivity.<clinit> or ArkLoaderInitProvider). "
+            "Injecting libarkloader.so without a DEX bootstrap produces a silently unmodded APK!"
+        )
+        if not allow_unbootstrapped:
+            print(f"[ERROR] {msg}", file=sys.stderr)
+            print("[HINT] Use a pre-bootstrapped base APK, apply `bootstrap-smali`, or pass --allow-unbootstrapped.", file=sys.stderr)
+            return 1
+        print(f"[WARN] {msg} (--allow-unbootstrapped set)", file=sys.stderr)
+    else:
+        print(f"[CHECK] Verified DEX bootstrap in {bs_dex}")
+
+    inject_map = {f"lib/arm64-v8a/{loader_so.name}": loader_so}
+    for mod_so in extra_mods:
+        if not mod_so.is_file():
+            print(f"[ERROR] Mod .so not found: {mod_so}", file=sys.stderr)
+            return 1
+        inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
+
+    with tempfile.TemporaryDirectory(prefix="arkpatcher_") as tmp_str:
+        tmp = Path(tmp_str)
+        unsigned_apk = tmp / "unsigned.apk"
+        aligned_apk = tmp / "aligned.apk"
+
+        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(unsigned_apk, "w") as zout:
+            replace_dex_name = None
+            if bridge_dex is not None:
+                for item in zin.infolist():
+                    if re.fullmatch(r"classes\d*\.dex", item.filename):
+                        if b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" in zin.read(item.filename):
+                            replace_dex_name = item.filename
+                            break
+
+            for item in zin.infolist():
+                if item.filename.startswith("META-INF/") and (
+                    item.filename.endswith((".SF", ".RSA", ".DSA", ".EC")) or item.filename == "META-INF/MANIFEST.MF"
+                ):
+                    continue
+                if item.filename in inject_map:
+                    continue
+                if replace_dex_name and item.filename == replace_dex_name:
+                    continue
+                data = zin.read(item.filename)
+                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                zi.compress_type = item.compress_type
+                zi.external_attr = item.external_attr
+                zout.writestr(zi, data)
+
+            for arc_name, host_file in inject_map.items():
+                zout.write(host_file, arcname=arc_name, compress_type=zipfile.ZIP_STORED)
+                print(f"[INJECT] {arc_name} <- {host_file}")
+
+            if bridge_dex is not None:
+                if replace_dex_name:
+                    dex_arc = replace_dex_name
+                else:
+                    existing_names = {item.filename for item in zin.infolist()}
+                    dex_idx = 2
+                    while f"classes{dex_idx}.dex" in existing_names:
+                        dex_idx += 1
+                    dex_arc = f"classes{dex_idx}.dex"
+                zout.write(bridge_dex, arcname=dex_arc, compress_type=zipfile.ZIP_STORED)
+                print(f"[INJECT] {dex_arc} <- {bridge_dex}")
+
+        subprocess.run([str(zipalign), "-f", "-P", "16", "4", str(unsigned_apk), str(aligned_apk)], check=True)
+
+        if keystore is None:
+            ks_path, ks_alias, ks_pass = ensure_debug_keystore(Path("build/debug.keystore"))
+        else:
+            ks_path = keystore
+
+        out_apk.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                str(apksigner),
+                "sign",
+                "--ks",
+                str(ks_path),
+                "--ks-key-alias",
+                ks_alias,
+                "--ks-pass",
+                f"pass:{ks_pass}",
+                "--key-pass",
+                f"pass:{ks_pass}",
+                "--out",
+                str(out_apk),
+                str(aligned_apk),
+            ],
+            check=True,
+        )
+        subprocess.run([str(apksigner), "verify", "--print-certs", str(out_apk)], check=True)
+        print(f"[DONE] Signed patched APK written to: {out_apk}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ArkPatcher non-root Android APK repackager & signer")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor", help="Check Android SDK build-tools, NDK llvm-readelf and keytool")
+
+    p_ver = sub.add_parser("verify-loader", help="Verify libarkloader.so AArch64 ABI, 16KB align & exports")
+    p_ver.add_argument("loader", type=Path)
+
+    p_ext = sub.add_parser("verify-extension", help="Verify standalone extension .so AArch64 ABI, 16KB align, 3 exports & zero libark* DT_NEEDED")
+    p_ext.add_argument("extension", type=Path)
+
+    p_ins = sub.add_parser("inspect", help="Inspect native libraries inside an APK")
+    p_ins.add_argument("apk", type=Path)
+
+    p_bs = sub.add_parser("bootstrap-smali", help="Emit AppActivity.<clinit> smali & Java ContentProvider bootstrap")
+    p_bs.add_argument("--out-dir", type=Path, default=None)
+
+    default_bridge_java = Path(__file__).resolve().parents[2] / "platforms" / "android" / "java" / "org" / "arkmodloader" / "bridge" / "ArkPlatformBridge.java"
+
+    p_bd = sub.add_parser("build-bridge-dex", help="Compile ArkPlatformBridge.java into classes.dex")
+    p_bd.add_argument("--java", type=Path, default=default_bridge_java)
+    p_bd.add_argument("--out", required=True, type=Path)
+
+    p_proj = sub.add_parser("patch-project", help="Inject libarkloader.so into an unpacked APK project dir")
+    p_proj.add_argument("--project-dir", required=True, type=Path)
+    p_proj.add_argument("--loader", required=True, type=Path)
+    p_proj.add_argument("--mod-so", action="append", default=[], type=Path)
+    p_proj.add_argument("--bridge-dex", type=Path, default=None, help="Optional prebuilt ArkPlatformBridge DEX")
+    p_proj.add_argument("--with-platform-bridge", action="store_true", help="Compile & inject ArkPlatformBridge DEX")
+
+    p_pat = sub.add_parser("patch", help="Inject libarkloader.so (+ optional native mods), zipalign and sign")
+    p_pat.add_argument("--apk", required=True, type=Path, help="Input APK path")
+    p_pat.add_argument("--loader", required=True, type=Path, help="Path to built libarkloader.so")
+    p_pat.add_argument("--mod-so", action="append", default=[], type=Path, help="Optional native mod .so to bundle")
+    p_pat.add_argument("--bridge-dex", type=Path, default=None, help="Optional prebuilt ArkPlatformBridge DEX")
+    p_pat.add_argument("--with-platform-bridge", action="store_true", help="Compile & inject ArkPlatformBridge DEX")
+    p_pat.add_argument("--out", required=True, type=Path, help="Output signed APK path")
+    p_pat.add_argument("--keystore", type=Path, default=None, help="Optional custom keystore (.jks/.keystore)")
+    p_pat.add_argument("--alias", default="arkdebug", help="Keystore alias")
+    p_pat.add_argument("--pass", dest="ks_pass", default="arkmodloader", help="Keystore password")
+    p_pat.add_argument("--allow-unbootstrapped", action="store_true",
+                       help="Allow patching an APK whose DEX lacks System.loadLibrary(\"arkloader\")")
+
+    args = parser.parse_args()
+    if args.cmd == "doctor":
+        return cmd_doctor()
+    if args.cmd == "verify-loader":
+        return 0 if verify_loader_so(args.loader, verbose=True) else 1
+    if args.cmd == "verify-extension":
+        return 0 if verify_extension_so(args.extension, verbose=True) else 1
+    if args.cmd == "inspect":
+        return cmd_inspect(args.apk)
+    if args.cmd == "bootstrap-smali":
+        return cmd_bootstrap_smali(args.out_dir)
+    if args.cmd == "build-bridge-dex":
+        return cmd_build_bridge_dex(args.java, args.out)
+    if args.cmd == "patch-project":
+        bdex = args.bridge_dex
+        if args.with_platform_bridge and bdex is None:
+            bdex = Path("build/ark_platform_bridge.dex")
+            if not build_platform_bridge_dex(default_bridge_java, bdex):
+                return 1
+        return cmd_patch_project(args.project_dir, args.loader, args.mod_so, bdex)
+    if args.cmd == "patch":
+        bdex = args.bridge_dex
+        if args.with_platform_bridge and bdex is None:
+            bdex = Path("build/ark_platform_bridge.dex")
+            if not build_platform_bridge_dex(default_bridge_java, bdex):
+                return 1
+        return cmd_patch(args.apk, args.loader, args.mod_so, args.out, args.keystore, args.alias, args.ks_pass, bdex,
+                         allow_unbootstrapped=args.allow_unbootstrapped)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

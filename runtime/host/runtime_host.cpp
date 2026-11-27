@@ -1,0 +1,531 @@
+#include "host/runtime_host.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <unordered_set>
+#include <utility>
+
+#include "ark/core/binding_profile.hpp"
+#include "ark/core/trace_marker.hpp"
+#include "builtin_mod_bundle.hpp"
+#include "game/embedded_profile_source.hpp"
+#include "game/platform_bindings.hpp"
+#include "game/resolved_bindings.hpp"
+#include "host/kernel_modules.hpp"
+#include "host/registry_port.hpp"
+#include "host/script_debug_port.hpp"
+#include "host/vfs_cache_port.hpp"
+#include "lua_projection/lua_projection.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
+#include "safety_service/crash_guard.hpp"
+#include "script_host/lua_script_host.hpp"
+
+namespace ark::runtime {
+
+namespace {
+
+void default_ensure_dir(const std::string& path) {
+    if (path.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+}
+
+} // namespace
+
+RuntimeHost::RuntimeHost() = default;
+
+RuntimeHost::~RuntimeHost() {
+    shutdown();
+}
+
+RuntimeHost* RuntimeHost::active_instance() noexcept {
+    return core::ServiceInstanceSlot<RuntimeHost>::get();
+}
+
+RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
+    if (started_) return summary_;
+
+    core::ScopedTraceSection trace_boot("ark.boot");
+    const auto boot_t0 = std::chrono::steady_clock::now();
+    auto elapsed_us_since = [](std::chrono::steady_clock::time_point t) -> uint64_t {
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count());
+    };
+
+    summary_ = {};
+    runtime_ctx_ = {};
+    phase2_diagnostics_done_.store(false, std::memory_order_release);
+    if (!config.image || !config.hook_backend || !config.storage) {
+        summary_.error = "RuntimeHostConfig requires non-null image, hook_backend, and storage";
+        return summary_;
+    }
+
+    const bool defer_phase1 = config.defer_phase1_hooks_to_gl_ready;
+    const bool async_phase2 = config.async_phase2_diagnostics;
+
+    const std::string platform = config.platform.empty() ? "unknown" : std::move(config.platform);
+    const auto ensure_dir = config.ensure_dir ? std::move(config.ensure_dir) : default_ensure_dir;
+    auto_provision_builtin_manager_ = config.auto_provision_builtin_manager;
+    on_gl_ready_platform_cb_ = std::move(config.on_gl_ready_platform);
+    first_party_extensions_ = std::move(config.first_party_extensions);
+    open_first_party_extension_cb_ = std::move(config.open_first_party_extension);
+
+    mods_root_ = config.storage->mods_root_dir();
+    const std::string cache_dir = config.storage->cache_dir();
+    std::string base_files_dir = std::move(config.base_files_dir);
+    if (base_files_dir.empty()) {
+        base_files_dir = std::filesystem::path(mods_root_).parent_path().generic_string();
+    }
+    profiles_dir_ = config.profiles_dir.empty()
+        ? (std::filesystem::path(base_files_dir) / "profiles").generic_string()
+        : std::move(config.profiles_dir);
+    import_dir_ = base_files_dir + "/import";
+    const std::string staging_root = base_files_dir + "/cache/platform_staging";
+
+    for (const std::string& dir : {
+             base_files_dir, profiles_dir_, mods_root_, import_dir_,
+             base_files_dir + "/mod_data", base_files_dir + "/logs",
+             cache_dir, staging_root, staging_root + "/dropzone",
+             base_files_dir + "/ark_asset_store"}) {
+        ensure_dir(dir);
+    }
+
+    image_raw_ = config.image.get();
+    logger_raw_ = config.logger.get();
+
+    // 0. CrashGuard boot sentinel + optional platform crash signal handler
+    crash_guard_ = std::make_unique<CrashGuard>(cache_dir, logger_raw_);
+    const bool safe_mode = crash_guard_->begin_boot().safe_mode;
+    if (config.install_crash_signal_handler) {
+        config.install_crash_signal_handler(crash_guard_->crash_marker_path());
+    }
+
+    bool inline_hooks_ok = false;
+    if (!safe_mode) {
+        inline_hooks_ok = config.probe_inline_hooks
+            ? config.probe_inline_hooks(*config.hook_backend, logger_raw_)
+            : config.hook_backend->supports_strategy(core::HookStrategy::InlineCode);
+    }
+    if (config.native_bridge && logger_raw_) {
+        logger_raw_->log(inline_hooks_ok ? ARK_LOG_INFO : ARK_LOG_WARN, "RuntimeHost",
+                         inline_hooks_ok
+                             ? "x86_64 native bridge detected: inline ARM64 hook probe PASSED; full native hook suite active"
+                             : "x86_64 native bridge detected: inline ARM64 hook probe unavailable; VTable/VFS/UI/Lua active");
+    }
+
+    // 1. Initialize core ArkLoader, RTTI index & runtime BindingProfile (via injected IProfileSource)
+    const core::IProfileSource* profile_source =
+        config.profile_source ? config.profile_source : &bindings::arcaea_embedded_profile_source();
+    loader_ = std::make_unique<core::ArkLoader>(
+        std::move(config.image), std::move(config.hook_backend),
+        std::move(config.logger), std::move(config.storage));
+    loader_->set_base_files_dir(base_files_dir);
+    loader_->set_inline_hooking_enabled(inline_hooks_ok);
+    loader_->set_safe_mode(safe_mode);
+    loader_->set_profile_source(profile_source);
+
+    core::ProfileLoadResult profile_res;
+    bool healthy = false;
+    {
+        core::ScopedTraceSection trace_early("ark.boot.early_init");
+        const auto t_early = std::chrono::steady_clock::now();
+        healthy = loader_->early_init(
+            {},
+            [&](core::IBinaryImage& image, const core::RttiResolver& rtti) {
+                profile_res = core::BindingProfileLoader::load_for_image(
+                    image, platform, config.arch, profiles_dir_, logger_raw_, &rtti, profile_source);
+                image.set_binding_profile(profile_res.profile);
+            },
+            bindings::probe_arcaea_core_targets);
+        summary_.boot_timings.early_init_us = elapsed_us_since(t_early);
+    }
+    const auto& diag = loader_->diagnostics();
+
+    load_native_mod_cb_ = {};
+    if (healthy && config.create_native_plugin_loader) {
+        load_native_mod_cb_ = config.create_native_plugin_loader(*loader_);
+    }
+
+    summary_.healthy = healthy;
+    summary_.safe_mode = safe_mode;
+    summary_.native_bridge = config.native_bridge;
+    summary_.inline_hooks_ok = inline_hooks_ok;
+    summary_.build_id = diag.build_id;
+    summary_.binding_profile_id = profile_res.profile->profile_id;
+    summary_.binding_profile_source = profile_res.profile->source;
+
+    main_thread_ = std::make_unique<MainThreadDispatcher>(
+        MainThreadDispatcher::kDefaultMaxQueueSize, logger_raw_);
+    loader_facets_ = std::make_unique<core::LoaderCoreFacets>(*loader_);
+    modules_.bind_core_facets(loader_facets_->bundle());
+
+    runtime_ctx_.image = image_raw_;
+    runtime_ctx_.bindings = bindings::ResolvedBindings::from_profile(profile_res.profile.get(), diag.build_id);
+    runtime_ctx_.logger = logger_raw_;
+    runtime_ctx_.main_thread = main_thread_.get();
+    runtime_ctx_.events = &modules_.events();
+    runtime_ctx_.summary = &summary_;
+    runtime_ctx_.rtti_class_count = diag.total_rtti_classes;
+    runtime_ctx_.safe_mode = safe_mode;
+    runtime_ctx_.enforce_binding_coverage = config.enforce_binding_coverage;
+    runtime_ctx_.defer_phase1_hooks_to_gl_ready = defer_phase1;
+    runtime_ctx_.inline_hooks_available = inline_hooks_ok;
+    runtime_ctx_.native_bridge = config.native_bridge;
+    runtime_ctx_.native_plugins_available = static_cast<bool>(load_native_mod_cb_);
+    runtime_ctx_.platform = platform;
+    runtime_ctx_.build_id = diag.build_id;
+    runtime_ctx_.base_files_dir = std::move(base_files_dir);
+    runtime_ctx_.cache_dir = cache_dir;
+    runtime_ctx_.staging_root = staging_root;
+    runtime_ctx_.create_node_ops = std::move(config.create_node_ops);
+    runtime_ctx_.http_transport = std::move(config.http_transport);
+    runtime_ctx_.platform_adapters = std::move(config.platform_adapters);
+    runtime_ctx_.on_director_frame = [this](float dt) { handle_director_frame(dt); };
+    runtime_ctx_.on_gl_ready = [this]() { handle_gl_ready(); };
+
+    active_slot_guard_.bind(this);
+
+    // 1.5. Bind runtime-side C-ABI scene/frame event projection to TypedEventBus.
+    c_abi_events_.bind(modules_.events(), &loader_->scene_handles());
+    loader_->set_native_event_bridge(&c_abi_events_);
+
+    // 2. Register & start all kernel + optional extension modules in topological DAG order.
+    const bool kernel_ok = config.register_kernel_modules
+        ? config.register_kernel_modules(modules_, summary_.error)
+        : register_default_kernel_modules(modules_, summary_.error);
+    if (!kernel_ok || (config.register_extensions && !config.register_extensions(modules_, summary_.error))) {
+        summary_.healthy = false;
+        shutdown();
+        return summary_;
+    }
+
+    const auto mod_summary = modules_.start(runtime_ctx_);
+    summary_.modules_initialized = mod_summary.initialized;
+    summary_.modules_hooked = mod_summary.hooks_installed;
+    summary_.modules_degraded_bindings = mod_summary.skipped_missing_bindings;
+    summary_.modules_skipped_safe_mode = mod_summary.skipped_safe_mode;
+    summary_.boot_timings.binding_coverage_us = mod_summary.binding_coverage_us;
+    summary_.boot_timings.module_init_us = mod_summary.module_init_us;
+    summary_.boot_timings.phase0_hooks_us = mod_summary.phase0_hooks_us;
+    summary_.boot_timings.phase1_hooks_us = mod_summary.phase1_hooks_us;
+    summary_.boot_timings.phase2_hooks_us = mod_summary.phase2_hooks_us;
+    summary_.boot_timings.phase0_modules = mod_summary.phase0_modules;
+    summary_.boot_timings.phase1_modules = mod_summary.phase1_modules;
+    summary_.boot_timings.phase2_modules = mod_summary.phase2_modules;
+    summary_.boot_timings.phase0_hooked = mod_summary.phase0_hooked;
+    summary_.boot_timings.phase1_hooked = mod_summary.phase1_hooked;
+    summary_.boot_timings.phase2_hooked = mod_summary.phase2_hooked;
+    summary_.boot_timings.phase1_deferred_to_gl_ready = defer_phase1;
+    summary_.boot_timings.phase1_hooks_completed = !modules_.has_pending_deferred_hooks();
+    if (!mod_summary.ok) {
+        summary_.healthy = false;
+        summary_.error = mod_summary.error;
+        shutdown();
+        return summary_;
+    }
+
+    // 3. Wire LuaScriptHost (sharing ModuleRegistry's unified ServiceLocator) & HotReloadManager.
+    {
+        core::ScopedTraceSection trace_lua("ark.boot.script_host");
+        const auto t_lua = std::chrono::steady_clock::now();
+        wire_script_and_hot_reload();
+        summary_.boot_timings.script_host_us = elapsed_us_since(t_lua);
+    }
+
+    // 4. Finalize post-boot module readiness (HostProfile, settings.cfg load, C-ABI ModBus exports, events).
+    {
+        core::ScopedTraceSection trace_ready("ark.boot.runtime_ready");
+        const auto t_ready = std::chrono::steady_clock::now();
+        modules_.notify_runtime_ready(runtime_ctx_);
+        summary_.boot_timings.runtime_ready_us = elapsed_us_since(t_ready);
+    }
+
+    // 4.5. Load bundled first-party standalone C-ABI extensions & sync final CapabilityGraph.
+    {
+        core::ScopedTraceSection trace_ext("ark.boot.extensions");
+        const auto t_ext = std::chrono::steady_clock::now();
+        load_first_party_extensions();
+        sync_capability_graph_to_host();
+        summary_.boot_timings.extensions_us = elapsed_us_since(t_ext);
+    }
+
+    // 5. Load built-in + enabled user mods.
+    {
+        core::ScopedTraceSection trace_mods("ark.boot.initial_mods");
+        const auto t_mods = std::chrono::steady_clock::now();
+        summary_.reload = hot_reload_->load_initial_mods();
+        summary_.boot_timings.initial_mods_us = elapsed_us_since(t_mods);
+    }
+    pre_frame_ch_ = modules_.events().bind_channel<PreFrameEvent>();
+    frame_tick_ch_ = modules_.events().bind_channel<FrameTickEvent>();
+    post_frame_ch_ = modules_.events().bind_channel<PostFrameEvent>();
+
+    // 6. Boot-2 read-only diagnostics snapshot (strictly race-free against Boot-0/1 hooks).
+    run_phase2_diagnostics(async_phase2);
+
+    summary_.boot_timings.total_boot_us = elapsed_us_since(boot_t0);
+    started_ = true;
+    return summary_;
+}
+
+void RuntimeHost::wait_for_phase2_diagnostics() {
+    if (phase2_diagnostics_future_.valid()) {
+        phase2_diagnostics_future_.wait();
+        phase2_diagnostics_future_ = {};
+    }
+    if (phase2_diagnostics_done_.load(std::memory_order_acquire)) {
+        summary_.boot_timings.phase2_diagnostics_completed = true;
+    }
+}
+
+void RuntimeHost::run_phase2_diagnostics(bool async_mode) {
+    // Copy strictly immutable diagnostic state so optional background execution has zero shared
+    // mutable state with Boot-0/Boot-1 hooks, ModuleRegistry, or LuaScriptHost.
+    const CapabilityGraph graph_snapshot = summary_.capability_graph;
+    const std::string profile_id = summary_.binding_profile_id;
+    const std::string build_id = summary_.build_id;
+    auto* done_flag = &phase2_diagnostics_done_;
+    auto task = [graph_snapshot, profile_id, build_id, done_flag]() -> uint64_t {
+        core::ScopedTraceSection trace_diag("ark.boot.phase2_diagnostics");
+        const auto t0 = std::chrono::steady_clock::now();
+        size_t active_count = 0;
+        for (const auto& mod : graph_snapshot.modules) {
+            if (!is_activation_state_degraded(mod.state)) ++active_count;
+        }
+        (void)active_count;
+        (void)profile_id;
+        (void)build_id;
+        done_flag->store(true, std::memory_order_release);
+        return static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+    };
+
+    if (async_mode) {
+        phase2_diagnostics_future_ = std::async(std::launch::async, [task = std::move(task)]() mutable {
+            (void)task();
+        });
+    } else {
+        summary_.boot_timings.phase2_diagnostics_us = task();
+        summary_.boot_timings.phase2_diagnostics_completed = true;
+    }
+}
+
+void RuntimeHost::shutdown() {
+    wait_for_phase2_diagnostics();
+    active_slot_guard_.reset();
+
+    pre_frame_ch_ = {};
+    frame_tick_ch_ = {};
+    post_frame_ch_ = {};
+    host_subs_.clear();
+    if (main_thread_) main_thread_->clear();
+    hot_reload_.reset();
+    if (loader_) loader_->shutdown_native_mods();
+    if (loader_) loader_->set_native_event_bridge(nullptr);
+    c_abi_events_.unbind();
+    unload_first_party_extensions();
+    modules_.shutdown();
+
+    if (loader_) loader_->set_native_lua_bridge(nullptr);
+    lua_host_.reset();
+    if (loader_) loader_->shutdown();
+    modules_.clear();
+    loader_facets_.reset();
+    if (image_raw_) image_raw_->set_binding_profile(nullptr);
+    runtime_ctx_ = {};
+    started_ = false;
+    boot_marked_stable_ = false;
+}
+
+void RuntimeHost::handle_director_frame(float dt) {
+    core::ScopedTraceSection trace_frame("ark.frame");
+    pre_frame_ch_.publish(PreFrameEvent{dt});
+    if (main_thread_) {
+        core::ScopedTraceSection trace_drain("ark.frame.drain");
+        main_thread_->drain();
+    }
+    frame_tick_ch_.publish(FrameTickEvent{dt});
+    post_frame_ch_.publish(PostFrameEvent{dt});
+}
+
+void RuntimeHost::notify_gl_ready() {
+    handle_gl_ready();
+}
+
+void RuntimeHost::handle_gl_ready() {
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool had_deferred = modules_.has_pending_deferred_hooks();
+    if (on_gl_ready_platform_cb_) on_gl_ready_platform_cb_();
+    if (loader_) loader_->on_gl_ready();
+    modules_.notify_gl_ready(runtime_ctx_);
+    if (had_deferred) {
+        sync_capability_graph_to_host();
+    }
+    if (lua_host_) lua_host_->dispatch_gl_ready();
+    summary_.boot_timings.gl_ready_us = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+}
+
+void RuntimeHost::wire_script_and_hot_reload() {
+    ScriptHostConfig cfg;
+    cfg.mod_bus = &loader_->mod_bus();
+    cfg.logger = logger_raw_;
+    cfg.services = &modules_.services();
+    cfg.sandbox_mode = ARK_SANDBOX_STANDARD;
+    cfg.build_id = loader_->diagnostics().build_id;
+    cfg.loader_version = ARK_LOADER_VERSION;
+    lua_host_ = std::make_unique<LuaScriptHost>(std::move(cfg));
+    modules_.provide_service(lua_host_.get());
+    modules_.provide_port<IScriptDebugPort>(lua_host_.get());
+    if (loader_) {
+        loader_->set_native_lua_bridge(lua_host_.get());
+    }
+
+    register_kernel_lua_projections(modules_, *lua_host_);
+    modules_.register_lua_bindings(*lua_host_);
+
+    HotReloadConfig hrc;
+    hrc.mods_root_dir = mods_root_;
+    hrc.import_dir = import_dir_;
+    hrc.profiles_dir = profiles_dir_;
+    hrc.state_file_path = runtime_ctx_.base_files_dir + "/mods_state.dat";
+    if (auto_provision_builtin_manager_) {
+        hrc.provision_builtin_manager = [](std::string_view dir) {
+            return extract_builtin_mods(std::string(dir), false);
+        };
+        hrc.repair_builtin_manager_fonts = [](std::string_view manager_dir) {
+            return extract_builtin_manager_fonts(std::string(manager_dir), false);
+        };
+    }
+    if (load_native_mod_cb_) {
+        hrc.load_native_mod = load_native_mod_cb_;
+    }
+    if (loader_) {
+        hrc.shutdown_native_mod = [this](std::string_view mod_id) {
+            return loader_ && loader_->shutdown_native_mod(mod_id);
+        };
+    }
+    hrc.query_host_dependencies = [this]() -> std::vector<core::ProvidedDependency> {
+        std::vector<core::ProvidedDependency> out;
+        std::unordered_set<std::string> seen;
+        const auto& graph = modules_.capability_graph();
+        for (const auto& mf : first_party_extensions_) {
+            if (mf.id.empty() || !seen.insert(mf.id).second) continue;
+            core::ProvidedDependency dep{};
+            dep.id = mf.id;
+            dep.version = mf.version;
+            if (const auto* node = graph.find_module(mf.id)) {
+                dep.active = node->is_active();
+                dep.unavailable_reason = node->reason;
+                if (!dep.active && dep.unavailable_reason.empty()) {
+                    dep.unavailable_reason = std::string(module_activation_state_name(node->state));
+                }
+            } else {
+                dep.active = false;
+                dep.unavailable_reason = "First-party extension not loaded";
+            }
+            out.push_back(std::move(dep));
+        }
+        for (const auto& node : graph.modules) {
+            if (node.module_id.empty() || !seen.insert(node.module_id).second) continue;
+            core::ProvidedDependency dep{};
+            dep.id = node.module_id;
+            dep.version = core::ModManifest::current_loader_api_version();
+            dep.active = node.is_active();
+            dep.unavailable_reason = node.reason;
+            if (!dep.active && dep.unavailable_reason.empty()) {
+                dep.unavailable_reason = std::string(module_activation_state_name(node.state));
+            }
+            out.push_back(std::move(dep));
+        }
+        return out;
+    };
+    if (auto* vfs_cache = modules_.service<IVfsCachePort>()) {
+        hrc.purge_vfs_cache = [vfs_cache]() { vfs_cache->purge_cache(); };
+    }
+    hrc.on_capability_graph_changed = [this]() { sync_capability_graph_to_host(); };
+    hrc.vfs = &loader_->vfs();
+    hrc.module_registry = &modules_;
+    hrc.registry_port = modules_.service<IRegistryPort>();
+    hrc.main_thread = main_thread_.get();
+    hrc.script_engine = lua_host_.get();
+    hrc.crash_guard = crash_guard_.get();
+    hrc.logger = logger_raw_;
+    hot_reload_ = std::make_unique<HotReloadManager>(std::move(hrc));
+    modules_.provide_service(hot_reload_.get());
+
+    runtime_ctx_.effective_sandbox_mode = [this]() -> ArkSandboxMode {
+        return hot_reload_ ? hot_reload_->effective_sandbox_mode() : ARK_SANDBOX_STANDARD;
+    };
+
+    lua_host_->set_manager_bindings(hot_reload_.get(), crash_guard_.get());
+
+    // Project TypedEventBus lifecycle, domain & frame events onto LuaScriptHost and ArkLoader.
+    host_subs_.clear();
+    bind_kernel_lua_event_projections(modules_.events(), *lua_host_, host_subs_);
+    host_subs_.subscribe_raw<FrameTickEvent>(
+        modules_.events(),
+        [](void* ctx, const FrameTickEvent& ev) {
+            auto* self = static_cast<RuntimeHost*>(ctx);
+            if (self && self->lua_host_) self->lua_host_->dispatch_frame(ev.dt);
+        },
+        this,
+        event_priority::kFrameLuaProjection);
+    host_subs_.subscribe<SceneInitEvent>(
+        modules_.events(),
+        [this](const SceneInitEvent& ev) {
+            if (lua_host_) lua_host_->dispatch_scene_init(ev.scene.name, ev.scene.root);
+        },
+        event_priority::kSceneInitLuaProjection);
+    host_subs_.subscribe<PostSceneEnterEvent>(
+        modules_.events(),
+        [this](const PostSceneEnterEvent& ev) {
+            if (lua_host_) lua_host_->dispatch_scene_enter(ev.scene.name, ev.scene.root);
+            if (crash_guard_ && !boot_marked_stable_ && !crash_guard_->in_safe_mode() &&
+                (ev.scene.name == "MainMenuScene" || ev.scene.name == "SongSelectScene")) {
+                boot_marked_stable_ = true;
+                crash_guard_->mark_boot_stable();
+            }
+        },
+        event_priority::kPostSceneEnterLuaProjection);
+    host_subs_.subscribe<SceneExitPreEvent>(
+        modules_.events(),
+        [this](const SceneExitPreEvent& ev) {
+            if (lua_host_) lua_host_->dispatch_scene_exit(ev.scene.name, ev.scene.root);
+        },
+        event_priority::kSceneExitPreLuaProjection);
+    host_subs_.subscribe<SandboxChangedEvent>(
+        modules_.events(),
+        [this](const SandboxChangedEvent& ev) {
+            if (lua_host_) lua_host_->set_sandbox_mode(ev.mode);
+            if (loader_) loader_->set_sandbox_mode(ev.mode);
+        },
+        event_priority::kSandboxHostPropagation);
+    host_subs_.subscribe<ServerEnvironmentChangedEvent>(
+        modules_.events(),
+        [this](const ServerEnvironmentChangedEvent& ev) {
+            if (hot_reload_) {
+                hot_reload_->set_server_environment(ev.is_official, ev.network_mode, ev.connected_url);
+            }
+        });
+    host_subs_.subscribe<ModHighRiskEditEvent>(
+        modules_.events(),
+        [this](const ModHighRiskEditEvent& ev) {
+            if (hot_reload_) {
+                hot_reload_->report_mod_high_risk_edit(ev.mod_id, ev.reason);
+            }
+        });
+
+    hot_reload_->set_sandbox_changed_callback([this](ArkSandboxMode mode) {
+        modules_.notify_sandbox_changed(mode);
+    });
+
+    lua_host_->set_mod_error_callback([this](std::string_view mod_id, std::string_view err, bool fatal) {
+        if (!crash_guard_ || !hot_reload_) return;
+        if (crash_guard_->record_mod_error(mod_id, err, fatal)) {
+            hot_reload_->rollback_and_quarantine(mod_id, err);
+        }
+    });
+}
+
+} // namespace ark::runtime

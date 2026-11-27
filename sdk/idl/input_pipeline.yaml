@@ -1,0 +1,394 @@
+# ArkModLoader SDK Contract IDL — Domain: input_pipeline
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: input_pipeline
+summary: "Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration"
+stability: stable
+c_api:
+  header: ark_input_pipeline_api.h
+  guard: ARK_INPUT_PIPELINE_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: input_pipeline
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_INPUT_PIPELINE_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_INPUT_PIPELINE_API_NAME
+      value: "\"input_pipeline\""
+    - kind: macro
+      name: ARK_INPUT_PIPELINE_API_VERSION
+      value: "((1u << 16) | 0u)"
+    - kind: struct
+      name: ArkActiveFingerSample
+      fields:
+        - name: touch_id
+          type: int32_t
+        - name: reserved
+          type: uint32_t
+        - name: native_touch
+          type: "void*"
+        - name: screen_x
+          type: float
+        - name: screen_y
+          type: float
+        - name: sky_x
+          type: float
+        - name: sky_y
+          type: float
+        - name: ground_x
+          type: float
+        - name: ground_z
+          type: float
+        - name: has_sky
+          type: uint8_t
+        - name: has_ground
+          type: uint8_t
+        - name: pad
+          type: uint8_t
+          array: "2"
+    - kind: struct
+      name: ArkGestureRuleSpec
+      fields:
+        - name: logic_note
+          type: "void*"
+        - name: timing_ms
+          type: int32_t
+        - name: early_ms
+          type: int32_t
+        - name: late_ms
+          type: int32_t
+        - name: min_x
+          type: float
+        - name: max_x
+          type: float
+        - name: min_y
+          type: float
+        - name: max_y
+          type: float
+        - name: dir_x
+          type: float
+        - name: dir_y
+          type: float
+        - name: max_angle_deg
+          type: float
+        - name: min_displacement
+          type: float
+        - name: auto_settle
+          type: uint8_t
+        - name: judge_type
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "2"
+    - kind: struct
+      name: ArkDynamicAreaBounds
+      fields:
+        - name: active
+          type: uint8_t
+        - name: plane
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "2"
+        - name: min_x
+          type: float
+        - name: max_x
+          type: float
+        - name: min_v
+          type: float
+        - name: max_v
+          type: float
+    - kind: struct
+      name: ArkTimingWindowOverride
+      fields:
+        - name: max_pure_ms
+          type: int32_t
+        - name: pure_ms
+          type: int32_t
+        - name: far_ms
+          type: int32_t
+        - name: lost_ms
+          type: int32_t
+    - kind: callback
+      name: ArkActiveTouchMoveFn
+      return_type: void
+      params: "void* game_model, int32_t clock_ms, const ArkActiveFingerSample* fingers, size_t finger_count, void* user_data"
+    - kind: callback
+      name: ArkContinuousTickFn
+      return_type: void
+      params: "void* game_model, int32_t clock_ms, void* user_data"
+    - kind: callback
+      name: ArkGestureTriggeredFn
+      return_type: void
+      params: "void* game_model, void* logic_note, int32_t touch_id, int32_t clock_ms, int32_t delta_ms, void* user_data"
+    - kind: callback
+      name: ArkDynamicAreaEvalFn
+      return_type: bool
+      params: "void* logic_note, int32_t clock_ms, ArkDynamicAreaBounds* out_bounds, void* user_data"
+    - kind: api_table
+      name: ArkInputPipelineAPI
+      runtime_export: ARK_INPUT_PIPELINE_API
+      methods:
+        - name: is_ready
+          return_type: bool
+          params: void
+          lua_equiv: ark.input_pipeline.is_ready
+        - name: is_input_bypassed
+          return_type: bool
+          params: "void* game_model"
+        - name: register_touch_move_hook
+          return_type: uint64_t
+          params: "const char* mod_id, ArkActiveTouchMoveFn fn, void* user_data"
+        - name: register_continuous_hook
+          return_type: uint64_t
+          params: "const char* mod_id, ArkContinuousTickFn fn, void* user_data"
+        - name: register_gesture_rule
+          return_type: uint64_t
+          params: "const char* mod_id, const ArkGestureRuleSpec* spec, ArkGestureTriggeredFn on_trigger, void* user_data"
+          lua_equiv: ark.input_pipeline.register_gesture_rule
+        - name: register_dynamic_area
+          return_type: uint64_t
+          params: "const char* mod_id, void* logic_note, ArkDynamicAreaEvalFn evaluator, void* user_data"
+          lua_equiv: ark.input_pipeline.register_dynamic_area
+        - name: set_arctap_horizontal_span
+          return_type: bool
+          params: "const char* mod_id, void* logic_arctap, float center_x, float half_width_px"
+          lua_equiv: ark.input_pipeline.set_arctap_horizontal_span
+        - name: set_autoplay
+          return_type: bool
+          params: "const char* mod_id, bool enabled, int32_t target_delta_ms"
+          lua_equiv: ark.input_pipeline.set_autoplay
+        - name: set_timing_window_override
+          return_type: bool
+          params: "const char* mod_id, const ArkTimingWindowOverride* win"
+        - name: clear_timing_window_override
+          return_type: bool
+          params: "const char* mod_id"
+        - name: settle_note_judge
+          return_type: bool
+          params: "void* game_model, void* logic_note, int32_t judge_type, int32_t early_late, int32_t hit_time_ms"
+        - name: settle_note_miss
+          return_type: bool
+          params: "void* game_model, void* logic_note"
+        - name: unregister_callback
+          return_type: bool
+          params: "const char* mod_id, uint64_t handle"
+        - name: unregister_mod
+          return_type: void
+          params: "const char* mod_id"
+lua:
+  codecs:
+    encoders:
+      - name: encode_active_finger
+        source: runtime/lua_projection/input_pipeline_lua_bind.cpp
+        cpp_type: ArkActiveFingerSample
+        fields:
+          - [integer, touch_id, touch_id]
+          - [number, screen_x, screen_x]
+          - [number, screen_y, screen_y]
+          - [bool, has_sky, has_sky]
+          - [cond_field, sky_x, has_sky, number, sky_x]
+          - [cond_field, sky_y, has_sky, number, sky_y]
+          - [bool, has_ground, has_ground]
+          - [cond_field, ground_x, has_ground, number, ground_x]
+          - [cond_field, ground_z, has_ground, number, ground_z]
+    decoders:
+      - name: decode_gesture_rule_spec
+        source: runtime/lua_projection/input_pipeline_lua_bind.cpp
+        cpp_type: ArkGestureRuleSpec
+        fields:
+          - [i32, timing_ms, timing_ms, 0]
+          - [i32, early_ms, early_ms, 100]
+          - [i32, late_ms, late_ms, 100]
+          - [float, min_x, min_x, -850.0]
+          - [float, max_x, max_x, 850.0]
+          - [float, min_y, min_y, -400.0]
+          - [float, max_y, max_y, 900.0]
+          - [float, dir_x, dir_x, 0.0]
+          - [float, dir_y, dir_y, 0.0]
+          - [float, max_angle_deg, max_angle_deg, 45.0]
+          - [float, min_displacement, min_displacement, 106.0]
+  namespaces:
+    - path: input_pipeline
+      since: "0.5"
+      doc: "Multi-touch gesture recognizers and dynamic hitboxes"
+      source_files:
+        - runtime/lua_projection/input_pipeline_lua_bind.cpp
+      c_abi_table: ArkInputPipelineAPI
+      registrations:
+        - id: input_pipeline
+          source: runtime/lua_projection/input_pipeline_lua_bind.cpp
+      functions:
+        - name: is_ready
+          bind:
+            service: AdvancedInputService
+            method: is_installed
+            result: bool
+          c_fn: lua_input_pipeline_is_ready
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkInputPipelineAPI.is_ready
+        - name: status
+          bind:
+            service: AdvancedInputService
+            method: status
+            missing_record_fields:
+              - [bool, installed, false]
+            result: record
+            fields:
+              - [bool, installed, installed]
+              - [bool, touch_move_hooked, touch_move_hooked]
+              - [bool, continuous_hooked, continuous_hooked]
+              - [bool, arctap_hit_hooked, arctap_hit_hooked]
+              - [bool, autoplay_active, autoplay_active]
+              - [bool, timing_override_active, timing_override_active]
+              - [integer, gesture_rule_count, gesture_rule_count]
+              - [integer, dynamic_area_count, dynamic_area_count]
+              - [integer, touch_move_hook_count, touch_move_hook_count]
+              - [integer, continuous_hook_count, continuous_hook_count]
+          c_fn: lua_input_pipeline_status
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: register_gesture_rule
+          c_fn: lua_input_pipeline_register_gesture_rule
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkInputPipelineAPI.register_gesture_rule
+        - name: register_dynamic_area
+          c_fn: lua_input_pipeline_register_dynamic_area
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkInputPipelineAPI.register_dynamic_area
+        - name: set_arctap_horizontal_span
+          c_fn: lua_input_pipeline_set_arctap_horizontal_span
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+          c_equiv: ArkInputPipelineAPI.set_arctap_horizontal_span
+        - name: on_touch_move
+          c_fn: lua_input_pipeline_on_touch_move
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: get_active_fingers
+          bind:
+            service: AdvancedInputService
+            method: active_fingers
+            result: array
+            encoder: encode_active_finger
+          c_fn: lua_input_pipeline_get_active_fingers
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: on_continuous_tick
+          c_fn: lua_input_pipeline_on_continuous_tick
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: experimental
+          auto_gate: false
+        - name: set_autoplay
+          bind:
+            service: "AdvancedInputService"
+            method: "set_autoplay"
+            args:
+              - ["owner"]
+              - ["bool", 1]
+              - ["i32", 2, 0]
+            read_order: [2, 3, 1]
+            before_service: 2
+            result: "bool"
+          c_fn: lua_input_pipeline_set_autoplay
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkInputPipelineAPI.set_autoplay
+        - name: set_timing_windows
+          bind:
+            service: AdvancedInputService
+            method: set_timing_window_override
+            args:
+              - [owner]
+              - - table_struct
+                - 1
+                - ArkTimingWindowOverride
+                - - [i32, max_pure_ms, max_pure_ms, 25]
+                  - [i32, pure_ms, pure_ms, 50]
+                  - [i32, far_ms, far_ms, 100]
+                  - [i32, lost_ms, lost_ms, 120]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_input_pipeline_set_timing_windows
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: clear_timing_windows
+          bind:
+            service: AdvancedInputService
+            method: clear_timing_window_override
+            args:
+              - [owner]
+            result: bool
+          c_fn: lua_input_pipeline_clear_timing_windows
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false
+        - name: unregister
+          bind:
+            service: "AdvancedInputService"
+            method: "unregister_callback"
+            args:
+              - ["owner"]
+              - ["u64", 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: "bool"
+          c_fn: lua_input_pipeline_unregister
+          capability: ARK_CAP_CUSTOM_CHART
+          tier: offline
+          thread: main_gl
+          since: "0.5"
+          stability: stable
+          auto_gate: false

@@ -1,0 +1,1460 @@
+{
+  "facts_schema": 1,
+  "non_proprietary_notice": "Contains structural binding counts, RTTI symbol names, vtable slot counts, and one-way SHA-256 prologue digests only. Contains ZERO proprietary machine-code bytes.",
+  "profile_id": "android-arm64-831159a0",
+  "platform": "android-arm64",
+  "arch": "arm64-v8a",
+  "build_id": "831159a0f34cdb35295c9c190968ac75686ed23c",
+  "baseline_elf_sha256": "96aba65cdb0c6a34c9b9777ebb2722cddaf66e1d9e8d60ffca22cb6e3069d782",
+  "layout_digest_sha256": "eda9c096a2d9e8e5d994a95f03cfb5f9f38ff81244f4ca31906e90544fc71387",
+  "counts": {
+    "total_rtti_classes": 1082,
+    "special_scene_count": 30,
+    "core_target_names": 68,
+    "vn_script_classes": 17,
+    "profile_symbols": 191,
+    "code_patches": 4,
+    "vtable_slots": 167,
+    "struct_offsets": 335,
+    "data_rvas": 23,
+    "inline_hooked_entries": 9,
+    "relocation_seeds": 3
+  },
+  "rtti_classes": {
+    "AppDelegate": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 13
+    },
+    "AudioManager": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "BackgroundCharacter": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 198
+    },
+    "BackgroundImage": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 198
+    },
+    "BackgroundLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 198
+    },
+    "ChapterSelectScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 164
+    },
+    "CharaV2StoryCell": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 204
+    },
+    "Character": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "CharacterAbility": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 37
+    },
+    "CourseCardNode": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 161
+    },
+    "CourseDetails": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "CourseGameResultScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "CourseSelectScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 186
+    },
+    "CutinEffectLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "FinaleSongIntroLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 199
+    },
+    "GameModel": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 4
+    },
+    "GameScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 169
+    },
+    "GameSceneVisualControlHandler": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 161
+    },
+    "GameTimeline": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "HiddenSongIntroLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 199
+    },
+    "LogicCameraControl": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 10
+    },
+    "LogicChart": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "LogicSceneControl": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 10
+    },
+    "MainMenuScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 177
+    },
+    "MapScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 166
+    },
+    "MapSelectScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 178
+    },
+    "N10cocostudio22BinLocalizationManagerE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 4
+    },
+    "N7cocos2d10GLViewImplE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 33
+    },
+    "N7cocos2d11ApplicationE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 13
+    },
+    "N7cocos2d16FileUtilsAndroidE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 53
+    },
+    "N7cocos2d19DisplayLinkDirectorE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 9
+    },
+    "N7cocos2d9FileUtilsE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 53
+    },
+    "N9moFileLib21moFileReaderSingletonE": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 6
+    },
+    "NormalGameResultScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "OngoingCourseState": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "PackListLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 208
+    },
+    "PackSelectionCell": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 207
+    },
+    "ParallelEventLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "ParallelGameResultScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "PartnerSelectDialog": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "PartnerSelectExpandedViewLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "PartnerSelectListView": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 249
+    },
+    "PauseLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 198
+    },
+    "ScoreState": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "SelectedSongLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 199
+    },
+    "SettingsLayerV2": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "SongListLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 262
+    },
+    "SongSelectScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "SongSelectionCell": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 205
+    },
+    "StartScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 166
+    },
+    "StoryAct": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "StoryActOverviewLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 214
+    },
+    "StoryActSelectionLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 214
+    },
+    "StoryEntry": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "StoryEntryNode": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "StoryLayerV2": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "StoryPathV2": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "StoryProgressNode": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 161
+    },
+    "StorySceneV2": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 170
+    },
+    "StoryTitleButton": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 2
+    },
+    "StoryV2CharaDialog": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 214
+    },
+    "TopBar": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 163
+    },
+    "TrackBase": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    },
+    "TrackLayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "UILayer": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 197
+    },
+    "VNScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 164
+    },
+    "VNScript": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptAuto": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptAutoLegacy": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptHide": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptHideTextBox": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptMove": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptPlay": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptPlayGame": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptSay": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptSayLegacy": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptScale": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptShow": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptStop": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptStopGame": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptUnloadTextures": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptVolume": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptVolumeGame": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "VNScriptWait": {
+      "category": "vn_command",
+      "present": true,
+      "vfunc_count": 3
+    },
+    "WorldGameResultScene": {
+      "category": "core",
+      "present": true,
+      "vfunc_count": 162
+    }
+  },
+  "verified_entries": {
+    "AdvancedInput::arctap_judge_call_site": {
+      "rva": "0x17c0ca4",
+      "prologue_sha256": "e9f54d8a53f6e589e095d88c4187c6cd8f51d2368ec3b0c051c7843d494638cb",
+      "inline_safe": true
+    },
+    "AffTokenizer::parse": {
+      "rva": "0xc2d1e8",
+      "prologue_sha256": "799dc0c2d6ce5ec557e368fd024706da48163f4a6e93df4802a84020a106e1f3",
+      "inline_safe": true
+    },
+    "AudioManager::playSfx": {
+      "rva": "0xe34598",
+      "prologue_sha256": "faf8fbf0a339755d7cbcc7785e0165028c6fdccd9a1e0a483526f68f9e05e44a",
+      "inline_safe": true
+    },
+    "CSLoader::createNode": {
+      "rva": "0x11d8a54",
+      "prologue_sha256": "f00bb7b191248fd64305d9f16b600314f763c7fc8b267d59569cbb7c120c7974",
+      "inline_safe": true
+    },
+    "CSLoader::getInstance": {
+      "rva": "0xcf7d90",
+      "prologue_sha256": "3773ff3c5ca2c2ab1d0429f81a99306ad674a811b7c6e5d8ca525aa345863c46",
+      "inline_safe": true
+    },
+    "CameraController::reset": {
+      "rva": "0xf03a6c",
+      "prologue_sha256": "363442ae56c961e39e7982af0ac0953c8ffca7786a8aecf8f615a0340e026985",
+      "inline_safe": true
+    },
+    "ChartCompile::aff_parse": {
+      "rva": "0xc2d1e8",
+      "prologue_sha256": "799dc0c2d6ce5ec557e368fd024706da48163f4a6e93df4802a84020a106e1f3",
+      "inline_safe": true
+    },
+    "ChartCompile::arc_material": {
+      "rva": "0x10251c0",
+      "prologue_sha256": "7512093707783d4263121e23fd604fcb71ae05d3351a81dc64f6898df0a188fd",
+      "inline_safe": true
+    },
+    "ChartCompile::arc_mesh_init": {
+      "rva": "0x14b0d84",
+      "prologue_sha256": "8edc0313bdc20e74f9f4d77f84fc1eb844e5b7cb8261e5286526b1e2f906e469",
+      "inline_safe": true
+    },
+    "ChartCompile::arctap_position": {
+      "rva": "0x19b1e24",
+      "prologue_sha256": "9471ae930c5debf87db6b1034bd5fb48ff2e43b26ba34c11d68620540ee25c11",
+      "inline_safe": true
+    },
+    "ChartCompile::ast_destroy": {
+      "rva": "0x11c418c",
+      "prologue_sha256": "01d21dd84c45f826f89d5746a9bf3478923640c4f490181ff752b3a1b6862202",
+      "inline_safe": true
+    },
+    "ChartCompile::authored_arctap_gate": {
+      "rva": "0xfb7220",
+      "prologue_sha256": "fbc5dfc6035ba678c563a22be5f397781c4f31e67eab5cab3b6d65037b358743",
+      "inline_safe": true
+    },
+    "ChartCompile::camera_control_gate": {
+      "rva": "0xfb6794",
+      "prologue_sha256": "acaa0e9d0c68f639991d75b4dc5a3da993af8a4c75da475507d801cc2aaa337a",
+      "inline_safe": true
+    },
+    "ChartCompile::chart_destroy": {
+      "rva": "0xc908ac",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "ChartCompile::get_or_create_arc_group": {
+      "rva": "0xbc72cc",
+      "prologue_sha256": "faf8fbf0a339755d7cbcc7785e0165028c6fdccd9a1e0a483526f68f9e05e44a",
+      "inline_safe": true
+    },
+    "ChartCompile::logic_factory": {
+      "rva": "0xfb4c60",
+      "prologue_sha256": "93e035f2b9efa0952b23c878e11a3fdb20f32bd8b3fe5b9b96e802e23da7a08f",
+      "inline_safe": true
+    },
+    "ChartCompile::note_pos_resolve": {
+      "rva": "0x16fa8ac",
+      "prologue_sha256": "4fb1d840a68d2fb94529b929105865e038976ede190489cbbc203d5aaabe38ff",
+      "inline_safe": true
+    },
+    "ChartCompile::parse_ast": {
+      "rva": "0x195cfcc",
+      "prologue_sha256": "103960f4a6c8fe38fe4cd73217d1644eaa82df116ba272c235e98698fee3b5f7",
+      "inline_safe": true
+    },
+    "ChartCompile::parse_group": {
+      "rva": "0x15e41e8",
+      "prologue_sha256": "0b3ac303db9fe3a8c7434534030ca7668d4e7d84d6a896c3ff32e9b79baa792f",
+      "inline_safe": true
+    },
+    "ChartCompile::parse_note": {
+      "rva": "0x169c0dc",
+      "prologue_sha256": "a9e173c7cb1098c8f649c4d051c8284504512542d4e0aa337d785b5527df9082",
+      "inline_safe": true
+    },
+    "ChartCompile::parse_statement": {
+      "rva": "0x1acd8f8",
+      "prologue_sha256": "678076dcebd45809617481c463e518663dfe5db67a9313fc0309b7a2a11fdb61",
+      "inline_safe": true
+    },
+    "ChartCompile::ref_autorelease": {
+      "rva": "0x19204d0",
+      "prologue_sha256": "d71b94d7b7653e11c1fd6116431f898f536ba6dc31cfc793097a635aa2da9986",
+      "inline_safe": true
+    },
+    "ChartCompile::render_arctap_ctor": {
+      "rva": "0x10cd2f4",
+      "prologue_sha256": "dcb9b51de1f3d9f58cdd0fe1b6d03c4e41cf4345af9d0fa7bdd4afc99dd56a52",
+      "inline_safe": true
+    },
+    "ChartCompile::render_factory": {
+      "rva": "0x126a358",
+      "prologue_sha256": "4d3d7ffebfe9e3d9fbb736008495f173960dd8197dcf5fd1a1fedd41c95d6b7b",
+      "inline_safe": true
+    },
+    "ChartCompile::scenecontrol_gate": {
+      "rva": "0xfb638c",
+      "prologue_sha256": "21320b0f9c1bf2cb1c79406a17f699d3198621f7969e0fd715287a04c673c140",
+      "inline_safe": true
+    },
+    "ChartCompile::string_split": {
+      "rva": "0xe40e8c",
+      "prologue_sha256": "7512093707783d4263121e23fd604fcb71ae05d3351a81dc64f6898df0a188fd",
+      "inline_safe": true
+    },
+    "ChartCompile::timing_event_ctor": {
+      "rva": "0xb866b0",
+      "prologue_sha256": "c2705b5595b658d966f52ef592f1d855a668a327fcc6a2363575b109bdeb191b",
+      "inline_safe": true
+    },
+    "ChartCompile::timing_event_init": {
+      "rva": "0x858f58",
+      "prologue_sha256": "ed22c5762d8a6d2c151893ef84d388f212b032b0bb2e200a2747a636e77d5132",
+      "inline_safe": true
+    },
+    "ChartCompile::timing_vec_push": {
+      "rva": "0xa92f10",
+      "prologue_sha256": "f038f03ef211e25152056b99d26d290f5ca7c195e5e7aa8b3b5a8fac4d2242fd",
+      "inline_safe": true
+    },
+    "ChartCompile::token_expect": {
+      "rva": "0x9cb3dc",
+      "prologue_sha256": "b4b5559624e3beac2c5c6938689f3be17a33f87a225bbf909fc78f9093f8cd1b",
+      "inline_safe": true
+    },
+    "ChartCompile::token_read_float": {
+      "rva": "0x11f3778",
+      "prologue_sha256": "2bbecd2c403ce2e0cfdbd95cfd8a13aafaa234b1026c051d56b4481c1f8e7a8b",
+      "inline_safe": true
+    },
+    "ChartCompile::token_read_ident": {
+      "rva": "0x1908018",
+      "prologue_sha256": "2bbecd2c403ce2e0cfdbd95cfd8a13aafaa234b1026c051d56b4481c1f8e7a8b",
+      "inline_safe": true
+    },
+    "ChartCompile::token_read_int": {
+      "rva": "0x10c2df4",
+      "prologue_sha256": "2bbecd2c403ce2e0cfdbd95cfd8a13aafaa234b1026c051d56b4481c1f8e7a8b",
+      "inline_safe": true
+    },
+    "ClippingNode::create": {
+      "rva": "0xd05cc4",
+      "prologue_sha256": "85eee10ff15e8a1dbca8418b161b92b4d753895ab85f5d9b0213f42eab817a5b",
+      "inline_safe": true
+    },
+    "ClippingNode::create(stencil)": {
+      "rva": "0x15795e4",
+      "prologue_sha256": "042afcad8a1688a2958a75e5aacf1dbcea849a3559b40031851bc56d62f7fa6c",
+      "inline_safe": true
+    },
+    "Cocos2dxAccelerometer::onSensorChanged": {
+      "rva": "0x152c92c",
+      "prologue_sha256": "c566ecc1225c79c03ab807ca85b970088ba6c0c02da7ccf10557672c94d9efa9",
+      "inline_safe": true
+    },
+    "DeformableSprite::create(file,isFrame)": {
+      "rva": "0x11e1e10",
+      "prologue_sha256": "64a31b5f4fbff2e2904dcc686c920f3aef647fef4978ca125218ddfc9f1c7854",
+      "inline_safe": true
+    },
+    "Director::getInstance": {
+      "rva": "0x7f8224",
+      "prologue_sha256": "08b07eddc605c7995b69e2abd601282e9e431a86463eab18ead35c921ae752fa",
+      "inline_safe": true
+    },
+    "Director::getVisibleSize": {
+      "rva": "0x137dd70",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "DrawNode::create": {
+      "rva": "0xcfe3f0",
+      "prologue_sha256": "b0f54d3c3cd5ec6fd301de3cda80247e70f07675db4b8b3dab915f3bbafb56b0",
+      "inline_safe": true
+    },
+    "FileUtils::getInstance": {
+      "rva": "0x8c5dd0",
+      "prologue_sha256": "01da2f27990c0bb9e77eea6ec4804552158d17fd67a53c261a1ffbabc02be293",
+      "inline_safe": true
+    },
+    "GLProgram::create": {
+      "rva": "0x10d3154",
+      "prologue_sha256": "cda0117d07f07e733f049c99dac9ebd0dfafd2009c711497d07ae73ece22c956",
+      "inline_safe": true
+    },
+    "GLProgramState::setUniformFloat": {
+      "rva": "0xdd1810",
+      "prologue_sha256": "a3376103921653a22240ef2a0d5c0efcd085723e393106d770f2206d1aed9f37",
+      "inline_safe": true
+    },
+    "GLProgramState::setUniformVec2": {
+      "rva": "0x176ac60",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "GLProgramState::setUniformVec4": {
+      "rva": "0x1511954",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "Game::currentTimeMs": {
+      "rva": "0x1325f3c",
+      "prologue_sha256": "1154be465c8947354049336aa4e9a1d984afcb4ab042ef1cae079a6dfd076c1d",
+      "inline_safe": true
+    },
+    "GameLoadingScene::create": {
+      "rva": "0x96ede8",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "GameModel::create": {
+      "rva": "0x1826830",
+      "prologue_sha256": "b8f3f645edf4b9faca005f19badf7f04e9f4733ce60299b0ad13dc9aeea61b15",
+      "inline_safe": true
+    },
+    "GameModel::seek": {
+      "rva": "0xe55404",
+      "prologue_sha256": "0665a38b42f9729d19105e935872f5da709742763f4aa265b4bf6bca5c13bc01",
+      "inline_safe": true
+    },
+    "GameModel::setPaused": {
+      "rva": "0xa2d53c",
+      "prologue_sha256": "260ddba588103248affb2f10828d293fba01c2ad07cee3d9ce7272efa1fd81a8",
+      "inline_safe": true
+    },
+    "GameModelDelegate::onNoteJudged thunk": {
+      "rva": "0x135da64",
+      "prologue_sha256": "f9f2dd8e9e72541e4787a2e959bc4e95f0323e5243474c6f221c1c65aed49182",
+      "inline_safe": false
+    },
+    "GameModelDelegate::onNoteMissed thunk": {
+      "rva": "0x15eba60",
+      "prologue_sha256": "4b9b80c4cab167031e66b0171527d5bb021d3e9ffeff18e0e5e9d41aa60b109e",
+      "inline_safe": false
+    },
+    "GameScene::GameScene": {
+      "rva": "0xc3adc8",
+      "prologue_sha256": "f038f03ef211e25152056b99d26d290f5ca7c195e5e7aa8b3b5a8fac4d2242fd",
+      "inline_safe": true
+    },
+    "GameScene::relaunch": {
+      "rva": "0x183ef04",
+      "prologue_sha256": "4dea46fdd4d80f7664880370719f5a021e2b96d5168e6e97ec9457e47996e304",
+      "inline_safe": true
+    },
+    "GameScene::swapModel": {
+      "rva": "0x9136cc",
+      "prologue_sha256": "f476d9fdcb696909512cd8a0858c5e2cfbd131190aee00f1074475a74eedf6cb",
+      "inline_safe": true
+    },
+    "GameSceneVisualControlHandler::applyCameraControl": {
+      "rva": "0x10c1d98",
+      "prologue_sha256": "f00bb7b191248fd64305d9f16b600314f763c7fc8b267d59569cbb7c120c7974",
+      "inline_safe": true
+    },
+    "GameSceneVisualControlHandler::applySceneControl": {
+      "rva": "0x16393bc",
+      "prologue_sha256": "2259475ee3dbf938c48db2a779691cc7fe7b5f9338a33222008b76ece1068307",
+      "inline_safe": true
+    },
+    "GameTimeline::updateClock": {
+      "rva": "0xddf0b4",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "Gfx::gameplay_effect_root": {
+      "rva": "0x8c2434",
+      "prologue_sha256": "5855603b297b2103ddd2d58a943f4e6baf9f45656c8a4d15bf627de0b16fb401",
+      "inline_safe": false
+    },
+    "Gfx::node_shader_state": {
+      "rva": "0x1197bf8",
+      "prologue_sha256": "1142a3b2eb5d7fb070399b5b11fc6be35d556d30a4f4856868cdd5edf73ac71f",
+      "inline_safe": false
+    },
+    "Gfx::screen_fx_host_create": {
+      "rva": "0x116d454",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "Gfx::shader_cache_find": {
+      "rva": "0x13482fc",
+      "prologue_sha256": "6a92bc0b8847fe84b36dc4ccb8b64544abe4fc9f78f1236907c6c265f894d11a",
+      "inline_safe": true
+    },
+    "Gfx::shader_cache_instance": {
+      "rva": "0x1070374",
+      "prologue_sha256": "abe6ad4175204888f03d40df90c0e563f4f82132e5b071a492aca92c19bccf5f",
+      "inline_safe": true
+    },
+    "Gfx::shader_create": {
+      "rva": "0x10d3154",
+      "prologue_sha256": "cda0117d07f07e733f049c99dac9ebd0dfafd2009c711497d07ae73ece22c956",
+      "inline_safe": true
+    },
+    "Gfx::shader_refresh": {
+      "rva": "0x18d6510",
+      "prologue_sha256": "ae9eaeafcfb6b90ba1cf7404a81c6613817080d130f08770564ab16bc2b38067",
+      "inline_safe": false
+    },
+    "Gfx::shader_register": {
+      "rva": "0x1252a00",
+      "prologue_sha256": "ac0c62e34ebdb4514c3cd15d2db58513e0c7af07681427b0be560d171b02c040",
+      "inline_safe": true
+    },
+    "Gfx::shader_set_float": {
+      "rva": "0xdd1810",
+      "prologue_sha256": "a3376103921653a22240ef2a0d5c0efcd085723e393106d770f2206d1aed9f37",
+      "inline_safe": true
+    },
+    "Gfx::shader_set_texture": {
+      "rva": "0xf37a10",
+      "prologue_sha256": "0fdcd1973a86e4c082542a66bbe9ce145f643a14834e6257fac1e89d6b175e08",
+      "inline_safe": true
+    },
+    "Gfx::shader_set_vec2": {
+      "rva": "0x176ac60",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "Gfx::shader_set_vec4": {
+      "rva": "0x1511954",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "Gfx::texture_cache_get": {
+      "rva": "0x10b9e60",
+      "prologue_sha256": "7d3e228a7ba3b06dadbd8eb90523b147882d26130eb8ab5b747c5e877dac336f",
+      "inline_safe": false
+    },
+    "Gfx::texture_cache_load": {
+      "rva": "0x17329c8",
+      "prologue_sha256": "a55e2b40981fd6cc21864ae23d5452082554c8b8e839fdedf2604d950fd4e456",
+      "inline_safe": true
+    },
+    "Gfx::track_display_hide": {
+      "rva": "0xe0b590",
+      "prologue_sha256": "d71b94d7b7653e11c1fd6116431f898f536ba6dc31cfc793097a635aa2da9986",
+      "inline_safe": true
+    },
+    "Gfx::track_display_show": {
+      "rva": "0x123ea9c",
+      "prologue_sha256": "4aeb76161bcf0715e862d45384d4b721aec1ab753cefa700973c611c80138965",
+      "inline_safe": true
+    },
+    "Gfx::track_info_mask": {
+      "rva": "0xe694cc",
+      "prologue_sha256": "3bc68adb22c47a71a98fd15506f5572fe8146c76f9bdf4ad47c69891bba5e904",
+      "inline_safe": true
+    },
+    "Gfx::ui_group_opacity": {
+      "rva": "0x1745c80",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "Gfx::video_factory": {
+      "rva": "0x95dae0",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "InputPipeline::arctap_hit_check": {
+      "rva": "0xf99d3c",
+      "prologue_sha256": "9949264f51d7a46442870b541b85f9ec7ec3d613cd7a1fd10fcfd8446084801d",
+      "inline_safe": true
+    },
+    "InputPipeline::continuous_update": {
+      "rva": "0x192472c",
+      "prologue_sha256": "bbe38fdb67a2a5e68356befa7fb211f8aabbc8bfff3f68f2cb98d7ae27ff920d",
+      "inline_safe": true
+    },
+    "InputPipeline::tap_settle": {
+      "rva": "0x857d68",
+      "prologue_sha256": "2870781e303e7594e7104c696ab408bfec03346ac6dd94d75c9e218b97ed3417",
+      "inline_safe": true
+    },
+    "InputPipeline::touch_move_active": {
+      "rva": "0xd68f70",
+      "prologue_sha256": "538a57c64c6f8d1737fed929e44310ce1fd51233341b2170e1bb88e6e70ef35e",
+      "inline_safe": true
+    },
+    "InputPipeline::touch_start": {
+      "rva": "0x17c0858",
+      "prologue_sha256": "73f1bd2a661ccfcfc81c8beb488d53d628ee598cf8e17c370aaaf0e7d6b36ef1",
+      "inline_safe": true
+    },
+    "LogicChart::create": {
+      "rva": "0x1af7cd4",
+      "prologue_sha256": "e45735bb5757649d54749247bfb536f2a336e7c479347a9c90cb6593812e1fea",
+      "inline_safe": true
+    },
+    "LogicChart::getFloorPosition": {
+      "rva": "0x164dbf4",
+      "prologue_sha256": "cf929e100023d64607e2550993a84cdfff5df85fe2c0bc8e77724201902a2c4d",
+      "inline_safe": true
+    },
+    "LogicChart::setTimingGroupHidden": {
+      "rva": "0xddfa7c",
+      "prologue_sha256": "01d21dd84c45f826f89d5746a9bf3478923640c4f490181ff752b3a1b6862202",
+      "inline_safe": true
+    },
+    "Mat4::invert": {
+      "rva": "0x1aa9f2c",
+      "prologue_sha256": "1c832f667b46e82aa18ae5275a90048d59eb1d054cdc77a7e93cc0d3ae92c2b6",
+      "inline_safe": true
+    },
+    "Node::create": {
+      "rva": "0x16734f0",
+      "prologue_sha256": "d367947de4fcc2d231f8615359b7958ed1b3ce025d1b35a9105ce840723f3462",
+      "inline_safe": true
+    },
+    "NotePipeline::logic_factory": {
+      "rva": "0xfb4c60",
+      "prologue_sha256": "93e035f2b9efa0952b23c878e11a3fdb20f32bd8b3fe5b9b96e802e23da7a08f",
+      "inline_safe": true
+    },
+    "NotePipeline::parse_note_dispatch": {
+      "rva": "0x169c0dc",
+      "prologue_sha256": "a9e173c7cb1098c8f649c4d051c8284504512542d4e0aa337d785b5527df9082",
+      "inline_safe": true
+    },
+    "NotePipeline::render_factory": {
+      "rva": "0x126a358",
+      "prologue_sha256": "4d3d7ffebfe9e3d9fbb736008495f173960dd8197dcf5fd1a1fedd41c95d6b7b",
+      "inline_safe": true
+    },
+    "NotePipeline::touch_start": {
+      "rva": "0x17c0858",
+      "prologue_sha256": "73f1bd2a661ccfcfc81c8beb488d53d628ee598cf8e17c370aaaf0e7d6b36ef1",
+      "inline_safe": true
+    },
+    "PauseLayer::createOverlay": {
+      "rva": "0xa67b04",
+      "prologue_sha256": "5b423824b82de9ec70670e8e0ad3f7827fa9db9295dc2fb154b23c64dca4cd3a",
+      "inline_safe": true
+    },
+    "Ref::release": {
+      "rva": "0x10c1aa0",
+      "prologue_sha256": "4080229a7fe1749f02b51906c2c72aabdb47dabd317fc715ccfe298227f38435",
+      "inline_safe": true
+    },
+    "Ref::retain": {
+      "rva": "0x12e63ec",
+      "prologue_sha256": "b3289eea1f5fac6110473f382e2659fdcf6854f2468aa0ba467ea25e378a3bd6",
+      "inline_safe": true
+    },
+    "ResultPanel::build_alt1": {
+      "rva": "0xc0d440",
+      "prologue_sha256": "2bb79f0df4ae583e5211d9407b214ca08191bb9cb92ed5f9ecf619fe686ad7e7",
+      "inline_safe": true
+    },
+    "ResultPanel::build_alt2": {
+      "rva": "0x184fd90",
+      "prologue_sha256": "2bb79f0df4ae583e5211d9407b214ca08191bb9cb92ed5f9ecf619fe686ad7e7",
+      "inline_safe": true
+    },
+    "ResultPanel::build_alt3": {
+      "rva": "0x125bd80",
+      "prologue_sha256": "03904b1454a7bad220f7bd98c01560c9e0def9f00127ce0eba2be00f8fd70583",
+      "inline_safe": true
+    },
+    "ResultPanel::build_alt4": {
+      "rva": "0x1a73338",
+      "prologue_sha256": "2bb79f0df4ae583e5211d9407b214ca08191bb9cb92ed5f9ecf619fe686ad7e7",
+      "inline_safe": true
+    },
+    "ResultPanel::build_normal": {
+      "rva": "0x1046418",
+      "prologue_sha256": "2bb79f0df4ae583e5211d9407b214ca08191bb9cb92ed5f9ecf619fe686ad7e7",
+      "inline_safe": true
+    },
+    "ScorePolicy::beyond_offline": {
+      "rva": "0x105c1b8",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::beyond_submit": {
+      "rva": "0x17c3bdc",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScorePolicy::breached_offline": {
+      "rva": "0x1977548",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::breached_submit": {
+      "rva": "0x19f8410",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScorePolicy::cloud_clears": {
+      "rva": "0x151dabc",
+      "prologue_sha256": "5de4bfcb673e8a483da7336dcb3bc9f98152af809ea1c94ad1ced1fa5c12c7ed",
+      "inline_safe": true
+    },
+    "ScorePolicy::cloud_scores": {
+      "rva": "0x132d11c",
+      "prologue_sha256": "fd016ef80d3ba19b90bbaed5d47eb2fc9b446edae9593e12cfbd5496c087adfc",
+      "inline_safe": true
+    },
+    "ScorePolicy::linkplay_offline": {
+      "rva": "0x15494b8",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::linkplay_submit": {
+      "rva": "0x8598c0",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScorePolicy::normal_offline": {
+      "rva": "0x18cc700",
+      "prologue_sha256": "161850ae7cd7f4e30896b6820fc7888f3981711499116dced1415c48e2731e33",
+      "inline_safe": true
+    },
+    "ScorePolicy::normal_submit": {
+      "rva": "0xa045a4",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScorePolicy::online_eligible": {
+      "rva": "0x1436cbc",
+      "prologue_sha256": "285b3dade1620595d2887d5a13b98b3ba447123e839ae2d7a19c8730ba072980",
+      "inline_safe": true
+    },
+    "ScorePolicy::parallel_linkplay_offline": {
+      "rva": "0xcf70d4",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::parallel_linkplay_submit": {
+      "rva": "0x9d450c",
+      "prologue_sha256": "6da1ffbf01edcc168430d83c55b5c7453f131b5978e68d55f59bc2d08bca7ae7",
+      "inline_safe": true
+    },
+    "ScorePolicy::parallel_offline": {
+      "rva": "0xc40968",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::parallel_submit": {
+      "rva": "0x1af8508",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScorePolicy::rebuild_score_objects": {
+      "rva": "0x859a44",
+      "prologue_sha256": "6a9f5c80f77fece4de8a76219ff17ecb05571588efe696378614a3f580166b00",
+      "inline_safe": true
+    },
+    "ScorePolicy::reload_score_rows": {
+      "rva": "0x160acc4",
+      "prologue_sha256": "542f4794d9cc4165562b992d21c8d8b340ca77c8b5240d7ac552d5f0590448ec",
+      "inline_safe": true
+    },
+    "ScorePolicy::world_offline": {
+      "rva": "0x8136d8",
+      "prologue_sha256": "6f982b289a0f0d617d7543006bc9837bdad065bcf8a3aaa93b17c7e75bdb709b",
+      "inline_safe": true
+    },
+    "ScorePolicy::world_submit": {
+      "rva": "0x7c9718",
+      "prologue_sha256": "a3e050a0d5fcf7cf84b610953713fac14294e26a87ee673683232ae045b1884b",
+      "inline_safe": true
+    },
+    "ScoreState::registerJudge": {
+      "rva": "0x1af5dac",
+      "prologue_sha256": "b8f3f645edf4b9faca005f19badf7f04e9f4733ce60299b0ad13dc9aeea61b15",
+      "inline_safe": true
+    },
+    "ScoreState::registerMiss": {
+      "rva": "0xa467fc",
+      "prologue_sha256": "78cc9be1bb5f8c5b2b5d8126531866d5beef174720d0a854e8cdaa899133dd02",
+      "inline_safe": true
+    },
+    "SettingsLayerTabContent::create": {
+      "rva": "0xc8c418",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "SettingsLayerV2::addTabTitle": {
+      "rva": "0x17b8a7c",
+      "prologue_sha256": "127b2389ffeb9a46cce3064c7c9f9d39d49c3e4b85558bafde65f419154e68b6",
+      "inline_safe": true
+    },
+    "SettingsLayerV2::appendPage": {
+      "rva": "0x15496a8",
+      "prologue_sha256": "b4debcba5818f064de382318a9200f7359b34456f549e70904549ad42d136e92",
+      "inline_safe": true
+    },
+    "SettingsLayerV2::create": {
+      "rva": "0xcec46c",
+      "prologue_sha256": "78cc9be1bb5f8c5b2b5d8126531866d5beef174720d0a854e8cdaa899133dd02",
+      "inline_safe": true
+    },
+    "SettingsLayerV2::createRow": {
+      "rva": "0x142caa0",
+      "prologue_sha256": "b8700d466d7c1172cc521e1d756fb5be7ed9dcfd3df5f55e8c6b57d1449ae9ba",
+      "inline_safe": true
+    },
+    "SettingsLayerV2TextToggle::create": {
+      "rva": "0x142caa0",
+      "prologue_sha256": "b8700d466d7c1172cc521e1d756fb5be7ed9dcfd3df5f55e8c6b57d1449ae9ba",
+      "inline_safe": true
+    },
+    "Song::getAffPath": {
+      "rva": "0x173ba44",
+      "prologue_sha256": "e5eae8709913b6ff5be232bf5ee510b9446628886df4eeaad946b04727bf598e",
+      "inline_safe": true
+    },
+    "Song::getAudioPath": {
+      "rva": "0x1a91bd8",
+      "prologue_sha256": "6ce37a97ceb2ccf58465c182ef326446761fc27b0dd077f2fde5f4a2f6322269",
+      "inline_safe": true
+    },
+    "Song::getBpmBase": {
+      "rva": "0x16f74c0",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "Song::getChartFlag": {
+      "rva": "0x83957c",
+      "prologue_sha256": "3453a1b60f0c61f357ca67d2f226ad3116596e3112c7581d33d0189b1d6ba27f",
+      "inline_safe": false
+    },
+    "Song::getDifficulty": {
+      "rva": "0x153bc84",
+      "prologue_sha256": "d71b94d7b7653e11c1fd6116431f898f536ba6dc31cfc793097a635aa2da9986",
+      "inline_safe": true
+    },
+    "Song::getJacketPath": {
+      "rva": "0x96d98c",
+      "prologue_sha256": "a2bb58963603b3aed5769926a8aae9693b8109856776f2fe32cb0a69cee70423",
+      "inline_safe": true
+    },
+    "Song::isUnlocked": {
+      "rva": "0x157489c",
+      "prologue_sha256": "569dfa8010c1647cacb6df275465ae670b45526747289756bd47f8a25fa75054",
+      "inline_safe": true
+    },
+    "SongDatabase::SongDatabase": {
+      "rva": "0xfe9d4c",
+      "prologue_sha256": "54c7683b7e37a13ab09490ef5cbd91c170e2e8835f9f08ae66b8077e94efe980",
+      "inline_safe": true
+    },
+    "SongDatabase::addFavorite": {
+      "rva": "0x1452e0c",
+      "prologue_sha256": "d72911630f560924134127454f93c37b38608daba2a7ef8fbfb6289a8537cbfe",
+      "inline_safe": true
+    },
+    "SongDatabase::getSongById": {
+      "rva": "0xc9ccd4",
+      "prologue_sha256": "d71b94d7b7653e11c1fd6116431f898f536ba6dc31cfc793097a635aa2da9986",
+      "inline_safe": true
+    },
+    "SongDatabase::packsById::insert": {
+      "rva": "0xcc29b8",
+      "prologue_sha256": "ba357369c45991b26ca113a297a26123e15f781b8a7c615778e56a77f2eecfbb",
+      "inline_safe": true
+    },
+    "SongDatabase::parsePacklist": {
+      "rva": "0x1a47074",
+      "prologue_sha256": "4ad1198344fd8b5e0b1b60b2d92aac6f25d9935d4a57d9bdc58cb10bea6904b9",
+      "inline_safe": true
+    },
+    "SongDatabase::parseSonglist": {
+      "rva": "0xba96fc",
+      "prologue_sha256": "2bb79f0df4ae583e5211d9407b214ca08191bb9cb92ed5f9ecf619fe686ad7e7",
+      "inline_safe": true
+    },
+    "SongDatabase::removeFavorite": {
+      "rva": "0x1849434",
+      "prologue_sha256": "ac0c62e34ebdb4514c3cd15d2db58513e0c7af07681427b0be560d171b02c040",
+      "inline_safe": true
+    },
+    "SongDatabase::songsById::destroy": {
+      "rva": "0x913988",
+      "prologue_sha256": "51f0d43a09e86ecdbd47056fd89f9d8cc605ec5975334fcb7533e7f8c6aa8e5f",
+      "inline_safe": true
+    },
+    "SongDatabase::songsById::insert": {
+      "rva": "0xb0eedc",
+      "prologue_sha256": "ba357369c45991b26ca113a297a26123e15f781b8a7c615778e56a77f2eecfbb",
+      "inline_safe": true
+    },
+    "SongDatabase::songsByIdx::destroy": {
+      "rva": "0x1288cf4",
+      "prologue_sha256": "1a9c36ace4d6c8b501ff402e84c862824c5fb02eccc8b5c20f69623e3cbba08d",
+      "inline_safe": true
+    },
+    "SongDifficulty::isUnlocked": {
+      "rva": "0xc37d74",
+      "prologue_sha256": "6041ffe62548ce66460bae994ec446e8090715ee31ba4c43dac9dced1d51b4e3",
+      "inline_safe": true
+    },
+    "SongListLayer::updateSongList": {
+      "rva": "0x197c37c",
+      "prologue_sha256": "2e47bd6da825f20b1c3d57d10de7a2298d38698a2c24b092c9e5e32f1a56c6cc",
+      "inline_safe": true
+    },
+    "SongListLayer::~SongListLayer": {
+      "rva": "0xc56850",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "SongSelectionCell::onFavoriteClick": {
+      "rva": "0xd41940",
+      "prologue_sha256": "2735a0250d134555ce8e244c5373edbc5497ba85128769830d6ccf3bc8783a40",
+      "inline_safe": true
+    },
+    "SongSelectionCell::setSong": {
+      "rva": "0x1838468",
+      "prologue_sha256": "bbe38fdb67a2a5e68356befa7fb211f8aabbc8bfff3f68f2cb98d7ae27ff920d",
+      "inline_safe": true
+    },
+    "SongUnlockCondition::SongUnlockCondition": {
+      "rva": "0xc9d168",
+      "prologue_sha256": "78cc9be1bb5f8c5b2b5d8126531866d5beef174720d0a854e8cdaa899133dd02",
+      "inline_safe": true
+    },
+    "Sprite3D::create()": {
+      "rva": "0x18a24dc",
+      "prologue_sha256": "3d714a10b638b6c86a5315199fec5c82c1aa87481bf1cb0a652611e1479de333",
+      "inline_safe": true
+    },
+    "Sprite3D::create(modelPath)": {
+      "rva": "0xf052b0",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "Sprite::create": {
+      "rva": "0xba2924",
+      "prologue_sha256": "d4dc17a21c8a2716e3a5d3ab9380ac9af423011a37859fb41c0e41319afe0c9b",
+      "inline_safe": true
+    },
+    "Sprite::setTexture(file)": {
+      "rva": "0x11c17c8",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "StartScene::StartScene": {
+      "rva": "0x115dd50",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "StoryProgress::act_overview_gate": {
+      "rva": "0x1a2f4f8",
+      "prologue_sha256": "88787b0d3de8459b603fb5585f6bacb0d54ee485bc99e99034b34acf4c26bf0c",
+      "inline_safe": true
+    },
+    "StoryProgress::act_selection_gate": {
+      "rva": "0x1ad4038",
+      "prologue_sha256": "34ccd8398b04bc8e8dea0eb5efaa612b3aa390349e4a940227f3690c23a8aaf1",
+      "inline_safe": true
+    },
+    "StoryProgress::part_progress_gate": {
+      "rva": "0x15754c8",
+      "prologue_sha256": "24fe4b6fe93f3830f28859ba61669efa7fe10592b9a8e978b47978de16f25994",
+      "inline_safe": true
+    },
+    "TrackLayer::init": {
+      "rva": "0x8782bc",
+      "prologue_sha256": "1b27f3f54bd5893129839f339d00e41dda02e8ad91434232eb8f74643395302b",
+      "inline_safe": true
+    },
+    "TrackLayer::prepare_render": {
+      "rva": "0xb8d4bc",
+      "prologue_sha256": "dee04435e0acb8ba26a725d15e9b20de683561883303c8ab2e7952d2f26164a6",
+      "inline_safe": true
+    },
+    "UserData::isPackOwned": {
+      "rva": "0x13365f0",
+      "prologue_sha256": "0665a38b42f9729d19105e935872f5da709742763f4aa265b4bf6bca5c13bc01",
+      "inline_safe": true
+    },
+    "cocos2d::Director::getInstance": {
+      "rva": "0x7f8224",
+      "prologue_sha256": "08b07eddc605c7995b69e2abd601282e9e431a86463eab18ead35c921ae752fa",
+      "inline_safe": true
+    },
+    "cocos2d::Director::pushScene": {
+      "rva": "0xd2ec74",
+      "prologue_sha256": "faf8fbf0a339755d7cbcc7785e0165028c6fdccd9a1e0a483526f68f9e05e44a",
+      "inline_safe": true
+    },
+    "cocos2d::Director::replaceScene": {
+      "rva": "0x125ed18",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "cocos2d::FileUtils::getInstance": {
+      "rva": "0x8c5dd0",
+      "prologue_sha256": "01da2f27990c0bb9e77eea6ec4804552158d17fd67a53c261a1ffbabc02be293",
+      "inline_safe": true
+    },
+    "cocos2d::Layer::Layer": {
+      "rva": "0xc8ffe8",
+      "prologue_sha256": "e5aff0c537b770b772c850c47e188755403c6987e40cff308014483888207fac",
+      "inline_safe": true
+    },
+    "cocos2d::Ref::autorelease": {
+      "rva": "0x19204d0",
+      "prologue_sha256": "d71b94d7b7653e11c1fd6116431f898f536ba6dc31cfc793097a635aa2da9986",
+      "inline_safe": true
+    },
+    "cocos2d::Ref::release": {
+      "rva": "0x10c1aa0",
+      "prologue_sha256": "4080229a7fe1749f02b51906c2c72aabdb47dabd317fc715ccfe298227f38435",
+      "inline_safe": true
+    },
+    "cocos2d::Ref::retain": {
+      "rva": "0x12e63ec",
+      "prologue_sha256": "b3289eea1f5fac6110473f382e2659fdcf6854f2468aa0ba467ea25e378a3bd6",
+      "inline_safe": true
+    },
+    "cocos2d::Scene::Scene": {
+      "rva": "0x116a860",
+      "prologue_sha256": "9b691f95a4b586f62bed5d2554f596c7dd1dcd97d011e671bf7efbe0f7d46d51",
+      "inline_safe": true
+    },
+    "cocos2d::TextureCache::removeUnusedTextures": {
+      "rva": "0x18a9964",
+      "prologue_sha256": "a407dc0dde72b239636ad693e55cf00ace3c7db31541fa39ec172ab8ad733383",
+      "inline_safe": true
+    },
+    "cocos2d::Vector<SettingsWidget>::pushBack": {
+      "rva": "0x7ef944",
+      "prologue_sha256": "f038f03ef211e25152056b99d26d290f5ca7c195e5e7aa8b3b5a8fac4d2242fd",
+      "inline_safe": true
+    },
+    "cocos2d::network::HttpClient::processResponse": {
+      "rva": "0xfc23c8",
+      "prologue_sha256": "05e6128b8379edf98100c2f5a75758f33a93fa1bb5ed1b5db3b40de5ce723bad",
+      "inline_safe": true
+    },
+    "cocos2d::network::HttpClient::send": {
+      "rva": "0xb008b0",
+      "prologue_sha256": "7ff7a11920291b6af77a6d153937911aaffc9246e59f19fc6ea203e5cf2356e7",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Button::create": {
+      "rva": "0x133fe04",
+      "prologue_sha256": "2870781e303e7594e7104c696ab408bfec03346ac6dd94d75c9e218b97ed3417",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Button::setTitleFontName": {
+      "rva": "0xab48a8",
+      "prologue_sha256": "999457b2a6b09302817d84c60beef7100d54872e705f74dbfbb3f8d1a08351a2",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Button::setTitleFontSize": {
+      "rva": "0x14e696c",
+      "prologue_sha256": "e01bddce869ae446685d5e0181f2c7aadf9017aefd23160c87d212d50ce88991",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Button::setTitleText": {
+      "rva": "0x7fa588",
+      "prologue_sha256": "05e6128b8379edf98100c2f5a75758f33a93fa1bb5ed1b5db3b40de5ce723bad",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Widget::addTouchEventListener": {
+      "rva": "0xc8ef3c",
+      "prologue_sha256": "98a4687b6d4c60b589db44f7ca3dd89b695e2298184ff8f7909d68f2aa32d635",
+      "inline_safe": true
+    },
+    "cocos2d::ui::Widget::updateSizeAndPosition": {
+      "rva": "0x19fd75c",
+      "prologue_sha256": "363442ae56c961e39e7982af0ac0953c8ffca7786a8aecf8f615a0340e026985",
+      "inline_safe": true
+    },
+    "operator new@plt": {
+      "rva": "0x1b05b60",
+      "prologue_sha256": "27d1af794ed9787520ae22ae382475495cb9ee6d2e141f26bc936c69dbfe49e2",
+      "inline_safe": true
+    },
+    "std::__tree_balance_after_insert": {
+      "rva": "0x106dcfc",
+      "prologue_sha256": "1cbc87a57a8b53d69149af618a80c9a6d993dc05c8d96c23fa32c4fad31325e8",
+      "inline_safe": true
+    },
+    "ui::Button::create": {
+      "rva": "0x133fe04",
+      "prologue_sha256": "2870781e303e7594e7104c696ab408bfec03346ac6dd94d75c9e218b97ed3417",
+      "inline_safe": true
+    },
+    "ui::ImageView::loadTexture(file,type)": {
+      "rva": "0x1572290",
+      "prologue_sha256": "041505b15bf9b5814480d13d3f0d3d424b0ae1ff43e1242fc3ca890e3c436508",
+      "inline_safe": true
+    },
+    "ui::Layout::create": {
+      "rva": "0x13bb2a8",
+      "prologue_sha256": "494411c23e4c0a9ae4dcc7f917ed3842063c50da5ea4f9db0c03838548fe15d3",
+      "inline_safe": true
+    },
+    "ui::Scale9Sprite::create": {
+      "rva": "0x13f9850",
+      "prologue_sha256": "7c8f9a7478f256bd2a0bb0c42faee5c9fd3afcf1756dbfab22c88f176b6d3871",
+      "inline_safe": true
+    },
+    "ui::Text::getString": {
+      "rva": "0x14b43a4",
+      "prologue_sha256": "a46d30c55afff9402640ea625792ff70bd68abf067372a111ce6606dbc2f481c",
+      "inline_safe": true
+    },
+    "ui::Text::setFontName": {
+      "rva": "0x831f9c",
+      "prologue_sha256": "ac0c62e34ebdb4514c3cd15d2db58513e0c7af07681427b0be560d171b02c040",
+      "inline_safe": true
+    },
+    "ui::Text::setString": {
+      "rva": "0x11ce308",
+      "prologue_sha256": "c96aeeac042245f35a58263b4a5d0a23ed780287543840897196f892288ac5aa",
+      "inline_safe": true
+    },
+    "ui::Widget::addClickEventListener": {
+      "rva": "0xc53edc",
+      "prologue_sha256": "98a4687b6d4c60b589db44f7ca3dd89b695e2298184ff8f7909d68f2aa32d635",
+      "inline_safe": true
+    },
+    "ui::Widget::addTouchEventListener": {
+      "rva": "0xc8ef3c",
+      "prologue_sha256": "98a4687b6d4c60b589db44f7ca3dd89b695e2298184ff8f7909d68f2aa32d635",
+      "inline_safe": true
+    },
+    "ui::Widget::clone": {
+      "rva": "0x1219fec",
+      "prologue_sha256": "b4debcba5818f064de382318a9200f7359b34456f549e70904549ad42d136e92",
+      "inline_safe": true
+    }
+  },
+  "code_patches": {
+    "ChartCompile.authored_arctap_gate": {
+      "disabled": false,
+      "site_count": 1,
+      "symbols": [
+        "ChartCompile::authored_arctap_gate"
+      ],
+      "descriptor_sha256": "29ece5d960335c86f6af4cf261da864a079e748e793397438067c109fb2fa5b6"
+    },
+    "ChartCompile.camera_control_gate": {
+      "disabled": false,
+      "site_count": 1,
+      "symbols": [
+        "ChartCompile::camera_control_gate"
+      ],
+      "descriptor_sha256": "ddf8c9b9f5cc5bc1f6353f73000a9c673b5aa8f62e9019720fb1aaff871cd401"
+    },
+    "ChartCompile.scenecontrol_gate": {
+      "disabled": false,
+      "site_count": 1,
+      "symbols": [
+        "ChartCompile::scenecontrol_gate"
+      ],
+      "descriptor_sha256": "018bb009644e8fe86e6defce0239ff3ded8d55e8acdc1b7c192779aa1a9c9a2e"
+    },
+    "StoryProgress.hide_locked_entries": {
+      "disabled": false,
+      "site_count": 3,
+      "symbols": [
+        "StoryProgress::act_selection_gate",
+        "StoryProgress::act_overview_gate",
+        "StoryProgress::part_progress_gate"
+      ],
+      "descriptor_sha256": "82ce977a417ff3e82c1272cbf8cfd5e72a7ee2b56200231a5562ad26df85b016"
+    }
+  },
+  "relocation_seeds": {
+    "Director::getVisibleSize": {
+      "rva": "0x137dd70",
+      "evidence": "signature",
+      "unique_baseline_match": true
+    },
+    "Sprite::setTexture(file)": {
+      "rva": "0x11c17c8",
+      "evidence": "rtti_signature",
+      "unique_baseline_match": true
+    },
+    "ui::Button::create": {
+      "rva": "0x133fe04",
+      "evidence": "signature",
+      "unique_baseline_match": true
+    }
+  }
+}

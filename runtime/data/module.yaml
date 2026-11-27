@@ -1,0 +1,18 @@
+# ArkModLoader Runtime Infrastructure Target Manifest (data)
+schema_version: 1
+id: data
+kind: library
+layer: infra
+cmake_target: ark_data
+includes:
+  - runtime/data/include
+sources:
+  - runtime/data/amod_package.cpp
+  - runtime/data/atomic_document_store.cpp
+  - runtime/data/zip_archive.cpp
+public_links:
+  - ark_fabric
+extra_links:
+  - ark_miniz
+compile_definitions:
+  - ARK_HAS_MINIZ=1

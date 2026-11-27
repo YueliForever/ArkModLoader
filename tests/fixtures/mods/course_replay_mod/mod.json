@@ -1,0 +1,9 @@
+{
+  "id": "ark.course_replay_demo",
+  "name": "Course, Modifiers & Ghost Pace Demo",
+  "version": "1.0.0",
+  "author": "ArkModLoader",
+  "description": "M6.5 sample Mod demonstrating custom offline Dan/Course gauntlets, composable modifiers, auto-replay recording, and live PB Ghost pace HUD.",
+  "entry_script": "main.lua",
+  "sandbox": "offline"
+}

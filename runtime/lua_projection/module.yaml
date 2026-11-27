@@ -1,0 +1,46 @@
+# ArkModLoader Runtime Lua Projection Layer Target Manifest (lua_projection)
+schema_version: 1
+id: lua_projection
+kind: library
+layer: composition
+cmake_target: ark_lua_projection
+includes:
+  - runtime/lua_projection/include
+sources:
+  - runtime/lua_projection/lua_projection.cpp
+  - runtime/lua_projection/anomaly_lua_bind.cpp
+  - runtime/lua_projection/audio_lua_bind.cpp
+  - runtime/lua_projection/chart_pipeline_lua_bind.cpp
+  - runtime/lua_projection/charts_lua_bind.cpp
+  - runtime/lua_projection/gameplay_lua_bind.cpp
+  - runtime/lua_projection/gfx_lua_bind.cpp
+  - runtime/lua_projection/history_lua_bind.cpp
+  - runtime/lua_projection/i18n_theme_lua_bind.cpp
+  - runtime/lua_projection/import_assets_lua_bind.cpp
+  - runtime/lua_projection/input_pipeline_lua_bind.cpp
+  - runtime/lua_projection/ipc_lua_bind.cpp
+  - runtime/lua_projection/live_catalog_lua_bind.cpp
+  - runtime/lua_projection/manager_lua_bind.cpp
+  - runtime/lua_projection/mods_lua_bind.cpp
+  - runtime/lua_projection/net_lua_bind.cpp
+  - runtime/lua_projection/note_pipeline_lua_bind.cpp
+  - runtime/lua_projection/pause_ui_lua_bind.cpp
+  - runtime/lua_projection/platform_lua_bind.cpp
+  - runtime/lua_projection/registry_hooks_lua_bind.cpp
+  - runtime/lua_projection/scenes_lua_bind.cpp
+  - runtime/lua_projection/settings_lua_bind.cpp
+  - runtime/lua_projection/song_select_lua_bind.cpp
+  - runtime/lua_projection/storage_lua_bind.cpp
+  - runtime/lua_projection/ui_fx_lua_bind.cpp
+  - runtime/lua_projection/ui_tree_lua_bind.cpp
+  - runtime/lua_projection/vfs_lua_bind.cpp
+public_depends:
+  - host_base
+  - script_host
+depends:
+  - data
+  - safety
+  - mod_discovery
+link_all_kernel_modules: true
+extra_links:
+  - ark_arcaea_bindings

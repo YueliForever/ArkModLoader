@@ -1,0 +1,9 @@
+{
+  "id": "dev.story_vn_diagnostics",
+  "name": "Ark Story and VN Diagnostics",
+  "version": "0.1.0",
+  "description": "Exercises custom story navigation, choices, and native VN command observation.",
+  "entry_script": "main.lua",
+  "asset_root": "",
+  "capabilities": ["hud_overlay"]
+}

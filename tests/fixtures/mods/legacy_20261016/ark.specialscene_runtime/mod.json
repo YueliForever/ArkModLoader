@@ -1,0 +1,8 @@
+{
+  "id": "ark.specialscene_runtime",
+  "name": "SpecialScene",
+  "version": "0.1.0",
+  "description": "在自制曲里执行旧版 SpecialScene 的离线演出与时间轴。",
+  "entry_script": "main.lua",
+  "capabilities": ["anomaly_visual", "audio_control", "hud_overlay"]
+}

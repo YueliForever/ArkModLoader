@@ -1,0 +1,114 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#include "ark/core/hal.hpp"
+#include "chart_service/aff_document.hpp"
+#include "chart_service/catalog_port.hpp"
+#include "chart_service/custom_chart_service.hpp"
+#include "storage_service/mod_storage_port.hpp"
+
+namespace ark::runtime {
+
+struct CustomUnlockRule {
+    std::string id;
+    std::string owner_mod_id;
+    std::string song_id;      /* MUST be a custom/sandbox song (official IDs rejected) */
+    std::string title;
+    std::string hint;
+    std::string condition_type; /* "manual" | "min_score" | "play_count" | "clear_song" */
+    std::string target_song_id;
+    int32_t min_score = 0;
+    int32_t required_plays = 1;
+};
+
+struct CustomUnlockState {
+    CustomUnlockRule rule;
+    bool unlocked = false;
+    int32_t progress_plays = 0;
+    int32_t best_score = 0;
+};
+
+/**
+ * Runtime Song/Pack/Custom-Unlock Catalog & AFF Access Service.
+ *
+ * Parses the effective VFS-layered `songs/packlist` and `songs/songlist` (base + custom charts),
+ * provides fast indexed query & filtering for SongSelect takeover mods (Example 1) and chart
+ * tooling (Example 7), and manages sandbox-only custom unlock rules.
+ */
+class CatalogService : public ICatalogPort {
+public:
+    using AssetReaderFn = std::function<std::optional<std::string>(std::string_view vpath)>;
+
+    CatalogService(CustomChartService* custom_charts = nullptr,
+                   IModStoragePort* storage = nullptr,
+                   core::ILogger* logger = nullptr);
+    ~CatalogService() override = default;
+
+    void set_asset_reader(AssetReaderFn reader);
+    void set_original_asset_reader(AssetReaderFn reader);
+    void set_sandbox_mode(ArkSandboxMode mode) noexcept;
+
+    /* Reloads and indexes packs & songs from asset reader + CustomChartService entries. */
+    bool reload() override;
+    [[nodiscard]] bool is_loaded() const override;
+
+    /* Pack & Song queries */
+    [[nodiscard]] std::vector<CatalogPack> list_packs() const override;
+    [[nodiscard]] std::optional<CatalogPack> get_pack(std::string_view pack_id) const override;
+    [[nodiscard]] std::vector<CatalogSong> list_songs(const CatalogSongFilter& filter = {}) const override;
+    [[nodiscard]] std::optional<CatalogSong> get_song(std::string_view song_id) const override;
+    [[nodiscard]] std::optional<CatalogSong> get_local_custom_song(std::string_view song_id) const override;
+    [[nodiscard]] std::optional<std::set<std::string>> list_original_song_ids() const override;
+
+    /* Canonical asset paths honoring jacketOverride / audioOverride */
+    [[nodiscard]] std::string get_chart_path(std::string_view song_id, int32_t rating_class) const override;
+    [[nodiscard]] std::string get_jacket_path(std::string_view song_id, int32_t rating_class = -1) const override;
+    [[nodiscard]] std::string get_audio_path(std::string_view song_id, int32_t rating_class = -1) const override;
+
+    /* Reads & optionally parses a chart's .aff via asset reader */
+    [[nodiscard]] std::optional<std::string> read_aff(std::string_view song_id, int32_t rating_class) const override;
+    [[nodiscard]] std::optional<AffDocument> load_aff_document(std::string_view song_id,
+                                                               int32_t rating_class,
+                                                               std::vector<std::string>* out_warnings = nullptr) const;
+
+    /* Custom/sandbox-only unlock rules (STRICTLY rejects official song IDs) */
+    bool register_unlock_rule(CustomUnlockRule rule, std::string* out_error = nullptr);
+    void unregister_mod(std::string_view mod_id);
+    bool set_rule_unlocked(std::string_view rule_id, bool unlocked);
+    bool record_play_progress(std::string_view played_song_id, int32_t score, bool cleared) override;
+    [[nodiscard]] bool evaluate_song_unlocked(std::string_view song_id, std::string* out_hint = nullptr) const override;
+    [[nodiscard]] std::vector<CustomUnlockState> list_unlock_rules() const;
+
+private:
+    bool is_allowed_custom_song_id_locked(std::string_view song_id) const;
+    void ensure_loaded_locked() const;
+    void load_locked() const;
+
+    CustomChartService* custom_charts_ = nullptr;
+    IModStoragePort* storage_ = nullptr;
+    core::ILogger* logger_ = nullptr;
+
+    mutable std::mutex mutex_;
+    AssetReaderFn reader_;
+    AssetReaderFn original_reader_;
+    ArkSandboxMode sandbox_mode_ = ARK_SANDBOX_STANDARD;
+
+    mutable bool loaded_ = false;
+    mutable std::vector<CatalogPack> packs_;
+    mutable std::vector<CatalogSong> songs_;
+    mutable std::unordered_map<std::string, size_t> pack_index_;
+    mutable std::unordered_map<std::string, size_t> song_index_;
+
+    std::vector<CustomUnlockState> unlock_rules_;
+};
+
+} // namespace ark::runtime

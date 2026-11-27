@@ -1,0 +1,16 @@
+# ArkModLoader Runtime Infrastructure Target Manifest (host_base)
+schema_version: 1
+id: host_base
+kind: library
+layer: infra
+cmake_target: ark_host_base
+includes:
+  - runtime/host/base/include
+sources:
+  - runtime/host/c_abi_event_projection.cpp
+  - runtime/host/main_thread_dispatcher.cpp
+  - runtime/host/module_registry.cpp
+  - runtime/host/registry_port.cpp
+public_links:
+  - ark_loader
+posix_threads_public: true

@@ -1,0 +1,362 @@
+#include "vfs_service/vfs_hook_service.hpp"
+
+#include <atomic>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+
+#include "ark/core/trampoline_slot_pool.hpp"
+#include "cocos312/game_string.hpp"
+#include "game/platform_bindings.hpp"
+#include "game/views.hpp"
+
+namespace ark::runtime {
+
+namespace {
+
+constexpr std::string_view kHookOwner = "ark:vfs_hooks";
+using FullPathFn = bindings::GameStdString (*)(const void* self, const bindings::GameStdString* filename);
+using GetStringFromFileFn = bindings::GameStdString (*)(const void* self, const bindings::GameStdString* filename);
+using IsFileExistInternalFn = bool (*)(const void* self, const bindings::GameStdString* filepath);
+
+bool& in_vfs_hook_flag() noexcept {
+    static thread_local bool flag = false;
+    return flag;
+}
+
+struct ScopedReentrancyGuard {
+    bool prev;
+    ScopedReentrancyGuard() noexcept : prev(in_vfs_hook_flag()) { in_vfs_hook_flag() = true; }
+    ~ScopedReentrancyGuard() noexcept { in_vfs_hook_flag() = prev; }
+};
+
+} // namespace
+
+struct VfsHookService::DetourSlots {
+    struct FullPathTag {
+        using Service = VfsHookService;
+        static bindings::GameStdString invoke(VfsHookService* svc,
+                                              FullPathFn orig,
+                                              const void* self,
+                                              const bindings::GameStdString* filename) {
+            if (svc) return svc->handle_full_path(orig, self, filename);
+            if (orig) return orig(self, filename);
+            bindings::GameStdString empty{};
+            std::memset(&empty, 0, sizeof(empty));
+            return empty;
+        }
+    };
+
+    struct IsExistTag {
+        using Service = VfsHookService;
+        static bool invoke(VfsHookService* svc,
+                           IsFileExistInternalFn orig,
+                           const void* self,
+                           const bindings::GameStdString* filepath) {
+            if (svc) return svc->handle_is_exist(orig, self, filepath);
+            return orig ? orig(self, filepath) : false;
+        }
+    };
+
+    using FullPathPool = core::TrampolineSlotPool<
+        FullPathTag, bindings::GameStdString(const void*, const bindings::GameStdString*), 8>;
+    using IsExistPool = core::TrampolineSlotPool<
+        IsExistTag, bool(const void*, const bindings::GameStdString*), 8>;
+
+    FullPathPool::Lease full_path_lease;
+    IsExistPool::Lease is_exist_lease;
+};
+
+VfsHookService::VfsHookService(const core::IBinaryImage& image,
+                               const core::RttiResolver& resolver,
+                               core::NativeHookRegistry& hook_registry,
+                               core::VirtualFileSystem& vfs,
+                               core::ILogger* logger)
+    : image_(image),
+      resolver_(resolver),
+      hook_registry_(hook_registry),
+      vfs_(vfs),
+      logger_(logger),
+      slots_(std::make_unique<DetourSlots>()) {}
+
+VfsHookService::~VfsHookService() {
+    uninstall();
+}
+
+void VfsHookService::log(ArkLogLevel level, std::string_view msg) const {
+    if (logger_) logger_->log(level, "VfsHook", msg);
+}
+
+bool VfsHookService::install() {
+    if (installed_) return true;
+
+    // 1. Bind host game's libc++ std::string::assign & operator delete
+    if (bindings::GameStdStringBridge::bound_assign_fn() == nullptr) {
+        void* sym = bindings::find_game_string_assign(image_);
+        if (sym) {
+            bindings::GameStdStringBridge::bind_assign_fn(
+                reinterpret_cast<bindings::GameStdStringBridge::AssignFn>(sym));
+            log(ARK_LOG_INFO, "Bound host game libc++ std::string::assign allocator bridge");
+        } else {
+            log(ARK_LOG_WARN, "Host std::string::assign symbol not exported; long VFS paths (>22B) unavailable");
+        }
+    }
+    if (bindings::GameStdStringBridge::bound_delete_fn() == nullptr) {
+        if (void* del = image_.find_exported_symbol(bindings::GameStdStringBridge::kOperatorDeleteSymbol)) {
+            bindings::GameStdStringBridge::bind_delete_fn(
+                reinterpret_cast<bindings::GameStdStringBridge::DeleteFn>(del));
+        }
+    }
+
+    const auto* fu = bindings::PlatformBindings(image_).find_file_utils(resolver_);
+    if (!fu) {
+        log(ARK_LOG_ERROR, "Failed to resolve FileUtils RTTI vtable");
+        return false;
+    }
+
+    return install_on_vtable(reinterpret_cast<void**>(fu->vtable_vaddr), fu->vfunc_count());
+}
+
+bool VfsHookService::install_on_vtable(void** vtable_base, size_t slot_count) {
+    if (installed_) return true;
+    const auto resolved = bindings::ResolvedBindings::from_image(image_);
+    const auto& fu = resolved->file_utils;
+    if (!vtable_base || slot_count < fu.expected_slot_count ||
+        fu.purge_cached_entries_slot >= slot_count ||
+        fu.get_string_from_file_slot >= slot_count ||
+        fu.full_path_for_filename_slot >= slot_count ||
+        fu.is_file_exist_internal_slot >= slot_count) {
+        log(ARK_LOG_ERROR, "FileUtils vtable slot count mismatch (aborting VFS hook to prevent crash)");
+        return false;
+    }
+    if (!hook_registry_.is_vtable_hooking_available()) {
+        log(ARK_LOG_WARN, "Hook backend does not support VTableSlot patching; defer to ShadowVTable");
+        return false;
+    }
+
+    auto fp_lease = DetourSlots::FullPathPool::acquire(this);
+    if (!fp_lease) {
+        log(ARK_LOG_ERROR, "Exhausted W^X TrampolineSlotPool for VfsHookService::fullPathForFilename");
+        return false;
+    }
+
+    hits_.store(0, std::memory_order_relaxed);
+    misses_.store(0, std::memory_order_relaxed);
+    exist_hits_.store(0, std::memory_order_relaxed);
+
+    purge_cached_entries_fn_ = reinterpret_cast<void (*)(void*)>(
+        vtable_base[fu.purge_cached_entries_slot]);
+    orig_get_string_fn_.store(vtable_base[fu.get_string_from_file_slot], std::memory_order_release);
+
+    // Primary hook: fullPathForFilename
+    ArkHookResult full_path_res{};
+    if (hook_registry_.hook_vtable_slot(
+            kHookOwner,
+            &vtable_base[fu.full_path_for_filename_slot],
+            fp_lease.fn_ptr(),
+            0,
+            &full_path_res)) {
+        full_path_handle_ = full_path_res.handle;
+        fp_lease.bind_next(full_path_res.next_fn_slot);
+        slots_->full_path_lease = std::move(fp_lease);
+    } else {
+        log(ARK_LOG_ERROR, "Failed to hook FileUtils::fullPathForFilename");
+        return false;
+    }
+
+    // Secondary hook: isFileExistInternal
+    if (auto ex_lease = DetourSlots::IsExistPool::acquire(this)) {
+        ArkHookResult exist_res{};
+        if (hook_registry_.hook_vtable_slot(
+                kHookOwner,
+                &vtable_base[fu.is_file_exist_internal_slot],
+                ex_lease.fn_ptr(),
+                0,
+                &exist_res)) {
+            is_exist_handle_ = exist_res.handle;
+            ex_lease.bind_next(exist_res.next_fn_slot);
+            slots_->is_exist_lease = std::move(ex_lease);
+        } else {
+            log(ARK_LOG_WARN, "Failed to hook FileUtils::isFileExistInternal; continuing with fullPathForFilename");
+        }
+    }
+
+    installed_ = true;
+    log(ARK_LOG_INFO, "VfsHookService installed on FileUtils vtable (slot[10] + slot[46]) via W^X TrampolineSlotPool");
+    return true;
+}
+
+void VfsHookService::uninstall() {
+    if (!installed_) return;
+    if (full_path_handle_ != 0) {
+        hook_registry_.unhook(full_path_handle_, kHookOwner);
+        full_path_handle_ = 0;
+    }
+    if (is_exist_handle_ != 0) {
+        hook_registry_.unhook(is_exist_handle_, kHookOwner);
+        is_exist_handle_ = 0;
+    }
+    if (slots_) {
+        slots_->full_path_lease.release();
+        slots_->is_exist_lease.release();
+    }
+    orig_get_string_fn_.store(nullptr, std::memory_order_release);
+    file_utils_instance_.store(nullptr, std::memory_order_release);
+    {
+        std::lock_guard lock(pre_cb_mutex_);
+        pre_resolve_cb_ = nullptr;
+    }
+    purge_cached_entries_fn_ = nullptr;
+    installed_ = false;
+}
+
+void VfsHookService::set_pre_resolve_callback(PreResolveCallback cb) {
+    std::lock_guard lock(pre_cb_mutex_);
+    pre_resolve_cb_ = std::move(cb);
+}
+
+bindings::GameStdString VfsHookService::handle_full_path(
+    bindings::GameStdString (*orig)(const void*, const bindings::GameStdString*),
+    const void* self,
+    const bindings::GameStdString* filename) {
+    if (self && file_utils_instance_.load(std::memory_order_relaxed) == nullptr) {
+        file_utils_instance_.store(const_cast<void*>(self), std::memory_order_release);
+    }
+
+    if (!in_vfs_hook_flag() && filename) {
+        ScopedReentrancyGuard guard;
+        const std::string_view req = filename->view();
+
+        PreResolveCallback pre_cb;
+        {
+            std::lock_guard lock(pre_cb_mutex_);
+            pre_cb = pre_resolve_cb_;
+        }
+        if (pre_cb) {
+            if (auto canon = core::VirtualFileSystem::normalize_virtual_path(req)) {
+                pre_cb(self, *canon);
+            }
+        }
+
+        auto resolved = vfs_.resolve(req);
+        if (resolved) {
+            bindings::GameStdString out{};
+            if (bindings::GameStdStringBridge::init_from_view(&out, resolved->host_path)) {
+                hits_.fetch_add(1, std::memory_order_relaxed);
+                return out;
+            }
+            log(ARK_LOG_WARN,
+                "Resolved VFS hit but GameStdStringBridge could not allocate long path: " +
+                    resolved->host_path);
+        } else {
+            misses_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    if (orig) {
+        return orig(self, filename);
+    }
+
+    bindings::GameStdString empty{};
+    std::memset(&empty, 0, sizeof(empty));
+    return empty;
+}
+
+bool VfsHookService::handle_is_exist(
+    bool (*orig)(const void*, const bindings::GameStdString*),
+    const void* self,
+    const bindings::GameStdString* filepath) {
+    if (!in_vfs_hook_flag() && filepath) {
+        ScopedReentrancyGuard guard;
+        if (vfs_.resolve(filepath->view()).has_value()) {
+            exist_hits_.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return orig ? orig(self, filepath) : false;
+}
+
+std::optional<std::string> VfsHookService::read_original_string(
+    const void* file_utils_self,
+    std::string_view asset_path) const {
+    const void* inst = file_utils_self ? file_utils_self : file_utils_instance_.load(std::memory_order_acquire);
+    auto getter = reinterpret_cast<GetStringFromFileFn>(orig_get_string_fn_.load(std::memory_order_acquire));
+    if (!inst || !getter) return std::nullopt;
+
+    bindings::GameStdString req{};
+    if (!bindings::GameStdStringBridge::init_from_view(&req, asset_path)) {
+        return std::nullopt;
+    }
+
+    ScopedReentrancyGuard guard;
+    bindings::GameStdString raw = getter(inst, &req);
+    std::string copy(raw.view());
+
+    bindings::GameStdStringBridge::destroy(&raw);
+    bindings::GameStdStringBridge::destroy(&req);
+    return copy;
+}
+
+std::optional<std::string> VfsHookService::read_effective_string(std::string_view asset_path) const {
+    if (auto resolved = vfs_.resolve(asset_path)) {
+        std::ifstream ifs(resolved->host_path, std::ios::binary);
+        if (ifs) {
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            return ss.str();
+        }
+    }
+    return read_original_string(nullptr, asset_path);
+}
+
+std::optional<std::string> VfsHookService::resolve_host_path(std::string_view asset_path) const {
+    if (asset_path.empty()) return std::nullopt;
+    std::error_code ec;
+    if (auto resolved = vfs_.resolve(asset_path)) {
+        if (!resolved->host_path.empty() && std::filesystem::is_regular_file(resolved->host_path, ec)) {
+            return resolved->host_path;
+        }
+    }
+
+    void* inst = file_utils_instance_.load(std::memory_order_acquire);
+    FullPathFn orig = slots_ ? slots_->full_path_lease.load_next() : nullptr;
+    if (!inst || !orig) return std::nullopt;
+
+    bindings::GameStdString req{};
+    if (!bindings::GameStdStringBridge::init_from_view(&req, asset_path)) {
+        return std::nullopt;
+    }
+
+    ScopedReentrancyGuard guard;
+    bindings::GameStdString raw = orig(inst, &req);
+    std::string candidate(raw.view());
+    bindings::GameStdStringBridge::destroy(&raw);
+    bindings::GameStdStringBridge::destroy(&req);
+
+    if (!candidate.empty() && candidate.front() == '/' &&
+        std::filesystem::is_regular_file(candidate, ec)) {
+        return candidate;
+    }
+    return std::nullopt;
+}
+
+bool VfsHookService::purge_game_path_cache() {
+    void* inst = file_utils_instance_.load(std::memory_order_acquire);
+    if (!inst || !purge_cached_entries_fn_) return false;
+    purge_cached_entries_fn_(inst);
+    return true;
+}
+
+VfsHookStats VfsHookService::stats() const noexcept {
+    return VfsHookStats{
+        hits_.load(std::memory_order_relaxed),
+        misses_.load(std::memory_order_relaxed),
+        exist_hits_.load(std::memory_order_relaxed),
+        full_path_handle_ != 0,
+        is_exist_handle_ != 0,
+    };
+}
+
+} // namespace ark::runtime

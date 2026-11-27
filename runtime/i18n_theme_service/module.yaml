@@ -1,0 +1,40 @@
+# ArkModLoader Runtime Module Manifest (i18n_theme)
+schema_version: 1
+id: i18n_theme
+kind: kernel
+layer: kernel
+factory: create_i18n_theme_module
+required_in_safe_mode: true
+boot_phase: 1
+includes:
+  - runtime/i18n_theme_service/include
+sources:
+  - runtime/i18n_theme_service/i18n_theme_service.cpp
+  - runtime/i18n_theme_service/i18n_theme_module.cpp
+public_depends:
+  - audio
+  - ui_bridge
+  - vfs
+depends:
+  - song_select
+public_links:
+  - ark_arcaea_bindings
+required_binding_keys:
+  - rtti:N10cocostudio22BinLocalizationManagerE
+  - rtti:N9moFileLib21moFileReaderSingletonE
+provided_capabilities:
+  - i18n
+  - theme
+optional_ports:
+  - IAudioPort
+  - ISongSelectPort
+  - IUiTreePort
+  - IVfsPort
+core_facets:
+  - hook
+  - rtti
+  - vfs
+  - mod_bus
+lua_registrars:
+  - i18n
+  - theme
