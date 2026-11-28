@@ -211,7 +211,7 @@ flowchart TB
 | [`examples/hitbox_visualizer_mod`](examples/hitbox_visualizer_mod/) | `demo.hitbox_visualizer` | **判定框** | 调用 `ark.game.draw_hitboxes` 实时绘制音符 3D 判定盒与地面轨道区域 |
 | [`examples/ark.arctap_sfx_patch`](examples/ark.arctap_sfx_patch/) | `ark.arctap_sfx_patch` | **修复特殊天键音频** | 使用 `ark.audio.add_sfx_resolver` + `ark.vfs.resolve_host_path` 重定向 FMOD 特殊天键音效路径至 VFS 与热更目录，缺失时回退原包资源 |
 | [`examples/ark.practice`](examples/ark.practice/) | `ark.practice` | **练习模式** | 离线模式下的 A–B 循环、3 秒预滚、0.25×–2.00× 倍速与流速保持、暂停界面调节面板（开启后锁存 `NOT SAVED`） |
-| [`examples/ark.custom_importer`](examples/ark.custom_importer/) | `ark.custom_importer` | **自制曲导入** | 支持通过系统选择器或暂存目录导入自制曲至默认 `test` 曲包（默认排在 `Arcaea` 曲包之后且免费免登录可游玩）；支持导入/恢复自定义曲包封面，以及可选开启“在自定义曲包中使用收藏功能删除曲目” |
+| [`examples/ark.custom_importer`](examples/ark.custom_importer/) | `ark.custom_importer` | **自制曲导入** | 支持通过系统选择器或暂存目录导入自制曲至默认 `custom` 曲包（名称显示 `custom`，默认排在 `Arcaea` 曲包之后、免登录可游玩，默认采用 `base` 曲包封面避免素材缺失）；支持导入/恢复自定义曲包封面，以及可选开启“在自定义曲包中使用收藏功能删除曲目” |
 
 ---
 

@@ -1,5 +1,6 @@
 local namespace = "ark.custom_importer"
-local pack = "test"
+local pack = "custom"
+local default_pack_cover_vpath = "vfs://songs/pack/1080_select_base.png"
 local cover_store_id = "pack_cover"
 local cover_scope = "pack_cover"
 local fav_delete_key = namespace .. ".favorite_delete"
@@ -174,19 +175,34 @@ local function purge_texture_caches()
     end
 end
 
-local function apply_pack_cover(host_path)
-    if not (ark.vfs and ark.vfs.mount_file_scoped) then return false, "VFS 覆盖不可用" end
-    if ark.vfs.unmount_scoped then
+local function has_vfs_mount()
+    return ark.vfs ~= nil and (ark.vfs.mount_file_scoped ~= nil or ark.vfs.mount_file ~= nil)
+end
+
+local function apply_pack_cover(target_path)
+    if not has_vfs_mount() then return false, "VFS 覆盖不可用" end
+    local use_scoped = ark.vfs.mount_file_scoped ~= nil
+    if use_scoped and ark.vfs.unmount_scoped then
         pcall(ark.vfs.unmount_scoped, cover_scope)
     end
     local mounted = 0
     for _, vpath in ipairs(pack_cover_vpaths) do
-        local ok, res = pcall(ark.vfs.mount_file_scoped, cover_scope, vpath, host_path)
+        local ok, res
+        if use_scoped then
+            ok, res = pcall(ark.vfs.mount_file_scoped, cover_scope, vpath, target_path)
+        else
+            ok, res = pcall(ark.vfs.mount_file, vpath, target_path)
+        end
         if ok and res ~= false then mounted = mounted + 1 end
     end
     if mounted == 0 then return false, "挂载曲包封面失败" end
     purge_texture_caches()
     return true
+end
+
+local function apply_default_pack_cover()
+    if not has_vfs_mount() then return false end
+    return apply_pack_cover(default_pack_cover_vpath)
 end
 
 local function find_image_in_dir(dir, preferred)
@@ -210,34 +226,38 @@ local function find_image_in_dir(dir, preferred)
 end
 
 local function restore_pack_cover()
-    if not (ark.vfs and ark.vfs.mount_file_scoped) then return false end
+    if not has_vfs_mount() then return false end
     local rec = platform.store_get and platform.store_get(namespace, cover_store_id) or nil
     if rec and rec.root_dir then
         local pref = storage.get("pack_cover_file", "")
         local fname = find_image_in_dir(rec.root_dir, pref)
         if fname and fname ~= "" then
+            local valid = true
             if platform.validate_import_media then
-                local ok_img = platform.validate_import_media(rec.root_dir, fname, "image")
-                if not ok_img then return false end
+                valid = platform.validate_import_media(rec.root_dir, fname, "image") == true
             end
-            return apply_pack_cover(rec.root_dir .. "/" .. fname)
+            if valid and apply_pack_cover(rec.root_dir .. "/" .. fname) then
+                return true
+            end
         end
     end
     local direct = storage.get("pack_cover_direct", "")
     if type(direct) == "string" and direct ~= "" then
+        local valid = true
         local dir, fname = direct:match("^(.*)/([^/]+)$")
         if dir and fname and platform.validate_import_media then
-            local ok_img = platform.validate_import_media(dir, fname, "image")
-            if not ok_img then return false end
+            valid = platform.validate_import_media(dir, fname, "image") == true
         end
-        return apply_pack_cover(direct)
+        if valid and apply_pack_cover(direct) then
+            return true
+        end
     end
-    return false
+    return apply_default_pack_cover()
 end
 
 local function import_pack_cover()
     if busy then return end
-    if not (ark.vfs and ark.vfs.mount_file_scoped) then
+    if not has_vfs_mount() then
         alert("当前环境不支持 VFS 覆盖，无法导入自定义曲包封面。")
         return
     end
@@ -330,8 +350,10 @@ local function reset_pack_cover()
     storage.set("pack_cover_file", "")
     storage.set("pack_cover_direct", "")
     storage.save()
-    purge_texture_caches()
-    alert("已恢复默认曲包封面（" .. pack .. "），重新进入曲包界面后生效。")
+    if not apply_default_pack_cover() then
+        purge_texture_caches()
+    end
+    alert("已恢复默认曲包封面（base），重新进入曲包界面后生效。")
 end
 
 local function inspect(root)
@@ -461,10 +483,10 @@ end
 local function ensure_pack()
     return catalog.hot_register_pack({
         id = pack, after_pack_id = "base",
-        json = '{"id":"test","section":"arcaea","plus_character":-1,'
-            .. '"name_localized":{"en":"Custom","ja":"Custom","zh-Hans":"自制曲"},'
+        json = '{"id":"' .. pack .. '","section":"arcaea","plus_character":-1,'
+            .. '"name_localized":{"en":"custom","ja":"custom","ko":"custom","zh-Hans":"custom","zh-Hant":"custom"},'
             .. '"description_localized":{"en":"","ja":"","zh-Hans":"自定义导入曲包"},'
-            .. '"is_extend_pack":false,"custom_banner":true}'
+            .. '"is_extend_pack":false,"custom_banner":true,"cutout_pack_image":true}'
     })
 end
 
@@ -884,11 +906,11 @@ settings.enable_native_page_injection(true)
 settings.add_action(namespace .. ".directory", "custom", "导入曲目目录", "", function() start_picker(false) end)
 settings.add_action(namespace .. ".zip", "custom", "导入 ZIP", "", function() start_picker(true) end)
 settings.add_action(namespace .. ".dropzone", "custom", "从暂存目录导入", "", import_dropzone)
-settings.add_action(namespace .. ".pack_cover", "custom", "导入自定义曲包封面", "默认使用包体内置 test 曲包封面", import_pack_cover)
-settings.add_action(namespace .. ".pack_cover_reset", "custom", "恢复默认曲包封面", "还原为包体默认 test 曲包封面", reset_pack_cover)
+settings.add_action(namespace .. ".pack_cover", "custom", "导入自定义曲包封面", "默认使用 base 曲包封面避免素材缺失", import_pack_cover)
+settings.add_action(namespace .. ".pack_cover_reset", "custom", "恢复默认曲包封面", "还原为默认的 base 曲包封面", reset_pack_cover)
 if settings.add_toggle then
     settings.add_toggle(fav_delete_key, "custom", "收藏功能删除自制曲",
-        "开启后在自定义曲包（test）内点击收藏将提示删除该曲目", {"关闭", "打开"}, 0)
+        "开启后在自定义曲包（custom）内点击收藏将提示删除该曲目", {"关闭", "打开"}, 0)
 end
 settings.add_action(namespace .. ".delete", "custom", "清除单曲", "", remove_one)
 settings.add_action(namespace .. ".clear", "custom", "清空自制曲", "", remove_all)
@@ -914,13 +936,13 @@ if ark.mod_settings then
     ark.mod_settings.add_action("dropzone", "import", "从暂存目录导入",
         "扫描外部暂存目录并批量导入其中的自制曲与 ZIP", run_from_mod_cfg(import_dropzone), "扫描")
     ark.mod_settings.add_action("pack_cover", "pack", "导入自定义曲包图片",
-        "导入 PNG/JPG 覆盖默认 test 曲包封面（未设置时使用包体内置 test 图片）", run_from_mod_cfg(import_pack_cover), "导入")
+        "导入 PNG/JPG 覆盖 custom 曲包封面（未设置时默认使用 base 曲包封面）", run_from_mod_cfg(import_pack_cover), "导入")
     ark.mod_settings.add_action("pack_cover_reset", "pack", "恢复默认曲包图片",
-        "取消自定义曲包封面，恢复包体默认的 test 图片", run_from_mod_cfg(reset_pack_cover), "恢复")
+        "取消自定义曲包封面，恢复默认的 base 曲包封面", run_from_mod_cfg(reset_pack_cover), "恢复")
     if ark.mod_settings.add_toggle then
         local cur_fav = (settings and settings.get_option) and (settings.get_option(fav_delete_key) or 0) or 0
         ark.mod_settings.add_toggle("favorite_delete", "pack", "使用收藏功能删除曲目",
-            "允许在自定义曲包（test）内通过点击收藏按钮删除对应自制曲", {"关闭", "打开"}, cur_fav)
+            "允许在自定义曲包（custom）内通过点击收藏按钮删除对应自制曲", {"关闭", "打开"}, cur_fav)
         if ark.mod_settings.on_change and settings and settings.set_option then
             ark.mod_settings.on_change("favorite_delete", function(_, opt)
                 if syncing then return end
@@ -944,8 +966,8 @@ if ark.mod_settings then
         "清除全部已导入的自制曲资源与本地成绩", run_from_mod_cfg(remove_all), "清空")
 end
 
--- Optional favorite-to-delete UX inside the custom `"test"` pack (disabled by default):
--- when enabled in config, favoriting a custom song while viewing `"test"` prompts deletion.
+-- Optional favorite-to-delete UX inside the custom `"custom"` pack (disabled by default):
+-- when enabled in config, favoriting a custom song while viewing `"custom"` prompts deletion.
 if catalog.on_custom_favorite then
     catalog.on_custom_favorite(function(song_id, active_pack_id, is_active)
         if active_pack_id ~= pack then return false end

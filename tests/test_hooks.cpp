@@ -92,6 +92,31 @@ void test_vfs_normalization_and_layering() {
     auto r4 = vfs.resolve("img/bg.jpg");
     ARK_CHECK(r4.has_value());
     ARK_CHECK(r4->owner_mod_id == "skin_a");
+    ARK_CHECK(!r4->is_virtual_alias);
+
+    // Virtual asset alias (vfs://...) resolves without requiring host disk file existence
+    ARK_CHECK(!vfs.mount_file("custom_pack", 10, "songs/pack/1080_select_custom.png", "vfs://../escape.png"));
+    ARK_CHECK(!vfs.mount_file("custom_pack", 10, "songs/pack/1080_select_custom.png", "vfs://songs/pack/1080_select_custom.png"));
+    ARK_CHECK(vfs.mount_file("custom_pack:pack_cover", 10,
+                             "songs/pack/1080_select_custom.png",
+                             "vfs://assets/songs/pack/1080_select_base.png"));
+    auto r_alias = vfs.resolve("assets/songs/pack/1080_select_custom.png");
+    ARK_CHECK(r_alias.has_value());
+    ARK_CHECK(r_alias->is_virtual_alias);
+    ARK_CHECK(r_alias->host_path == "songs/pack/1080_select_base.png");
+
+    // Higher-priority real host file overrides virtual alias; unmounting restores alias
+    ARK_CHECK(vfs.mount_file("custom_pack:user_cover", 20,
+                             "songs/pack/1080_select_custom.png",
+                             "/mods/override_bg.jpg"));
+    auto r_override = vfs.resolve("songs/pack/1080_select_custom.png");
+    ARK_CHECK(r_override.has_value());
+    ARK_CHECK(!r_override->is_virtual_alias);
+    ARK_CHECK(r_override->host_path == "/mods/override_bg.jpg");
+    vfs.unmount_mod("custom_pack:user_cover");
+    auto r_restored = vfs.resolve("songs/pack/1080_select_custom.png");
+    ARK_CHECK(r_restored.has_value() && r_restored->is_virtual_alias);
+    ARK_CHECK(r_restored->host_path == "songs/pack/1080_select_base.png");
 }
 
 // -----------------------------------------------------------------------------
@@ -386,6 +411,34 @@ void test_vfs_hook_service_live_vtable() {
     ARK_CHECK(res_miss.view() == "assets/img/unmodified.png");
     ARK_CHECK(call_exist(&dummy_fu_obj, &req_miss) == false);
 
+    // 2b. Virtual alias (vfs://...) redirects fullPathForFilename to orig(target_vpath) and forwards isFileExistInternal
+    auto alias_is_exist_orig = [](const void*, const GameStdString* path) -> bool {
+        const auto v = path->view();
+        return v == "songs/pack/1080_select_base.png" || v == "assets/songs/pack/1080_select_base.png";
+    };
+    svc.uninstall();
+    fake_vtable[FileUtilsSlots::kIsFileExistInternal] = reinterpret_cast<void*>(+alias_is_exist_orig);
+    ARK_CHECK(svc.install_on_vtable(fake_vtable, FileUtilsSlots::kExpectedSlotCount));
+    call_full_path = reinterpret_cast<FullPathFn>(fake_vtable[FileUtilsSlots::kFullPathForFilename]);
+    call_exist = reinterpret_cast<ExistFn>(fake_vtable[FileUtilsSlots::kIsFileExistInternal]);
+
+    ARK_CHECK(vfs.mount_file("custom_pack:pack_cover", 10,
+                             "songs/pack/1080_select_custom.png",
+                             "vfs://songs/pack/1080_select_base.png"));
+    ARK_CHECK(vfs.mount_file("custom_pack:pack_cover", 10,
+                             "songs/pack/1080_select_missing.png",
+                             "vfs://songs/pack/1080_select_nonexistent.png"));
+
+    GameStdString req_alias{};
+    ARK_CHECK(GameStdStringBridge::init_from_view(&req_alias, "songs/pack/1080_select_custom.png"));
+    GameStdString res_alias = call_full_path(&dummy_fu_obj, &req_alias);
+    ARK_CHECK(res_alias.view() == "assets/songs/pack/1080_select_base.png");
+    ARK_CHECK(call_exist(&dummy_fu_obj, &req_alias) == true);
+
+    GameStdString req_alias_missing{};
+    ARK_CHECK(GameStdStringBridge::init_from_view(&req_alias_missing, "songs/pack/1080_select_missing.png"));
+    ARK_CHECK(call_exist(&dummy_fu_obj, &req_alias_missing) == false);
+
     // 3. Hot-reload cache purge calls original FileUtils::purgeCachedEntries (slot[2])
     g_purge_calls = 0;
     ARK_CHECK(svc.purge_game_path_cache());
@@ -394,12 +447,12 @@ void test_vfs_hook_service_live_vtable() {
     // 4. Stats & clean uninstall restore vtable pointers
     auto st = svc.stats();
     ARK_CHECK(st.full_path_hits == 1);
-    ARK_CHECK(st.full_path_misses == 1);
+    ARK_CHECK(st.full_path_misses == 0);
     ARK_CHECK(st.exist_hits == 1);
 
     svc.uninstall();
     ARK_CHECK(fake_vtable[FileUtilsSlots::kFullPathForFilename] == reinterpret_cast<void*>(&mock_orig_full_path));
-    ARK_CHECK(fake_vtable[FileUtilsSlots::kIsFileExistInternal] == reinterpret_cast<void*>(&mock_orig_is_file_exist));
+    ARK_CHECK(fake_vtable[FileUtilsSlots::kIsFileExistInternal] == reinterpret_cast<void*>(+alias_is_exist_orig));
 }
 
 // -----------------------------------------------------------------------------

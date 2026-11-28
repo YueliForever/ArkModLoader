@@ -705,32 +705,37 @@ void test_legacy_import_assets_and_deletion_recovery() {
         }
     )LUA", R"LUA(
         callbacks.frame()
-        assert(registered_pack and registered_pack.id == "test")
+        assert(registered_pack and registered_pack.id == "custom")
         assert(registered_pack.after_pack_id == "base" and registered_pack.before_pack_id == nil)
         local pack_doc = assert(real.json.decode(registered_pack.json))
-        assert(pack_doc.id == "test" and pack_doc.section == "arcaea" and pack_doc.is_extend_pack == false and pack_doc.custom_banner)
+        assert(pack_doc.id == "custom" and pack_doc.section == "arcaea" and pack_doc.is_extend_pack == false and pack_doc.custom_banner and pack_doc.cutout_pack_image)
+        assert(pack_doc.name_localized and pack_doc.name_localized.en == "custom" and pack_doc.name_localized["zh-Hans"] == "custom")
+        -- Default base pack cover alias is mounted automatically on boot to prevent missing assets
+        assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
+        assert(mounted_vfs.pack_cover["songs/pack/1080_select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
+        assert(mounted_vfs.pack_cover["songs/pack/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
         local prefix = "ark.custom_importer."
         assert(opts[prefix .. "favorite_delete"] == 0)
         actions[prefix .. "directory"]()
         callbacks.pick(true, "/staged", "")
-        assert(live and live.pack_id == "test" and live.rating_class == 4 and live.declared_class_mask == 23 and live.keep_local_scores)
-        -- Favorite-to-delete is OFF by default even inside "test" pack!
+        assert(live and live.pack_id == "custom" and live.rating_class == 4 and live.declared_class_mask == 23 and live.keep_local_scores)
+        -- Favorite-to-delete is OFF by default even inside "custom" pack!
         assert(callbacks.favorite("fixture", "", true) == false)
-        assert(callbacks.favorite("fixture", "test", true) == false)
-        -- Enabling favorite_delete activates delete confirmation ONLY inside "test" pack!
+        assert(callbacks.favorite("fixture", "custom", true) == false)
+        -- Enabling favorite_delete activates delete confirmation ONLY inside "custom" pack!
         opts[prefix .. "favorite_delete"] = 1
         assert(callbacks.favorite("fixture", "", true) == false)
-        assert(callbacks.favorite("fixture", "test", true) == true)
+        assert(callbacks.favorite("fixture", "custom", true) == true)
         callbacks.confirm(false)
         assert(live ~= nil)
-        -- Import custom pack cover mounts all 3 select_test.png lookup paths and survives song clear
+        -- Import custom pack cover mounts all 3 select_custom.png lookup paths and survives song clear
         actions[prefix .. "pack_cover"]()
         callbacks.pick_file(true, "/staged_cover/custom_banner.png", "")
         assert(records.pack_cover ~= nil)
-        assert(mounted_vfs.pack_cover["songs/pack/1080/select_test.png"] == "/staged/pack_cover/custom_banner.png")
-        assert(mounted_vfs.pack_cover["songs/pack/1080_select_test.png"] == "/staged/pack_cover/custom_banner.png")
-        assert(mounted_vfs.pack_cover["songs/pack/select_test.png"] == "/staged/pack_cover/custom_banner.png")
-        assert(purged_caches >= 1)
+        assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "/staged/pack_cover/custom_banner.png")
+        assert(mounted_vfs.pack_cover["songs/pack/1080_select_custom.png"] == "/staged/pack_cover/custom_banner.png")
+        assert(mounted_vfs.pack_cover["songs/pack/select_custom.png"] == "/staged/pack_cover/custom_banner.png")
+        assert(purged_caches >= 2)
         local metadata = assert(real.json.decode(live.song_json))
         assert(#metadata.difficulties == 4 and metadata.difficulties[1].rating == -1)
         actions[prefix .. "clear"]()
@@ -743,9 +748,12 @@ void test_legacy_import_assets_and_deletion_recovery() {
         actions[prefix .. "clear"]()
         callbacks.confirm(true)
         assert(records.fixture == nil and records.pack_cover ~= nil and not real.json.decode(real.storage.get("pending_delete")).fixture)
-        -- Resetting pack cover unmounts VFS overlay and removes stored pack_cover record
+        -- Resetting pack cover removes stored pack_cover record and falls back to default base pack cover alias
         actions[prefix .. "pack_cover_reset"]()
-        assert(mounted_vfs.pack_cover == nil and records.pack_cover == nil)
+        assert(records.pack_cover == nil)
+        assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
+        assert(mounted_vfs.pack_cover["songs/pack/1080_select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
+        assert(mounted_vfs.pack_cover["songs/pack/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
     )LUA");
 
     std::error_code ec;

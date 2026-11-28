@@ -16,6 +16,7 @@ struct VfsResolution {
     std::string host_path;
     std::string owner_mod_id;
     int32_t priority = 0;
+    bool is_virtual_alias = false;
 };
 
 /**
@@ -63,6 +64,7 @@ private:
         int32_t priority = 0;
         uint64_t sequence = 0; /* Tie-breaker: newer mount wins at equal priority */
         bool is_directory = false;
+        bool is_virtual_alias = false;
         std::string virtual_path;
         std::string host_path;
     };

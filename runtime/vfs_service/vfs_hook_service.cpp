@@ -242,14 +242,39 @@ bindings::GameStdString VfsHookService::handle_full_path(
 
         auto resolved = vfs_.resolve(req);
         if (resolved) {
-            bindings::GameStdString out{};
-            if (bindings::GameStdStringBridge::init_from_view(&out, resolved->host_path)) {
-                hits_.fetch_add(1, std::memory_order_relaxed);
-                return out;
+            if (resolved->is_virtual_alias) {
+                if (auto hopped = vfs_.resolve(resolved->host_path);
+                    hopped && !hopped->is_virtual_alias) {
+                    bindings::GameStdString out{};
+                    if (bindings::GameStdStringBridge::init_from_view(&out, hopped->host_path)) {
+                        hits_.fetch_add(1, std::memory_order_relaxed);
+                        return out;
+                    }
+                    log(ARK_LOG_WARN,
+                        "Resolved VFS alias hit but GameStdStringBridge could not allocate long path: " +
+                            hopped->host_path);
+                } else if (orig) {
+                    bindings::GameStdString alias_req{};
+                    if (bindings::GameStdStringBridge::init_from_view(&alias_req, resolved->host_path)) {
+                        bindings::GameStdString out = orig(self, &alias_req);
+                        bindings::GameStdStringBridge::destroy(&alias_req);
+                        hits_.fetch_add(1, std::memory_order_relaxed);
+                        return out;
+                    }
+                    log(ARK_LOG_WARN,
+                        "Resolved VFS virtual alias but GameStdStringBridge could not allocate target path: " +
+                            resolved->host_path);
+                }
+            } else {
+                bindings::GameStdString out{};
+                if (bindings::GameStdStringBridge::init_from_view(&out, resolved->host_path)) {
+                    hits_.fetch_add(1, std::memory_order_relaxed);
+                    return out;
+                }
+                log(ARK_LOG_WARN,
+                    "Resolved VFS hit but GameStdStringBridge could not allocate long path: " +
+                        resolved->host_path);
             }
-            log(ARK_LOG_WARN,
-                "Resolved VFS hit but GameStdStringBridge could not allocate long path: " +
-                    resolved->host_path);
         } else {
             misses_.fetch_add(1, std::memory_order_relaxed);
         }
@@ -270,9 +295,36 @@ bool VfsHookService::handle_is_exist(
     const bindings::GameStdString* filepath) {
     if (!in_vfs_hook_flag() && filepath) {
         ScopedReentrancyGuard guard;
-        if (vfs_.resolve(filepath->view()).has_value()) {
-            exist_hits_.fetch_add(1, std::memory_order_relaxed);
-            return true;
+        if (auto resolved = vfs_.resolve(filepath->view())) {
+            if (!resolved->is_virtual_alias) {
+                exist_hits_.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+            if (auto hopped = vfs_.resolve(resolved->host_path);
+                hopped && !hopped->is_virtual_alias) {
+                exist_hits_.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+            if (orig) {
+                auto check_orig = [&](std::string_view candidate) -> bool {
+                    bindings::GameStdString alias_req{};
+                    if (!bindings::GameStdStringBridge::init_from_view(&alias_req, candidate)) {
+                        return false;
+                    }
+                    const bool exists = orig(self, &alias_req);
+                    bindings::GameStdStringBridge::destroy(&alias_req);
+                    return exists;
+                };
+                bool exists = check_orig(resolved->host_path);
+                if (!exists && !resolved->host_path.starts_with("assets/")) {
+                    exists = check_orig("assets/" + resolved->host_path);
+                }
+                if (exists) {
+                    exist_hits_.fetch_add(1, std::memory_order_relaxed);
+                }
+                return exists;
+            }
+            return false;
         }
     }
     return orig ? orig(self, filepath) : false;
@@ -301,6 +353,18 @@ std::optional<std::string> VfsHookService::read_original_string(
 
 std::optional<std::string> VfsHookService::read_effective_string(std::string_view asset_path) const {
     if (auto resolved = vfs_.resolve(asset_path)) {
+        if (resolved->is_virtual_alias) {
+            if (auto hopped = vfs_.resolve(resolved->host_path);
+                hopped && !hopped->is_virtual_alias) {
+                std::ifstream ifs(hopped->host_path, std::ios::binary);
+                if (ifs) {
+                    std::ostringstream ss;
+                    ss << ifs.rdbuf();
+                    return ss.str();
+                }
+            }
+            return read_original_string(nullptr, resolved->host_path);
+        }
         std::ifstream ifs(resolved->host_path, std::ios::binary);
         if (ifs) {
             std::ostringstream ss;
@@ -314,8 +378,18 @@ std::optional<std::string> VfsHookService::read_effective_string(std::string_vie
 std::optional<std::string> VfsHookService::resolve_host_path(std::string_view asset_path) const {
     if (asset_path.empty()) return std::nullopt;
     std::error_code ec;
+    std::string query_path(asset_path);
     if (auto resolved = vfs_.resolve(asset_path)) {
-        if (!resolved->host_path.empty() && std::filesystem::is_regular_file(resolved->host_path, ec)) {
+        if (resolved->is_virtual_alias) {
+            if (auto hopped = vfs_.resolve(resolved->host_path);
+                hopped && !hopped->is_virtual_alias &&
+                !hopped->host_path.empty() &&
+                std::filesystem::is_regular_file(hopped->host_path, ec)) {
+                return hopped->host_path;
+            }
+            query_path = resolved->host_path;
+        } else if (!resolved->host_path.empty() &&
+                   std::filesystem::is_regular_file(resolved->host_path, ec)) {
             return resolved->host_path;
         }
     }
@@ -325,7 +399,7 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
     if (!inst || !orig) return std::nullopt;
 
     bindings::GameStdString req{};
-    if (!bindings::GameStdStringBridge::init_from_view(&req, asset_path)) {
+    if (!bindings::GameStdStringBridge::init_from_view(&req, query_path)) {
         return std::nullopt;
     }
 

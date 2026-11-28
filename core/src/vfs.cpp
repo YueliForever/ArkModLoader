@@ -94,6 +94,15 @@ bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
     auto norm = normalize_virtual_path(virtual_path);
     if (!norm) return false;
 
+    bool is_alias = false;
+    std::string target_path = std::move(host_file_path);
+    if (std::string_view(target_path).starts_with(kVfsScheme)) {
+        auto norm_target = normalize_virtual_path(target_path);
+        if (!norm_target || *norm_target == *norm) return false;
+        target_path = std::move(*norm_target);
+        is_alias = true;
+    }
+
     std::unique_lock lock(mutex_);
     const std::string key = *norm;
     owner_mounts_[mod_id].push_back(OwnerKey{false, key});
@@ -102,8 +111,9 @@ bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
         priority,
         next_seq_++,
         false,
+        is_alias,
         std::move(*norm),
-        std::move(host_file_path),
+        std::move(target_path),
     });
     ++total_mounts_;
     return true;
@@ -128,6 +138,7 @@ bool VirtualFileSystem::mount_directory(std::string mod_id, int32_t priority,
         priority,
         next_seq_++,
         true,
+        false,
         std::move(norm_prefix),
         trim_trailing_slashes(std::move(host_dir_path)),
     });
@@ -231,7 +242,7 @@ std::optional<VfsResolution> VirtualFileSystem::resolve(std::string_view raw_gam
     // 1. Check exact file mounts for *norm (O(1) hash lookup)
     if (auto it = exact_files_.find(*norm); it != exact_files_.end()) {
         for (const auto& e : it->second) {
-            if (!storage_ || storage_->file_exists(e.host_path)) {
+            if (e.is_virtual_alias || !storage_ || storage_->file_exists(e.host_path)) {
                 best_entry = &e;
                 best_host_path = e.host_path;
                 break;
@@ -273,7 +284,8 @@ std::optional<VfsResolution> VirtualFileSystem::resolve(std::string_view raw_gam
     }
 
     if (!best_entry) return std::nullopt;
-    return VfsResolution{std::move(best_host_path), best_entry->mod_id, best_entry->priority};
+    return VfsResolution{std::move(best_host_path), best_entry->mod_id, best_entry->priority,
+                         best_entry->is_virtual_alias};
 }
 
 size_t VirtualFileSystem::mount_count() const {
