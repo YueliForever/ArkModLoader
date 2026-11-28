@@ -47,6 +47,8 @@ required_binding_keys:
   - symbol:SongSelectionCell::setSong
   - symbol:SongUnlockCondition::SongUnlockCondition
   - symbol:UserData::isPackOwned
+  - symbol:UserData::isPackOwnedByPtr
+  - symbol:UserData::isSongOwned
   - "symbol:operator new@plt"
   - symbol:std::__tree_balance_after_insert
 provided_capabilities:

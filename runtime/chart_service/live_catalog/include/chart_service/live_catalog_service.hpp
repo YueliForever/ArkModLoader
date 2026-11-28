@@ -113,7 +113,7 @@ public:
         bindings_.set(std::move(bindings));
     }
 
-    /* Installs FileUtils::getStringFromFile VTable hook + all 11 chained native SongDatabase hooks */
+    /* Installs FileUtils::getStringFromFile VTable hook + all 13 chained native SongDatabase/UserData hooks */
     bool install(const core::IBinaryImage& image,
                  const core::RttiResolver& rtti,
                  core::NativeHookRegistry& registry);
@@ -165,6 +165,8 @@ public:
     bool handle_diff_unlocked(void* diff) const;
     bool handle_song_unlocked(void* song) const;
     bool handle_pack_unlocked(const void* pack_id_str) const;
+    bool handle_pack_ptr_unlocked(const void* pack_ptr) const;
+    bool handle_song_owned(const void* song_ptr) const;
     bool handle_favorite_click(void* closure) const;
     void handle_cell_update_post(void* cell, void* song, int32_t rating_class) const;
     void handle_list_update_pre(void* self);
@@ -278,6 +280,9 @@ private:
     mutable std::mutex data_mutex_;
     std::map<std::string, LivePackSpec> registered_packs_;
     std::set<std::string> custom_pack_ids_;
+    std::unordered_set<const void*> created_custom_pack_ptrs_;
+    std::unordered_set<const void*> retained_custom_pack_ptrs_;
+    std::map<std::string, std::unordered_set<const void*>> custom_pack_ptrs_by_id_;
     std::map<std::string, std::shared_ptr<RetainedSong>> active_songs_;
     std::map<void*, std::shared_ptr<RetainedSong>> retained_songs_by_ptr_;
     std::unordered_set<void*> retained_diff_ptrs_;

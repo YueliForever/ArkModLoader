@@ -232,6 +232,8 @@ using AudioPathFn     = GameStdString (*)(void* song, uint32_t rc, bool preview)
 using DifficultyFn    = void* (*)(void* song, uint32_t rc);
 using UnlockedFn      = bool (*)(void* obj);
 using PackOwnedFn     = bool (*)(void* self, const void* pack_id_str);
+using PackOwnedPtrFn  = bool (*)(void* self, const void* pack_ptr);
+using SongOwnedFn     = bool (*)(void* self, const void* song_ptr);
 using FavoriteClickFn = uintptr_t (*)(void* closure, long double pass);
 using CellUpdateFn    = void (*)(void* cell, void* song, int32_t rc, int32_t a3, int32_t a4);
 using ListUpdateFn    = void (*)(void* self, void* songs, uint32_t rc, int32_t filter,
@@ -369,6 +371,24 @@ struct PackOwnedTag {
     }
 };
 
+struct PackOwnedPtrTag {
+    using Service = LiveCatalogService;
+    static bool invoke(LiveCatalogService* svc, PackOwnedPtrFn next,
+                       void* self, const void* pack_ptr) {
+        if (svc && svc->handle_pack_ptr_unlocked(pack_ptr)) return true;
+        return next ? next(self, pack_ptr) : false;
+    }
+};
+
+struct SongOwnedTag {
+    using Service = LiveCatalogService;
+    static bool invoke(LiveCatalogService* svc, SongOwnedFn next,
+                       void* self, const void* song_ptr) {
+        if (svc && svc->handle_song_owned(song_ptr)) return true;
+        return next ? next(self, song_ptr) : false;
+    }
+};
+
 struct FavoriteClickTag {
     using Service = LiveCatalogService;
     static uintptr_t invoke(LiveCatalogService* svc, FavoriteClickFn next, void* closure, long double pass) {
@@ -414,6 +434,8 @@ using DifficultyPool    = core::TrampolineSlotPool<DifficultyTag, void*(void*, u
 using DiffUnlockedPool  = core::TrampolineSlotPool<DiffUnlockedTag, bool(void*), 8>;
 using SongUnlockedPool  = core::TrampolineSlotPool<SongUnlockedTag, bool(void*), 8>;
 using PackOwnedPool     = core::TrampolineSlotPool<PackOwnedTag, bool(void*, const void*), 8>;
+using PackOwnedPtrPool  = core::TrampolineSlotPool<PackOwnedPtrTag, bool(void*, const void*), 8>;
+using SongOwnedPool     = core::TrampolineSlotPool<SongOwnedTag, bool(void*, const void*), 8>;
 using FavoriteClickPool = core::TrampolineSlotPool<FavoriteClickTag, uintptr_t(void*, long double), 8>;
 using CellUpdatePool    = core::TrampolineSlotPool<CellUpdateTag, void(void*, void*, int32_t, int32_t, int32_t), 8>;
 using ListUpdatePool    = core::TrampolineSlotPool<ListUpdateTag,
@@ -653,6 +675,8 @@ struct LiveCatalogService::DetourSlots {
     DiffUnlockedPool::Lease diff_unlocked;
     SongUnlockedPool::Lease song_unlocked;
     PackOwnedPool::Lease pack_owned;
+    PackOwnedPtrPool::Lease pack_owned_ptr;
+    SongOwnedPool::Lease song_owned;
     FavoriteClickPool::Lease favorite_click;
     CellUpdatePool::Lease cell_update;
     ListUpdatePool::Lease list_update;
@@ -668,6 +692,8 @@ struct LiveCatalogService::DetourSlots {
         diff_unlocked.release();
         song_unlocked.release();
         pack_owned.release();
+        pack_owned_ptr.release();
+        song_owned.release();
         favorite_click.release();
         cell_update.release();
         list_update.release();
@@ -818,7 +844,7 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
         return file_utils_hooked_;
     }
 
-    /* 3. Install all 10 chained custom-song-scoped hooks via NativeHookRegistry */
+    /* 3. Install all 13 chained custom-song/pack-scoped hooks via NativeHookRegistry */
     size_t installed_count = 0;
     auto install_inline = [&](const core::VerifiedEntry& entry, auto& lease, auto acquire_fn, int32_t priority) {
         lease = acquire_fn();
@@ -844,16 +870,18 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
     install_inline(S::kDiffUnlocked,      slots_->diff_unlocked,  [this] { return DiffUnlockedPool::acquire(this); },  10);
     install_inline(S::kSongUnlocked,      slots_->song_unlocked,  [this] { return SongUnlockedPool::acquire(this); },  10);
     install_inline(S::kPackOwned,         slots_->pack_owned,     [this] { return PackOwnedPool::acquire(this); },     10);
+    install_inline(S::kPackOwnedByPtr,    slots_->pack_owned_ptr, [this] { return PackOwnedPtrPool::acquire(this); },  10);
+    install_inline(S::kSongOwned,         slots_->song_owned,     [this] { return SongOwnedPool::acquire(this); },     10);
     install_inline(S::kFavoriteClick,     slots_->favorite_click, [this] { return FavoriteClickPool::acquire(this); }, 10);
     install_inline(S::kCellUpdate,        slots_->cell_update,    [this] { return CellUpdatePool::acquire(this); },    10);
     install_inline(S::kListUpdate,        slots_->list_update,    [this] { return ListUpdatePool::acquire(this); },    10);
     install_inline(S::kListDestroy,       slots_->list_destroy,   [this] { return ListDestroyPool::acquire(this); },   10);
 
-    hooks_installed_ = (installed_count == 11u) && file_utils_hooked_;
+    hooks_installed_ = (installed_count == 13u) && file_utils_hooked_;
     if (hooks_installed_) {
-        log(ARK_LOG_INFO, "Installed LiveCatalogService (FileUtils slot[5] + 11 chained SongDatabase/UserData hooks)");
+        log(ARK_LOG_INFO, "Installed LiveCatalogService (FileUtils slot[5] + 13 chained SongDatabase/UserData hooks)");
     } else {
-        log(ARK_LOG_WARN, "LiveCatalogService partially installed (" + std::to_string(installed_count) + "/11 inline)");
+        log(ARK_LOG_WARN, "LiveCatalogService partially installed (" + std::to_string(installed_count) + "/13 inline)");
     }
     return hooks_installed_;
 }
@@ -1200,11 +1228,22 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
             native_helpers_.pack_id_insert)(&packs_by_id, &pair, &pair);
 
         if (!is_reserved_official_pack_id(safe_spec.pack_id)) {
-            custom_pack_ids_.insert(safe_spec.pack_id);
+            created_custom_pack_ptrs_.insert(pack_ptr);
         }
 
         pack_idx = pack_count;
         ++pack_count;
+    }
+
+    /* Activate custom-pack ownership tracking ONLY for non-official Pack* created by LiveCatalogService
+       (supports both first registration and mod hot-reload while never unlocking any official pack). */
+    if (pack_ptr && !is_reserved_official_pack_id(safe_spec.pack_id)) {
+        std::lock_guard lock(data_mutex_);
+        if (created_custom_pack_ptrs_.find(pack_ptr) != created_custom_pack_ptrs_.end()) {
+            custom_pack_ids_.insert(safe_spec.pack_id);
+            retained_custom_pack_ptrs_.insert(pack_ptr);
+            custom_pack_ptrs_by_id_[safe_spec.pack_id].insert(pack_ptr);
+        }
     }
 
     /* Optional positional placement (after_pack_id / before_pack_id) */
@@ -2233,6 +2272,13 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
         for (auto pit = registered_packs_.begin(); pit != registered_packs_.end();) {
             if (pit->second.owner_mod_id == mod_id) {
                 custom_pack_ids_.erase(pit->first);
+                auto ptrs_it = custom_pack_ptrs_by_id_.find(pit->first);
+                if (ptrs_it != custom_pack_ptrs_by_id_.end()) {
+                    for (const void* p : ptrs_it->second) {
+                        retained_custom_pack_ptrs_.erase(p);
+                    }
+                    custom_pack_ptrs_by_id_.erase(ptrs_it);
+                }
                 pit = registered_packs_.erase(pit);
             } else {
                 ++pit;
@@ -2375,6 +2421,18 @@ bool LiveCatalogService::handle_pack_unlocked(const void* pack_id_str) const {
     if (!read_host_string(pack_id_str, &pack_id) || pack_id.empty()) return false;
     std::lock_guard lock(data_mutex_);
     return custom_pack_ids_.find(pack_id) != custom_pack_ids_.end();
+}
+
+bool LiveCatalogService::handle_pack_ptr_unlocked(const void* pack_ptr) const {
+    if (!pack_ptr) return false;
+    std::lock_guard lock(data_mutex_);
+    return retained_custom_pack_ptrs_.find(pack_ptr) != retained_custom_pack_ptrs_.end();
+}
+
+bool LiveCatalogService::handle_song_owned(const void* song_ptr) const {
+    if (!song_ptr) return false;
+    std::lock_guard lock(data_mutex_);
+    return retained_songs_by_ptr_.find(const_cast<void*>(song_ptr)) != retained_songs_by_ptr_.end();
 }
 
 bool LiveCatalogService::handle_favorite_click(void* closure) const {

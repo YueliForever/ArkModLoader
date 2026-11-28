@@ -12,7 +12,7 @@
     "special_scene_count": 23,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 191,
+    "profile_symbols": 193,
     "code_patches": 4,
     "vtable_slots": 167,
     "struct_offsets": 335,
@@ -1246,6 +1246,16 @@
     "UserData::isPackOwned": {
       "rva": "0x141d690",
       "prologue_sha256": "0665a38b42f9729d19105e935872f5da709742763f4aa265b4bf6bca5c13bc01",
+      "inline_safe": true
+    },
+    "UserData::isPackOwnedByPtr": {
+      "rva": "0x16a3828",
+      "prologue_sha256": "31175c7f48e796456439b3e2e6730e3ba33485d66d4ea57cdf36504ed5dc621f",
+      "inline_safe": true
+    },
+    "UserData::isSongOwned": {
+      "rva": "0x854748",
+      "prologue_sha256": "78cc9be1bb5f8c5b2b5d8126531866d5beef174720d0a854e8cdaa899133dd02",
       "inline_safe": true
     },
     "cocos2d::Director::getInstance": {

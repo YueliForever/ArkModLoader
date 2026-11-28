@@ -155,7 +155,7 @@ void test_tier2_all_inline_trampolines_and_rtti_bounds() {
         &ChartCompilationSignatures::kArcMeshInit,
         &ChartCompilationSignatures::kArcMaterial,
         &ChartCompilationSignatures::kArcTapPosition,
-        // LiveCatalogSignatures (11)
+        // LiveCatalogSignatures (13)
         &LiveCatalogSignatures::kAffPath,
         &LiveCatalogSignatures::kJacketPath,
         &LiveCatalogSignatures::kAudioPath,
@@ -163,6 +163,8 @@ void test_tier2_all_inline_trampolines_and_rtti_bounds() {
         &LiveCatalogSignatures::kDiffUnlocked,
         &LiveCatalogSignatures::kSongUnlocked,
         &LiveCatalogSignatures::kPackOwned,
+        &LiveCatalogSignatures::kPackOwnedByPtr,
+        &LiveCatalogSignatures::kSongOwned,
         &LiveCatalogSignatures::kFavoriteClick,
         &LiveCatalogSignatures::kCellUpdate,
         &LiveCatalogSignatures::kListUpdate,

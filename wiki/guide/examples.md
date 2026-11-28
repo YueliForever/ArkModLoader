@@ -63,6 +63,6 @@
 **功能简介**：支持通过 Android 系统文件选择器（SAF）或外部暂存目录导入自制曲目录/ZIP，校验媒体文件与 `songlist` / `slst` 描述后热注册到默认自定义曲包（ID 与显示名称均为 `custom`），并保留本地独立成绩；缺少 `ArkPlatformBridge` DEX 时自动回退为游戏内 Cocos2d-x 模态弹窗。
 
 **默认曲包行为与配置项**：
-- **曲包位置与免登录游玩**：默认曲包 ID 与显示名称均为 `custom`，配置 `after_pack_id = "base"` 且 `is_extend_pack = false`，默认固定排在 **Arcaea（`base`）曲包之后**；配合运行时对非官方自定义曲包的 `UserData::isPackOwned` 判定，曲包内自制内容免费且**无需登录即可游玩**（与官方付费曲包严格隔离）。
+- **曲包位置与免登录游玩**：默认曲包 ID 与显示名称均为 `custom`，配置 `after_pack_id = "base"` 且 `is_extend_pack = false`，默认固定排在 **Arcaea（`base`）曲包之后**；配合运行时对非官方自定义曲包/曲目的 `UserData::isPackOwned`、`UserData::isPackOwnedByPtr` 与 `UserData::isSongOwned` 判定，曲包与曲目均无锁图标、**无需登录即可直接游玩**（与官方付费内容严格隔离）。
 - **自定义曲包图片导入**：未配置时默认通过 VFS 虚拟别名（`vfs://songs/pack/1080_select_base.png`）复用 `base` 曲包封面避免素材缺失；在设置页或 Mod 管理器配置页中可点击「导入自定义曲包图片」选择 PNG/JPG（或无 DEX 时读取暂存目录下的 `pack_cover.png` / `pack_cover.jpg`），通过 `ark.vfs.mount_file_scoped("pack_cover", ...)` 挂载至 `songs/pack/1080/select_custom.png`、`songs/pack/1080_select_custom.png` 与 `songs/pack/select_custom.png`，并支持一键「恢复默认曲包图片」回到 `base` 默认封面。
 - **收藏功能删除曲目开关**：配置项「使用收藏功能删除曲目」（`ark.custom_importer.favorite_delete`，**默认关闭**）开启后，在自定义曲包（`custom`）内点击收藏按钮将弹出删除确认框，关闭时恢复普通收藏行为。

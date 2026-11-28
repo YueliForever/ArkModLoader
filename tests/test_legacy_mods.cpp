@@ -854,6 +854,12 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
             ARK_CHECK(live_cat.handle_pack_unlocked(&test_gs));
             ARK_CHECK(!live_cat.handle_pack_unlocked(&core_gs));
             ARK_CHECK(!live_cat.handle_pack_unlocked(&base_gs));
+            const int dummy_pack = 0;
+            const int dummy_song = 0;
+            ARK_CHECK(!live_cat.handle_pack_ptr_unlocked(nullptr));
+            ARK_CHECK(!live_cat.handle_pack_ptr_unlocked(&dummy_pack));
+            ARK_CHECK(!live_cat.handle_song_owned(nullptr));
+            ARK_CHECK(!live_cat.handle_song_owned(&dummy_song));
             LivePackSpec official_attempt;
             official_attempt.owner_mod_id = "ark.custom_importer";
             official_attempt.pack_id = "core";

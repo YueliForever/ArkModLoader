@@ -24,9 +24,9 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 191 | 167 | 335 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 191 | 167 | 335 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` | 191 | 167 | 335 | 4 |
+| `android-arm64-74c3213a` | `6.x-baseline` | 193 | 167 | 335 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 193 | 167 | 335 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` | 193 | 167 | 335 | 4 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 

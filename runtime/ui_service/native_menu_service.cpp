@@ -727,18 +727,38 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
 
         RawHostString rlbl(spec.label_utf8);
         set_title(btn, &rlbl);
-        if (vfs_has_regular_font) {
-            RawHostString rfnt("Fonts/L2-Regular.ttf");
+        // Prefer a bundled full-glyph TTF/OTF font so Cocos's CCLabelCustomRenderSize
+        // (internal scale = 0.5x for 2x supersampled TTF rendering) draws at exact 39pt
+        // matching Arcaea's localized stock PauseOverlay buttons ("返回"/"重试"/"退出"):
+        //  1. Explicit VFS override for "Fonts/L2-Regular.ttf" if present
+        //  2. Arcaea's built-in "Fonts/NotoSansCJKsc-Regular.otf" for non-ASCII (CJK) labels
+        //  3. Arcaea's built-in "Fonts/L2-Regular.ttf" for ASCII labels
+        // If the target APK lacks the selected TTF/OTF asset and Button::setTitleFontName
+        // falls back to system font mode, compensate setSystemFontSize for the label's
+        // 0.5x render scale (CCLabelCustomRenderSize only multiplies TTF sizes, not
+        // Label::setSystemFontSize, which otherwise halves system-font labels).
+        const bool has_non_ascii = contains_non_ascii_utf8(spec.label_utf8);
+        const std::string primary_font =
+            vfs_has_regular_font
+                ? std::string("Fonts/L2-Regular.ttf")
+                : (has_non_ascii ? std::string("Fonts/NotoSansCJKsc-Regular.otf")
+                                 : std::string("Fonts/L2-Regular.ttf"));
+        {
+            RawHostString rfnt(primary_font);
             set_font(btn, &rfnt);
             set_fsize(btn, 39.0f);
-        } else {
-            RawHostString rsys("sans-serif");
-            set_font(btn, &rsys);
-            set_fsize(btn, 39.0f);
-            const bindings::CocosWidgetView btn_w(btn, b);
-            if (void* title_lbl = btn_w.button_title_renderer()) {
-                const bindings::CocosLabelView lbl(title_lbl, b);
-                lbl.set_system_font_size(39.0f);
+        }
+        const bindings::CocosWidgetView btn_w(btn, b);
+        if (void* title_lbl = btn_w.button_title_renderer()) {
+            const bindings::CocosLabelView lbl(title_lbl, b);
+            if (lbl.current_label_type_field() != bindings::CocosLabelView::kLabelTypeTtf) {
+                RawHostString rsys("sans-serif");
+                set_font(btn, &rsys);
+                set_fsize(btn, 39.0f);
+                const float lbl_scale = lbl.scale_x();
+                const float sys_font_size =
+                    (lbl_scale > 0.05f && lbl_scale < 0.99f) ? (39.0f / lbl_scale) : 39.0f;
+                lbl.set_system_font_size(sys_font_size);
                 lbl.request_system_font_refresh();
             }
         }

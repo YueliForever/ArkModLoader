@@ -810,6 +810,8 @@ struct LiveCatalogSignatures {
     static constexpr core::VerifiedEntry kDiffUnlocked{"SongDifficulty::isUnlocked"};
     static constexpr core::VerifiedEntry kSongUnlocked{"Song::isUnlocked"};
     static constexpr core::VerifiedEntry kPackOwned{"UserData::isPackOwned"};
+    static constexpr core::VerifiedEntry kPackOwnedByPtr{"UserData::isPackOwnedByPtr"};
+    static constexpr core::VerifiedEntry kSongOwned{"UserData::isSongOwned"};
     static constexpr core::VerifiedEntry kFavoriteClick{"SongSelectionCell::onFavoriteClick"};
     static constexpr core::VerifiedEntry kFavoriteAdd{"SongDatabase::addFavorite"};
     static constexpr core::VerifiedEntry kFavoriteRemove{"SongDatabase::removeFavorite"};
