@@ -258,10 +258,13 @@ ARK_STATIC_ASSERT(offsetof(ArkHostAPI, publish_binary_event) == 128, "ArkHostAPI
 ARK_STATIC_ASSERT(offsetof(ArkHostAPI, unsubscribe_binary_event) == 144, "ArkHostAPI v2.0 tail offset lock");
 
 /* Layered host ModBus service table size & tail offset locks (6 tables) */
-ARK_STATIC_ASSERT(sizeof(ArkHostVfsAPI) == 64, "ArkHostVfsAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkVfsRewriteRuleSpec) == 72, "ArkVfsRewriteRuleSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkHostVfsAPI) == 96, "ArkHostVfsAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, unmount_scoped) == 40, "ArkHostVfsAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, mount_directory_scoped) == 48, "ArkHostVfsAPI v1.1 mount_directory_scoped offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, unmount_directory) == 56, "ArkHostVfsAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, add_rewrite_rule) == 64, "ArkHostVfsAPI v1.2 add_rewrite_rule offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, list_assets) == 88, "ArkHostVfsAPI v1.2 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkHostLifecycleAPI) == 64, "ArkHostLifecycleAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostLifecycleAPI, unsubscribe_frame_tick) == 56, "ArkHostLifecycleAPI v1.0 tail offset lock");
@@ -278,12 +281,16 @@ ARK_STATIC_ASSERT(offsetof(ArkHostLuaBridgeAPI, unregister_lua_hook_payload) == 
 ARK_STATIC_ASSERT(sizeof(ArkCapabilitiesAPI) == 72, "ArkCapabilitiesAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkCapabilitiesAPI, is_offline_sandbox_capability_id) == 64, "ArkCapabilitiesAPI v1.0 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 160, "ArkGameplayAPI v1.2 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 208, "ArkGameplayAPI v1.4 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, apply_chart_aff) == 48, "ArkGameplayAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, seek_to_ms) == 56, "ArkGameplayAPI::seek_to_ms offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, latch_chart_not_saved) == 64, "ArkGameplayAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_hp) == 72, "ArkGameplayAPI v1.2 set_hp offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, remove_note_render_transform) == 152, "ArkGameplayAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, prepare_segment) == 160, "ArkGameplayAPI v1.3 prepare_segment offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_timing_policy) == 168, "ArkGameplayAPI v1.3 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_no_fail) == 176, "ArkGameplayAPI v1.4 set_no_fail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_judgement_suppressed) == 200, "ArkGameplayAPI v1.4 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGeometryAPI) == 136, "ArkGeometryAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "ArkGeometryAPI::unregister_track_mesh_3d offset lock");
@@ -291,8 +298,9 @@ ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "Ar
 ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 184, "ArkChartPipelineAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, destroy_synthetic_ast) == 176, "ArkChartPipelineAPI tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkInputPipelineAPI) == 120, "ArkInputPipelineAPI v1.0 size lock");
-ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, unregister_mod) == 112, "ArkInputPipelineAPI tail offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkInputPipelineAPI) == 128, "ArkInputPipelineAPI v1.1 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, unregister_mod) == 112, "ArkInputPipelineAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, set_game_input_blocked) == 120, "ArkInputPipelineAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGraphicsMediaAPI) == 208, "ArkGraphicsMediaAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, unregister_mod) == 176, "ArkGraphicsMediaAPI v1.0 tail offset lock");
@@ -309,7 +317,8 @@ ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, trigger_motion) == 88, "ArkLiveArtAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 384, "ArkRuntimeServicesAPI v1.3 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 392, "ArkRuntimeServicesAPI v1.4 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_set_bgm_source_override) == 384, "ArkRuntimeServicesAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, destroy_game_std_string) == 200, "ArkRuntimeServicesAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_has_capability) == 208, "ArkRuntimeServicesAPI v1.1 registry_has_capability offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_list_capabilities) == 232, "ArkRuntimeServicesAPI v1.1 tail offset lock");
@@ -318,14 +327,20 @@ ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, binding_restore_code_patch) ==
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, settings_register_slider) == 264, "ArkRuntimeServicesAPI v1.3 settings_register_slider offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, catalog_reload) == 376, "ArkRuntimeServicesAPI v1.3 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkLiveCatalogAPI) == 128, "ArkLiveCatalogAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkLiveCatalogAPI) == 160, "ArkLiveCatalogAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, unregister_mod) == 104, "ArkLiveCatalogAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, hot_unregister_songs_batch) == 120, "ArkLiveCatalogAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, hot_unregister_pack) == 128, "ArkLiveCatalogAPI v1.2 hot_unregister_pack offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, set_pack_cover) == 152, "ArkLiveCatalogAPI v1.2 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkFormFieldSpec) == 40, "ArkFormFieldSpec 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 120, "ArkPlatformBridgeAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlaceholderCoverSpec) == 72, "ArkPlaceholderCoverSpec 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 144, "ArkPlatformBridgeAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, unregister_mod) == 104, "ArkPlatformBridgeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_form) == 112, "ArkPlatformBridgeAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_toast) == 120, "ArkPlatformBridgeAPI v1.2 show_toast offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, render_placeholder_cover) == 136, "ArkPlatformBridgeAPI v1.2 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");

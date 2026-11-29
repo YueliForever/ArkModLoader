@@ -131,6 +131,11 @@ struct FileUtilsSlots {
  * Verified GameScene / PauseLayer / LogicChart / SpecialSceneModifier seams.
  */
 struct GameplaySeams {
+    static constexpr core::VerifiedEntry kJudgementBurst{"NoteBurstRenderer::emitJudgement"};
+    static constexpr core::VerifiedEntry kSustainBurst{"NoteBurstRenderer::emitSustain"};
+    static constexpr core::VerifiedEntry kPlayHitSfx{"AudioManager::playEffect"};
+    static constexpr core::VerifiedEntry kRenderArcClip{"RenderArcNote::clipMesh"};
+    static constexpr core::VerifiedEntry kArcSegmentSetStart{"ArcMeshSegment::setStart"};
     static constexpr core::VerifiedEntry kModelDelegateNoteMissedThunk{"GameModelDelegate::onNoteMissed thunk"};
     static constexpr core::VerifiedEntry kModelDelegateNoteJudgedThunk{"GameModelDelegate::onNoteJudged thunk"};
 
@@ -182,6 +187,8 @@ struct GameplaySeams {
     static constexpr size_t kGameSceneGameModelOffset        = 0x3e0; /* Game* logic controller */
     static constexpr size_t kGameSceneLogicChartOffset       = 0x3e8; /* LogicChart* (0x771d98) */
     static constexpr size_t kGameSceneIsFinishedOffset       = 0x49a; /* uint8_t m_isFinished */
+    static constexpr size_t kGameSceneNoFailOffset           = 0x34d;
+    static constexpr size_t kArcSegmentStartPositionOffset  = 0x2f4;
     static constexpr size_t kGameSceneIsPausedOffset         = 0x4b0; /* uint8_t m_isPaused */
     static constexpr size_t kGameSceneFlag4B8Offset          = 0x4b8; /* uint8_t flag (0x771f10) */
     static constexpr size_t kGameSceneOverrideSpeedIntOffset = 0x4bc; /* int32_t highspeed*10 override (0x771d8c, 0x16a7ffc) */
@@ -368,6 +375,7 @@ struct GameplaySeams {
     static constexpr size_t kTimelineAudioStartedOffset      = 0x2e;  /* uint8_t, set on native BGM start (0x165b434) */
     static constexpr size_t kTimelineRawAudioMsOffset        = 0x34;  /* int32_t */
     static constexpr size_t kTimelineAudioStartChartMsOffset = 0x38;  /* subtracted from chart time on native resume (0x996b48) */
+    static constexpr size_t kTimelineMusicStartOffset        = 0x30;
 
     /* Verified TrackBase & BackgroundImage live texture offsets (0xcef00c & 0x1415768) */
     static constexpr size_t kTrackBaseSpriteOffset           = 0x300; /* cocos2d::Sprite* m_trackSprite */
@@ -804,6 +812,9 @@ struct LiveCatalogSignatures {
     static constexpr core::VerifiedEntry kClearIdTree{"SongDatabase::songsById::destroy"};
     static constexpr core::VerifiedEntry kClearIdxTree{"SongDatabase::songsByIdx::destroy"};
     static constexpr core::VerifiedEntry kAffPath{"Song::getAffPath"};
+    static constexpr core::VerifiedEntry kPackImagePath{"Pack::imagePath"};
+    static constexpr core::VerifiedEntry kPackSongs{"SongDatabase::packSongs"};
+    static constexpr core::VerifiedEntry kPackClick{"SongSelectScene::onPackClick"};
     static constexpr core::VerifiedEntry kJacketPath{"Song::getJacketPath"};
     static constexpr core::VerifiedEntry kAudioPath{"Song::getAudioPath"};
     static constexpr core::VerifiedEntry kSongGetDifficulty{"Song::getDifficulty"};

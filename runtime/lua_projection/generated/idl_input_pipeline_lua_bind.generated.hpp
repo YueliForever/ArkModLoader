@@ -190,6 +190,45 @@ static int lua_input_pipeline_unregister(lua_State* L) {
     return 1;
 }
 
+static int lua_input_pipeline_set_game_input_blocked(lua_State* L) {
+    const auto arg2 = lua_toboolean(L, 1) != 0;
+    GameInputBlockOptions arg3{};
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "block_touch");
+        if (lua_isboolean(L, -1)) arg3.block_touch = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "block_back_key");
+        if (lua_isboolean(L, -1)) arg3.block_back_key = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "block_keyboard");
+        if (lua_isboolean(L, -1)) arg3.block_keyboard = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "allow_ui_overlays");
+        if (lua_isboolean(L, -1)) arg3.allow_ui_overlays = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    }
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(service->set_game_input_blocked(arg1, arg2, arg3)));
+    return 1;
+}
+
+static int lua_input_pipeline_is_game_input_blocked(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->is_game_input_blocked()));
+    return 1;
+}
+
 static void idl_register_input_pipeline(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_input_pipeline_functions[] = {
         {"is_ready", lua_input_pipeline_is_ready, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
@@ -204,6 +243,8 @@ static void idl_register_input_pipeline(ILuaBindingRegistrar& reg) {
         {"set_timing_windows", lua_input_pipeline_set_timing_windows, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"clear_timing_windows", lua_input_pipeline_clear_timing_windows, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"unregister", lua_input_pipeline_unregister, ARK_CAP_CUSTOM_CHART, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
+        {"set_game_input_blocked", lua_input_pipeline_set_game_input_blocked, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(blocked: boolean, opts?: table) -> boolean", "1.1", "Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id)", false, LuaApiStability::Stable},
+        {"is_game_input_blocked", lua_input_pipeline_is_game_input_blocked, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> boolean", "1.1", "Return whether any mod is currently blocking underlying game input", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"input_pipeline", k_input_pipeline_functions, std::size(k_input_pipeline_functions), "0.5", "Multi-touch gesture recognizers and dynamic hitboxes", LuaApiStability::Stable});
 }

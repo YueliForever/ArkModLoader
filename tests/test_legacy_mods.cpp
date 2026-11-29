@@ -566,10 +566,13 @@ void test_legacy_import_assets_and_deletion_recovery() {
     fs::create_directories(dz_dir / "valid_drop");
     fs::create_directories(dz_dir / "corrupt_drop");
     std::ofstream(dz_dir / "valid_drop" / "songlist.json")
-        << R"({"id":"drop_ok","artist":"a","bpm":"120","bpm_base":120,"title_localized":{"en":"Drop OK"},"difficulties":[{"ratingClass":2,"rating":8}]})";
+        << R"({"id":"drop_ok","artist":"a","bpm":"120","bpm_base":120,"title_localized":{"en":"Drop OK"},"difficulties":[{"ratingClass":2,"rating":8},{"ratingClass":3,"rating":10}]})";
     std::ofstream(dz_dir / "valid_drop" / "2.aff") << "AudioOffset:0\n-\ntiming(0,120.00,4.00);\n(1500,2);\n";
+    std::ofstream(dz_dir / "valid_drop" / "3.aff") << "AudioOffset:0\n-\ntiming(0,120.00,4.00);\n(1000,4);\n";
     write_bytes(dz_dir / "valid_drop" / "base.ogg", valid_ogg);
     write_bytes(dz_dir / "valid_drop" / "base.png", valid_png);
+    write_bytes(dz_dir / "valid_drop" / "3.ogg", valid_ogg);
+    write_bytes(dz_dir / "valid_drop" / "3.png", valid_png);
     std::ofstream(dz_dir / "corrupt_drop" / "songlist.json")
         << R"({"id":"drop_bad","artist":"a","bpm":"120","bpm_base":120,"title_localized":{"en":"Drop Bad"},"difficulties":[{"ratingClass":2,"rating":8}]})";
     std::ofstream(dz_dir / "corrupt_drop" / "2.aff") << "AudioOffset:0\n-\ntiming(0,120.00,4.00);\n(1500,2);\n";
@@ -625,6 +628,9 @@ void test_legacy_import_assets_and_deletion_recovery() {
         -- Clicking directory when DEX is unavailable falls back cleanly to dropzone import!
         actions["ark.custom_importer.directory"]()
         assert(live_songs["drop_ok"] ~= nil and live_songs["drop_bad"] == nil)
+        local spec = live_songs["drop_ok"]
+        assert(spec.declared_class_mask == 12 and spec.aff_files[2] == "2.aff" and spec.aff_files[3] == "3.aff")
+        assert(spec.audio_files[3] == "3.ogg" and spec.jacket_files[3] == "3.png")
         assert(#messages >= 1 and messages[#messages]:find("drop_ok", 1, true)
             and messages[#messages]:find("base.ogg", 1, true))
         assert(real.platform.store_delete("ark.custom_importer", "drop_ok"))
@@ -718,7 +724,8 @@ void test_legacy_import_assets_and_deletion_recovery() {
         assert(opts[prefix .. "favorite_delete"] == 0)
         actions[prefix .. "directory"]()
         callbacks.pick(true, "/staged", "")
-        assert(live and live.pack_id == "custom" and live.rating_class == 4 and live.declared_class_mask == 23 and live.keep_local_scores)
+        assert(live and live.pack_id == "custom" and live.rating_class == 4 and live.declared_class_mask == 16 and live.keep_local_scores)
+        assert(live.aff_files[4] == "4.aff" and live.aff_files[0] == nil)
         -- Favorite-to-delete is OFF by default even inside "custom" pack!
         assert(callbacks.favorite("fixture", "", true) == false)
         assert(callbacks.favorite("fixture", "custom", true) == false)
@@ -1082,7 +1089,15 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
         // Confirmation modal opens with "清除" and "取消"
         MockNode* confirm_btn = find_active_label("清除");
         ARK_CHECK(confirm_btn != nullptr && touch.has_active_modal());
-        tap_node(confirm_btn);
+        if (confirm_btn) {
+            const float x = confirm_btn->pos.x;
+            const float y = confirm_btn->pos.y;
+            ARK_CHECK(touch.dispatch_design_touch(0, x, y));
+            ARK_CHECK(touch.dispatch_design_touch(2, x, y + 34.0f));
+            ARK_CHECK(find_active_label("清除") == confirm_btn);
+            ARK_CHECK(touch.dispatch_design_touch(0, x + 75.0f, y - 12.0f));
+            ARK_CHECK(touch.dispatch_design_touch(2, x + 75.0f, y - 12.0f));
+        }
 
         // Alert modal opens showing result; custom_05 is deleted from live_songs & records!
         ARK_CHECK(touch.has_active_modal());

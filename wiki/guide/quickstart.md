@@ -126,7 +126,7 @@ python tools/patcher/ark_patcher.py patch `
   --keystore <debug.keystore> --alias androiddebugkey --pass android
 ```
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.0.0-alpha`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.1.0-alpha`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -137,3 +137,5 @@ adb logcat -s "ArkModLoader/Bootstrap:I"
 ```powershell
 python tools/run_device_sdk_suite.py --device <serial> --include-gameplay --timeout 60
 ```
+
+`1.1.0-alpha` 的 MuMu 游玩验证覆盖 Arcaea 7.3.1c。用例包含启动、选曲、零血 No-Fail、Arc 回拖后分数保持不变、倍速和返回选曲。`6.x` 基线及 `7.3.1` 的绑定档案已与本地二进制校验。FMOD 预排程音效的设备验证覆盖钩点安装，实际播放时序待专项验证。

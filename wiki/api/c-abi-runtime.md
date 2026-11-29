@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 250 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 265 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -8,16 +8,16 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.2` | 19 |
+| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.4` | 25 |
 | [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.0` | 16 |
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.0` | 22 |
-| [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.1` | 15 |
-| [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.0` | 14 |
+| [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
+| [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.1` | 15 |
 | [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.2` | 55 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
-| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.1` | 14 |
+| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.2` | 17 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
-| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.3` | 47 |
+| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.4` | 48 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
 
 ---
@@ -25,11 +25,11 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 ## `ArkGameplayAPI`
 
 - **头文件**：`sdk/c_api/ark_gameplay_api.h`
-- **版本**：`v1.2`
+- **版本**：`v1.4`
 - **说明**：Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies
 - **ModBus 发现**：`host->import_mod_api("ark", "gameplay", min_ver, &exp)`
 
-### 方法列表（19 项）
+### 方法列表（25 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -52,6 +52,12 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | `get_selected_partner` | `int32_t` | `void` | - |
 | `add_note_render_transform` | `uint64_t` | `const char* owner_mod_id, int32_t priority, ArkGlobalNoteRenderTransformFn fn, void* user_data` | `ark.notes.add_render_transform` |
 | `remove_note_render_transform` | `bool` | `const char* owner_mod_id, uint64_t transform_id` | `ark.notes.remove_render_transform` |
+| `prepare_segment` | `bool` | `int32_t start_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo` | `ark.game.prepare_segment` |
+| `set_timing_policy` | `bool` | `bool scale_device_offset, bool smooth_audio_sync` | `ark.game.set_timing_policy` |
+| `set_no_fail` | `bool` | `bool enabled` | `ark.game.set_no_fail` |
+| `is_no_fail` | `bool` | `void` | `ark.game.is_no_fail` |
+| `quit_to_song_select` | `bool` | `void` | `ark.game.quit_to_song_select` |
+| `set_judgement_suppressed` | `bool` | `bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx` | `ark.game.set_judgement_suppressed` |
 
 ### `ark_gameplay_api.h` 结构体定义（11 项）
 
@@ -237,7 +243,7 @@ typedef struct ArkNoteRenderTransformCtx {
 | :--- | :--- |
 | `ARK_GAMEPLAY_API_MOD_ID` | `"ark"` |
 | `ARK_GAMEPLAY_API_NAME` | `"gameplay"` |
-| `ARK_GAMEPLAY_API_VERSION` | `0x00010002u` |
+| `ARK_GAMEPLAY_API_VERSION` | `0x00010004u` |
 | `ARK_GAMEPLAY_TOPIC_CHART_READY` | `"ark.gameplay.chart_ready"` |
 | `ARK_GAMEPLAY_TAG_CHART_READY` | `0x41474352u` |
 | `ARK_GAMEPLAY_TOPIC_FRAME` | `"ark.gameplay.frame"` |
@@ -646,11 +652,11 @@ typedef struct ArkTimingInjectionEvent {
 ## `ArkLiveCatalogAPI`
 
 - **头文件**：`sdk/c_api/ark_live_catalog_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.2`
 - **说明**：Live SongDatabase & PackList Hot Registration
 - **ModBus 发现**：`host->import_mod_api("ark", "live_catalog", min_ver, &exp)`
 
-### 方法列表（15 项）
+### 方法列表（19 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -669,6 +675,10 @@ typedef struct ArkTimingInjectionEvent {
 | `unregister_mod` | `void` | `const char* owner_mod_id` | - |
 | `hot_register_songs_batch` | `size_t` | `const char* owner_mod_id, const ArkLiveSongSpec* specs, size_t count, char* out_first_err, size_t out_first_err_cap` | - |
 | `hot_unregister_songs_batch` | `size_t` | `const char* const* song_ids, size_t count, char* out_first_err, size_t out_first_err_cap` | - |
+| `hot_unregister_pack` | `int32_t` | `const char* owner_mod_id, const char* pack_id, int32_t cascade_songs, char* out_err, size_t out_err_cap` | `ark.catalog.hot_unregister_pack` |
+| `hot_update_pack` | `int32_t` | `const char* owner_mod_id, const ArkLivePackSpec* spec, const char* cover_path, const char* custom_category, char* out_err, size_t out_err_cap` | `ark.catalog.hot_update_pack` |
+| `move_custom_song` | `int32_t` | `const char* owner_mod_id, const char* song_id, const char* target_pack_id, char* out_err, size_t out_err_cap` | `ark.catalog.move_custom_song` |
+| `set_pack_cover` | `int32_t` | `const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap` | `ark.catalog.set_pack_cover` |
 
 ### `ark_live_catalog_api.h` 结构体定义（3 项）
 
@@ -730,18 +740,18 @@ typedef struct ArkLiveCatalogStatus {
 | :--- | :--- |
 | `ARK_LIVE_CATALOG_API_MOD_ID` | `"ark"` |
 | `ARK_LIVE_CATALOG_API_NAME` | `"live_catalog"` |
-| `ARK_LIVE_CATALOG_API_VERSION` | `0x00010001u` |
+| `ARK_LIVE_CATALOG_API_VERSION` | `0x00010002u` |
 
 ---
 
 ## `ArkInputPipelineAPI`
 
 - **头文件**：`sdk/c_api/ark_input_pipeline_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration
 - **ModBus 发现**：`host->import_mod_api("ark", "input_pipeline", min_ver, &exp)`
 
-### 方法列表（14 项）
+### 方法列表（15 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -759,6 +769,7 @@ typedef struct ArkLiveCatalogStatus {
 | `settle_note_miss` | `bool` | `void* game_model, void* logic_note` | - |
 | `unregister_callback` | `bool` | `const char* mod_id, uint64_t handle` | - |
 | `unregister_mod` | `void` | `const char* mod_id` | - |
+| `set_game_input_blocked` | `bool` | `const char* mod_id, bool blocked, bool allow_ui_overlays` | `ark.input_pipeline.set_game_input_blocked` |
 
 ### `ark_input_pipeline_api.h` 结构体定义（4 项）
 
@@ -839,7 +850,7 @@ typedef struct ArkTimingWindowOverride {
 | :--- | :--- |
 | `ARK_INPUT_PIPELINE_API_MOD_ID` | `"ark"` |
 | `ARK_INPUT_PIPELINE_API_NAME` | `"input_pipeline"` |
-| `ARK_INPUT_PIPELINE_API_VERSION` | `((1u << 16) \| 0u)` |
+| `ARK_INPUT_PIPELINE_API_VERSION` | `((1u << 16) \| 1u)` |
 
 ---
 
@@ -1079,11 +1090,11 @@ typedef struct ArkQuadVertex3D {
 ## `ArkPlatformBridgeAPI`
 
 - **头文件**：`sdk/c_api/ark_platform_bridge_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.2`
 - **说明**：Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 - **ModBus 发现**：`host->import_mod_api("ark", "platform_bridge", min_ver, &exp)`
 
-### 方法列表（14 项）
+### 方法列表（17 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1101,8 +1112,11 @@ typedef struct ArkQuadVertex3D {
 | `store_gc` | `uint32_t` | `const char* ns, const char* item_id` | `ark.platform.store_gc` |
 | `unregister_mod` | `void` | `const char* owner_mod_id` | - |
 | `show_form` | `uint64_t` | `const char* owner_mod_id, const char* title, const char* message, const ArkFormFieldSpec* fields, size_t field_count, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data` | `ark.platform.show_form` |
+| `show_toast` | `int32_t` | `const char* message, int32_t long_duration` | `ark.platform.show_toast` |
+| `process_image` | `uint64_t` | `const char* owner_mod_id, const ArkImageProcessSpec* spec, ArkImageResultFn cb, void* user_data` | `ark.platform.process_image` |
+| `render_placeholder_cover` | `uint64_t` | `const char* owner_mod_id, const ArkPlaceholderCoverSpec* spec, ArkImageResultFn cb, void* user_data` | `ark.platform.render_placeholder_cover` |
 
-### `ark_platform_bridge_api.h` 结构体定义（3 项）
+### `ark_platform_bridge_api.h` 结构体定义（5 项）
 
 #### `struct ArkFormFieldSpec`
 
@@ -1143,6 +1157,41 @@ typedef struct ArkAssetStoreRecord {
 } ArkAssetStoreRecord;
 ```
 
+#### `struct ArkImageProcessSpec`
+
+```c
+typedef struct ArkImageProcessSpec {
+    uint32_t struct_size;
+    int32_t width;
+    int32_t height;
+    int32_t quality;
+    uint64_t max_input_pixels;
+    const char* src_path;
+    const char* dst_path;
+    const char* fit;
+    const char* format;
+    const char* bg_color;
+} ArkImageProcessSpec;
+```
+
+#### `struct ArkPlaceholderCoverSpec`
+
+```c
+typedef struct ArkPlaceholderCoverSpec {
+    uint32_t struct_size;
+    int32_t width;
+    int32_t height;
+    uint32_t reserved;
+    const char* dst_path;
+    const char* title;
+    const char* subtitle;
+    const char* bg_top_color;
+    const char* bg_bottom_color;
+    const char* accent_color;
+    const char* style;
+} ArkPlaceholderCoverSpec;
+```
+
 ### `ark_platform_bridge_api.h` 回调与类型定义
 
 ```c
@@ -1154,7 +1203,7 @@ typedef struct ArkAssetStoreRecord {
 | :--- | :--- |
 | `ARK_PLATFORM_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_PLATFORM_BRIDGE_API_NAME` | `"platform_bridge"` |
-| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010001u` |
+| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010002u` |
 
 ---
 
@@ -1194,11 +1243,11 @@ typedef struct ArkAssetStoreRecord {
 ## `ArkRuntimeServicesAPI`
 
 - **头文件**：`sdk/c_api/ark_runtime_services_api.h`
-- **版本**：`v1.3`
+- **版本**：`v1.4`
 - **说明**：Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 - **ModBus 发现**：`host->import_mod_api("ark", "runtime_services", min_ver, &exp)`
 
-### 方法列表（47 项）
+### 方法列表（48 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1249,6 +1298,7 @@ typedef struct ArkAssetStoreRecord {
 | `lifecycle_return_to_start_scene` | `bool` | `void` | `ark.scenes.return_to_start` |
 | `lifecycle_purge_caches` | `bool` | `void` | `ark.scenes.purge_caches` |
 | `catalog_reload` | `bool` | `void` | `ark.catalog.reload` |
+| `audio_set_bgm_source_override` | `bool` | `const char* owner_mod_id, const char* song_id, int32_t difficulty, float rate, const char* host_audio_path` | `ark.audio.set_bgm_source_override` |
 
 ### `ark_runtime_services_api.h` 结构体定义（3 项）
 
@@ -1298,7 +1348,7 @@ typedef struct ArkLocalCustomSongInfo {
 | :--- | :--- |
 | `ARK_RUNTIME_SERVICES_API_MOD_ID` | `"ark"` |
 | `ARK_RUNTIME_SERVICES_API_NAME` | `"runtime_services"` |
-| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010003u` |
+| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010004u` |
 
 ---
 

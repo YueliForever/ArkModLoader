@@ -97,7 +97,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: gameplay
-  version: "1.2"
+  version: "1.4"
   declarations:
     - kind: macro
       name: ARK_GAMEPLAY_API_MOD_ID
@@ -107,7 +107,7 @@ c_api:
       value: "\"gameplay\""
     - kind: macro
       name: ARK_GAMEPLAY_API_VERSION
-      value: "0x00010002u"
+      value: "0x00010004u"
     - kind: macro
       name: ARK_GAMEPLAY_TOPIC_CHART_READY
       value: "\"ark.gameplay.chart_ready\""
@@ -464,6 +464,30 @@ c_api:
           return_type: bool
           params: "const char* owner_mod_id, uint64_t transform_id"
           lua_equiv: ark.notes.remove_render_transform
+        - name: prepare_segment
+          return_type: bool
+          params: "int32_t start_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo"
+          lua_equiv: ark.game.prepare_segment
+        - name: set_timing_policy
+          return_type: bool
+          params: "bool scale_device_offset, bool smooth_audio_sync"
+          lua_equiv: ark.game.set_timing_policy
+        - name: set_no_fail
+          return_type: bool
+          params: "bool enabled"
+          lua_equiv: ark.game.set_no_fail
+        - name: is_no_fail
+          return_type: bool
+          params: void
+          lua_equiv: ark.game.is_no_fail
+        - name: quit_to_song_select
+          return_type: bool
+          params: void
+          lua_equiv: ark.game.quit_to_song_select
+        - name: set_judgement_suppressed
+          return_type: bool
+          params: "bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx"
+          lua_equiv: ark.game.set_judgement_suppressed
 lua:
   codecs:
     encoders:
@@ -1491,6 +1515,141 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+        - name: prepare_segment
+          bind:
+            service: IGameplayPort
+            method: prepare_segment
+            args:
+              - [i32, 1]
+              - - opt_table_struct
+                - 2
+                - PrepareSegmentOptions
+                - - [i32, lead_real_ms, lead_real_ms]
+                  - [bool, freeze_enwiden, freeze_enwiden]
+                  - [bool, suppress_until_start, suppress_until_start]
+                  - [bool, pause_after, pause_after]
+                  - [bool, keep_combo, keep_combo]
+            before_service: 2
+            result: bool
+          c_fn: lua_game_prepare_segment
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "(start_ms: integer, opts?: table) -> boolean"
+          doc: "Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression"
+          c_equiv: ArkGameplayAPI.prepare_segment
+        - name: set_timing_policy
+          bind:
+            service: IGameplayTimingPort
+            function: change_owned_timing
+            args:
+              - [member, "IGameplayTimingPort::apply_timing_policy_patch"]
+              - [mod_id]
+              - - table_struct
+                - 1
+                - TimingPolicyPatch
+                - - [opt_bool, scale_device_offset, scale_device_offset]
+                  - [opt_bool, smooth_audio_sync, smooth_audio_sync]
+            read_order: [3, 1, 2]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_timing_policy
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "(opts: table) -> boolean"
+          doc: "Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization"
+          c_equiv: ArkGameplayAPI.set_timing_policy
+        - name: set_no_fail
+          bind:
+            service: IGameplayPort
+            method: set_no_fail
+            args:
+              - [bool, 1]
+            result: bool
+          c_fn: lua_game_set_no_fail
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "(enabled: boolean) -> boolean"
+          doc: "Override the active offline game's native No-Fail flag or restore its original value"
+          c_equiv: ArkGameplayAPI.set_no_fail
+        - name: is_no_fail
+          bind:
+            service: IGameplayPort
+            method: is_no_fail
+            result: bool
+          c_fn: lua_game_is_no_fail
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "() -> boolean"
+          doc: "Read the active offline game's native No-Fail flag"
+          c_equiv: ArkGameplayAPI.is_no_fail
+        - name: quit_to_song_select
+          bind:
+            service: IGameplayPort
+            method: quit_to_song_select
+            result: bool
+          c_fn: lua_game_quit_to_song_select
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "() -> boolean"
+          doc: "Exit an active offline game through the native quit route and latch NOT SAVED"
+          c_equiv: ArkGameplayAPI.quit_to_song_select
+        - name: set_judgement_suppressed
+          bind:
+            service: IGameplayPort
+            method: apply_judgement_suppression
+            args:
+              - [bool, 1]
+              - - opt_table_struct
+                - 2
+                - JudgementSuppressionOptions
+                - - [opt_bool, suppress_judge, judge]
+                  - [opt_bool, suppress_burst, burst]
+                  - [opt_bool, suppress_hit_sfx, hit_sfx]
+            result: bool
+          c_fn: lua_game_set_judgement_suppressed
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "(enabled: boolean, opts?: table) -> boolean"
+          doc: "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session"
+          c_equiv: ArkGameplayAPI.set_judgement_suppressed
+        - name: get_timing_policy
+          bind:
+            service: IGameplayTimingPort
+            method: timing_policy
+            result: record
+            fields:
+              - [bool, scale_device_offset, scale_device_offset]
+              - [bool, smooth_audio_sync, smooth_audio_sync]
+            missing: default
+          c_fn: lua_game_get_timing_policy
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Query the active GameplayTimingService offset scaling and smooth audio sync policy"
     - path: notes
       since: "0.4"
       doc: "Composable custom AFF keywords, note types, and render transforms"

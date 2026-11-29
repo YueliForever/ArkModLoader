@@ -7,12 +7,14 @@
 #include "ark/core/core_facets.hpp"
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
+#include "platform_bridge/platform_input_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
 namespace ark::runtime {
 
 struct TouchDeps {
     IUiBridgePort* ui_bridge = nullptr;
+    IPlatformInputPort* platform_input = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
 };
@@ -26,6 +28,7 @@ public:
         (void)services;
         (void)facets;
         deps_.ui_bridge = &services.require<IUiBridgePort>();
+        deps_.platform_input = services.get<IPlatformInputPort>();
         deps_.hook_facet = facets.hook;
         deps_.rtti_facet = facets.rtti;
     }

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "ark/core/hal.hpp"
@@ -18,6 +19,23 @@ struct AudioConstants {
 struct LiveCatalogConstants {
     static constexpr int32_t kSongNoIndexSentinel = -5005522;
 };
+
+// The verified arm64 provider takes a libc++ vector<pair<string, int>> by value.
+struct ScheduledSfxEvent {
+    GameStdString path;
+    int32_t time_ms;
+};
+static_assert(sizeof(ScheduledSfxEvent) == 32);
+
+[[nodiscard]] inline std::span<const ScheduledSfxEvent> scheduled_sfx_events(const void* vector) noexcept {
+    if (!vector) return {};
+    const auto* first = detail::read_mem<const ScheduledSfxEvent*>(vector, 0);
+    const auto begin = reinterpret_cast<uintptr_t>(first);
+    const auto end = detail::read_mem<uintptr_t>(vector, sizeof(void*));
+    if (!begin || end < begin || (end - begin) % sizeof(ScheduledSfxEvent) ||
+        (end - begin) / sizeof(ScheduledSfxEvent) > 65536) return {};
+    return {first, (end - begin) / sizeof(ScheduledSfxEvent)};
+}
 
 class AudioProviderView : public NativeViewBase {
 public:
@@ -49,6 +67,34 @@ public:
         const auto* vec_base = read<const uint8_t*>(bindings().audio.fmod_channel_vector_offset);
         return detail::read_mem<void*>(vec_base + index * bindings().audio.fmod_channel_record_size,
                                        bindings().audio.fmod_channel_in_record_offset);
+    }
+    struct ScheduledVoice {
+        void* sound = nullptr;
+        void* channel = nullptr;
+        bool operator==(const ScheduledVoice&) const = default;
+    };
+    [[nodiscard]] size_t scheduled_voice_count() const noexcept {
+        const auto& abi = bindings().audio;
+        const auto start = abi.fmod_scheduled_voice_vector_offset;
+        const auto stride = abi.fmod_scheduled_voice_record_size;
+        if (!ptr_ || !start || !stride) return 0;
+        const auto first = read<uintptr_t>(start);
+        const auto last = read<uintptr_t>(start + sizeof(void*));
+        if (!first || last < first || (last - first) % stride || (last - first) / stride > 65536) return 0;
+        return (last - first) / stride;
+    }
+    [[nodiscard]] ScheduledVoice scheduled_voice_at(size_t index) const noexcept {
+        if (index >= scheduled_voice_count()) return {};
+        const auto& abi = bindings().audio;
+        const auto* base = read<const uint8_t*>(abi.fmod_scheduled_voice_vector_offset);
+        const auto* entry = base + index * abi.fmod_scheduled_voice_record_size;
+        return {detail::read_mem<void*>(entry, abi.fmod_scheduled_voice_sound_offset),
+                detail::read_mem<void*>(entry, abi.fmod_scheduled_voice_channel_offset)};
+    }
+    [[nodiscard]] static bool matches_schedule_code(const void* fn) noexcept {
+        constexpr uint8_t prefix[] = {0xff, 0x83, 0x03, 0xd1, 0xfd, 0x7b, 0x08, 0xa9,
+                                      0xfc, 0x6f, 0x09, 0xa9, 0xfa, 0x67, 0x0a, 0xa9};
+        return fn && std::memcmp(fn, prefix, sizeof(prefix)) == 0;
     }
     [[nodiscard]] static bool matches_baseline_get_position_code(const void* fn_ptr,
                                                                  const ResolvedBindings& b) noexcept {

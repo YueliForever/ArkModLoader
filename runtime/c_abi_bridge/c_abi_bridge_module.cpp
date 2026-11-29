@@ -307,6 +307,13 @@ bool abi_audio_stop_sfx_file(const char* path) {
            f->audio_ops().stop_sfx_file(f->audio_ops().ctx, path);
 }
 
+bool abi_audio_set_bgm_source_override(const char* owner_mod_id, const char* song_id,
+                                       int32_t difficulty, float rate, const char* path) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && owner_mod_id && song_id && f->audio_ops().set_bgm_source_override &&
+           f->audio_ops().set_bgm_source_override(f->audio_ops().ctx, owner_mod_id, song_id, difficulty, rate, path);
+}
+
 void abi_vfs_purge_game_path_cache() {
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     if (f && f->vfs_ops().purge_game_path_cache) {
@@ -457,7 +464,8 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_settings_mod_clear_items,
         abi_lifecycle_return_to_start_scene,
         abi_lifecycle_purge_caches,
-        abi_catalog_reload);
+        abi_catalog_reload,
+        abi_audio_set_bgm_source_override);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {

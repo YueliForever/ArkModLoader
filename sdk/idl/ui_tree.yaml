@@ -343,7 +343,31 @@ c_api:
           params: "uint64_t node_handle, float target_x, float target_y, float duration_sec, uint32_t ease"
 lua:
   codecs:
+    encoders:
+      - name: encode_platform_key_event
+        source: runtime/lua_projection/ui_fx_lua_bind.cpp
+        cpp_type: PlatformKeyEvent
+        fields:
+          - [integer, key_code, key_code]
+          - [string, key_name, key_name]
+          - [convert, action, key_action_name, action, cstr]
+          - [bool, ctrl, ctrl]
+          - [bool, shift, shift]
+          - [bool, alt, alt]
     decoders:
+      - name: decode_slider_spec_base
+        source: runtime/lua_projection/ui_fx_lua_bind.cpp
+        cpp_type: SliderSpec
+        fields:
+          - [float, x, x, 0.0]
+          - [float, y, y, 0.0]
+          - [float, width, width, 240.0]
+          - [float, height, height, 28.0]
+          - [float, min, min_value, 0.0]
+          - [float, max, max_value, 1.0]
+          - [float, value, initial_value, 0.0]
+          - [float, step, step, 0.0]
+          - [i32, z_order, z_order, 20]
       - name: decode_csb_patch_op
         source: runtime/lua_projection/ui_tree_lua_bind.cpp
         cpp_type: CsbPatchOp
@@ -881,6 +905,17 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
         - name: push_modal
+          bind:
+            service: ITouchRouterPort
+            function: push_modal_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [cstr, 1]
+              - [lua_state]
+            read_order: [3, 1, 2, 4]
+            before_service: 1
+            result: bool
           c_fn: lua_ui_push_modal
           capability: ARK_CAP_HUD_OVERLAY
           tier: standard
@@ -1465,6 +1500,189 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+        - name: on_key_event
+          bind:
+            service: ITouchRouterPort
+            function: on_key_event_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            result: integer
+          c_fn: lua_ui_on_key_event
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(handler: fun(ev: table): boolean?, opts?: table|integer) -> integer"
+          doc: "Register a global back-key/keyboard listener (hardware volume and power keys always pass through)"
+        - name: unregister_key_event
+          bind:
+            service: ITouchRouterPort
+            method: unregister_key_listener
+            args:
+              - [u64, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_ui_unregister_key_event
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(handle: integer) -> boolean"
+          doc: "Unregister a previously registered key event listener"
+        - name: show_toast
+          bind:
+            service: IUiBridgePort
+            function: show_toast_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [string_view, 1]
+              - [lua_state]
+            read_order: [3, 1, 2, 4]
+            before_service: 1
+            result: bool
+          c_fn: lua_ui_show_toast
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(message: string, duration_sec?: number|table) -> boolean"
+          doc: "Show a non-blocking in-game overlay toast banner on the active scene"
+        - name: create_persistent_overlay
+          bind:
+            service: IUiBridgePort
+            function: create_persistent_overlay_lua
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [lua_state]
+            read_order: [2, 1, 3]
+            before_service: 1
+            missing: "UI bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_ui_create_persistent_overlay
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(overlay_id: string, opts?: table) -> integer?, string?"
+          doc: "Create or update a cross-scene persistent overlay root retained across scene transitions"
+        - name: set_persistent_overlay_scenes
+          bind:
+            service: IUiBridgePort
+            method: set_persistent_overlay_scene_list
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [string_or_array, 2]
+            read_order: [2, 3, 1]
+            before_service: 2
+            result: bool
+          c_fn: lua_ui_set_persistent_overlay_scenes
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(overlay_id: string, scenes: string[]|'all') -> boolean"
+          doc: "Update the scene visibility filter for a persistent overlay"
+        - name: destroy_persistent_overlay
+          bind:
+            service: IUiBridgePort
+            method: destroy_persistent_overlay
+            args:
+              - [mod_id]
+              - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_ui_destroy_persistent_overlay
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(overlay_id: string) -> boolean"
+          doc: "Destroy a mod-owned persistent overlay container and all of its children"
+        - name: create_slider
+          bind:
+            service: IUiBridgePort
+            function: create_slider_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [handle, 1]
+              - [decoder, 2, decode_slider_spec_base]
+              - [lua_state]
+            read_order: [3, 4, 1, 2, 5]
+            before_service: 2
+            result: optional_integer
+          c_fn: lua_ui_create_slider
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?"
+          doc: "Create an interactive DrawNode + TouchRouter slider widget"
+        - name: set_slider_value
+          bind:
+            service: IUiBridgePort
+            method: set_slider_value
+            args:
+              - [handle, 1]
+              - [float, 2]
+            before_service: 2
+            result: bool
+          c_fn: lua_ui_set_slider_value
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(slider_handle: integer, value: number) -> boolean"
+          doc: "Set the current value of a slider widget and redraw its thumb/fill"
+        - name: get_slider_value
+          bind:
+            service: IUiBridgePort
+            method: get_slider_value
+            args:
+              - [handle, 1]
+            before_service: 1
+            result: optional_number
+          c_fn: lua_ui_get_slider_value
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(slider_handle: integer) -> number?"
+          doc: "Query the current value of a slider widget"
     - path: ui.tree
       since: "0.6"
       doc: "Universal Cocos2d-x scene graph inspection and widget surgery"

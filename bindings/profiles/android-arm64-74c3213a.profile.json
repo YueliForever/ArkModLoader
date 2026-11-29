@@ -21,6 +21,7 @@
     "audio_provider_play_sfx": "_ZN24AudioProviderFMODAndroid7playSFXEPKcbbfii",
     "audio_provider_preload_sfx": "_ZN24AudioProviderFMODAndroid10preloadSFXEPKc",
     "audio_provider_preload_sfx_internal": "_ZN24AudioProviderFMODAndroid18preloadSFXInternalEPKc",
+    "audio_provider_schedule_sfx": "_ZN24AudioProviderFMODAndroid27loadAndScheduleSfxOnMainBGMENSt6__ndk16vectorINS0_4pairINS0_12basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiEENS6_IS9_EEEE",
     "audio_provider_set_bgm_paused": "_ZN24AudioProviderFMODAndroid12setBGMPausedEbi",
     "audio_provider_set_bgm_position": "_ZN24AudioProviderFMODAndroid14setBGMPositionEii",
     "audio_provider_set_bgm_volume": "_ZN24AudioProviderFMODAndroid12setBGMVolumeEfi",
@@ -144,6 +145,7 @@
     "FileUtilsSlots.PurgeCachedEntries": 2,
     "GLViewImplSlots.ExpectedSlotCount": 33,
     "GLViewImplSlots.HandleTouchesBegin": 28,
+    "GLViewImplSlots.HandleTouchesCancel": 31,
     "GLViewImplSlots.HandleTouchesEnd": 30,
     "GLViewImplSlots.HandleTouchesMove": 29,
     "GameplaySeams.GameSceneExpectedSlots": 169,
@@ -274,6 +276,10 @@
     "FmodProviderBgmAbi.ChannelRecordSize": 16,
     "FmodProviderBgmAbi.ChannelVector": 56,
     "FmodProviderBgmAbi.GetPositionCodeOff": 32,
+    "FmodProviderBgmAbi.ScheduledVoiceChannel": 32,
+    "FmodProviderBgmAbi.ScheduledVoiceRecordSize": 40,
+    "FmodProviderBgmAbi.ScheduledVoiceSound": 24,
+    "FmodProviderBgmAbi.ScheduledVoiceVector": 32,
     "GLViewImplSlots.GetDesignResolutionSize": 22,
     "GLViewOffsets.DesignHeight": 24,
     "GLViewOffsets.DesignWidth": 20,
@@ -286,6 +292,7 @@
     "GLViewOffsets.ViewportWidth": 36,
     "GLViewOffsets.ViewportX": 28,
     "GLViewOffsets.ViewportY": 32,
+    "GameplaySeams.ArcSegmentStartPositionOffset": 756,
     "GameplaySeams.BackgroundHpBarOffset": 712,
     "GameplaySeams.BackgroundImageSpriteOffset": 736,
     "GameplaySeams.GameActiveTouchAliveOffset": 32,
@@ -325,6 +332,7 @@
     "GameplaySeams.GameSceneIsFinishedOffset": 1178,
     "GameplaySeams.GameSceneIsPausedOffset": 1200,
     "GameplaySeams.GameSceneLogicChartOffset": 1000,
+    "GameplaySeams.GameSceneNoFailOffset": 845,
     "GameplaySeams.GameSceneOverrideSpeedIntOffset": 1212,
     "GameplaySeams.GameSceneReplayCursorObjOffset": 896,
     "GameplaySeams.GameSceneSizeBytes": 1248,
@@ -449,6 +457,7 @@
     "GameplaySeams.TimelineAudioOffsetMsOffset": 40,
     "GameplaySeams.TimelineAudioStartChartMsOffset": 56,
     "GameplaySeams.TimelineAudioStartedOffset": 46,
+    "GameplaySeams.TimelineMusicStartOffset": 48,
     "GameplaySeams.TimelineOverrideMsOffset": 32,
     "GameplaySeams.TimelinePausedTimeBaseOffset": 36,
     "GameplaySeams.TimelineRawAudioMsOffset": 52,
@@ -568,6 +577,14 @@
     "AffTokenizer::parse": {
       "rva": "0x13284ac",
       "bytes": "ff 03 04 d1 fd 7b 0b a9 fa 67 0c a9 f8 5f 0d a9"
+    },
+    "ArcMeshSegment::setStart": {
+      "rva": "0x1026700",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f5 2b 00 f9 f4 4f 06 a9"
+    },
+    "AudioManager::playEffect": {
+      "rva": "0x148cfc8",
+      "bytes": "fd 7b ba a9 fb 0b 00 f9 fa 67 02 a9 f8 5f 03 a9"
     },
     "AudioManager::playSfx": {
       "rva": "0x148cfc8",
@@ -912,6 +929,14 @@
       "rva": "0x91e8b0",
       "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 61 83 00 b0"
     },
+    "NoteBurstRenderer::emitJudgement": {
+      "rva": "0x177c5f8",
+      "bytes": "ff 43 01 d1 fd 7b 01 a9 f8 5f 02 a9 f6 57 03 a9"
+    },
+    "NoteBurstRenderer::emitSustain": {
+      "rva": "0x169398c",
+      "bytes": "e8 0f 1b fc fd 7b 01 a9 f8 5f 02 a9 f6 57 03 a9"
+    },
     "NotePipeline::logic_factory": {
       "rva": "0xec97f8",
       "bytes": "ef 3b b6 6d ed 33 01 6d eb 2b 02 6d e9 23 03 6d"
@@ -928,6 +953,10 @@
       "rva": "0x157157c",
       "bytes": "ff 43 06 d1 ea 8b 00 fd e9 23 12 6d fd 7b 13 a9"
     },
+    "Pack::imagePath": {
+      "rva": "0x10703bc",
+      "bytes": "ff c3 01 d1 fd 7b 04 a9 f6 57 05 a9 f4 4f 06 a9"
+    },
     "PauseLayer::createOverlay": {
       "rva": "0x181a0cc",
       "bytes": "ff 03 04 d1 ea 4b 00 fd e9 a3 09 6d fd fb 0a a9"
@@ -939,6 +968,10 @@
     "Ref::retain": {
       "rva": "0x813dfc",
       "bytes": "08 08 40 b9 08 05 00 11 08 08 00 b9 c0 03 5f d6"
+    },
+    "RenderArcNote::clipMesh": {
+      "rva": "0xeab2c8",
+      "bytes": "ff 03 02 d1 ea 1b 00 fd e9 23 04 6d fd 7b 05 a9"
     },
     "ResultPanel::build_alt1": {
       "rva": "0x1063cf0",
@@ -1108,6 +1141,10 @@
       "rva": "0x7a68a4",
       "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
     },
+    "SongDatabase::packSongs": {
+      "rva": "0x93e630",
+      "bytes": "ff 03 04 d1 fd 7b 0a a9 fc 6f 0b a9 fa 67 0c a9"
+    },
     "SongDatabase::packsById::insert": {
       "rva": "0xd176ec",
       "bytes": "ff 43 01 d1 fd 7b 01 a9 f7 13 00 f9 f6 57 03 a9"
@@ -1147,6 +1184,10 @@
     "SongListLayer::~SongListLayer": {
       "rva": "0x962df8",
       "bytes": "fd 7b bd a9 f5 0b 00 f9 f4 4f 02 a9 fd 03 00 91"
+    },
+    "SongSelectScene::onPackClick": {
+      "rva": "0x1372510",
+      "bytes": "ff 43 03 d1 e8 43 00 fd fd fb 08 a9 f9 4f 00 f9"
     },
     "SongSelectionCell::onFavoriteClick": {
       "rva": "0x872ad4",

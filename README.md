@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-1.0.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-1.1.0--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20待支持-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`1.0.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`1.1.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -97,9 +97,9 @@
 
 | Profile ID | 对应 Arcaea 版本 | 平台架构 | 符号项 | 虚表槽位 | 结构体偏移 | 代码补丁位点 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
-| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 191 | 167 | 335 | 4 |
+| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
+| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
 
 > **外部档案覆盖**：如需适配其他游戏版本，可参考 [`docs/GAME_VERSION_UPGRADE_SOP.md`](docs/GAME_VERSION_UPGRADE_SOP.md) 使用 `tools/upgrade_game_version.py` 辅助分析并人工核对后，将 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。运行时可通过 `ark.registry.host_profile()` 查看当前生效的 Profile 与各能力状态。
 
@@ -128,7 +128,7 @@ flowchart TB
 
     subgraph Runtime["模块化运行时宿主 (runtime/)"]
         Host["RuntimeHost · ModuleRegistry (DAG)<br/>MainThreadDispatcher · TypedEventBus · CapabilityGraph"]
-        Services["27 个内核服务模块 · 26 个窄接口 Port<br/>VFS / Gameplay / Chart / Note / Input / Audio / UI / GFX / Net / Safety / Storage / IPC"]
+        Services["27 个内核服务模块 · 27 个窄接口 Port<br/>VFS / Gameplay / Chart / Note / Input / Audio / UI / GFX / Net / Safety / Storage / IPC"]
     end
 
     subgraph Adaptation["Arcaea 版本适配层 (bindings/)"]
@@ -180,7 +180,7 @@ flowchart TB
 
 ### 3. 模块化运行时宿主 (`runtime/`)
 
-- **拓扑声明（`runtime/**/module.yaml`）**：35 个构建目标（5 个基础设施库、27 个内核服务模块、3 个组合层）的依赖关系、26 个端口接口（`I*Port`）与 Lua 注册入口通过 `module.yaml` 声明，由 `tools/gen_module_topology.py` 生成 CMake 与依赖胶水代码。
+- **拓扑声明（`runtime/**/module.yaml`）**：35 个构建目标（5 个基础设施库、27 个内核服务模块、3 个组合层）的依赖关系、27 个端口接口（`I*Port`）与 Lua 注册入口通过 `module.yaml` 声明，由 `tools/gen_module_topology.py` 生成 CMake 与依赖胶水代码。
 - **分阶段启动（Boot-0 / Boot-1 / Boot-2）**：
   - `Boot-0`：读取崩溃记录、判断是否进入安全模式、加载 Profile 并尝试恢复中断的安装事务。
   - `Boot-1`：按依赖顺序初始化内核模块，并由 `CapabilityGraph` 评估模块及细分能力的绑定就绪状态。
@@ -234,7 +234,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件
-├── CMakeLists.txt         # 顶层构建配置（当前版本：1.0.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：1.1.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS(待支持) 构建预设
 ```
 
@@ -322,7 +322,7 @@ python wiki/scripts/sync_api_docs.py
 ## 文档导航
 
 - **入门与开发**：[Mod 作者入门指南](docs/MOD_AUTHOR_GUIDE.md) · [VSCode IPC / DAP 调试说明](docs/VSCODE_DEBUGGING.md) · [`.amod` 签名包规范](docs/AMOD_PACKAGE_SPEC.md)
-- **API 与仓库指标**：[双端 SDK API 参考](docs/API_REFERENCE.md) · [Lua ↔ C-ABI 对等报告](docs/SDK_PARITY_REPORT.md) · [API 绑定维护成本图](docs/API_BINDING_COST_GRAPH.md) · [仓库指标快照](docs/REPO_METRICS.md) · [LuaLS 类型存根 (`ark.meta.lua`)](sdk/lua_meta/ark.meta.lua)
+- **API 与仓库指标**：[双端 SDK API 参考](docs/API_REFERENCE.md) · [SDK 扩展规划与交付范围](docs/API_EXTENSION_PLAN.md) · [Lua ↔ C-ABI 对等报告](docs/SDK_PARITY_REPORT.md) · [API 绑定维护成本图](docs/API_BINDING_COST_GRAPH.md) · [仓库指标快照](docs/REPO_METRICS.md) · [LuaLS 类型存根 (`ark.meta.lua`)](sdk/lua_meta/ark.meta.lua)
 - **维护与测试 SOP**：[测试与修复流程说明](docs/SDK_TESTING_AND_FIX_SOP.md) · [Arcaea 版本升级流程](docs/GAME_VERSION_UPGRADE_SOP.md)
 - **架构决策记录 (ADR)**：
   - [`ADR-001`](docs/adr/ADR-001-lua-isolation-and-hot-reload.md)：Lua 沙箱隔离与热重载

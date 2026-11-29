@@ -204,6 +204,13 @@ void AdvancedInputService::init_exported_api_table() {
             svc->unregister_mod(mod);
         }
     };
+    const auto input_pipeline_set_game_input_blocked = [](const char* mod, bool blocked, bool allow_ui_overlays) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        if (!svc || !mod || !mod[0]) return false;
+        GameInputBlockOptions opts{};
+        opts.allow_ui_overlays = allow_ui_overlays;
+        return svc->set_game_input_blocked(mod, blocked, opts);
+    };
 
     exported_api_ = idl::make_ArkInputPipelineAPI(
         input_pipeline_is_ready,
@@ -219,7 +226,8 @@ void AdvancedInputService::init_exported_api_table() {
         input_pipeline_settle_note_judge,
         input_pipeline_settle_note_miss,
         input_pipeline_unregister_callback,
-        input_pipeline_unregister_mod);
+        input_pipeline_unregister_mod,
+        input_pipeline_set_game_input_blocked);
 }
 
 bool AdvancedInputService::export_to_mod_bus(core::ModBus& mod_bus) {
@@ -318,6 +326,17 @@ void AdvancedInputService::uninstall() {
 void AdvancedInputService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     std::lock_guard lock(mutex_);
     sandbox_mode_ = mode;
+}
+
+bool AdvancedInputService::set_game_input_blocked(std::string_view mod_id,
+                                                  bool blocked,
+                                                  GameInputBlockOptions opts) {
+    if (mod_id.empty() || !touch_router_) return false;
+    return touch_router_->set_game_input_blocked(mod_id, blocked, opts);
+}
+
+bool AdvancedInputService::is_game_input_blocked() const {
+    return touch_router_ && touch_router_->is_game_input_blocked();
 }
 
 AdvancedInputStatus AdvancedInputService::status() const {
@@ -630,6 +649,8 @@ void AdvancedInputService::reset_session_state() {
     std::lock_guard lock(mutex_);
     have_clock_ = false;
     last_clock_ms_ = 0;
+    have_autoplay_clock_ = false;
+    last_autoplay_clock_ms_ = 0;
     last_fingers_.clear();
     for (auto& g : gesture_rules_) g.state.reset();
     dynamic_areas_.clear();
@@ -679,6 +700,9 @@ size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
         }
     }
     has_arctap_spans_.store(!arctap_spans_.empty(), std::memory_order_release);
+    if (touch_router_) {
+        (void)touch_router_->set_game_input_blocked(mod_id, false);
+    }
     return removed;
 }
 
@@ -980,17 +1004,33 @@ void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_
     }
 }
 
+int32_t AdvancedInputService::compute_autoplay_window_ms(int32_t tick_dt_ms, float rate) noexcept {
+    const float safe_rate = std::isfinite(rate) ? std::clamp(rate, 0.25f, 2.0f) : 1.0f;
+    const int32_t safe_dt = std::clamp(tick_dt_ms, 8, 120);
+    const int32_t dynamic = static_cast<int32_t>(std::ceil(static_cast<double>(safe_dt) * safe_rate * 1.5));
+    return std::clamp(std::max(35, dynamic), 35, 160);
+}
+
 void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     bool active = false;
     int32_t target_delta = 0;
+    int32_t tick_dt_ms = 17;
     {
         std::lock_guard lock(mutex_);
         if (sandbox_mode_ == ARK_SANDBOX_OFFLINE && !autoplay_mods_.empty()) {
             active = true;
             target_delta = autoplay_mods_.begin()->second;
+            if (have_autoplay_clock_ && now_ms >= last_autoplay_clock_ms_) {
+                tick_dt_ms = std::clamp(now_ms - last_autoplay_clock_ms_, 8, 120);
+            }
+            last_autoplay_clock_ms_ = now_ms;
+            have_autoplay_clock_ = true;
         }
     }
     if (!active || !game_model || is_input_bypassed(game_model)) return;
+
+    // now_ms advance already reflects playback rate; widen tolerance dynamically on high rates or frame drops.
+    const int32_t hit_window_ms = compute_autoplay_window_ms(tick_dt_ms, 1.0f);
 
     const auto& b = bindings_.get();
     using C = bindings::GameplayConstants;
@@ -1021,7 +1061,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
                     void* arctap = *it;
                     if (!is_note_live_and_unjudged(arctap, b)) continue;
                     const int32_t t_ms = bindings::LogicNoteView(arctap, b).start_time_ms();
-                    if (now_ms >= t_ms + target_delta && now_ms <= t_ms + target_delta + 35) {
+                    if (now_ms >= t_ms + target_delta && now_ms <= t_ms + target_delta + hit_window_ms) {
                         (void)settle_note_judge(game_model, arctap, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
                     }
                 }
@@ -1040,7 +1080,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
                 lnv.set_held_flag1(1);
             }
         } else if (kind == NoteKind::Tap || kind == NoteKind::ArcTap || kind == NoteKind::Flick) {
-            if (now_ms >= start_ms + target_delta && now_ms <= start_ms + target_delta + 35) {
+            if (now_ms >= start_ms + target_delta && now_ms <= start_ms + target_delta + hit_window_ms) {
                 (void)settle_note_judge(game_model, note, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
             }
         }

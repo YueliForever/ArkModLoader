@@ -21,7 +21,23 @@ extern "C" {
 
 #define ARK_HOST_VFS_API_MOD_ID "ark"
 #define ARK_HOST_VFS_API_NAME "vfs"
-#define ARK_HOST_VFS_API_VERSION 0x00010001u
+#define ARK_HOST_VFS_API_VERSION 0x00010002u
+
+typedef bool (*ArkVfsAssetVisitor)(const char* virtual_path, void* user_data);
+
+typedef struct ArkVfsRewriteRuleSpec {
+    uint32_t struct_size;
+    int32_t priority;
+    uint32_t match_mode;
+    uint32_t reserved;
+    const char* scope;
+    const char* pattern;
+    const char* target;
+    const char* const* excludes;
+    size_t exclude_count;
+    const char* const* scene_filters;
+    size_t scene_filter_count;
+} ArkVfsRewriteRuleSpec;
 
 typedef struct ArkHostVfsAPI {
     uint32_t api_version;
@@ -34,6 +50,10 @@ typedef struct ArkHostVfsAPI {
     void (*unmount_scoped)(const ArkModContext* ctx, const char* sub_owner);
     bool (*mount_directory_scoped)(const ArkModContext* ctx, const char* sub_owner, int32_t priority, const char* virtual_prefix, const char* host_dir_path);
     bool (*unmount_directory)(const ArkModContext* ctx, const char* virtual_prefix);
+    uint64_t (*add_rewrite_rule)(const ArkModContext* ctx, const ArkVfsRewriteRuleSpec* spec, char* out_err, size_t out_err_cap);
+    bool (*remove_rewrite_rule)(const ArkModContext* ctx, uint64_t rule_id);
+    size_t (*clear_rewrite_scope)(const ArkModContext* ctx, const char* sub_owner);
+    size_t (*list_assets)(const char* virtual_prefix, bool recursive, bool include_apk, bool include_vfs, ArkVfsAssetVisitor visitor, void* user_data);
 } ArkHostVfsAPI;
 
 #ifdef __cplusplus

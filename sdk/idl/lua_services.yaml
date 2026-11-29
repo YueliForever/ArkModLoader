@@ -99,6 +99,17 @@ lua:
           - [encoder, run, push_completed_run_table, run]
           - [bool, custom_handled, custom_handled]
           - [string, return_route, custom_return_route]
+      - name: encode_waveform_result
+        source: runtime/lua_projection/audio_lua_bind.cpp
+        cpp_type: WaveformResult
+        fields:
+          - [bool, ok, ok]
+          - [cond_field, duration_ms, ok, integer, duration_ms]
+          - [cond_field, sample_rate, ok, integer, sample_rate]
+          - [cond_field, channels, ok, integer, channels]
+          - [cond_field, cache_hit, ok, bool, cache_hit]
+          - [encoder, bins, push_float_array, bins]
+          - [nonempty_string, error, error]
     decoders: []
   namespaces:
     - path: audio
@@ -406,6 +417,76 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+        - name: set_pitch_preserve
+          bind:
+            service: FmodAudioService
+            function: change_gameplay_audio
+            host_guard: allow_live_gameplay_audio_mutation
+            args:
+              - [member, "FmodAudioService::set_pitch_preserve_and_sync"]
+              - [host]
+              - [constant, lua_audio_set_pitch_preserve]
+              - [bool, 1]
+            read_order: [4, 1, 2, 3]
+            before_service: 1
+            result: bool
+          c_fn: lua_audio_set_pitch_preserve
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "(enabled: boolean) -> boolean"
+          doc: "Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x)"
+        - name: is_pitch_preserve
+          bind:
+            service: FmodAudioService
+            method: is_pitch_preserve
+            result: bool
+          c_fn: lua_audio_is_pitch_preserve
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> boolean"
+          doc: "Return whether pitch preservation is currently enabled"
+        - name: extract_waveform
+          c_fn: lua_audio_extract_waveform
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "1.1"
+          stability: stable
+          auto_gate: false
+          signature: "(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?"
+          doc: "Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching"
+        - name: set_bgm_source_override
+          bind:
+            service: FmodAudioService
+            host_guard: is_offline_sandbox_host
+            method: register_bgm_source_override
+            args:
+              - [owner]
+              - [cstr, 1]
+              - [i32, 2]
+              - [float, 3]
+              - [cstr, 4, ""]
+            read_order: [2, 3, 4, 5, 1]
+            before_service: 4
+            result: bool
+          c_fn: lua_audio_set_bgm_source_override
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "1.1"
+          stability: experimental
+          auto_gate: false
+          signature: "(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean"
+          doc: "Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate"
+          c_equiv: ArkRuntimeServicesAPI.audio_set_bgm_source_override
     - path: ipc
       since: "0.2"
       doc: "Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge"

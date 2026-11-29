@@ -548,8 +548,10 @@ void test_typed_native_views_and_profile_driven_layout() {
     //    and survives JSON serialization round-trip cleanly.
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
-    ARK_CHECK(baseline->vtable_slots.size() == 167u);
-    ARK_CHECK(baseline->struct_offsets.size() == 335u);
+    ARK_CHECK(baseline->vtable_slots.size() == 168u);
+    ARK_CHECK(baseline->struct_offsets.size() == 342u);
+    ARK_CHECK(baseline->vtable_slot("GLViewImplSlots.HandleTouchesCancel", 0) == 31u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.GameSceneNoFailOffset", 0) == 0x34du);
     ARK_CHECK(baseline->data_rvas.size() == 23u);
     ARK_CHECK(baseline->code_patches.size() == 4u);
 

@@ -10,6 +10,7 @@
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "gameplay_service/telemetry_port.hpp"
+#include "gameplay_service/timing_port.hpp"
 #include "host/generated/ark_gameplay_api.generated.hpp"
 #include "host/generated/ark_geometry_api.generated.hpp"
 #include "note_pipeline/note_pipeline_port.hpp"
@@ -238,6 +239,43 @@ void GameplayCAbiBridge::init_tables() {
                self->cfg_.note_pipeline->remove_render_transform(owner_mod_id, transform_id);
     };
 
+    const auto gameplay_prepare_segment = [](int32_t start_ms, int32_t lead_real_ms,
+                                             bool freeze_enwiden, bool suppress_until_start,
+                                             bool pause_after, bool keep_combo) -> bool {
+        auto* self = active_instance();
+        if (!self || !self->cfg_.gameplay || !self->cfg_.gameplay->is_active()) return false;
+        PrepareSegmentOptions opts{};
+        opts.lead_real_ms = lead_real_ms;
+        opts.freeze_enwiden = freeze_enwiden;
+        opts.suppress_until_start = suppress_until_start;
+        opts.pause_after = pause_after;
+        opts.keep_combo = keep_combo;
+        return self->cfg_.gameplay->prepare_segment(start_ms, opts);
+    };
+
+    const auto gameplay_set_timing_policy = [](bool scale_device_offset, bool smooth_audio_sync) -> bool {
+        auto* self = active_instance();
+        if (!self || !self->cfg_.timing) return false;
+        return self->cfg_.timing->set_timing_policy(TimingPolicy{scale_device_offset, smooth_audio_sync});
+    };
+
+    const auto gameplay_set_no_fail = [](bool enabled) -> bool {
+        auto* self = active_instance();
+        return self && self->cfg_.gameplay && self->cfg_.gameplay->set_no_fail(enabled);
+    };
+    const auto gameplay_is_no_fail = []() -> bool {
+        auto* self = active_instance();
+        return self && self->cfg_.gameplay && self->cfg_.gameplay->is_no_fail();
+    };
+    const auto gameplay_quit_to_song_select = []() -> bool {
+        auto* self = active_instance();
+        return self && self->cfg_.gameplay && self->cfg_.gameplay->quit_to_song_select();
+    };
+    const auto gameplay_set_judgement_suppressed = [](bool judge, bool burst, bool hit_sfx) -> bool {
+        auto* self = active_instance();
+        return self && self->cfg_.gameplay && self->cfg_.gameplay->set_judgement_suppressed(judge, burst, hit_sfx);
+    };
+
     gameplay_api_ = idl::make_ArkGameplayAPI(
         gameplay_get_gameplay_snapshot,
         gameplay_subscribe_note_judged,
@@ -257,7 +295,13 @@ void GameplayCAbiBridge::init_tables() {
         gameplay_launch_song_ex,
         gameplay_get_selected_partner,
         gameplay_add_note_render_transform,
-        gameplay_remove_note_render_transform);
+        gameplay_remove_note_render_transform,
+        gameplay_prepare_segment,
+        gameplay_set_timing_policy,
+        gameplay_set_no_fail,
+        gameplay_is_no_fail,
+        gameplay_quit_to_song_select,
+        gameplay_set_judgement_suppressed);
 
     const auto geometry_project_world_to_screen = [](const ArkVec3* world, ArkProjectedPoint* out) -> bool {
         auto* self = active_instance();

@@ -15,6 +15,7 @@ sources:
 depends:
   - catalog
   - isolation
+  - scene_lifecycle
   - ui_bridge
 order_depends:
   - vfs
@@ -54,8 +55,17 @@ required_binding_keys:
 provided_capabilities:
   - live_catalog
   - live_catalog_hooks
+  - custom_pack_cover_routing
+  - custom_pack_click_fallback
+capability_binding_keys:
+  custom_pack_cover_routing:
+    - symbol:Pack::imagePath
+  custom_pack_click_fallback:
+    - symbol:SongDatabase::packSongs
+    - symbol:SongSelectScene::onPackClick
 optional_ports:
   - ISandboxIsolationPort
+  - ISceneLifecyclePort
 core_facets:
   - hook
   - rtti

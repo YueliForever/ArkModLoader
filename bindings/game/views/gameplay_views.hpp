@@ -138,6 +138,17 @@ private:
     [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
 };
 
+class ArcMeshSegmentView : public CocosNodeView {
+public:
+    using CocosNodeView::CocosNodeView;
+
+    [[nodiscard]] std::optional<RawVec3> start_position() const noexcept {
+        const auto off = bindings().gameplay.arc_segment_start_position_offset;
+        if (!*this || !off) return std::nullopt;
+        return read<RawVec3>(off);
+    }
+};
+
 class LogicNoteView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
@@ -412,6 +423,10 @@ public:
     void set_use_override(uint8_t v) const noexcept { write<uint8_t>(gl().timeline_use_override_offset, v); }
     [[nodiscard]] uint8_t audio_started() const noexcept { return read<uint8_t>(gl().timeline_audio_started_offset); }
     void set_audio_started(uint8_t v) const noexcept { write<uint8_t>(gl().timeline_audio_started_offset, v); }
+    [[nodiscard]] std::optional<int32_t> music_start_offset() const noexcept {
+        if (!*this || gl().timeline_music_start_offset == 0) return std::nullopt;
+        return read<int32_t>(gl().timeline_music_start_offset);
+    }
     [[nodiscard]] int32_t raw_audio_ms() const noexcept { return read<int32_t>(gl().timeline_raw_audio_ms_offset); }
     void set_raw_audio_ms(int32_t v) const noexcept { write<int32_t>(gl().timeline_raw_audio_ms_offset, v); }
     [[nodiscard]] int32_t audio_start_chart_ms() const noexcept {
@@ -799,6 +814,17 @@ private:
 };
 
 class GameSceneView : public CocosNodeView {
+public:
+    [[nodiscard]] std::optional<bool> no_fail() const noexcept {
+        const size_t off = bindings().gameplay.game_scene_no_fail_offset;
+        if (!*this || off == 0) return std::nullopt;
+        return read<uint8_t>(off) != 0;
+    }
+    void set_no_fail_flag(bool enabled) const noexcept {
+        const size_t off = bindings().gameplay.game_scene_no_fail_offset;
+        if (*this && off != 0) write<uint8_t>(off, enabled ? 1 : 0);
+    }
+
 public:
     using CocosNodeView::CocosNodeView;
 

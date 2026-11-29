@@ -37,8 +37,8 @@ local function close_fallback_modal()
     if not fallback_modal then return end
     local ui = ark.ui
     if ui then
-        for _, bid in ipairs(fallback_modal.buttons or {}) do
-            pcall(ui.unregister_button, bid)
+        for _, area in ipairs(fallback_modal.tap_areas) do
+            pcall(ui.unregister_drag_area, area)
         end
         if fallback_modal.modal_pushed and ui.pop_modal then
             pcall(ui.pop_modal, fallback_modal_id)
@@ -65,7 +65,7 @@ end
 
 local function can_cocos_modal()
     local ui = ark.ui
-    if not (ui and ui.create_draw_node and ui.create_label and ui.register_button
+    if not (ui and ui.create_draw_node and ui.create_label and ui.register_drag_rect and ui.unregister_drag_area
         and ui.get_visible_rect and ui.set_pos and ui.remove) then
         return false
     end
@@ -119,7 +119,7 @@ local function open_cocos_modal(title, body, button_specs)
         ui.push_modal(fallback_modal_id, scene_root)
         modal_pushed = true
     end
-    local reg_buttons = {}
+    local tap_areas = {}
     local count = #button_specs
     local btn_w = math.min(180, (card_w - 48) / math.max(1, count) - 16)
     local btn_h = 46
@@ -131,22 +131,22 @@ local function open_cocos_modal(title, body, button_specs)
         local bx = start_x + (idx - 1) * spacing
         local col = spec.accent and {70, 145, 240, 235} or {60, 68, 92, 230}
         ui.draw_solid_rect(container, bx - btn_w * 0.5, btn_y - btn_h * 0.5, btn_w, btn_h, col[1], col[2], col[3], col[4])
-        local btn_scale = 0.40
-        local lbl = ui.create_label(container, tostring(spec.label or "确定"), btn_scale, 3)
+        local lbl = ui.create_label(container, tostring(spec.label or "确定"), 0.40, 3)
         if lbl and lbl ~= 0 then
             ui.set_pos(lbl, bx, btn_y)
             if ui.set_color then ui.set_color(lbl, 255, 255, 255) end
-            if ui.set_size then ui.set_size(lbl, btn_w / btn_scale, btn_h / btn_scale) end
-            local cb = spec.on_click
-            local bid = ui.register_button(lbl, true, function()
+        end
+        local cb = spec.on_click
+        local area = ui.register_drag_rect(container, bx, btn_y, btn_w, btn_h, true, function(phase, x, y)
+            if phase == 2 and math.abs(x - bx) <= btn_w * 0.5 and math.abs(y - btn_y) <= btn_h * 0.5 then
                 close_fallback_modal()
                 if cb then cb() end
-            end)
-            if bid and bid ~= 0 then reg_buttons[#reg_buttons + 1] = bid end
-        end
+            end
+        end)
+        if area and area ~= 0 then tap_areas[#tap_areas + 1] = area end
     end
 
-    fallback_modal = {root = container, buttons = reg_buttons, modal_pushed = modal_pushed}
+    fallback_modal = {root = container, tap_areas = tap_areas, modal_pushed = modal_pushed}
     return true
 end
 
@@ -180,6 +180,12 @@ local function has_vfs_mount()
 end
 
 local function apply_pack_cover(target_path)
+    if catalog.set_pack_cover and not target_path:match("^vfs://") then
+        local ok, err = catalog.set_pack_cover(pack, target_path)
+        if not ok then return false, err end
+        purge_texture_caches()
+        return true
+    end
     if not has_vfs_mount() then return false, "VFS 覆盖不可用" end
     local use_scoped = ark.vfs.mount_file_scoped ~= nil
     if use_scoped and ark.vfs.unmount_scoped then
@@ -202,6 +208,7 @@ end
 
 local function apply_default_pack_cover()
     if not has_vfs_mount() then return false end
+    if catalog.set_pack_cover then catalog.set_pack_cover(pack, "") end
     return apply_pack_cover(default_pack_cover_vpath)
 end
 
@@ -358,7 +365,7 @@ end
 
 local function inspect(root)
     local files = assert(platform.import_entries(root))
-    local descriptor, aff
+    local descriptor
     for _, name in ipairs(descriptors) do
         if files[name] == "file" then
             assert(not descriptor, "每首曲目只能包含一个 songlist 或 slst 文件")
@@ -366,13 +373,15 @@ local function inspect(root)
         end
     end
     assert(descriptor, "缺少 songlist 或 slst")
-    for name, kind in pairs(files) do
-        if kind == "file" and name:sub(-4) == ".aff" then
-            assert(not aff, "每首曲目只能包含一个 AFF")
-            aff = name
-        end
+    local aff_files, jacket_files, small_jacket_files, audio_files, background_files = {}, {}, {}, {}, {}
+    for rc = 0, 4 do
+        local name = tostring(rc) .. ".aff"
+        if files[name] == "file" then aff_files[rc] = name end
     end
-    local class = aff and tonumber(aff:match("^([0-4])%.aff$"))
+    local class = aff_files[2] and 2 or nil
+    for rc = 4, 0, -1 do
+        if not class and aff_files[rc] then class = rc end
+    end
     assert(class, "缺少 0.aff 至 4.aff")
     assert(files["base.ogg"] == "file", "缺少 base.ogg")
     if platform.validate_import_media then
@@ -418,11 +427,32 @@ local function inspect(root)
             "rating 必须是 32 位整数")
         authored[rc] = difficulty
     end
-    assert(authored[class], "AFF 编号必须匹配一个声明的难度")
-
-    local aff_text = assert(platform.read_import_text(root, aff))
-    local parsed = ark.aff.parse(aff_text)
-    assert(parsed and parsed.stats and parsed.stats.timings > 0, "AFF 至少需要一个 timing")
+    local function validate_media(name, kind)
+        if name and platform.validate_import_media then
+            local ok, err = platform.validate_import_media(root, name, kind)
+            assert(ok, name .. " 校验失败：" .. tostring(err))
+        end
+    end
+    for rc = 0, 4 do
+        local aff = aff_files[rc]
+        if aff then
+            assert(authored[rc], aff .. " 未在描述中声明")
+            local parsed = ark.aff.parse(assert(platform.read_import_text(root, aff)))
+            assert(parsed and parsed.stats and parsed.stats.timings > 0, aff .. " 至少需要一个 timing")
+            local prefix = tostring(rc)
+            jacket_files[rc] = first_file(files, {prefix .. ".png", prefix .. ".jpg"})
+            small_jacket_files[rc] = first_file(files, {prefix .. "_256.png", prefix .. "_256.jpg"})
+            audio_files[rc] = first_file(files, {prefix .. ".ogg"})
+            local bg = authored[rc].bg
+            if type(bg) == "string" and bg:match("^[a-zA-Z0-9_.-]+$") then
+                background_files[rc] = first_file(files, {bg .. ".png", bg .. ".jpg"})
+            end
+            validate_media(jacket_files[rc], "image")
+            validate_media(small_jacket_files[rc], "image")
+            validate_media(background_files[rc], "image")
+            validate_media(audio_files[rc], "ogg")
+        end
+    end
     local scene_file = first_file(files, {"specialscene.json", "specialscene"})
     if scene_file then
         assert(not (files["specialscene.json"] and files.specialscene), "场景描述必须只有一个")
@@ -458,25 +488,30 @@ local function inspect(root)
     song.difficulties = {}
     local mask = 0
     for rc = 0, 4 do
-        if rc <= 2 or rc == class then
+        if rc <= 2 or aff_files[rc] then
             local difficulty = authored[rc] or {}
             difficulty.ratingClass = rc
-            if rc ~= class then difficulty.rating, difficulty.ratingPlus = -1, false end
+            if not aff_files[rc] then difficulty.rating, difficulty.ratingPlus = -1, false end
             difficulty.chartDesigner = type(difficulty.chartDesigner) == "string" and difficulty.chartDesigner or ""
             difficulty.jacketDesigner = type(difficulty.jacketDesigner) == "string" and difficulty.jacketDesigner or ""
             difficulty.ratingPlus = difficulty.ratingPlus == true
-            difficulty.audioOverride, difficulty.jacketOverride, difficulty.world_unlock = false, false, false
+            difficulty.audioOverride = audio_files[rc] ~= nil
+            difficulty.jacketOverride = jacket_files[rc] ~= nil
+            difficulty.world_unlock = false
             difficulty.hidden_until = ""
             song.difficulties[#song.difficulties + 1] = difficulty
-            mask = mask | (1 << rc)
+            if aff_files[rc] then mask = mask | (1 << rc) end
         end
     end
     return {
         song_id = song.id, pack_id = pack, song_json = assert(json.encode(song)),
         keep_local_scores = true,
-        aff_filename = aff, rating_class = class, declared_class_mask = mask,
+        aff_files = aff_files, rating_class = class, declared_class_mask = mask,
         jacket_filename = jacket, small_jacket_filename = small,
-        background_filename = background, audio_filename = "base.ogg"
+        background_filename = background, audio_filename = "base.ogg",
+        jacket_files = jacket_files, small_jacket_files = small_jacket_files,
+        audio_files = audio_files, background_files = background_files,
+        preview_audio_filename = first_file(files, {"preview.ogg"})
     }
 end
 

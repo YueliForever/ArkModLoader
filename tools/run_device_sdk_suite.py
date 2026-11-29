@@ -347,7 +347,7 @@ def run_tier3(adb: str, device: str, package: str, activity: str,
         w, h = get_screen_size(adb, device)
         required_phases = {"boot", "gl_ready", "main_menu"}
         if include_gameplay:
-            required_phases.update({"song_select", "gameplay"})
+            required_phases.update({"song_select", "gameplay", "practice_native", "practice_return"})
 
         deadline = time.monotonic() + timeout_sec
         gl_ready_seen_at: Optional[float] = None

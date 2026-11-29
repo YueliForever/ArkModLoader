@@ -17,6 +17,8 @@
 #include "ark/core/crash_breadcrumb.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "host/runtime_host.hpp"
+#include "ark/core/vfs.hpp"
+#include "host/platform_adapters.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 
 namespace ark::android {
@@ -165,6 +167,9 @@ runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::st
              core::ILogger* logger) {
             try_bind_platform_bridge_jni(vm, bridge, staging_root, logger);
         });
+    cfg.platform_adapters.set<core::VfsApkAssetLister>(
+        runtime::kApkAssetListerAdapterKey,
+        make_android_apk_asset_lister(vm));
     cfg.on_gl_ready_platform = [vm]() {
         init_platform_bridge_activity(vm);
     };

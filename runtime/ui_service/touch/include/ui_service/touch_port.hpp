@@ -5,9 +5,11 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "ark_geometry_api.h"
 #include "host/node_handle.hpp"
+#include "platform_bridge/platform_input_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
 namespace ark::runtime {
@@ -44,6 +46,24 @@ struct GameplayTouchFilter {
     void (*post_forward)(ArkTrackTouchPhase phase, void* user_data) = nullptr;
     void* user_data = nullptr;
 };
+
+struct ModalOptions {
+    void* owner_scene = nullptr;
+    std::string owner_mod_id;
+    bool block_back_key = true;
+    std::vector<ArkNodeHandle> allow_nodes;
+    std::function<void()> on_back_key;
+};
+
+struct GameInputBlockOptions {
+    bool block_touch = true;
+    bool block_back_key = true;
+    bool block_keyboard = true;
+    bool allow_ui_overlays = true;
+};
+
+using KeyEventCallback = std::function<bool(const PlatformKeyEvent& ev)>;
+using SliderChangeCallback = std::function<void(float value, int phase)>;
 
 /**
  * Narrow Pure-Virtual Service Port for Touch & Modal Overlay Routing (`touch`).
@@ -93,8 +113,44 @@ public:
     virtual size_t cleanup_scene(void* scene_ptr) = 0;
 
     virtual void push_modal(std::string modal_id, void* owner_scene = nullptr, std::string owner_mod_id = {}) = 0;
+    virtual void push_modal_ex(std::string modal_id, ModalOptions opts) {
+        push_modal(std::move(modal_id), opts.owner_scene, std::move(opts.owner_mod_id));
+    }
     virtual void pop_modal(std::string_view modal_id) = 0;
     [[nodiscard]] virtual bool has_active_modal() const = 0;
+
+    virtual bool set_game_input_blocked(std::string_view mod_id,
+                                        bool blocked,
+                                        GameInputBlockOptions opts = {}) {
+        (void)mod_id; (void)blocked; (void)opts;
+        return false;
+    }
+    [[nodiscard]] virtual bool is_game_input_blocked() const { return false; }
+
+    virtual uint64_t register_key_listener(std::string mod_id,
+                                           KeyEventCallback cb,
+                                           int32_t priority = 0,
+                                           std::vector<std::string> scene_filters = {}) {
+        (void)mod_id; (void)cb; (void)priority; (void)scene_filters;
+        return 0;
+    }
+    virtual bool unregister_key_listener(uint64_t listener_id) {
+        (void)listener_id;
+        return false;
+    }
+    virtual bool dispatch_key_event(const PlatformKeyEvent& ev) {
+        (void)ev;
+        return false;
+    }
+    virtual uint64_t bind_slider(std::string mod_id,
+                                 ArkNodeHandle slider_h,
+                                 DesignRect fallback_rect,
+                                 bool modal_only,
+                                 SliderChangeCallback on_change) {
+        (void)mod_id; (void)slider_h; (void)fallback_rect; (void)modal_only; (void)on_change;
+        return 0;
+    }
+    virtual void set_active_scene(std::string_view scene_name) { (void)scene_name; }
 };
 
 } // namespace ark::runtime

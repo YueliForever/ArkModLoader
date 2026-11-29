@@ -49,11 +49,21 @@ public:
     [[nodiscard]] int32_t note_hide_before_ms() const noexcept override { return note_hide_before_ms_.load(); }
     [[nodiscard]] int32_t chart_time_ms() const noexcept override { return chart_time_ms_.load(); }
     bool seek_to(int32_t target_ms, bool with_audio = true) override;
+    bool initialize_music_origin() override;
     bool restart_at(int32_t start_ms) override;
     [[nodiscard]] bool is_relaunching() const noexcept override;
+    bool set_timing_policy(TimingPolicy policy) override;
+    [[nodiscard]] TimingPolicy timing_policy() const noexcept override;
     [[nodiscard]] static int32_t compute_seek_delta(int32_t current_time_ms,
                                                     int32_t current_seek_ms,
                                                     int32_t target_ms) noexcept;
+    [[nodiscard]] static int32_t compute_scaled_timeline_offset(int32_t aff_offset_ms,
+                                                                int32_t base_total_offset_ms,
+                                                                float rate,
+                                                                bool scale_device_offset) noexcept;
+    [[nodiscard]] static int32_t compute_smooth_sync_correction(int32_t drift_ms,
+                                                                int64_t since_last_sync_ms,
+                                                                bool smooth_audio_sync) noexcept;
     void apply_note_cutoff_to_logic_chart(void* logic_chart) const;
     void apply_note_visibility_cutoff(void* render_note, void* logic_note, uint8_t note_kind = 255) const;
 
@@ -89,8 +99,15 @@ private:
     std::atomic<int32_t> note_hide_before_ms_{INT32_MIN};
     std::atomic<int32_t> chart_time_ms_{-3000};
     std::atomic<int64_t> last_real_ms_{0};
+    std::atomic<int64_t> last_smooth_sync_ms_{0};
     std::atomic<int64_t> relaunch_guard_until_{0};
     std::atomic<void*> relaunching_scene_{nullptr};
+    std::atomic<bool> scale_device_offset_{true};
+    std::atomic<bool> smooth_audio_sync_{true};
+    bool captured_base_offset_ = false;
+    int32_t base_total_offset_ms_ = 0;
+    int32_t base_aff_offset_ms_ = 0;
+    int32_t last_applied_offset_ms_ = 0;
     mutable std::atomic<int> diag_speed_logs_{0};
     double seek_remainder_ = 0.0;
 

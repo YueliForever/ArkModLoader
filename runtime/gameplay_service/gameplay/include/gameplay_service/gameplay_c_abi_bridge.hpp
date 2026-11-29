@@ -15,6 +15,7 @@ namespace ark::runtime {
 
 class IGameplayLaunchSourcePort;
 class IGameplayPort;
+class IGameplayTimingPort;
 class INotePipelinePort;
 class ISandboxIsolationPort;
 class ITelemetryPort;
@@ -22,6 +23,7 @@ class IUiBridgePort;
 
 struct GameplayCAbiBridgeConfig {
     IGameplayPort* gameplay = nullptr;
+    IGameplayTimingPort* timing = nullptr;
     ITelemetryPort* telemetry = nullptr;
     INotePipelinePort* note_pipeline = nullptr;
     IUiBridgePort* cocos_bridge = nullptr;

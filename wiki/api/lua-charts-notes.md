@@ -1,6 +1,6 @@
 # Lua SDK：曲库、谱面与自定义音符
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **7 个命名空间 / 75 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **7 个命名空间 / 83 个 Lua 函数**。
 
 涵盖曲库/曲包查询与热注册（`ark.catalog`）、自制曲注册（`ark.charts`）、AFF 谱面 AST 解析与序列化（`ark.aff`）、4 阶段谱面编译钩子（`ark.chart_pipeline`）、自定义音符管线（`ark.notes`）、选曲视图控制（`ark.song_select`）及自制曲解锁规则（`ark.unlocks`）。
 
@@ -8,7 +8,7 @@
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.catalog`](#arkcatalog) | 26 | `0.1` | Song/pack catalog lookup and hot registration |
+| [`ark.catalog`](#arkcatalog) | 34 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
@@ -35,7 +35,7 @@ ark.log("info", "Loaded songs: " .. tostring(songs and #songs or 0))
 
 ## `ark.catalog`
 
-Song/pack catalog lookup and hot registration *（引入版本：`0.1`，所属契约域：`live_catalog`，共 26 个函数）*
+Song/pack catalog lookup and hot registration *（引入版本：`0.1`，所属契约域：`live_catalog`，共 34 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -48,10 +48,18 @@ Song/pack catalog lookup and hot registration *（引入版本：`0.1`，所属�
 | `ark.catalog.get_jacket_path` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.get_audio_path` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.read_aff` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.catalog.resolve_bg_path` | `(song_id: string, difficulty?: integer, opts?: table) -> string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg |
+| `ark.catalog.define_custom_category` | `(category_id: string, spec: table) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Define or update a custom category metadata record for custom packs |
+| `ark.catalog.remove_custom_category` | `(category_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Remove a custom category owned by this mod |
+| `ark.catalog.list_custom_categories` | `() -> table[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | List all defined custom categories sorted by order and id |
 | `ark.catalog.set_custom_score_policy` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.get_custom_score_policy` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.purge_custom_scores` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.hot_register_pack` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.hot_register_pack` | - |
+| `ark.catalog.hot_unregister_pack` | `(pack_id: string, opts?: table) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.hot_unregister_pack` | Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
+| `ark.catalog.hot_update_pack` | `(pack_id: string, patch: table) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.hot_update_pack` | Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering |
+| `ark.catalog.move_custom_song` | `(song_id: string, target_pack_id: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.move_custom_song` | Move a mod-owned custom song between custom packs (refuses official songs and packs) |
+| `ark.catalog.set_pack_cover` | `(pack_id: string, host_image_path: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.set_pack_cover` | Attach or replace a custom pack's cover image via scoped VFS routing |
 | `ark.catalog.hot_register_song` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.hot_register_song` | - |
 | `ark.catalog.hot_register_songs` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.catalog.hot_unregister_song` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkLiveCatalogAPI.hot_unregister_song` | - |

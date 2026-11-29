@@ -240,6 +240,11 @@ void GameplayTimingService::attach_scene(void* scene) {
         relaunching_scene_.store(nullptr, std::memory_order_release);
     }
     last_real_ms_.store(0, std::memory_order_relaxed);
+    last_smooth_sync_ms_.store(0, std::memory_order_relaxed);
+    captured_base_offset_ = false;
+    base_total_offset_ms_ = 0;
+    base_aff_offset_ms_ = 0;
+    last_applied_offset_ms_ = 0;
     seek_remainder_ = 0.0;
     if (audio_) {
         audio_->set_desired_song_rate(
@@ -253,6 +258,11 @@ void GameplayTimingService::attach_scene(void* scene) {
 void GameplayTimingService::detach_scene(void* scene) {
     if (!scene || !active_scene_.compare_exchange_strong(scene, nullptr)) return;
     last_real_ms_.store(0, std::memory_order_relaxed);
+    last_smooth_sync_ms_.store(0, std::memory_order_relaxed);
+    captured_base_offset_ = false;
+    base_total_offset_ms_ = 0;
+    base_aff_offset_ms_ = 0;
+    last_applied_offset_ms_ = 0;
     seek_remainder_ = 0.0;
     chart_time_ms_.store(-3000, std::memory_order_release);
     if (audio_ && !is_relaunching()) {
@@ -272,6 +282,11 @@ void GameplayTimingService::handle_relaunch_pre(void* scene, int32_t /*restart*/
     }
     relaunch_guard_until_.store(monotonic_ms() + kRelaunchGuardMs, std::memory_order_release);
     last_real_ms_.store(0, std::memory_order_relaxed);
+    last_smooth_sync_ms_.store(0, std::memory_order_relaxed);
+    captured_base_offset_ = false;
+    base_total_offset_ms_ = 0;
+    base_aff_offset_ms_ = 0;
+    last_applied_offset_ms_ = 0;
     seek_remainder_ = 0.0;
 }
 
@@ -387,6 +402,7 @@ bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
     const int32_t delta = compute_seek_delta(current, cur_seek, target_ms);
     native_seek_(gm, delta, with_audio ? 1 : 0);
     last_real_ms_.store(0, std::memory_order_relaxed);
+    last_smooth_sync_ms_.store(0, std::memory_order_relaxed);
     seek_remainder_ = 0.0;
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "GameplayTiming",
@@ -395,6 +411,29 @@ bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
                          ", audio=" + (with_audio ? "1" : "0") + ")");
     }
     return true;
+}
+
+bool GameplayTimingService::initialize_music_origin() {
+    const auto update = slots_ ? slots_->clock_update.load_next() : nullptr;
+    const bindings::GameTimelineView clock(active_chart_clock(), bindings_.get());
+    if (!update || !clock || !clock.clock_arrived() || !audio_) return false;
+    if (clock.audio_started()) return true;
+    const auto start_offset = clock.music_start_offset();
+    if (!start_offset || !require_offline_and_latch("seek_music_origin")) return false;
+
+    update(clock.raw());
+    if (clock.audio_started()) return true;
+    const auto frozen = clock.clock_frozen();
+    const auto previous_offset = clock.clock_offset();
+    const int64_t prime_offset = static_cast<int64_t>(clock.clock_current()) + *start_offset - 1;
+    if (prime_offset < INT32_MIN || prime_offset > INT32_MAX) return false;
+    clock.set_clock_frozen(0);
+    clock.set_clock_offset(static_cast<int32_t>(prime_offset));
+    update(clock.raw());
+    clock.set_clock_frozen(frozen);
+    if (clock.audio_started()) return audio_->set_bgm_paused(true, 0);
+    clock.set_clock_offset(previous_offset);
+    return false;
 }
 
 bool GameplayTimingService::restart_at(int32_t start_ms) {
@@ -429,6 +468,11 @@ bool GameplayTimingService::restart_at(int32_t start_ms) {
     relaunching_scene_.store(scene, std::memory_order_release);
     relaunch_guard_until_.store(now + kRelaunchGuardMs, std::memory_order_release);
     last_real_ms_.store(0, std::memory_order_relaxed);
+    last_smooth_sync_ms_.store(0, std::memory_order_relaxed);
+    captured_base_offset_ = false;
+    base_total_offset_ms_ = 0;
+    base_aff_offset_ms_ = 0;
+    last_applied_offset_ms_ = 0;
     seek_remainder_ = 0.0;
     if (audio_) {
         audio_->set_desired_song_rate(clock_rate());
@@ -442,16 +486,79 @@ bool GameplayTimingService::restart_at(int32_t start_ms) {
     return true;
 }
 
+int32_t GameplayTimingService::compute_scaled_timeline_offset(int32_t aff_offset_ms,
+                                                              int32_t base_total_offset_ms,
+                                                              float rate,
+                                                              bool scale_device_offset) noexcept {
+    if (!scale_device_offset || !std::isfinite(rate)) return base_total_offset_ms;
+    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    if (std::fabs(clamped - 1.0f) < 1e-4f) return base_total_offset_ms;
+    const int64_t device_offset = static_cast<int64_t>(base_total_offset_ms) - static_cast<int64_t>(aff_offset_ms);
+    const int64_t scaled_device = static_cast<int64_t>(std::llround(static_cast<double>(device_offset) * clamped));
+    return static_cast<int32_t>(std::clamp<int64_t>(
+        static_cast<int64_t>(aff_offset_ms) + scaled_device, INT32_MIN, INT32_MAX));
+}
+
+int32_t GameplayTimingService::compute_smooth_sync_correction(int32_t drift_ms,
+                                                              int64_t since_last_sync_ms,
+                                                              bool smooth_audio_sync) noexcept {
+    const int32_t abs_drift = std::abs(drift_ms);
+    if (!smooth_audio_sync) {
+        return abs_drift > 40 ? drift_ms : 0;
+    }
+    if (abs_drift <= 12) return 0;
+    if (abs_drift >= 180) return drift_ms;
+    if (since_last_sync_ms < 32) return 0;
+    int32_t step = static_cast<int32_t>(std::lround(static_cast<double>(drift_ms) * 0.25));
+    if (step == 0) step = (drift_ms > 0) ? 2 : -2;
+    return std::clamp(step, -24, 24);
+}
+
+bool GameplayTimingService::set_timing_policy(TimingPolicy policy) {
+    if (!require_offline_and_latch("timeline_policy")) return false;
+    scale_device_offset_.store(policy.scale_device_offset, std::memory_order_release);
+    smooth_audio_sync_.store(policy.smooth_audio_sync, std::memory_order_release);
+    return true;
+}
+
+TimingPolicy GameplayTimingService::timing_policy() const noexcept {
+    return TimingPolicy{
+        scale_device_offset_.load(std::memory_order_acquire),
+        smooth_audio_sync_.load(std::memory_order_acquire),
+    };
+}
+
 void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
     if (!clock_obj) return;
-    void* chart_clk = active_chart_clock();
+    void* gm_raw = active_game_model();
+    if (!gm_raw) return;
+    const auto& b = bindings_.get();
+    const bindings::GameModelView gm(gm_raw, b);
+    void* chart_clk = gm.timeline().raw();
     if (!chart_clk) return;
 
-    const bindings::GameTimelineView tl(chart_clk, bindings_.get());
+    const bindings::GameTimelineView tl(chart_clk, b);
     const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
     const float rate = offline ? clock_rate() : 1.0f;
     const bool arrived = tl.clock_arrived() != 0;
     const bool frozen = tl.clock_frozen() != 0;
+
+    if (!captured_base_offset_) {
+        base_total_offset_ms_ = tl.clock_offset();
+        const auto chart = gm.logic_chart();
+        base_aff_offset_ms_ = chart ? chart.audio_offset() : 0;
+        last_applied_offset_ms_ = base_total_offset_ms_;
+        captured_base_offset_ = true;
+    }
+    if (offline) {
+        const bool scale_dev = scale_device_offset_.load(std::memory_order_acquire);
+        const int32_t desired_offset = compute_scaled_timeline_offset(
+            base_aff_offset_ms_, base_total_offset_ms_, rate, scale_dev);
+        if (desired_offset != last_applied_offset_ms_) {
+            tl.set_clock_offset(desired_offset);
+            last_applied_offset_ms_ = desired_offset;
+        }
+    }
 
     if (rate != 1.0f && arrived && !frozen) {
         const int64_t now_ms = monotonic_ms();
@@ -463,6 +570,23 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
             if (whole != 0) {
                 seek_remainder_ -= static_cast<double>(whole);
                 tl.set_clock_origin(tl.clock_origin() - whole);
+            }
+        }
+        if (audio_ && audio_->provider_ready()) {
+            const int32_t bgm_pos = audio_->get_bgm_position(0);
+            const int32_t start_chart_ms = tl.audio_start_chart_ms();
+            if (bgm_pos > 0) {
+                const int32_t expected_chart_ms = bgm_pos + start_chart_ms;
+                const int32_t current_chart_ms = read_chart_time_ms(chart_clk);
+                const int32_t drift = expected_chart_ms - current_chart_ms;
+                const int64_t last_sync = last_smooth_sync_ms_.load(std::memory_order_relaxed);
+                const int64_t since_sync = (last_sync > 0) ? (now_ms - last_sync) : 1000;
+                const int32_t corr = compute_smooth_sync_correction(
+                    drift, since_sync, smooth_audio_sync_.load(std::memory_order_acquire));
+                if (corr != 0) {
+                    tl.set_clock_origin(tl.clock_origin() - corr);
+                    last_smooth_sync_ms_.store(now_ms, std::memory_order_relaxed);
+                }
             }
         }
     } else {

@@ -25,7 +25,13 @@ inline ArkGameplayAPI make_ArkGameplayAPI(
     decltype(ArkGameplayAPI::launch_song_ex) launch_song_ex,
     decltype(ArkGameplayAPI::get_selected_partner) get_selected_partner,
     decltype(ArkGameplayAPI::add_note_render_transform) add_note_render_transform,
-    decltype(ArkGameplayAPI::remove_note_render_transform) remove_note_render_transform) noexcept {
+    decltype(ArkGameplayAPI::remove_note_render_transform) remove_note_render_transform,
+    decltype(ArkGameplayAPI::prepare_segment) prepare_segment,
+    decltype(ArkGameplayAPI::set_timing_policy) set_timing_policy,
+    decltype(ArkGameplayAPI::set_no_fail) set_no_fail,
+    decltype(ArkGameplayAPI::is_no_fail) is_no_fail,
+    decltype(ArkGameplayAPI::quit_to_song_select) quit_to_song_select,
+    decltype(ArkGameplayAPI::set_judgement_suppressed) set_judgement_suppressed) noexcept {
     return {
         .api_version = ARK_GAMEPLAY_API_VERSION,
         .struct_size = sizeof(ArkGameplayAPI),
@@ -48,6 +54,12 @@ inline ArkGameplayAPI make_ArkGameplayAPI(
         .get_selected_partner = get_selected_partner,
         .add_note_render_transform = add_note_render_transform,
         .remove_note_render_transform = remove_note_render_transform,
+        .prepare_segment = prepare_segment,
+        .set_timing_policy = set_timing_policy,
+        .set_no_fail = set_no_fail,
+        .is_no_fail = is_no_fail,
+        .quit_to_song_select = quit_to_song_select,
+        .set_judgement_suppressed = set_judgement_suppressed,
     };
 }
 

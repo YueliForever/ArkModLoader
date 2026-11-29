@@ -2,14 +2,20 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`1.0.0-alpha`）
+::: warning 内部测试版说明（`1.1.0-alpha`）
 当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：44 个命名空间、720 个函数（621 标注 stable / 84 experimental / 15 deprecated）、16 个根常量
-- **原生 C-ABI（`v2.0`）**：23 张接口表、397 个 C 函数、98 个结构体、16 个枚举
+- **Lua SDK（`loader_api 1.2.0`）**：44 个命名空间、757 个函数（657 stable / 85 experimental / 15 deprecated）、16 个根常量
+- **原生 C-ABI（`v2.0`）**：23 张接口表、416 个 C 函数、108 个结构体、16 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 1.1.0-alpha 新增接口
+
+- 离线练习可用 `ark.game.set_no_fail()`、`ark.game.set_judgement_suppressed()`、`ark.game.prepare_segment()` 和 `ark.game.quit_to_song_select()`。可通过 `ark.registry.host_profile().capability_statuses` 检查当前 Profile 的原生能力。[玩法、时间轴与输入](/api/lua-gameplay)
+- 曲库支持 `ark.catalog.set_pack_cover()`、`hot_update_pack()`、`hot_unregister_pack()` 和 `move_custom_song()`。UI 模态面板支持返回键回调和触点白名单。[曲库接口](/api/lua-charts-notes) · [UI 接口](/api/lua-ui-graphics)
+- 高保真变速扩展可通过 `ark.audio.set_bgm_source_override()` 或 `ArkRuntimeServicesAPI` v1.4 的 `audio_set_bgm_source_override` 注册 BGM 源。替代音频须保留原音频的逻辑时长和跳转坐标。[Lua 音频接口](/api/lua-audio-storage) · [运行时 C ABI](/api/c-abi-runtime)
 
 ## 一、API 导航索引
 
@@ -56,7 +62,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "1.0.0-alpha"
+local ver = ark.get_version()         -- "1.1.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

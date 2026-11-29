@@ -79,9 +79,12 @@ VfsHookService::VfsHookService(const core::IBinaryImage& image,
       hook_registry_(hook_registry),
       vfs_(vfs),
       logger_(logger),
-      slots_(std::make_unique<DetourSlots>()) {}
+      slots_(std::make_unique<DetourSlots>()) {
+    vfs_.set_mutation_callback([this]() { (void)purge_game_path_cache(); });
+}
 
 VfsHookService::~VfsHookService() {
+    vfs_.set_mutation_callback({});
     uninstall();
 }
 
@@ -243,7 +246,7 @@ bindings::GameStdString VfsHookService::handle_full_path(
         auto resolved = vfs_.resolve(req);
         if (resolved) {
             if (resolved->is_virtual_alias) {
-                if (auto hopped = vfs_.resolve(resolved->host_path);
+                if (auto hopped = vfs_.resolve(resolved->host_path, false);
                     hopped && !hopped->is_virtual_alias) {
                     bindings::GameStdString out{};
                     if (bindings::GameStdStringBridge::init_from_view(&out, hopped->host_path)) {
@@ -300,7 +303,7 @@ bool VfsHookService::handle_is_exist(
                 exist_hits_.fetch_add(1, std::memory_order_relaxed);
                 return true;
             }
-            if (auto hopped = vfs_.resolve(resolved->host_path);
+            if (auto hopped = vfs_.resolve(resolved->host_path, false);
                 hopped && !hopped->is_virtual_alias) {
                 exist_hits_.fetch_add(1, std::memory_order_relaxed);
                 return true;
@@ -354,7 +357,7 @@ std::optional<std::string> VfsHookService::read_original_string(
 std::optional<std::string> VfsHookService::read_effective_string(std::string_view asset_path) const {
     if (auto resolved = vfs_.resolve(asset_path)) {
         if (resolved->is_virtual_alias) {
-            if (auto hopped = vfs_.resolve(resolved->host_path);
+            if (auto hopped = vfs_.resolve(resolved->host_path, false);
                 hopped && !hopped->is_virtual_alias) {
                 std::ifstream ifs(hopped->host_path, std::ios::binary);
                 if (ifs) {
@@ -381,7 +384,7 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
     std::string query_path(asset_path);
     if (auto resolved = vfs_.resolve(asset_path)) {
         if (resolved->is_virtual_alias) {
-            if (auto hopped = vfs_.resolve(resolved->host_path);
+            if (auto hopped = vfs_.resolve(resolved->host_path, false);
                 hopped && !hopped->is_virtual_alias &&
                 !hopped->host_path.empty() &&
                 std::filesystem::is_regular_file(hopped->host_path, ec)) {
@@ -421,6 +424,77 @@ bool VfsHookService::purge_game_path_cache() {
     if (!inst || !purge_cached_entries_fn_) return false;
     purge_cached_entries_fn_(inst);
     return true;
+}
+
+bool VfsHookService::is_valid_scope(std::string_view scope) noexcept {
+    if (scope.empty() || scope.size() > 64) return false;
+    for (unsigned char c : scope) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool VfsHookService::mount_file_scoped(std::string_view mod_id, std::string_view scope, int32_t priority,
+                                       std::string_view virtual_path, std::string_view host_file_path) {
+    return vfs_.mount_file_scoped(mod_id, scope, priority, virtual_path, std::string(host_file_path));
+}
+
+bool VfsHookService::mount_dir_scoped(std::string_view mod_id, std::string_view scope, int32_t priority,
+                                      std::string_view virtual_prefix, std::string_view host_dir_path) {
+    return vfs_.mount_dir_scoped(mod_id, scope, priority, virtual_prefix, std::string(host_dir_path));
+}
+
+bool VfsHookService::unmount_scoped(std::string_view mod_id, std::string_view scope) {
+    if (mod_id.empty() || !is_valid_scope(scope)) return false;
+    vfs_.unmount_mod(std::string(mod_id) + ":" + std::string(scope));
+    purge_game_path_cache();
+    return true;
+}
+
+std::optional<uint64_t> VfsHookService::add_rewrite_rule_scoped(std::string_view mod_id,
+                                                                std::string_view scope,
+                                                                core::VfsRewriteRuleSpec spec,
+                                                                std::string* out_err) {
+    if (mod_id.empty()) {
+        if (out_err) *out_err = "VFS caller mod_id missing";
+        return std::nullopt;
+    }
+    if (!is_valid_scope(scope)) {
+        if (out_err) *out_err = "Invalid VFS rewrite scope";
+        return std::nullopt;
+    }
+    spec.mod_id = std::string(mod_id) + ":" + std::string(scope);
+    const uint64_t id = vfs_.add_rewrite_rule(std::move(spec), out_err);
+    if (id == 0) return std::nullopt;
+    purge_game_path_cache();
+    return id;
+}
+
+bool VfsHookService::remove_rewrite_rule(std::string_view mod_id, uint64_t rule_id) {
+    if (mod_id.empty() || rule_id == 0) return false;
+    const bool removed = vfs_.remove_rewrite_rule(mod_id, rule_id);
+    if (removed) purge_game_path_cache();
+    return removed;
+}
+
+size_t VfsHookService::clear_rewrite_scope(std::string_view mod_id, std::string_view scope) {
+    if (mod_id.empty()) return 0;
+    std::string owner(mod_id);
+    if (!scope.empty()) {
+        if (!is_valid_scope(scope)) return 0;
+        owner += ":";
+        owner += scope;
+    }
+    const size_t removed = vfs_.clear_rewrite_scope(owner);
+    if (removed > 0) purge_game_path_cache();
+    return removed;
+}
+
+std::vector<std::string> VfsHookService::list_assets(std::string_view prefix,
+                                                     const core::VfsListOptions& opts) const {
+    return vfs_.list_assets(prefix, opts);
 }
 
 VfsHookStats VfsHookService::stats() const noexcept {

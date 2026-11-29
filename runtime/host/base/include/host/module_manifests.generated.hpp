@@ -95,6 +95,7 @@ inline constexpr std::array<std::string_view, 2> kPlatformBridgeDeps = {"directo
 inline constexpr std::array<std::string_view, 1> kPlatformBridgePrivateDeps = {"isolation"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeOrderDeps = {"director_tick"};
 inline constexpr std::array<std::string_view, 3> kPlatformBridgeDeclaredCapabilities = {"platform_bridge", "platform_jni_bridge", "revisioned_asset_store"};
+inline constexpr std::array<std::string_view, 1> kPlatformBridgeProvidesPorts = {"IPlatformInputPort"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeCoreFacets = {"mod_bus"};
 inline constexpr std::array<std::string_view, 1> kSceneLifecycleDeps = {"ui_bridge"};
 inline constexpr std::array<std::string_view, 1> kSceneLifecyclePublicDeps = {"ui_bridge"};
@@ -111,11 +112,15 @@ inline constexpr std::array<std::string_view, 3> kTelemetryRequiredBindings = {"
 inline constexpr std::array<std::string_view, 1> kTelemetryDeclaredCapabilities = {"telemetry"};
 inline constexpr std::array<std::string_view, 1> kTelemetryProvidesPorts = {"ITelemetryPort"};
 inline constexpr std::array<std::string_view, 2> kTelemetryCoreFacets = {"hook", "rtti"};
-inline constexpr std::array<std::string_view, 1> kTouchDeps = {"ui_bridge"};
-inline constexpr std::array<std::string_view, 1> kTouchPublicDeps = {"ui_bridge"};
+inline constexpr std::array<std::string_view, 1> kTouchCapNativeTouchCancellationBindings = {"vtable_slot:GLViewImplSlots.HandleTouchesCancel"};
+inline constexpr std::array<CapabilityBindingSpec, 1> kTouchCapabilityBindings = {CapabilityBindingSpec{"native_touch_cancellation", std::span<const std::string_view>{detail::kTouchCapNativeTouchCancellationBindings}}};
+inline constexpr std::array<std::string_view, 2> kTouchDeps = {"platform_bridge", "ui_bridge"};
+inline constexpr std::array<std::string_view, 2> kTouchPublicDeps = {"platform_bridge", "ui_bridge"};
 inline constexpr std::array<std::string_view, 1> kTouchRequiredBindings = {"rtti:N7cocos2d10GLViewImplE"};
+inline constexpr std::array<std::string_view, 1> kTouchDeclaredCapabilities = {"native_touch_cancellation"};
 inline constexpr std::array<std::string_view, 1> kTouchProvidesPorts = {"ITouchRouterPort"};
 inline constexpr std::array<std::string_view, 1> kTouchRequiresPorts = {"IUiBridgePort"};
+inline constexpr std::array<std::string_view, 1> kTouchOptionalPorts = {"IPlatformInputPort"};
 inline constexpr std::array<std::string_view, 2> kTouchCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 2> kVfsDeps = {"isolation", "storage"};
 inline constexpr std::array<std::string_view, 1> kVfsPrivateDeps = {"isolation"};
@@ -124,12 +129,14 @@ inline constexpr std::array<std::string_view, 1> kVfsDeclaredCapabilities = {"vf
 inline constexpr std::array<std::string_view, 2> kVfsProvidesPorts = {"IVfsCachePort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 1> kVfsOptionalPorts = {"IRuntimeServicesRegistryPort"};
 inline constexpr std::array<std::string_view, 3> kVfsCoreFacets = {"hook", "rtti", "vfs"};
+inline constexpr std::array<std::string_view, 4> kAudioCapScheduledChartSfxBindings = {"struct_offset:FmodProviderBgmAbi.ScheduledVoiceVector", "struct_offset:FmodProviderBgmAbi.ScheduledVoiceRecordSize", "struct_offset:FmodProviderBgmAbi.ScheduledVoiceSound", "struct_offset:FmodProviderBgmAbi.ScheduledVoiceChannel"};
+inline constexpr std::array<CapabilityBindingSpec, 1> kAudioCapabilityBindings = {CapabilityBindingSpec{"scheduled_chart_sfx", std::span<const std::string_view>{detail::kAudioCapScheduledChartSfxBindings}}};
 inline constexpr std::array<std::string_view, 3> kAudioDeps = {"isolation", "ui_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 2> kAudioPrivateDeps = {"isolation", "ui_bridge"};
 inline constexpr std::array<std::string_view, 1> kAudioOrderDeps = {"vfs"};
-inline constexpr std::array<std::string_view, 2> kAudioDeclaredCapabilities = {"audio_control", "sfx_path_resolver"};
+inline constexpr std::array<std::string_view, 3> kAudioDeclaredCapabilities = {"audio_control", "sfx_path_resolver", "scheduled_chart_sfx"};
 inline constexpr std::array<std::string_view, 1> kAudioProvidesPorts = {"IAudioPort"};
-inline constexpr std::array<std::string_view, 1> kAudioOptionalPorts = {"IRuntimeServicesRegistryPort"};
+inline constexpr std::array<std::string_view, 2> kAudioOptionalPorts = {"IRuntimeServicesRegistryPort", "ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kAudioCoreFacets = {"hook"};
 inline constexpr std::array<std::string_view, 4> kCatalogDeps = {"isolation", "note_pipeline", "storage", "vfs"};
 inline constexpr std::array<std::string_view, 2> kCatalogPublicDeps = {"note_pipeline", "storage"};
@@ -150,13 +157,16 @@ inline constexpr std::array<std::string_view, 5> kLifecycleHooksDeps = {"audio",
 inline constexpr std::array<std::string_view, 5> kLifecycleHooksOrderDeps = {"audio", "catalog", "isolation", "platform_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 1> kLifecycleHooksRequiredBindings = {"rtti:AppDelegate"};
 inline constexpr std::array<std::string_view, 2> kLifecycleHooksCoreFacets = {"hook", "rtti"};
-inline constexpr std::array<std::string_view, 4> kLiveCatalogDeps = {"catalog", "isolation", "ui_bridge", "vfs"};
-inline constexpr std::array<std::string_view, 3> kLiveCatalogPrivateDeps = {"catalog", "isolation", "ui_bridge"};
+inline constexpr std::array<std::string_view, 2> kLiveCatalogCapCustomPackClickFallbackBindings = {"symbol:SongDatabase::packSongs", "symbol:SongSelectScene::onPackClick"};
+inline constexpr std::array<std::string_view, 1> kLiveCatalogCapCustomPackCoverRoutingBindings = {"symbol:Pack::imagePath"};
+inline constexpr std::array<CapabilityBindingSpec, 2> kLiveCatalogCapabilityBindings = {CapabilityBindingSpec{"custom_pack_click_fallback", std::span<const std::string_view>{detail::kLiveCatalogCapCustomPackClickFallbackBindings}}, CapabilityBindingSpec{"custom_pack_cover_routing", std::span<const std::string_view>{detail::kLiveCatalogCapCustomPackCoverRoutingBindings}}};
+inline constexpr std::array<std::string_view, 5> kLiveCatalogDeps = {"catalog", "isolation", "scene_lifecycle", "ui_bridge", "vfs"};
+inline constexpr std::array<std::string_view, 4> kLiveCatalogPrivateDeps = {"catalog", "isolation", "scene_lifecycle", "ui_bridge"};
 inline constexpr std::array<std::string_view, 1> kLiveCatalogOrderDeps = {"vfs"};
 inline constexpr std::array<std::string_view, 25> kLiveCatalogRequiredBindings = {"symbol:Song::getAffPath", "symbol:Song::getAudioPath", "symbol:Song::getDifficulty", "symbol:Song::getJacketPath", "symbol:Song::isUnlocked", "symbol:SongDatabase::SongDatabase", "symbol:SongDatabase::addFavorite", "symbol:SongDatabase::packsById::insert", "symbol:SongDatabase::parsePacklist", "symbol:SongDatabase::parseSonglist", "symbol:SongDatabase::removeFavorite", "symbol:SongDatabase::songsById::destroy", "symbol:SongDatabase::songsById::insert", "symbol:SongDatabase::songsByIdx::destroy", "symbol:SongDifficulty::isUnlocked", "symbol:SongListLayer::updateSongList", "symbol:SongListLayer::~SongListLayer", "symbol:SongSelectionCell::onFavoriteClick", "symbol:SongSelectionCell::setSong", "symbol:SongUnlockCondition::SongUnlockCondition", "symbol:UserData::isPackOwned", "symbol:UserData::isPackOwnedByPtr", "symbol:UserData::isSongOwned", "symbol:operator new@plt", "symbol:std::__tree_balance_after_insert"};
-inline constexpr std::array<std::string_view, 2> kLiveCatalogDeclaredCapabilities = {"live_catalog", "live_catalog_hooks"};
+inline constexpr std::array<std::string_view, 4> kLiveCatalogDeclaredCapabilities = {"live_catalog", "live_catalog_hooks", "custom_pack_cover_routing", "custom_pack_click_fallback"};
 inline constexpr std::array<std::string_view, 2> kLiveCatalogRequiresPorts = {"ICatalogPort", "ICustomChartPort"};
-inline constexpr std::array<std::string_view, 1> kLiveCatalogOptionalPorts = {"ISandboxIsolationPort"};
+inline constexpr std::array<std::string_view, 2> kLiveCatalogOptionalPorts = {"ISandboxIsolationPort", "ISceneLifecyclePort"};
 inline constexpr std::array<std::string_view, 4> kLiveCatalogCoreFacets = {"hook", "rtti", "vfs", "mod_bus"};
 inline constexpr std::array<std::string_view, 4> kTimingDeps = {"audio", "chart_pipeline", "isolation", "note_pipeline"};
 inline constexpr std::array<std::string_view, 4> kTimingPrivateDeps = {"audio", "chart_pipeline", "isolation", "note_pipeline"};
@@ -167,17 +177,22 @@ inline constexpr std::array<std::string_view, 2> kTimingRequiresPorts = {"IAudio
 inline constexpr std::array<std::string_view, 2> kTimingOptionalPorts = {"IChartPipelinePort", "INotePipelinePort"};
 inline constexpr std::array<std::string_view, 1> kTimingCoreFacets = {"hook"};
 inline constexpr std::array<std::string_view, 13> kGameplayCapCustomNoteJudgementBindings = {"symbol:ScoreState::registerJudge", "symbol:ScoreState::registerMiss", "struct_offset:GameplaySeams.TrackLayerCameraOffset", "struct_offset:GameplaySeams.GameCameraControllerOffset", "struct_offset:CocosCameraOffsets.CameraControllerCameraPtr", "struct_offset:CocosCameraOffsets.ProjectionMat4", "struct_offset:CocosCameraOffsets.ViewMat4", "struct_offset:CocosCameraOffsets.ViewProjectionMat4", "struct_offset:CocosCameraOffsets.ViewProjectionDirty", "symbol:cocos2d::Director::getInstance", "struct_offset:DirectorOffsets.OpenGLView", "struct_offset:GLViewOffsets.DesignWidth", "struct_offset:GLViewOffsets.DesignHeight"};
+inline constexpr std::array<std::string_view, 4> kGameplayCapGameplayArcMeshRewindBindings = {"symbol:RenderArcNote::clipMesh", "symbol:ArcMeshSegment::setStart", "struct_offset:GameplaySeams.ArcSegmentStartPositionOffset", "struct_offset:ChartCompilationSignatures.RenderArcMeshChildOffset"};
+inline constexpr std::array<std::string_view, 2> kGameplayCapGameplayBurstSuppressionBindings = {"symbol:NoteBurstRenderer::emitJudgement", "symbol:NoteBurstRenderer::emitSustain"};
 inline constexpr std::array<std::string_view, 12> kGameplayCapGameplayCameraBindings = {"struct_offset:GameplaySeams.TrackLayerCameraOffset", "struct_offset:GameplaySeams.GameCameraControllerOffset", "struct_offset:CocosCameraOffsets.CameraControllerCameraPtr", "struct_offset:CocosCameraOffsets.ProjectionMat4", "struct_offset:CocosCameraOffsets.ViewMat4", "struct_offset:CocosCameraOffsets.ViewProjectionMat4", "struct_offset:CocosCameraOffsets.ViewProjectionDirty", "struct_offset:CocosCameraOffsets.CameraFlag", "symbol:cocos2d::Director::getInstance", "struct_offset:DirectorOffsets.OpenGLView", "struct_offset:GLViewOffsets.DesignWidth", "struct_offset:GLViewOffsets.DesignHeight"};
+inline constexpr std::array<std::string_view, 1> kGameplayCapGameplayHitSfxSuppressionBindings = {"symbol:AudioManager::playEffect"};
+inline constexpr std::array<std::string_view, 1> kGameplayCapGameplayNoFailBindings = {"struct_offset:GameplaySeams.GameSceneNoFailOffset"};
 inline constexpr std::array<std::string_view, 30> kGameplayCapGameplayPreviewBindings = {"rtti:BackgroundImage", "rtti:GameSceneVisualControlHandler", "rtti:LogicCameraControl", "rtti:LogicSceneControl", "rtti:ScoreState", "rtti:TrackBase", "rtti:UILayer", "symbol:AffTokenizer::parse", "symbol:CameraController::reset", "symbol:GameLoadingScene::create", "symbol:GameModel::create", "symbol:GameModel::setPaused", "symbol:GameScene::GameScene", "symbol:GameScene::swapModel", "symbol:GameSceneVisualControlHandler::applyCameraControl", "symbol:GameSceneVisualControlHandler::applySceneControl", "symbol:LogicChart::create", "symbol:LogicChart::getFloorPosition", "symbol:LogicChart::setTimingGroupHidden", "symbol:Song::getBpmBase", "symbol:Song::getChartFlag", "symbol:Song::getDifficulty", "symbol:TrackLayer::init", "symbol:cocos2d::Director::getInstance", "symbol:cocos2d::Director::replaceScene", "symbol:cocos2d::Layer::Layer", "symbol:cocos2d::Ref::autorelease", "symbol:cocos2d::Ref::release", "symbol:cocos2d::Ref::retain", "symbol:operator new@plt"};
+inline constexpr std::array<std::string_view, 2> kGameplayCapGameplayScoreSuppressionBindings = {"symbol:ScoreState::registerJudge", "symbol:ScoreState::registerMiss"};
 inline constexpr std::array<std::string_view, 26> kGameplayCapTrackLanesBindings = {"struct_offset:GameplaySeams.TrackLayerCameraOffset", "struct_offset:GameplaySeams.GameCameraControllerOffset", "struct_offset:CocosCameraOffsets.CameraControllerCameraPtr", "struct_offset:CocosCameraOffsets.ProjectionMat4", "struct_offset:CocosCameraOffsets.ViewMat4", "struct_offset:CocosCameraOffsets.ViewProjectionMat4", "struct_offset:CocosCameraOffsets.ViewProjectionDirty", "struct_offset:CocosCameraOffsets.CameraFlag", "symbol:cocos2d::Director::getInstance", "struct_offset:DirectorOffsets.OpenGLView", "struct_offset:GLViewOffsets.DesignWidth", "struct_offset:GLViewOffsets.DesignHeight", "symbol:DrawNode::create", "symbol:Mat4::invert", "symbol:cocos2d::Ref::retain", "symbol:cocos2d::Ref::release", "vtable_slot:CocosNodeSlots.AddChildZOrder", "vtable_slot:CocosNodeSlots.RemoveFromParent", "vtable_slot:CocosNodeSlots.SetVisible", "vtable_slot:CocosNodeSlots.GetNodeToWorldTransform", "vtable_slot:CocosNodeSlots.SetNodeToParentTransform", "vtable_slot:CocosNodeSlots.SetCameraMask", "struct_offset:CocosDrawNodeOffsets.BufferCapacity", "struct_offset:CocosDrawNodeOffsets.BufferCount", "struct_offset:CocosDrawNodeOffsets.BufferPtr", "struct_offset:CocosDrawNodeOffsets.Dirty"};
 inline constexpr std::array<std::string_view, 21> kGameplayCapTrackMesh3dBindings = {"struct_offset:GameplaySeams.TrackLayerCameraOffset", "struct_offset:GameplaySeams.GameCameraControllerOffset", "struct_offset:CocosCameraOffsets.CameraControllerCameraPtr", "struct_offset:CocosCameraOffsets.ProjectionMat4", "struct_offset:CocosCameraOffsets.ViewMat4", "struct_offset:CocosCameraOffsets.ViewProjectionMat4", "struct_offset:CocosCameraOffsets.ViewProjectionDirty", "symbol:cocos2d::Director::getInstance", "struct_offset:DirectorOffsets.OpenGLView", "struct_offset:GLViewOffsets.DesignWidth", "struct_offset:GLViewOffsets.DesignHeight", "symbol:DrawNode::create", "symbol:cocos2d::Ref::retain", "symbol:cocos2d::Ref::release", "vtable_slot:CocosNodeSlots.AddChildZOrder", "vtable_slot:CocosNodeSlots.RemoveFromParent", "vtable_slot:CocosNodeSlots.SetVisible", "struct_offset:CocosDrawNodeOffsets.BufferCapacity", "struct_offset:CocosDrawNodeOffsets.BufferCount", "struct_offset:CocosDrawNodeOffsets.BufferPtr", "struct_offset:CocosDrawNodeOffsets.Dirty"};
 inline constexpr std::array<std::string_view, 26> kGameplayCapTrackTouchesBindings = {"struct_offset:GameplaySeams.TrackLayerCameraOffset", "struct_offset:GameplaySeams.GameCameraControllerOffset", "struct_offset:CocosCameraOffsets.CameraControllerCameraPtr", "struct_offset:CocosCameraOffsets.ProjectionMat4", "struct_offset:CocosCameraOffsets.ViewMat4", "struct_offset:CocosCameraOffsets.ViewProjectionMat4", "struct_offset:CocosCameraOffsets.ViewProjectionDirty", "struct_offset:CocosCameraOffsets.CameraFlag", "symbol:cocos2d::Director::getInstance", "struct_offset:DirectorOffsets.OpenGLView", "struct_offset:GLViewOffsets.DesignWidth", "struct_offset:GLViewOffsets.DesignHeight", "symbol:DrawNode::create", "symbol:Mat4::invert", "symbol:cocos2d::Ref::retain", "symbol:cocos2d::Ref::release", "vtable_slot:CocosNodeSlots.AddChildZOrder", "vtable_slot:CocosNodeSlots.RemoveFromParent", "vtable_slot:CocosNodeSlots.SetVisible", "vtable_slot:CocosNodeSlots.GetNodeToWorldTransform", "vtable_slot:CocosNodeSlots.SetNodeToParentTransform", "vtable_slot:CocosNodeSlots.SetCameraMask", "struct_offset:CocosDrawNodeOffsets.BufferCapacity", "struct_offset:CocosDrawNodeOffsets.BufferCount", "struct_offset:CocosDrawNodeOffsets.BufferPtr", "struct_offset:CocosDrawNodeOffsets.Dirty"};
-inline constexpr std::array<CapabilityBindingSpec, 6> kGameplayCapabilityBindings = {CapabilityBindingSpec{"custom_note_judgement", std::span<const std::string_view>{detail::kGameplayCapCustomNoteJudgementBindings}}, CapabilityBindingSpec{"gameplay_camera", std::span<const std::string_view>{detail::kGameplayCapGameplayCameraBindings}}, CapabilityBindingSpec{"gameplay_preview", std::span<const std::string_view>{detail::kGameplayCapGameplayPreviewBindings}}, CapabilityBindingSpec{"track_lanes", std::span<const std::string_view>{detail::kGameplayCapTrackLanesBindings}}, CapabilityBindingSpec{"track_mesh_3d", std::span<const std::string_view>{detail::kGameplayCapTrackMesh3dBindings}}, CapabilityBindingSpec{"track_touches", std::span<const std::string_view>{detail::kGameplayCapTrackTouchesBindings}}};
+inline constexpr std::array<CapabilityBindingSpec, 11> kGameplayCapabilityBindings = {CapabilityBindingSpec{"custom_note_judgement", std::span<const std::string_view>{detail::kGameplayCapCustomNoteJudgementBindings}}, CapabilityBindingSpec{"gameplay_arc_mesh_rewind", std::span<const std::string_view>{detail::kGameplayCapGameplayArcMeshRewindBindings}}, CapabilityBindingSpec{"gameplay_burst_suppression", std::span<const std::string_view>{detail::kGameplayCapGameplayBurstSuppressionBindings}}, CapabilityBindingSpec{"gameplay_camera", std::span<const std::string_view>{detail::kGameplayCapGameplayCameraBindings}}, CapabilityBindingSpec{"gameplay_hit_sfx_suppression", std::span<const std::string_view>{detail::kGameplayCapGameplayHitSfxSuppressionBindings}}, CapabilityBindingSpec{"gameplay_no_fail", std::span<const std::string_view>{detail::kGameplayCapGameplayNoFailBindings}}, CapabilityBindingSpec{"gameplay_preview", std::span<const std::string_view>{detail::kGameplayCapGameplayPreviewBindings}}, CapabilityBindingSpec{"gameplay_score_suppression", std::span<const std::string_view>{detail::kGameplayCapGameplayScoreSuppressionBindings}}, CapabilityBindingSpec{"track_lanes", std::span<const std::string_view>{detail::kGameplayCapTrackLanesBindings}}, CapabilityBindingSpec{"track_mesh_3d", std::span<const std::string_view>{detail::kGameplayCapTrackMesh3dBindings}}, CapabilityBindingSpec{"track_touches", std::span<const std::string_view>{detail::kGameplayCapTrackTouchesBindings}}};
 inline constexpr std::array<std::string_view, 12> kGameplayDeps = {"audio", "catalog", "chart_pipeline", "isolation", "note_pipeline", "registry", "scene_lifecycle", "telemetry", "timing", "touch", "ui_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 7> kGameplayPublicDeps = {"audio", "catalog", "isolation", "note_pipeline", "telemetry", "ui_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 5> kGameplayPrivateDeps = {"chart_pipeline", "registry", "scene_lifecycle", "timing", "touch"};
 inline constexpr std::array<std::string_view, 3> kGameplayRequiredBindings = {"rtti:GameScene", "struct_offset:GameplaySeams.GameSceneGameModelOffset", "struct_offset:GameplaySeams.GameSceneTrackLayerOffset"};
-inline constexpr std::array<std::string_view, 6> kGameplayDeclaredCapabilities = {"custom_note_judgement", "gameplay_camera", "gameplay_preview", "track_lanes", "track_mesh_3d", "track_touches"};
+inline constexpr std::array<std::string_view, 11> kGameplayDeclaredCapabilities = {"custom_note_judgement", "gameplay_no_fail", "gameplay_score_suppression", "gameplay_burst_suppression", "gameplay_hit_sfx_suppression", "gameplay_arc_mesh_rewind", "gameplay_camera", "gameplay_preview", "track_lanes", "track_mesh_3d", "track_touches"};
 inline constexpr std::array<std::string_view, 1> kGameplayProvidesPorts = {"IGameplayPort"};
 inline constexpr std::array<std::string_view, 3> kGameplayRequiresPorts = {"ISandboxIsolationPort", "ISceneDelegateRegistryPort", "IUiBridgePort"};
 inline constexpr std::array<std::string_view, 8> kGameplayOptionalPorts = {"IAudioPort", "IChartPipelinePort", "IGameplayLaunchSourcePort", "IGameplayTimingPort", "INotePipelinePort", "ITelemetryPort", "ITouchRouterPort", "IVfsPort"};
@@ -190,13 +205,13 @@ inline constexpr std::array<std::string_view, 2> kGfxDeclaredCapabilities = {"gr
 inline constexpr std::array<std::string_view, 1> kGfxProvidesPorts = {"ISpecialSceneTimelinePort"};
 inline constexpr std::array<std::string_view, 4> kGfxOptionalPorts = {"IAudioPort", "IGameplayPort", "IUiBridgePort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 2> kGfxCoreFacets = {"rtti", "mod_bus"};
-inline constexpr std::array<std::string_view, 4> kInputPipelineDeps = {"chart_pipeline", "gameplay", "isolation", "registry"};
-inline constexpr std::array<std::string_view, 2> kInputPipelinePublicDeps = {"gameplay", "isolation"};
+inline constexpr std::array<std::string_view, 5> kInputPipelineDeps = {"chart_pipeline", "gameplay", "isolation", "registry", "touch"};
+inline constexpr std::array<std::string_view, 3> kInputPipelinePublicDeps = {"gameplay", "isolation", "touch"};
 inline constexpr std::array<std::string_view, 2> kInputPipelinePrivateDeps = {"chart_pipeline", "registry"};
 inline constexpr std::array<std::string_view, 8> kInputPipelineRequiredBindings = {"symbol:AdvancedInput::arctap_judge_call_site", "symbol:InputPipeline::arctap_hit_check", "symbol:InputPipeline::continuous_update", "symbol:InputPipeline::tap_settle", "symbol:InputPipeline::touch_move_active", "symbol:InputPipeline::touch_start", "symbol:ScoreState::registerJudge", "symbol:ScoreState::registerMiss"};
 inline constexpr std::array<std::string_view, 1> kInputPipelineDeclaredCapabilities = {"input_pipeline"};
 inline constexpr std::array<std::string_view, 1> kInputPipelineRequiresPorts = {"ISandboxIsolationPort"};
-inline constexpr std::array<std::string_view, 2> kInputPipelineOptionalPorts = {"IChartPipelinePort", "IGameplayPort"};
+inline constexpr std::array<std::string_view, 3> kInputPipelineOptionalPorts = {"IChartPipelinePort", "IGameplayPort", "ITouchRouterPort"};
 inline constexpr std::array<std::string_view, 2> kInputPipelineCoreFacets = {"hook", "mod_bus"};
 inline constexpr std::array<std::string_view, 4> kNativeMenuDeps = {"gameplay", "storage", "touch", "ui_bridge"};
 inline constexpr std::array<std::string_view, 3> kNativeMenuPublicDeps = {"storage", "touch", "ui_bridge"};
@@ -426,7 +441,7 @@ inline constexpr ModuleManifest kPlatformBridge = {
     /* order_depends */ std::span<const std::string_view>{detail::kPlatformBridgeOrderDeps},
     /* required_binding_keys */ std::span<const std::string_view>{},
     /* declared_capabilities */ std::span<const std::string_view>{detail::kPlatformBridgeDeclaredCapabilities},
-    /* provides_ports */ std::span<const std::string_view>{},
+    /* provides_ports */ std::span<const std::string_view>{detail::kPlatformBridgeProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{},
     /* core_facets */ std::span<const std::string_view>{detail::kPlatformBridgeCoreFacets},
@@ -482,13 +497,13 @@ inline constexpr ModuleManifest kTouch = {
     /* private_depends */ std::span<const std::string_view>{},
     /* order_depends */ std::span<const std::string_view>{},
     /* required_binding_keys */ std::span<const std::string_view>{detail::kTouchRequiredBindings},
-    /* declared_capabilities */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kTouchDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{detail::kTouchProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{detail::kTouchRequiresPorts},
-    /* optional_ports */ std::span<const std::string_view>{},
+    /* optional_ports */ std::span<const std::string_view>{detail::kTouchOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kTouchCoreFacets},
     /* boot_phase */ 0u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kTouchCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kVfs = {
@@ -526,7 +541,7 @@ inline constexpr ModuleManifest kAudio = {
     /* optional_ports */ std::span<const std::string_view>{detail::kAudioOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kAudioCoreFacets},
     /* boot_phase */ 0u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kAudioCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kCatalog = {
@@ -602,7 +617,7 @@ inline constexpr ModuleManifest kLiveCatalog = {
     /* optional_ports */ std::span<const std::string_view>{detail::kLiveCatalogOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kLiveCatalogCoreFacets},
     /* boot_phase */ 0u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kLiveCatalogCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kTiming = {

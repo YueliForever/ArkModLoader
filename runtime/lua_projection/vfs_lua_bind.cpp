@@ -17,26 +17,13 @@ using lua_bind::get_host;
 using lua_bind::caller_mod_id;
 using lua_bind::arg_sv;
 
-int lua_vfs_resolve_host_path(lua_State* L) {
-    auto* host = get_host(L);
-    const char* vpath = luaL_checkstring(L, 1);
-    if (!host || !vpath || vpath[0] == '\0') {
-        lua_pushnil(L);
-        return 1;
+static std::optional<std::string> resolve_host_path_lua(LuaScriptHost* host, const char* vpath) {
+    if (!host || !vpath || vpath[0] == '\0') return std::nullopt;
+    if (auto* vfs_hook = host->service<VfsHookService>()) return vfs_hook->resolve_host_path(vpath);
+    if (auto* vfs = host->service<core::VirtualFileSystem>()) {
+        if (auto r = vfs->resolve(vpath)) return r->host_path;
     }
-    if (auto* vfs_hook = host->service<VfsHookService>()) {
-        if (auto p = vfs_hook->resolve_host_path(vpath)) {
-            lua_pushlstring(L, p->data(), p->size());
-            return 1;
-        }
-    } else if (auto* vfs = host->service<core::VirtualFileSystem>()) {
-        if (auto r = vfs->resolve(vpath)) {
-            lua_pushlstring(L, r->host_path.data(), r->host_path.size());
-            return 1;
-        }
-    }
-    lua_pushnil(L);
-    return 1;
+    return std::nullopt;
 }
 
 namespace {
@@ -58,18 +45,61 @@ bool safe_import_path(std::string_view path) {
            !SecureZipExtractor::is_blocked_executable_filename(path);
 }
 
-int read_text(lua_State* L, const fs::path& path, size_t limit = 2 * 1024 * 1024) {
-    std::error_code ec;
-    if (path.empty() || !fs::is_regular_file(path, ec)) return failed(L, "File unavailable");
-    const auto size = fs::file_size(path, ec);
-    if (ec || size > limit) return failed(L, "Text asset exceeds size limit");
-    std::ifstream in(path, std::ios::binary);
-    std::string data(static_cast<size_t>(size), '\0');
-    if (!in || !in.read(data.data(), static_cast<std::streamsize>(size)) || data.find('\0') != std::string::npos) {
-        return failed(L, "Invalid text asset");
+void read_str_or_array_field(lua_State* L, int idx, const char* field, std::vector<std::string>& out) {
+    lua_getfield(L, idx, field);
+    if (lua_istable(L, -1)) {
+        const lua_Integer n = luaL_len(L, -1);
+        for (lua_Integer i = 1; i <= n; ++i) {
+            lua_geti(L, -1, i);
+            if (const char* s = lua_tostring(L, -1)) out.emplace_back(s);
+            lua_pop(L, 1);
+        }
+    } else if (const char* single = lua_tostring(L, -1)) {
+        out.emplace_back(single);
     }
-    lua_pushlstring(L, data.data(), data.size());
-    return 1;
+    lua_pop(L, 1);
+}
+
+std::optional<uint64_t> add_rewrite_rule_lua(core::VirtualFileSystem& vfs, const std::string& mod,
+                                             std::string_view scope, std::string_view pattern,
+                                             std::string_view target, int32_t default_priority,
+                                             lua_State* L, std::string* err) {
+    core::VfsRewriteRuleSpec spec;
+    spec.priority = default_priority;
+    spec.match_mode = core::VfsRewriteMatchMode::Glob;
+    spec.pattern.assign(pattern);
+    spec.target.assign(target);
+    if (lua_istable(L, 4)) {
+        spec.priority = lua_bind::int_field(L, 4, "priority", spec.priority);
+        const std::string mode = lua_bind::string_field(L, 4, "match_mode");
+        if (mode == "exact") spec.match_mode = core::VfsRewriteMatchMode::Exact;
+        else if (mode == "prefix") spec.match_mode = core::VfsRewriteMatchMode::Prefix;
+        else if (!mode.empty() && mode != "glob") {
+            if (err) *err = "match_mode must be 'exact', 'prefix', or 'glob'";
+            return std::nullopt;
+        }
+        read_str_or_array_field(L, 4, "exclude", spec.excludes);
+        read_str_or_array_field(L, 4, "excludes", spec.excludes);
+        read_str_or_array_field(L, 4, "scenes", spec.scene_filters);
+    }
+    return vfs.add_rewrite_rule_scoped(mod, scope, std::move(spec), err);
+}
+
+core::VfsListOptions decode_vfs_list_options(lua_State* L) {
+    core::VfsListOptions opts;
+    if (!lua_istable(L, 2)) return opts;
+    auto read_bool = [&](const char* k, bool& dst) {
+        lua_getfield(L, 2, k);
+        if (lua_isboolean(L, -1)) dst = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    };
+    read_bool("recursive", opts.recursive);
+    read_bool("include_apk", opts.include_apk);
+    read_bool("include_vfs", opts.include_vfs);
+    const int lim = lua_bind::int_field(L, 2, "limit", 0);
+    if (lim > 0) opts.limit = static_cast<size_t>(lim);
+    read_str_or_array_field(L, 2, "ext", opts.extensions);
+    return opts;
 }
 
 } // namespace
@@ -96,45 +126,16 @@ int lua_vfs_find_song_asset(lua_State* L) {
 int lua_vfs_read_song_text(lua_State* L) {
     const int results = lua_vfs_find_song_asset(L);
     if (results != 1) return results;
-    return read_text(L, utf8_path(arg_sv(L, -1)));
-}
-
-static bool valid_vfs_scope(std::string_view scope) noexcept {
-    if (scope.empty() || scope.size() > 64) return false;
-    for (unsigned char c : scope) {
-        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                        (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
-        if (!ok) return false;
+    const fs::path path = utf8_path(arg_sv(L, -1));
+    std::error_code ec;
+    const auto size = fs::is_regular_file(path, ec) ? fs::file_size(path, ec) : 0;
+    if (ec || size == 0 || size > 2 * 1024 * 1024) return failed(L, "Invalid or oversized text asset");
+    std::ifstream in(path, std::ios::binary);
+    std::string data(static_cast<size_t>(size), '\0');
+    if (!in || !in.read(data.data(), static_cast<std::streamsize>(size)) || data.find('\0') != std::string::npos) {
+        return failed(L, "Invalid text asset");
     }
-    return true;
-}
-
-static int vfs_mount_scoped(lua_State* L, bool is_dir) {
-    const auto scope = arg_sv(L, 1);
-    const char* vpath = luaL_checkstring(L, 2);
-    const char* hpath = luaL_checkstring(L, 3);
-    auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
-    const std::string mod = caller_mod_id(L);
-    if (!vfs || mod.empty() || !valid_vfs_scope(scope)) { lua_pushboolean(L, 0); return 1; }
-    const std::string owner = mod + ":" + std::string(scope);
-    const bool ok = is_dir ? vfs->mount_directory(owner, lua_bind::caller_priority(L), vpath, hpath)
-                           : vfs->mount_file(owner, lua_bind::caller_priority(L), vpath, hpath);
-    lua_pushboolean(L, ok ? 1 : 0);
-    return 1;
-}
-
-int lua_vfs_mount_file_scoped(lua_State* L) { return vfs_mount_scoped(L, false); }
-int lua_vfs_mount_dir_scoped(lua_State* L) { return vfs_mount_scoped(L, true); }
-
-int lua_vfs_unmount_scoped(lua_State* L) {
-    const auto scope = arg_sv(L, 1);
-    auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
-    const std::string mod = caller_mod_id(L);
-    if (!vfs || mod.empty() || !valid_vfs_scope(scope)) { lua_pushboolean(L, 0); return 1; }
-    vfs->unmount_mod(mod + ":" + std::string(scope));
-    lua_pushboolean(L, 1);
+    lua_pushlstring(L, data.data(), data.size());
     return 1;
 }
 

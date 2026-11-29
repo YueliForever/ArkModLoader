@@ -24,4 +24,9 @@ std::optional<std::string> normalize_live_pack_json(std::string_view raw_json,
                                                     std::string_view expected_pack_id,
                                                     std::string* out_error = nullptr);
 
+std::optional<std::string> rewrite_live_song_pack_json(std::string_view raw_json,
+                                                       std::string_view expected_song_id,
+                                                       std::string_view new_pack_id,
+                                                       std::string* out_error = nullptr);
+
 } // namespace ark::runtime

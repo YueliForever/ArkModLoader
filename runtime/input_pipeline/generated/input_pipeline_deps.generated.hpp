@@ -10,6 +10,7 @@
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
 #include "sandbox_service/isolation_port.hpp"
+#include "ui_service/touch_port.hpp"
 
 namespace ark::runtime {
 
@@ -17,6 +18,7 @@ struct InputPipelineDeps {
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     IChartPipelinePort* chart_pipeline = nullptr;
     IGameplayPort* gameplay = nullptr;
+    ITouchRouterPort* touch_router = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     core::IModBusFacet* mod_bus_facet = nullptr;
 };
@@ -32,6 +34,7 @@ public:
         deps_.sandbox_isolation = &services.require<ISandboxIsolationPort>();
         deps_.chart_pipeline = services.get<IChartPipelinePort>();
         deps_.gameplay = services.get<IGameplayPort>();
+        deps_.touch_router = services.get<ITouchRouterPort>();
         deps_.hook_facet = facets.hook;
         deps_.mod_bus_facet = facets.mod_bus;
     }

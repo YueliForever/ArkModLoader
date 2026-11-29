@@ -8,11 +8,13 @@
 #include "host/runtime_module.hpp"
 #include "host/runtime_services_port.hpp"
 #include "host/service_locator.hpp"
+#include "sandbox_service/isolation_port.hpp"
 
 namespace ark::runtime {
 
 struct AudioDeps {
     IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
+    ISandboxIsolationPort* sandbox_isolation = nullptr;
     core::IHookFacet* hook_facet = nullptr;
 };
 
@@ -25,6 +27,7 @@ public:
         (void)services;
         (void)facets;
         deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
+        deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.hook_facet = facets.hook;
     }
 

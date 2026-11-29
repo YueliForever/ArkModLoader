@@ -21,6 +21,23 @@ void read_localized_map(const JsonVal* obj_val, std::unordered_map<std::string, 
     }
 }
 
+void read_localized_list_map(const JsonVal* obj_val,
+                             std::unordered_map<std::string, std::vector<std::string>>& dst) {
+    if (!obj_val || !obj_val->is_obj()) return;
+    for (const auto& [k, v] : *obj_val->as_obj()) {
+        if (v.is_arr()) {
+            auto& bucket = dst[k];
+            for (const auto& item : *v.as_arr()) {
+                if (item.is_str() && !item.as_str().empty()) {
+                    bucket.push_back(item.as_str());
+                }
+            }
+        } else if (v.is_str() && !v.as_str().empty()) {
+            dst[k].push_back(v.as_str());
+        }
+    }
+}
+
 std::string to_lower_ascii(std::string_view sv) {
     std::string out(sv);
     std::transform(out.begin(), out.end(), out.begin(),
@@ -39,6 +56,13 @@ std::optional<CatalogPack> parse_pack_object(const JsonVal& v, bool is_custom) {
     read_localized_map(v.find("description_localized"), p.description_localized);
     if (const auto* f = v.find("pack_parent")) p.pack_parent = f->as_str();
     if (const auto* f = v.find("section")) p.section = f->as_str();
+    if (const auto* f = v.find("img"); f && f->is_str()) p.img = f->as_str();
+    if (const auto* f = v.find("cutout_pack_image")) p.cutout_pack_image = f->as_bool();
+    if (const auto* f = v.find("is_extend_pack")) p.is_extend_pack = f->as_bool();
+    if (const auto* f = v.find("plus_character"); f && f->is_num()) {
+        p.plus_character = static_cast<int32_t>(f->as_num());
+    }
+    if (const auto* f = v.find("custom_category"); f && f->is_str()) p.custom_category = f->as_str();
     if (const auto* f = v.find("custom_banner")) p.custom_banner = f->as_bool();
     p.is_custom = is_custom;
     return p;
@@ -58,6 +82,18 @@ std::optional<CatalogSong> parse_song_object(const JsonVal& v, bool is_custom) {
     if (const auto* f = v.find("set")) s.pack_id = f->as_str();
     if (const auto* f = v.find("side")) s.side = static_cast<int32_t>(f->as_num());
     if (const auto* f = v.find("bg")) s.bg = f->as_str();
+    if (const auto* f = v.find("bg_inverse"); f && f->is_str()) s.bg_inverse = f->as_str();
+    if (const auto* dn = v.find("bg_daynight"); dn && dn->is_obj()) {
+        if (const auto* d = dn->find("day"); d && d->is_str()) s.bg_day = d->as_str();
+        if (const auto* n = dn->find("night"); n && n->is_str()) s.bg_night = n->as_str();
+    }
+    read_localized_map(v.find("source_localized"), s.source_localized);
+    read_localized_list_map(v.find("search_title"), s.search_title);
+    read_localized_list_map(v.find("search_artist"), s.search_artist);
+    if (const auto* f = v.find("remote_dl")) s.remote_dl = f->as_bool();
+    if (const auto* f = v.find("world_unlock")) s.world_unlock = f->as_bool();
+    if (const auto* f = v.find("byd_local_unlock")) s.byd_local_unlock = f->as_bool();
+    if (const auto* f = v.find("no_stream")) s.no_stream = f->as_bool();
     if (const auto* f = v.find("date")) s.date = static_cast<int64_t>(f->as_num());
     if (const auto* f = v.find("version")) s.version = f->as_str();
     if (const auto* f = v.find("audioPreview")) s.audio_preview = static_cast<int32_t>(f->as_num());
@@ -76,8 +112,16 @@ std::optional<CatalogSong> parse_song_object(const JsonVal& v, bool is_custom) {
             if (const auto* f = dv.find("jacketOverride")) d.jacket_override = f->as_bool();
             if (const auto* f = dv.find("audioOverride")) d.audio_override = f->as_bool();
             if (const auto* f = dv.find("bpm")) d.bpm_override = f->as_str();
+            if (const auto* f = dv.find("bg"); f && f->is_str()) d.bg = f->as_str();
+            if (const auto* f = dv.find("bg_inverse"); f && f->is_str()) d.bg_inverse = f->as_str();
+            if (const auto* f = dv.find("artist"); f && f->is_str()) d.artist = f->as_str();
+            if (const auto* f = dv.find("jacket_night"); f && f->is_str()) d.jacket_night = f->as_str();
+            if (const auto* f = dv.find("date"); f && f->is_num()) d.date = static_cast<int64_t>(f->as_num());
+            if (const auto* f = dv.find("version"); f && f->is_str()) d.version = f->as_str();
+            if (const auto* f = dv.find("hidden_until"); f && f->is_str()) d.hidden_until = f->as_str();
             if (const auto* tl = dv.find("title_localized"); tl && tl->is_obj()) {
-                if (const auto* en = tl->find("en")) d.title_override = en->as_str();
+                read_localized_map(tl, d.title_localized);
+                if (const auto* en = tl->find("en"); en && en->is_str()) d.title_override = en->as_str();
             }
             s.difficulties.push_back(std::move(d));
         }
@@ -211,8 +255,15 @@ void CatalogService::load_locked() const {
         }
     }
 
-    // 3. Populate pack -> song_ids reverse index
-    for (auto& p : packs_) p.song_ids.clear();
+    // 3. Populate pack -> song_ids reverse index & apply custom pack category overrides
+    for (auto& p : packs_) {
+        p.song_ids.clear();
+        if (p.is_custom) {
+            if (auto cit = custom_pack_categories_.find(p.id); cit != custom_pack_categories_.end()) {
+                p.custom_category = cit->second;
+            }
+        }
+    }
     for (const auto& s : songs_) {
         if (auto it = pack_index_.find(s.pack_id); it != pack_index_.end()) {
             packs_[it->second].song_ids.push_back(s.id);
@@ -275,6 +326,28 @@ std::vector<CatalogSong> CatalogService::list_songs(const CatalogSongFilter& fil
                         hit = true;
                         break;
                     }
+                }
+            }
+            if (!hit) {
+                for (const auto& [_, aliases] : s.search_title) {
+                    for (const auto& alias : aliases) {
+                        if (to_lower_ascii(alias).find(q_lower) != std::string::npos) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (hit) break;
+                }
+            }
+            if (!hit) {
+                for (const auto& [_, aliases] : s.search_artist) {
+                    for (const auto& alias : aliases) {
+                        if (to_lower_ascii(alias).find(q_lower) != std::string::npos) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (hit) break;
                 }
             }
             if (!hit) continue;
@@ -369,6 +442,128 @@ std::string CatalogService::get_audio_path(std::string_view song_id, int32_t rat
     return "songs/" + std::string(song_id) + "/base.ogg";
 }
 
+std::optional<std::string> CatalogService::resolve_bg_path(
+    std::string_view song_id,
+    int32_t rating_class,
+    const CatalogBgResolveOptions& opts) const {
+    auto song = get_song(song_id);
+    if (!song) return std::nullopt;
+
+    std::string bg_id;
+    if (rating_class >= 0) {
+        for (const auto& d : song->difficulties) {
+            if (d.rating_class == rating_class) {
+                if (opts.prefer_inverse && !d.bg_inverse.empty()) {
+                    bg_id = d.bg_inverse;
+                } else if (!d.bg.empty()) {
+                    bg_id = d.bg;
+                }
+                break;
+            }
+        }
+    }
+    if (bg_id.empty()) {
+        if (opts.night && !song->bg_night.empty()) {
+            bg_id = song->bg_night;
+        } else if (!opts.night && !song->bg_day.empty()) {
+            bg_id = song->bg_day;
+        }
+    }
+    if (bg_id.empty() && opts.prefer_inverse && !song->bg_inverse.empty()) {
+        bg_id = song->bg_inverse;
+    }
+    if (bg_id.empty()) {
+        bg_id = song->bg;
+    }
+    if (bg_id.empty()) return std::nullopt;
+
+    if (bg_id.find('/') != std::string::npos || bg_id.ends_with(".jpg") || bg_id.ends_with(".png")) {
+        return bg_id;
+    }
+    const std::string res = (opts.resolution == "720") ? "720" : "1080";
+    return "img/bg/" + res + "/" + bg_id + ".jpg";
+}
+
+bool CatalogService::define_custom_category(CatalogCustomCategory cat, std::string* out_error) {
+    if (cat.id.empty() || cat.owner_mod_id.empty()) {
+        if (out_error) *out_error = "Custom category requires non-empty id and owner";
+        return false;
+    }
+    if (cat.id.size() > 64) {
+        if (out_error) *out_error = "Custom category id too long";
+        return false;
+    }
+    for (unsigned char c : cat.id) {
+        const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok) {
+            if (out_error) *out_error = "Custom category id contains invalid characters";
+            return false;
+        }
+    }
+    if (cat.title_localized.empty() && !cat.title_fallback.empty()) {
+        cat.title_localized["en"] = cat.title_fallback;
+    }
+    std::lock_guard lock(mutex_);
+    for (auto& existing : custom_categories_) {
+        if (existing.id == cat.id) {
+            if (existing.owner_mod_id != cat.owner_mod_id) {
+                if (out_error) *out_error = "Custom category id belongs to another mod";
+                return false;
+            }
+            existing = std::move(cat);
+            return true;
+        }
+    }
+    custom_categories_.push_back(std::move(cat));
+    std::stable_sort(custom_categories_.begin(), custom_categories_.end(),
+                     [](const CatalogCustomCategory& a, const CatalogCustomCategory& b) {
+                         if (a.order != b.order) return a.order < b.order;
+                         return a.id < b.id;
+                     });
+    return true;
+}
+
+bool CatalogService::remove_custom_category(std::string_view owner_mod_id, std::string_view category_id) {
+    if (owner_mod_id.empty() || category_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    const size_t before = custom_categories_.size();
+    custom_categories_.erase(
+        std::remove_if(custom_categories_.begin(), custom_categories_.end(),
+                       [&](const CatalogCustomCategory& c) {
+                           return c.id == category_id && c.owner_mod_id == owner_mod_id;
+                       }),
+        custom_categories_.end());
+    if (custom_categories_.size() == before) return false;
+    for (auto it = custom_pack_categories_.begin(); it != custom_pack_categories_.end();) {
+        if (it->second == category_id) it = custom_pack_categories_.erase(it);
+        else ++it;
+    }
+    for (auto& p : packs_) {
+        if (p.is_custom && p.custom_category == category_id) p.custom_category.clear();
+    }
+    return true;
+}
+
+std::vector<CatalogCustomCategory> CatalogService::list_custom_categories() const {
+    std::lock_guard lock(mutex_);
+    return custom_categories_;
+}
+
+bool CatalogService::set_custom_pack_category(std::string_view pack_id, std::string_view category_id) {
+    if (pack_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    if (category_id.empty()) {
+        custom_pack_categories_.erase(std::string(pack_id));
+    } else {
+        custom_pack_categories_[std::string(pack_id)] = std::string(category_id);
+    }
+    if (auto it = pack_index_.find(std::string(pack_id)); it != pack_index_.end() && packs_[it->second].is_custom) {
+        packs_[it->second].custom_category.assign(category_id);
+    }
+    return true;
+}
+
 std::optional<std::string> CatalogService::read_aff(std::string_view song_id, int32_t rating_class) const {
     AssetReaderFn fn;
     {
@@ -443,6 +638,23 @@ void CatalogService::unregister_mod(std::string_view mod_id) {
         std::remove_if(unlock_rules_.begin(), unlock_rules_.end(),
                        [&](const CustomUnlockState& st) { return st.rule.owner_mod_id == mod_id; }),
         unlock_rules_.end());
+    std::set<std::string> removed_cats;
+    custom_categories_.erase(
+        std::remove_if(custom_categories_.begin(), custom_categories_.end(),
+                       [&](const CatalogCustomCategory& c) {
+                           if (c.owner_mod_id == mod_id) {
+                               removed_cats.insert(c.id);
+                               return true;
+                           }
+                           return false;
+                       }),
+        custom_categories_.end());
+    if (!removed_cats.empty()) {
+        for (auto it = custom_pack_categories_.begin(); it != custom_pack_categories_.end();) {
+            if (removed_cats.contains(it->second)) it = custom_pack_categories_.erase(it);
+            else ++it;
+        }
+    }
     loaded_ = false;
 }
 

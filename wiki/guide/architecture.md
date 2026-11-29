@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `1.0.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构，部分边界与平台适配（尤其是 iOS，目前为**待支持**）仍在演进中。
+> 注：本项目处于 `1.1.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构，部分边界与平台适配（尤其是 iOS，目前为**待支持**）仍在演进中。
 
 ## 一、四层单向依赖结构
 
@@ -10,11 +10,11 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  生态层：用户 Lua Mod · 内置 ark.mod_manager · 6 个独立 C-ABI 扩展 · C++ Mod  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (44 NS / 720 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (44 NS / 757 API) │ C-ABI v2.0 + ark_sdk_cpp │
 │              LuaScriptHost (Lua 5.4.7 纯 ANSI C)   │ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
-│  27 个内核模块 · 26 个接口 Port · CapabilityGraph · MainThreadDispatcher      │
+│  27 个内核模块 · 27 个接口 Port · CapabilityGraph · MainThreadDispatcher      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  版本适配层 (bindings/)：ark_arcaea_bindings                                  │
 │  Build-ID BindingProfile · ResolvedBindings · Native Views · GameStdString │
@@ -60,7 +60,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
 
-1. **Schema v2 `BindingProfile`**：目前每份档案包含 191 个命名符号（RVA + 16B 序言）、167 个虚表槽、335 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
+1. **Schema v2 `BindingProfile`**：目前每份档案包含 201 个命名符号（RVA + 16B 序言）、168 个虚表槽、342 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
 2. **只读 `ResolvedBindings`**：启动时按 `.so` 的 Build-ID（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案）构建解析结果。
 3. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段，配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
 
@@ -69,7 +69,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ## 四、模块化运行时宿主 (`runtime/`)
 
 ### 1. `module.yaml` 拓扑与接口端口
-`runtime/` 下共有 **35 个构建目标**（5 个基础设施库、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（26 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.cmake` 与依赖注入代码。
+`runtime/` 下共有 **35 个构建目标**（5 个基础设施库、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（27 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.generated.cmake` 与依赖注入代码。
 
 ### 2. Boot-0 / Boot-1 / Boot-2 启动流程
 - **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。

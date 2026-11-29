@@ -22,6 +22,7 @@ public:
             (*binder)(*platform_bridge_, ctx.staging_root, ctx.logger);
         }
         ctx.publish->provide_service(platform_bridge_.get());
+        ctx.publish->provide_port<IPlatformInputPort>(platform_bridge_.get());
         if (ctx.events) {
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (platform_bridge_) platform_bridge_->unregister_mod(ev.mod_id);

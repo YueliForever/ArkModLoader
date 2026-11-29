@@ -684,6 +684,21 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
         put_ptr(game_buf, GameplaySeams::kGameCameraControllerOffset, nullptr);
     }
 
+    auto verified = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    verified->verified_layout = true;
+    verified->gameplay.game_scene_no_fail_offset = GameplaySeams::kGameSceneNoFailOffset;
+    gctx.set_bindings(verified);
+    gctx.mark_gameplay_entered(scene_buf.data());
+    gctx.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    ARK_CHECK(!gctx.set_no_fail(true) && !gctx.quit_to_song_select());
+    gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(gctx.set_no_fail(true) && gctx.is_no_fail());
+    ARK_CHECK(get_u8(scene_buf, GameplaySeams::kGameSceneNoFailOffset) == 1);
+    ARK_CHECK(gctx.set_no_fail(false) && !gctx.is_no_fail());
+    ARK_CHECK(get_u8(scene_buf, GameplaySeams::kGameSceneNoFailOffset) == 0);
+    g_m22_quit_calls = 0;
+    ARK_CHECK(gctx.quit_to_song_select() && g_m22_quit_calls == 1 && isolator.is_session_modified());
+
     // Verify native node identities and both texture entry signatures against the baseline.
     const std::string so_path = ark::tests::find_baseline_so_path();
     if (!so_path.empty()) {

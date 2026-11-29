@@ -53,7 +53,8 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::settings_mod_clear_items) settings_mod_clear_items,
     decltype(ArkRuntimeServicesAPI::lifecycle_return_to_start_scene) lifecycle_return_to_start_scene,
     decltype(ArkRuntimeServicesAPI::lifecycle_purge_caches) lifecycle_purge_caches,
-    decltype(ArkRuntimeServicesAPI::catalog_reload) catalog_reload) noexcept {
+    decltype(ArkRuntimeServicesAPI::catalog_reload) catalog_reload,
+    decltype(ArkRuntimeServicesAPI::audio_set_bgm_source_override) audio_set_bgm_source_override) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -104,6 +105,7 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .lifecycle_return_to_start_scene = lifecycle_return_to_start_scene,
         .lifecycle_purge_caches = lifecycle_purge_caches,
         .catalog_reload = catalog_reload,
+        .audio_set_bgm_source_override = audio_set_bgm_source_override,
     };
 }
 

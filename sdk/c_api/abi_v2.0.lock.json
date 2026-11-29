@@ -1101,8 +1101,8 @@
           "value": "gameplay"
         },
         "ARK_GAMEPLAY_API_VERSION": {
-          "raw": "0x00010002u",
-          "value": 65538
+          "raw": "0x00010004u",
+          "value": 65540
         },
         "ARK_GAMEPLAY_TAG_ACTIVE_ENTER": {
           "raw": "0x41474145u",
@@ -1261,6 +1261,30 @@
             {
               "name": "remove_note_render_transform",
               "type": "bool (*)(const char*, uint64_t)"
+            },
+            {
+              "name": "prepare_segment",
+              "type": "bool (*)(int32_t, int32_t, bool, bool, bool, bool)"
+            },
+            {
+              "name": "set_timing_policy",
+              "type": "bool (*)(bool, bool)"
+            },
+            {
+              "name": "set_no_fail",
+              "type": "bool (*)(bool)"
+            },
+            {
+              "name": "is_no_fail",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "quit_to_song_select",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "set_judgement_suppressed",
+              "type": "bool (*)(bool, bool, bool)"
             }
           ]
         },
@@ -2890,12 +2914,14 @@
           "value": "vfs"
         },
         "ARK_HOST_VFS_API_VERSION": {
-          "raw": "0x00010000u",
-          "value": 65536
+          "raw": "0x00010002u",
+          "value": 65538
         }
       },
       "enums": {},
-      "typedefs": {},
+      "typedefs": {
+        "ArkVfsAssetVisitor": "bool (*)(const char*, void*)"
+      },
       "structs": {
         "ArkHostVfsAPI": {
           "is_api_table": true,
@@ -2927,6 +2953,79 @@
             {
               "name": "unmount_scoped",
               "type": "void (*)(const ArkModContext*, const char*)"
+            },
+            {
+              "name": "mount_directory_scoped",
+              "type": "bool (*)(const ArkModContext*, const char*, int32_t, const char*, const char*)"
+            },
+            {
+              "name": "unmount_directory",
+              "type": "bool (*)(const ArkModContext*, const char*)"
+            },
+            {
+              "name": "add_rewrite_rule",
+              "type": "uint64_t (*)(const ArkModContext*, const ArkVfsRewriteRuleSpec*, char*, size_t)"
+            },
+            {
+              "name": "remove_rewrite_rule",
+              "type": "bool (*)(const ArkModContext*, uint64_t)"
+            },
+            {
+              "name": "clear_rewrite_scope",
+              "type": "size_t (*)(const ArkModContext*, const char*)"
+            },
+            {
+              "name": "list_assets",
+              "type": "size_t (*)(const char*, bool, bool, bool, ArkVfsAssetVisitor, void*)"
+            }
+          ]
+        },
+        "ArkVfsRewriteRuleSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "priority",
+              "type": "int32_t"
+            },
+            {
+              "name": "match_mode",
+              "type": "uint32_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint32_t"
+            },
+            {
+              "name": "scope",
+              "type": "const char*"
+            },
+            {
+              "name": "pattern",
+              "type": "const char*"
+            },
+            {
+              "name": "target",
+              "type": "const char*"
+            },
+            {
+              "name": "excludes",
+              "type": "const char* const*"
+            },
+            {
+              "name": "exclude_count",
+              "type": "size_t"
+            },
+            {
+              "name": "scene_filters",
+              "type": "const char* const*"
+            },
+            {
+              "name": "scene_filter_count",
+              "type": "size_t"
             }
           ]
         }
@@ -3020,8 +3119,8 @@
           "value": "input_pipeline"
         },
         "ARK_INPUT_PIPELINE_API_VERSION": {
-          "raw": "((1u << 16) | 0u)",
-          "value": 65536
+          "raw": "((1u << 16) | 1u)",
+          "value": 65537
         }
       },
       "enums": {},
@@ -3249,6 +3348,10 @@
             {
               "name": "unregister_mod",
               "type": "void (*)(const char*)"
+            },
+            {
+              "name": "set_game_input_blocked",
+              "type": "bool (*)(const char*, bool, bool)"
             }
           ]
         },
@@ -3502,8 +3605,8 @@
           "value": "live_catalog"
         },
         "ARK_LIVE_CATALOG_API_VERSION": {
-          "raw": "0x00010001u",
-          "value": 65537
+          "raw": "0x00010002u",
+          "value": 65538
         }
       },
       "enums": {},
@@ -3583,6 +3686,22 @@
             {
               "name": "hot_unregister_songs_batch",
               "type": "size_t (*)(const char* const*, size_t, char*, size_t)"
+            },
+            {
+              "name": "hot_unregister_pack",
+              "type": "int32_t (*)(const char*, const char*, int32_t, char*, size_t)"
+            },
+            {
+              "name": "hot_update_pack",
+              "type": "int32_t (*)(const char*, const ArkLivePackSpec*, const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "move_custom_song",
+              "type": "int32_t (*)(const char*, const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "set_pack_cover",
+              "type": "int32_t (*)(const char*, const char*, const char*, char*, size_t)"
             }
           ]
         },
@@ -3915,6 +4034,299 @@
             {
               "name": "visit_active_modifiers",
               "type": "void (*)(ArkActiveModifierVisitor, void*)"
+            }
+          ]
+        }
+      }
+    },
+    "ark_net_api.h": {
+      "macros": {
+        "ARK_NET_API_MOD_ID": {
+          "raw": "\"ark\"",
+          "value": "ark"
+        },
+        "ARK_NET_API_NAME": {
+          "raw": "\"net\"",
+          "value": "net"
+        },
+        "ARK_NET_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        }
+      },
+      "enums": {},
+      "typedefs": {
+        "ArkNetProgressCallback": "void (*)(uint64_t, uint64_t, int64_t, void*)",
+        "ArkNetResponseCallback": "void (*)(const ArkNetResponseView*, void*)"
+      },
+      "structs": {
+        "ArkNetAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "get_mode",
+              "type": "ArkNetworkMode (*)(void)"
+            },
+            {
+              "name": "set_mode",
+              "type": "bool (*)(const char*, ArkNetworkMode, char*, size_t)"
+            },
+            {
+              "name": "get_server_info",
+              "type": "bool (*)(ArkNetServerInfo*)"
+            },
+            {
+              "name": "is_official_url",
+              "type": "bool (*)(const char*)"
+            },
+            {
+              "name": "configure_community_server",
+              "type": "bool (*)(const char*, const ArkNetCommunityProfile*, bool, char*, size_t)"
+            },
+            {
+              "name": "get_community_server",
+              "type": "bool (*)(ArkNetCommunityProfile*)"
+            },
+            {
+              "name": "clear_community_server",
+              "type": "bool (*)(const char*)"
+            },
+            {
+              "name": "register_backend_route",
+              "type": "bool (*)(const char*, const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "clear_backend_routes",
+              "type": "size_t (*)(const char*)"
+            },
+            {
+              "name": "request",
+              "type": "uint64_t (*)(const char*, const ArkNetRequestSpec*, ArkNetResponseCallback, ArkNetProgressCallback, void*, char*, size_t)"
+            },
+            {
+              "name": "cancel_request",
+              "type": "bool (*)(const char*, uint64_t)"
+            },
+            {
+              "name": "unregister_mod",
+              "type": "void (*)(const char*)"
+            }
+          ]
+        },
+        "ArkNetCommunityProfile": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "id",
+              "type": "char[64]"
+            },
+            {
+              "name": "name",
+              "type": "char[128]"
+            },
+            {
+              "name": "api_origin",
+              "type": "char[256]"
+            },
+            {
+              "name": "auth_origin",
+              "type": "char[256]"
+            },
+            {
+              "name": "from_api_origin",
+              "type": "char[256]"
+            },
+            {
+              "name": "from_auth_origin",
+              "type": "char[256]"
+            },
+            {
+              "name": "allow_mod_endpoints",
+              "type": "uint8_t"
+            },
+            {
+              "name": "allow_custom_song_scores",
+              "type": "uint8_t"
+            },
+            {
+              "name": "allow_modified_gameplay_scores",
+              "type": "uint8_t"
+            },
+            {
+              "name": "allow_cloud_sync_custom_songs",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_reserved",
+              "type": "uint32_t"
+            }
+          ]
+        },
+        "ArkNetHeader": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "name",
+              "type": "const char*"
+            },
+            {
+              "name": "value",
+              "type": "const char*"
+            }
+          ]
+        },
+        "ArkNetRequestSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "endpoint",
+              "type": "const char*"
+            },
+            {
+              "name": "url",
+              "type": "const char*"
+            },
+            {
+              "name": "method",
+              "type": "const char*"
+            },
+            {
+              "name": "path",
+              "type": "const char*"
+            },
+            {
+              "name": "body",
+              "type": "const char*"
+            },
+            {
+              "name": "body_len",
+              "type": "size_t"
+            },
+            {
+              "name": "headers",
+              "type": "const ArkNetHeader*"
+            },
+            {
+              "name": "header_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "connect_timeout_ms",
+              "type": "uint32_t"
+            },
+            {
+              "name": "read_timeout_ms",
+              "type": "uint32_t"
+            },
+            {
+              "name": "total_timeout_ms",
+              "type": "uint32_t"
+            },
+            {
+              "name": "max_body_bytes",
+              "type": "uint32_t"
+            },
+            {
+              "name": "follow_redirects",
+              "type": "uint8_t"
+            },
+            {
+              "name": "max_redirects",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad",
+              "type": "uint8_t[2]"
+            },
+            {
+              "name": "download_path",
+              "type": "const char*"
+            },
+            {
+              "name": "expected_sha256",
+              "type": "const char*"
+            }
+          ]
+        },
+        "ArkNetResponseView": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "request_id",
+              "type": "uint64_t"
+            },
+            {
+              "name": "status",
+              "type": "int32_t"
+            },
+            {
+              "name": "header_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "body",
+              "type": "const char*"
+            },
+            {
+              "name": "body_len",
+              "type": "size_t"
+            },
+            {
+              "name": "error",
+              "type": "const char*"
+            },
+            {
+              "name": "final_url",
+              "type": "const char*"
+            },
+            {
+              "name": "downloaded_path",
+              "type": "const char*"
+            },
+            {
+              "name": "sha256",
+              "type": "const char*"
+            },
+            {
+              "name": "bytes_received",
+              "type": "uint64_t"
+            },
+            {
+              "name": "headers",
+              "type": "const ArkNetHeader*"
+            }
+          ]
+        },
+        "ArkNetServerInfo": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "mode",
+              "type": "ArkNetworkMode"
+            },
+            {
+              "name": "is_official",
+              "type": "uint8_t"
+            },
+            {
+              "name": "has_community_profile",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad",
+              "type": "uint8_t[2]"
+            },
+            {
+              "name": "connected_url",
+              "type": "char[512]"
             }
           ]
         }
@@ -4316,13 +4728,14 @@
           "value": "platform_bridge"
         },
         "ARK_PLATFORM_BRIDGE_API_VERSION": {
-          "raw": "0x00010000u",
-          "value": 65536
+          "raw": "0x00010002u",
+          "value": 65538
         }
       },
       "enums": {},
       "typedefs": {
         "ArkDialogResultFn": "void (*)(uint64_t, int32_t, const char*, void*)",
+        "ArkImageResultFn": "void (*)(uint64_t, int32_t, int32_t, int32_t, uint64_t, const char*, void*)",
         "ArkPickerResultFn": "void (*)(uint64_t, int32_t, const char*, const char*, void*)"
       },
       "structs": {
@@ -4356,6 +4769,129 @@
             {
               "name": "total_bytes",
               "type": "uint64_t"
+            }
+          ]
+        },
+        "ArkFormFieldSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "key",
+              "type": "const char*"
+            },
+            {
+              "name": "label",
+              "type": "const char*"
+            },
+            {
+              "name": "hint",
+              "type": "const char*"
+            },
+            {
+              "name": "initial_value",
+              "type": "const char*"
+            },
+            {
+              "name": "is_password",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint8_t[7]"
+            }
+          ]
+        },
+        "ArkImageProcessSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "width",
+              "type": "int32_t"
+            },
+            {
+              "name": "height",
+              "type": "int32_t"
+            },
+            {
+              "name": "quality",
+              "type": "int32_t"
+            },
+            {
+              "name": "max_input_pixels",
+              "type": "uint64_t"
+            },
+            {
+              "name": "src_path",
+              "type": "const char*"
+            },
+            {
+              "name": "dst_path",
+              "type": "const char*"
+            },
+            {
+              "name": "fit",
+              "type": "const char*"
+            },
+            {
+              "name": "format",
+              "type": "const char*"
+            },
+            {
+              "name": "bg_color",
+              "type": "const char*"
+            }
+          ]
+        },
+        "ArkPlaceholderCoverSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "width",
+              "type": "int32_t"
+            },
+            {
+              "name": "height",
+              "type": "int32_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint32_t"
+            },
+            {
+              "name": "dst_path",
+              "type": "const char*"
+            },
+            {
+              "name": "title",
+              "type": "const char*"
+            },
+            {
+              "name": "subtitle",
+              "type": "const char*"
+            },
+            {
+              "name": "bg_top_color",
+              "type": "const char*"
+            },
+            {
+              "name": "bg_bottom_color",
+              "type": "const char*"
+            },
+            {
+              "name": "accent_color",
+              "type": "const char*"
+            },
+            {
+              "name": "style",
+              "type": "const char*"
             }
           ]
         },
@@ -4421,6 +4957,22 @@
             {
               "name": "unregister_mod",
               "type": "void (*)(const char*)"
+            },
+            {
+              "name": "show_form",
+              "type": "uint64_t (*)(const char*, const char*, const char*, const ArkFormFieldSpec*, size_t, const char*, const char*, ArkDialogResultFn, void*)"
+            },
+            {
+              "name": "show_toast",
+              "type": "int32_t (*)(const char*, int32_t)"
+            },
+            {
+              "name": "process_image",
+              "type": "uint64_t (*)(const char*, const ArkImageProcessSpec*, ArkImageResultFn, void*)"
+            },
+            {
+              "name": "render_placeholder_cover",
+              "type": "uint64_t (*)(const char*, const ArkPlaceholderCoverSpec*, ArkImageResultFn, void*)"
             }
           ]
         },
@@ -4713,15 +5265,17 @@
           "value": "runtime_services"
         },
         "ARK_RUNTIME_SERVICES_API_VERSION": {
-          "raw": "0x00010002u",
-          "value": 65538
+          "raw": "0x00010004u",
+          "value": 65540
         }
       },
       "enums": {},
       "typedefs": {
         "ArkCapabilityVisitor": "bool (*)(const char*, void*)",
         "ArkKvEntryVisitor": "bool (*)(const char*, const char*, void*)",
+        "ArkSettingFloatChangedFn": "void (*)(float, void*)",
         "ArkSettingOptionChangedFn": "void (*)(int32_t, void*)",
+        "ArkSettingTextChangedFn": "void (*)(const char*, void*)",
         "ArkVoidCallback": "void (*)(void*)"
       },
       "structs": {
@@ -4934,6 +5488,70 @@
             {
               "name": "binding_restore_code_patch",
               "type": "bool (*)(const void*, const char*)"
+            },
+            {
+              "name": "settings_register_slider",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, float, float, float, const char*, ArkSettingFloatChangedFn, void*)"
+            },
+            {
+              "name": "settings_register_action",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, const char*, ArkVoidCallback, void*)"
+            },
+            {
+              "name": "settings_register_text",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, const char*, bool, const char*, ArkSettingTextChangedFn, void*)"
+            },
+            {
+              "name": "settings_register_submenu",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, const char*, const char*, ArkVoidCallback, void*)"
+            },
+            {
+              "name": "settings_mod_register_category",
+              "type": "bool (*)(const char*, const char*, const char*, int32_t)"
+            },
+            {
+              "name": "settings_mod_register_toggle",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char* const*, size_t, int32_t, const char*, ArkSettingOptionChangedFn, void*)"
+            },
+            {
+              "name": "settings_mod_register_slider",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, float, float, float, const char*, ArkSettingFloatChangedFn, void*)"
+            },
+            {
+              "name": "settings_mod_register_action",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, ArkVoidCallback, void*)"
+            },
+            {
+              "name": "settings_mod_register_text",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, bool, const char*, ArkSettingTextChangedFn, void*)"
+            },
+            {
+              "name": "settings_mod_register_submenu",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, const char*, const char*, const char*, const char*, ArkVoidCallback, void*)"
+            },
+            {
+              "name": "settings_mod_remove_item",
+              "type": "bool (*)(const char*, const char*)"
+            },
+            {
+              "name": "settings_mod_clear_items",
+              "type": "size_t (*)(const char*, const char*, const char*)"
+            },
+            {
+              "name": "lifecycle_return_to_start_scene",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "lifecycle_purge_caches",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "catalog_reload",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "audio_set_bgm_source_override",
+              "type": "bool (*)(const char*, const char*, int32_t, float, const char*)"
             }
           ]
         }

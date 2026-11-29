@@ -1,6 +1,6 @@
 # Lua SDK：平台、网络、IPC 与管理器
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **4 个命名空间 / 81 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **4 个命名空间 / 84 个 Lua 函数**。
 
 涵盖 Android 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
 
@@ -8,7 +8,7 @@
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.platform`](#arkplatform) | 20 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 23 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.manager`](#arkmanager) | 24 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
@@ -35,7 +35,7 @@ end)
 
 ## `ark.platform`
 
-Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 20 个函数）*
+Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 23 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -59,6 +59,9 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引�
 | `ark.platform.store_list` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | - | - |
 | `ark.platform.store_delete` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_delete` | - |
 | `ark.platform.store_gc` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.store_gc` | - |
+| `ark.platform.show_toast` | `(message: string, duration?: 'short' \| 'long') -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.show_toast` | Display a non-blocking OS Toast message (Android native Toast) |
+| `ark.platform.process_image` | `(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | `ArkPlatformBridgeAPI.process_image` | Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories |
+| `ark.platform.render_placeholder_cover` | `(dst_path: string, spec: table, callback?: function) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | `ArkPlatformBridgeAPI.render_placeholder_cover` | Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title |
 
 ---
 

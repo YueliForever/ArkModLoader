@@ -14,6 +14,7 @@ sources:
 public_depends:
   - gameplay
   - isolation
+  - touch
 depends:
   - chart_pipeline
   - registry
@@ -35,6 +36,7 @@ provided_capabilities:
 optional_ports:
   - IChartPipelinePort
   - IGameplayPort
+  - ITouchRouterPort
 core_facets:
   - hook
   - mod_bus

@@ -317,4 +317,28 @@ std::optional<std::string> normalize_live_pack_json(std::string_view raw_json,
     return json::serialize(pack_val);
 }
 
+std::optional<std::string> rewrite_live_song_pack_json(std::string_view raw_json,
+                                                       std::string_view expected_song_id,
+                                                       std::string_view new_pack_id,
+                                                       std::string* out_error) {
+    JsonVal root;
+    std::string parse_err;
+    json::MiniJsonParser parser(raw_json);
+    if (!parser.parse(root, &parse_err) || !root.is_obj()) {
+        if (out_error) *out_error = "Invalid song_json: " + (parse_err.empty() ? "expected JSON object" : parse_err);
+        return std::nullopt;
+    }
+    JsonVal song_val = std::move(root);
+    if (auto* songs_field = song_val.find_mut("songs"); songs_field && songs_field->is_arr()) {
+        auto& arr = std::get<JsonArray>(songs_field->v);
+        if (arr.size() == 1 && arr[0].is_obj()) {
+            JsonVal inner = std::move(arr[0]);
+            song_val = std::move(inner);
+        }
+    }
+    auto& song = std::get<JsonObject>(song_val.v);
+    upsert_field(song, "set", JsonVal{std::string(new_pack_id)});
+    return normalize_live_song_json(json::serialize(song_val), expected_song_id, new_pack_id, out_error);
+}
+
 } // namespace ark::runtime

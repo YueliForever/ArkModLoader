@@ -84,6 +84,12 @@ int lua_catalog_live_status(lua_State* L);
         if (const char* s_ = lua_tolstring(L, -1, &l_)) out.audio_filename.assign(s_, l_);
     }
     lua_pop(L, 1);
+    lua_getfield(L, abs_idx, "preview_audio_filename");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) out.preview_audio_filename.assign(s_, l_);
+    }
+    lua_pop(L, 1);
     lua_getfield(L, abs_idx, "background_filename");
     if (lua_type(L, -1) == LUA_TSTRING) {
         size_t l_ = 0;
@@ -266,6 +272,112 @@ static int lua_catalog_read_aff(lua_State* L) {
     return 1;
 }
 
+static int lua_catalog_resolve_bg_path(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    if (!service) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto value = resolve_bg_path_lua(*service, L);
+    if (!value) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (*value).data(), (*value).size());
+    return 1;
+}
+
+static int lua_catalog_define_custom_category(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    CatalogCustomCategory arg1{};
+    arg1.id = luaL_checkstring(L, 1);
+    arg1.owner_mod_id = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    lua_getfield(L, 2, "order");
+    arg1.order = (lua_isinteger(L, -1) || lua_isnumber(L, -1)) ? static_cast<int32_t>(lua_tointeger(L, -1)) : static_cast<int32_t>(0);
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "accent_color");
+    if (const char* s_ = lua_tostring(L, -1)) arg1.accent_color = s_;
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "icon_path");
+    if (const char* s_ = lua_tostring(L, -1)) arg1.icon_path = s_;
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "title_localized");
+    if (lua_istable(L, -1)) {
+        const int mt_ = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, mt_) != 0) {
+            if (lua_type(L, -2) == LUA_TSTRING) {
+                const char* k_ = lua_tostring(L, -2);
+                if (lua_type(L, -1) == LUA_TSTRING) {
+                    arg1.title_localized[k_] = lua_tostring(L, -1);
+                }
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "title");
+    if (const char* s_ = lua_tostring(L, -1)) arg1.title_fallback = s_;
+    lua_pop(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "catalog unavailable");
+        return 2;
+    }
+    std::string error;
+    const bool ok = service->define_custom_category(std::move(arg1), &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    return 1;
+}
+
+static int lua_catalog_remove_custom_category(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(service->remove_custom_category(arg1, arg2)));
+    return 1;
+}
+
+static int lua_catalog_list_custom_categories(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    if (!service) {
+        lua_newtable(L);
+        return 1;
+    }
+    const auto value = service->list_custom_categories();
+    lua_createtable(L, static_cast<int>(value.size()), 0);
+    for (size_t i = 0; i < value.size(); ++i) {
+        lua_createtable(L, 0, 6);
+        lua_pushlstring(L, value[i].id.data(), value[i].id.size());
+        lua_setfield(L, -2, "id");
+        lua_pushlstring(L, value[i].owner_mod_id.data(), value[i].owner_mod_id.size());
+        lua_setfield(L, -2, "owner_mod_id");
+        lua_bind::push_string_map(L, value[i].title_localized);
+        lua_setfield(L, -2, "title_localized");
+        lua_pushinteger(L, static_cast<lua_Integer>(value[i].order));
+        lua_setfield(L, -2, "order");
+        lua_pushlstring(L, value[i].accent_color.data(), value[i].accent_color.size());
+        lua_setfield(L, -2, "accent_color");
+        lua_pushlstring(L, value[i].icon_path.data(), value[i].icon_path.size());
+        lua_setfield(L, -2, "icon_path");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
 static int lua_catalog_set_custom_score_policy(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISandboxIsolationPort>() : nullptr;
@@ -343,6 +455,18 @@ static int lua_catalog_hot_register_pack(lua_State* L) {
         if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.before_pack_id.assign(s_, l_);
     }
     lua_pop(L, 1);
+    lua_getfield(L, 1, "cover_path");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.cover_path.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, 1, "custom_category");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.custom_category.assign(s_, l_);
+    }
+    lua_pop(L, 1);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<LiveCatalogService>() : nullptr;
     if (!service) {
@@ -360,10 +484,118 @@ static int lua_catalog_hot_register_pack(lua_State* L) {
     return 1;
 }
 
+static int lua_catalog_hot_unregister_pack(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = read_cascade_flag(L);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "live_catalog unavailable");
+        return 2;
+    }
+    const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    std::string error;
+    const bool ok = service->hot_unregister_pack(arg1, arg2, arg3, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    return 1;
+}
+
+static int lua_catalog_hot_update_pack(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TTABLE);
+    LivePackUpdateSpec arg1{};
+    arg1.owner_mod_id = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    arg1.pack_id = luaL_checkstring(L, 1);
+    arg1.pack_json = lua_bind::string_field(L, 2, "pack_json");
+    if (arg1.pack_json.empty()) arg1.pack_json = lua_bind::string_field(L, 2, "json");
+    lua_getfield(L, 2, "cover_path");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.cover_path.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "after_pack_id");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.after_pack_id.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "before_pack_id");
+    if (lua_type(L, -1) == LUA_TSTRING) {
+        size_t l_ = 0;
+        if (const char* s_ = lua_tolstring(L, -1, &l_)) arg1.before_pack_id.assign(s_, l_);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, 2, "custom_category");
+    if (const char* s_ = lua_tostring(L, -1)) arg1.custom_category = std::string(s_);
+    lua_pop(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "live_catalog unavailable");
+        return 2;
+    }
+    std::string error;
+    const bool ok = service->hot_update_pack(arg1, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    return 1;
+}
+
+static int lua_catalog_move_custom_song(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = luaL_checkstring(L, 2);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "live_catalog unavailable");
+        return 2;
+    }
+    const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    std::string error;
+    const bool ok = service->move_custom_song(arg1, arg2, arg3, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    return 1;
+}
+
+static int lua_catalog_set_pack_cover(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = luaL_checkstring(L, 2);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "live_catalog unavailable");
+        return 2;
+    }
+    const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
+    std::string error;
+    const bool ok = service->set_pack_cover(arg1, arg2, arg3, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    return 1;
+}
+
 static int lua_catalog_hot_register_song(lua_State* L) {
     const auto arg1_e0 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     luaL_checktype(L, 1, LUA_TTABLE);
-    auto arg1 = decode_live_song_spec(L, 1, arg1_e0);
+    auto arg1 = decode_live_song_spec_ext(L, 1, arg1_e0);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<LiveCatalogService>() : nullptr;
     if (!service) {
@@ -389,7 +621,7 @@ static int lua_catalog_hot_register_songs(lua_State* L) {
     if (arg1_n > 0) arg1.reserve(static_cast<size_t>(arg1_n));
     for (lua_Integer i_ = 1; i_ <= arg1_n; ++i_) {
         lua_rawgeti(L, 1, i_);
-        if (lua_istable(L, -1)) arg1.push_back(decode_live_song_spec(L, -1, arg1_e0));
+        if (lua_istable(L, -1)) arg1.push_back(decode_live_song_spec_ext(L, -1, arg1_e0));
         lua_pop(L, 1);
     }
     auto* host = lua_bind::get_host(L);
@@ -568,10 +800,18 @@ static void idl_register_catalog(ILuaBindingRegistrar& reg) {
         {"get_jacket_path", lua_catalog_get_jacket_path, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_audio_path", lua_catalog_get_audio_path, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"read_aff", lua_catalog_read_aff, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"resolve_bg_path", lua_catalog_resolve_bg_path, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, difficulty?: integer, opts?: table) -> string?", "2.2", "Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg", false, LuaApiStability::Stable},
+        {"define_custom_category", lua_catalog_define_custom_category, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(category_id: string, spec: table) -> boolean, string?", "2.2", "Define or update a custom category metadata record for custom packs", false, LuaApiStability::Stable},
+        {"remove_custom_category", lua_catalog_remove_custom_category, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(category_id: string) -> boolean", "2.2", "Remove a custom category owned by this mod", false, LuaApiStability::Stable},
+        {"list_custom_categories", lua_catalog_list_custom_categories, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "2.2", "List all defined custom categories sorted by order and id", false, LuaApiStability::Stable},
         {"set_custom_score_policy", lua_catalog_set_custom_score_policy, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_custom_score_policy", lua_catalog_get_custom_score_policy, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"purge_custom_scores", lua_catalog_purge_custom_scores, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"hot_register_pack", lua_catalog_hot_register_pack, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"hot_unregister_pack", lua_catalog_hot_unregister_pack, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(pack_id: string, opts?: table) -> boolean, string?", "2.2", "Hot-unregister a mod-owned custom pack (optionally cascading its custom songs)", false, LuaApiStability::Stable},
+        {"hot_update_pack", lua_catalog_hot_update_pack, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(pack_id: string, patch: table) -> boolean, string?", "2.2", "Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering", false, LuaApiStability::Stable},
+        {"move_custom_song", lua_catalog_move_custom_song, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(song_id: string, target_pack_id: string) -> boolean, string?", "2.2", "Move a mod-owned custom song between custom packs (refuses official songs and packs)", false, LuaApiStability::Stable},
+        {"set_pack_cover", lua_catalog_set_pack_cover, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(pack_id: string, host_image_path: string) -> boolean, string?", "2.2", "Attach or replace a custom pack's cover image via scoped VFS routing", false, LuaApiStability::Stable},
         {"hot_register_song", lua_catalog_hot_register_song, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"hot_register_songs", lua_catalog_hot_register_songs, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"hot_unregister_song", lua_catalog_hot_unregister_song, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},

@@ -594,6 +594,11 @@ local active_game_root = nil
 local game_elapsed_sec = 0.0
 local pending_auto_launch_sec = -1.0
 local auto_launch_triggered = false
+local practice_probe
+local practice_setup_error
+local practice_quit_requested = false
+local practice_return_root
+local practice_return_elapsed = 0.0
 
 local function test_gameplay(root, state)
     run_phase("gameplay", {
@@ -738,12 +743,38 @@ local function test_gameplay(root, state)
             end,
         },
         {
+            name = "phase1_native_practice_controls",
+            fn = function()
+                local caps = assert(ark.registry.host_profile()).capability_statuses
+                for _, name in ipairs({
+                    "gameplay_no_fail", "gameplay_score_suppression", "gameplay_burst_suppression",
+                    "gameplay_hit_sfx_suppression", "gameplay_arc_mesh_rewind", "scheduled_chart_sfx",
+                }) do
+                    local status = assert(caps[name], "missing capability " .. name)
+                    assert(status.active, name .. " inactive: " .. tostring(status.reason))
+                end
+                local original_no_fail = ark.game.is_no_fail()
+                assert(ark.game.set_no_fail(true) and ark.game.is_no_fail(), "native No-Fail enable failed")
+                assert(ark.game.set_judgement_suppressed(true), "native judgement gates enable failed")
+                assert(ark.game.set_judgement_suppressed(false, { suppress_burst = true }),
+                    "independent native burst gate failed")
+                assert(ark.game.set_judgement_suppressed(false), "native judgement gates restore failed")
+                assert(ark.game.set_no_fail(false) and ark.game.is_no_fail() == original_no_fail,
+                    "native No-Fail restore failed")
+                assert(ark.game.get_not_saved_state().not_saved, "native controls did not latch NOT SAVED")
+                return "native bindings active; No-Fail and judgement gates round trip; NOT SAVED latched"
+            end,
+        },
+        {
             name = "m2_2_seek_rewind_freeze_and_meta_switch",
             fn = function()
                 assert(ark.game.set_time_frozen(true), "set_time_frozen(true) failed")
                 assert(ark.game.is_time_frozen() == true, "is_time_frozen expected true")
+                assert(ark.game.set_clock_rate(0.5), "set_clock_rate(0.5) failed")
                 assert(ark.game.seek(12000, true, false), "forward seek(12000) failed")
+                assert(ark.game.set_clock_rate(1.5), "set_clock_rate(1.5) failed")
                 assert(ark.game.seek(2500, true, false), "backward rewind seek(2500) failed")
+                assert(ark.game.set_clock_rate(1.0), "set_clock_rate(1.0) restore failed")
                 assert(ark.game.set_time_frozen(false), "set_time_frozen(false) failed")
                 assert(ark.game.is_time_frozen() == false, "is_time_frozen expected false")
                 assert(ark.game.set_side(1, "", ""), "set_side(1) failed")
@@ -753,7 +784,55 @@ local function test_gameplay(root, state)
                 assert(ark.game.set_blank_sandbox(false), "set_blank_sandbox(false) failed")
                 local ns = assert(ark.game.get_not_saved_state())
                 assert(ns.not_saved == true, "M2.2 mutations did not latch NOT SAVED!")
-                return string.format("fwd+rewind+freeze+side+meta+blank ok not_saved=%s", tostring(ns.not_saved))
+                return string.format("rate+fwd+rewind+freeze+side+meta+blank ok not_saved=%s", tostring(ns.not_saved))
+            end,
+        },
+    })
+end
+
+local function start_practice_probe()
+    local arc
+    for _, note in ipairs(ark.game.get_active_notes(0, 45000, false, false)) do
+        if note.kind == "arc" and note.end_time_ms - note.start_time_ms >= 600 and
+           note.start_time_ms > ark.game.get_time_ms() + 700 and
+           (not arc or note.start_time_ms < arc.start_time_ms) then
+            arc = note
+        end
+    end
+    assert(arc, "test chart has no suitable Arc ahead of playhead")
+    assert(ark.game.set_no_fail(true) and ark.game.set_hp(0), "could not start zero-HP No-Fail probe")
+    assert(ark.game.set_judgement_suppressed(true), "could not suppress Arc judgement")
+    assert(ark.input_pipeline.set_autoplay(true), "could not start autoplay for Arc probe")
+    local rewind_ms = arc.start_time_ms - 600
+    assert(ark.game.seek(rewind_ms, true, false), "seek before Arc failed")
+    local score = assert(ark.game.get_state().score, "missing native score")
+    return { checkpoint_ms = arc.start_time_ms + 400, rewind_ms = rewind_ms, score = score }
+end
+
+local function finish_practice_probe()
+    run_phase("practice_native", {
+        {
+            name = "zero_hp_arc_rewind_without_score",
+            fn = function()
+                assert(practice_probe, practice_setup_error)
+                assert(ark.game.is_active() and ark.game.is_no_fail() and ark.game.get_hp() == 0,
+                    "zero-HP No-Fail run did not remain active")
+                local reached_ms = ark.game.get_time_ms()
+                assert(reached_ms >= practice_probe.checkpoint_ms, "practice timeline did not advance into Arc")
+                assert(ark.game.get_state().score == practice_probe.score, "suppressed Arc changed native score")
+                assert(ark.game.seek(practice_probe.rewind_ms, true, false), "live Arc rewind failed")
+                assert(ark.input_pipeline.set_autoplay(false), "could not restore autoplay")
+                assert(ark.game.set_judgement_suppressed(false), "could not restore native judgement")
+                return string.format("zero HP, score=%d, rewound %dms -> %dms", practice_probe.score,
+                    reached_ms, practice_probe.rewind_ms)
+            end,
+        },
+        {
+            name = "native_quit_requested",
+            fn = function()
+                practice_quit_requested = true
+                assert(ark.game.quit_to_song_select(), "native quiet quit request failed")
+                return "native quit accepted"
             end,
         },
     })
@@ -794,6 +873,9 @@ ark.events.on_scene_enter(function(name, root)
         })
     elseif name == "SongSelectScene" then
         test_song_select(root)
+        if practice_quit_requested then
+            practice_return_root = root
+        end
         if not auto_launch_triggered and (AUTO_LAUNCH_GAMEPLAY or ark.storage.get_bool("auto_launch_gameplay", false)) then
             pending_auto_launch_sec = 2.0
         end
@@ -813,6 +895,19 @@ end)
 
 ark.events.on_frame(function(dt, state)
     local step = (type(dt) == "number" and dt > 0 and dt < 0.25) and dt or 0.016
+    if practice_return_root and not report.phases["practice_return"] then
+        practice_return_elapsed = practice_return_elapsed + step
+        local returned = ark.ui.is_valid(practice_return_root) and ark.song_select.is_active() and not ark.game.is_active()
+        if returned or practice_return_elapsed >= 4.0 then
+            run_phase("practice_return", {{
+                name = "returned_to_song_select",
+                fn = function()
+                    assert(returned, "quiet quit did not settle in the native song selection")
+                    return "SongSelectScene active after native quit"
+                end,
+            }})
+        end
+    end
     if pending_auto_launch_sec > 0.0 then
         pending_auto_launch_sec = pending_auto_launch_sec - step
         if pending_auto_launch_sec <= 0.0 and not auto_launch_triggered then
@@ -822,13 +917,25 @@ ark.events.on_frame(function(dt, state)
                 tostring(ok), tostring(err or "")))
         end
     end
-    if not active_game_root or report.phases["gameplay"] then return end
+    if not active_game_root then return end
     game_elapsed_sec = game_elapsed_sec + step
+    if report.phases["gameplay"] then
+        if auto_launch_triggered and not report.phases["practice_native"] and
+           (practice_setup_error or (practice_probe and ark.game.get_time_ms() >= practice_probe.checkpoint_ms)
+            or game_elapsed_sec >= 28.0) then
+            finish_practice_probe()
+        end
+        return
+    end
     local sc = ark.game.get_scene(active_game_root)
     local layers_ready = sc and sc.hud ~= 0 and ark.ui.is_valid(sc.hud) and
                          sc.track ~= 0 and ark.ui.is_valid(sc.track) and
                          ark.game.get_time_ms() >= 1500
     if (layers_ready and game_elapsed_sec >= 0.5) or game_elapsed_sec >= 18.0 then
         test_gameplay(active_game_root, state)
+        if auto_launch_triggered then
+            local ok, result = pcall(start_practice_probe)
+            if ok then practice_probe = result else practice_setup_error = result end
+        end
     end
 end)

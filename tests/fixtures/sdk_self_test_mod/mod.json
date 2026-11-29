@@ -8,6 +8,7 @@
   "capabilities": [
     "hud_overlay",
     "timeline_control",
+    "custom_chart",
     "anomaly_visual",
     "audio_control",
     "song_select",

@@ -1,6 +1,6 @@
 # C-ABI v2.0：宿主内核接口表 (7 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 81 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 85 个 C 方法**。
 
 ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、原生-Lua 桥接与字符串能力表。
 
@@ -9,7 +9,7 @@ ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `A
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
 | [`ArkHostAPI`](#arkhostapi) | `ark_api.h` | core (`ark_get_host_api`) | `2.0` | 18 |
-| [`ArkHostVfsAPI`](#arkhostvfsapi) | `ark_host_vfs_api.h` | `ark:vfs` | `1.1` | 7 |
+| [`ArkHostVfsAPI`](#arkhostvfsapi) | `ark_host_vfs_api.h` | `ark:vfs` | `1.2` | 11 |
 | [`ArkHostLifecycleAPI`](#arkhostlifecycleapi) | `ark_host_lifecycle_api.h` | `ark:lifecycle` | `1.0` | 7 |
 | [`ArkHostHookAPI`](#arkhosthookapi) | `ark_host_hook_api.h` | `ark:hook` | `1.0` | 15 |
 | [`ArkHostBindingAPI`](#arkhostbindingapi) | `ark_host_binding_api.h` | `ark:binding` | `1.0` | 7 |
@@ -360,11 +360,11 @@ typedef struct ArkNativeLuaHookPayloadSpec {
 ## `ArkHostVfsAPI`
 
 - **头文件**：`sdk/c_api/ark_host_vfs_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.2`
 - **说明**：Layered Host Virtual File System Overlay Service (ark:vfs)
 - **ModBus 发现**：`host->import_mod_api("ark", "vfs", min_ver, &exp)`
 
-### 方法列表（7 项）
+### 方法列表（11 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -375,6 +375,35 @@ typedef struct ArkNativeLuaHookPayloadSpec {
 | `unmount_scoped` | `void` | `const ArkModContext* ctx, const char* sub_owner` | `ark.vfs.unmount_scoped` |
 | `mount_directory_scoped` | `bool` | `const ArkModContext* ctx, const char* sub_owner, int32_t priority, const char* virtual_prefix, const char* host_dir_path` | `ark.vfs.mount_dir_scoped` |
 | `unmount_directory` | `bool` | `const ArkModContext* ctx, const char* virtual_prefix` | `ark.vfs.unmount_dir` |
+| `add_rewrite_rule` | `uint64_t` | `const ArkModContext* ctx, const ArkVfsRewriteRuleSpec* spec, char* out_err, size_t out_err_cap` | `ark.vfs.add_rewrite_rule` |
+| `remove_rewrite_rule` | `bool` | `const ArkModContext* ctx, uint64_t rule_id` | `ark.vfs.remove_rewrite_rule` |
+| `clear_rewrite_scope` | `size_t` | `const ArkModContext* ctx, const char* sub_owner` | `ark.vfs.clear_rewrite_scope` |
+| `list_assets` | `size_t` | `const char* virtual_prefix, bool recursive, bool include_apk, bool include_vfs, ArkVfsAssetVisitor visitor, void* user_data` | `ark.vfs.list_assets` |
+
+### `ark_host_vfs_api.h` 结构体定义（1 项）
+
+#### `struct ArkVfsRewriteRuleSpec`
+
+```c
+typedef struct ArkVfsRewriteRuleSpec {
+    uint32_t struct_size;
+    int32_t priority;
+    uint32_t match_mode;
+    uint32_t reserved;
+    const char* scope;
+    const char* pattern;
+    const char* target;
+    const char* const* excludes;
+    size_t exclude_count;
+    const char* const* scene_filters;
+    size_t scene_filter_count;
+} ArkVfsRewriteRuleSpec;
+```
+
+### `ark_host_vfs_api.h` 回调与类型定义
+
+```c
+```
 
 ### `ark_host_vfs_api.h` 关键常量宏
 
@@ -382,7 +411,7 @@ typedef struct ArkNativeLuaHookPayloadSpec {
 | :--- | :--- |
 | `ARK_HOST_VFS_API_MOD_ID` | `"ark"` |
 | `ARK_HOST_VFS_API_NAME` | `"vfs"` |
-| `ARK_HOST_VFS_API_VERSION` | `0x00010001u` |
+| `ARK_HOST_VFS_API_VERSION` | `0x00010002u` |
 
 ---
 

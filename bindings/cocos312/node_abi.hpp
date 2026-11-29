@@ -172,6 +172,7 @@ struct GLViewImplSlots {
     static constexpr size_t kHandleTouchesBegin      = 28; /* +0x0E0 (0xAE59EC) */
     static constexpr size_t kHandleTouchesMove       = 29; /* +0x0E8 (0x1587B3C) */
     static constexpr size_t kHandleTouchesEnd        = 30; /* +0x0F0 (0x184DCD0) */
+    static constexpr size_t kHandleTouchesCancel     = 31;
 };
 
 struct GLViewOffsets {
@@ -227,6 +228,10 @@ struct FmodProviderBgmAbi {
     static constexpr size_t kChannelRecordSize   = 0x10;
     static constexpr size_t kChannelInRecord     = 0x08;
     static constexpr size_t kGetPositionCodeOff  = 0x20;
+    static constexpr size_t kScheduledVoiceVector = 0x20;
+    static constexpr size_t kScheduledVoiceRecordSize = 0x28;
+    static constexpr size_t kScheduledVoiceSound = 0x18;
+    static constexpr size_t kScheduledVoiceChannel = 0x20;
     static constexpr uint8_t kGetPositionCode[] = {
         0x08,0xa8,0xc3,0xa9,0xff,0x07,0x00,0xb9,0x4a,0x01,0x08,0xcb,
         0x3f,0x11,0x8a,0xeb,0xe2,0x01,0x00,0x54,0x08,0x11,0x09,0x8b,

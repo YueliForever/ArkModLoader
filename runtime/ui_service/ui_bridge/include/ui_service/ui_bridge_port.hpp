@@ -66,6 +66,21 @@ struct VisibleRect {
     float height = 720.0f;
 };
 
+struct SliderSpec {
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 240.0f;
+    float height = 28.0f;
+    float min_value = 0.0f;
+    float max_value = 1.0f;
+    float initial_value = 0.0f;
+    float step = 0.0f;
+    int z_order = 20;
+    Color4u8 track_color{70, 68, 92, 220};
+    Color4u8 fill_color{154, 124, 255, 255};
+    Color4u8 thumb_color{245, 244, 255, 255};
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Generation-Checked Scene/Node UI Bridge (`ui_bridge`).
  */
@@ -197,6 +212,98 @@ public:
     virtual size_t remove_nodes_for_mod(std::string_view mod_id) = 0;
     virtual bool invalidate_node_tree(ArkNodeHandle h) = 0;
     virtual size_t cleanup_scene(void* scene_ptr, bool detach_from_parent = true) = 0;
+
+    /* Persistent cross-scene overlay containers (retained across SceneExitPre/SceneEnter) */
+    struct PersistentOverlaySpec {
+        int z_order = 9000;
+        bool visible = true;
+        std::vector<std::string> scenes;
+    };
+    virtual ArkNodeHandle create_persistent_overlay(std::string_view mod_id,
+                                                    std::string_view overlay_id,
+                                                    int z_order = 9000,
+                                                    bool all_scenes = true,
+                                                    std::vector<std::string> scene_filters = {},
+                                                    bool visible = true) {
+        (void)mod_id; (void)overlay_id; (void)z_order;
+        (void)all_scenes; (void)scene_filters; (void)visible;
+        return kInvalidNodeHandle;
+    }
+    virtual ArkNodeHandle create_persistent_overlay_spec(std::string_view mod_id,
+                                                         std::string_view overlay_id,
+                                                         PersistentOverlaySpec spec) {
+        bool all_scenes = spec.scenes.empty();
+        for (const auto& s : spec.scenes) {
+            if (s == "all" || s == "*") { all_scenes = true; spec.scenes.clear(); break; }
+        }
+        return create_persistent_overlay(mod_id, overlay_id, spec.z_order, all_scenes,
+                                         std::move(spec.scenes), spec.visible);
+    }
+    virtual bool set_persistent_overlay_scenes(std::string_view mod_id,
+                                               std::string_view overlay_id,
+                                               bool all_scenes,
+                                               std::vector<std::string> scene_filters) {
+        (void)mod_id; (void)overlay_id; (void)all_scenes; (void)scene_filters;
+        return false;
+    }
+    virtual bool set_persistent_overlay_scene_list(std::string_view mod_id,
+                                                   std::string_view overlay_id,
+                                                   std::vector<std::string> scenes) {
+        bool all_scenes = scenes.empty();
+        for (const auto& s : scenes) {
+            if (s == "all" || s == "*") { all_scenes = true; scenes.clear(); break; }
+        }
+        return set_persistent_overlay_scenes(mod_id, overlay_id, all_scenes, std::move(scenes));
+    }
+    virtual bool destroy_persistent_overlay(std::string_view mod_id, std::string_view overlay_id) {
+        (void)mod_id; (void)overlay_id;
+        return false;
+    }
+    virtual ArkNodeHandle create_toast_banner(std::string_view mod_id,
+                                              std::string_view message,
+                                              bool bottom = false,
+                                              ArkNodeHandle parent = kInvalidNodeHandle) {
+        (void)mod_id; (void)message; (void)bottom; (void)parent;
+        return kInvalidNodeHandle;
+    }
+    virtual ArkNodeHandle create_labeled_button_visual(std::string_view mod_id,
+                                                       ArkNodeHandle parent,
+                                                       std::string_view bg_tex,
+                                                       std::string_view label,
+                                                       float x, float y, float w, float h, int z) {
+        (void)mod_id; (void)parent; (void)bg_tex; (void)label;
+        (void)x; (void)y; (void)w; (void)h; (void)z;
+        return kInvalidNodeHandle;
+    }
+    [[nodiscard]] virtual bool is_persistent_node(ArkNodeHandle h) const {
+        (void)h;
+        return false;
+    }
+    [[nodiscard]] virtual ArkNodeHandle active_scene_root_handle() const { return kInvalidNodeHandle; }
+    virtual void on_scene_will_exit(void* scene_ptr) { (void)scene_ptr; }
+    virtual void on_scene_entered(void* scene_ptr, ArkNodeHandle root_handle, std::string_view scene_name) {
+        (void)scene_ptr; (void)root_handle; (void)scene_name;
+    }
+
+    /* Interactive slider widget visuals (backed by DrawNode) */
+    virtual ArkNodeHandle create_slider(std::string_view mod_id,
+                                        ArkNodeHandle parent,
+                                        const SliderSpec& spec) {
+        (void)mod_id; (void)parent; (void)spec;
+        return kInvalidNodeHandle;
+    }
+    virtual bool set_slider_value(ArkNodeHandle slider, float value) {
+        (void)slider; (void)value;
+        return false;
+    }
+    [[nodiscard]] virtual std::optional<float> get_slider_value(ArkNodeHandle slider) const {
+        (void)slider;
+        return std::nullopt;
+    }
+    virtual std::optional<float> update_slider_from_design_x(ArkNodeHandle slider, float design_x) {
+        (void)slider; (void)design_x;
+        return std::nullopt;
+    }
 };
 
 [[nodiscard]] void* ui_current_init_scene() noexcept;

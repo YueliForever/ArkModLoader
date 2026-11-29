@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_RUNTIME_SERVICES_API_MOD_ID "ark"
 #define ARK_RUNTIME_SERVICES_API_NAME "runtime_services"
-#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010003u
+#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010004u
 
 typedef bool (*ArkKvEntryVisitor)(const char* key, const char* value, void* user_data);
 typedef bool (*ArkCapabilityVisitor)(const char* capability, void* user_data);
@@ -97,6 +97,7 @@ typedef struct ArkRuntimeServicesAPI {
     bool (*lifecycle_return_to_start_scene)(void);
     bool (*lifecycle_purge_caches)(void);
     bool (*catalog_reload)(void);
+    bool (*audio_set_bgm_source_override)(const char* owner_mod_id, const char* song_id, int32_t difficulty, float rate, const char* host_audio_path);
 } ArkRuntimeServicesAPI;
 
 #ifdef __cplusplus

@@ -201,6 +201,7 @@ struct ResolvedBindings {
         size_t handle_touches_begin_slot = 0;
         size_t handle_touches_move_slot = 0;
         size_t handle_touches_end_slot = 0;
+        size_t handle_touches_cancel_slot = 0;
 
         size_t surface_width_offset = 0;
         size_t surface_height_offset = 0;
@@ -242,6 +243,10 @@ struct ResolvedBindings {
         size_t fmod_channel_record_size = 0;
         size_t fmod_channel_in_record_offset = 0;
         size_t fmod_get_position_code_offset = 0;
+        size_t fmod_scheduled_voice_vector_offset = 0;
+        size_t fmod_scheduled_voice_record_size = 0;
+        size_t fmod_scheduled_voice_sound_offset = 0;
+        size_t fmod_scheduled_voice_channel_offset = 0;
         std::array<uint8_t, 28> fmod_get_position_code{};
     };
 
@@ -289,6 +294,8 @@ struct ResolvedBindings {
         size_t game_scene_game_model_offset = 0;
         size_t game_scene_logic_chart_offset = 0;
         size_t game_scene_is_finished_offset = 0;
+        size_t game_scene_no_fail_offset = 0;
+        size_t arc_segment_start_position_offset = 0;
         size_t game_scene_is_paused_offset = 0;
         size_t game_scene_mid_start_ms_offset = 0;
         size_t game_scene_flag_4b8_offset = 0;
@@ -473,6 +480,7 @@ struct ResolvedBindings {
         size_t timeline_audio_started_offset = 0;
         size_t timeline_raw_audio_ms_offset = 0;
         size_t timeline_audio_start_chart_ms_offset = 0;
+        size_t timeline_music_start_offset = 0;
         size_t clock_origin_offset = 0;
         size_t clock_current_offset = 0;
         size_t clock_reference_offset = 0;

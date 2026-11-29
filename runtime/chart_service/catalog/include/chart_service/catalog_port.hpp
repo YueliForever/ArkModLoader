@@ -20,6 +20,14 @@ struct CatalogDifficulty {
     bool audio_override = false;
     std::string title_override;
     std::string bpm_override;
+    std::string bg;
+    std::string bg_inverse;
+    std::unordered_map<std::string, std::string> title_localized;
+    std::string artist;
+    std::string jacket_night;
+    int64_t date = 0;
+    std::string version;
+    std::string hidden_until;
 };
 
 struct CatalogSong {
@@ -31,6 +39,16 @@ struct CatalogSong {
     std::string pack_id;      /* JSON field "set" */
     int32_t side = 0;         /* 0=Light, 1=Conflict, 2=Colorless, 3=Lephon */
     std::string bg;
+    std::string bg_inverse;
+    std::string bg_day;
+    std::string bg_night;
+    std::unordered_map<std::string, std::string> source_localized;
+    std::unordered_map<std::string, std::vector<std::string>> search_title;
+    std::unordered_map<std::string, std::vector<std::string>> search_artist;
+    bool remote_dl = false;
+    bool world_unlock = false;
+    bool byd_local_unlock = false;
+    bool no_stream = false;
     int64_t date = 0;
     std::string version;
     int32_t audio_preview = 0;
@@ -47,11 +65,32 @@ struct CatalogPack {
     std::unordered_map<std::string, std::string> description_localized;
     std::string pack_parent;
     std::string section;
+    std::string img;
+    bool cutout_pack_image = false;
+    bool is_extend_pack = false;
+    int32_t plus_character = -1;
+    std::string custom_category;
     bool custom_banner = false;
     bool is_custom = false;
     std::vector<std::string> song_ids;
 
     [[nodiscard]] std::string display_name(std::string_view lang = "en") const;
+};
+
+struct CatalogBgResolveOptions {
+    bool prefer_inverse = false;
+    bool night = false;
+    std::string resolution = "1080";
+};
+
+struct CatalogCustomCategory {
+    std::string id;
+    std::string owner_mod_id;
+    std::unordered_map<std::string, std::string> title_localized;
+    std::string title_fallback;
+    int32_t order = 0;
+    std::string accent_color;
+    std::string icon_path;
 };
 
 struct CatalogSongFilter {
@@ -84,7 +123,24 @@ public:
     [[nodiscard]] virtual std::string get_chart_path(std::string_view song_id, int32_t rating_class) const = 0;
     [[nodiscard]] virtual std::string get_jacket_path(std::string_view song_id, int32_t rating_class = -1) const = 0;
     [[nodiscard]] virtual std::string get_audio_path(std::string_view song_id, int32_t rating_class = -1) const = 0;
+    [[nodiscard]] virtual std::optional<std::string> resolve_bg_path(
+        std::string_view /*song_id*/,
+        int32_t /*rating_class*/ = -1,
+        const CatalogBgResolveOptions& /*opts*/ = {}) const {
+        return std::nullopt;
+    }
     [[nodiscard]] virtual std::optional<std::string> read_aff(std::string_view song_id, int32_t rating_class) const = 0;
+
+    virtual bool define_custom_category(CatalogCustomCategory /*cat*/, std::string* /*out_error*/ = nullptr) {
+        return false;
+    }
+    virtual bool remove_custom_category(std::string_view /*owner_mod_id*/, std::string_view /*category_id*/) {
+        return false;
+    }
+    [[nodiscard]] virtual std::vector<CatalogCustomCategory> list_custom_categories() const { return {}; }
+    virtual bool set_custom_pack_category(std::string_view /*pack_id*/, std::string_view /*category_id*/) {
+        return false;
+    }
 
     virtual bool record_play_progress(std::string_view played_song_id, int32_t score, bool cleared) = 0;
     [[nodiscard]] virtual bool evaluate_song_unlocked(std::string_view song_id,

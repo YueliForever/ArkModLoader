@@ -17,6 +17,8 @@ order_depends:
   - director_tick
 extra_links:
   - ark_data
+provides_ports:
+  - IPlatformInputPort
 provided_capabilities:
   - platform_bridge
   - platform_jni_bridge

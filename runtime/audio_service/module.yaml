@@ -23,8 +23,16 @@ provides_ports:
 provided_capabilities:
   - audio_control
   - sfx_path_resolver
+  - scheduled_chart_sfx
+capability_binding_keys:
+  scheduled_chart_sfx:
+    - struct_offset:FmodProviderBgmAbi.ScheduledVoiceVector
+    - struct_offset:FmodProviderBgmAbi.ScheduledVoiceRecordSize
+    - struct_offset:FmodProviderBgmAbi.ScheduledVoiceSound
+    - struct_offset:FmodProviderBgmAbi.ScheduledVoiceChannel
 optional_ports:
   - IRuntimeServicesRegistryPort
+  - ISandboxIsolationPort
 core_facets:
   - hook
 lua_registrars:

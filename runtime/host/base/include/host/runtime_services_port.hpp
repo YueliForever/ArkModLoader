@@ -103,6 +103,8 @@ struct RuntimeServicesAudioOps {
     void* ctx = nullptr;
     bool (*play_sfx_file)(void* ctx, const char* path, bool loop, float volume) = nullptr;
     bool (*stop_sfx_file)(void* ctx, const char* path) = nullptr;
+    bool (*set_bgm_source_override)(void* ctx, const char* owner_mod_id, const char* song_id,
+                                    int32_t difficulty, float rate, const char* path) = nullptr;
 };
 
 struct RuntimeServicesVfsOps {

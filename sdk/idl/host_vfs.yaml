@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: vfs
-  version: "1.1"
+  version: "1.2"
   doc: |-
     Layered Host Virtual File System ModBus service (`"ark"`, `"vfs"`, ADR-005).
     Discovered via `host->import_mod_api("ark", "vfs", ARK_HOST_VFS_API_VERSION, &exp)`.
@@ -28,7 +28,36 @@ c_api:
       value: "\"vfs\""
     - kind: macro
       name: ARK_HOST_VFS_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
+    - kind: callback
+      name: ArkVfsAssetVisitor
+      return_type: bool
+      params: "const char* virtual_path, void* user_data"
+    - kind: struct
+      name: ArkVfsRewriteRuleSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: priority
+          type: int32_t
+        - name: match_mode
+          type: uint32_t
+        - name: reserved
+          type: uint32_t
+        - name: scope
+          type: "const char*"
+        - name: pattern
+          type: "const char*"
+        - name: target
+          type: "const char*"
+        - name: excludes
+          type: "const char* const*"
+        - name: exclude_count
+          type: size_t
+        - name: scene_filters
+          type: "const char* const*"
+        - name: scene_filter_count
+          type: size_t
     - kind: api_table
       name: ArkHostVfsAPI
       methods:
@@ -59,5 +88,21 @@ c_api:
           return_type: bool
           params: "const ArkModContext* ctx, const char* virtual_prefix"
           lua_equiv: ark.vfs.unmount_dir
+        - name: add_rewrite_rule
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, const ArkVfsRewriteRuleSpec* spec, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.vfs.add_rewrite_rule
+        - name: remove_rewrite_rule
+          return_type: bool
+          params: "const ArkModContext* ctx, uint64_t rule_id"
+          lua_equiv: ark.vfs.remove_rewrite_rule
+        - name: clear_rewrite_scope
+          return_type: size_t
+          params: "const ArkModContext* ctx, const char* sub_owner"
+          lua_equiv: ark.vfs.clear_rewrite_scope
+        - name: list_assets
+          return_type: size_t
+          params: "const char* virtual_prefix, bool recursive, bool include_apk, bool include_vfs, ArkVfsAssetVisitor visitor, void* user_data"
+          lua_equiv: ark.vfs.list_assets
 lua:
   namespaces: []

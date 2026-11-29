@@ -10,6 +10,7 @@
 #include "host/runtime_module.hpp"
 #include "host/service_locator.hpp"
 #include "sandbox_service/isolation_port.hpp"
+#include "ui_service/scene_lifecycle_port.hpp"
 
 namespace ark::runtime {
 
@@ -17,6 +18,7 @@ struct LiveCatalogDeps {
     ICatalogPort* catalog = nullptr;
     ICustomChartPort* custom_chart = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
+    ISceneLifecyclePort* scene_lifecycle = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
     core::IVfsFacet* vfs_facet = nullptr;
@@ -34,6 +36,7 @@ public:
         deps_.catalog = &services.require<ICatalogPort>();
         deps_.custom_chart = &services.require<ICustomChartPort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
+        deps_.scene_lifecycle = services.get<ISceneLifecyclePort>();
         deps_.hook_facet = facets.hook;
         deps_.rtti_facet = facets.rtti;
         deps_.vfs_facet = facets.vfs;

@@ -12,6 +12,7 @@ sources:
   - runtime/ui_service/touch_router_service.cpp
   - runtime/ui_service/touch_module.cpp
 public_depends:
+  - platform_bridge
   - ui_bridge
 public_links:
   - ark_arcaea_bindings
@@ -19,8 +20,15 @@ provides_ports:
   - ITouchRouterPort
 requires_ports:
   - IUiBridgePort
+optional_ports:
+  - IPlatformInputPort
 required_binding_keys:
   - rtti:N7cocos2d10GLViewImplE
+provided_capabilities:
+  - native_touch_cancellation
+capability_binding_keys:
+  native_touch_cancellation:
+    - vtable_slot:GLViewImplSlots.HandleTouchesCancel
 core_facets:
   - hook
   - rtti

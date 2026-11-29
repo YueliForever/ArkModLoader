@@ -69,10 +69,20 @@ public:
     [[nodiscard]] std::optional<CatalogSong> get_local_custom_song(std::string_view song_id) const override;
     [[nodiscard]] std::optional<std::set<std::string>> list_original_song_ids() const override;
 
-    /* Canonical asset paths honoring jacketOverride / audioOverride */
+    /* Canonical asset paths honoring jacketOverride / audioOverride / bg metadata */
     [[nodiscard]] std::string get_chart_path(std::string_view song_id, int32_t rating_class) const override;
     [[nodiscard]] std::string get_jacket_path(std::string_view song_id, int32_t rating_class = -1) const override;
     [[nodiscard]] std::string get_audio_path(std::string_view song_id, int32_t rating_class = -1) const override;
+    [[nodiscard]] std::optional<std::string> resolve_bg_path(
+        std::string_view song_id,
+        int32_t rating_class = -1,
+        const CatalogBgResolveOptions& opts = {}) const override;
+
+    /* Custom category metadata for custom packs (isolated from official sections) */
+    bool define_custom_category(CatalogCustomCategory cat, std::string* out_error = nullptr) override;
+    bool remove_custom_category(std::string_view owner_mod_id, std::string_view category_id) override;
+    [[nodiscard]] std::vector<CatalogCustomCategory> list_custom_categories() const override;
+    bool set_custom_pack_category(std::string_view pack_id, std::string_view category_id) override;
 
     /* Reads & optionally parses a chart's .aff via asset reader */
     [[nodiscard]] std::optional<std::string> read_aff(std::string_view song_id, int32_t rating_class) const override;
@@ -109,6 +119,8 @@ private:
     mutable std::unordered_map<std::string, size_t> song_index_;
 
     std::vector<CustomUnlockState> unlock_rules_;
+    std::vector<CatalogCustomCategory> custom_categories_;
+    std::unordered_map<std::string, std::string> custom_pack_categories_;
 };
 
 } // namespace ark::runtime

@@ -3,6 +3,7 @@
 
 #include "input_pipeline/advanced_input_service.hpp"
 #include "note_pipeline/note_pipeline_port.hpp"
+#include "ui_service/touch_port.hpp"
 
 #include <algorithm>
 #include <cmath>

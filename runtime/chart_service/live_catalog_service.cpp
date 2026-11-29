@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstring>
 #include <sstream>
+#include <utility>
 
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "chart_service/catalog_port.hpp"
@@ -187,11 +188,69 @@ std::string wrap_json_array_doc(std::string_view raw_json, std::string_view arra
 
 uint32_t effective_declared_mask(const LiveSongSpec& spec) {
     if (spec.declared_class_mask != 0) return spec.declared_class_mask & 0x1Fu;
+    if (!spec.aff_files.empty()) {
+        uint32_t mask = 0;
+        for (const auto& [rc, fname] : spec.aff_files) {
+            if (rc >= 0 && rc <= 4 && !fname.empty()) {
+                mask |= (1u << static_cast<uint32_t>(rc));
+            }
+        }
+        if (mask != 0) return mask;
+    }
     uint32_t mask = 0x07u; /* 0..2 always declared */
     if (spec.rating_class >= 0 && spec.rating_class <= 4) {
         mask |= (1u << static_cast<uint32_t>(spec.rating_class));
     }
     return mask;
+}
+
+std::string resolve_aff_file_for_rc(const LiveSongSpec& spec, int32_t rc) {
+    if (auto it = spec.aff_files.find(rc); it != spec.aff_files.end() && !it->second.empty()) {
+        return it->second;
+    }
+    if (!spec.aff_filename.empty()) return spec.aff_filename;
+    if (auto it = spec.aff_files.find(spec.rating_class); it != spec.aff_files.end() && !it->second.empty()) {
+        return it->second;
+    }
+    if (!spec.aff_files.empty()) return spec.aff_files.begin()->second;
+    return std::to_string(std::clamp(spec.rating_class, 0, 4)) + ".aff";
+}
+
+std::string resolve_jacket_file_for_rc(const LiveSongSpec& spec, int32_t rc, bool small_img) {
+    if (small_img) {
+        if (auto it = spec.small_jacket_files.find(rc);
+            it != spec.small_jacket_files.end() && !it->second.empty()) {
+            return it->second;
+        }
+        if (auto it = spec.jacket_files.find(rc);
+            it != spec.jacket_files.end() && !it->second.empty()) {
+            return it->second;
+        }
+        if (!spec.small_jacket_filename.empty()) return spec.small_jacket_filename;
+    } else {
+        if (auto it = spec.jacket_files.find(rc);
+            it != spec.jacket_files.end() && !it->second.empty()) {
+            return it->second;
+        }
+    }
+    return spec.jacket_filename.empty() ? std::string("base.jpg") : spec.jacket_filename;
+}
+
+std::string resolve_audio_file_for_rc(const LiveSongSpec& spec, int32_t rc, bool preview) {
+    if (preview && !spec.preview_audio_filename.empty()) {
+        return spec.preview_audio_filename;
+    }
+    if (auto it = spec.audio_files.find(rc); it != spec.audio_files.end() && !it->second.empty()) {
+        return it->second;
+    }
+    return spec.audio_filename.empty() ? std::string("base.ogg") : spec.audio_filename;
+}
+
+std::string resolve_bg_file_for_rc(const LiveSongSpec& spec, int32_t rc) {
+    if (auto it = spec.background_files.find(rc); it != spec.background_files.end() && !it->second.empty()) {
+        return it->second;
+    }
+    return spec.background_filename;
 }
 
 std::string join_path(std::string_view dir, std::string_view file) {
@@ -227,6 +286,9 @@ const std::string*& temp_packlist_override() noexcept {
 
 using GetStringFn     = GameStdString (*)(const void* self, const GameStdString* path);
 using AffPathFn       = GameStdString (*)(void* song, uint32_t rc);
+using PackImagePathFn = GameStdString (*)(void* pack);
+using PackSongsFn     = PointerVector (*)(void* catalog, const GameStdString* pack_id, int32_t rc, bool children);
+using PackClickFn     = void (*)(void* callback);
 using JacketPathFn    = GameStdString (*)(void* song, uint32_t rc, bool small_img, bool check);
 using AudioPathFn     = GameStdString (*)(void* song, uint32_t rc, bool preview);
 using DifficultyFn    = void* (*)(void* song, uint32_t rc);
@@ -294,6 +356,49 @@ struct AffPathTag {
         GameStdString empty{};
         std::memset(&empty, 0, sizeof(empty));
         return empty;
+    }
+};
+
+struct PackImagePathTag {
+    using Service = LiveCatalogService;
+    static GameStdString invoke(LiveCatalogService* svc, PackImagePathFn next, void* pack) {
+        if (svc) {
+            std::string path;
+            GameStdString result{};
+            if (svc->handle_pack_image_path(pack, &path) &&
+                GameStdStringBridge::init_from_view(&result, path)) return result;
+        }
+        return next ? next(pack) : GameStdString{};
+    }
+};
+
+thread_local bool probing_pack_click = false;
+
+struct PackClickTag {
+    using Service = LiveCatalogService;
+    static void invoke(LiveCatalogService*, PackClickFn next, void* callback) {
+        if (!next) return;
+        struct Scope {
+            bool previous = std::exchange(probing_pack_click, true);
+            ~Scope() { probing_pack_click = previous; }
+        } scope;
+        next(callback);
+    }
+};
+
+struct PackSongsTag {
+    using Service = LiveCatalogService;
+    static PointerVector invoke(LiveCatalogService* svc, PackSongsFn next, void* catalog,
+                                const GameStdString* pack, int32_t rc, bool children) {
+        if (!next) return {};
+        auto result = next(catalog, pack, rc, children);
+        if (!probing_pack_click || !svc || !pack || rc != 0 || !children ||
+            result.begin || !svc->is_registered_custom_pack(pack->view())) return result;
+        for (const auto difficulty : {2, 3, 4, 1}) {
+            result = next(catalog, pack, difficulty, children);
+            if (result.begin) break;
+        }
+        return result;
     }
 };
 
@@ -428,6 +533,9 @@ struct ListDestroyTag {
 
 using GetStringPool     = core::TrampolineSlotPool<GetStringTag, GameStdString(const void*, const GameStdString*), 8>;
 using AffPathPool       = core::TrampolineSlotPool<AffPathTag, GameStdString(void*, uint32_t), 8>;
+using PackImagePathPool = core::TrampolineSlotPool<PackImagePathTag, GameStdString(void*), 8>;
+using PackSongsPool     = core::TrampolineSlotPool<PackSongsTag, PointerVector(void*, const GameStdString*, int32_t, bool), 8>;
+using PackClickPool     = core::TrampolineSlotPool<PackClickTag, void(void*), 8>;
 using JacketPathPool    = core::TrampolineSlotPool<JacketPathTag, GameStdString(void*, uint32_t, bool, bool), 8>;
 using AudioPathPool     = core::TrampolineSlotPool<AudioPathTag, GameStdString(void*, uint32_t, bool), 8>;
 using DifficultyPool    = core::TrampolineSlotPool<DifficultyTag, void*(void*, uint32_t), 8>;
@@ -664,11 +772,88 @@ size_t capi_hot_unregister_songs_batch(const char* const* song_ids,
     return res.succeeded_ids.size();
 }
 
+int32_t capi_hot_unregister_pack(const char* owner_mod_id,
+                                 const char* pack_id,
+                                 int32_t cascade_songs,
+                                 char* out_err,
+                                 size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc || !pack_id) {
+        write_c_string("invalid pack_id", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->hot_unregister_pack(owner_mod_id ? owner_mod_id : "", pack_id,
+                                             cascade_songs != 0, &err);
+    if (!ok) write_c_string(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_hot_update_pack(const char* owner_mod_id,
+                             const ArkLivePackSpec* spec,
+                             const char* cover_path,
+                             const char* custom_category,
+                             char* out_err,
+                             size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc || !spec || !spec->pack_id) {
+        write_c_string("invalid pack update spec", out_err, out_err_cap);
+        return 0;
+    }
+    LivePackUpdateSpec patch;
+    patch.owner_mod_id = owner_mod_id ? owner_mod_id : "";
+    patch.pack_id = spec->pack_id;
+    if (spec->pack_json) patch.pack_json = spec->pack_json;
+    if (spec->after_pack_id) patch.after_pack_id = spec->after_pack_id;
+    if (spec->before_pack_id) patch.before_pack_id = spec->before_pack_id;
+    if (cover_path) patch.cover_path = cover_path;
+    if (custom_category) patch.custom_category = std::string(custom_category);
+    std::string err;
+    const bool ok = svc->hot_update_pack(patch, &err);
+    if (!ok) write_c_string(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_move_custom_song(const char* owner_mod_id,
+                              const char* song_id,
+                              const char* target_pack_id,
+                              char* out_err,
+                              size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc || !song_id || !target_pack_id) {
+        write_c_string("invalid song_id or target_pack_id", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->move_custom_song(owner_mod_id ? owner_mod_id : "", song_id, target_pack_id, &err);
+    if (!ok) write_c_string(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_set_pack_cover(const char* owner_mod_id,
+                            const char* pack_id,
+                            const char* host_image_path,
+                            char* out_err,
+                            size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<LiveCatalogService>::get();
+    if (!svc || !pack_id || !host_image_path) {
+        write_c_string("invalid pack_id or host_image_path", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->set_pack_cover(owner_mod_id ? owner_mod_id : "", pack_id, host_image_path, &err);
+    if (!ok) write_c_string(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
 } // namespace
 
 struct LiveCatalogService::DetourSlots {
     GetStringPool::Lease get_string;
     AffPathPool::Lease aff_path;
+    PackImagePathPool::Lease pack_image_path;
+    PackSongsPool::Lease pack_songs;
+    PackClickPool::Lease pack_click;
     JacketPathPool::Lease jacket_path;
     AudioPathPool::Lease audio_path;
     DifficultyPool::Lease difficulty;
@@ -686,6 +871,9 @@ struct LiveCatalogService::DetourSlots {
     void release_hooks() {
         get_string.release();
         aff_path.release();
+        pack_image_path.release();
+        pack_songs.release();
+        pack_click.release();
         jacket_path.release();
         audio_path.release();
         difficulty.release();
@@ -741,7 +929,11 @@ LiveCatalogService::LiveCatalogService(core::VirtualFileSystem* vfs,
         &capi_unregister_collision_notice,
         &capi_unregister_mod,
         &capi_hot_register_songs_batch,
-        &capi_hot_unregister_songs_batch);
+        &capi_hot_unregister_songs_batch,
+        &capi_hot_unregister_pack,
+        &capi_hot_update_pack,
+        &capi_move_custom_song,
+        &capi_set_pack_cover);
 }
 
 LiveCatalogService::~LiveCatalogService() {
@@ -883,6 +1075,14 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
     } else {
         log(ARK_LOG_WARN, "LiveCatalogService partially installed (" + std::to_string(installed_count) + "/13 inline)");
     }
+    install_inline(S::kPackImagePath, slots_->pack_image_path,
+                   [this] { return PackImagePathPool::acquire(this); }, 10);
+    install_inline(S::kPackSongs, slots_->pack_songs,
+                   [this] { return PackSongsPool::acquire(this); }, 10);
+    if (slots_->pack_songs) {
+        install_inline(S::kPackClick, slots_->pack_click,
+                       [this] { return PackClickPool::acquire(this); }, 10);
+    }
     return hooks_installed_;
 }
 
@@ -927,11 +1127,21 @@ bool LiveCatalogService::is_official_song_id(std::string_view song_id) const {
     return official.find(std::string(song_id)) != official.end();
 }
 
-void LiveCatalogService::note_ui_context() {
+void LiveCatalogService::on_song_select_enter(void* scene) {
+    if (!scene) return;
     std::lock_guard lock(view_mutex_);
-    if (last_view_.self) {
-        last_view_.frame = frame_counter_.load(std::memory_order_relaxed);
-    }
+    if (active_song_select_scene_ == scene) return;
+    active_song_select_scene_ = scene;
+    last_view_ = {};
+    selected_pack_ = nullptr;
+}
+
+void LiveCatalogService::on_song_select_exit(void* scene) {
+    std::lock_guard lock(view_mutex_);
+    if (active_song_select_scene_ != scene) return;
+    active_song_select_scene_ = nullptr;
+    last_view_ = {};
+    selected_pack_ = nullptr;
 }
 
 bool LiveCatalogService::run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error) {
@@ -1071,26 +1281,38 @@ void LiveCatalogService::mount_song_vfs_locked(const LiveSongSpec& spec) {
     const std::string owner = "live_catalog:" + spec.song_id;
     const std::string base_vpath = "songs/" + spec.song_id + "/";
 
-    const std::string aff_name = spec.aff_filename.empty()
-                                     ? (std::to_string(spec.rating_class) + ".aff")
-                                     : spec.aff_filename;
+    const std::string default_aff = resolve_aff_file_for_rc(spec, spec.rating_class);
     const std::string jacket_name = spec.jacket_filename.empty() ? "base.jpg" : spec.jacket_filename;
     const std::string small_jacket = spec.small_jacket_filename.empty() ? jacket_name : spec.small_jacket_filename;
     const std::string audio_name = spec.audio_filename.empty() ? "base.ogg" : spec.audio_filename;
+    const std::string preview_name = spec.preview_audio_filename.empty() ? audio_name : spec.preview_audio_filename;
 
-    const std::string aff_host = join_path(spec.directory, aff_name);
+    const std::string default_aff_host = join_path(spec.directory, default_aff);
     const std::string audio_host = join_path(spec.directory, audio_name);
+    const std::string preview_host = join_path(spec.directory, preview_name);
     const std::string jacket_host = join_path(spec.directory, jacket_name);
     const std::string small_jacket_host = join_path(spec.directory, small_jacket);
 
     vfs_->mount_directory(owner, 299, base_vpath, spec.directory);
-    vfs_->mount_file(owner, 300, base_vpath + aff_name, aff_host);
+    if (spec.aff_files.empty()) {
+        vfs_->mount_file(owner, 300, base_vpath + default_aff, default_aff_host);
+        for (int rc = 0; rc <= 4; ++rc) {
+            vfs_->mount_file(owner, 300, base_vpath + std::to_string(rc) + ".aff", default_aff_host);
+        }
+    } else {
+        for (const auto& [rc, fname] : spec.aff_files) {
+            if (rc < 0 || rc > 4 || fname.empty()) continue;
+            vfs_->mount_file(owner, 300, base_vpath + std::to_string(rc) + ".aff",
+                             join_path(spec.directory, fname));
+        }
+    }
     for (int rc = 0; rc <= 4; ++rc) {
-        vfs_->mount_file(owner, 300, base_vpath + std::to_string(rc) + ".aff", aff_host);
-        vfs_->mount_file(owner, 300, base_vpath + std::to_string(rc) + ".ogg", audio_host);
+        const std::string rc_audio = join_path(spec.directory, resolve_audio_file_for_rc(spec, rc, false));
+        vfs_->mount_file(owner, 300, base_vpath + std::to_string(rc) + ".ogg", rc_audio);
     }
     vfs_->mount_file(owner, 300, base_vpath + "base.ogg", audio_host);
-    vfs_->mount_file(owner, 300, base_vpath + "preview.ogg", audio_host);
+    vfs_->mount_file(owner, 300, base_vpath + "preview.ogg", preview_host);
+
     for (const char* name : {"base.jpg", "base.png", "1080_base.jpg", "1080_base.png"}) {
         vfs_->mount_file(owner, 300, base_vpath + name, jacket_host);
     }
@@ -1098,19 +1320,70 @@ void LiveCatalogService::mount_song_vfs_locked(const LiveSongSpec& spec) {
                              "base_128.jpg", "base_128.png"}) {
         vfs_->mount_file(owner, 300, base_vpath + name, small_jacket_host);
     }
+    for (const auto& [rc, fname] : spec.jacket_files) {
+        if (rc < 0 || rc > 4 || fname.empty()) continue;
+        const std::string host_j = join_path(spec.directory, fname);
+        const std::string rcs = std::to_string(rc);
+        vfs_->mount_file(owner, 300, base_vpath + rcs + ".jpg", host_j);
+        vfs_->mount_file(owner, 300, base_vpath + rcs + ".png", host_j);
+        vfs_->mount_file(owner, 300, base_vpath + "1080_" + rcs + ".jpg", host_j);
+        vfs_->mount_file(owner, 300, base_vpath + "1080_" + rcs + ".png", host_j);
+    }
+    for (const auto& [rc, fname] : spec.small_jacket_files) {
+        if (rc < 0 || rc > 4 || fname.empty()) continue;
+        const std::string host_sj = join_path(spec.directory, fname);
+        const std::string rcs = std::to_string(rc);
+        vfs_->mount_file(owner, 300, base_vpath + rcs + "_256.jpg", host_sj);
+        vfs_->mount_file(owner, 300, base_vpath + rcs + "_256.png", host_sj);
+        vfs_->mount_file(owner, 300, base_vpath + "1080_" + rcs + "_256.jpg", host_sj);
+        vfs_->mount_file(owner, 300, base_vpath + "1080_" + rcs + "_256.png", host_sj);
+    }
 
     if (!spec.background_filename.empty()) {
         const std::string key = "custombg_" + spec.song_id + "_" + spec.revision;
         const std::string host_bg = join_path(spec.directory, spec.background_filename);
         vfs_->mount_file(owner, 300, "img/bg/" + key + ".jpg", host_bg);
         vfs_->mount_file(owner, 300, "img/bg/" + key + ".png", host_bg);
+        vfs_->mount_file(owner, 300, "img/bg/1080/" + key + ".jpg", host_bg);
+        vfs_->mount_file(owner, 300, "img/bg/1080/" + key + ".png", host_bg);
         vfs_->mount_file(owner, 300, base_vpath + spec.background_filename, host_bg);
+    }
+    for (const auto& [rc, fname] : spec.background_files) {
+        if (rc < 0 || rc > 4 || fname.empty()) continue;
+        const std::string key = "custombg_" + spec.song_id + "_" + spec.revision + "_d" + std::to_string(rc);
+        const std::string host_bg = join_path(spec.directory, fname);
+        vfs_->mount_file(owner, 300, "img/bg/" + key + ".jpg", host_bg);
+        vfs_->mount_file(owner, 300, "img/bg/" + key + ".png", host_bg);
+        vfs_->mount_file(owner, 300, "img/bg/1080/" + key + ".jpg", host_bg);
+        vfs_->mount_file(owner, 300, "img/bg/1080/" + key + ".png", host_bg);
+        vfs_->mount_file(owner, 300, base_vpath + fname, host_bg);
     }
 }
 
 void LiveCatalogService::unmount_song_vfs_locked(std::string_view song_id) {
     if (!vfs_) return;
     vfs_->unmount_mod("live_catalog:" + std::string(song_id));
+}
+
+void LiveCatalogService::mount_pack_cover_vfs_locked(std::string_view pack_id, std::string_view cover_path) {
+    if (!vfs_ || pack_id.empty()) return;
+    const std::string owner = "live_catalog_pack:" + std::string(pack_id);
+    vfs_->unmount_mod(owner);
+    if (cover_path.empty()) return;
+    const std::string pid(pack_id);
+    const std::string host(cover_path);
+    vfs_->mount_file(owner, 300, "img/pack/select_" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "img/pack/1080_select_" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "img/pack/" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "img/pack/1080_" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "songs/pack/select_" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "songs/pack/1080_select_" + pid + ".png", host);
+    vfs_->mount_file(owner, 300, "songs/pack/1080/select_" + pid + ".png", host);
+}
+
+void LiveCatalogService::unmount_pack_cover_vfs_locked(std::string_view pack_id) {
+    if (!vfs_ || pack_id.empty()) return;
+    vfs_->unmount_mod("live_catalog_pack:" + std::string(pack_id));
 }
 
 bool LiveCatalogService::hot_register_pack(const LivePackSpec& spec, std::string* out_error) {
@@ -1139,6 +1412,12 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
     {
         std::lock_guard lock(data_mutex_);
         registered_packs_[safe_spec.pack_id] = safe_spec;
+        if (!safe_spec.cover_path.empty()) {
+            mount_pack_cover_vfs_locked(safe_spec.pack_id, safe_spec.cover_path);
+        }
+    }
+    if (catalog_ && !safe_spec.custom_category.empty()) {
+        catalog_->set_custom_pack_category(safe_spec.pack_id, safe_spec.custom_category);
     }
 
     void* list = current_native_catalogue();
@@ -1286,6 +1565,366 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
             << " order_idx=" << final_idx << " (total packs=" << pack_count << ")";
         log(ARK_LOG_INFO, oss.str());
     }
+    return true;
+}
+
+bool LiveCatalogService::hot_unregister_pack(std::string_view owner_mod_id,
+                                             std::string_view pack_id,
+                                             bool cascade_songs,
+                                             std::string* out_error) {
+    const std::string owner_copy(owner_mod_id);
+    const std::string pid_copy(pack_id);
+    return run_on_gl_thread([this, owner_copy, pid_copy, cascade_songs](std::string* err) {
+        return hot_unregister_pack_gl(owner_copy, pid_copy, cascade_songs, err);
+    }, out_error);
+}
+
+bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
+                                                std::string_view pack_id,
+                                                bool cascade_songs,
+                                                std::string* out_error) {
+    if (pack_id.empty() || is_reserved_official_pack_id(pack_id)) {
+        if (out_error) *out_error = "Refused: cannot unregister official or reserved pack_id";
+        return false;
+    }
+    const std::string pid(pack_id);
+    std::vector<std::string> pack_songs;
+    {
+        std::lock_guard lock(data_mutex_);
+        auto pit = registered_packs_.find(pid);
+        if (pit == registered_packs_.end()) {
+            if (out_error) *out_error = "Custom pack '" + pid + "' is not hot-registered";
+            return false;
+        }
+        if (!owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+            pit->second.owner_mod_id != owner_mod_id) {
+            if (out_error) *out_error = "Refused: pack '" + pid + "' is owned by another mod";
+            return false;
+        }
+        for (const auto& [sid, rec] : active_songs_) {
+            if (rec && rec->spec.pack_id == pid) pack_songs.push_back(sid);
+        }
+    }
+    if (!pack_songs.empty() && !cascade_songs) {
+        if (out_error) {
+            *out_error = "Pack '" + pid + "' still contains custom songs (pass cascade_songs=true to remove them)";
+        }
+        return false;
+    }
+    if (!pack_songs.empty()) {
+        const auto unreg = hot_unregister_songs_gl(pack_songs);
+        if (!unreg.failed.empty()) {
+            if (out_error) *out_error = unreg.failed.front().second;
+            return false;
+        }
+    }
+
+    std::unordered_set<const void*> pack_ptrs;
+    {
+        std::lock_guard lock(data_mutex_);
+        if (auto it = custom_pack_ptrs_by_id_.find(pid); it != custom_pack_ptrs_by_id_.end()) {
+            pack_ptrs = it->second;
+            for (const void* p : pack_ptrs) retained_custom_pack_ptrs_.erase(p);
+            custom_pack_ptrs_by_id_.erase(it);
+        }
+        custom_pack_ids_.erase(pid);
+        registered_packs_.erase(pid);
+        unmount_pack_cover_vfs_locked(pid);
+        restore_queue_.erase(
+            std::remove_if(restore_queue_.begin(), restore_queue_.end(),
+                           [&](const LiveSongSpec& s) { return s.pack_id == pid; }),
+            restore_queue_.end());
+    }
+    if (catalog_) catalog_->set_custom_pack_category(pid, "");
+
+    void* list = current_native_catalogue();
+    if (hooks_installed_ && file_utils_hooked_ && list) {
+        const auto& b = bindings_.get();
+        const auto& lc = b.live_catalog;
+        auto& packs_order = mem_at<PointerVector>(list, lc.packs_order_vector_offset);
+        auto& packs_by_id = mem_at<RbTree>(list, lc.packs_by_id_tree_offset);
+        size_t pack_count = 0;
+        if (safe_vector_size(packs_order, 4096, &pack_count)) {
+            std::vector<void*> remaining;
+            remaining.reserve(pack_count);
+            for (size_t i = 0; i < pack_count; ++i) {
+                void* p = packs_order.begin[i];
+                std::string cur_id;
+                const bool id_match = read_host_string(bindings::PackView(p, b).id_ptr(), &cur_id) && cur_id == pid;
+                if (id_match || pack_ptrs.count(p) != 0) continue;
+                remaining.push_back(p);
+            }
+            if (remaining.size() != pack_count) {
+                PointerVector new_vec{};
+                if (!remaining.empty()) {
+                    void* raw = host_operator_new_ ? host_operator_new_(remaining.size() * sizeof(void*))
+                                                   : ::operator new(remaining.size() * sizeof(void*));
+                    new_vec.begin = static_cast<void**>(raw);
+                    std::copy(remaining.begin(), remaining.end(), new_vec.begin);
+                    new_vec.end = new_vec.capacity = new_vec.begin + remaining.size();
+                }
+                RbTree new_pack_tree{};
+                for (size_t i = 0; i < remaining.size(); ++i) {
+                    bindings::PackView pv(remaining[i], b);
+                    pv.set_ordinal(static_cast<uint32_t>(i + 1));
+                    std::string rid;
+                    if (read_host_string(pv.id_ptr(), &rid)) {
+                        HostPair pair(rid, remaining[i]);
+                        reinterpret_cast<void* (*)(void*, const void*, const void*)>(
+                            native_helpers_.pack_id_insert)(&new_pack_tree, &pair, &pair);
+                    }
+                }
+                std::lock_guard lock(data_mutex_);
+                auto old = std::make_unique<RetiredIndices>();
+                old->order = packs_order;
+                move_rbtree(old->ids, packs_by_id);
+                packs_order = new_vec;
+                move_rbtree(packs_by_id, new_pack_tree);
+                retired_indices_.push_back(std::move(old));
+                ++index_swaps_;
+            }
+        }
+        {
+            std::lock_guard lock(view_mutex_);
+            if (selected_pack_ && pack_ptrs.count(selected_pack_) != 0) {
+                selected_pack_ = nullptr;
+            }
+            if (last_view_.pack && pack_ptrs.count(last_view_.pack) != 0) {
+                last_view_.pack = nullptr;
+            }
+        }
+        (void)refresh_song_list_gl();
+    }
+    log(ARK_LOG_INFO, "Hot-unregistered live Pack '" + pid + "'");
+    return true;
+}
+
+bool LiveCatalogService::hot_update_pack(const LivePackUpdateSpec& patch, std::string* out_error) {
+    return run_on_gl_thread([this, patch](std::string* err) {
+        return hot_update_pack_gl(patch, err);
+    }, out_error);
+}
+
+bool LiveCatalogService::hot_update_pack_gl(const LivePackUpdateSpec& patch, std::string* out_error) {
+    if (patch.pack_id.empty() || is_reserved_official_pack_id(patch.pack_id)) {
+        if (out_error) *out_error = "Refused: cannot update official or reserved pack_id";
+        return false;
+    }
+    LivePackSpec updated;
+    {
+        std::lock_guard lock(data_mutex_);
+        auto pit = registered_packs_.find(patch.pack_id);
+        if (pit == registered_packs_.end()) {
+            if (out_error) *out_error = "Custom pack '" + patch.pack_id + "' is not hot-registered";
+            return false;
+        }
+        if (!patch.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+            pit->second.owner_mod_id != patch.owner_mod_id) {
+            if (out_error) *out_error = "Refused: pack '" + patch.pack_id + "' is owned by another mod";
+            return false;
+        }
+        updated = pit->second;
+    }
+
+    const bool json_changed = !patch.pack_json.empty() && patch.pack_json != updated.pack_json;
+    if (!patch.pack_json.empty()) {
+        auto normalized = normalize_live_pack_json(patch.pack_json, patch.pack_id, out_error);
+        if (!normalized) return false;
+        updated.pack_json = std::move(*normalized);
+    }
+    if (!patch.cover_path.empty()) updated.cover_path = patch.cover_path;
+    if (patch.custom_category.has_value()) updated.custom_category = *patch.custom_category;
+    if (!patch.after_pack_id.empty()) updated.after_pack_id = patch.after_pack_id;
+    if (!patch.before_pack_id.empty()) updated.before_pack_id = patch.before_pack_id;
+
+    {
+        std::lock_guard lock(data_mutex_);
+        registered_packs_[updated.pack_id] = updated;
+        if (!patch.cover_path.empty()) {
+            mount_pack_cover_vfs_locked(updated.pack_id, updated.cover_path);
+        }
+    }
+    if (catalog_ && patch.custom_category.has_value()) {
+        catalog_->set_custom_pack_category(updated.pack_id, *patch.custom_category);
+    }
+    if (!patch.cover_path.empty() && invalidate_pack_cover_cache_) invalidate_pack_cover_cache_();
+
+    void* list = current_native_catalogue();
+    if (!hooks_installed_ || !file_utils_hooked_ || !list) {
+        return true;
+    }
+
+    const auto& b = bindings_.get();
+    const auto& lc = b.live_catalog;
+    auto& packs_order = mem_at<PointerVector>(list, lc.packs_order_vector_offset);
+    auto& packs_by_id = mem_at<RbTree>(list, lc.packs_by_id_tree_offset);
+    size_t pack_count = 0;
+    if (!safe_vector_size(packs_order, 4096, &pack_count)) {
+        if (out_error) *out_error = "Native packs_order layout mismatch";
+        return false;
+    }
+
+    if (json_changed) {
+        auto temp = std::make_unique<TempCatalogue>();
+        reinterpret_cast<void (*)(void*)>(native_helpers_.catalogue_ctor)(temp->bytes);
+        const std::string doc = wrap_json_array_doc(updated.pack_json, "packs");
+        const std::string* prev = temp_packlist_override();
+        temp_packlist_override() = &doc;
+        reinterpret_cast<void (*)(void*)>(native_helpers_.pack_parser)(temp->bytes);
+        temp_packlist_override() = prev;
+
+        void* parsed_node = rbtree_find_string(
+            mem_at_const<RbTree>(temp->bytes, lc.packs_by_id_tree_offset), updated.pack_id);
+        if (!parsed_node) {
+            if (out_error) *out_error = "Native pack parser failed on updated pack_json";
+            return false;
+        }
+        void* new_pack_ptr = mem_at<void*>(parsed_node, 56);
+        std::lock_guard lock(data_mutex_);
+        retained_catalogues_.push_back(std::move(temp));
+        created_custom_pack_ptrs_.insert(new_pack_ptr);
+        retained_custom_pack_ptrs_.insert(new_pack_ptr);
+        custom_pack_ptrs_by_id_[updated.pack_id].insert(new_pack_ptr);
+
+        for (size_t i = 0; i < pack_count; ++i) {
+            std::string cur_id;
+            if (read_host_string(bindings::PackView(packs_order.begin[i], b).id_ptr(), &cur_id) &&
+                cur_id == updated.pack_id) {
+                packs_order.begin[i] = new_pack_ptr;
+                break;
+            }
+        }
+        if (void* existing = rbtree_find_string(packs_by_id, updated.pack_id)) {
+            mem_at<void*>(existing, 56) = new_pack_ptr;
+        }
+        for (const auto& [_, rec] : active_songs_) {
+            if (rec && rec->native_song && rec->spec.pack_id == updated.pack_id) {
+                bindings::SongView(rec->native_song, b).set_pack(new_pack_ptr);
+            }
+        }
+    }
+
+    if (!patch.after_pack_id.empty() || !patch.before_pack_id.empty()) {
+        (void)hot_register_pack_gl(updated, out_error);
+    }
+    (void)refresh_song_list_gl();
+    return true;
+}
+
+bool LiveCatalogService::move_custom_song(std::string_view owner_mod_id,
+                                          std::string_view song_id,
+                                          std::string_view target_pack_id,
+                                          std::string* out_error) {
+    const std::string owner_copy(owner_mod_id);
+    const std::string sid_copy(song_id);
+    const std::string pid_copy(target_pack_id);
+    return run_on_gl_thread([this, owner_copy, sid_copy, pid_copy](std::string* err) {
+        return move_custom_song_gl(owner_copy, sid_copy, pid_copy, err);
+    }, out_error);
+}
+
+bool LiveCatalogService::move_custom_song_gl(std::string_view owner_mod_id,
+                                             std::string_view song_id,
+                                             std::string_view target_pack_id,
+                                             std::string* out_error) {
+    if (song_id.empty() || is_official_song_id(song_id)) {
+        if (out_error) *out_error = "Refused: cannot move an official song";
+        return false;
+    }
+    if (target_pack_id.empty() || is_reserved_official_pack_id(target_pack_id)) {
+        if (out_error) *out_error = "Refused: target pack must be a non-official custom pack";
+        return false;
+    }
+
+    const std::string sid(song_id);
+    const std::string tpid(target_pack_id);
+    std::shared_ptr<RetainedSong> rec;
+    {
+        std::lock_guard lock(data_mutex_);
+        auto sit = active_songs_.find(sid);
+        if (sit == active_songs_.end() || !sit->second) {
+            if (out_error) *out_error = "Song '" + sid + "' is not hot-registered";
+            return false;
+        }
+        if (!owner_mod_id.empty() && !sit->second->spec.owner_mod_id.empty() &&
+            sit->second->spec.owner_mod_id != owner_mod_id) {
+            if (out_error) *out_error = "Refused: song '" + sid + "' is owned by another mod";
+            return false;
+        }
+        if (registered_packs_.find(tpid) == registered_packs_.end()) {
+            if (out_error) *out_error = "Target custom pack '" + tpid + "' is not hot-registered";
+            return false;
+        }
+        rec = sit->second;
+    }
+
+    auto rewritten_json = rewrite_live_song_pack_json(rec->spec.song_json, sid, tpid, out_error);
+    if (!rewritten_json) return false;
+
+    void* list = current_native_catalogue();
+    if (hooks_installed_ && file_utils_hooked_ && list && rec->native_song) {
+        const auto& b = bindings_.get();
+        const auto& lc = b.live_catalog;
+        auto& packs_by_id = mem_at<RbTree>(list, lc.packs_by_id_tree_offset);
+        bool corrupt = false;
+        void* pack_node = rbtree_find_string(packs_by_id, tpid, &corrupt);
+        if (!pack_node || corrupt) {
+            if (out_error) *out_error = "Target custom pack '" + tpid + "' not present in live PackList";
+            return false;
+        }
+        void* target_pack_ptr = mem_at<void*>(pack_node, 56);
+        bindings::SongView(rec->native_song, b).set_pack(target_pack_ptr);
+    }
+
+    {
+        std::lock_guard lock(data_mutex_);
+        rec->spec.pack_id = tpid;
+        rec->spec.song_json = std::move(*rewritten_json);
+    }
+    if (hooks_installed_ && list) {
+        (void)refresh_song_list_gl();
+    }
+    log(ARK_LOG_INFO, "Moved custom Song '" + sid + "' to Pack '" + tpid + "'");
+    return true;
+}
+
+bool LiveCatalogService::set_pack_cover(std::string_view owner_mod_id,
+                                        std::string_view pack_id,
+                                        std::string_view host_image_path,
+                                        std::string* out_error) {
+    const std::string owner_copy(owner_mod_id);
+    const std::string pid_copy(pack_id);
+    const std::string img_copy(host_image_path);
+    return run_on_gl_thread([this, owner_copy, pid_copy, img_copy](std::string* err) {
+        return set_pack_cover_gl(owner_copy, pid_copy, img_copy, err);
+    }, out_error);
+}
+
+bool LiveCatalogService::set_pack_cover_gl(std::string_view owner_mod_id,
+                                           std::string_view pack_id,
+                                           std::string_view host_image_path,
+                                           std::string* out_error) {
+    if (pack_id.empty() || is_reserved_official_pack_id(pack_id)) {
+        if (out_error) *out_error = "Refused: cannot override cover for official or reserved pack_id";
+        return false;
+    }
+    const std::string pid(pack_id);
+    {
+        std::lock_guard lock(data_mutex_);
+        auto pit = registered_packs_.find(pid);
+        if (pit == registered_packs_.end()) {
+            if (out_error) *out_error = "Custom pack '" + pid + "' is not hot-registered";
+            return false;
+        }
+        if (!owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+            pit->second.owner_mod_id != owner_mod_id) {
+            if (out_error) *out_error = "Refused: pack '" + pid + "' is owned by another mod";
+            return false;
+        }
+        pit->second.cover_path.assign(host_image_path);
+        mount_pack_cover_vfs_locked(pid, host_image_path);
+    }
+    if (invalidate_pack_cover_cache_) invalidate_pack_cover_cache_();
     return true;
 }
 
@@ -1596,25 +2235,35 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             }
         }
 
-        if (!spec.background_filename.empty()) {
-            const std::string key = "custombg_" + spec.song_id + "_" + spec.revision;
-            auto set_bg_field = [&](bindings::GameStdString* gs) {
+        if (!spec.background_filename.empty() || !spec.background_files.empty()) {
+            auto set_bg_field = [&](bindings::GameStdString* gs, const std::string& key) {
                 GameStdStringBridge::destroy(gs);
                 GameStdStringBridge::init_from_view(gs, key);
             };
-            set_bg_field(sview.bg_ptr());
-            std::string inv;
-            if (read_host_string(sview.bg_inverse_ptr(), &inv) &&
-                has_prefix(inv, "custombg_" + spec.song_id)) {
-                set_bg_field(sview.bg_inverse_ptr());
+            if (!spec.background_filename.empty()) {
+                const std::string key = "custombg_" + spec.song_id + "_" + spec.revision;
+                set_bg_field(sview.bg_ptr(), key);
+                std::string inv;
+                if (read_host_string(sview.bg_inverse_ptr(), &inv) &&
+                    has_prefix(inv, "custombg_" + spec.song_id)) {
+                    set_bg_field(sview.bg_inverse_ptr(), key);
+                }
             }
             for (uint32_t rc = 0; rc < 5; ++rc) {
                 if (const auto diff = sview.difficulty_at(rc)) {
-                    set_bg_field(diff.bg_ptr());
-                    std::string dinv;
-                    if (read_host_string(diff.bg_inverse_ptr(), &dinv) &&
-                        has_prefix(dinv, "custombg_" + spec.song_id)) {
-                        set_bg_field(diff.bg_inverse_ptr());
+                    std::string dkey;
+                    if (spec.background_files.count(static_cast<int32_t>(rc)) != 0) {
+                        dkey = "custombg_" + spec.song_id + "_" + spec.revision + "_d" + std::to_string(rc);
+                    } else if (!spec.background_filename.empty()) {
+                        dkey = "custombg_" + spec.song_id + "_" + spec.revision;
+                    }
+                    if (!dkey.empty()) {
+                        set_bg_field(diff.bg_ptr(), dkey);
+                        std::string dinv;
+                        if (read_host_string(diff.bg_inverse_ptr(), &dinv) &&
+                            has_prefix(dinv, "custombg_" + spec.song_id)) {
+                            set_bg_field(diff.bg_inverse_ptr(), dkey);
+                        }
                     }
                 }
             }
@@ -2016,6 +2665,8 @@ bool LiveCatalogService::refresh_song_list_gl() {
     LastListView view;
     {
         std::lock_guard lock(view_mutex_);
+        // Navigation can retain the list node after the screen has exited.
+        if (!active_song_select_scene_) return false;
         view = last_view_;
     }
     if (!view.self) return false;
@@ -2045,7 +2696,12 @@ bool LiveCatalogService::refresh_song_list_gl() {
             std::lock_guard lock(data_mutex_);
             auto it = retained_songs_by_ptr_.find(song);
             if (it != retained_songs_by_ptr_.end() && it->second) {
-                rc = it->second->spec.rating_class;
+                const uint32_t mask = effective_declared_mask(it->second->spec);
+                if (view.rc <= 4 && (mask & (1u << view.rc)) != 0) {
+                    rc = static_cast<int32_t>(view.rc);
+                } else {
+                    rc = it->second->spec.rating_class;
+                }
             }
         }
         if (rc < 0) {
@@ -2271,6 +2927,7 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
             restore_queue_.end());
         for (auto pit = registered_packs_.begin(); pit != registered_packs_.end();) {
             if (pit->second.owner_mod_id == mod_id) {
+                unmount_pack_cover_vfs_locked(pit->first);
                 custom_pack_ids_.erase(pit->first);
                 auto ptrs_it = custom_pack_ptrs_by_id_.find(pit->first);
                 if (ptrs_it != custom_pack_ptrs_by_id_.end()) {
@@ -2341,48 +2998,102 @@ std::vector<std::string> LiveCatalogService::list_live_custom_pack_ids() const {
     return ids;
 }
 
+std::optional<std::string> LiveCatalogService::resolve_custom_aff_path(
+    std::string_view song_id, int32_t rating_class) const {
+    std::lock_guard lock(data_mutex_);
+    auto it = active_songs_.find(std::string(song_id));
+    if (it == active_songs_.end() || !it->second) return std::nullopt;
+    const auto& s = it->second->spec;
+    return join_path(s.directory, resolve_aff_file_for_rc(s, rating_class));
+}
+
+std::optional<std::string> LiveCatalogService::resolve_custom_jacket_path(
+    std::string_view song_id, int32_t rating_class, bool small_img) const {
+    std::lock_guard lock(data_mutex_);
+    auto it = active_songs_.find(std::string(song_id));
+    if (it == active_songs_.end() || !it->second) return std::nullopt;
+    const auto& s = it->second->spec;
+    return join_path(s.directory, resolve_jacket_file_for_rc(s, rating_class, small_img));
+}
+
+std::optional<std::string> LiveCatalogService::resolve_custom_audio_path(
+    std::string_view song_id, int32_t rating_class, bool preview) const {
+    std::lock_guard lock(data_mutex_);
+    auto it = active_songs_.find(std::string(song_id));
+    if (it == active_songs_.end() || !it->second) return std::nullopt;
+    const auto& s = it->second->spec;
+    return join_path(s.directory, resolve_audio_file_for_rc(s, rating_class, preview));
+}
+
+std::optional<std::string> LiveCatalogService::get_custom_song_pack_id(std::string_view song_id) const {
+    std::lock_guard lock(data_mutex_);
+    auto it = active_songs_.find(std::string(song_id));
+    if (it == active_songs_.end() || !it->second) return std::nullopt;
+    return it->second->spec.pack_id;
+}
+
 /* ==================== Scoped Custom-Song Native Hook Handlers ==================== */
 
 bool LiveCatalogService::handle_get_string_override(std::string_view /*path*/, std::string* /*out_text*/) const {
     return false;
 }
 
-bool LiveCatalogService::handle_aff_path(void* song, uint32_t /*rating_class*/, std::string* out_path) const {
+bool LiveCatalogService::handle_pack_image_path(void* pack, std::string* out_path) const {
+    if (!pack || !out_path) return false;
+    const auto id = bindings::PackView(pack, bindings_.get()).id_view();
+    if (!id) return false;
+    std::lock_guard lock(data_mutex_);
+    if (!created_custom_pack_ptrs_.contains(pack)) return false;
+    const auto entry = registered_packs_.find(std::string(*id));
+    if (entry == registered_packs_.end() || entry->second.cover_path.empty()) return false;
+    *out_path = entry->second.cover_path;
+    return true;
+}
+
+bool LiveCatalogService::is_registered_custom_pack(std::string_view pack_id) const {
+    if (is_reserved_official_pack_id(pack_id)) return false;
+    std::lock_guard lock(data_mutex_);
+    const std::string id(pack_id);
+    return custom_pack_ids_.contains(id) && registered_packs_.contains(id);
+}
+
+bool LiveCatalogService::native_pack_cover_available() const noexcept {
+    return slots_ && slots_->pack_image_path.valid();
+}
+
+bool LiveCatalogService::native_pack_click_fallback_available() const noexcept {
+    return slots_ && slots_->pack_click.valid() && slots_->pack_songs.valid();
+}
+
+bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std::string* out_path) const {
     if (!song || !out_path) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
     const auto& s = it->second->spec;
-    const std::string aff = s.aff_filename.empty()
-                                ? (std::to_string(s.rating_class) + ".aff")
-                                : s.aff_filename;
-    *out_path = join_path(s.directory, aff);
+    *out_path = join_path(s.directory, resolve_aff_file_for_rc(s, static_cast<int32_t>(rating_class)));
     return !out_path->empty();
 }
 
-bool LiveCatalogService::handle_jacket_path(void* song, uint32_t /*rating_class*/,
+bool LiveCatalogService::handle_jacket_path(void* song, uint32_t rating_class,
                                             bool small_img, std::string* out_path) const {
     if (!song || !out_path) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
     const auto& s = it->second->spec;
-    const std::string& chosen = (small_img && !s.small_jacket_filename.empty())
-                                    ? s.small_jacket_filename
-                                    : (s.jacket_filename.empty() ? std::string("base.jpg") : s.jacket_filename);
-    *out_path = join_path(s.directory, chosen);
+    *out_path = join_path(s.directory, resolve_jacket_file_for_rc(s, static_cast<int32_t>(rating_class), small_img));
     return !out_path->empty();
 }
 
-bool LiveCatalogService::handle_audio_path(void* song, uint32_t /*rating_class*/,
-                                           bool /*preview*/, std::string* out_path) const {
+bool LiveCatalogService::handle_audio_path(void* song, uint32_t rating_class,
+                                           bool preview, std::string* out_path) const {
     if (!song || !out_path) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
     const auto& s = it->second->spec;
-    const std::string audio = s.audio_filename.empty() ? "base.ogg" : s.audio_filename;
-    *out_path = join_path(s.directory, audio);
+    *out_path = join_path(s.directory, resolve_audio_file_for_rc(s, static_cast<int32_t>(rating_class), preview));
     return !out_path->empty();
 }
 
@@ -2506,18 +3217,19 @@ void LiveCatalogService::handle_cell_update_post(void* cell, void* song, int32_t
 
 void LiveCatalogService::handle_list_update_pre(void* self) {
     if (!self) return;
-    void* sel_pack = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
     std::lock_guard lock(view_mutex_);
-    selected_pack_ = sel_pack;
+    if (active_song_select_scene_) {
+        selected_pack_ = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
+    }
 }
 
 void LiveCatalogService::handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,
                                                  uint32_t group, uint32_t sort, int32_t special,
                                                  void* /*pack*/, bool flag, int32_t order) {
     if (!self) return;
-    void* sel_pack = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
-
     std::lock_guard lock(view_mutex_);
+    if (!active_song_select_scene_) return;
+    void* sel_pack = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
     selected_pack_ = sel_pack;
     last_view_.self = self;
     last_view_.rc = rc;

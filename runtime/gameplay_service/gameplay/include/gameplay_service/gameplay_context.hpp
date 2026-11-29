@@ -33,6 +33,7 @@
 namespace ark::runtime {
 
 class IChartPipelinePort;
+class IGameplayTimingPort;
 class ITouchRouterPort;
 
 struct LiveNoteSnapshot {
@@ -147,6 +148,7 @@ public:
     void bind_chart_pipeline(IChartPipelinePort* pipeline) noexcept { chart_pipeline_ = pipeline; }
     void bind_input_delegate(IGameplayInputDelegate* input) noexcept override { input_delegate_ = input; }
     void bind_touch_router(ITouchRouterPort* router) noexcept { touch_router_ = router; }
+    void bind_timing(IGameplayTimingPort* timing) noexcept { timing_ = timing; }
     void set_note_vtables(uintptr_t tap_vt,
                           uintptr_t hold_vt,
                           uintptr_t arc_vt,
@@ -212,6 +214,11 @@ public:
 
     /* Gameplay preview controls run on the game thread for the attached scene. */
     bool seek_to_ms(int32_t target_ms, bool reset_notes = true, bool reset_score = false) override;
+    bool prepare_segment(int32_t start_ms, PrepareSegmentOptions opts = {}) override;
+    [[nodiscard]] static int32_t compute_segment_lead_start_ms(int32_t start_ms,
+                                                               int32_t lead_real_ms,
+                                                               float clock_rate,
+                                                               int32_t min_allowed_ms = -3000) noexcept;
     bool set_time_frozen(bool frozen, int32_t frozen_ms = -1);
     [[nodiscard]] bool is_time_frozen() const noexcept { return time_frozen_.load(std::memory_order_acquire); }
     bool set_finish_suppressed(bool suppressed);
@@ -236,6 +243,19 @@ public:
     bool set_hp(float new_hp) override;
     bool add_hp(float delta_hp) override;
     bool end_game(bool track_lost) override;
+    bool set_no_fail(bool enabled) override;
+    [[nodiscard]] bool is_no_fail() const override;
+    bool quit_to_song_select() override;
+    bool set_judgement_suppressed(bool judge, bool burst, bool hit_sfx) override;
+    enum class JudgementGate : uint8_t { Score = 1, Burst = 2, HitSfx = 4 };
+    void bind_judgement_gates(uint8_t available) noexcept { supported_judgement_gates_ = available; }
+    [[nodiscard]] bool has_judgement_gate(JudgementGate gate) const noexcept {
+        return (supported_judgement_gates_ & static_cast<uint8_t>(gate)) != 0;
+    }
+    [[nodiscard]] bool suppresses_judgement(JudgementGate gate, const void* score = nullptr) const;
+    using ArcSegmentSetStartFn = void (*)(void*, const bindings::RawVec3*);
+    void bind_arc_segment_set_start(ArcSegmentSetStartFn fn) noexcept { set_arc_segment_start_ = fn; }
+    void capture_arc_mesh_start(void* render);
     bool set_not_saved(bool force_not_saved) override;
 
     /* Live in-memory chart mutation, hot-rebuild & decoupled scroll-speed/timing adapters */
@@ -321,6 +341,7 @@ private:
     IChartPipelinePort* chart_pipeline_ = nullptr;
     IGameplayInputDelegate* input_delegate_ = nullptr;
     ITouchRouterPort* touch_router_ = nullptr;
+    IGameplayTimingPort* timing_ = nullptr;
     core::ILogger* logger_ = nullptr;
     bindings::BindingsHolder bindings_{};
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
@@ -339,6 +360,17 @@ private:
     BlankSandboxStateCallback blank_sandbox_cb_;
     mutable std::mutex mutex_;
     void* active_scene_ = nullptr;
+    std::optional<bool> original_no_fail_;
+    uint8_t supported_judgement_gates_ = 0;
+    std::atomic<uint8_t> judgement_gates_{0};
+    ArcSegmentSetStartFn set_arc_segment_start_ = nullptr;
+    struct ArcMeshStart {
+        void* logic_note = nullptr;
+        uint64_t revision = 0;
+        std::vector<std::pair<void*, bindings::RawVec3>> segments;
+    };
+    std::unordered_map<void*, ArcMeshStart> arc_mesh_starts_;
+    bool rewind_arc_mesh(void* render, void* logic_note);
     GameplayChartIdentity chart_identity_;
     std::string hud_jacket_override_;
     std::optional<SandboxLaunchOptions> pending_sandbox_;
@@ -409,8 +441,7 @@ private:
     float (*native_floor_position_)(const void* chart, int32_t time_ms, int32_t group) = nullptr;
     void (*native_register_judge_)(void* score_state, void* logic_note, int32_t judge_type,
                                    int32_t early_late, int32_t current_time_ms, int32_t touch_id) = nullptr;
-    /* Disassembly-verified 2-arg ARM64 signature for ScoreState::registerMiss @ 0x01262C38 */
-    void (*native_register_miss_)(void* score_state, void* logic_note) = nullptr;
+    void (*native_register_miss_)(void* score_state, void* logic_note, int32_t current_time_ms) = nullptr;
 
     struct ActiveFingerState {
         float x = 0.0f;

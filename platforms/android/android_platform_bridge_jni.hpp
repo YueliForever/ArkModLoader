@@ -4,6 +4,8 @@
 
 #include <string>
 
+#include "ark/core/vfs.hpp"
+
 namespace ark::core {
 class ILogger;
 } // namespace ark::core
@@ -19,5 +21,6 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
                                   std::string staging_root,
                                   core::ILogger* logger);
 void init_platform_bridge_activity(JavaVM* vm);
+core::VfsApkAssetLister make_android_apk_asset_lister(JavaVM* vm);
 
 } // namespace ark::android

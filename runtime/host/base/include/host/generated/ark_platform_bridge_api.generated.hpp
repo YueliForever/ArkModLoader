@@ -20,7 +20,10 @@ inline ArkPlatformBridgeAPI make_ArkPlatformBridgeAPI(
     decltype(ArkPlatformBridgeAPI::store_delete) store_delete,
     decltype(ArkPlatformBridgeAPI::store_gc) store_gc,
     decltype(ArkPlatformBridgeAPI::unregister_mod) unregister_mod,
-    decltype(ArkPlatformBridgeAPI::show_form) show_form) noexcept {
+    decltype(ArkPlatformBridgeAPI::show_form) show_form,
+    decltype(ArkPlatformBridgeAPI::show_toast) show_toast,
+    decltype(ArkPlatformBridgeAPI::process_image) process_image,
+    decltype(ArkPlatformBridgeAPI::render_placeholder_cover) render_placeholder_cover) noexcept {
     return {
         .api_version = ARK_PLATFORM_BRIDGE_API_VERSION,
         .struct_size = sizeof(ArkPlatformBridgeAPI),
@@ -38,6 +41,9 @@ inline ArkPlatformBridgeAPI make_ArkPlatformBridgeAPI(
         .store_gc = store_gc,
         .unregister_mod = unregister_mod,
         .show_form = show_form,
+        .show_toast = show_toast,
+        .process_image = process_image,
+        .render_placeholder_cover = render_placeholder_cover,
     };
 }
 

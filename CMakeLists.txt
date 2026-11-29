@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 1.0.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 1.1.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -509,6 +509,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_mod_isolation.cpp
         tests/test_binding_profiles.cpp
         tests/test_package_trust.cpp
+        tests/test_api_extensions.cpp
     )
     target_link_libraries(ark_test_sdk_audit PRIVATE ark_miniz)
 

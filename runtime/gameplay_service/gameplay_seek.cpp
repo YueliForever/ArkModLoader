@@ -9,10 +9,12 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <utility>
 
 #include "game/platform_bindings.hpp"
 #include "game/targets.hpp"
+#include "gameplay_service/timing_port.hpp"
 #include "registry_service/registry_port.hpp"
 #include "ui_service/touch_port.hpp"
 
@@ -302,7 +304,6 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
                 const float frac = std::clamp(static_cast<float>(target_ms - start_ms) / dur, 0.0f, 1.0f);
                 const float factor = enable ? (1.0f + 0.5f * frac) : (1.5f - 0.5f * frac);
                 gm.set_enwiden_cam_factor(factor);
-                gm.set_enwiden_cam_prev_factor(factor);
             } else if (sc_type == 6) {
                 // enwidenlanes (verified from 0x7e0518 & 0x14888dc..0x1488920)
                 const float dur = param1 > 0.0f ? param1 : 1.0f;
@@ -325,6 +326,12 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
         }
     }
 
+    // Force TrackLayer to commit the updated 6K camera width projection on the next frame
+    // by ensuring prev_factor differs from the newly recomputed factor.
+    const float final_cam_factor = gm.enwiden_cam_factor();
+    gm.set_enwiden_cam_prev_factor(final_cam_factor > 1.25f ? (final_cam_factor - 0.001f)
+                                                            : (final_cam_factor + 0.001f));
+
     // 3. Rewind timed visual action cursor (verified from 0x1435b68)
     if (const auto rq = sv.replay_queue()) {
         auto* q_begin = rq.vec_begin();
@@ -342,6 +349,66 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
     }
 }
 
+namespace {
+
+std::span<void* const> arc_mesh_segments(const bindings::RenderNoteView& render) {
+    const auto mesh = render.arc_mesh_child();
+    const auto* vector = mesh ? mesh.children_vector() : nullptr;
+    if (!vector) return {};
+    const auto* first = bindings::detail::read_mem<void* const*>(vector, 0);
+    const auto* last = bindings::detail::read_mem<void* const*>(vector, sizeof(void*));
+    const auto begin = reinterpret_cast<uintptr_t>(first);
+    const auto end = reinterpret_cast<uintptr_t>(last);
+    if (!begin || end < begin || (end - begin) % sizeof(void*) != 0 ||
+        (end - begin) / sizeof(void*) > 4096) return {};
+    return {first, (end - begin) / sizeof(void*)};
+}
+
+} // namespace
+
+void GameplayContext::capture_arc_mesh_start(void* render) {
+    if (!render || !set_arc_segment_start_ || sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread()) return;
+    const auto& b = bindings_.get();
+    const bindings::RenderNoteView view(render, b);
+    void* logic = view.logic_note();
+    if (!logic) return;
+    std::lock_guard lock(mutex_);
+    const auto existing = arc_mesh_starts_.find(render);
+    if (existing != arc_mesh_starts_.end() && existing->second.logic_note == logic &&
+        existing->second.revision == chart_revision_) return;
+    if (arc_mesh_starts_.size() >= 32768) return;
+    const auto segments = arc_mesh_segments(view);
+    if (segments.empty()) return;
+    ArcMeshStart start{logic, chart_revision_, {}};
+    start.segments.reserve(segments.size());
+    for (auto* node : segments) {
+        const auto value = bindings::ArcMeshSegmentView(node, b).start_position();
+        if (!value || !std::isfinite(value->x) || !std::isfinite(value->y) || !std::isfinite(value->z)) return;
+        start.segments.emplace_back(node, *value);
+    }
+    arc_mesh_starts_.insert_or_assign(render, std::move(start));
+}
+
+bool GameplayContext::rewind_arc_mesh(void* render, void* logic) {
+    if (!set_arc_segment_start_) return false;
+    const auto& b = bindings_.get();
+    const auto segments = arc_mesh_segments(bindings::RenderNoteView(render, b));
+    if (segments.empty()) return false;
+    std::lock_guard lock(mutex_);
+    const auto it = arc_mesh_starts_.find(render);
+    if (it == arc_mesh_starts_.end() || it->second.logic_note != logic || it->second.revision != chart_revision_ ||
+        it->second.segments.size() != segments.size()) return false;
+    const auto& original = it->second.segments;
+    for (size_t i = 0; i < segments.size(); ++i) {
+        if (segments[i] != original[i].first) return false;
+    }
+    for (const auto& [node, start] : original) {
+        set_arc_segment_start_(node, &start);
+        bindings::CocosNodeView(node, b).set_visible(true);
+    }
+    return true;
+}
+
 void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
                                                        int32_t target_ms,
                                                        const std::vector<void*>& notes) {
@@ -354,6 +421,7 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
     };
 
     // 1. Reset Hold & Arc hold-state flags and JudgePoint ticks >= target_ms
+    size_t restored_meshes = 0;
     for (void* note : notes) {
         if (!note) continue;
         const NoteKind kind = classify_logic_note(note);
@@ -361,6 +429,17 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
         const bindings::LogicLongNoteView lnv(note, b);
         const int32_t start = lnv.start_time_ms();
         const int32_t end = std::max(start, lnv.end_time_ms());
+        if (const auto render = lnv.render_note(); render) {
+            if (kind == NoteKind::Arc) {
+                render.arc_head_node().set_visible(false);
+                if (end >= target_ms && rewind_arc_mesh(render.raw(), note)) ++restored_meshes;
+            }
+            if (kind == NoteKind::Hold && end < target_ms) {
+                render.set_visible_field(false);
+                render.set_visible(false);
+            }
+        }
+        if (kind == NoteKind::Hold) lnv.set_hold_touched_flag(0);
         if (end < target_ms) continue;
 
         lnv.set_held_flag0(0);
@@ -380,6 +459,9 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
         }
     }
 
+    if (logger_ && restored_meshes) {
+        logger_->log(ARK_LOG_DEBUG, "GameplayContext", "Rewound " + std::to_string(restored_meshes) + " Arc meshes");
+    }
     const bindings::GameModelView gm(game, b);
     // 2. Reset LogicArcGroup lock/highlight/holding state
     if (const auto chart = gm.logic_chart()) {
@@ -512,29 +594,35 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
     const auto gm = sv.game_model();
     if (!gm) return false;
     const auto timeline = gm.timeline();
-    if (!timeline || !audio_ || !timeline.audio_started()) return false;
+    if (!timeline || !audio_) return false;
 
     std::optional<std::vector<void*>> notes;
     if (reset_notes) {
         notes = collect_chart_notes(gm.raw());
         if (!notes) return false;
-        std::lock_guard lock(mutex_);
-        custom_hold_activated_.clear();
     }
     void* score_state = reset_score ? gm.score_state().raw() : nullptr;
     if (reset_score && !score_state) return false;
 
-    const int32_t start_chart_ms = timeline.audio_start_chart_ms();
-    const int64_t audio_ms = static_cast<int64_t>(target_ms) - start_chart_ms;
-    if (audio_ms < 0 || audio_ms > std::numeric_limits<int32_t>::max()) return false;
     const bool steady_clock = timeline.use_override() != 0;
-    const int32_t old_raw_ms = timeline.raw_audio_ms();
     const int32_t offset_ms = timeline.audio_offset_ms();
     const int64_t chart_clock = static_cast<int64_t>(target_ms) + offset_ms;
     if (steady_clock && (chart_clock < std::numeric_limits<int32_t>::min() ||
                          chart_clock > std::numeric_limits<int32_t>::max())) return false;
-    if (!steady_clock && (audio_ms == 0 || start_chart_ms == std::numeric_limits<int32_t>::min())) return false;
-    if (!audio_->seek_gameplay_bgm(static_cast<int32_t>(audio_ms))) return false;
+    const bool needs_origin = !timeline.audio_started();
+    if (needs_origin && (!timing_ || !timing_->initialize_music_origin())) return false;
+    const int32_t start_chart_ms = timeline.audio_start_chart_ms();
+    const int32_t old_raw_ms = timeline.raw_audio_ms();
+    const int64_t audio_delta = static_cast<int64_t>(target_ms) - start_chart_ms;
+    const bool preroll = audio_delta < 0;
+    const int64_t audio_ms = std::max<int64_t>(0, audio_delta);
+    if (audio_ms > std::numeric_limits<int32_t>::max() ||
+        (preroll && !timeline.music_start_offset()) ||
+        (!steady_clock && (audio_ms == 0 || start_chart_ms == std::numeric_limits<int32_t>::min())) ||
+        !audio_->seek_gameplay_bgm(static_cast<int32_t>(audio_ms))) {
+        if (needs_origin) (void)audio_->set_bgm_paused(gm.is_paused(), 0);
+        return false;
+    }
 
     // Keep the native clock source. When it uses steady time, rebase its reference
     // by the change to the steady component, with the same 32-bit wrap as the game.
@@ -547,15 +635,26 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
                                  static_cast<uint32_t>(preroll_delta);
         timeline.set_start_mono_ms(static_cast<int32_t>(rebased));
         timeline.set_override_ms(static_cast<int32_t>(chart_clock));
+        timeline.set_audio_offset_ms(offset_ms);
     } else {
         timeline.set_audio_offset_ms(static_cast<int32_t>(-static_cast<int64_t>(start_chart_ms)));
     }
     timeline.set_raw_audio_ms(static_cast<int32_t>(audio_ms));
+    if (preroll) {
+        (void)audio_->set_bgm_paused(true, 0);
+        timeline.set_audio_started(0);
+    } else if (needs_origin && !gm.is_paused()) {
+        (void)audio_->set_bgm_paused(false, 0);
+    }
     if (gm.is_paused()) {
-        timeline.set_paused_time_base(start_chart_ms);
+        timeline.set_paused_time_base(preroll ? target_ms : start_chart_ms);
     }
 
     if (notes) {
+        {
+            std::lock_guard lock(mutex_);
+            custom_hold_activated_.clear();
+        }
         for (void* note : *notes) {
             if (tap_vt_ != 0 && classify_logic_note(note) == NoteKind::Unknown) continue;
             const bindings::LogicNoteView nv(note, b);
@@ -580,6 +679,120 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
 
     if (isolator_) {
         isolator_->mark_session_modified("seek_rewind");
+    }
+    return true;
+}
+
+int32_t GameplayContext::compute_segment_lead_start_ms(int32_t start_ms,
+                                                       int32_t lead_real_ms,
+                                                       float clock_rate,
+                                                       int32_t min_allowed_ms) noexcept {
+    const float rate = std::isfinite(clock_rate) ? std::clamp(clock_rate, 0.25f, 2.0f) : 1.0f;
+    const int32_t clamped_lead = std::clamp(lead_real_ms, 0, 15000);
+    const int64_t lead_chart_ms = static_cast<int64_t>(std::llround(static_cast<double>(clamped_lead) * rate));
+    const int64_t raw_target = static_cast<int64_t>(start_ms) - lead_chart_ms;
+    const int64_t clamped_target = std::max<int64_t>(min_allowed_ms, raw_target);
+    return static_cast<int32_t>(std::clamp<int64_t>(clamped_target, INT32_MIN, INT32_MAX));
+}
+
+bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions opts) {
+    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+        if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): requires ARK_SANDBOX_OFFLINE");
+        return false;
+    }
+
+    const auto& b = bindings_.get();
+    void* scene = active_scene();
+    const bindings::GameSceneView sv(scene, b);
+    if (!sv || is_blank_sandbox_mode() || sv.is_finished()) return false;
+    const auto gm = sv.game_model();
+    if (!gm) return false;
+    const auto timeline = gm.timeline();
+    if (!timeline) return false;
+
+    const float rate = timing_ ? timing_->clock_rate() : 1.0f;
+    const int32_t origin = timeline.audio_start_chart_ms();
+    const int32_t min_allowed = timeline.use_override() && timeline.music_start_offset()
+        ? std::min(-3000, origin)
+        : origin;
+    const int32_t seek_target = compute_segment_lead_start_ms(start_ms, opts.lead_real_ms, rate, min_allowed);
+
+    if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
+        return false;
+    }
+    if (opts.suppress_until_start && timing_) {
+        (void)timing_->set_note_hide_before_ms(start_ms);
+    }
+
+    if (opts.freeze_enwiden) {
+        if (auto notes = collect_chart_notes(gm.raw())) {
+            uintptr_t sc_vt = 0;
+            {
+                std::lock_guard lock(mutex_);
+                sc_vt = scene_ctrl_event_vt_;
+            }
+            if (sc_vt != 0) {
+                std::vector<void*> sc_events;
+                for (void* n : *notes) {
+                    if (n && bindings::LogicNoteView(n, b).vtable_ptr() == sc_vt) {
+                        sc_events.push_back(n);
+                    }
+                }
+                std::stable_sort(sc_events.begin(), sc_events.end(), [&](void* lhs, void* rhs) {
+                    return bindings::LogicNoteView(lhs, b).end_time_ms() <
+                           bindings::LogicNoteView(rhs, b).end_time_ms();
+                });
+                bool saw_cam = false;
+                bool saw_lane = false;
+                float target_cam_factor = 1.0f;
+                int32_t target_cam_enable = 0;
+                float target_lane_alpha = 0.0f;
+                int32_t target_lane_enable = 0;
+                for (void* ev : sc_events) {
+                    const bindings::LogicSceneControlView scv(ev, b);
+                    const int32_t sc_type = scv.control_type();
+                    if (sc_type != 5 && sc_type != 6) continue;
+                    const int32_t fire_ms = scv.end_time_ms();
+                    if (fire_ms > start_ms) continue;
+                    const float dur = scv.param1() > 0.0f ? scv.param1() : 1.0f;
+                    const int32_t enable = (scv.param2() != 0) ? 1 : 0;
+                    const float frac = std::clamp(
+                        static_cast<float>(start_ms - scv.start_time_ms()) / dur, 0.0f, 1.0f);
+                    if (sc_type == 5) {
+                        saw_cam = true;
+                        target_cam_enable = enable;
+                        target_cam_factor = enable ? (1.0f + 0.5f * frac) : (1.5f - 0.5f * frac);
+                    } else {
+                        saw_lane = true;
+                        target_lane_enable = enable;
+                        target_lane_alpha = enable ? frac : (1.0f - frac);
+                    }
+                    // Suppress intermediate enwiden transitions during lead-in so camera stays frozen at start_ms pose.
+                    scv.set_judged_flag(1);
+                }
+                if (saw_cam) {
+                    gm.set_enwiden_cam_start_ms(seek_target);
+                    gm.set_enwiden_cam_enable(target_cam_enable);
+                    gm.set_enwiden_cam_dur_ms(1.0f);
+                    gm.set_enwiden_cam_factor(target_cam_factor);
+                    gm.set_enwiden_cam_prev_factor(target_cam_factor > 1.25f ? (target_cam_factor - 0.001f)
+                                                                             : (target_cam_factor + 0.001f));
+                }
+                if (saw_lane) {
+                    gm.set_enwiden_lane_start_ms(seek_target);
+                    gm.set_enwiden_lane_enable(target_lane_enable);
+                    gm.set_enwiden_lane_dur_ms(1.0f);
+                    gm.set_extra_lanes_alpha(target_lane_alpha);
+                }
+            }
+        }
+    }
+
+    if (opts.pause_after) {
+        (void)set_time_frozen(true, seek_target);
+    }
+    if (isolator_) {
+        isolator_->mark_session_modified("prepare_segment");
     }
     return true;
 }

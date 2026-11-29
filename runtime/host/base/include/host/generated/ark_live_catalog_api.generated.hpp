@@ -21,7 +21,11 @@ inline ArkLiveCatalogAPI make_ArkLiveCatalogAPI(
     decltype(ArkLiveCatalogAPI::unregister_collision_notice) unregister_collision_notice,
     decltype(ArkLiveCatalogAPI::unregister_mod) unregister_mod,
     decltype(ArkLiveCatalogAPI::hot_register_songs_batch) hot_register_songs_batch,
-    decltype(ArkLiveCatalogAPI::hot_unregister_songs_batch) hot_unregister_songs_batch) noexcept {
+    decltype(ArkLiveCatalogAPI::hot_unregister_songs_batch) hot_unregister_songs_batch,
+    decltype(ArkLiveCatalogAPI::hot_unregister_pack) hot_unregister_pack,
+    decltype(ArkLiveCatalogAPI::hot_update_pack) hot_update_pack,
+    decltype(ArkLiveCatalogAPI::move_custom_song) move_custom_song,
+    decltype(ArkLiveCatalogAPI::set_pack_cover) set_pack_cover) noexcept {
     return {
         .api_version = ARK_LIVE_CATALOG_API_VERSION,
         .struct_size = sizeof(ArkLiveCatalogAPI),
@@ -40,6 +44,10 @@ inline ArkLiveCatalogAPI make_ArkLiveCatalogAPI(
         .unregister_mod = unregister_mod,
         .hot_register_songs_batch = hot_register_songs_batch,
         .hot_unregister_songs_batch = hot_unregister_songs_batch,
+        .hot_unregister_pack = hot_unregister_pack,
+        .hot_update_pack = hot_update_pack,
+        .move_custom_song = move_custom_song,
+        .set_pack_cover = set_pack_cover,
     };
 }
 

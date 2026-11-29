@@ -9,13 +9,13 @@
 | :--- | :---: | :--- |
 | Runtime single-source targets | **35** (5 infra, 27 kernel, 0 in-process ext, 3 composition) | `runtime/**/module.yaml` |
 | Runtime kernel modules | **27** (0 in-process extensions) | `runtime/**/module.yaml` |
-| Declared narrow service ports | **26** | `runtime/**/module.yaml` |
+| Declared narrow service ports | **27** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **6** | `extensions/*/mod.json` |
 | SDK IDL domains | **24** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
-| Public C-ABI headers / structs / enums | **22** / **98** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
+| Public C-ABI headers / structs / enums | **23** / **108** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **44** / **720** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **44** / **757** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **12** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **3** | `bindings/profiles/*.facts.json` |
@@ -24,9 +24,9 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 193 | 167 | 335 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 193 | 167 | 335 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` | 193 | 167 | 335 | 4 |
+| `android-arm64-74c3213a` | `6.x-baseline` | 201 | 168 | 342 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 201 | 168 | 342 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` | 201 | 168 | 342 | 4 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -38,12 +38,13 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **133** across **14** suites
+- **Per-test CTest registrations**: **140** across **15** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **25**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
+| `api_extensions` | 7 |
 | `audio_catalog` | 7 |
 | `binding_profiles` | 10 |
 | `configuration` | 4 |

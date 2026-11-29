@@ -13,7 +13,7 @@ extern "C" {
 
 #define ARK_LIVE_CATALOG_API_MOD_ID "ark"
 #define ARK_LIVE_CATALOG_API_NAME "live_catalog"
-#define ARK_LIVE_CATALOG_API_VERSION 0x00010001u
+#define ARK_LIVE_CATALOG_API_VERSION 0x00010002u
 
 typedef struct ArkLivePackSpec {
     const char* pack_id;
@@ -73,6 +73,10 @@ typedef struct ArkLiveCatalogAPI {
     void (*unregister_mod)(const char* owner_mod_id);
     size_t (*hot_register_songs_batch)(const char* owner_mod_id, const ArkLiveSongSpec* specs, size_t count, char* out_first_err, size_t out_first_err_cap);
     size_t (*hot_unregister_songs_batch)(const char* const* song_ids, size_t count, char* out_first_err, size_t out_first_err_cap);
+    int32_t (*hot_unregister_pack)(const char* owner_mod_id, const char* pack_id, int32_t cascade_songs, char* out_err, size_t out_err_cap);
+    int32_t (*hot_update_pack)(const char* owner_mod_id, const ArkLivePackSpec* spec, const char* cover_path, const char* custom_category, char* out_err, size_t out_err_cap);
+    int32_t (*move_custom_song)(const char* owner_mod_id, const char* song_id, const char* target_pack_id, char* out_err, size_t out_err_cap);
+    int32_t (*set_pack_cover)(const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap);
 } ArkLiveCatalogAPI;
 
 #ifdef __cplusplus

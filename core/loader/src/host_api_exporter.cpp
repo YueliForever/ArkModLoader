@@ -244,6 +244,106 @@ HostApiExporter::HostApiExporter() {
         return self->vfs().unmount_directory(rec->mod_id, virtual_prefix ? virtual_prefix : "");
     };
 
+    host_vfs_api_.add_rewrite_rule = [](const ArkModContext* ctx,
+                                        const ArkVfsRewriteRuleSpec* spec,
+                                        char* out_err,
+                                        size_t out_err_cap) -> uint64_t {
+        auto copy_err = [&](std::string_view msg) {
+            if (!out_err || out_err_cap == 0) return;
+            const size_t n = std::min(msg.size(), out_err_cap - 1);
+            if (n > 0) std::memcpy(out_err, msg.data(), n);
+            out_err[n] = '\0';
+        };
+        auto* self = ArkLoader::active_instance();
+        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        if (!rec || (rec->capabilities & ARK_CAP_VFS_OVERLAY) == 0) {
+            copy_err("Missing vfs_overlay capability");
+            return 0;
+        }
+        if (!spec || spec->struct_size < sizeof(ArkVfsRewriteRuleSpec) || !spec->pattern || !spec->target) {
+            copy_err("Invalid ArkVfsRewriteRuleSpec");
+            return 0;
+        }
+        std::string owner = rec->mod_id;
+        if (spec->scope && spec->scope[0] != '\0') {
+            if (!self->contexts().register_scoped_vfs_owner(ctx, spec->scope, owner)) {
+                copy_err("Invalid VFS scope");
+                return 0;
+            }
+        }
+        VfsRewriteRuleSpec native;
+        native.mod_id = std::move(owner);
+        native.priority = spec->priority;
+        native.match_mode = spec->match_mode <= 2
+                                ? static_cast<VfsRewriteMatchMode>(spec->match_mode)
+                                : VfsRewriteMatchMode::Glob;
+        native.pattern = spec->pattern;
+        native.target = spec->target;
+        if (spec->excludes && spec->exclude_count > 0) {
+            native.excludes.reserve(spec->exclude_count);
+            for (size_t i = 0; i < spec->exclude_count; ++i) {
+                if (spec->excludes[i] && spec->excludes[i][0] != '\0') {
+                    native.excludes.emplace_back(spec->excludes[i]);
+                }
+            }
+        }
+        if (spec->scene_filters && spec->scene_filter_count > 0) {
+            native.scene_filters.reserve(spec->scene_filter_count);
+            for (size_t i = 0; i < spec->scene_filter_count; ++i) {
+                if (spec->scene_filters[i] && spec->scene_filters[i][0] != '\0') {
+                    native.scene_filters.emplace_back(spec->scene_filters[i]);
+                }
+            }
+        }
+        std::string err;
+        const uint64_t id = self->vfs().add_rewrite_rule(std::move(native), &err);
+        if (id == 0 && !err.empty()) copy_err(err);
+        return id;
+    };
+
+    host_vfs_api_.remove_rewrite_rule = [](const ArkModContext* ctx, uint64_t rule_id) -> bool {
+        auto* self = ArkLoader::active_instance();
+        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        if (!rec || (rec->capabilities & ARK_CAP_VFS_OVERLAY) == 0) {
+            return false;
+        }
+        return self->vfs().remove_rewrite_rule(rec->mod_id, rule_id);
+    };
+
+    host_vfs_api_.clear_rewrite_scope = [](const ArkModContext* ctx, const char* sub_owner) -> size_t {
+        auto* self = ArkLoader::active_instance();
+        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        if (!rec || (rec->capabilities & ARK_CAP_VFS_OVERLAY) == 0) {
+            return 0;
+        }
+        if (!sub_owner || sub_owner[0] == '\0') {
+            return self->vfs().clear_rewrite_scope(rec->mod_id);
+        }
+        return self->vfs().clear_rewrite_scope(rec->mod_id + ":" + std::string(sub_owner));
+    };
+
+    host_vfs_api_.list_assets = [](const char* virtual_prefix,
+                                   bool recursive,
+                                   bool include_apk,
+                                   bool include_vfs,
+                                   ArkVfsAssetVisitor visitor,
+                                   void* user_data) -> size_t {
+        auto* self = ArkLoader::active_instance();
+        if (!self) return 0;
+        VfsListOptions opts;
+        opts.recursive = recursive;
+        opts.include_apk = include_apk;
+        opts.include_vfs = include_vfs;
+        const auto items = self->vfs().list_assets(virtual_prefix ? virtual_prefix : "", opts);
+        if (!visitor) return items.size();
+        size_t visited = 0;
+        for (const auto& item : items) {
+            ++visited;
+            if (!visitor(item.c_str(), user_data)) break;
+        }
+        return visited;
+    };
+
     /* Layered Host ModBus Service 2: ark:lifecycle (ArkHostLifecycleAPI) */
     host_lifecycle_api_ = {};
     host_lifecycle_api_.api_version = ARK_HOST_LIFECYCLE_API_VERSION;

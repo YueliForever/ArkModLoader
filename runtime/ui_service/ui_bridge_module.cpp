@@ -45,6 +45,12 @@ public:
                 },
                 this,
                 event_priority::kFrameModule);
+            subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
+                if (cocos_bridge_) cocos_bridge_->on_scene_will_exit(ev.scene.scene);
+            }, event_priority::kSceneExitPreModule);
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (cocos_bridge_) cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
+            }, event_priority::kSceneEnterModule);
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (tween_engine_) tween_engine_->unregister_mod(ev.mod_id);
                 if (ui_tree_) ui_tree_->unregister_mod(ev.mod_id);

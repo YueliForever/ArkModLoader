@@ -103,7 +103,7 @@ bool GameplayContext::settle_native_note_judgement(void* game,
 
     if (judge_type == GC::kJudgeLost) {
         if (!reg_miss) return false;
-        reg_miss(score_state, logic_note);
+        reg_miss(score_state, logic_note, hit_time_ms);
         gm.notify_note_missed(logic_note);
         return true;
     }

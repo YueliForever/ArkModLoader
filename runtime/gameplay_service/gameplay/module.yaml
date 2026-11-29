@@ -44,12 +44,32 @@ required_binding_keys:
   - struct_offset:GameplaySeams.GameSceneTrackLayerOffset
 provided_capabilities:
   - custom_note_judgement
+  - gameplay_no_fail
+  - gameplay_score_suppression
+  - gameplay_burst_suppression
+  - gameplay_hit_sfx_suppression
+  - gameplay_arc_mesh_rewind
   - gameplay_camera
   - gameplay_preview
   - track_lanes
   - track_mesh_3d
   - track_touches
 capability_binding_keys:
+  gameplay_no_fail:
+    - struct_offset:GameplaySeams.GameSceneNoFailOffset
+  gameplay_score_suppression:
+    - symbol:ScoreState::registerJudge
+    - symbol:ScoreState::registerMiss
+  gameplay_burst_suppression:
+    - symbol:NoteBurstRenderer::emitJudgement
+    - symbol:NoteBurstRenderer::emitSustain
+  gameplay_hit_sfx_suppression:
+    - symbol:AudioManager::playEffect
+  gameplay_arc_mesh_rewind:
+    - symbol:RenderArcNote::clipMesh
+    - symbol:ArcMeshSegment::setStart
+    - struct_offset:GameplaySeams.ArcSegmentStartPositionOffset
+    - struct_offset:ChartCompilationSignatures.RenderArcMeshChildOffset
   gameplay_camera:
     - struct_offset:GameplaySeams.TrackLayerCameraOffset
     - struct_offset:GameplaySeams.GameCameraControllerOffset

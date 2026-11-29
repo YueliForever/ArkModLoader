@@ -34,6 +34,18 @@ struct LivePackSpec {
     std::string pack_json;
     std::string after_pack_id;
     std::string before_pack_id;
+    std::string cover_path;
+    std::string custom_category;
+};
+
+struct LivePackUpdateSpec {
+    std::string owner_mod_id;
+    std::string pack_id;
+    std::string pack_json;
+    std::string cover_path;
+    std::optional<std::string> custom_category;
+    std::string after_pack_id;
+    std::string before_pack_id;
 };
 
 struct LiveSongSpec {
@@ -46,10 +58,16 @@ struct LiveSongSpec {
     std::string jacket_filename;
     std::string small_jacket_filename;
     std::string audio_filename;
+    std::string preview_audio_filename;
     std::string background_filename;
+    std::map<int32_t, std::string> aff_files;
+    std::map<int32_t, std::string> jacket_files;
+    std::map<int32_t, std::string> small_jacket_files;
+    std::map<int32_t, std::string> audio_files;
+    std::map<int32_t, std::string> background_files;
     std::string revision;
     int32_t rating_class = 2;
-    uint32_t declared_class_mask = 0; /* 0 = auto: 0..2 + rating_class */
+    uint32_t declared_class_mask = 0; /* 0 = auto from aff_files or 0..2 + rating_class */
     bool keep_local_scores = false;
 };
 
@@ -125,16 +143,40 @@ public:
     /* Per-frame GL maintenance: score purge flush & native SongDatabase rebuild/restore check */
     void on_gl_frame_tick();
 
-    /* Marks the current SongSelect list view fresh (e.g., when a dialog is open over SongSelect) */
-    void note_ui_context();
+    void on_song_select_enter(void* scene);
+    void on_song_select_exit(void* scene);
 
     /* GL-thread-safe hot pack & song registration (runs inline if already on GL thread, or blocks up to 10s) */
     bool hot_register_pack(const LivePackSpec& spec, std::string* out_error = nullptr);
+    bool hot_unregister_pack(std::string_view owner_mod_id,
+                             std::string_view pack_id,
+                             bool cascade_songs = false,
+                             std::string* out_error = nullptr);
+    bool hot_update_pack(const LivePackUpdateSpec& patch, std::string* out_error = nullptr);
+    bool move_custom_song(std::string_view owner_mod_id,
+                          std::string_view song_id,
+                          std::string_view target_pack_id,
+                          std::string* out_error = nullptr);
+    bool set_pack_cover(std::string_view owner_mod_id,
+                        std::string_view pack_id,
+                        std::string_view host_image_path,
+                        std::string* out_error = nullptr);
     bool hot_register_song(const LiveSongSpec& spec, std::string* out_error = nullptr);
     BatchCatalogResult hot_register_songs(const std::vector<LiveSongSpec>& specs);
     bool hot_unregister_song(std::string_view song_id, std::string* out_error = nullptr);
     BatchCatalogResult hot_unregister_songs(const std::vector<std::string>& song_ids);
     bool refresh_song_list();
+
+    /* Resolves effective file paths for a registered custom song at a given rating_class (host-testable) */
+    [[nodiscard]] std::optional<std::string> resolve_custom_aff_path(std::string_view song_id,
+                                                                     int32_t rating_class) const;
+    [[nodiscard]] std::optional<std::string> resolve_custom_jacket_path(std::string_view song_id,
+                                                                        int32_t rating_class,
+                                                                        bool small_img = false) const;
+    [[nodiscard]] std::optional<std::string> resolve_custom_audio_path(std::string_view song_id,
+                                                                       int32_t rating_class,
+                                                                       bool preview = false) const;
+    [[nodiscard]] std::optional<std::string> get_custom_song_pack_id(std::string_view song_id) const;
 
     /* Checks candidate IDs (or all registered custom IDs if empty) against pristine official songlist */
     CollisionReport check_and_purge_collisions(const std::vector<std::string>& candidate_ids = {});
@@ -159,6 +201,11 @@ public:
     /* Internal native hook entry points (dispatched from static thunks) */
     bool handle_get_string_override(std::string_view path, std::string* out_text) const;
     bool handle_aff_path(void* song, uint32_t rating_class, std::string* out_path) const;
+    bool handle_pack_image_path(void* pack, std::string* out_path) const;
+    [[nodiscard]] bool is_registered_custom_pack(std::string_view pack_id) const;
+    [[nodiscard]] bool native_pack_cover_available() const noexcept;
+    [[nodiscard]] bool native_pack_click_fallback_available() const noexcept;
+    void set_pack_cover_invalidator(std::function<void()> fn) { invalidate_pack_cover_cache_ = std::move(fn); }
     bool handle_jacket_path(void* song, uint32_t rating_class, bool small_img, std::string* out_path) const;
     bool handle_audio_path(void* song, uint32_t rating_class, bool preview, std::string* out_path) const;
     bool handle_difficulty(void* song, uint32_t rating_class, void** out_diff) const;
@@ -229,6 +276,19 @@ private:
     bool run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error);
 
     bool hot_register_pack_gl(const LivePackSpec& spec, std::string* out_error);
+    bool hot_unregister_pack_gl(std::string_view owner_mod_id,
+                                std::string_view pack_id,
+                                bool cascade_songs,
+                                std::string* out_error);
+    bool hot_update_pack_gl(const LivePackUpdateSpec& patch, std::string* out_error);
+    bool move_custom_song_gl(std::string_view owner_mod_id,
+                             std::string_view song_id,
+                             std::string_view target_pack_id,
+                             std::string* out_error);
+    bool set_pack_cover_gl(std::string_view owner_mod_id,
+                           std::string_view pack_id,
+                           std::string_view host_image_path,
+                           std::string* out_error);
     bool hot_register_song_gl(const LiveSongSpec& spec, std::string* out_error);
     BatchCatalogResult hot_register_songs_gl(const std::vector<LiveSongSpec>& specs);
     bool hot_unregister_song_gl(std::string_view song_id, std::string* out_error);
@@ -237,6 +297,8 @@ private:
 
     void mount_song_vfs_locked(const LiveSongSpec& spec);
     void unmount_song_vfs_locked(std::string_view song_id);
+    void mount_pack_cover_vfs_locked(std::string_view pack_id, std::string_view cover_path);
+    void unmount_pack_cover_vfs_locked(std::string_view pack_id);
     std::set<std::string> fetch_official_song_ids() const;
     bool is_official_song_id(std::string_view song_id) const;
     void* current_native_catalogue() const;
@@ -270,10 +332,12 @@ private:
     bool file_utils_hooked_ = false;
     std::vector<uint64_t> hook_handles_;
     std::unique_ptr<DetourSlots> slots_;
+    std::function<void()> invalidate_pack_cover_cache_;
 
     std::atomic<uint64_t> frame_counter_{0};
 
     mutable std::mutex view_mutex_;
+    void* active_song_select_scene_ = nullptr;
     LastListView last_view_{};
     void* selected_pack_ = nullptr;
 

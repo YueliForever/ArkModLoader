@@ -260,6 +260,9 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
     b.gl_view.handle_touches_move_slot =
         slot("GLViewImplSlots.HandleTouchesMove", GLViewImplSlots::kHandleTouchesMove);
     b.gl_view.handle_touches_end_slot = slot("GLViewImplSlots.HandleTouchesEnd", GLViewImplSlots::kHandleTouchesEnd);
+    if (b.verified_layout && profile) {
+        b.gl_view.handle_touches_cancel_slot = slot("GLViewImplSlots.HandleTouchesCancel", 0);
+    }
 
     b.gl_view.surface_width_offset = off("GLViewOffsets.SurfaceWidth", GLViewOffsets::kSurfaceWidth);
     b.gl_view.surface_height_offset = off("GLViewOffsets.SurfaceHeight", GLViewOffsets::kSurfaceHeight);
@@ -307,6 +310,12 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
         off("FmodProviderBgmAbi.ChannelInRecord", FmodProviderBgmAbi::kChannelInRecord);
     b.audio.fmod_get_position_code_offset =
         off("FmodProviderBgmAbi.GetPositionCodeOff", FmodProviderBgmAbi::kGetPositionCodeOff);
+    if (b.verified_layout && profile) {
+        b.audio.fmod_scheduled_voice_vector_offset = off("FmodProviderBgmAbi.ScheduledVoiceVector", 0);
+        b.audio.fmod_scheduled_voice_record_size = off("FmodProviderBgmAbi.ScheduledVoiceRecordSize", 0);
+        b.audio.fmod_scheduled_voice_sound_offset = off("FmodProviderBgmAbi.ScheduledVoiceSound", 0);
+        b.audio.fmod_scheduled_voice_channel_offset = off("FmodProviderBgmAbi.ScheduledVoiceChannel", 0);
+    }
     std::copy_n(FmodProviderBgmAbi::kGetPositionCode, b.audio.fmod_get_position_code.size(),
                 b.audio.fmod_get_position_code.begin());
 
@@ -377,6 +386,10 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
         off("GameplaySeams.GameSceneLogicChartOffset", GameplaySeams::kGameSceneLogicChartOffset);
     g.game_scene_is_finished_offset =
         off("GameplaySeams.GameSceneIsFinishedOffset", GameplaySeams::kGameSceneIsFinishedOffset);
+    if (b.verified_layout) g.game_scene_no_fail_offset = off("GameplaySeams.GameSceneNoFailOffset", 0);
+    if (b.verified_layout) {
+        g.arc_segment_start_position_offset = off("GameplaySeams.ArcSegmentStartPositionOffset", 0);
+    }
     g.game_scene_is_paused_offset =
         off("GameplaySeams.GameSceneIsPausedOffset", GameplaySeams::kGameSceneIsPausedOffset);
     g.game_scene_mid_start_ms_offset =
@@ -673,6 +686,9 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
         off("GameplaySeams.TimelineRawAudioMsOffset", GameplaySeams::kTimelineRawAudioMsOffset);
     g.timeline_audio_start_chart_ms_offset =
         off("GameplaySeams.TimelineAudioStartChartMsOffset", GameplaySeams::kTimelineAudioStartChartMsOffset);
+    if (b.verified_layout && profile) {
+        g.timeline_music_start_offset = off("GameplaySeams.TimelineMusicStartOffset", 0);
+    }
     g.clock_origin_offset = off("GameplayTimelineOffsets.ClockOriginOffset", GameplayTimelineOffsets::kClockOriginOffset);
     g.clock_current_offset =
         off("GameplayTimelineOffsets.ClockCurrentOffset", GameplayTimelineOffsets::kClockCurrentOffset);

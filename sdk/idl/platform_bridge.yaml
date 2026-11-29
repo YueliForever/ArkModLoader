@@ -12,7 +12,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: platform_bridge
-  version: "1.1"
+  version: "1.2"
   declarations:
     - kind: macro
       name: ARK_PLATFORM_BRIDGE_API_MOD_ID
@@ -22,7 +22,7 @@ c_api:
       value: "\"platform_bridge\""
     - kind: macro
       name: ARK_PLATFORM_BRIDGE_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
     - kind: struct
       name: ArkFormFieldSpec
       fields:
@@ -84,6 +84,58 @@ c_api:
       name: ArkPickerResultFn
       return_type: void
       params: "uint64_t req_id, int32_t ok, const char* staged_path, const char* error_utf8, void* user_data"
+    - kind: callback
+      name: ArkImageResultFn
+      return_type: void
+      params: "uint64_t req_id, int32_t ok, int32_t width, int32_t height, uint64_t bytes, const char* error_utf8, void* user_data"
+    - kind: struct
+      name: ArkImageProcessSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: width
+          type: int32_t
+        - name: height
+          type: int32_t
+        - name: quality
+          type: int32_t
+        - name: max_input_pixels
+          type: uint64_t
+        - name: src_path
+          type: "const char*"
+        - name: dst_path
+          type: "const char*"
+        - name: fit
+          type: "const char*"
+        - name: format
+          type: "const char*"
+        - name: bg_color
+          type: "const char*"
+    - kind: struct
+      name: ArkPlaceholderCoverSpec
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: width
+          type: int32_t
+        - name: height
+          type: int32_t
+        - name: reserved
+          type: uint32_t
+        - name: dst_path
+          type: "const char*"
+        - name: title
+          type: "const char*"
+        - name: subtitle
+          type: "const char*"
+        - name: bg_top_color
+          type: "const char*"
+        - name: bg_bottom_color
+          type: "const char*"
+        - name: accent_color
+          type: "const char*"
+        - name: style
+          type: "const char*"
     - kind: api_table
       name: ArkPlatformBridgeAPI
       runtime_export: ARK_PLATFORM_BRIDGE_API
@@ -142,6 +194,18 @@ c_api:
           return_type: uint64_t
           params: "const char* owner_mod_id, const char* title, const char* message, const ArkFormFieldSpec* fields, size_t field_count, const char* ok_label, const char* cancel_label, ArkDialogResultFn cb, void* user_data"
           lua_equiv: ark.platform.show_form
+        - name: show_toast
+          return_type: int32_t
+          params: "const char* message, int32_t long_duration"
+          lua_equiv: ark.platform.show_toast
+        - name: process_image
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const ArkImageProcessSpec* spec, ArkImageResultFn cb, void* user_data"
+          lua_equiv: ark.platform.process_image
+        - name: render_placeholder_cover
+          return_type: uint64_t
+          params: "const char* owner_mod_id, const ArkPlaceholderCoverSpec* spec, ArkImageResultFn cb, void* user_data"
+          lua_equiv: ark.platform.render_placeholder_cover
 lua:
   codecs:
     encoders:
@@ -156,6 +220,42 @@ lua:
           - [string, root_dir, root_dir]
           - [integer, file_count, file_count]
           - [integer, total_bytes, total_bytes]
+      - name: encode_image_process_result
+        source: runtime/lua_projection/platform_lua_bind.cpp
+        cpp_type: ImageProcessResult
+        fields:
+          - [bool, ok, ok]
+          - [cond_field, width, ok, integer, width]
+          - [cond_field, height, ok, integer, height]
+          - [cond_field, bytes, ok, integer, bytes]
+          - [nonempty_string, error, error]
+    decoders:
+      - name: decode_image_process_spec
+        source: runtime/lua_projection/platform_lua_bind.cpp
+        cpp_type: ImageProcessSpec
+        fields:
+          - [arg_cstr, 1, src_path]
+          - [arg_cstr, 2, dst_path]
+          - [i32, width, width, 512]
+          - [i32, height, height, 512]
+          - [nonempty_string, fit, fit]
+          - [string, format, format]
+          - [i32, quality, quality, 92]
+          - [nonempty_string, bg_color, bg_color]
+          - [size, max_input_pixels, max_input_pixels, 1]
+      - name: decode_placeholder_cover_spec
+        source: runtime/lua_projection/platform_lua_bind.cpp
+        cpp_type: PlaceholderCoverSpec
+        fields:
+          - [arg_cstr, 1, dst_path]
+          - [string, title, title]
+          - [string, subtitle, subtitle]
+          - [i32, width, width, 272]
+          - [i32, height, height, 360]
+          - [nonempty_string, bg_top_color, bg_top_color]
+          - [nonempty_string, bg_bottom_color, bg_bottom_color]
+          - [nonempty_string, accent_color, accent_color]
+          - [nonempty_string, style, style]
   namespaces:
     - path: platform
       since: "0.5"
@@ -314,6 +414,16 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
         - name: show_form
+          bind:
+            service: PlatformBridgeService
+            function: show_form_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            capability_guard: [ARK_CAP_PLATFORM_UI, "missing required capability 'platform_ui'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
           c_fn: lua_platform_show_form
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
@@ -343,6 +453,16 @@ lua:
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.pick_directory
         - name: pick_file
+          bind:
+            service: PlatformBridgeService
+            function: pick_file_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing_nil_error: "platform_bridge unavailable"
+            result: integer
           c_fn: lua_platform_pick_file
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
@@ -363,6 +483,17 @@ lua:
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.extract_zip_secure
         - name: sha256_file
+          bind:
+            service: PlatformBridgeService
+            function: sha256_file_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [cstr, 1]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: string
           c_fn: lua_platform_sha256_file
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
@@ -373,6 +504,20 @@ lua:
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.sha256_file
         - name: store_commit
+          bind:
+            service: PlatformBridgeService
+            function: store_commit_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+              - [cstr, 3]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: encoder
+            encoder: push_asset_record
           c_fn: lua_platform_store_commit
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
@@ -402,6 +547,17 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
         - name: store_delete
+          bind:
+            service: PlatformBridgeService
+            function: store_delete_lua
+            args:
+              - [mod_id]
+              - [cstr, 1]
+              - [cstr, 2]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'", bool]
+            missing: "platform_bridge unavailable"
+            error_encoding: c_string
+            result: bool_error
           c_fn: lua_platform_store_delete
           capability: ARK_CAP_PLATFORM_UI
           tier: privileged
@@ -421,6 +577,74 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_gc
+        - name: show_toast
+          bind:
+            service: PlatformBridgeService
+            method: show_toast
+            args:
+              - [cstr, 1]
+              - [call_fn, parse_toast_long, [lua_state]]
+            capability_guard: [ARK_CAP_PLATFORM_UI, "missing required capability 'platform_ui'", bool]
+            result: bool
+          c_fn: lua_platform_show_toast
+          capability: ARK_CAP_PLATFORM_UI
+          tier: privileged
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.show_toast
+          signature: "(message: string, duration?: 'short' | 'long') -> boolean"
+          doc: "Display a non-blocking OS Toast message (Android native Toast)"
+        - name: process_image
+          bind:
+            service: PlatformBridgeService
+            function: process_image_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [decoder, 3, decode_image_process_spec]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_platform_process_image
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.process_image
+          signature: "(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?"
+          doc: "Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories"
+        - name: render_placeholder_cover
+          bind:
+            service: PlatformBridgeService
+            function: render_placeholder_cover_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [decoder, 2, decode_placeholder_cover_spec]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_platform_render_placeholder_cover
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          c_equiv: ArkPlatformBridgeAPI.render_placeholder_cover
+          signature: "(dst_path: string, spec: table, callback?: function) -> integer?, string?"
+          doc: "Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title"
     - path: storage
       since: "0.1"
       doc: "Per-mod sandboxed persistent key-value storage"

@@ -40,4 +40,6 @@ private:
     std::unordered_map<std::string, std::any> entries_;
 };
 
+inline constexpr std::string_view kApkAssetListerAdapterKey = "ark.platform.apk_asset_lister";
+
 } // namespace ark::runtime

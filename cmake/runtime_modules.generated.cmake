@@ -242,7 +242,7 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/ui_service/touch_router_service.cpp
             runtime/ui_service/touch_module.cpp
-        PUBLIC_DEPENDS ui_bridge
+        PUBLIC_DEPENDS platform_bridge ui_bridge
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -318,7 +318,7 @@ function(ark_define_kernel_modules)
             runtime/chart_service/live_catalog_json.cpp
             runtime/chart_service/live_catalog_service.cpp
             runtime/chart_service/live_catalog_module.cpp
-        DEPENDS catalog isolation ui_bridge
+        DEPENDS catalog isolation scene_lifecycle ui_bridge
         ORDER_DEPENDS vfs
         PUBLIC_LINKS ark_arcaea_bindings
         EXTRA_LINKS ark_data
@@ -371,7 +371,7 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/input_pipeline/advanced_input_service.cpp
             runtime/input_pipeline/input_pipeline_module.cpp
-        PUBLIC_DEPENDS gameplay isolation
+        PUBLIC_DEPENDS gameplay isolation touch
         DEPENDS chart_pipeline registry
         PUBLIC_LINKS ark_arcaea_bindings
     )

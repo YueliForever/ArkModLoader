@@ -4,19 +4,36 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Fragment;
 import android.content.Intent;
+import android.content.res.AssetManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.util.Log;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,6 +44,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -58,9 +78,17 @@ public final class ArkPlatformBridge {
     private static volatile WeakReference<Activity> sActivity = new WeakReference<>(null);
     private static volatile File sStagingRoot;
     private static volatile boolean sInitialized;
+    private static volatile Toast sActiveToast;
+    private static volatile boolean sBlockTouch;
+    private static volatile boolean sBlockBackKey;
+    private static volatile boolean sBlockKeyboard;
+    private static volatile boolean sKeyForwarding;
+    private static volatile boolean sWindowProxyInstalled;
 
     private static native void nativeOnDialogResult(long reqId, int accepted, String text);
     private static native void nativeOnPickerResult(long reqId, int ok, String stagedPath, String error);
+    private static native void nativeOnImageResult(long reqId, int ok, int width, int height, long bytes, String error);
+    private static native boolean nativeOnKeyEvent(int keyCode, String keyName, int action, int metaState);
 
     private ArkPlatformBridge() {}
 
@@ -352,6 +380,361 @@ public final class ArkPlatformBridge {
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "nativeOnPickerResult not bound", e);
         }
+    }
+
+    private static void safeImageCallback(long reqId, int ok, int width, int height, long bytes, String error) {
+        try {
+            nativeOnImageResult(reqId, ok, width, height, bytes, error == null ? "" : error);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "nativeOnImageResult not bound", e);
+        }
+    }
+
+    public static void showToast(final String message, final boolean longDuration) {
+        Activity a = owner();
+        if (a == null || message == null || message.isEmpty()) return;
+        a.runOnUiThread(() -> {
+            if (a.isFinishing() || a.isDestroyed()) return;
+            try {
+                if (sActiveToast != null) sActiveToast.cancel();
+                sActiveToast = Toast.makeText(
+                    a.getApplicationContext(),
+                    message,
+                    longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
+                sActiveToast.show();
+            } catch (Exception e) {
+                Log.w(TAG, "showToast failed", e);
+            }
+        });
+    }
+
+    private static int parseColorSafe(String hex, int fallback) {
+        if (hex == null || hex.isEmpty()) return fallback;
+        try {
+            String s = hex.startsWith("#") ? hex.substring(1) : hex;
+            if (s.length() == 6) {
+                return 0xFF000000 | Integer.parseInt(s, 16);
+            } else if (s.length() == 8) {
+                // Convert #RRGGBBAA to Android ARGB
+                int r = Integer.parseInt(s.substring(0, 2), 16);
+                int g = Integer.parseInt(s.substring(2, 4), 16);
+                int b = Integer.parseInt(s.substring(4, 6), 16);
+                int a = Integer.parseInt(s.substring(6, 8), 16);
+                return Color.argb(a, r, g, b);
+            }
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    private static long writeBitmapAtomic(Bitmap bmp, File dst, Bitmap.CompressFormat fmt, int quality) throws Exception {
+        File parent = dst.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new Exception("Failed to create output directory");
+        }
+        File tmp = new File(dst.getAbsolutePath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            if (!bmp.compress(fmt, quality, out)) {
+                throw new Exception("Bitmap compression failed");
+            }
+            out.getFD().sync();
+        } catch (Exception e) {
+            tmp.delete();
+            throw e;
+        }
+        if (dst.exists()) dst.delete();
+        if (!tmp.renameTo(dst)) {
+            tmp.delete();
+            throw new Exception("Failed to finalize output image");
+        }
+        return dst.length();
+    }
+
+    public static void processImageAsync(final long reqId, final String specJson) {
+        IO.execute(() -> {
+            Bitmap srcBmp = null;
+            Bitmap outBmp = null;
+            try {
+                JSONObject spec = new JSONObject(specJson == null ? "{}" : specJson);
+                String srcPath = spec.optString("src_path", "");
+                String dstPath = spec.optString("dst_path", "");
+                int targetW = Math.max(16, Math.min(4096, spec.optInt("width", 512)));
+                int targetH = Math.max(16, Math.min(4096, spec.optInt("height", 512)));
+                String fit = spec.optString("fit", "cover_crop");
+                String format = spec.optString("format", "").toLowerCase(Locale.ROOT);
+                int quality = Math.max(1, Math.min(100, spec.optInt("quality", 92)));
+                int bgColor = parseColorSafe(spec.optString("bg_color", "#000000FF"), Color.BLACK);
+                long maxPixels = Math.max(256L, Math.min(67108864L, spec.optLong("max_input_pixels", 33554432L)));
+
+                if (srcPath.isEmpty() || dstPath.isEmpty()) {
+                    throw new Exception("src_path and dst_path are required");
+                }
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(srcPath, bounds);
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                    throw new Exception("Failed to decode source image bounds");
+                }
+                long srcPixels = (long) bounds.outWidth * (long) bounds.outHeight;
+                if (srcPixels > maxPixels) {
+                    throw new Exception("Source image exceeds max_input_pixels safety limit");
+                }
+
+                BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+                int sample = 1;
+                while ((bounds.outWidth / (sample * 2)) >= targetW &&
+                       (bounds.outHeight / (sample * 2)) >= targetH) {
+                    sample *= 2;
+                }
+                decodeOpts.inSampleSize = sample;
+                decodeOpts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                srcBmp = BitmapFactory.decodeFile(srcPath, decodeOpts);
+                if (srcBmp == null) throw new Exception("Failed to decode source bitmap");
+
+                outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(outBmp);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
+                int sw = srcBmp.getWidth();
+                int sh = srcBmp.getHeight();
+                if ("contain".equals(fit)) {
+                    canvas.drawColor(bgColor);
+                    float scale = Math.min((float) targetW / sw, (float) targetH / sh);
+                    float dw = sw * scale;
+                    float dh = sh * scale;
+                    float left = (targetW - dw) * 0.5f;
+                    float top = (targetH - dh) * 0.5f;
+                    canvas.drawBitmap(srcBmp, new Rect(0, 0, sw, sh), new RectF(left, top, left + dw, top + dh), paint);
+                } else if ("stretch".equals(fit)) {
+                    canvas.drawBitmap(srcBmp, new Rect(0, 0, sw, sh), new RectF(0, 0, targetW, targetH), paint);
+                } else {
+                    float scale = Math.max((float) targetW / sw, (float) targetH / sh);
+                    int cropW = Math.max(1, Math.min(sw, Math.round(targetW / scale)));
+                    int cropH = Math.max(1, Math.min(sh, Math.round(targetH / scale)));
+                    int sx = Math.max(0, (sw - cropW) / 2);
+                    int sy = Math.max(0, (sh - cropH) / 2);
+                    canvas.drawBitmap(srcBmp, new Rect(sx, sy, sx + cropW, sy + cropH),
+                                      new RectF(0, 0, targetW, targetH), paint);
+                }
+
+                boolean useJpeg = "jpeg".equals(format) || "jpg".equals(format) ||
+                                  (format.isEmpty() && (dstPath.toLowerCase(Locale.ROOT).endsWith(".jpg") ||
+                                                        dstPath.toLowerCase(Locale.ROOT).endsWith(".jpeg")));
+                Bitmap.CompressFormat compressFmt = useJpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG;
+                long bytes = writeBitmapAtomic(outBmp, new File(dstPath), compressFmt, quality);
+                safeImageCallback(reqId, 1, targetW, targetH, bytes, "");
+            } catch (Exception e) {
+                safeImageCallback(reqId, 0, 0, 0, 0,
+                                  e.getMessage() == null ? "Image processing failed" : e.getMessage());
+            } finally {
+                if (srcBmp != null && !srcBmp.isRecycled()) srcBmp.recycle();
+                if (outBmp != null && !outBmp.isRecycled()) outBmp.recycle();
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void renderPlaceholderCoverAsync(final long reqId, final String specJson) {
+        IO.execute(() -> {
+            Bitmap bmp = null;
+            try {
+                JSONObject spec = new JSONObject(specJson == null ? "{}" : specJson);
+                String dstPath = spec.optString("dst_path", "");
+                String title = spec.optString("title", "");
+                String subtitle = spec.optString("subtitle", "");
+                int w = Math.max(16, Math.min(4096, spec.optInt("width", 272)));
+                int h = Math.max(16, Math.min(4096, spec.optInt("height", 360)));
+                int topColor = parseColorSafe(spec.optString("bg_top_color", "#2A2440"), 0xFF2A2440);
+                int botColor = parseColorSafe(spec.optString("bg_bottom_color", "#141124"), 0xFF141124);
+                int accColor = parseColorSafe(spec.optString("accent_color", "#9A7CFF"), 0xFF9A7CFF);
+
+                if (dstPath.isEmpty()) throw new Exception("dst_path is required");
+
+                bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(bmp);
+
+                Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                bgPaint.setShader(new LinearGradient(0, 0, 0, h, topColor, botColor, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, w, h, bgPaint);
+
+                float inset = Math.max(6f, Math.min(w, h) * 0.05f);
+                Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                borderPaint.setStyle(Paint.Style.STROKE);
+                borderPaint.setStrokeWidth(Math.max(2f, Math.min(w, h) * 0.012f));
+                borderPaint.setColor(accColor);
+                canvas.drawRoundRect(new RectF(inset, inset, w - inset, h - inset), inset * 0.5f, inset * 0.5f, borderPaint);
+
+                int textWidth = Math.max(16, Math.round(w - inset * 3f));
+                if (!title.isEmpty()) {
+                    TextPaint tp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                    tp.setColor(Color.WHITE);
+                    tp.setTextSize(Math.max(14f, Math.min(w, h) * 0.11f));
+                    tp.setFakeBoldText(true);
+                    StaticLayout layout = new StaticLayout(
+                        title, tp, textWidth, Layout.Alignment.ALIGN_CENTER, 1.15f, 0f, false);
+                    canvas.save();
+                    float ty = Math.max(inset * 1.5f, (h - layout.getHeight()) * 0.45f);
+                    canvas.translate((w - textWidth) * 0.5f, ty);
+                    layout.draw(canvas);
+                    canvas.restore();
+                }
+                if (!subtitle.isEmpty()) {
+                    TextPaint sp = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                    sp.setColor(accColor);
+                    sp.setTextSize(Math.max(11f, Math.min(w, h) * 0.065f));
+                    StaticLayout subLayout = new StaticLayout(
+                        subtitle, sp, textWidth, Layout.Alignment.ALIGN_CENTER, 1.1f, 0f, false);
+                    canvas.save();
+                    canvas.translate((w - textWidth) * 0.5f, Math.max(inset * 2f, h - inset * 2.2f - subLayout.getHeight()));
+                    subLayout.draw(canvas);
+                    canvas.restore();
+                }
+
+                long bytes = writeBitmapAtomic(bmp, new File(dstPath), Bitmap.CompressFormat.PNG, 100);
+                safeImageCallback(reqId, 1, w, h, bytes, "");
+            } catch (Exception e) {
+                safeImageCallback(reqId, 0, 0, 0, 0,
+                                  e.getMessage() == null ? "Placeholder cover render failed" : e.getMessage());
+            } finally {
+                if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+            }
+        });
+    }
+
+    public static String[] listApkAssets(String prefix, boolean recursive, int limit) {
+        Activity a = owner();
+        if (a == null) return new String[0];
+        int cap = Math.max(1, Math.min(8192, limit <= 0 ? 2048 : limit));
+        String cleanPrefix = prefix == null ? "" : prefix.replace('\\', '/');
+        while (cleanPrefix.startsWith("/")) cleanPrefix = cleanPrefix.substring(1);
+        while (cleanPrefix.endsWith("/")) cleanPrefix = cleanPrefix.substring(0, cleanPrefix.length() - 1);
+        List<String> out = new ArrayList<>();
+        try {
+            AssetManager am = a.getAssets();
+            collectAssetsRecursive(am, cleanPrefix, recursive, cap, 0, out);
+        } catch (Exception e) {
+            Log.w(TAG, "listApkAssets failed for prefix=" + cleanPrefix, e);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    private static void collectAssetsRecursive(AssetManager am, String dir, boolean recursive,
+                                               int limit, int depth, List<String> out) throws Exception {
+        if (out.size() >= limit || depth > MAX_DEPTH) return;
+        String[] entries = am.list(dir);
+        if (entries == null || entries.length == 0) return;
+        for (String name : entries) {
+            if (out.size() >= limit) return;
+            String child = dir.isEmpty() ? name : (dir + "/" + name);
+            String[] sub = am.list(child);
+            boolean isDir = (sub != null && sub.length > 0);
+            if (isDir) {
+                if (recursive) {
+                    collectAssetsRecursive(am, child, true, limit, depth + 1, out);
+                }
+            } else {
+                out.add(child);
+            }
+        }
+    }
+
+    private static boolean isProtectedSystemKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+               keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+               keyCode == KeyEvent.KEYCODE_VOLUME_MUTE ||
+               keyCode == KeyEvent.KEYCODE_POWER ||
+               keyCode == KeyEvent.KEYCODE_CAMERA ||
+               keyCode == KeyEvent.KEYCODE_HEADSETHOOK;
+    }
+
+    private static String normalizeKeyName(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK: return "back";
+            case KeyEvent.KEYCODE_ESCAPE: return "escape";
+            case KeyEvent.KEYCODE_SPACE: return "space";
+            case KeyEvent.KEYCODE_ENTER: return "enter";
+            case KeyEvent.KEYCODE_DEL: return "backspace";
+            case KeyEvent.KEYCODE_TAB: return "tab";
+            case KeyEvent.KEYCODE_DPAD_UP: return "up";
+            case KeyEvent.KEYCODE_DPAD_DOWN: return "down";
+            case KeyEvent.KEYCODE_DPAD_LEFT: return "left";
+            case KeyEvent.KEYCODE_DPAD_RIGHT: return "right";
+            default:
+                String raw = KeyEvent.keyCodeToString(keyCode);
+                if (raw != null && raw.startsWith("KEYCODE_")) {
+                    return raw.substring(8).toLowerCase(Locale.ROOT);
+                }
+                return "key_" + keyCode;
+        }
+    }
+
+    public static void setWindowInputBlock(boolean blockTouch, boolean blockBackKey, boolean blockKeyboard) {
+        sBlockTouch = blockTouch;
+        sBlockBackKey = blockBackKey;
+        sBlockKeyboard = blockKeyboard;
+        if (blockTouch || blockBackKey || blockKeyboard) {
+            ensureWindowCallbackProxy();
+        }
+    }
+
+    public static void setKeyForwardingEnabled(boolean enabled) {
+        sKeyForwarding = enabled;
+        if (enabled) {
+            ensureWindowCallbackProxy();
+        }
+    }
+
+    private static void ensureWindowCallbackProxy() {
+        Activity a = owner();
+        if (a == null || sWindowProxyInstalled) return;
+        a.runOnUiThread(() -> {
+            if (sWindowProxyInstalled || a.isFinishing() || a.isDestroyed()) return;
+            try {
+                Window window = a.getWindow();
+                if (window == null) return;
+                final Window.Callback orig = window.getCallback();
+                if (orig == null) return;
+                Window.Callback proxy = (Window.Callback) Proxy.newProxyInstance(
+                    Window.Callback.class.getClassLoader(),
+                    new Class<?>[]{Window.Callback.class},
+                    new InvocationHandler() {
+                        @Override
+                        public Object invoke(Object p, Method method, Object[] args) throws Throwable {
+                            String name = method.getName();
+                            if ("dispatchKeyEvent".equals(name) && args != null && args.length == 1 && args[0] instanceof KeyEvent) {
+                                KeyEvent ev = (KeyEvent) args[0];
+                                int code = ev.getKeyCode();
+                                // Hardware volume/power keys ALWAYS bypass mod interception.
+                                if (isProtectedSystemKey(code)) {
+                                    return method.invoke(orig, args);
+                                }
+                                if (sKeyForwarding) {
+                                    int action = ev.getAction() == KeyEvent.ACTION_UP ? 1 :
+                                                 (ev.getRepeatCount() > 0 ? 2 : 0);
+                                    try {
+                                        if (nativeOnKeyEvent(code, normalizeKeyName(code), action, ev.getMetaState())) {
+                                            return Boolean.TRUE;
+                                        }
+                                    } catch (UnsatisfiedLinkError ignored) {}
+                                }
+                                if (code == KeyEvent.KEYCODE_BACK && sBlockBackKey) {
+                                    return Boolean.TRUE;
+                                }
+                                if (code != KeyEvent.KEYCODE_BACK && sBlockKeyboard) {
+                                    return Boolean.TRUE;
+                                }
+                            } else if ("dispatchTouchEvent".equals(name) && sBlockTouch &&
+                                       args != null && args.length == 1 && args[0] instanceof MotionEvent) {
+                                return Boolean.TRUE;
+                            }
+                            return method.invoke(orig, args);
+                        }
+                    });
+                window.setCallback(proxy);
+                sWindowProxyInstalled = true;
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to install Window.Callback proxy", e);
+            }
+        });
     }
 
     private static void validateSegment(String name) throws Exception {

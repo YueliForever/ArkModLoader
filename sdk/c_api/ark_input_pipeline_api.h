@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_INPUT_PIPELINE_API_MOD_ID "ark"
 #define ARK_INPUT_PIPELINE_API_NAME "input_pipeline"
-#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 0u)
+#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 1u)
 
 typedef struct ArkActiveFingerSample {
     int32_t touch_id;
@@ -89,6 +89,7 @@ typedef struct ArkInputPipelineAPI {
     bool (*settle_note_miss)(void* game_model, void* logic_note);
     bool (*unregister_callback)(const char* mod_id, uint64_t handle);
     void (*unregister_mod)(const char* mod_id);
+    bool (*set_game_input_blocked)(const char* mod_id, bool blocked, bool allow_ui_overlays);
 } ArkInputPipelineAPI;
 
 #ifdef __cplusplus

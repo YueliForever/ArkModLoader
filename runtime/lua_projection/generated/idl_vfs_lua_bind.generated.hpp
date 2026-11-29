@@ -31,6 +31,51 @@ static int lua_vfs_mount_dir(lua_State* L) {
     return 1;
 }
 
+static int lua_vfs_mount_file_scoped(lua_State* L) {
+    const auto arg2 = lua_bind::arg_sv(L, 1);
+    const auto arg4 = lua_bind::arg_sv(L, 2);
+    const auto arg5 = luaL_checkstring(L, 3);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    const auto arg3 = lua_bind::caller_priority(L);
+    lua_pushboolean(L, static_cast<bool>(service->mount_file_scoped(arg1, arg2, arg3, arg4, arg5)));
+    return 1;
+}
+
+static int lua_vfs_mount_dir_scoped(lua_State* L) {
+    const auto arg2 = lua_bind::arg_sv(L, 1);
+    const auto arg4 = lua_bind::arg_sv(L, 2);
+    const auto arg5 = luaL_checkstring(L, 3);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    const auto arg3 = lua_bind::caller_priority(L);
+    lua_pushboolean(L, static_cast<bool>(service->mount_dir_scoped(arg1, arg2, arg3, arg4, arg5)));
+    return 1;
+}
+
+static int lua_vfs_unmount_scoped(lua_State* L) {
+    const auto arg2 = lua_bind::arg_sv(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(service->unmount_scoped(arg1, arg2)));
+    return 1;
+}
+
 static int lua_vfs_unmount_dir(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
@@ -44,6 +89,89 @@ static int lua_vfs_unmount_dir(lua_State* L) {
     return 1;
 }
 
+static int lua_vfs_resolve_host_path(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    const auto arg1 = host;
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto value = resolve_host_path_lua(arg1, arg2);
+    if (!value) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, (*value).data(), (*value).size());
+    return 1;
+}
+
+static int lua_vfs_add_rewrite_rule(lua_State* L) {
+    const auto arg2 = lua_bind::arg_sv(L, 1);
+    const auto arg3 = lua_bind::arg_sv(L, 2);
+    const auto arg4 = lua_bind::arg_sv(L, 3);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "VFS service unavailable");
+        return 2;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    const auto arg5 = lua_bind::caller_priority(L);
+    std::string error;
+    const auto value = add_rewrite_rule_lua(*service, arg1, arg2, arg3, arg4, arg5, L, &error);
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>((*value)));
+    return 1;
+}
+
+static int lua_vfs_remove_rewrite_rule(lua_State* L) {
+    const auto arg2_raw = luaL_checkinteger(L, 1);
+    if (arg2_raw <= 0) { lua_pushboolean(L, false); return 1; }
+    const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(service->remove_rewrite_rule(arg1, arg2)));
+    return 1;
+}
+
+static int lua_vfs_clear_rewrite_scope(lua_State* L) {
+    const auto arg2 = luaL_optstring(L, 1, "");
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        return 1;
+    }
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    lua_pushinteger(L, static_cast<lua_Integer>(service->clear_rewrite_scope_for_mod(arg1, arg2)));
+    return 1;
+}
+
+static int lua_vfs_list_assets(lua_State* L) {
+    const auto arg1 = luaL_optstring(L, 1, "");
+    const auto arg2 = decode_vfs_list_options(L);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!service) {
+        lua_newtable(L);
+        return 1;
+    }
+    const auto value = service->list_assets(arg1, arg2);
+    lua_createtable(L, static_cast<int>(value.size()), 0);
+    for (size_t i = 0; i < value.size(); ++i) {
+        lua_pushlstring(L, value[i].data(), value[i].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
 static void idl_register_vfs(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_vfs_functions[] = {
         {"mount_file", lua_vfs_mount_file, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -53,6 +181,10 @@ static void idl_register_vfs(ILuaBindingRegistrar& reg) {
         {"unmount_scoped", lua_vfs_unmount_scoped, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scope: string) -> boolean", "1.2", "Unmount all file and directory mounts owned by the given sub-scope", false, LuaApiStability::Stable},
         {"unmount_dir", lua_vfs_unmount_dir, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(virtual_prefix: string) -> boolean", "1.2", "Unmount a single directory mount registered by this mod at virtual_prefix", false, LuaApiStability::Stable},
         {"resolve_host_path", lua_vfs_resolve_host_path, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"add_rewrite_rule", lua_vfs_add_rewrite_rule, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scope: string, pattern: string, target: string, opts?: table) -> integer?, string?", "2.2", "Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths)", false, LuaApiStability::Stable},
+        {"remove_rewrite_rule", lua_vfs_remove_rewrite_rule, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(rule_id: integer) -> boolean", "2.2", "Remove a previously registered VFS rewrite rule owned by this mod and purge path caches", false, LuaApiStability::Stable},
+        {"clear_rewrite_scope", lua_vfs_clear_rewrite_scope, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(scope?: string) -> integer", "2.2", "Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted)", false, LuaApiStability::Stable},
+        {"list_assets", lua_vfs_list_assets, ARK_CAP_VFS_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(virtual_prefix: string, opts?: table) -> string[]", "2.2", "List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"vfs", k_vfs_functions, std::size(k_vfs_functions), "0.1", "Virtual file system asset mounting and resolution", LuaApiStability::Stable});
 }

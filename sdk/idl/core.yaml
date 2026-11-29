@@ -1001,6 +1001,18 @@ lua:
           auto_gate: false
           c_equiv: ArkHostVfsAPI.mount_directory
         - name: mount_file_scoped
+          bind:
+            service: core::VirtualFileSystem
+            method: mount_file_scoped
+            args:
+              - [mod_id]
+              - [string_view, 1]
+              - [caller_priority]
+              - [string_view, 2]
+              - [cstr, 3]
+            read_order: [2, 4, 5, 1, 3]
+            before_service: 3
+            result: bool
           c_fn: lua_vfs_mount_file_scoped
           capability: ARK_CAP_VFS_OVERLAY
           tier: standard
@@ -1012,6 +1024,18 @@ lua:
           signature: "(scope: string, virtual_path: string, host_file_path: string) -> boolean"
           doc: "Mount a single file under a named sub-scope so it can be unmounted independently via unmount_scoped"
         - name: mount_dir_scoped
+          bind:
+            service: core::VirtualFileSystem
+            method: mount_dir_scoped
+            args:
+              - [mod_id]
+              - [string_view, 1]
+              - [caller_priority]
+              - [string_view, 2]
+              - [cstr, 3]
+            read_order: [2, 4, 5, 1, 3]
+            before_service: 3
+            result: bool
           c_fn: lua_vfs_mount_dir_scoped
           capability: ARK_CAP_VFS_OVERLAY
           tier: standard
@@ -1023,6 +1047,15 @@ lua:
           signature: "(scope: string, virtual_prefix: string, host_dir_path: string) -> boolean"
           doc: "Mount a directory under a named sub-scope so it can be unmounted independently via unmount_scoped"
         - name: unmount_scoped
+          bind:
+            service: core::VirtualFileSystem
+            method: unmount_scoped
+            args:
+              - [mod_id]
+              - [string_view, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
           c_fn: lua_vfs_unmount_scoped
           capability: ARK_CAP_VFS_OVERLAY
           tier: standard
@@ -1054,6 +1087,12 @@ lua:
           signature: "(virtual_prefix: string) -> boolean"
           doc: "Unmount a single directory mount registered by this mod at virtual_prefix"
         - name: resolve_host_path
+          bind:
+            function: resolve_host_path_lua
+            args:
+              - [host]
+              - [cstr, 1]
+            result: optional_string
           c_fn: lua_vfs_resolve_host_path
           capability: ARK_CAP_VFS_OVERLAY
           tier: standard
@@ -1079,6 +1118,92 @@ lua:
           since: "0.6"
           stability: stable
           auto_gate: false
+        - name: add_rewrite_rule
+          bind:
+            service: core::VirtualFileSystem
+            function: add_rewrite_rule_lua
+            args:
+              - [mod_id]
+              - [string_view, 1]
+              - [string_view, 2]
+              - [string_view, 3]
+              - [caller_priority]
+              - [lua_state]
+            read_order: [2, 3, 4, 1, 5, 6]
+            before_service: 3
+            missing: "VFS service unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_vfs_add_rewrite_rule
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.add_rewrite_rule
+          signature: "(scope: string, pattern: string, target: string, opts?: table) -> integer?, string?"
+          doc: "Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths)"
+        - name: remove_rewrite_rule
+          bind:
+            service: core::VirtualFileSystem
+            method: remove_rewrite_rule
+            args:
+              - [mod_id]
+              - [pos_u64, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_vfs_remove_rewrite_rule
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.remove_rewrite_rule
+          signature: "(rule_id: integer) -> boolean"
+          doc: "Remove a previously registered VFS rewrite rule owned by this mod and purge path caches"
+        - name: clear_rewrite_scope
+          bind:
+            service: core::VirtualFileSystem
+            method: clear_rewrite_scope_for_mod
+            args:
+              - [mod_id]
+              - [cstr, 1, ""]
+            read_order: [2, 1]
+            before_service: 1
+            result: integer
+          c_fn: lua_vfs_clear_rewrite_scope
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.clear_rewrite_scope
+          signature: "(scope?: string) -> integer"
+          doc: "Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted)"
+        - name: list_assets
+          bind:
+            service: core::VirtualFileSystem
+            method: list_assets
+            args:
+              - [cstr, 1, ""]
+              - [call_fn, decode_vfs_list_options, [lua_state]]
+            before_service: 2
+            result: array
+            element: string
+          c_fn: lua_vfs_list_assets
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkHostVfsAPI.list_assets
+          signature: "(virtual_prefix: string, opts?: table) -> string[]"
+          doc: "List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers"
     - path: mods
       since: "0.5"
       doc: "Cross-mod Lua API export/require and ModBus pub/sub events"

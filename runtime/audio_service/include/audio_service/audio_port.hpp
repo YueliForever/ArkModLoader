@@ -25,6 +25,7 @@ public:
 
     virtual void forget_song() = 0;
     virtual void set_pitch_preserve(bool enabled) noexcept = 0;
+    [[nodiscard]] virtual bool is_pitch_preserve() const noexcept { return false; }
     virtual void set_desired_song_rate(float rate) = 0;
 
     virtual bool load_bgm(std::string_view path, int channel = 0) = 0;

@@ -846,6 +846,136 @@ static int lua_game_is_relaunching(lua_State* L) {
     return 1;
 }
 
+static int lua_game_prepare_segment(lua_State* L) {
+    const auto arg1 = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    PrepareSegmentOptions arg2{};
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "lead_real_ms");
+        if ((lua_isinteger(L, -1) || lua_isnumber(L, -1))) arg2.lead_real_ms = static_cast<int32_t>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "freeze_enwiden");
+        if (lua_isboolean(L, -1)) arg2.freeze_enwiden = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "suppress_until_start");
+        if (lua_isboolean(L, -1)) arg2.suppress_until_start = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "pause_after");
+        if (lua_isboolean(L, -1)) arg2.pause_after = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "keep_combo");
+        if (lua_isboolean(L, -1)) arg2.keep_combo = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    }
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->prepare_segment(arg1, arg2)));
+    return 1;
+}
+
+static int lua_game_set_timing_policy(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    TimingPolicyPatch arg3{};
+    lua_getfield(L, 1, "scale_device_offset");
+    if (lua_isboolean(L, -1)) arg3.scale_device_offset = (lua_toboolean(L, -1) != 0);
+    lua_pop(L, 1);
+    lua_getfield(L, 1, "smooth_audio_sync");
+    if (lua_isboolean(L, -1)) arg3.smooth_audio_sync = (lua_toboolean(L, -1) != 0);
+    lua_pop(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayTimingPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = &IGameplayTimingPort::apply_timing_policy_patch;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(change_owned_timing(*service, arg1, arg2, arg3)));
+    return 1;
+}
+
+static int lua_game_set_no_fail(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = lua_toboolean(L, 1) != 0;
+    lua_pushboolean(L, static_cast<bool>(service->set_no_fail(arg1)));
+    return 1;
+}
+
+static int lua_game_is_no_fail(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->is_no_fail()));
+    return 1;
+}
+
+static int lua_game_quit_to_song_select(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->quit_to_song_select()));
+    return 1;
+}
+
+static int lua_game_set_judgement_suppressed(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = lua_toboolean(L, 1) != 0;
+    JudgementSuppressionOptions arg2{};
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "suppress_judge");
+        if (lua_isboolean(L, -1)) arg2.judge = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "suppress_burst");
+        if (lua_isboolean(L, -1)) arg2.burst = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "suppress_hit_sfx");
+        if (lua_isboolean(L, -1)) arg2.hit_sfx = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    }
+    lua_pushboolean(L, static_cast<bool>(service->apply_judgement_suppression(arg1, arg2)));
+    return 1;
+}
+
+static int lua_game_get_timing_policy(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayTimingPort>() : nullptr;
+    if (!service) {
+        const auto value = decltype(service->timing_policy()){};
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, static_cast<bool>(value.scale_device_offset));
+        lua_setfield(L, -2, "scale_device_offset");
+        lua_pushboolean(L, static_cast<bool>(value.smooth_audio_sync));
+        lua_setfield(L, -2, "smooth_audio_sync");
+        return 1;
+    }
+    const auto value = service->timing_policy();
+    lua_createtable(L, 0, 2);
+    lua_pushboolean(L, static_cast<bool>(value.scale_device_offset));
+    lua_setfield(L, -2, "scale_device_offset");
+    lua_pushboolean(L, static_cast<bool>(value.smooth_audio_sync));
+    lua_setfield(L, -2, "smooth_audio_sync");
+    return 1;
+}
+
 static void idl_register_game(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_game_functions[] = {
         {"is_active", lua_game_is_active, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -911,6 +1041,13 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"seek_to", lua_game_seek_to, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"restart_at", lua_game_restart_at, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"is_relaunching", lua_game_is_relaunching, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"prepare_segment", lua_game_prepare_segment, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(start_ms: integer, opts?: table) -> boolean", "1.1", "Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression", false, LuaApiStability::Stable},
+        {"set_timing_policy", lua_game_set_timing_policy, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(opts: table) -> boolean", "1.1", "Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization", false, LuaApiStability::Stable},
+        {"set_no_fail", lua_game_set_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "2.2", "Override the active offline game's native No-Fail flag or restore its original value", false, LuaApiStability::Stable},
+        {"is_no_fail", lua_game_is_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Read the active offline game's native No-Fail flag", false, LuaApiStability::Stable},
+        {"quit_to_song_select", lua_game_quit_to_song_select, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Exit an active offline game through the native quit route and latch NOT SAVED", false, LuaApiStability::Stable},
+        {"set_judgement_suppressed", lua_game_set_judgement_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean, opts?: table) -> boolean", "2.2", "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session", false, LuaApiStability::Stable},
+        {"get_timing_policy", lua_game_get_timing_policy, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> table", "1.1", "Query the active GameplayTimingService offset scaling and smooth audio sync policy", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"game", k_game_functions, std::size(k_game_functions), "0.1", "Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks", LuaApiStability::Stable});
 }

@@ -9,7 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "ark/core/trampoline_slot_pool.hpp"
 #include "game/resolved_bindings.hpp"
+#include "game/targets.hpp"
 #include "gameplay_service/gameplay_c_abi_bridge.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_events.hpp"
@@ -18,6 +20,45 @@
 
 namespace ark::runtime {
 namespace {
+
+using JudgementGate = GameplayContext::JudgementGate;
+constexpr std::string_view kJudgementHookOwner = "ark:gameplay_judgement";
+
+template <JudgementGate Gate>
+struct JudgementHook {
+    using Service = GameplayContext;
+    template <typename... Args>
+    static void invoke(GameplayContext* game, void (*next)(void*, Args...), void* self, Args... args) {
+        const void* score = Gate == JudgementGate::Score ? self : nullptr;
+        if (next && (!game || !game->suppresses_judgement(Gate, score))) next(self, args...);
+    }
+};
+
+struct HitSoundHook {
+    using Service = GameplayContext;
+    static int32_t invoke(GameplayContext* game, int32_t (*next)(void*, int32_t, int32_t, int32_t, int32_t),
+                          void* manager, int32_t effect, int32_t time, int32_t mode, int32_t flags) {
+        // Stock Tap, Hold and Arc hit effects occupy the first three AudioManager effect IDs.
+        if (game && effect >= 0 && effect <= 2 && game->suppresses_judgement(JudgementGate::HitSfx)) return -1;
+        return next ? next(manager, effect, time, mode, flags) : -1;
+    }
+};
+
+using JudgePool = core::TrampolineSlotPool<JudgementHook<JudgementGate::Score>,
+                                          void(void*, void*, int32_t, int32_t, int32_t, int32_t)>;
+using MissPool = core::TrampolineSlotPool<JudgementHook<JudgementGate::Score>, void(void*, void*, int32_t)>;
+using BurstPool = core::TrampolineSlotPool<JudgementHook<JudgementGate::Burst>, void(void*, void*, int32_t, void*)>;
+using SustainPool = core::TrampolineSlotPool<JudgementHook<JudgementGate::Burst>, void(void*, void*, void*)>;
+using HitSoundPool = core::TrampolineSlotPool<HitSoundHook, int32_t(void*, int32_t, int32_t, int32_t, int32_t)>;
+
+struct ArcClipHook {
+    using Service = GameplayContext;
+    static void invoke(GameplayContext* game, void (*next)(void*), void* render) {
+        if (game) game->capture_arc_mesh_start(render);
+        if (next) next(render);
+    }
+};
+using ArcClipPool = core::TrampolineSlotPool<ArcClipHook, void(void*)>;
 
 void copy_fixed_str(char* dst, size_t cap, std::string_view src) noexcept {
     if (!dst || cap == 0) return;
@@ -53,6 +94,7 @@ public:
         safe_mode_ = ctx.safe_mode;
         verified_layout_ = ctx.bindings && ctx.bindings->verified_layout;
         module_bindings_ready_ = ctx.is_module_binding_ready("gameplay");
+        no_fail_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "gameplay_no_fail");
         camera_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "gameplay_camera");
         track_mesh_3d_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "track_mesh_3d");
         track_lanes_bindings_ready_ = ctx.is_capability_binding_ready("gameplay", "track_lanes");
@@ -91,6 +133,9 @@ public:
         }
         if (auto* cp = deps().chart_pipeline) {
             gameplay_ctx_->bind_chart_pipeline(cp);
+        }
+        if (auto* tm = deps().gameplay_timing) {
+            gameplay_ctx_->bind_timing(tm);
         }
 
         ctx.publish->provide_service(gameplay_ctx_.get());
@@ -156,6 +201,9 @@ public:
 
     bool install_hooks(RuntimeContext& ctx) override {
         if (!ctx.has_rtti()) return true;
+        if (verified_layout_ && !safe_mode_ && ctx.inline_hooks_available && deps().hook_facet) {
+            install_judgement_hooks(ctx, deps().hook_facet->hook_registry());
+        }
 
         const bool touch_consumer_ready =
             track_lanes_bindings_ready_ || track_touches_bindings_ready_ || judgement_bindings_ready_;
@@ -228,6 +276,7 @@ public:
         bus_ = &deps().mod_bus_facet->mod_bus();
         GameplayCAbiBridgeConfig bcfg{};
         bcfg.gameplay = gameplay_ctx_.get();
+        bcfg.timing = deps().gameplay_timing;
         bcfg.telemetry = deps().telemetry;
         bcfg.note_pipeline = note_pipeline_ ? note_pipeline_ : deps().note_pipeline;
         bcfg.cocos_bridge = deps().ui_bridge;
@@ -272,6 +321,20 @@ public:
     }
 
     void shutdown() override {
+        if (judgement_registry_) {
+            for (auto handle : judgement_hooks_) judgement_registry_->unhook(handle, kJudgementHookOwner);
+            judgement_hooks_.clear();
+            judgement_registry_ = nullptr;
+            gameplay_ctx_->bind_judgement_gates(0);
+            judge_hook_.release();
+            miss_hook_.release();
+            burst_hook_.release();
+            sustain_hook_.release();
+            hit_sound_hook_.release();
+            arc_clip_hook_.release();
+            gameplay_ctx_->bind_arc_segment_set_start(nullptr);
+            arc_rewind_ready_ = false;
+        }
         gameplay_frame_ch_ = {};
         c_abi_subs_.clear();
         if (c_abi_bridge_) c_abi_bridge_->unexport();
@@ -303,6 +366,41 @@ public:
     }
 
 private:
+    void install_judgement_hooks(RuntimeContext& ctx, core::NativeHookRegistry& registry) {
+        auto attach = [&](bool ready, const core::VerifiedEntry& target, auto lease, auto& stored) {
+            ArkHookResult hook{};
+            if (!ready || !lease ||
+                !registry.hook_inline_verified(kJudgementHookOwner, target, lease.fn_ptr(), 50, &hook)) return false;
+            lease.bind_next(hook.next_fn_slot);
+            stored = std::move(lease);
+            judgement_hooks_.push_back(hook.handle);
+            return true;
+        };
+        judgement_registry_ = &registry;
+        using G = bindings::GameplaySeams;
+        using N = bindings::NotePipelineSignatures;
+        auto* game = gameplay_ctx_.get();
+        const bool score = ctx.is_capability_binding_ready("gameplay", "gameplay_score_suppression");
+        const bool burst = ctx.is_capability_binding_ready("gameplay", "gameplay_burst_suppression");
+        const bool sound = ctx.is_capability_binding_ready("gameplay", "gameplay_hit_sfx_suppression");
+        const bool judge = attach(score, N::kScoreStateRegisterJudge, JudgePool::acquire(game), judge_hook_);
+        const bool miss = attach(score, N::kScoreStateRegisterMiss, MissPool::acquire(game), miss_hook_);
+        const bool hit = attach(burst, G::kJudgementBurst, BurstPool::acquire(game), burst_hook_);
+        const bool sustain = attach(burst, G::kSustainBurst, SustainPool::acquire(game), sustain_hook_);
+        const bool sfx = attach(sound, G::kPlayHitSfx, HitSoundPool::acquire(game), hit_sound_hook_);
+        if (ctx.is_capability_binding_ready("gameplay", "gameplay_arc_mesh_rewind")) {
+            const auto set_start = registry.resolve_verified_entry(G::kArcSegmentSetStart);
+            arc_rewind_ready_ = set_start && attach(true, G::kRenderArcClip, ArcClipPool::acquire(game), arc_clip_hook_);
+            if (arc_rewind_ready_) {
+                game->bind_arc_segment_set_start(reinterpret_cast<GameplayContext::ArcSegmentSetStartFn>(*set_start));
+            }
+        }
+        game->bind_judgement_gates(static_cast<uint8_t>(
+            (judge && miss ? static_cast<uint8_t>(JudgementGate::Score) : 0) |
+            (hit && sustain ? static_cast<uint8_t>(JudgementGate::Burst) : 0) |
+            (sfx ? static_cast<uint8_t>(JudgementGate::HitSfx) : 0)));
+    }
+
     [[nodiscard]] bool has_scene_hooks() const noexcept {
         return summary_ && summary_->counter("scene_hooks") > 0;
     }
@@ -379,6 +477,16 @@ private:
         return {
             eval_custom_note_judgement(),
             eval_gameplay_camera(),
+            CapabilityRuntimeEvaluation{"gameplay_no_fail",
+                                        !safe_mode_ && verified_layout_ && has_scene_hooks() && no_fail_bindings_ready_,
+                                        {}, {}},
+            CapabilityRuntimeEvaluation{"gameplay_score_suppression",
+                                        gameplay_ctx_ && gameplay_ctx_->has_judgement_gate(JudgementGate::Score), {}, {}},
+            CapabilityRuntimeEvaluation{"gameplay_burst_suppression",
+                                        gameplay_ctx_ && gameplay_ctx_->has_judgement_gate(JudgementGate::Burst), {}, {}},
+            CapabilityRuntimeEvaluation{"gameplay_hit_sfx_suppression",
+                                        gameplay_ctx_ && gameplay_ctx_->has_judgement_gate(JudgementGate::HitSfx), {}, {}},
+            CapabilityRuntimeEvaluation{"gameplay_arc_mesh_rewind", arc_rewind_ready_, {}, {}},
             eval_gameplay_preview(),
             eval_track_lanes(),
             eval_track_mesh_3d(),
@@ -569,6 +677,15 @@ private:
         }
     }
 
+    core::NativeHookRegistry* judgement_registry_ = nullptr;
+    std::vector<uint64_t> judgement_hooks_;
+    JudgePool::Lease judge_hook_;
+    MissPool::Lease miss_hook_;
+    BurstPool::Lease burst_hook_;
+    SustainPool::Lease sustain_hook_;
+    HitSoundPool::Lease hit_sound_hook_;
+    ArcClipPool::Lease arc_clip_hook_;
+    bool arc_rewind_ready_ = false;
     EventSubscriptionScope subs_;
     EventSubscriptionScope c_abi_subs_;
     TypedEventBus::FastChannel<GameplayFrameEvent> gameplay_frame_ch_;
@@ -582,6 +699,7 @@ private:
     bool safe_mode_ = false;
     bool verified_layout_ = false;
     bool module_bindings_ready_ = false;
+    bool no_fail_bindings_ready_ = false;
     bool camera_bindings_ready_ = false;
     bool track_mesh_3d_bindings_ready_ = false;
     bool track_lanes_bindings_ready_ = false;

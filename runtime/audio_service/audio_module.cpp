@@ -6,6 +6,7 @@
 #include "ark/core/native_hook_registry.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "generated/audio_deps.generated.hpp"
+#include "host/scene_events.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -13,7 +14,8 @@ namespace {
 class AudioModule final : public AudioModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
-        fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger);
+        fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger, ctx.main_thread);
+        if (ctx.effective_sandbox_mode) fmod_audio_->set_sandbox_mode(ctx.effective_sandbox_mode());
         fmod_ok_ = fmod_audio_->bind_game_image(*ctx.image);
         if (const auto* binder = ctx.platform_adapters.get<AudioLibraryBinder>(kAudioLibraryBinderKey);
             binder && *binder) {
@@ -23,6 +25,14 @@ public:
         ctx.publish->provide_service(fmod_audio_.get());
         ctx.publish->provide_port<IAudioPort>(fmod_audio_.get());
         if (ctx.events) {
+            subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
+                fmod_audio_->set_sandbox_mode(ev.mode);
+            }, event_priority::kSandboxModule);
+            subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
+                if (ev.scene.active_game && fmod_audio_->bgm_override_active() && deps().sandbox_isolation) {
+                    deps().sandbox_isolation->latch_chart_not_saved("bgm_source_override");
+                }
+            });
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (fmod_audio_) fmod_audio_->unregister_mod(ev.mod_id);
             }, ctx.mod_unload_priority());
@@ -49,6 +59,12 @@ public:
                 auto* audio = static_cast<FmodAudioService*>(ud);
                 return audio && path && audio->stop_sfx_file(path);
             };
+            ops.set_bgm_source_override = [](void* ud, const char* owner, const char* song, int32_t difficulty,
+                                             float rate, const char* path) {
+                auto* audio = static_cast<FmodAudioService*>(ud);
+                return audio && owner && song &&
+                       audio->register_bgm_source_override(owner, song, difficulty, rate, path ? path : "");
+            };
             rs->register_audio_ops(ops);
         }
     }
@@ -70,6 +86,9 @@ public:
         if (fmod_ok_) out.emplace_back("audio_control");
         if (fmod_audio_ && fmod_audio_->sfx_hook_installed()) {
             out.emplace_back("sfx_path_resolver");
+        }
+        if (fmod_audio_ && fmod_audio_->scheduled_sfx_hook_installed()) {
+            out.emplace_back("scheduled_chart_sfx");
         }
         return out;
     }

@@ -28,6 +28,9 @@ public:
         if (auto* cp = deps().chart_pipeline) {
             input_pipeline_->bind_chart_pipeline(cp);
         }
+        if (auto* tr = deps().touch_router) {
+            input_pipeline_->bind_touch_router(tr);
+        }
         if (deps().mod_bus_facet) {
             (void)input_pipeline_->export_to_mod_bus(deps().mod_bus_facet->mod_bus());
         }

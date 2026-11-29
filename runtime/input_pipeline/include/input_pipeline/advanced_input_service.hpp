@@ -18,6 +18,7 @@
 #include "gameplay_service/gameplay_input_delegate.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "sandbox_service/isolation_port.hpp"
+#include "ui_service/touch_port.hpp"
 
 namespace ark::runtime {
 
@@ -103,6 +104,9 @@ public:
         high_risk_edit_cb_ = std::move(cb);
     }
     void bind_chart_pipeline(IChartPipelinePort* chart) noexcept { chart_pipeline_ = chart; }
+    void bind_touch_router(ITouchRouterPort* touch_router) noexcept { touch_router_ = touch_router; }
+    bool set_game_input_blocked(std::string_view mod_id, bool blocked, GameInputBlockOptions opts = {});
+    [[nodiscard]] bool is_game_input_blocked() const;
     [[nodiscard]] std::optional<float> authored_arctap_pad(const void* tap, uintptr_t caller) const;
     [[nodiscard]] AdvancedInputStatus status() const;
     [[nodiscard]] bool is_installed() const noexcept { return installed_; }
@@ -173,6 +177,7 @@ public:
     [[nodiscard]] static float authored_arctap_half_width(float width_px, float cam_scale = 1.0f) noexcept;
     [[nodiscard]] static float authored_arctap_probe_x(float touch_x, float target_x,
                                                        float authored_pad, bool chart_honors_pad) noexcept;
+    [[nodiscard]] static int32_t compute_autoplay_window_ms(int32_t tick_dt_ms, float rate = 1.0f) noexcept;
     std::optional<std::pair<float, float>> arctap_span_for(const void* logic_arctap) const override;
 
 private:
@@ -242,6 +247,7 @@ private:
     HighRiskEditCallback high_risk_edit_cb_;
     core::NativeHookRegistry* registry_ = nullptr;
     IChartPipelinePort* chart_pipeline_ = nullptr;
+    ITouchRouterPort* touch_router_ = nullptr;
     bindings::BindingsHolder bindings_{};
     uintptr_t arctap_judge_return_ = 0;
     core::ModBus* mod_bus_ = nullptr;
@@ -263,6 +269,8 @@ private:
     uint64_t next_handle_ = 1;
     int32_t last_clock_ms_ = 0;
     bool have_clock_ = false;
+    int32_t last_autoplay_clock_ms_ = 0;
+    bool have_autoplay_clock_ = false;
     std::vector<ArkActiveFingerSample> last_fingers_;
 
     std::vector<TouchMoveEntry> touch_move_hooks_;

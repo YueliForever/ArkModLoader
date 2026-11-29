@@ -65,6 +65,19 @@ public:
 
     bool purge_game_path_cache() override;
 
+    static bool is_valid_scope(std::string_view scope) noexcept;
+    bool mount_file_scoped(std::string_view mod_id, std::string_view scope, int32_t priority,
+                           std::string_view virtual_path, std::string_view host_file_path);
+    bool mount_dir_scoped(std::string_view mod_id, std::string_view scope, int32_t priority,
+                          std::string_view virtual_prefix, std::string_view host_dir_path);
+    bool unmount_scoped(std::string_view mod_id, std::string_view scope);
+    std::optional<uint64_t> add_rewrite_rule_scoped(std::string_view mod_id, std::string_view scope,
+                                                    core::VfsRewriteRuleSpec spec, std::string* out_err = nullptr);
+    bool remove_rewrite_rule(std::string_view mod_id, uint64_t rule_id);
+    size_t clear_rewrite_scope(std::string_view mod_id, std::string_view scope = {});
+    [[nodiscard]] std::vector<std::string> list_assets(std::string_view prefix,
+                                                       const core::VfsListOptions& opts = {}) const;
+
     [[nodiscard]] VfsHookStats stats() const noexcept;
     [[nodiscard]] bool installed() const noexcept { return installed_; }
 

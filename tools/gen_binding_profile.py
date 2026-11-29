@@ -234,6 +234,7 @@ def build_baseline_profile() -> dict:
         "audio_provider_get_bgm_position": "_ZN24AudioProviderFMODAndroid14getBGMPositionEi",
         "audio_provider_lib": "libfmodProvider.so",
         "audio_provider_load_bgm": "_ZN24AudioProviderFMODAndroid7loadBGMEPKci",
+        "audio_provider_schedule_sfx": "_ZN24AudioProviderFMODAndroid27loadAndScheduleSfxOnMainBGMENSt6__ndk16vectorINS0_4pairINS0_12basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEEiEENS6_IS9_EEEE",
         "audio_provider_play_bgm": "_ZN24AudioProviderFMODAndroid7playBGMEbii",
         "audio_provider_play_sfx": "_ZN24AudioProviderFMODAndroid7playSFXEPKcbbfii",
         "audio_provider_preload_sfx": "_ZN24AudioProviderFMODAndroid10preloadSFXEPKc",

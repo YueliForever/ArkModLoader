@@ -1636,7 +1636,7 @@ void test_manifest_declared_port_contracts() {
                 ARK_CHECK(host.module_registry().has_port(port));
             }
         }
-        ARK_CHECK(total_ports == 26);
+        ARK_CHECK(total_ports == 27);
         host.shutdown();
         fs::remove_all(tmp, ec);
     }
@@ -4295,6 +4295,10 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
             bool set_hp(float new_hp) override { last_hp = new_hp; return true; }
             bool add_hp(float delta_hp) override { last_add_hp = delta_hp; return true; }
             bool end_game(bool track_lost) override { last_end_lost = track_lost; return true; }
+            bool set_no_fail(bool) override { return false; }
+            bool is_no_fail() const override { return false; }
+            bool quit_to_song_select() override { return false; }
+            bool set_judgement_suppressed(bool, bool, bool) override { return false; }
             bool set_not_saved(bool force_not_saved) override { last_not_saved = force_not_saved; return true; }
             bool set_side(int32_t side, std::string_view, std::string_view) override { last_side = side; return true; }
             bool set_background_texture(std::string_view path) override { last_bg = std::string(path); return true; }

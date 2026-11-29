@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_GAMEPLAY_API_MOD_ID "ark"
 #define ARK_GAMEPLAY_API_NAME "gameplay"
-#define ARK_GAMEPLAY_API_VERSION 0x00010002u
+#define ARK_GAMEPLAY_API_VERSION 0x00010004u
 #define ARK_GAMEPLAY_TOPIC_CHART_READY "ark.gameplay.chart_ready"
 #define ARK_GAMEPLAY_TAG_CHART_READY 0x41474352u
 #define ARK_GAMEPLAY_TOPIC_FRAME "ark.gameplay.frame"
@@ -186,6 +186,12 @@ typedef struct ArkGameplayAPI {
     int32_t (*get_selected_partner)(void);
     uint64_t (*add_note_render_transform)(const char* owner_mod_id, int32_t priority, ArkGlobalNoteRenderTransformFn fn, void* user_data);
     bool (*remove_note_render_transform)(const char* owner_mod_id, uint64_t transform_id);
+    bool (*prepare_segment)(int32_t start_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo);
+    bool (*set_timing_policy)(bool scale_device_offset, bool smooth_audio_sync);
+    bool (*set_no_fail)(bool enabled);
+    bool (*is_no_fail)(void);
+    bool (*quit_to_song_select)(void);
+    bool (*set_judgement_suppressed)(bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx);
 } ArkGameplayAPI;
 
 #ifdef __cplusplus

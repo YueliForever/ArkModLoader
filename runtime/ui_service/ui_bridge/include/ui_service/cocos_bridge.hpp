@@ -321,6 +321,38 @@ public:
     /* Removes & invalidates ALL Mod-created nodes owned by `mod_id` (hot unload & rollback). */
     size_t remove_nodes_for_mod(std::string_view mod_id) override;
 
+    ArkNodeHandle create_persistent_overlay(std::string_view mod_id,
+                                            std::string_view overlay_id,
+                                            int z_order = 9000,
+                                            bool all_scenes = true,
+                                            std::vector<std::string> scene_filters = {},
+                                            bool visible = true) override;
+    bool set_persistent_overlay_scenes(std::string_view mod_id,
+                                       std::string_view overlay_id,
+                                       bool all_scenes,
+                                       std::vector<std::string> scene_filters) override;
+    bool destroy_persistent_overlay(std::string_view mod_id, std::string_view overlay_id) override;
+    ArkNodeHandle create_toast_banner(std::string_view mod_id,
+                                      std::string_view message,
+                                      bool bottom = false,
+                                      ArkNodeHandle parent = kInvalidNodeHandle) override;
+    ArkNodeHandle create_labeled_button_visual(std::string_view mod_id,
+                                               ArkNodeHandle parent,
+                                               std::string_view bg_tex,
+                                               std::string_view label,
+                                               float x, float y, float w, float h, int z) override;
+    [[nodiscard]] bool is_persistent_node(ArkNodeHandle h) const override;
+    [[nodiscard]] ArkNodeHandle active_scene_root_handle() const override;
+    void on_scene_will_exit(void* scene_ptr) override;
+    void on_scene_entered(void* scene_ptr, ArkNodeHandle root_handle, std::string_view scene_name) override;
+
+    ArkNodeHandle create_slider(std::string_view mod_id,
+                                ArkNodeHandle parent,
+                                const SliderSpec& spec) override;
+    bool set_slider_value(ArkNodeHandle slider, float value) override;
+    [[nodiscard]] std::optional<float> get_slider_value(ArkNodeHandle slider) const override;
+    std::optional<float> update_slider_from_design_x(ArkNodeHandle slider, float design_x) override;
+
     [[nodiscard]] size_t live_handle_count() const;
 
     /* Tracks the native Scene* currently executing Scene::init() on this thread (or nullptr). */
@@ -336,6 +368,7 @@ private:
         bool alive = false;
         bool owned_by_mod = false;
         bool retained = false;
+        bool persistent = false;
         void* native_ptr = nullptr;
         void* owner_scene = nullptr;
         ArkNodeHandle parent_handle = kInvalidNodeHandle;
@@ -345,11 +378,32 @@ private:
         bool is_draw_node = false;
     };
 
+    struct PersistentOverlayEntry {
+        std::string mod_id;
+        std::string overlay_id;
+        ArkNodeHandle handle = kInvalidNodeHandle;
+        int z_order = 9000;
+        bool all_scenes = true;
+        std::vector<std::string> scene_filters;
+        bool user_visible = true;
+        void* attached_scene = nullptr;
+    };
+
+    struct SliderInfo {
+        SliderSpec spec{};
+        float value = 0.0f;
+    };
+
+    static bool overlay_matches_scene(const PersistentOverlayEntry& entry, std::string_view scene_name) noexcept;
+    static float clamp_and_snap_slider(const SliderSpec& spec, float value) noexcept;
+    bool redraw_slider(ArkNodeHandle slider, const SliderInfo& info);
+
     ArkNodeHandle alloc_handle_locked(void* native_ptr,
                                       void* owner_scene,
                                       bool owned_by_mod,
                                       std::string_view mod_id,
-                                      ArkNodeHandle parent_handle = kInvalidNodeHandle);
+                                      ArkNodeHandle parent_handle = kInvalidNodeHandle,
+                                      bool persistent = false);
     Slot* resolve_slot_locked(ArkNodeHandle h);
     bool retire_node_tree(ArkNodeHandle h, bool detach_native);
     const Slot* resolve_slot_locked(ArkNodeHandle h) const;
@@ -359,6 +413,11 @@ private:
     mutable std::mutex mutex_;
     std::vector<Slot> slots_;
     std::unordered_map<ArkNodeHandle, CustomBarInfo> bars_;
+    std::unordered_map<ArkNodeHandle, SliderInfo> sliders_;
+    std::vector<PersistentOverlayEntry> persistent_overlays_;
+    void* active_scene_ptr_ = nullptr;
+    ArkNodeHandle active_scene_root_ = kInvalidNodeHandle;
+    std::string active_scene_name_;
     bindings::BindingsHolder bindings_{};
 };
 

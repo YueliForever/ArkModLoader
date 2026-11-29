@@ -20,6 +20,9 @@ public:
                 deps().custom_chart,
                 deps().sandbox_isolation, ctx.logger, ctx.main_thread);
             live_catalog_->set_bindings(ctx.bindings);
+            if (auto* scenes = deps().scene_lifecycle) {
+                live_catalog_->set_pack_cover_invalidator([scenes] { (void)scenes->purge_texture_cache(); });
+            }
             if (deps().mod_bus_facet) {
                 (void)live_catalog_->export_to_mod_bus(deps().mod_bus_facet->mod_bus());
             }
@@ -34,6 +37,16 @@ public:
                 },
                 this,
                 event_priority::kFrameModule);
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (live_catalog_ && ev.scene.name == "SongSelectScene") {
+                    live_catalog_->on_song_select_enter(ev.scene.scene);
+                }
+            });
+            subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
+                if (live_catalog_ && ev.scene.name == "SongSelectScene") {
+                    live_catalog_->on_song_select_exit(ev.scene.scene);
+                }
+            });
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (live_catalog_) live_catalog_->unregister_mod(ev.mod_id);
             }, ctx.mod_unload_priority());
@@ -56,6 +69,8 @@ public:
         if (!live_catalog_) return {};
         std::vector<std::string> out{"live_catalog"};
         if (live_catalog_->status().hooks_installed) out.emplace_back("live_catalog_hooks");
+        if (live_catalog_->native_pack_cover_available()) out.emplace_back("custom_pack_cover_routing");
+        if (live_catalog_->native_pack_click_fallback_available()) out.emplace_back("custom_pack_click_fallback");
         return out;
     }
 

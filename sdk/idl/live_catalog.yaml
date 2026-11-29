@@ -12,7 +12,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: live_catalog
-  version: "1.1"
+  version: "1.2"
   declarations:
     - kind: macro
       name: ARK_LIVE_CATALOG_API_MOD_ID
@@ -22,7 +22,7 @@ c_api:
       value: "\"live_catalog\""
     - kind: macro
       name: ARK_LIVE_CATALOG_API_VERSION
-      value: "0x00010001u"
+      value: "0x00010002u"
     - kind: struct
       name: ArkLivePackSpec
       fields:
@@ -153,6 +153,22 @@ c_api:
         - name: hot_unregister_songs_batch
           return_type: size_t
           params: "const char* const* song_ids, size_t count, char* out_first_err, size_t out_first_err_cap"
+        - name: hot_unregister_pack
+          return_type: int32_t
+          params: "const char* owner_mod_id, const char* pack_id, int32_t cascade_songs, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.hot_unregister_pack
+        - name: hot_update_pack
+          return_type: int32_t
+          params: "const char* owner_mod_id, const ArkLivePackSpec* spec, const char* cover_path, const char* custom_category, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.hot_update_pack
+        - name: move_custom_song
+          return_type: int32_t
+          params: "const char* owner_mod_id, const char* song_id, const char* target_pack_id, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.move_custom_song
+        - name: set_pack_cover
+          return_type: int32_t
+          params: "const char* owner_mod_id, const char* pack_id, const char* host_image_path, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.catalog.set_pack_cover
 lua:
   codecs:
     encoders:
@@ -191,6 +207,7 @@ lua:
           - [lstring, jacket_filename, jacket_filename]
           - [lstring, small_jacket_filename, small_jacket_filename]
           - [lstring, audio_filename, audio_filename]
+          - [lstring, preview_audio_filename, preview_audio_filename]
           - [lstring, background_filename, background_filename]
           - [lstring, revision, revision]
           - [i32, rating_class, rating_class, 2]
@@ -351,6 +368,91 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+        - name: resolve_bg_path
+          bind:
+            service: ICatalogPort
+            function: resolve_bg_path_lua
+            args:
+              - [lua_state]
+            result: optional_string
+          c_fn: lua_catalog_resolve_bg_path
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          signature: "(song_id: string, difficulty?: integer, opts?: table) -> string?"
+          doc: "Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg"
+        - name: define_custom_category
+          bind:
+            service: ICatalogPort
+            method: define_custom_category
+            args:
+              - - move
+                - - table_struct
+                  - 2
+                  - CatalogCustomCategory
+                  - - [arg_cstr, 1, id]
+                    - [owner, owner_mod_id]
+                    - [i32, order, order, 0]
+                    - [string, accent_color, accent_color]
+                    - [string, icon_path, icon_path]
+                    - [string_map, title_localized, title_localized]
+                    - [string, title, title_fallback]
+            before_service: 1
+            missing: "catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_define_custom_category
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          signature: "(category_id: string, spec: table) -> boolean, string?"
+          doc: "Define or update a custom category metadata record for custom packs"
+        - name: remove_custom_category
+          bind:
+            service: ICatalogPort
+            method: remove_custom_category
+            args:
+              - [owner]
+              - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 1
+            result: bool
+          c_fn: lua_catalog_remove_custom_category
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          signature: "(category_id: string) -> boolean"
+          doc: "Remove a custom category owned by this mod"
+        - name: list_custom_categories
+          bind:
+            service: ICatalogPort
+            method: list_custom_categories
+            result: array
+            fields:
+              - [string, id, id]
+              - [string, owner_mod_id, owner_mod_id]
+              - [string_map, title_localized, title_localized]
+              - [integer, order, order]
+              - [string, accent_color, accent_color]
+              - [string, icon_path, icon_path]
+          c_fn: lua_catalog_list_custom_categories
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table[]"
+          doc: "List all defined custom categories sorted by order and id"
         - name: set_custom_score_policy
           bind:
             service: ISandboxIsolationPort
@@ -409,6 +511,8 @@ lua:
                   - [string_alias, [pack_json, json], pack_json]
                   - [lstring, after_pack_id, after_pack_id]
                   - [lstring, before_pack_id, before_pack_id]
+                  - [lstring, cover_path, cover_path]
+                  - [lstring, custom_category, custom_category]
             before_service: 1
             missing: "live_catalog unavailable"
             error_encoding: c_string
@@ -421,12 +525,110 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkLiveCatalogAPI.hot_register_pack
+        - name: hot_unregister_pack
+          bind:
+            service: LiveCatalogService
+            method: hot_unregister_pack
+            args:
+              - [owner]
+              - [cstr, 1]
+              - [call_fn, read_cascade_flag, [lua_state]]
+            read_order: [2, 3, 1]
+            before_service: 2
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_hot_unregister_pack
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.hot_unregister_pack
+          signature: "(pack_id: string, opts?: table) -> boolean, string?"
+          doc: "Hot-unregister a mod-owned custom pack (optionally cascading its custom songs)"
+        - name: hot_update_pack
+          bind:
+            service: LiveCatalogService
+            method: hot_update_pack
+            args:
+              - - table_struct
+                - 2
+                - LivePackUpdateSpec
+                - - [owner, owner_mod_id]
+                  - [arg_cstr, 1, pack_id]
+                  - [string_alias, [pack_json, json], pack_json]
+                  - [lstring, cover_path, cover_path]
+                  - [lstring, after_pack_id, after_pack_id]
+                  - [lstring, before_pack_id, before_pack_id]
+                  - [opt_string, custom_category, custom_category]
+            before_service: 1
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_hot_update_pack
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.hot_update_pack
+          signature: "(pack_id: string, patch: table) -> boolean, string?"
+          doc: "Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering"
+        - name: move_custom_song
+          bind:
+            service: LiveCatalogService
+            method: move_custom_song
+            args:
+              - [owner]
+              - [cstr, 1]
+              - [cstr, 2]
+            read_order: [2, 3, 1]
+            before_service: 2
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_move_custom_song
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.move_custom_song
+          signature: "(song_id: string, target_pack_id: string) -> boolean, string?"
+          doc: "Move a mod-owned custom song between custom packs (refuses official songs and packs)"
+        - name: set_pack_cover
+          bind:
+            service: LiveCatalogService
+            method: set_pack_cover
+            args:
+              - [owner]
+              - [cstr, 1]
+              - [cstr, 2]
+            read_order: [2, 3, 1]
+            before_service: 2
+            missing: "live_catalog unavailable"
+            error_encoding: c_string
+            result: bool_error
+          c_fn: lua_catalog_set_pack_cover
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkLiveCatalogAPI.set_pack_cover
+          signature: "(pack_id: string, host_image_path: string) -> boolean, string?"
+          doc: "Attach or replace a custom pack's cover image via scoped VFS routing"
         - name: hot_register_song
           bind:
             service: LiveCatalogService
             method: hot_register_song
             args:
-              - [decoder, 1, decode_live_song_spec, [owner]]
+              - [decoder, 1, decode_live_song_spec_ext, [owner]]
             before_service: 1
             missing: "live_catalog unavailable"
             error_encoding: c_string
@@ -444,7 +646,7 @@ lua:
             service: LiveCatalogService
             method: hot_register_songs
             args:
-              - [decoder_array, 1, decode_live_song_spec, LiveSongSpec, [owner]]
+              - [decoder_array, 1, decode_live_song_spec_ext, LiveSongSpec, [owner]]
             before_service: 1
             missing_nil_error: "live_catalog unavailable"
             result: record

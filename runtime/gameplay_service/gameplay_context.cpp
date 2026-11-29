@@ -24,6 +24,8 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
     if (sandbox_mode() == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE) {
         if (is_blank_sandbox_mode()) set_blank_sandbox_mode(false);
         if (is_time_frozen()) set_time_frozen(false);
+        (void)set_no_fail(false);
+        judgement_gates_.store(0, std::memory_order_release);
         if (telemetry_) telemetry_->set_finish_suppressed(active_scene(), false);
     }
     sandbox_mode_.store(mode, std::memory_order_release);
@@ -75,6 +77,9 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         if (!game_scene || active_scene_ == game_scene) {
             detached = active_scene_;
             active_scene_ = nullptr;
+            original_no_fail_.reset();
+            judgement_gates_.store(0, std::memory_order_release);
+            arc_mesh_starts_.clear();
             gameplay_thread_ = {};
             retired_lanes.swap(track_lanes_);
             lanes_track_ = kInvalidNodeHandle;
@@ -293,10 +298,59 @@ bool GameplayContext::end_game(bool track_lost) {
     return true;
 }
 
+bool GameplayContext::set_no_fail(bool enabled) {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
+    const bindings::GameSceneView scene(active_scene(), bindings_.get());
+    const auto native_flag = scene.no_fail();
+    if (!native_flag || scene.is_finished()) return false;
+    if (enabled) {
+        if (!original_no_fail_) original_no_fail_ = native_flag;
+        isolator_->mark_session_modified("no_fail");
+        scene.set_no_fail_flag(true);
+    } else if (original_no_fail_) {
+        scene.set_no_fail_flag(*original_no_fail_);
+        original_no_fail_.reset();
+    }
+    return true;
+}
+
+bool GameplayContext::is_no_fail() const {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread()) return false;
+    return bindings::GameSceneView(active_scene(), bindings_.get()).no_fail().value_or(false);
+}
+
+bool GameplayContext::quit_to_song_select() {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
+    const bindings::GameSceneView scene(active_scene(), bindings_.get());
+    if (!scene || scene.is_finished() || !bindings_.get().verified_layout) return false;
+    isolator_->mark_session_modified("quit_to_song_select");
+    return scene.try_quit_requested_vcall(false);
+}
+
 bool GameplayContext::set_not_saved(bool force_not_saved) {
     if (!isolator_) return false;
     isolator_->set_force_not_saved(force_not_saved);
     return true;
+}
+
+bool GameplayContext::set_judgement_suppressed(bool judge, bool burst, bool hit_sfx) {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
+    const auto mask = static_cast<uint8_t>(
+        (judge ? static_cast<uint8_t>(JudgementGate::Score) : 0) |
+        (burst ? static_cast<uint8_t>(JudgementGate::Burst) : 0) |
+        (hit_sfx ? static_cast<uint8_t>(JudgementGate::HitSfx) : 0));
+    if ((mask & supported_judgement_gates_) != mask) return false;
+    if (mask) isolator_->mark_session_modified("judgement_suppression");
+    judgement_gates_.store(mask, std::memory_order_release);
+    return true;
+}
+
+bool GameplayContext::suppresses_judgement(JudgementGate gate, const void* score) const {
+    if (!(judgement_gates_.load(std::memory_order_acquire) & static_cast<uint8_t>(gate)) ||
+        sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread()) return false;
+    if (!score) return true;
+    const auto scene = bindings::GameSceneView(active_scene(), bindings_.get());
+    return scene.game_model().score_state().raw() == score;
 }
 
 } // namespace ark::runtime

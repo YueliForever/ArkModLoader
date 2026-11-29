@@ -6,18 +6,18 @@
   "arch": "arm64-v8a",
   "build_id": "bddf738970cd6fb180628876195edd550cf1f763",
   "baseline_elf_sha256": "ea78fd08ce5e84294e5f71253871d4e7680650523901f299998b7908848db51c",
-  "layout_digest_sha256": "f0ea58d3b1ee19a10816c9d3cf0fa3c58090b03a42e9d9ff193b00acb195e1c9",
+  "layout_digest_sha256": "3f2693a443f012de4fde8d5b2c411084f8fcdc2b33e9a340ce56792a323ed806",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 193,
+    "profile_symbols": 201,
     "code_patches": 4,
-    "vtable_slots": 167,
-    "struct_offsets": 335,
+    "vtable_slots": 168,
+    "struct_offsets": 342,
     "data_rvas": 23,
-    "inline_hooked_entries": 9,
+    "inline_hooked_entries": 10,
     "relocation_seeds": 3
   },
   "rtti_classes": {
@@ -1411,6 +1411,46 @@
     "ui::Widget::clone": {
       "rva": "0xec473c",
       "prologue_sha256": "b4debcba5818f064de382318a9200f7359b34456f549e70904549ad42d136e92",
+      "inline_safe": true
+    },
+    "ArcMeshSegment::setStart": {
+      "rva": "0x828674",
+      "prologue_sha256": "a9e173c7cb1098c8f649c4d051c8284504512542d4e0aa337d785b5527df9082",
+      "inline_safe": true
+    },
+    "AudioManager::playEffect": {
+      "rva": "0x16f50e4",
+      "prologue_sha256": "faf8fbf0a339755d7cbcc7785e0165028c6fdccd9a1e0a483526f68f9e05e44a",
+      "inline_safe": true
+    },
+    "NoteBurstRenderer::emitJudgement": {
+      "rva": "0x12405f0",
+      "prologue_sha256": "d0d6b202b093e407eb4f9bd96c9ee8de20a0d817554bbf78d6840824ecbd0ce1",
+      "inline_safe": true
+    },
+    "NoteBurstRenderer::emitSustain": {
+      "rva": "0x13e5140",
+      "prologue_sha256": "cbd5aa6ef759243499ef4c704a9b784b5b726dd2694ab58b719625d7c3b19136",
+      "inline_safe": true
+    },
+    "Pack::imagePath": {
+      "rva": "0x1a2ac78",
+      "prologue_sha256": "ac0c62e34ebdb4514c3cd15d2db58513e0c7af07681427b0be560d171b02c040",
+      "inline_safe": true
+    },
+    "RenderArcNote::clipMesh": {
+      "rva": "0x9188e4",
+      "prologue_sha256": "d4a9c16a16cb0112f86918691094665bb0d4c7a0313a7b7275ac4c1e2e324453",
+      "inline_safe": true
+    },
+    "SongDatabase::packSongs": {
+      "rva": "0xecffb0",
+      "prologue_sha256": "8edc0313bdc20e74f9f4d77f84fc1eb844e5b7cb8261e5286526b1e2f906e469",
+      "inline_safe": true
+    },
+    "SongSelectScene::onPackClick": {
+      "rva": "0x17060dc",
+      "prologue_sha256": "54e339d6d3e3e5590745b9322a4e17c576cb81013e89feae9d9bde91dd2c6890",
       "inline_safe": true
     }
   },

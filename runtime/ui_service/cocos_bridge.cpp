@@ -85,8 +85,17 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
                                                void* owner_scene,
                                                bool owned_by_mod,
                                                std::string_view mod_id,
-                                               ArkNodeHandle parent_handle) {
+                                               ArkNodeHandle parent_handle,
+                                               bool persistent) {
     if (!native_ptr) return kInvalidNodeHandle;
+    if (!persistent && parent_handle != kInvalidNodeHandle) {
+        if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
+            persistent = true;
+        }
+    }
+    if (persistent) {
+        owner_scene = nullptr;
+    }
     // The stock parent may remove a Mod node before its scene exit or Mod teardown.
     const bool retained = owned_by_mod && ops_ && ops_->retain_ref(native_ptr);
     for (uint32_t i = 0; i < slots_.size(); ++i) {
@@ -94,6 +103,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
             slots_[i].alive = true;
             slots_[i].owned_by_mod = owned_by_mod;
             slots_[i].retained = retained;
+            slots_[i].persistent = persistent;
             slots_[i].native_ptr = native_ptr;
             slots_[i].owner_scene = owner_scene;
             slots_[i].parent_handle = parent_handle;
@@ -109,6 +119,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     s.alive = true;
     s.owned_by_mod = owned_by_mod;
     s.retained = retained;
+    s.persistent = persistent;
     s.native_ptr = native_ptr;
     s.owner_scene = owner_scene;
     s.parent_handle = parent_handle;
@@ -163,9 +174,16 @@ ArkNodeHandle CocosBridge::wrap_mod_node(std::string_view mod_id,
                                          void* native_ptr,
                                          void* owner_scene,
                                          ArkNodeHandle parent_handle) {
-    if (!native_ptr || !owner_scene) return kInvalidNodeHandle;
+    if (!native_ptr) return kInvalidNodeHandle;
     std::lock_guard lock(mutex_);
-    return alloc_handle_locked(native_ptr, owner_scene, true, mod_id, parent_handle);
+    bool parent_persistent = false;
+    if (parent_handle != kInvalidNodeHandle) {
+        if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
+            parent_persistent = true;
+        }
+    }
+    if (!owner_scene && !parent_persistent) return kInvalidNodeHandle;
+    return alloc_handle_locked(native_ptr, owner_scene, true, mod_id, parent_handle, parent_persistent);
 }
 
 bool CocosBridge::attach_widget_click(std::string_view mod_id,
@@ -461,12 +479,18 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
             const ArkNodeHandle sh = make_handle(s.generation, i);
             if (dead_handles.count(sh) > 0 || (s.native_ptr && dead_ptrs.count(s.native_ptr) > 0)) {
                 bars_.erase(sh);
+                sliders_.erase(sh);
+                persistent_overlays_.erase(
+                    std::remove_if(persistent_overlays_.begin(), persistent_overlays_.end(),
+                                   [sh](const PersistentOverlayEntry& e) { return e.handle == sh; }),
+                    persistent_overlays_.end());
                 if (s.native_click_id != 0) {
                     click_ids.push_back(s.native_click_id);
                     s.native_click_id = 0;
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
                 s.alive = false;
+                s.persistent = false;
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
@@ -647,13 +671,23 @@ bool CocosBridge::set_content_size(ArkNodeHandle h, float w, float h_size) {
 bool CocosBridge::set_visible(ArkNodeHandle h, bool visible) {
     if (!ops_) return false;
     void* ptr = nullptr;
+    bool effective_visible = visible;
     {
         std::lock_guard lock(mutex_);
         auto* s = resolve_slot_locked(h);
         if (!s) return false;
         ptr = s->native_ptr;
+        for (auto& ov : persistent_overlays_) {
+            if (ov.handle == h) {
+                ov.user_visible = visible;
+                if (ov.attached_scene != nullptr) {
+                    effective_visible = ov.user_visible && overlay_matches_scene(ov, active_scene_name_);
+                }
+                break;
+            }
+        }
     }
-    ops_->set_visible(ptr, visible);
+    ops_->set_visible(ptr, effective_visible);
     return true;
 }
 
@@ -806,19 +840,32 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
 
     {
         std::lock_guard lock(mutex_);
+        if (active_scene_ptr_ == scene_ptr) {
+            active_scene_ptr_ = nullptr;
+            active_scene_root_ = kInvalidNodeHandle;
+        }
+        for (auto& ov : persistent_overlays_) {
+            if (ov.attached_scene == scene_ptr) {
+                if (const auto* ps = resolve_slot_locked(ov.handle); ps && ps->native_ptr && detach_from_parent) {
+                    to_detach.push_back(ps->native_ptr);
+                }
+                ov.attached_scene = nullptr;
+            }
+        }
         std::unordered_set<ArkNodeHandle> mod_handles;
         for (uint32_t i = 0; i < slots_.size(); ++i) {
             const Slot& s = slots_[i];
-            if (s.alive && s.owner_scene == scene_ptr && s.owned_by_mod) {
+            if (s.alive && !s.persistent && s.owner_scene == scene_ptr && s.owned_by_mod) {
                 mod_handles.insert(make_handle(s.generation, i));
             }
         }
         // Only detach top-level Mod nodes whose managed parent is NOT also being detached
         for (size_t i = slots_.size(); i > 0; --i) {
             Slot& s = slots_[i - 1];
-            if (s.alive && s.owner_scene == scene_ptr) {
+            if (s.alive && !s.persistent && s.owner_scene == scene_ptr) {
                 const ArkNodeHandle h = make_handle(s.generation, static_cast<uint32_t>(i - 1));
                 bars_.erase(h);
+                sliders_.erase(h);
                 if (s.native_click_id != 0) {
                     click_ids.push_back(s.native_click_id);
                     s.native_click_id = 0;
@@ -829,6 +876,7 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
                 s.alive = false;
+                s.persistent = false;
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
@@ -1245,6 +1293,7 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
             const ArkNodeHandle h = make_handle(s.generation, static_cast<uint32_t>(i - 1));
             if (dead_handles.count(h) > 0 || (s.native_ptr && dead_ptrs.count(s.native_ptr) > 0)) {
                 bars_.erase(h);
+                sliders_.erase(h);
                 if (s.native_click_id != 0) {
                     click_ids.push_back(s.native_click_id);
                     s.native_click_id = 0;
@@ -1254,6 +1303,7 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
                 s.alive = false;
+                s.persistent = false;
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
@@ -1264,6 +1314,12 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                 ++removed;
             }
         }
+        persistent_overlays_.erase(
+            std::remove_if(persistent_overlays_.begin(), persistent_overlays_.end(),
+                           [&](const PersistentOverlayEntry& e) {
+                               return e.mod_id == mod_id || dead_handles.count(e.handle) > 0;
+                           }),
+            persistent_overlays_.end());
     }
 
     for (uint64_t cid : click_ids) {
@@ -1558,6 +1614,374 @@ size_t CocosBridge::draw_vertex_count(ArkNodeHandle draw_node) const {
         ptr = s->native_ptr;
     }
     return ops_->draw_node_vertex_count(ptr);
+}
+
+bool CocosBridge::overlay_matches_scene(const PersistentOverlayEntry& entry,
+                                        std::string_view scene_name) noexcept {
+    if (entry.all_scenes) return true;
+    if (scene_name.empty()) return false;
+    for (const auto& f : entry.scene_filters) {
+        if (f == "*" || f == scene_name) return true;
+    }
+    return false;
+}
+
+ArkNodeHandle CocosBridge::create_persistent_overlay(std::string_view mod_id,
+                                                     std::string_view overlay_id,
+                                                     int z_order,
+                                                     bool all_scenes,
+                                                     std::vector<std::string> scene_filters,
+                                                     bool visible) {
+    if (!ops_ || mod_id.empty() || overlay_id.empty()) return kInvalidNodeHandle;
+
+    void* existing_ptr = nullptr;
+    ArkNodeHandle existing_handle = kInvalidNodeHandle;
+    bool existing_visible = visible;
+    bool existing_attached = false;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& ov : persistent_overlays_) {
+            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+                if (auto* s = resolve_slot_locked(ov.handle)) {
+                    ov.z_order = z_order;
+                    ov.all_scenes = all_scenes;
+                    ov.scene_filters = std::move(scene_filters);
+                    ov.user_visible = visible;
+                    existing_ptr = s->native_ptr;
+                    existing_handle = ov.handle;
+                    existing_attached = (ov.attached_scene != nullptr);
+                    existing_visible = ov.user_visible && overlay_matches_scene(ov, active_scene_name_);
+                }
+                break;
+            }
+        }
+    }
+    if (existing_handle != kInvalidNodeHandle && existing_ptr) {
+        ops_->set_local_z_order(existing_ptr, z_order);
+        if (existing_attached) ops_->set_visible(existing_ptr, existing_visible);
+        return existing_handle;
+    }
+
+    bool is_draw = true;
+    void* raw = ops_->create_draw_node(2);
+    if (!raw) {
+        is_draw = false;
+        raw = ops_->create_sprite("");
+    }
+    if (!raw) return kInvalidNodeHandle;
+
+    ArkNodeHandle handle = kInvalidNodeHandle;
+    void* attach_scene = nullptr;
+    bool initial_visible = visible;
+    {
+        std::lock_guard lock(mutex_);
+        handle = alloc_handle_locked(raw, nullptr, true, mod_id, kInvalidNodeHandle, /*persistent=*/true);
+        if (auto* s = resolve_slot_locked(handle)) {
+            s->is_draw_node = is_draw;
+        }
+        PersistentOverlayEntry entry;
+        entry.mod_id = std::string(mod_id);
+        entry.overlay_id = std::string(overlay_id);
+        entry.handle = handle;
+        entry.z_order = z_order;
+        entry.all_scenes = all_scenes;
+        entry.scene_filters = std::move(scene_filters);
+        entry.user_visible = visible;
+        if (active_scene_ptr_) {
+            entry.attached_scene = active_scene_ptr_;
+            attach_scene = active_scene_ptr_;
+            initial_visible = entry.user_visible && overlay_matches_scene(entry, active_scene_name_);
+        }
+        persistent_overlays_.push_back(std::move(entry));
+    }
+    if (attach_scene) {
+        ops_->add_child(attach_scene, raw, z_order);
+        ops_->set_visible(raw, initial_visible);
+    } else {
+        ops_->set_visible(raw, visible);
+    }
+    return handle;
+}
+
+bool CocosBridge::set_persistent_overlay_scenes(std::string_view mod_id,
+                                                std::string_view overlay_id,
+                                                bool all_scenes,
+                                                std::vector<std::string> scene_filters) {
+    if (mod_id.empty() || overlay_id.empty()) return false;
+    void* raw = nullptr;
+    bool visible = false;
+    bool attached = false;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& ov : persistent_overlays_) {
+            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+                auto* s = resolve_slot_locked(ov.handle);
+                if (!s) return false;
+                ov.all_scenes = all_scenes;
+                ov.scene_filters = std::move(scene_filters);
+                raw = s->native_ptr;
+                attached = (ov.attached_scene != nullptr);
+                visible = ov.user_visible && overlay_matches_scene(ov, active_scene_name_);
+                break;
+            }
+        }
+    }
+    if (!raw) return false;
+    if (attached && ops_) ops_->set_visible(raw, visible);
+    return true;
+}
+
+bool CocosBridge::destroy_persistent_overlay(std::string_view mod_id, std::string_view overlay_id) {
+    if (mod_id.empty() || overlay_id.empty()) return false;
+    ArkNodeHandle target = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& ov : persistent_overlays_) {
+            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+                target = ov.handle;
+                break;
+            }
+        }
+    }
+    if (target == kInvalidNodeHandle) return false;
+    return remove_node(target);
+}
+
+bool CocosBridge::is_persistent_node(ArkNodeHandle h) const {
+    std::lock_guard lock(mutex_);
+    const auto* s = resolve_slot_locked(h);
+    return s && s->persistent;
+}
+
+ArkNodeHandle CocosBridge::active_scene_root_handle() const {
+    std::lock_guard lock(mutex_);
+    return resolve_slot_locked(active_scene_root_) ? active_scene_root_ : kInvalidNodeHandle;
+}
+
+void CocosBridge::on_scene_will_exit(void* scene_ptr) {
+    if (!scene_ptr) return;
+    std::vector<void*> to_detach;
+    {
+        std::lock_guard lock(mutex_);
+        if (active_scene_ptr_ == scene_ptr) {
+            active_scene_ptr_ = nullptr;
+            active_scene_root_ = kInvalidNodeHandle;
+        }
+        for (auto& ov : persistent_overlays_) {
+            if (ov.attached_scene == scene_ptr) {
+                if (const auto* s = resolve_slot_locked(ov.handle); s && s->native_ptr) {
+                    to_detach.push_back(s->native_ptr);
+                }
+                ov.attached_scene = nullptr;
+            }
+        }
+    }
+    if (ops_) {
+        for (void* raw : to_detach) {
+            ops_->remove_from_parent(raw);
+        }
+    }
+}
+
+void CocosBridge::on_scene_entered(void* scene_ptr, ArkNodeHandle root_handle, std::string_view scene_name) {
+    if (!scene_ptr) return;
+    struct AttachOp {
+        void* raw = nullptr;
+        bool detach_first = false;
+        int z_order = 9000;
+        bool visible = true;
+    };
+    std::vector<AttachOp> ops_to_run;
+    {
+        std::lock_guard lock(mutex_);
+        active_scene_ptr_ = scene_ptr;
+        active_scene_root_ = root_handle;
+        active_scene_name_ = std::string(scene_name);
+        for (auto& ov : persistent_overlays_) {
+            const auto* s = resolve_slot_locked(ov.handle);
+            if (!s || !s->native_ptr) continue;
+            if (ov.attached_scene == scene_ptr) {
+                ops_to_run.push_back({s->native_ptr, false, ov.z_order,
+                                      ov.user_visible && overlay_matches_scene(ov, active_scene_name_)});
+                continue;
+            }
+            const bool detach_first = (ov.attached_scene != nullptr);
+            ov.attached_scene = scene_ptr;
+            ops_to_run.push_back({s->native_ptr, detach_first, ov.z_order,
+                                  ov.user_visible && overlay_matches_scene(ov, active_scene_name_)});
+        }
+    }
+    if (ops_) {
+        for (const auto& op : ops_to_run) {
+            if (op.detach_first) ops_->remove_from_parent(op.raw);
+            if (ops_->get_parent(op.raw) != scene_ptr) {
+                ops_->add_child(scene_ptr, op.raw, op.z_order);
+            }
+            ops_->set_visible(op.raw, op.visible);
+        }
+    }
+}
+
+float CocosBridge::clamp_and_snap_slider(const SliderSpec& spec, float value) noexcept {
+    const float lo = std::min(spec.min_value, spec.max_value);
+    const float hi = std::max(spec.min_value, spec.max_value);
+    if (!std::isfinite(value)) value = lo;
+    float clamped = std::clamp(value, lo, hi);
+    if (std::isfinite(spec.step) && spec.step > 1e-6f && hi > lo) {
+        const float steps = std::round((clamped - lo) / spec.step);
+        clamped = std::clamp(lo + steps * spec.step, lo, hi);
+    }
+    return clamped;
+}
+
+bool CocosBridge::redraw_slider(ArkNodeHandle slider, const SliderInfo& info) {
+    if (!draw_clear(slider)) return false;
+    const float w = std::max(16.0f, info.spec.width);
+    const float h = std::max(8.0f, info.spec.height);
+    const float lo = std::min(info.spec.min_value, info.spec.max_value);
+    const float hi = std::max(info.spec.min_value, info.spec.max_value);
+    const float t = (hi > lo) ? std::clamp((info.value - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
+    const float track_h = std::clamp(h * 0.28f, 4.0f, 12.0f);
+    const float track_y = (h - track_h) * 0.5f;
+    const float fill_w = std::max(0.0f, w * t);
+    const float thumb_r = std::clamp(h * 0.42f, 5.0f, 16.0f);
+    const float thumb_x = std::clamp(fill_w, thumb_r, std::max(thumb_r, w - thumb_r));
+    (void)draw_solid_rect(slider, 0.0f, track_y, w, track_h, info.spec.track_color);
+    if (fill_w > 0.5f) {
+        (void)draw_solid_rect(slider, 0.0f, track_y, fill_w, track_h, info.spec.fill_color);
+    }
+    (void)draw_solid_circle(slider, thumb_x, h * 0.5f, thumb_r, info.spec.thumb_color, 18);
+    return true;
+}
+
+ArkNodeHandle CocosBridge::create_slider(std::string_view mod_id,
+                                         ArkNodeHandle parent,
+                                         const SliderSpec& spec) {
+    if (!std::isfinite(spec.width) || spec.width < 16.0f || !std::isfinite(spec.height) || spec.height < 8.0f) {
+        return kInvalidNodeHandle;
+    }
+    const ArkNodeHandle h = create_draw_node(mod_id, parent, spec.z_order);
+    if (h == kInvalidNodeHandle) return kInvalidNodeHandle;
+    set_anchor(h, 0.5f, 0.5f);
+    set_content_size(h, spec.width, spec.height);
+    set_position(h, spec.x, spec.y);
+
+    SliderInfo info;
+    info.spec = spec;
+    info.value = clamp_and_snap_slider(spec, spec.initial_value);
+    {
+        std::lock_guard lock(mutex_);
+        sliders_.insert_or_assign(h, info);
+    }
+    (void)redraw_slider(h, info);
+    return h;
+}
+
+bool CocosBridge::set_slider_value(ArkNodeHandle slider, float value) {
+    SliderInfo updated{};
+    {
+        std::lock_guard lock(mutex_);
+        if (!resolve_slot_locked(slider)) return false;
+        auto it = sliders_.find(slider);
+        if (it == sliders_.end()) return false;
+        it->second.value = clamp_and_snap_slider(it->second.spec, value);
+        updated = it->second;
+    }
+    return redraw_slider(slider, updated);
+}
+
+std::optional<float> CocosBridge::get_slider_value(ArkNodeHandle slider) const {
+    std::lock_guard lock(mutex_);
+    if (!resolve_slot_locked(slider)) return std::nullopt;
+    const auto it = sliders_.find(slider);
+    if (it == sliders_.end()) return std::nullopt;
+    return it->second.value;
+}
+
+std::optional<float> CocosBridge::update_slider_from_design_x(ArkNodeHandle slider, float design_x) {
+    if (!std::isfinite(design_x)) return std::nullopt;
+    SliderInfo snap{};
+    {
+        std::lock_guard lock(mutex_);
+        if (!resolve_slot_locked(slider)) return std::nullopt;
+        const auto it = sliders_.find(slider);
+        if (it == sliders_.end()) return std::nullopt;
+        snap = it->second;
+    }
+    float left = snap.spec.x - snap.spec.width * 0.5f;
+    float width = std::max(1.0f, snap.spec.width);
+    if (auto b = get_design_bounds(slider); b && b->width > 1.0f) {
+        left = b->cx - b->width * 0.5f;
+        width = b->width;
+    }
+    const float t = std::clamp((design_x - left) / width, 0.0f, 1.0f);
+    const float lo = std::min(snap.spec.min_value, snap.spec.max_value);
+    const float hi = std::max(snap.spec.min_value, snap.spec.max_value);
+    const float raw_val = lo + t * (hi - lo);
+    const float new_val = clamp_and_snap_slider(snap.spec, raw_val);
+    {
+        std::lock_guard lock(mutex_);
+        auto it = sliders_.find(slider);
+        if (it == sliders_.end()) return std::nullopt;
+        it->second.value = new_val;
+        snap = it->second;
+    }
+    (void)redraw_slider(slider, snap);
+    return new_val;
+}
+
+ArkNodeHandle CocosBridge::create_toast_banner(std::string_view mod_id,
+                                               std::string_view message,
+                                               bool bottom,
+                                               ArkNodeHandle parent) {
+    if (message.empty()) return kInvalidNodeHandle;
+    if (parent == kInvalidNodeHandle) parent = active_scene_root_handle();
+    if (parent == kInvalidNodeHandle || !is_valid(parent)) return kInvalidNodeHandle;
+
+    const VisibleRect vr = get_visible_rect();
+    const float w = std::clamp(static_cast<float>(message.size()) * 14.0f + 56.0f,
+                               220.0f, std::min(760.0f, vr.width - 80.0f));
+    const float h = 44.0f;
+    const ArkNodeHandle root = create_draw_node(mod_id, parent, 9500);
+    if (root == kInvalidNodeHandle) return kInvalidNodeHandle;
+    set_anchor(root, 0.5f, 0.5f);
+    set_content_size(root, w, h);
+    set_position(root, vr.origin_x + vr.width * 0.5f,
+                 bottom ? (vr.origin_y + 72.0f) : (vr.origin_y + vr.height - 64.0f));
+    set_cascade_opacity(root, true);
+    draw_solid_rect(root, 0.0f, 0.0f, w, h, Color4u8{22, 20, 36, 224});
+    draw_rect(root, 0.0f, 0.0f, w, h, 1.5f, Color4u8{154, 124, 255, 220});
+    if (const ArkNodeHandle lbl = create_label(mod_id, root, message, 0.72f, 1);
+        lbl != kInvalidNodeHandle) {
+        set_anchor(lbl, 0.5f, 0.5f);
+        set_position(lbl, w * 0.5f, h * 0.5f);
+        set_color(lbl, Color3u8{246, 244, 255});
+    }
+    return root;
+}
+
+ArkNodeHandle CocosBridge::create_labeled_button_visual(std::string_view mod_id,
+                                                        ArkNodeHandle parent,
+                                                        std::string_view bg_tex,
+                                                        std::string_view label,
+                                                        float x, float y, float w, float h, int z) {
+    const ArkNodeHandle btn = create_sprite(mod_id, parent, bg_tex, z);
+    if (btn == kInvalidNodeHandle) return kInvalidNodeHandle;
+    set_position(btn, x, y);
+    size_sprite(btn, w, h);
+    if (!label.empty()) {
+        const auto tex_sz = get_content_size(btn);
+        const auto sc = get_scale(btn);
+        const float lw = (tex_sz && tex_sz->x > 0.5f) ? tex_sz->x : w;
+        const float lh = (tex_sz && tex_sz->y > 0.5f) ? tex_sz->y : h;
+        const float inv_sx = (sc && std::fabs(sc->x) > 0.01f) ? (1.0f / sc->x) : 1.0f;
+        const float inv_sy = (sc && std::fabs(sc->y) > 0.01f) ? (1.0f / sc->y) : 1.0f;
+        if (const ArkNodeHandle txt = create_label(mod_id, btn, label, 1.0f, 1); txt != kInvalidNodeHandle) {
+            set_position(txt, lw * 0.5f, lh * 0.5f);
+            set_scale(txt, 0.85f * inv_sx, 0.85f * inv_sy);
+        }
+    }
+    return btn;
 }
 
 void* CocosBridge::current_init_scene() noexcept {

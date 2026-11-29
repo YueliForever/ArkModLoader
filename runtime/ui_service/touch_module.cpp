@@ -15,10 +15,16 @@ public:
             touch_router_ = std::make_unique<TouchRouterService>(
                 deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
                 deps().ui_bridge, ctx.logger);
+            if (deps().platform_input) {
+                touch_router_->bind_platform_input(deps().platform_input);
+            }
         }
         ctx.publish->provide_service(touch_router_.get());
         ctx.publish->provide_port<ITouchRouterPort>(touch_router_.get());
         if (ctx.events) {
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (touch_router_) touch_router_->set_active_scene(ev.scene.name);
+            }, event_priority::kSceneEnterModule);
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
                 if (touch_router_ && ev.scene.scene) touch_router_->cleanup_scene(ev.scene.scene);
             });
@@ -38,7 +44,15 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (touch_router_) touch_router_->uninstall();
+        if (touch_router_) {
+            touch_router_->bind_platform_input(nullptr);
+            touch_router_->uninstall();
+        }
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        if (touch_router_ && touch_router_->native_cancellation_available()) return {"native_touch_cancellation"};
+        return {};
     }
 
 private:

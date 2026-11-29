@@ -1,9 +1,20 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace ark::runtime {
+
+struct TimingPolicy {
+    bool scale_device_offset = true;
+    bool smooth_audio_sync = true;
+};
+
+struct TimingPolicyPatch {
+    std::optional<bool> scale_device_offset;
+    std::optional<bool> smooth_audio_sync;
+};
 
 /**
  * Narrow Pure-Virtual Service Port for Chart Clock, BGM Rate & Relaunch Control (`timing`).
@@ -29,8 +40,21 @@ public:
     [[nodiscard]] virtual int32_t note_hide_before_ms() const noexcept = 0;
     [[nodiscard]] virtual int32_t chart_time_ms() const noexcept = 0;
     virtual bool seek_to(int32_t target_ms, bool with_audio = true) = 0;
+    virtual bool initialize_music_origin() { return false; }
     virtual bool restart_at(int32_t start_ms) = 0;
     [[nodiscard]] virtual bool is_relaunching() const noexcept = 0;
+
+    virtual bool set_timing_policy(TimingPolicy policy) {
+        (void)policy;
+        return false;
+    }
+    virtual bool apply_timing_policy_patch(TimingPolicyPatch patch) {
+        TimingPolicy p = timing_policy();
+        if (patch.scale_device_offset) p.scale_device_offset = *patch.scale_device_offset;
+        if (patch.smooth_audio_sync) p.smooth_audio_sync = *patch.smooth_audio_sync;
+        return set_timing_policy(p);
+    }
+    [[nodiscard]] virtual TimingPolicy timing_policy() const noexcept { return TimingPolicy{}; }
 };
 
 } // namespace ark::runtime

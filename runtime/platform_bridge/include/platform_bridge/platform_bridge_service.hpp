@@ -16,6 +16,7 @@
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_platform_bridge_api.h"
 #include "host/main_thread_dispatcher.hpp"
+#include "platform_bridge/platform_input_port.hpp"
 
 namespace ark::runtime {
 
@@ -60,6 +61,38 @@ struct FormFieldSpec {
     bool is_password = false;
 };
 
+struct ImageProcessSpec {
+    std::string src_path;
+    std::string dst_path;
+    int32_t width = 512;
+    int32_t height = 512;
+    std::string fit = "cover_crop"; /* "cover_crop" | "contain" | "stretch" */
+    std::string format;             /* "png" | "jpeg" | "" (infer from extension) */
+    int32_t quality = 92;           /* 1..100 */
+    std::string bg_color = "#000000FF";
+    uint64_t max_input_pixels = 33554432ull; /* 32MP safety cap */
+};
+
+struct PlaceholderCoverSpec {
+    std::string dst_path;
+    std::string title;
+    std::string subtitle;
+    int32_t width = 272;
+    int32_t height = 360;
+    std::string bg_top_color = "#2A2440";
+    std::string bg_bottom_color = "#141124";
+    std::string accent_color = "#9A7CFF";
+    std::string style = "pack_card"; /* "pack_card" | "jacket_square" */
+};
+
+struct ImageProcessResult {
+    bool ok = false;
+    int32_t width = 0;
+    int32_t height = 0;
+    uint64_t bytes = 0;
+    std::string error;
+};
+
 /**
  * PlatformBridgeService — Capability-Gated Android SAF/Dialog JNI Bridge,
  * Secure Streaming ZIP Extractor & SHA-256 Revisioned Private Asset Store.
@@ -76,10 +109,12 @@ struct FormFieldSpec {
  *  - SHA-256 revisioned private asset store (`<store_root>/<ns>/<item_id>/rev_<16hex>/`) with
  *    atomic `current.rev` switching, strict root containment, and old-revision GC.
  */
-class PlatformBridgeService {
+class PlatformBridgeService : public IPlatformInputPort {
 public:
     using DialogCallback = std::function<void(uint64_t req_id, bool accepted, const std::string& text)>;
     using PickerCallback = std::function<void(uint64_t req_id, bool ok, const std::string& staged_path, const std::string& error)>;
+    using ImageCallback = std::function<void(uint64_t req_id, const ImageProcessResult& result)>;
+    using KeyEventHandler = IPlatformInputPort::KeyEventHandler;
 
     struct JniDispatch {
         std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> show_alert;
@@ -88,6 +123,11 @@ public:
         std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> show_form;
         std::function<void(uint64_t)> pick_directory;
         std::function<void(uint64_t, const std::string&)> pick_file;
+        std::function<void(const std::string&, bool)> show_toast;
+        std::function<void(uint64_t, const std::string&)> process_image;
+        std::function<void(uint64_t, const std::string&)> render_placeholder_cover;
+        std::function<void(bool, bool, bool)> set_window_input_block;
+        std::function<void(bool)> set_key_forwarding_enabled;
     };
 
     PlatformBridgeService(std::string store_root,
@@ -106,9 +146,32 @@ public:
     /* Standalone test helper: drains the bound MainThreadDispatcher on the calling thread */
     void drain_on_main_thread();
 
-    /* Invoked from Android JNI callbacks (`nativeOnDialogResult` / `nativeOnPickerResult`) */
+    /* Invoked from Android JNI callbacks (`nativeOnDialogResult` / `nativeOnPickerResult` / `nativeOnImageResult`) */
     void post_dialog_result(uint64_t req_id, bool accepted, std::string text);
     void post_picker_result(uint64_t req_id, bool ok, std::string staged_path, std::string error);
+    void post_image_result(uint64_t req_id, ImageProcessResult result);
+
+    /* Non-blocking OS Toast notification */
+    bool show_toast(const std::string& message, bool long_duration = false);
+
+    /* Path confinement guard for mod-initiated file import/image/store operations */
+    [[nodiscard]] bool is_confined_import_path(std::string_view active_mod_id,
+                                               std::string_view raw_path,
+                                               std::string_view mod_files_root,
+                                               bool allow_store,
+                                               bool require_strict_subdir) const;
+
+    /* Async image resize/crop & placeholder cover rendering (Android Bitmap/Canvas JNI or pure-C++ fallback) */
+    uint64_t process_image(std::string owner_mod_id, const ImageProcessSpec& spec, ImageCallback cb);
+    uint64_t render_placeholder_cover(std::string owner_mod_id,
+                                      const PlaceholderCoverSpec& spec,
+                                      ImageCallback cb);
+
+    /* Window-level input block & hardware/keyboard key forwarding (always preserves volume & power keys) */
+    bool set_window_input_block(bool block_touch, bool block_back_key, bool block_keyboard) override;
+    void set_key_event_handler(KeyEventHandler handler) override;
+    bool dispatch_native_key_event(const PlatformKeyEvent& ev);
+    [[nodiscard]] static bool is_protected_system_key(int32_t android_key_code) noexcept;
 
     /* Async UI Dialogs (require ARK_CAP_PLATFORM_UI at Lua/caller gate) */
     uint64_t show_alert(std::string owner_mod_id,
@@ -183,12 +246,19 @@ private:
         PickerCallback cb;
     };
 
+    struct PendingImage {
+        std::string owner_mod_id;
+        ImageCallback cb;
+    };
+
     struct CompletedEvent {
-        bool is_picker = false;
+        enum class Kind : uint8_t { Dialog = 0, Picker = 1, Image = 2 };
+        Kind kind = Kind::Dialog;
         uint64_t req_id = 0;
         bool ok_or_accepted = false;
         std::string text_or_path;
         std::string error;
+        ImageProcessResult image_result{};
     };
 
     MainThreadDispatcher* active_dispatcher() noexcept;
@@ -209,6 +279,11 @@ private:
     uint64_t next_req_id_ = 1;
     std::unordered_map<uint64_t, PendingDialog> pending_dialogs_;
     std::unordered_map<uint64_t, PendingPicker> pending_pickers_;
+    std::unordered_map<uint64_t, PendingImage> pending_images_;
+    KeyEventHandler key_event_handler_;
+    bool window_block_touch_ = false;
+    bool window_block_back_ = false;
+    bool window_block_keyboard_ = false;
 
     ArkPlatformBridgeAPI c_api_{};
     core::ServiceInstanceSlot<PlatformBridgeService>::Guard active_guard_;

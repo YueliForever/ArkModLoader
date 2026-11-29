@@ -319,6 +319,32 @@ function ark.audio.remove_sfx_resolver(...) end
 ---@return any
 function ark.audio.has_sfx_hook(...) end
 
+---Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x)
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
+---@param enabled boolean
+---@return boolean
+function ark.audio.set_pitch_preserve(enabled) end
+
+---Return whether pitch preservation is currently enabled
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
+---@return boolean
+function ark.audio.is_pitch_preserve() end
+
+---Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
+---@param ... any
+---@return any
+function ark.audio.extract_waveform(...) end
+
+---Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate
+---[stability=experimental, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
+---@param song_id string
+---@param difficulty integer
+---@param rate number
+---@param host_audio_path? string
+---@return boolean
+function ark.audio.set_bgm_source_override(song_id, difficulty, rate, host_audio_path) end
+
 ---Song/pack catalog lookup and hot registration (since 0.1)
 ---@class ark.catalog
 ark.catalog = {}
@@ -368,6 +394,33 @@ function ark.catalog.get_audio_path(...) end
 ---@return any
 function ark.catalog.read_aff(...) end
 
+---Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param song_id string
+---@param difficulty? integer
+---@param opts? table
+---@return string?
+function ark.catalog.resolve_bg_path(song_id, difficulty, opts) end
+
+---Define or update a custom category metadata record for custom packs
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param category_id string
+---@param spec table
+---@return boolean
+---@return string?
+function ark.catalog.define_custom_category(category_id, spec) end
+
+---Remove a custom category owned by this mod
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param category_id string
+---@return boolean
+function ark.catalog.remove_custom_category(category_id) end
+
+---List all defined custom categories sorted by order and id
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@return table[]
+function ark.catalog.list_custom_categories() end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
 ---@return any
@@ -387,6 +440,38 @@ function ark.catalog.purge_custom_scores(...) end
 ---@param ... any
 ---@return any
 function ark.catalog.hot_register_pack(...) end
+
+---Hot-unregister a mod-owned custom pack (optionally cascading its custom songs)
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param pack_id string
+---@param opts? table
+---@return boolean
+---@return string?
+function ark.catalog.hot_unregister_pack(pack_id, opts) end
+
+---Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param pack_id string
+---@param patch table
+---@return boolean
+---@return string?
+function ark.catalog.hot_update_pack(pack_id, patch) end
+
+---Move a mod-owned custom song between custom packs (refuses official songs and packs)
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param song_id string
+---@param target_pack_id string
+---@return boolean
+---@return string?
+function ark.catalog.move_custom_song(song_id, target_pack_id) end
+
+---Attach or replace a custom pack's cover image via scoped VFS routing
+---[stability=stable, tier=standard, thread=main_gl, since=2.2]
+---@param pack_id string
+---@param host_image_path string
+---@return boolean
+---@return string?
+function ark.catalog.set_pack_cover(pack_id, host_image_path) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
@@ -943,6 +1028,47 @@ function ark.game.restart_at(...) end
 ---@return any
 function ark.game.is_relaunching(...) end
 
+---Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression
+---[stability=stable, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param start_ms integer
+---@param opts? table
+---@return boolean
+function ark.game.prepare_segment(start_ms, opts) end
+
+---Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization
+---[stability=stable, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param opts table
+---@return boolean
+function ark.game.set_timing_policy(opts) end
+
+---Override the active offline game's native No-Fail flag or restore its original value
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param enabled boolean
+---@return boolean
+function ark.game.set_no_fail(enabled) end
+
+---Read the active offline game's native No-Fail flag
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return boolean
+function ark.game.is_no_fail() end
+
+---Exit an active offline game through the native quit route and latch NOT SAVED
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return boolean
+function ark.game.quit_to_song_select() end
+
+---Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param enabled boolean
+---@param opts? table
+---@return boolean
+function ark.game.set_judgement_suppressed(enabled, opts) end
+
+---Query the active GameplayTimingService offset scaling and smooth audio sync policy
+---[stability=stable, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return table
+function ark.game.get_timing_policy() end
+
 ---Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks (since 0.5)
 ---@class ark.gfx
 ark.gfx = {}
@@ -1272,6 +1398,18 @@ function ark.input_pipeline.clear_timing_windows(...) end
 ---@param ... any
 ---@return any
 function ark.input_pipeline.unregister(...) end
+
+---Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id)
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param blocked boolean
+---@param opts? table
+---@return boolean
+function ark.input_pipeline.set_game_input_blocked(blocked, opts) end
+
+---Return whether any mod is currently blocking underlying game input
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@return boolean
+function ark.input_pipeline.is_game_input_blocked() end
 
 ---Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge (since 0.2)
 ---@class ark.ipc
@@ -2296,6 +2434,32 @@ function ark.platform.store_delete(...) end
 ---@param ... any
 ---@return any
 function ark.platform.store_gc(...) end
+
+---Display a non-blocking OS Toast message (Android native Toast)
+---[stability=stable, tier=privileged, thread=main_gl, since=2.2, cap=ARK_CAP_PLATFORM_UI]
+---@param message string
+---@param duration? 'short' | 'long'
+---@return boolean
+function ark.platform.show_toast(message, duration) end
+
+---Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories
+---[stability=stable, tier=privileged, thread=main_gl, since=2.2, cap=ARK_CAP_FILE_IMPORT]
+---@param src_path string
+---@param dst_path string
+---@param opts table
+---@param callback? function
+---@return integer?
+---@return string?
+function ark.platform.process_image(src_path, dst_path, opts, callback) end
+
+---Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title
+---[stability=stable, tier=privileged, thread=main_gl, since=2.2, cap=ARK_CAP_FILE_IMPORT]
+---@param dst_path string
+---@param spec table
+---@param callback? function
+---@return integer?
+---@return string?
+function ark.platform.render_placeholder_cover(dst_path, spec, callback) end
 
 ---Programmatic play launch, intro cutscene hooks, and result listeners (since 0.1)
 ---@class ark.play
@@ -3578,6 +3742,65 @@ function ark.ui.draw_poly(...) end
 ---@return any
 function ark.ui.draw_poly_outline(...) end
 
+---Register a global back-key/keyboard listener (hardware volume and power keys always pass through)
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param ... any
+---@return any
+function ark.ui.on_key_event(...) end
+
+---Unregister a previously registered key event listener
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param handle integer
+---@return boolean
+function ark.ui.unregister_key_event(handle) end
+
+---Show a non-blocking in-game overlay toast banner on the active scene
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param message string
+---@param duration_sec? number|table
+---@return boolean
+function ark.ui.show_toast(message, duration_sec) end
+
+---Create or update a cross-scene persistent overlay root retained across scene transitions
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param overlay_id string
+---@param opts? table
+---@return integer?
+---@return string?
+function ark.ui.create_persistent_overlay(overlay_id, opts) end
+
+---Update the scene visibility filter for a persistent overlay
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param overlay_id string
+---@param scenes string[]|'all'
+---@return boolean
+function ark.ui.set_persistent_overlay_scenes(overlay_id, scenes) end
+
+---Destroy a mod-owned persistent overlay container and all of its children
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param overlay_id string
+---@return boolean
+function ark.ui.destroy_persistent_overlay(overlay_id) end
+
+---Create an interactive DrawNode + TouchRouter slider widget
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param ... any
+---@return any
+function ark.ui.create_slider(...) end
+
+---Set the current value of a slider widget and redraw its thumb/fill
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param slider_handle integer
+---@param value number
+---@return boolean
+function ark.ui.set_slider_value(slider_handle, value) end
+
+---Query the current value of a slider widget
+---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param slider_handle integer
+---@return number?
+function ark.ui.get_slider_value(slider_handle) end
+
 ---CSB load interception and declarative node patching (since 0.6)
 ---@class ark.ui.csb
 ark.ui.csb = {}
@@ -3821,6 +4044,35 @@ function ark.vfs.read_song_text(...) end
 ---@param ... any
 ---@return any
 function ark.vfs.find_song_asset(...) end
+
+---Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths)
+---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
+---@param scope string
+---@param pattern string
+---@param target string
+---@param opts? table
+---@return integer?
+---@return string?
+function ark.vfs.add_rewrite_rule(scope, pattern, target, opts) end
+
+---Remove a previously registered VFS rewrite rule owned by this mod and purge path caches
+---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
+---@param rule_id integer
+---@return boolean
+function ark.vfs.remove_rewrite_rule(rule_id) end
+
+---Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted)
+---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
+---@param scope? string
+---@return integer
+function ark.vfs.clear_rewrite_scope(scope) end
+
+---List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers
+---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_VFS_OVERLAY]
+---@param virtual_prefix string
+---@param opts? table
+---@return string[]
+function ark.vfs.list_assets(virtual_prefix, opts) end
 
 ---Offline custom World Mode chapters, maps, step formulas, and rewards (since 0.3)
 ---@class ark.world

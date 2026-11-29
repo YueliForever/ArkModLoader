@@ -20,7 +20,8 @@ inline ArkInputPipelineAPI make_ArkInputPipelineAPI(
     decltype(ArkInputPipelineAPI::settle_note_judge) settle_note_judge,
     decltype(ArkInputPipelineAPI::settle_note_miss) settle_note_miss,
     decltype(ArkInputPipelineAPI::unregister_callback) unregister_callback,
-    decltype(ArkInputPipelineAPI::unregister_mod) unregister_mod) noexcept {
+    decltype(ArkInputPipelineAPI::unregister_mod) unregister_mod,
+    decltype(ArkInputPipelineAPI::set_game_input_blocked) set_game_input_blocked) noexcept {
     return {
         .api_version = ARK_INPUT_PIPELINE_API_VERSION,
         .struct_size = sizeof(ArkInputPipelineAPI),
@@ -38,6 +39,7 @@ inline ArkInputPipelineAPI make_ArkInputPipelineAPI(
         .settle_note_miss = settle_note_miss,
         .unregister_callback = unregister_callback,
         .unregister_mod = unregister_mod,
+        .set_game_input_blocked = set_game_input_blocked,
     };
 }
 

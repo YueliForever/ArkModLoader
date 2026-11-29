@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -34,11 +35,14 @@ public:
     bool install_on_vtable(void** glview_vtable, size_t slot_count);
     void uninstall();
     [[nodiscard]] bool installed() const noexcept { return installed_; }
+    [[nodiscard]] bool native_cancellation_available() const noexcept { return cancel_handle_ != 0; }
     bool set_forwarded_touch_observer(ForwardedTouchObserver observer) override;
     bool set_gameplay_touch_filter(GameplayTouchFilter filter) override;
     [[nodiscard]] GameplayTouchFilter gameplay_touch_filter() const override;
     void observe_forwarded_touches(ArkTrackTouchPhase phase, const void* glview, int count,
                                    const int64_t* ids, const float* xs, const float* ys);
+    void track_native_touches(ArkTrackTouchPhase phase, void* glview, int count,
+                              const int64_t* ids, const float* xs, const float* ys);
 
     uint64_t register_button(std::string mod_id,
                              void* owner_scene,
@@ -75,10 +79,31 @@ public:
     size_t cleanup_scene(void* scene_ptr) override;
 
     void push_modal(std::string modal_id, void* owner_scene = nullptr, std::string owner_mod_id = {}) override;
+    void push_modal_ex(std::string modal_id, ModalOptions opts) override;
     void pop_modal(std::string_view modal_id) override;
     [[nodiscard]] bool has_active_modal() const override;
 
-    bool dispatch_design_touch(int phase /*0=begin,1=move,2=end*/, float design_x, float design_y);
+    void bind_platform_input(IPlatformInputPort* platform_input);
+    bool set_game_input_blocked(std::string_view mod_id,
+                                bool blocked,
+                                GameInputBlockOptions opts = {}) override;
+    [[nodiscard]] bool is_game_input_blocked() const override;
+    [[nodiscard]] bool is_touch_input_blocked() const;
+
+    uint64_t register_key_listener(std::string mod_id,
+                                   KeyEventCallback cb,
+                                   int32_t priority = 0,
+                                   std::vector<std::string> scene_filters = {}) override;
+    bool unregister_key_listener(uint64_t listener_id) override;
+    bool dispatch_key_event(const PlatformKeyEvent& ev) override;
+    uint64_t bind_slider(std::string mod_id,
+                         ArkNodeHandle slider_h,
+                         DesignRect fallback_rect,
+                         bool modal_only,
+                         SliderChangeCallback on_change) override;
+    void set_active_scene(std::string_view scene_name) override;
+
+    bool dispatch_design_touch(int phase /*0=begin,1=move,2=end,3=cancel*/, float design_x, float design_y);
 
     void set_last_design_size(Vec2f size);
     [[nodiscard]] Vec2f last_design_size() const;
@@ -117,27 +142,61 @@ private:
         std::string id;
         void* owner_scene = nullptr;
         std::string mod_id;
+        bool block_back_key = true;
+        std::vector<ArkNodeHandle> allow_nodes;
+        std::function<void()> on_back_key;
+    };
+
+    struct InputBlockEntry {
+        std::string mod_id;
+        GameInputBlockOptions opts{};
+    };
+
+    struct KeyListenerEntry {
+        uint64_t id = 0;
+        std::string mod_id;
+        int32_t priority = 0;
+        std::vector<std::string> scene_filters;
+        KeyEventCallback cb;
     };
 
     [[nodiscard]] DesignRect resolve_rect(ArkNodeHandle h, const DesignRect& fallback) const;
     [[nodiscard]] bool is_handle_interactive(ArkNodeHandle h) const;
+    [[nodiscard]] bool is_node_allowed_by_top_modal_locked(ArkNodeHandle h) const;
+    void compute_window_block_state_locked(bool& block_touch, bool& block_back, bool& block_kbd) const noexcept;
+    void push_window_block_state(IPlatformInputPort* target, bool block_touch, bool block_back, bool block_kbd) const;
+    void cancel_native_touches();
+
+    struct NativeTouch {
+        int64_t id = 0;
+        float x = 0.0f;
+        float y = 0.0f;
+    };
 
     const core::RttiResolver& resolver_;
     core::NativeHookRegistry& hook_registry_;
     IUiBridgePort* bridge_ = nullptr;
+    IPlatformInputPort* platform_input_ = nullptr;
     core::ILogger* logger_ = nullptr;
 
     uint64_t begin_handle_ = 0;
     uint64_t move_handle_ = 0;
     uint64_t end_handle_ = 0;
+    uint64_t cancel_handle_ = 0;
     bool installed_ = false;
     ForwardedTouchObserver forwarded_touch_observer_{};
     GameplayTouchFilter gameplay_filter_{};
+    void* native_touch_view_ = nullptr;
+    std::array<NativeTouch, 16> native_touches_{};
+    size_t native_touch_count_ = 0;
 
     mutable std::mutex mutex_;
     std::vector<ButtonEntry> buttons_;
     std::vector<ScrollAreaEntry> scroll_areas_;
     std::vector<ModalEntry> modals_;
+    std::vector<InputBlockEntry> input_blocks_;
+    std::vector<KeyListenerEntry> key_listeners_;
+    std::string active_scene_name_;
     uint64_t next_id_ = 1;
 
     uint64_t pressed_btn_id_ = 0;

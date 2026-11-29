@@ -4,30 +4,30 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `23` versioned tables, `397` C functions
-- **Lua SDK**: `44` namespaces (including root `ark`), `720` functions (`621` stable / `84` experimental / `15` deprecated), `16` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `23` versioned tables, `416` C functions
+- **Lua SDK**: `44` namespaces (including root `ark`), `757` functions (`657` stable / `85` experimental / `15` deprecated), `16` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
 | Table | Header | ModBus ID | Version | Methods |
 |---|---|---|---|---:|
 | `ArkHostAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `core` | `2.0` | 18 |
-| `ArkHostVfsAPI` | [`ark_host_vfs_api.h`](../sdk/c_api/ark_host_vfs_api.h) | `ark:vfs` | `1.1` | 7 |
+| `ArkHostVfsAPI` | [`ark_host_vfs_api.h`](../sdk/c_api/ark_host_vfs_api.h) | `ark:vfs` | `1.2` | 11 |
 | `ArkHostLifecycleAPI` | [`ark_host_lifecycle_api.h`](../sdk/c_api/ark_host_lifecycle_api.h) | `ark:lifecycle` | `1.0` | 7 |
 | `ArkHostHookAPI` | [`ark_host_hook_api.h`](../sdk/c_api/ark_host_hook_api.h) | `ark:hook` | `1.0` | 15 |
 | `ArkHostBindingAPI` | [`ark_host_binding_api.h`](../sdk/c_api/ark_host_binding_api.h) | `ark:binding` | `1.0` | 7 |
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
-| `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.2` | 19 |
+| `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.4` | 25 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.0` | 22 |
-| `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.1` | 15 |
-| `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.0` | 14 |
+| `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
+| `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.1` | 15 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.2` | 55 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.1` | 14 |
+| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.2` | 17 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.3` | 47 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.4` | 48 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
 | `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.0` | 11 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
@@ -71,18 +71,18 @@
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
 | [`ark.anim`](#arkanim) | 15 | `0.6` | Deprecated alias for ark.live_art (ADR-003) |
 | [`ark.anomaly`](#arkanomaly) | 5 | `0.1` | SpecialSceneModifier policies and timeline events |
-| [`ark.audio`](#arkaudio) | 19 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
-| [`ark.catalog`](#arkcatalog) | 26 | `0.1` | Song/pack catalog lookup and hot registration |
+| [`ark.audio`](#arkaudio) | 23 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
+| [`ark.catalog`](#arkcatalog) | 34 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
-| [`ark.game`](#arkgame) | 63 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
+| [`ark.game`](#arkgame) | 70 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.history`](#arkhistory) | 8 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
 | [`ark.i18n`](#arki18n) | 11 | `0.6` | Gettext .mo localization and string lookup overrides |
-| [`ark.input_pipeline`](#arkinput_pipeline) | 12 | `0.5` | Multi-touch gesture recognizers and dynamic hitboxes |
+| [`ark.input_pipeline`](#arkinput_pipeline) | 14 | `0.5` | Multi-touch gesture recognizers and dynamic hitboxes |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
@@ -93,7 +93,7 @@
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
 | [`ark.partners`](#arkpartners) | 15 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
-| [`ark.platform`](#arkplatform) | 20 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 23 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
@@ -105,11 +105,11 @@
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 9 | `0.6` | Multi-mod UI theme tokens and asset overrides |
-| [`ark.ui`](#arkui) | 65 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 74 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
-| [`ark.vfs`](#arkvfs) | 9 | `0.1` | Virtual file system asset mounting and resolution |
+| [`ark.vfs`](#arkvfs) | 13 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
 
 ## Root Constants
@@ -212,6 +212,10 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *(since `0.1`)*
 | `ark.audio.add_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.audio.remove_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.audio.has_sfx_hook` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.audio.set_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(enabled: boolean) -> boolean` — Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x) |
+| `ark.audio.is_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `() -> boolean` — Return whether pitch preservation is currently enabled |
+| `ark.audio.extract_waveform` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?` — Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching |
+| `ark.audio.set_bgm_source_override` | `experimental` | `offline` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | `ArkRuntimeServicesAPI.audio_set_bgm_source_override` | `(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean` — Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate |
 
 ## `ark.catalog`
 
@@ -228,10 +232,18 @@ Song/pack catalog lookup and hot registration *(since `0.1`)*
 | `ark.catalog.get_jacket_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.get_audio_path` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.read_aff` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.catalog.resolve_bg_path` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(song_id: string, difficulty?: integer, opts?: table) -> string?` — Resolve final canonical background VFS path honoring difficulty bg, bg_daynight, bg_inverse, and song bg |
+| `ark.catalog.define_custom_category` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(category_id: string, spec: table) -> boolean, string?` — Define or update a custom category metadata record for custom packs |
+| `ark.catalog.remove_custom_category` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `(category_id: string) -> boolean` — Remove a custom category owned by this mod |
+| `ark.catalog.list_custom_categories` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `() -> table[]` — List all defined custom categories sorted by order and id |
 | `ark.catalog.set_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.get_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.purge_custom_scores` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.hot_register_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_pack` |  |
+| `ark.catalog.hot_unregister_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_unregister_pack` | `(pack_id: string, opts?: table) -> boolean, string?` — Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
+| `ark.catalog.hot_update_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_update_pack` | `(pack_id: string, patch: table) -> boolean, string?` — Hot-update a mod-owned custom pack's JSON metadata, cover, custom category, or ordering |
+| `ark.catalog.move_custom_song` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.move_custom_song` | `(song_id: string, target_pack_id: string) -> boolean, string?` — Move a mod-owned custom song between custom packs (refuses official songs and packs) |
+| `ark.catalog.set_pack_cover` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.set_pack_cover` | `(pack_id: string, host_image_path: string) -> boolean, string?` — Attach or replace a custom pack's cover image via scoped VFS routing |
 | `ark.catalog.hot_register_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_song` |  |
 | `ark.catalog.hot_register_songs` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.hot_unregister_song` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_unregister_song` |  |
@@ -374,6 +386,13 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.seek_to` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.restart_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.is_relaunching` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
+| `ark.game.prepare_segment` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.prepare_segment` | `(start_ms: integer, opts?: table) -> boolean` — Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression |
+| `ark.game.set_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.set_timing_policy` | `(opts: table) -> boolean` — Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization |
+| `ark.game.set_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_no_fail` | `(enabled: boolean) -> boolean` — Override the active offline game's native No-Fail flag or restore its original value |
+| `ark.game.is_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.is_no_fail` | `() -> boolean` — Read the active offline game's native No-Fail flag |
+| `ark.game.quit_to_song_select` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.quit_to_song_select` | `() -> boolean` — Exit an active offline game through the native quit route and latch NOT SAVED |
+| `ark.game.set_judgement_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_judgement_suppressed` | `(enabled: boolean, opts?: table) -> boolean` — Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session |
+| `ark.game.get_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | - | `() -> table` — Query the active GameplayTimingService offset scaling and smooth audio sync policy |
 
 ## `ark.gfx`
 
@@ -471,6 +490,8 @@ Multi-touch gesture recognizers and dynamic hitboxes *(since `0.5`)*
 | `ark.input_pipeline.set_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
 | `ark.input_pipeline.clear_timing_windows` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
 | `ark.input_pipeline.unregister` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.5` | - |  |
+| `ark.input_pipeline.set_game_input_blocked` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | `ArkInputPipelineAPI.set_game_input_blocked` | `(blocked: boolean, opts?: table) -> boolean` — Block or unblock underlying game touch, back key, and keyboard input (scoped per mod_id) |
+| `ark.input_pipeline.is_game_input_blocked` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `() -> boolean` — Return whether any mod is currently blocking underlying game input |
 
 ## `ark.ipc`
 
@@ -741,6 +762,9 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.store_list` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | - |  |
 | `ark.platform.store_delete` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_delete` |  |
 | `ark.platform.store_gc` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_gc` |  |
+| `ark.platform.show_toast` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.show_toast` | `(message: string, duration?: 'short' \| 'long') -> boolean` — Display a non-blocking OS Toast message (Android native Toast) |
+| `ark.platform.process_image` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.process_image` | `(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?` — Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories |
+| `ark.platform.render_placeholder_cover` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.render_placeholder_cover` | `(dst_path: string, spec: table, callback?: function) -> integer?, string?` — Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title |
 
 ## `ark.play`
 
@@ -1068,6 +1092,15 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.draw_circle` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.draw_poly` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.draw_poly_outline` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
+| `ark.ui.on_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handler: fun(ev: table): boolean?, opts?: table\|integer) -> integer` — Register a global back-key/keyboard listener (hardware volume and power keys always pass through) |
+| `ark.ui.unregister_key_event` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(handle: integer) -> boolean` — Unregister a previously registered key event listener |
+| `ark.ui.show_toast` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(message: string, duration_sec?: number\|table) -> boolean` — Show a non-blocking in-game overlay toast banner on the active scene |
+| `ark.ui.create_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, opts?: table) -> integer?, string?` — Create or update a cross-scene persistent overlay root retained across scene transitions |
+| `ark.ui.set_persistent_overlay_scenes` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, scenes: string[]\|'all') -> boolean` — Update the scene visibility filter for a persistent overlay |
+| `ark.ui.destroy_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string) -> boolean` — Destroy a mod-owned persistent overlay container and all of its children |
+| `ark.ui.create_slider` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?` — Create an interactive DrawNode + TouchRouter slider widget |
+| `ark.ui.set_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer, value: number) -> boolean` — Set the current value of a slider widget and redraw its thumb/fill |
+| `ark.ui.get_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer) -> number?` — Query the current value of a slider widget |
 
 ## `ark.ui.csb`
 
@@ -1140,6 +1173,10 @@ Virtual file system asset mounting and resolution *(since `0.1`)*
 | `ark.vfs.resolve_host_path` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.vfs.read_song_text` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.6` | - |  |
 | `ark.vfs.find_song_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `0.6` | - |  |
+| `ark.vfs.add_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.add_rewrite_rule` | `(scope: string, pattern: string, target: string, opts?: table) -> integer?, string?` — Register a scoped glob/prefix/exact VFS rewrite rule (rejects protected catalog/database paths) |
+| `ark.vfs.remove_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.remove_rewrite_rule` | `(rule_id: integer) -> boolean` — Remove a previously registered VFS rewrite rule owned by this mod and purge path caches |
+| `ark.vfs.clear_rewrite_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.clear_rewrite_scope` | `(scope?: string) -> integer` — Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted) |
+| `ark.vfs.list_assets` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.list_assets` | `(virtual_prefix: string, opts?: table) -> string[]` — List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
 
 ## `ark.world`
 

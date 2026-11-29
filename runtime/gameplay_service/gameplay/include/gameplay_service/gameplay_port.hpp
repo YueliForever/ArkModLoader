@@ -102,6 +102,20 @@ struct GameplayLaunchRequest {
     std::string title_override;
 };
 
+struct PrepareSegmentOptions {
+    int32_t lead_real_ms = 1500;
+    bool freeze_enwiden = true;
+    bool suppress_until_start = true;
+    bool pause_after = false;
+    bool keep_combo = false;
+};
+
+struct JudgementSuppressionOptions {
+    std::optional<bool> judge;
+    std::optional<bool> burst;
+    std::optional<bool> hit_sfx;
+};
+
 /**
  * Narrow Pure-Virtual Port implemented by `song_select` and queried by `gameplay`
  * to inspect and trigger song launches without creating a `gameplay -> song_select` cycle.
@@ -175,9 +189,21 @@ public:
                                             uint64_t expected_revision = 0,
                                             void* expected_root = nullptr) = 0;
     virtual bool seek_to_ms(int32_t target_ms, bool reset_notes = true, bool reset_score = false) = 0;
+    virtual bool prepare_segment(int32_t start_ms, PrepareSegmentOptions opts = {}) {
+        (void)start_ms; (void)opts;
+        return false;
+    }
     virtual bool set_hp(float new_hp) = 0;
     virtual bool add_hp(float delta_hp) = 0;
     virtual bool end_game(bool track_lost) = 0;
+    virtual bool set_no_fail(bool enabled) = 0;
+    [[nodiscard]] virtual bool is_no_fail() const = 0;
+    virtual bool quit_to_song_select() = 0;
+    virtual bool set_judgement_suppressed(bool judge, bool burst, bool hit_sfx) = 0;
+    bool apply_judgement_suppression(bool enabled, const JudgementSuppressionOptions& options) {
+        return set_judgement_suppressed(options.judge.value_or(enabled), options.burst.value_or(enabled),
+                                        options.hit_sfx.value_or(enabled));
+    }
     virtual bool set_not_saved(bool force_not_saved) = 0;
     virtual bool set_side(int32_t side,
                           std::string_view custom_track_tex = {},

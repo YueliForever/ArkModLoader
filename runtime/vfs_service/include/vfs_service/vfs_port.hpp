@@ -5,6 +5,8 @@
 #include <string>
 #include <string_view>
 
+#include "host/platform_adapters.hpp"
+
 namespace ark::runtime {
 
 /**

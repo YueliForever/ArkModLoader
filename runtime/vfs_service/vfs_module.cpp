@@ -5,6 +5,7 @@
 
 #include "ark/core/vfs.hpp"
 #include "generated/vfs_deps.generated.hpp"
+#include "host/scene_events.hpp"
 #include "host/vfs_cache_port.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 
@@ -16,6 +17,10 @@ public:
     bool on_init(RuntimeContext& ctx) override {
         if (deps().vfs_facet) {
             ctx.publish->provide_service(&deps().vfs_facet->vfs());
+            if (const auto* lister =
+                    ctx.platform_adapters.get<core::VfsApkAssetLister>(kApkAssetListerAdapterKey)) {
+                deps().vfs_facet->vfs().set_apk_asset_lister(*lister);
+            }
         }
         if (deps().rtti_facet && deps().hook_facet && deps().vfs_facet) {
             vfs_hooks_ = std::make_unique<VfsHookService>(
@@ -26,6 +31,9 @@ public:
         ctx.publish->provide_port<IVfsPort>(vfs_hooks_.get());
         ctx.publish->provide_port<IVfsCachePort>(this);
         if (ctx.events) {
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (deps().vfs_facet) deps().vfs_facet->vfs().set_active_scene(ev.scene.name);
+            });
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (deps().vfs_facet) deps().vfs_facet->vfs().unmount_mod(ev.mod_id);
             }, ctx.mod_unload_priority());

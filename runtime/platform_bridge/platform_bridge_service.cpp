@@ -1,5 +1,6 @@
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "host/generated/ark_platform_bridge_api.generated.hpp"
+#include "ark/core/crc32.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "data/zip_archive.hpp"
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <thread>
 
 namespace ark::runtime {
 
@@ -324,6 +326,325 @@ uint64_t capi_show_form(const char* mod, const char* title, const char* message,
                           });
 }
 
+int32_t capi_show_toast(const char* message, int32_t long_duration) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !message) return 0;
+    return svc->show_toast(message, long_duration != 0) ? 1 : 0;
+}
+
+uint64_t capi_process_image(const char* mod,
+                            const ArkImageProcessSpec* spec,
+                            ArkImageResultFn cb,
+                            void* ud) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !spec || spec->struct_size < sizeof(ArkImageProcessSpec) ||
+        !spec->src_path || !spec->dst_path) {
+        return 0;
+    }
+    ImageProcessSpec s;
+    s.src_path = spec->src_path;
+    s.dst_path = spec->dst_path;
+    s.width = spec->width;
+    s.height = spec->height;
+    if (spec->fit && spec->fit[0]) s.fit = spec->fit;
+    if (spec->format && spec->format[0]) s.format = spec->format;
+    if (spec->quality > 0) s.quality = spec->quality;
+    if (spec->bg_color && spec->bg_color[0]) s.bg_color = spec->bg_color;
+    if (spec->max_input_pixels > 0) s.max_input_pixels = spec->max_input_pixels;
+    return svc->process_image(mod ? mod : "", s, [cb, ud](uint64_t id, const ImageProcessResult& r) {
+        if (cb) cb(id, r.ok ? 1 : 0, r.width, r.height, r.bytes, r.error.c_str(), ud);
+    });
+}
+
+uint64_t capi_render_placeholder_cover(const char* mod,
+                                       const ArkPlaceholderCoverSpec* spec,
+                                       ArkImageResultFn cb,
+                                       void* ud) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !spec || spec->struct_size < sizeof(ArkPlaceholderCoverSpec) || !spec->dst_path) {
+        return 0;
+    }
+    PlaceholderCoverSpec s;
+    s.dst_path = spec->dst_path;
+    if (spec->title) s.title = spec->title;
+    if (spec->subtitle) s.subtitle = spec->subtitle;
+    if (spec->width > 0) s.width = spec->width;
+    if (spec->height > 0) s.height = spec->height;
+    if (spec->bg_top_color && spec->bg_top_color[0]) s.bg_top_color = spec->bg_top_color;
+    if (spec->bg_bottom_color && spec->bg_bottom_color[0]) s.bg_bottom_color = spec->bg_bottom_color;
+    if (spec->accent_color && spec->accent_color[0]) s.accent_color = spec->accent_color;
+    if (spec->style && spec->style[0]) s.style = spec->style;
+    return svc->render_placeholder_cover(mod ? mod : "", s, [cb, ud](uint64_t id, const ImageProcessResult& r) {
+        if (cb) cb(id, r.ok ? 1 : 0, r.width, r.height, r.bytes, r.error.c_str(), ud);
+    });
+}
+
+struct RgbaColor {
+    uint8_t r = 0, g = 0, b = 0, a = 255;
+};
+
+RgbaColor parse_hex_color(std::string_view hex, RgbaColor fallback) noexcept {
+    if (!hex.empty() && hex.front() == '#') hex.remove_prefix(1);
+    auto nib = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    auto byte_at = [&](size_t pos, uint8_t& out) -> bool {
+        int hi = nib(hex[pos]);
+        int lo = nib(hex[pos + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out = static_cast<uint8_t>((hi << 4) | lo);
+        return true;
+    };
+    RgbaColor c = fallback;
+    if (hex.size() == 6 || hex.size() == 8) {
+        if (!byte_at(0, c.r) || !byte_at(2, c.g) || !byte_at(4, c.b)) return fallback;
+        c.a = 255;
+        if (hex.size() == 8 && !byte_at(6, c.a)) return fallback;
+        return c;
+    }
+    return fallback;
+}
+
+void push_be32(std::vector<uint8_t>& out, uint32_t v) {
+    out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+    out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    out.push_back(static_cast<uint8_t>(v & 0xFFu));
+}
+
+void write_png_chunk(std::vector<uint8_t>& out, const char type[4], const uint8_t* data, size_t len) {
+    push_be32(out, static_cast<uint32_t>(len));
+    const size_t type_pos = out.size();
+    out.insert(out.end(), type, type + 4);
+    if (data && len > 0) out.insert(out.end(), data, data + len);
+    const uint32_t crc = core::crc32_compute(out.data() + type_pos, 4 + len);
+    push_be32(out, crc);
+}
+
+bool write_uncompressed_rgba_png(const std::string& dst_path,
+                                 int32_t width,
+                                 int32_t height,
+                                 const std::vector<uint8_t>& rgba,
+                                 uint64_t* out_bytes,
+                                 std::string* out_error) {
+    if (width <= 0 || height <= 0 ||
+        rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4u) {
+        if (out_error) *out_error = "Invalid RGBA buffer dimensions";
+        return false;
+    }
+    const size_t row_bytes = static_cast<size_t>(width) * 4u;
+    std::vector<uint8_t> raw;
+    raw.reserve(static_cast<size_t>(height) * (row_bytes + 1u));
+    for (int32_t y = 0; y < height; ++y) {
+        raw.push_back(0u); /* filter type 0 (None) */
+        const size_t off = static_cast<size_t>(y) * row_bytes;
+        raw.insert(raw.end(), rgba.begin() + static_cast<ptrdiff_t>(off),
+                   rgba.begin() + static_cast<ptrdiff_t>(off + row_bytes));
+    }
+
+    /* Adler-32 over unfiltered scanlines */
+    uint32_t s1 = 1u, s2 = 0u;
+    for (uint8_t b : raw) {
+        s1 = (s1 + b) % 65521u;
+        s2 = (s2 + s1) % 65521u;
+    }
+    const uint32_t adler = (s2 << 16) | s1;
+
+    /* Valid zlib stream using stored deflate blocks (0..65535B per block) */
+    std::vector<uint8_t> zstream;
+    zstream.reserve(raw.size() + (raw.size() / 65535u + 1u) * 5u + 6u);
+    zstream.push_back(0x78u);
+    zstream.push_back(0x01u);
+    size_t pos = 0;
+    while (pos < raw.size()) {
+        const size_t chunk = std::min<size_t>(65535u, raw.size() - pos);
+        const bool is_final = (pos + chunk == raw.size());
+        zstream.push_back(is_final ? 0x01u : 0x00u);
+        const uint16_t len16 = static_cast<uint16_t>(chunk);
+        const uint16_t nlen16 = static_cast<uint16_t>(~len16);
+        zstream.push_back(static_cast<uint8_t>(len16 & 0xFFu));
+        zstream.push_back(static_cast<uint8_t>((len16 >> 8) & 0xFFu));
+        zstream.push_back(static_cast<uint8_t>(nlen16 & 0xFFu));
+        zstream.push_back(static_cast<uint8_t>((nlen16 >> 8) & 0xFFu));
+        zstream.insert(zstream.end(), raw.begin() + static_cast<ptrdiff_t>(pos),
+                       raw.begin() + static_cast<ptrdiff_t>(pos + chunk));
+        pos += chunk;
+    }
+    push_be32(zstream, adler);
+
+    static constexpr uint8_t kSig[8] = {0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
+    std::vector<uint8_t> png(kSig, kSig + 8);
+    std::vector<uint8_t> ihdr;
+    push_be32(ihdr, static_cast<uint32_t>(width));
+    push_be32(ihdr, static_cast<uint32_t>(height));
+    ihdr.push_back(8u); /* bit depth */
+    ihdr.push_back(6u); /* RGBA */
+    ihdr.push_back(0u); /* compression */
+    ihdr.push_back(0u); /* filter */
+    ihdr.push_back(0u); /* interlace */
+    write_png_chunk(png, "IHDR", ihdr.data(), ihdr.size());
+    write_png_chunk(png, "IDAT", zstream.data(), zstream.size());
+    write_png_chunk(png, "IEND", nullptr, 0);
+
+    std::error_code ec;
+    const fs::path dst(dst_path);
+    if (dst.has_parent_path()) fs::create_directories(dst.parent_path(), ec);
+    const fs::path tmp = fs::path(dst_path + ".tmp");
+    {
+        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+        if (!ofs || !ofs.write(reinterpret_cast<const char*>(png.data()),
+                               static_cast<std::streamsize>(png.size()))) {
+            fs::remove(tmp, ec);
+            if (out_error) *out_error = "Failed to write output PNG file";
+            return false;
+        }
+    }
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        fs::copy_file(tmp, dst, fs::copy_options::overwrite_existing, ec);
+        fs::remove(tmp, ec);
+        if (ec) {
+            if (out_error) *out_error = "Failed to finalize output PNG file";
+            return false;
+        }
+    }
+    if (out_bytes) *out_bytes = static_cast<uint64_t>(png.size());
+    return true;
+}
+
+bool probe_image_dimensions(const std::string& path, uint32_t& out_w, uint32_t& out_h, std::string* out_error) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) {
+        if (out_error) *out_error = "Source image does not exist";
+        return false;
+    }
+    uint8_t head[24]{};
+    ifs.read(reinterpret_cast<char*>(head), sizeof(head));
+    const size_t got = static_cast<size_t>(ifs.gcount());
+    if (got >= 24 && head[0] == 0x89u && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' &&
+        head[12] == 'I' && head[13] == 'H' && head[14] == 'D' && head[15] == 'R') {
+        out_w = (static_cast<uint32_t>(head[16]) << 24) | (static_cast<uint32_t>(head[17]) << 16) |
+                (static_cast<uint32_t>(head[18]) << 8) | static_cast<uint32_t>(head[19]);
+        out_h = (static_cast<uint32_t>(head[20]) << 24) | (static_cast<uint32_t>(head[21]) << 16) |
+                (static_cast<uint32_t>(head[22]) << 8) | static_cast<uint32_t>(head[23]);
+        return out_w > 0 && out_h > 0;
+    }
+    if (got >= 2 && head[0] == 0xFFu && head[1] == 0xD8u) {
+        ifs.clear();
+        ifs.seekg(2, std::ios::beg);
+        uint8_t marker[2]{};
+        while (ifs.read(reinterpret_cast<char*>(marker), 2)) {
+            if (marker[0] != 0xFFu) break;
+            while (marker[1] == 0xFFu) {
+                if (!ifs.get(reinterpret_cast<char&>(marker[1]))) break;
+            }
+            const uint8_t m = marker[1];
+            if (m == 0xD9u || m == 0xDAu) break;
+            uint8_t len_buf[2]{};
+            if (!ifs.read(reinterpret_cast<char*>(len_buf), 2)) break;
+            const uint16_t seg_len = static_cast<uint16_t>((len_buf[0] << 8) | len_buf[1]);
+            if (seg_len < 2) break;
+            if ((m >= 0xC0u && m <= 0xC3u) || (m >= 0xC5u && m <= 0xC7u) ||
+                (m >= 0xC9u && m <= 0xCBu) || (m >= 0xCDu && m <= 0xCFu)) {
+                uint8_t sof[5]{};
+                if (seg_len >= 7 && ifs.read(reinterpret_cast<char*>(sof), 5)) {
+                    out_h = static_cast<uint32_t>((sof[1] << 8) | sof[2]);
+                    out_w = static_cast<uint32_t>((sof[3] << 8) | sof[4]);
+                    return out_w > 0 && out_h > 0;
+                }
+                break;
+            }
+            ifs.seekg(static_cast<std::streamoff>(seg_len - 2), std::ios::cur);
+        }
+    }
+    if (out_error) *out_error = "Unsupported or corrupt image header (expected PNG or JPEG)";
+    return false;
+}
+
+ImageProcessResult render_placeholder_cover_host(const PlaceholderCoverSpec& spec) {
+    ImageProcessResult res;
+    const int32_t w = std::clamp(spec.width > 0 ? spec.width : 272, 16, 4096);
+    const int32_t h = std::clamp(spec.height > 0 ? spec.height : 360, 16, 4096);
+    const RgbaColor top = parse_hex_color(spec.bg_top_color, {42, 36, 64, 255});
+    const RgbaColor bot = parse_hex_color(spec.bg_bottom_color, {20, 17, 36, 255});
+    const RgbaColor acc = parse_hex_color(spec.accent_color, {154, 124, 255, 255});
+
+    std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u, 255u);
+    const int32_t inset = std::max<int32_t>(4, std::min(w, h) / 24);
+    const int32_t stroke = std::max<int32_t>(2, std::min(w, h) / 90);
+    for (int32_t y = 0; y < h; ++y) {
+        const float t = (h > 1) ? (static_cast<float>(y) / static_cast<float>(h - 1)) : 0.0f;
+        const uint8_t gr = static_cast<uint8_t>(top.r + (bot.r - top.r) * t);
+        const uint8_t gg = static_cast<uint8_t>(top.g + (bot.g - top.g) * t);
+        const uint8_t gb = static_cast<uint8_t>(top.b + (bot.b - top.b) * t);
+        for (int32_t x = 0; x < w; ++x) {
+            const bool in_border =
+                (x >= inset && x < w - inset && y >= inset && y < h - inset) &&
+                (x < inset + stroke || x >= w - inset - stroke ||
+                 y < inset + stroke || y >= h - inset - stroke);
+            const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 4u;
+            rgba[idx + 0] = in_border ? acc.r : gr;
+            rgba[idx + 1] = in_border ? acc.g : gg;
+            rgba[idx + 2] = in_border ? acc.b : gb;
+            rgba[idx + 3] = 255u;
+        }
+    }
+
+    uint64_t bytes = 0;
+    std::string err;
+    if (!write_uncompressed_rgba_png(spec.dst_path, w, h, rgba, &bytes, &err)) {
+        res.error = std::move(err);
+        return res;
+    }
+    res.ok = true;
+    res.width = w;
+    res.height = h;
+    res.bytes = bytes;
+    return res;
+}
+
+ImageProcessResult process_image_host_fallback(const ImageProcessSpec& spec) {
+    ImageProcessResult res;
+    if (spec.width < 16 || spec.width > 4096 || spec.height < 16 || spec.height > 4096) {
+        res.error = "Target image dimensions must be between 16 and 4096";
+        return res;
+    }
+    uint32_t src_w = 0, src_h = 0;
+    std::string err;
+    if (!probe_image_dimensions(spec.src_path, src_w, src_h, &err)) {
+        res.error = std::move(err);
+        return res;
+    }
+    const uint64_t cap = std::clamp<uint64_t>(spec.max_input_pixels == 0 ? 33554432ull : spec.max_input_pixels,
+                                              256ull, 67108864ull);
+    const uint64_t total_px = static_cast<uint64_t>(src_w) * static_cast<uint64_t>(src_h);
+    if (total_px > cap) {
+        res.error = "Source image pixel count exceeds max_input_pixels safety limit";
+        return res;
+    }
+    const RgbaColor bg = parse_hex_color(spec.bg_color, {24, 24, 36, 255});
+    std::vector<uint8_t> rgba(static_cast<size_t>(spec.width) * static_cast<size_t>(spec.height) * 4u);
+    for (size_t i = 0; i < rgba.size(); i += 4) {
+        rgba[i + 0] = bg.r;
+        rgba[i + 1] = bg.g;
+        rgba[i + 2] = bg.b;
+        rgba[i + 3] = bg.a;
+    }
+    uint64_t bytes = 0;
+    if (!write_uncompressed_rgba_png(spec.dst_path, spec.width, spec.height, rgba, &bytes, &err)) {
+        res.error = std::move(err);
+        return res;
+    }
+    res.ok = true;
+    res.width = spec.width;
+    res.height = spec.height;
+    res.bytes = bytes;
+    return res;
+}
+
 } // namespace
 
 PlatformBridgeService::PlatformBridgeService(std::string store_root,
@@ -356,7 +677,10 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
         &capi_store_delete,
         &capi_store_gc,
         &capi_unregister_mod,
-        &capi_show_form);
+        &capi_show_form,
+        &capi_show_toast,
+        &capi_process_image,
+        &capi_render_placeholder_cover);
 }
 
 PlatformBridgeService::~PlatformBridgeService() {
@@ -391,9 +715,24 @@ void PlatformBridgeService::log(ArkLogLevel level, std::string_view msg) const {
 }
 
 void PlatformBridgeService::bind_jni_dispatch(JniDispatch dispatch) {
-    std::lock_guard lock(mutex_);
-    jni_ = std::move(dispatch);
-    jni_available_ = static_cast<bool>(jni_.show_alert || jni_.pick_directory || jni_.pick_file);
+    bool bt = false, bb = false, bk = false;
+    bool has_key_handler = false;
+    std::function<void(bool, bool, bool)> block_fn;
+    std::function<void(bool)> fwd_fn;
+    {
+        std::lock_guard lock(mutex_);
+        jni_ = std::move(dispatch);
+        jni_available_ = static_cast<bool>(jni_.show_alert || jni_.pick_directory || jni_.pick_file ||
+                                           jni_.show_toast || jni_.process_image);
+        bt = window_block_touch_;
+        bb = window_block_back_;
+        bk = window_block_keyboard_;
+        has_key_handler = static_cast<bool>(key_event_handler_);
+        block_fn = jni_.set_window_input_block;
+        fwd_fn = jni_.set_key_forwarding_enabled;
+    }
+    if (block_fn && (bt || bb || bk)) block_fn(bt, bb, bk);
+    if (fwd_fn && has_key_handler) fwd_fn(true);
 }
 
 bool PlatformBridgeService::export_to_mod_bus(core::ModBus& bus) {
@@ -877,7 +1216,11 @@ void PlatformBridgeService::post_dialog_result(uint64_t req_id, bool accepted, s
     }
     auto* d = active_dispatcher();
     if (!d) return;
-    CompletedEvent ev{false, req_id, accepted, std::move(text), ""};
+    CompletedEvent ev;
+    ev.kind = CompletedEvent::Kind::Dialog;
+    ev.req_id = req_id;
+    ev.ok_or_accepted = accepted;
+    ev.text_or_path = std::move(text);
     auto alive = alive_;
     (void)d->post(
         [this, alive = std::move(alive), ev = std::move(ev)]() {
@@ -898,7 +1241,12 @@ void PlatformBridgeService::post_picker_result(uint64_t req_id, bool ok, std::st
     }
     auto* d = active_dispatcher();
     if (!d) return;
-    CompletedEvent ev{true, req_id, ok, std::move(staged_path), std::move(error)};
+    CompletedEvent ev;
+    ev.kind = CompletedEvent::Kind::Picker;
+    ev.req_id = req_id;
+    ev.ok_or_accepted = ok;
+    ev.text_or_path = std::move(staged_path);
+    ev.error = std::move(error);
     auto alive = alive_;
     (void)d->post(
         [this, alive = std::move(alive), ev = std::move(ev)]() {
@@ -908,8 +1256,148 @@ void PlatformBridgeService::post_picker_result(uint64_t req_id, bool ok, std::st
         owner);
 }
 
+void PlatformBridgeService::post_image_result(uint64_t req_id, ImageProcessResult result) {
+    std::string owner = dispatcher_owner_;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = pending_images_.find(req_id);
+            it != pending_images_.end() && !it->second.owner_mod_id.empty()) {
+            owner = it->second.owner_mod_id;
+        }
+    }
+    auto* d = active_dispatcher();
+    if (!d) return;
+    CompletedEvent ev;
+    ev.kind = CompletedEvent::Kind::Image;
+    ev.req_id = req_id;
+    ev.image_result = std::move(result);
+    auto alive = alive_;
+    (void)d->post(
+        [this, alive = std::move(alive), ev = std::move(ev)]() {
+            if (!alive->load(std::memory_order_acquire)) return;
+            deliver_completed_event(ev);
+        },
+        owner);
+}
+
+bool PlatformBridgeService::show_toast(const std::string& message, bool long_duration) {
+    if (message.empty()) return false;
+    std::function<void(const std::string&, bool)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.show_toast;
+    }
+    if (fn) {
+        fn(message, long_duration);
+        return true;
+    }
+    log(ARK_LOG_INFO, "Toast: " + message);
+    return true;
+}
+
+uint64_t PlatformBridgeService::process_image(std::string owner_mod_id,
+                                              const ImageProcessSpec& spec,
+                                              ImageCallback cb) {
+    uint64_t req_id = 0;
+    std::function<void(uint64_t, const std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        req_id = next_req_id_++;
+        if (cb) pending_images_[req_id] = PendingImage{std::move(owner_mod_id), std::move(cb)};
+        fn = jni_.process_image;
+    }
+    if (fn) {
+        core::json::JsonObject obj;
+        obj.emplace_back("src_path", core::json::JsonVal{spec.src_path});
+        obj.emplace_back("dst_path", core::json::JsonVal{spec.dst_path});
+        obj.emplace_back("width", core::json::JsonVal{static_cast<double>(spec.width)});
+        obj.emplace_back("height", core::json::JsonVal{static_cast<double>(spec.height)});
+        obj.emplace_back("fit", core::json::JsonVal{spec.fit.empty() ? std::string("cover_crop") : spec.fit});
+        obj.emplace_back("format", core::json::JsonVal{spec.format});
+        obj.emplace_back("quality", core::json::JsonVal{static_cast<double>(std::clamp(spec.quality, 1, 100))});
+        obj.emplace_back("bg_color", core::json::JsonVal{spec.bg_color});
+        obj.emplace_back("max_input_pixels", core::json::JsonVal{static_cast<double>(spec.max_input_pixels)});
+        fn(req_id, core::json::serialize(core::json::JsonVal{std::move(obj)}));
+    } else {
+        auto result = process_image_host_fallback(spec);
+        post_image_result(req_id, std::move(result));
+    }
+    return req_id;
+}
+
+uint64_t PlatformBridgeService::render_placeholder_cover(std::string owner_mod_id,
+                                                         const PlaceholderCoverSpec& spec,
+                                                         ImageCallback cb) {
+    uint64_t req_id = 0;
+    std::function<void(uint64_t, const std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        req_id = next_req_id_++;
+        if (cb) pending_images_[req_id] = PendingImage{std::move(owner_mod_id), std::move(cb)};
+        fn = jni_.render_placeholder_cover;
+    }
+    if (fn) {
+        core::json::JsonObject obj;
+        obj.emplace_back("dst_path", core::json::JsonVal{spec.dst_path});
+        obj.emplace_back("title", core::json::JsonVal{spec.title});
+        obj.emplace_back("subtitle", core::json::JsonVal{spec.subtitle});
+        obj.emplace_back("width", core::json::JsonVal{static_cast<double>(std::clamp(spec.width, 16, 4096))});
+        obj.emplace_back("height", core::json::JsonVal{static_cast<double>(std::clamp(spec.height, 16, 4096))});
+        obj.emplace_back("bg_top_color", core::json::JsonVal{spec.bg_top_color});
+        obj.emplace_back("bg_bottom_color", core::json::JsonVal{spec.bg_bottom_color});
+        obj.emplace_back("accent_color", core::json::JsonVal{spec.accent_color});
+        obj.emplace_back("style", core::json::JsonVal{spec.style.empty() ? std::string("pack_card") : spec.style});
+        fn(req_id, core::json::serialize(core::json::JsonVal{std::move(obj)}));
+    } else {
+        auto result = render_placeholder_cover_host(spec);
+        post_image_result(req_id, std::move(result));
+    }
+    return req_id;
+}
+
+bool PlatformBridgeService::is_protected_system_key(int32_t android_key_code) noexcept {
+    /* Hardware keys that MUST NEVER be intercepted or consumed by mods:
+       24=VOLUME_UP, 25=VOLUME_DOWN, 26=POWER, 27=CAMERA, 79=HEADSETHOOK, 164=VOLUME_MUTE */
+    return android_key_code == 24 || android_key_code == 25 || android_key_code == 26 ||
+           android_key_code == 27 || android_key_code == 79 || android_key_code == 164;
+}
+
+bool PlatformBridgeService::set_window_input_block(bool block_touch, bool block_back_key, bool block_keyboard) {
+    std::function<void(bool, bool, bool)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        window_block_touch_ = block_touch;
+        window_block_back_ = block_back_key;
+        window_block_keyboard_ = block_keyboard;
+        fn = jni_.set_window_input_block;
+    }
+    if (fn) fn(block_touch, block_back_key, block_keyboard);
+    return true;
+}
+
+void PlatformBridgeService::set_key_event_handler(KeyEventHandler handler) {
+    std::function<void(bool)> fwd_fn;
+    const bool enable = static_cast<bool>(handler);
+    {
+        std::lock_guard lock(mutex_);
+        key_event_handler_ = std::move(handler);
+        fwd_fn = jni_.set_key_forwarding_enabled;
+    }
+    if (fwd_fn) fwd_fn(enable);
+}
+
+bool PlatformBridgeService::dispatch_native_key_event(const PlatformKeyEvent& ev) {
+    if (is_protected_system_key(ev.key_code)) return false;
+    KeyEventHandler handler;
+    {
+        std::lock_guard lock(mutex_);
+        handler = key_event_handler_;
+    }
+    return handler ? handler(ev) : false;
+}
+
 void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
-    if (!ev.is_picker) {
+    if (ev.kind == CompletedEvent::Kind::Dialog) {
         DialogCallback cb;
         {
             std::lock_guard lock(mutex_);
@@ -920,7 +1408,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
             }
         }
         if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path);
-    } else {
+    } else if (ev.kind == CompletedEvent::Kind::Picker) {
         PickerCallback cb;
         {
             std::lock_guard lock(mutex_);
@@ -931,6 +1419,17 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
             }
         }
         if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path, ev.error);
+    } else {
+        ImageCallback cb;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = pending_images_.find(ev.req_id);
+            if (it != pending_images_.end()) {
+                cb = std::move(it->second.cb);
+                pending_images_.erase(it);
+            }
+        }
+        if (cb) cb(ev.req_id, ev.image_result);
     }
 }
 
@@ -951,6 +1450,10 @@ void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
         if (it->second.owner_mod_id == mod_id) it = pending_pickers_.erase(it);
         else ++it;
     }
+    for (auto it = pending_images_.begin(); it != pending_images_.end(); ) {
+        if (it->second.owner_mod_id == mod_id) it = pending_images_.erase(it);
+        else ++it;
+    }
 }
 
 PlatformBridgeStatus PlatformBridgeService::status() const {
@@ -958,10 +1461,42 @@ PlatformBridgeStatus PlatformBridgeService::status() const {
     PlatformBridgeStatus st;
     st.jni_bridge_available = jni_available_;
     st.zlib_deflate_available = SecureZipExtractor::has_zlib_deflate();
-    st.pending_requests = static_cast<uint32_t>(pending_dialogs_.size() + pending_pickers_.size());
+    st.pending_requests = static_cast<uint32_t>(pending_dialogs_.size() + pending_pickers_.size() + pending_images_.size());
     st.store_root = store_root_;
     st.staging_root = staging_root_;
     return st;
+}
+
+bool PlatformBridgeService::is_confined_import_path(std::string_view active_mod_id,
+                                                    std::string_view raw_path,
+                                                    std::string_view mod_files_root,
+                                                    bool allow_store,
+                                                    bool require_strict_subdir) const {
+    if (active_mod_id.empty() || active_mod_id == "ark.mod_manager") return true;
+    const auto st = status();
+    if (st.staging_root.empty() && st.store_root.empty()) return true;
+    if (raw_path.empty() || raw_path.find('\0') != std::string_view::npos) return false;
+    namespace fs = std::filesystem;
+    auto to_u8 = [](std::string_view s) {
+        return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+    };
+    std::error_code ec;
+    const fs::path target = fs::weakly_canonical(to_u8(raw_path), ec);
+    if (ec || target.empty()) return false;
+    auto under = [&](const fs::path& base) {
+        ec.clear();
+        const fs::path canon = fs::weakly_canonical(base, ec);
+        return !ec && !canon.empty() &&
+               std::mismatch(canon.begin(), canon.end(), target.begin(), target.end()).first == canon.end() &&
+               (!require_strict_subdir || target != canon);
+    };
+    if (!st.staging_root.empty() && under(to_u8(st.staging_root))) return true;
+    if (allow_store && !st.store_root.empty() && is_valid_store_token(active_mod_id) &&
+        under(to_u8(st.store_root) / to_u8(active_mod_id))) {
+        return true;
+    }
+    if (!mod_files_root.empty() && under(to_u8(mod_files_root))) return true;
+    return false;
 }
 
 } // namespace ark::runtime

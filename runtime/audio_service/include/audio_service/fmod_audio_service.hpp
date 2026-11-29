@@ -1,13 +1,18 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -15,6 +20,7 @@
 #include "ark/core/native_hook_registry.hpp"
 #include "audio_service/audio_port.hpp"
 #include "game/views/memory_view.hpp"
+#include "host/main_thread_dispatcher.hpp"
 
 namespace ark::runtime {
 
@@ -40,6 +46,7 @@ struct AudioProviderApiTable {
     void (*preload_sfx)(void* self, const char* path) = nullptr;
     void (*set_sfx_volume)(void* self, const char* path, float vol) = nullptr;
     void* (*preload_sfx_internal)(void* self, const char* path) = nullptr;
+    void (*schedule_sfx)(void* self, const void* events) = nullptr;
 
     [[nodiscard]] bool bgm_ready() const noexcept {
         return load_bgm && play_bgm && unload_bgm && set_bgm_paused && set_bgm_volume &&
@@ -78,12 +85,44 @@ struct FmodApiTable {
     int (*system_create_dsp_by_type)(void* system, int type, void** dsp) = nullptr;
     int (*dsp_set_parameter_float)(void* dsp, int index, float value) = nullptr;
     int (*channel_add_dsp)(void* channel, int index, void* dsp) = nullptr;
+    int (*channel_remove_dsp)(void* channel, void* dsp) = nullptr;
+    int (*dsp_release)(void* dsp) = nullptr;
+    /* Optional offline PCM decoding exports for waveform extraction */
+    int (*system_create_sound)(void* system, const char* name_or_data, uint32_t mode,
+                               void* exinfo, void** sound) = nullptr;
+    int (*sound_get_format)(void* sound, int* type, int* format, int* channels, int* bits) = nullptr;
+    int (*sound_read_data)(void* sound, void* buffer, uint32_t length, uint32_t* read) = nullptr;
+    int (*sound_release)(void* sound) = nullptr;
+    int (*system_get_software_format)(void*, int*, int*, int*) = nullptr;
+    int (*channel_get_dsp_clock)(void*, uint64_t*, uint64_t*) = nullptr;
+    int (*channel_get_delay)(void*, uint64_t*, uint64_t*, int*) = nullptr;
+    int (*channel_set_delay)(void*, uint64_t, uint64_t, int) = nullptr;
+    int (*channel_stop)(void*) = nullptr;
 
     [[nodiscard]] bool basic_ready() const noexcept {
         return channel_set_frequency && channel_get_frequency &&
                channel_set_position && channel_get_position &&
                channel_set_paused && channel_get_paused;
     }
+};
+
+struct WaveformRequest {
+    std::string resolved_path;
+    std::string cache_key_hint;
+    int32_t bins = 256;
+    bool rms_mode = false;
+    int32_t start_ms = 0;
+    int32_t end_ms = -1; /* -1 = full track */
+};
+
+struct WaveformResult {
+    bool ok = false;
+    int32_t duration_ms = 0;
+    int32_t sample_rate = 0;
+    int32_t channels = 0;
+    std::vector<float> bins;
+    std::string error;
+    bool cache_hit = false;
 };
 
 /**
@@ -96,9 +135,14 @@ struct FmodApiTable {
 class FmodAudioService : public IAudioPort {
 public:
     using SymbolLookupFn = std::function<void*(const char* symbol_name)>;
+    using WaveformCallback = std::function<void(uint64_t req_id, const WaveformResult& result)>;
 
-    explicit FmodAudioService(core::ILogger* logger = nullptr);
+    explicit FmodAudioService(core::ILogger* logger = nullptr,
+                              MainThreadDispatcher* main_thread = nullptr);
     ~FmodAudioService() override;
+
+    void bind_main_thread(MainThreadDispatcher* main_thread);
+    void drain_on_main_thread();
 
     bool resolve_from_loader(const SymbolLookupFn& lookup);
     bool bind_game_image(const core::IBinaryImage& image);
@@ -108,6 +152,7 @@ public:
         return load_bgm_hook_ != 0 || play_bgm_hook_ != 0 || preload_sfx_internal_hook_ != 0;
     }
     [[nodiscard]] bool sfx_hook_installed() const noexcept { return preload_sfx_internal_hook_ != 0; }
+    [[nodiscard]] bool scheduled_sfx_hook_installed() const noexcept { return schedule_sfx_hook_ != 0; }
 
     /* Composable SFX path resolution pipeline for the provider's preload callback.
      * Allows mods to redirect packaged SFX paths (e.g. special ArcTap hitsounds)
@@ -137,11 +182,48 @@ public:
      */
     void forget_song() override;
     void set_pitch_preserve(bool enabled) noexcept override;
+    bool set_pitch_preserve_and_sync(bool enabled) {
+        set_pitch_preserve(enabled);
+        (void)sync_active_song_rate();
+        return true;
+    }
+    [[nodiscard]] bool is_pitch_preserve() const noexcept override { return pitch_preserve(); }
     [[nodiscard]] bool pitch_preserve() const noexcept { return pitch_preserve_.load(std::memory_order_acquire); }
+    [[nodiscard]] static int compute_pitch_dsp_stages(float rate,
+                                                      float& out_stage1,
+                                                      float& out_stage2) noexcept;
     void set_desired_song_rate(float rate) override;
     bool sync_active_song_rate();
     void on_load_bgm_post(void* provider, const char* path, int slot);
+    void set_sandbox_mode(ArkSandboxMode mode) noexcept { sandbox_mode_.store(mode, std::memory_order_release); }
+    [[nodiscard]] bool bgm_override_active() const noexcept {
+        return bgm_override_active_.load(std::memory_order_acquire);
+    }
     void on_play_bgm_post(void* provider, bool loop, int start_ms, int slot);
+
+    /* Background PCM waveform envelope extraction with LRU cache (WAV native + FMOD decode) */
+    using HostPathResolverFn = std::function<std::optional<std::string>(std::string_view)>;
+    [[nodiscard]] static std::string resolve_waveform_source_path(std::string_view song_id,
+                                                                  int32_t difficulty,
+                                                                  std::string_view explicit_path,
+                                                                  const std::optional<std::string>& custom_audio_override,
+                                                                  const HostPathResolverFn& vfs_resolver);
+    uint64_t extract_waveform(std::string owner_mod_id, WaveformRequest req, WaveformCallback cb);
+    [[nodiscard]] WaveformResult decode_waveform_sync(const WaveformRequest& req);
+    [[nodiscard]] size_t waveform_cache_size() const;
+
+    /* Pre-rendered BGM source override hook slot (for high-quality offline time-stretch extensions) */
+    bool set_bgm_source_override(std::string_view owner_mod_id,
+                                 std::string_view song_id,
+                                 int32_t difficulty,
+                                 float rate,
+                                 std::string_view host_audio_path);
+    bool register_bgm_source_override(std::string_view owner_mod_id, std::string_view song_id,
+                                      int32_t difficulty, float rate, std::string_view host_audio_path);
+    [[nodiscard]] std::optional<std::string> find_bgm_source_override(std::string_view song_id,
+                                                                      int32_t difficulty,
+                                                                      float rate) const;
+    [[nodiscard]] std::string resolve_bgm_override_for_path(std::string_view raw_path) const;
 
     /**
      * Unwraps a ChannelGroup handle (or returns raw Channel unchanged) with stale-handle recovery.
@@ -175,15 +257,46 @@ public:
 
 private:
     struct DetourSlots;
+    struct PendingWaveformJob {
+        uint64_t req_id = 0;
+        std::string owner_mod_id;
+        WaveformRequest req;
+        WaveformCallback cb;
+    };
+    struct BgmSourceOverride {
+        std::string owner_mod_id;
+        std::string song_id;
+        int32_t difficulty = -1;
+        int32_t rate_millis = 1000;
+        std::string host_audio_path;
+    };
+
     void invalidate_channel();
+    void record_scheduled_sfx(void* provider, size_t first, const std::vector<int32_t>& times);
+    [[nodiscard]] bool has_scheduled_sfx(void* provider, void* channel) const;
+    void retime_scheduled_sfx(void* provider, void* channel, int32_t position_ms, bool seek);
+    void clear_scheduled_sfx();
     void ensure_symbols_resolved();
     bool apply_pitch_dsp_if_enabled(void* channel, float rate);
+    void detach_pitch_dsp_slot(void* channel, std::atomic<void*>& slot) noexcept;
+    void ensure_waveform_worker_locked();
+    void waveform_worker_loop();
+    MainThreadDispatcher* active_dispatcher() noexcept;
+    [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req);
+    [[nodiscard]] std::optional<WaveformResult> lookup_waveform_cache(const std::string& key);
+    void store_waveform_cache(const std::string& key, const WaveformResult& res);
+    [[nodiscard]] bool decode_waveform_via_fmod(const WaveformRequest& req, WaveformResult& out) const;
 
     core::ILogger* logger_ = nullptr;
+    std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
+    std::atomic<MainThreadDispatcher*> dispatcher_{nullptr};
+    std::string dispatcher_owner_;
+    std::shared_ptr<std::atomic<bool>> alive_;
     core::NativeHookRegistry* registry_ = nullptr;
     uint64_t load_bgm_hook_ = 0;
     uint64_t play_bgm_hook_ = 0;
     uint64_t preload_sfx_internal_hook_ = 0;
+    uint64_t schedule_sfx_hook_ = 0;
     std::unique_ptr<DetourSlots> slots_;
     FmodApiTable api_{};
     AudioProviderApiTable provider_api_{};
@@ -197,6 +310,9 @@ private:
     std::atomic<bool> song_audio_active_{false};
     std::atomic<float> desired_song_rate_{1.0f};
     std::atomic<bool> pitch_preserve_{false};
+    std::atomic<int> sandbox_mode_{ARK_SANDBOX_STANDARD};
+    std::atomic<bool> bgm_override_active_{false};
+    std::atomic<float> bgm_override_rate_{1.0f};
 
     std::atomic<void*> cached_group_{nullptr};
     std::atomic<void*> cached_channel_{nullptr};
@@ -204,6 +320,7 @@ private:
     std::atomic<float> applied_rate_{-1.0f};
     std::atomic<void*> pitch_dsp_channel_{nullptr};
     std::atomic<void*> pitch_dsp_{nullptr};
+    std::atomic<void*> pitch_dsp_stage2_{nullptr};
     std::atomic<int> diag_rate_logs_{0};
     std::atomic<int> diag_load_logs_{0};
     mutable std::atomic<int> diag_sfx_rewrite_logs_{0};
@@ -216,8 +333,29 @@ private:
     };
     mutable std::mutex sfx_resolver_mutex_;
     std::vector<SfxResolverEntry> sfx_resolvers_;
+    std::vector<BgmSourceOverride> bgm_overrides_;
+    struct ScheduledSfx {
+        size_t voice_index = 0;
+        void* channel = nullptr;
+        void* sound = nullptr;
+        int32_t time_ms = 0;
+    };
+    mutable std::mutex scheduled_sfx_mutex_;
+    void* scheduled_sfx_provider_ = nullptr;
+    void* scheduled_sfx_bgm_ = nullptr;
+    std::vector<ScheduledSfx> scheduled_sfx_;
     std::unordered_set<std::string> preloaded_sfx_;
     uint64_t next_sfx_resolver_id_ = 1;
+
+    mutable std::mutex waveform_mutex_;
+    std::condition_variable waveform_cv_;
+    bool waveform_stop_ = false;
+    std::thread waveform_worker_;
+    uint64_t next_waveform_req_id_ = 1;
+    std::deque<PendingWaveformJob> waveform_queue_;
+    std::unordered_map<uint64_t, std::pair<std::string, WaveformCallback>> pending_waveforms_;
+    std::list<std::pair<std::string, WaveformResult>> waveform_lru_;
+    std::unordered_map<std::string, std::list<std::pair<std::string, WaveformResult>>::iterator> waveform_cache_idx_;
 };
 
 } // namespace ark::runtime
