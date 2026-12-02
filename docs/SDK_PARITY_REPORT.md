@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `416` (`182` mapped to Lua = **43.8%**; `234` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `757` (`158` mapped directly to C-ABI = **20.9%**; `599` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `440` (`199` mapped to Lua = **45.2%**; `241` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `770` (`171` mapped directly to C-ABI = **22.2%**; `599` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -27,15 +27,17 @@
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 15 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 55 | 30 | 167 | 20 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
-| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 17 | 14 | 38 | 14 |
+| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 24 | 14 | 38 | 14 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 20 | 6 |
-| [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 48 | 4 | 0 | 0 |
+| [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 52 | 8 | 0 | 0 |
 | [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 30 | 3 |
 | [`partners`](../sdk/idl/partners.yaml) | `ArkPartnerSkillAPI` | 11 | 8 | 15 | 8 |
 | [`story_vn`](../sdk/idl/story_vn.yaml) | `ArkStoryVnAPI` | 12 | 5 | 62 | 5 |
 | [`modes`](../sdk/idl/modes.yaml) | `ArkModesAPI` | 14 | 7 | 33 | 7 |
 | [`replay`](../sdk/idl/replay.yaml) | `ArkReplayAPI` | 18 | 17 | 27 | 17 |
 | [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 19 | 12 |
+| [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 6 | 6 | 6 | 6 |
+| [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
 | [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 99 | 5 |
 
 ## Domain Breakdown
@@ -119,8 +121,8 @@
 
 ### Domain: `platform_bridge` — Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 
-- **C-ABI Table**: `ArkPlatformBridgeAPI` (14/17 methods mapped to Lua)
-  - Native/C-only (3): `get_status`, `show_text_input`, `unregister_mod`
+- **C-ABI Table**: `ArkPlatformBridgeAPI` (14/24 methods mapped to Lua)
+  - Native/C-only (10): `get_status`, `show_text_input`, `unregister_mod`, `ed25519_verify_hex`, `get_host_app_info`, `copy_text_to_clipboard`, `share_file`, `open_url`, `collect_platform_diagnostics`, `repackage_and_install_update`
 - **Lua Functions**: 14/38 mapped directly to C-ABI methods
 
 ### Domain: `i18n_theme` — .mo Localization, Translation Overrides, Fonts & Themes
@@ -131,7 +133,7 @@
 
 ### Domain: `runtime_services` — Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 
-- **C-ABI Table**: `ArkRuntimeServicesAPI` (4/48 methods mapped to Lua)
+- **C-ABI Table**: `ArkRuntimeServicesAPI` (8/52 methods mapped to Lua)
   - Native/C-only (44): `storage_get_string`, `storage_set_string`, `storage_remove_key`, `storage_save`, `storage_list_entries`, `storage_get_bool`, `storage_set_bool`, `registry_register_descriptor`, `registry_unregister_descriptor`, `registry_add_host_capabilities`, `hooks_set_default_fallback`, `hooks_dispatch_observers`, `hooks_run_modifiers`, `hooks_invoke_replacement`, `settings_register_category`, `settings_register_toggle`, `settings_unregister_item`, `settings_unregister_callback_owner`, `catalog_get_local_custom_song`, `audio_play_sfx_file`, `audio_stop_sfx_file`, `vfs_purge_game_path_cache`, `read_game_std_string`, `init_game_std_string`, `destroy_game_std_string`, `registry_has_capability`, `registry_is_module_active`, `registry_get_binding_coverage`, `registry_list_capabilities`, `binding_has_code_patch`, `binding_apply_code_patch`, `binding_restore_code_patch`, `settings_register_slider`, `settings_register_action`, `settings_register_text`, `settings_register_submenu`, `settings_mod_register_category`, `settings_mod_register_toggle`, `settings_mod_register_slider`, `settings_mod_register_action`, `settings_mod_register_text`, `settings_mod_register_submenu`, `settings_mod_remove_item`, `settings_mod_clear_items`
 
 ### Domain: `live_art` — Multi-Backend Live-Art Engine & Animation Controllers
@@ -169,6 +171,16 @@
 - **C-ABI Table**: `ArkNetAPI` (11/12 methods mapped to Lua)
   - Native/C-only (1): `unregister_mod`
 - **Lua Functions**: 12/19 mapped directly to C-ABI methods
+
+### Domain: `diagnostics` — First-Party Launch Diagnostics, OS Crash Collection & Resumable Report Uploader
+
+- **C-ABI Table**: `ArkDiagnosticsAPI` (6/6 methods mapped to Lua)
+- **Lua Functions**: 6/6 mapped directly to C-ABI methods
+
+### Domain: `updater` — First-Party Community Signed Updater (L1 Hot-Update + L2 Android APK / iOS IPA Repackager)
+
+- **C-ABI Table**: `ArkUpdaterAPI` (7/7 methods mapped to Lua)
+- **Lua Functions**: 7/7 mapped directly to C-ABI methods
 
 ### Domain: `lua_services` — Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)
 

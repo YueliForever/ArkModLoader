@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `23` versioned tables, `416` C functions
-- **Lua SDK**: `44` namespaces (including root `ark`), `757` functions (`657` stable / `85` experimental / `15` deprecated), `16` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `25` versioned tables, `440` C functions
+- **Lua SDK**: `46` namespaces (including root `ark`), `770` functions (`670` stable / `85` experimental / `15` deprecated), `16` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -25,15 +25,17 @@
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.1` | 15 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.2` | 55 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.2` | 17 |
+| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.3` | 24 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.4` | 48 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.5` | 52 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
 | `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.0` | 11 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
 | `ArkModesAPI` | [`ark_modes_api.h`](../sdk/c_api/ark_modes_api.h) | `ark:modes` | `1.0` | 14 |
 | `ArkReplayAPI` | [`ark_replay_api.h`](../sdk/c_api/ark_replay_api.h) | `ark:replay` | `1.0` | 18 |
 | `ArkNetAPI` | [`ark_net_api.h`](../sdk/c_api/ark_net_api.h) | `ark:net` | `1.0` | 12 |
+| `ArkDiagnosticsAPI` | [`ark_diagnostics_api.h`](../sdk/c_api/ark_diagnostics_api.h) | `ark:diagnostics` | `1.0` | 6 |
+| `ArkUpdaterAPI` | [`ark_updater_api.h`](../sdk/c_api/ark_updater_api.h) | `ark:updater` | `1.0` | 7 |
 
 ## Domain Event Catalog (`sdk/idl/*.yaml`)
 
@@ -75,6 +77,7 @@
 | [`ark.catalog`](#arkcatalog) | 34 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
+| [`ark.diagnostics`](#arkdiagnostics) | 6 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
 | [`ark.game`](#arkgame) | 70 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
@@ -109,6 +112,7 @@
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
+| [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.vfs`](#arkvfs) | 13 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
 
@@ -285,6 +289,19 @@ Custom chart registration and offline isolation *(since `0.1`)*
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.charts.register` | `stable` | `offline` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.1` | - |  |
+
+## `ark.diagnostics`
+
+First-party launch diagnostics, crash log export & resumable HTTPS report uploader *(since `1.2`)*
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.diagnostics.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.get_status` | `ark.diagnostics.status() -> table` — Returns current diagnostics session, crash detection, pending queue count, and upload state. |
+| `ark.diagnostics.record` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.record_section` | `ark.diagnostics.record(section: string, text: string) -> boolean, string?` — Appends or writes a diagnostic section log into the active launch session. |
+| `ark.diagnostics.export_logs` | `stable` | `standard` | `ARK_CAP_PLATFORM_UI` | `any` | `1.2` | `ArkDiagnosticsAPI.export_logs` | `ark.diagnostics.export_logs() -> boolean, string, string` — Exports previous and current launch logs atomically and copies/notifies the exported file. |
+| `ark.diagnostics.configure` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.configure_uploader` | `ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?` — Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag. |
+| `ark.diagnostics.upload_now` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.trigger_upload_now` | `ark.diagnostics.upload_now() -> boolean, string?` — Triggers an immediate upload attempt for pending crash reports. |
+| `ark.diagnostics.queue_report` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.queue_crash_report` | `ark.diagnostics.queue_report(reason?: string) -> string\|nil, string?` — Snapshots current and previous launch sessions into the pending crash report queue. |
 
 ## `ark.events`
 
@@ -1157,6 +1174,20 @@ Custom song unlock rules (never bypasses official DRM) *(since `0.1`)*
 | `ark.unlocks.set_unlocked` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.unlocks.record_progress` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.unlocks.list_rules` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+
+## `ark.updater`
+
+First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) *(since `1.2`)*
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.updater.status` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.get_status` | `ark.updater.status() -> table` — Returns current updater state, available release metadata, progress, and last status message. |
+| `ark.updater.configure` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.configure` | `ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?` — Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode. |
+| `ark.updater.configure_android_signing` | `stable` | `standard` | `ARK_CAP_FILE_IMPORT` | `any` | `1.2` | `ArkUpdaterAPI.configure_android_signing` | `ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?` — Configures Android APK signing keystore or unsigned export mode for L2 self-updates. |
+| `ark.updater.check` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.check_for_updates` | `ark.updater.check() -> boolean, string?` — Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates. |
+| `ark.updater.verify_manifest` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.verify_manifest_blob` | `ark.updater.verify_manifest(manifest_json: string, signature_hex: string) -> boolean, string?` — Verifies a raw release-manifest.json blob against its Ed25519 signature and stages it as the active update candidate. |
+| `ark.updater.apply` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkUpdaterAPI.apply_update` | `ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?` — Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging. |
+| `ark.updater.cleanup` | `stable` | `standard` | - | `any` | `1.2` | `ArkUpdaterAPI.cleanup_temp_packages` | `ark.updater.cleanup() -> integer` — Deletes temporary staged downloads and exported update packages, returning the number of removed files. |
 
 ## `ark.vfs`
 

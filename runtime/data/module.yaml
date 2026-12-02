@@ -9,6 +9,7 @@ includes:
 sources:
   - runtime/data/amod_package.cpp
   - runtime/data/atomic_document_store.cpp
+  - runtime/data/package_repackager.cpp
   - runtime/data/zip_archive.cpp
 public_links:
   - ark_fabric

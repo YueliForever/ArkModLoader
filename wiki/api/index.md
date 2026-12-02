@@ -1,15 +1,20 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`1.2.0-alpha`）
+::: warning 内部测试版说明（`1.3.0-alpha`）
 当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：44 个命名空间、757 个函数（657 stable / 85 experimental / 15 deprecated）、16 个根常量
-- **原生 C-ABI（`v2.0`）**：23 张接口表、416 个 C 函数、108 个结构体、16 个枚举
+- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、770 个函数、16 个根常量
+- **原生 C-ABI（`v2.0`）**：25 张接口表、114 个结构体、16 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 1.3.0-alpha 新增网络运维扩展与打包改进
+
+- **可选网络运维第一方扩展（`ark.diagnostics` / `ark.updater`）**：新增 `ark.diagnostics.*` / `ArkDiagnosticsAPI`（双会话日志、跨平台系统崩溃采集、本地导出分享与 128 KiB 断点续传 HTTPS 上报）与 `ark.updater.*` / `ArkUpdaterAPI`（Ed25519 验签社区自更新、L1 `.amod`/Profile 热更与 L2 本机 APK/IPA 重打包）。两者均完全可选并在 CrashGuard 安全模式下保持可用，详见 [社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
+- **Android 打包器与底层表增量升级**：`ArkPlatformBridgeAPI` 升级至 v1.3、`ArkRuntimeServicesAPI` 升级至 v1.5（严格向后兼容 C-ABI v2.0）；`ark_patcher.py patch` 默认改包名为 `gem.arc.aml`，未打包 `libark_updater_ext.so` 时不注入 `REQUEST_INSTALL_PACKAGES` 与 `ArkApkUpdater` DEX。
 
 ### 1.2.0-alpha 运行时与扩展改进
 
@@ -68,7 +73,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "1.2.0-alpha"
+local ver = ark.get_version()         -- "1.3.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

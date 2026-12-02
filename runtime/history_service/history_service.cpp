@@ -35,7 +35,8 @@ std::vector<std::string> split_tabs(std::string_view line) {
 } // namespace
 
 HistoryService::HistoryService(std::string storage_file_path, core::ILogger* logger)
-    : storage_path_(std::move(storage_file_path)), logger_(logger) {
+    : storage_path_(std::move(storage_file_path)) {
+    (void)logger;
     if (!storage_path_.empty()) {
         (void)load();
     }

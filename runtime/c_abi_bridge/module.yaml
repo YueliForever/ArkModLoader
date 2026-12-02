@@ -5,7 +5,7 @@ id: c_abi_bridge
 kind: kernel
 layer: kernel
 factory: create_c_abi_bridge_module
-required_in_safe_mode: false
+required_in_safe_mode: true
 boot_phase: 0
 includes:
   - runtime/c_abi_bridge/include

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 1.2.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 1.3.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -13,6 +13,7 @@ option(ARK_BUILD_TESTS "Build host unit tests" ON)
 option(ARK_BUILD_ARM64_EXEC_TEST "Build standalone AArch64 trampoline execution smoke test (M8.12)" OFF)
 option(ARK_EXT_PRESENTATION "Build first-party Live Art, Partners, Story/VN and World" ON)
 option(ARK_EXT_PLAY "Build first-party Modes and Replay" ON)
+option(ARK_EXT_OPS "Build first-party Diagnostics and Community Self-Updater" ON)
 option(ARK_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on Clang/GCC host builds" OFF)
 option(ARK_BUILD_FUZZERS "Build Clang libFuzzer targets for untrusted input parsers (ASan + UBSan)" OFF)
 
@@ -317,6 +318,7 @@ function(ark_add_standalone_extension target output_name)
     add_library(${target} SHARED ${ARGN})
     set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output_name}")
     target_link_libraries(${target} PRIVATE ark_sdk_cpp)
+    target_compile_definitions(${target} PRIVATE ARK_LOADER_VERSION="${ARK_LOADER_VERSION_STRING}")
     if (MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
@@ -376,6 +378,17 @@ if (((ANDROID OR IOS) AND ARK_EXT_PLAY) OR (ARK_BUILD_TESTS AND NOT IOS))
     )
 endif()
 
+if (((ANDROID OR IOS) AND ARK_EXT_OPS) OR (ARK_BUILD_TESTS AND NOT IOS))
+    ark_add_standalone_extension(ark_ext_diagnostics_plugin ark_diagnostics_ext
+        extensions/diagnostics/plugin.cpp
+        extensions/diagnostics/diagnostics_lua_bridge.cpp
+    )
+    ark_add_standalone_extension(ark_ext_updater_plugin ark_updater_ext
+        extensions/updater/plugin.cpp
+        extensions/updater/updater_lua_bridge.cpp
+    )
+endif()
+
 # -----------------------------------------------------------------------------
 # iOS Platform Target -> libarkloader.dylib (+ standalone libark_*_ext.dylib)
 # -----------------------------------------------------------------------------
@@ -401,16 +414,18 @@ if (IOS)
     )
     target_include_directories(arkloader PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/platforms/ios
+        $<TARGET_PROPERTY:ark_data,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:ark_mod_net,INTERFACE_INCLUDE_DIRECTORIES>
+        $<TARGET_PROPERTY:ark_mod_platform_bridge,INTERFACE_INCLUDE_DIRECTORIES>
     )
     target_link_libraries(arkloader PRIVATE
         ark_runtime
-        ark_loader
-        ark_mod_net
-        ark_mod_platform_bridge
         "-framework Foundation"
         "-framework UIKit"
         "-framework CoreGraphics"
         "-framework ImageIO"
+        "-weak_framework MetricKit"
+        "-weak_framework OSLog"
     )
     target_compile_options(arkloader PRIVATE -fvisibility=hidden -fobjc-arc -Wall -Wextra)
     target_link_options(arkloader PRIVATE
@@ -467,6 +482,8 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ark_ext_story_plugin
             ark_ext_modes_plugin
             ark_ext_replay_plugin
+            ark_ext_diagnostics_plugin
+            ark_ext_updater_plugin
         )
         target_compile_definitions(${target} PRIVATE
             ARK_EXT_LIVE_ART_PLUGIN_PATH="$<TARGET_FILE:ark_ext_live_art_plugin>"
@@ -475,6 +492,8 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ARK_EXT_STORY_PLUGIN_PATH="$<TARGET_FILE:ark_ext_story_plugin>"
             ARK_EXT_MODES_PLUGIN_PATH="$<TARGET_FILE:ark_ext_modes_plugin>"
             ARK_EXT_REPLAY_PLUGIN_PATH="$<TARGET_FILE:ark_ext_replay_plugin>"
+            ARK_EXT_DIAGNOSTICS_PLUGIN_PATH="$<TARGET_FILE:ark_ext_diagnostics_plugin>"
+            ARK_EXT_UPDATER_PLUGIN_PATH="$<TARGET_FILE:ark_ext_updater_plugin>"
         )
         if (CMAKE_DL_LIBS)
             target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
@@ -522,6 +541,13 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     ark_add_test_suite(ark_test_configuration
         tests/test_runtime_configuration.cpp
     )
+endif()
+
+if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_OPS)
+    ark_add_test_suite(ark_test_ops_extensions
+        tests/test_ops_extensions.cpp
+    )
+    target_link_libraries(ark_test_ops_extensions PRIVATE ark_miniz)
 endif()
 
 if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK_EXT_PLAY)

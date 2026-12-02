@@ -935,6 +935,7 @@ constexpr int32_t kMainMenuPartnerSpriteZ = 2147483647;       // 0x7fffffff (Mai
 constexpr int32_t kMainMenuPartnerShadowZ = 2147483646;       // 0x7ffffffe (MainMenuScene::m_partnerShadow)
 constexpr int32_t kMainMenuLiveArtZ       = 2147483645;       // 0x7ffffffd (same container layer!)
 
+#if defined(__ANDROID__)
 bool parse_partner_id_from_char_path(std::string_view path, int32_t& out_id) noexcept {
     if (path.size() < 6 || path.find("char/") == std::string_view::npos) return false;
     const size_t slash = path.rfind('/');
@@ -953,7 +954,6 @@ bool parse_partner_id_from_char_path(std::string_view path, int32_t& out_id) noe
 }
 
 bool read_libc_string_view_safe(const uint8_t* str_bytes, std::string& out) noexcept {
-#if defined(__ANDROID__)
     // Android NDK arm64 libc++ std::string (24 bytes):
     // Short: byte[0] bit0 == 0 -> len = byte[0] >> 1 (<=22), data at bytes[1..1+len]
     // Long:  byte[0] bit0 == 1 -> uint64_t cap_flag, uint64_t size, const char* ptr
@@ -983,12 +983,8 @@ bool read_libc_string_view_safe(const uint8_t* str_bytes, std::string& out) noex
     }
     out.assign(ptr, static_cast<size_t>(len));
     return true;
-#else
-    (void)str_bytes;
-    (void)out;
-    return false;
-#endif
 }
+#endif
 
 bool detect_main_menu_partner_id(void* raw_scene,
                                  void* raw_main_sp,

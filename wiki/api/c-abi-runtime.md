@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 265 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 276 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -15,9 +15,9 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.1` | 15 |
 | [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.2` | 55 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
-| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.2` | 17 |
+| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.3` | 24 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
-| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.4` | 48 |
+| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.5` | 52 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
 
 ---
@@ -1090,11 +1090,11 @@ typedef struct ArkQuadVertex3D {
 ## `ArkPlatformBridgeAPI`
 
 - **头文件**：`sdk/c_api/ark_platform_bridge_api.h`
-- **版本**：`v1.2`
+- **版本**：`v1.3`
 - **说明**：Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 - **ModBus 发现**：`host->import_mod_api("ark", "platform_bridge", min_ver, &exp)`
 
-### 方法列表（17 项）
+### 方法列表（24 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1115,8 +1115,15 @@ typedef struct ArkQuadVertex3D {
 | `show_toast` | `int32_t` | `const char* message, int32_t long_duration` | `ark.platform.show_toast` |
 | `process_image` | `uint64_t` | `const char* owner_mod_id, const ArkImageProcessSpec* spec, ArkImageResultFn cb, void* user_data` | `ark.platform.process_image` |
 | `render_placeholder_cover` | `uint64_t` | `const char* owner_mod_id, const ArkPlaceholderCoverSpec* spec, ArkImageResultFn cb, void* user_data` | `ark.platform.render_placeholder_cover` |
+| `ed25519_verify_hex` | `int32_t` | `const char* signature_hex, const char* message, size_t message_len, const char* public_key_hex` | - |
+| `get_host_app_info` | `int32_t` | `ArkHostAppInfo* out_info` | - |
+| `copy_text_to_clipboard` | `int32_t` | `const char* text_utf8, size_t text_len, char* out_err, size_t out_err_cap` | - |
+| `share_file` | `int32_t` | `const char* file_path, const char* mime_type, const char* title, char* out_err, size_t out_err_cap` | - |
+| `open_url` | `int32_t` | `const char* url, char* out_err, size_t out_err_cap` | - |
+| `collect_platform_diagnostics` | `int32_t` | `const char* session_dir, int64_t prev_pid, int64_t prev_start_ms, int64_t cur_start_ms, int32_t* out_prev_crash, char* out_err, size_t out_err_cap` | - |
+| `repackage_and_install_update` | `uint64_t` | `const char* owner_mod_id, const char* spec_json, ArkPackageUpdateProgressFn on_progress, ArkPackageUpdateResultFn on_complete, void* user_data` | - |
 
-### `ark_platform_bridge_api.h` 结构体定义（5 项）
+### `ark_platform_bridge_api.h` 结构体定义（6 项）
 
 #### `struct ArkFormFieldSpec`
 
@@ -1155,6 +1162,30 @@ typedef struct ArkAssetStoreRecord {
     uint32_t file_count;
     uint64_t total_bytes;
 } ArkAssetStoreRecord;
+```
+
+#### `struct ArkHostAppInfo`
+
+```c
+typedef struct ArkHostAppInfo {
+    uint32_t struct_size;
+    uint32_t reserved0;
+    int64_t pid;
+    uint64_t available_storage_bytes;
+    uint8_t can_request_package_installs;
+    uint8_t has_static_bridge;
+    uint8_t reserved1[6];
+    char platform[32];
+    char arch[32];
+    char package_id[128];
+    char original_bundle_id[128];
+    char app_version[64];
+    char app_build[64];
+    char source_path[512];
+    char signing_cert_sha256[65];
+    uint8_t reserved2[7];
+    char data_root[512];
+} ArkHostAppInfo;
 ```
 
 #### `struct ArkImageProcessSpec`
@@ -1203,7 +1234,7 @@ typedef struct ArkPlaceholderCoverSpec {
 | :--- | :--- |
 | `ARK_PLATFORM_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_PLATFORM_BRIDGE_API_NAME` | `"platform_bridge"` |
-| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010002u` |
+| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010003u` |
 
 ---
 
@@ -1243,11 +1274,11 @@ typedef struct ArkPlaceholderCoverSpec {
 ## `ArkRuntimeServicesAPI`
 
 - **头文件**：`sdk/c_api/ark_runtime_services_api.h`
-- **版本**：`v1.4`
+- **版本**：`v1.5`
 - **说明**：Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 - **ModBus 发现**：`host->import_mod_api("ark", "runtime_services", min_ver, &exp)`
 
-### 方法列表（48 项）
+### 方法列表（52 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1299,8 +1330,12 @@ typedef struct ArkPlaceholderCoverSpec {
 | `lifecycle_purge_caches` | `bool` | `void` | `ark.scenes.purge_caches` |
 | `catalog_reload` | `bool` | `void` | `ark.catalog.reload` |
 | `audio_set_bgm_source_override` | `bool` | `const char* owner_mod_id, const char* song_id, int32_t difficulty, float rate, const char* host_audio_path` | `ark.audio.set_bgm_source_override` |
+| `manager_get_crash_status` | `bool` | `ArkCrashStatusSnapshot* out_status` | `ark.manager.crash_status` |
+| `manager_install_profile_package` | `bool` | `const char* amod_path, char* out_err, size_t out_err_cap` | `ark.manager.install_profile` |
+| `manager_import_mod_archive` | `bool` | `const char* archive_path, const char* display_name, uint32_t* out_imported_count, char* out_err, size_t out_err_cap` | `ark.manager.import_archive` |
+| `manager_reload_all` | `bool` | `void` | `ark.manager.reload_all` |
 
-### `ark_runtime_services_api.h` 结构体定义（3 项）
+### `ark_runtime_services_api.h` 结构体定义（4 项）
 
 #### `struct ArkRegistryAttrPair`
 
@@ -1337,6 +1372,24 @@ typedef struct ArkLocalCustomSongInfo {
 } ArkLocalCustomSongInfo;
 ```
 
+#### `struct ArkCrashStatusSnapshot`
+
+```c
+typedef struct ArkCrashStatusSnapshot {
+    uint32_t struct_size;
+    int32_t consecutive_crashes;
+    int32_t last_crash_signal;
+    uint32_t quarantined_count;
+    uint8_t safe_mode;
+    uint8_t safe_mode_exit_scheduled;
+    uint8_t targeted_quarantine_applied;
+    uint8_t reserved[5];
+    char last_culprit_mod[128];
+    char last_crash_phase[64];
+    char safe_mode_reason[256];
+} ArkCrashStatusSnapshot;
+```
+
 ### `ark_runtime_services_api.h` 回调与类型定义
 
 ```c
@@ -1348,7 +1401,7 @@ typedef struct ArkLocalCustomSongInfo {
 | :--- | :--- |
 | `ARK_RUNTIME_SERVICES_API_MOD_ID` | `"ark"` |
 | `ARK_RUNTIME_SERVICES_API_NAME` | `"runtime_services"` |
-| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010004u` |
+| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010005u` |
 
 ---
 

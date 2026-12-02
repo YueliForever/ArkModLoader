@@ -641,6 +641,40 @@ class ToolsSelfTestSuite(unittest.TestCase):
                     patched_exe, macho_ipa.load_static_bridge_plan_from_profile(synth_prof)
                 )
 
+    def test_android_manifest_aml_rename_and_release_packager(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "patcher"))
+        import android_manifest
+
+        # 1. Default AML package derivation must default to 'gem.arc.aml' (and 'gem.arc.aml.cn' for CN)
+        self.assertEqual(android_manifest.derive_aml_package_name("moe.low.arc"), "gem.arc.aml")
+        self.assertEqual(android_manifest.derive_aml_package_name("moe.low.arc.cn"), "gem.arc.aml.cn")
+        self.assertEqual(android_manifest.derive_aml_package_name("com.example.game"), "gem.arc.aml")
+        self.assertEqual(android_manifest.derive_aml_package_name("gem.arc.aml"), "gem.arc.aml")
+        self.assertEqual(android_manifest.derive_aml_package_name("gem.arc.aml.cn"), "gem.arc.aml.cn")
+
+        # 2. Target validation rejects official 'low' packages unless explicitly allowed
+        with self.assertRaises(ValueError):
+            android_manifest.validate_target_package("moe.low.arc")
+        with self.assertRaises(ValueError):
+            android_manifest.validate_target_package("moe.low.arc.aml")
+        android_manifest.validate_target_package("gem.arc.aml")
+        android_manifest.validate_target_package("moe.low.arc", allow_official=True)
+
+        # 3. Real ARSC rewrite (moe.low.arc -> gem.arc.aml)
+        arsc = bytearray(12 + 288)
+        struct.pack_into("<HHI", arsc, 0, 0x0002, 12, len(arsc))
+        struct.pack_into("<I", arsc, 8, 1)
+        struct.pack_into("<HHI", arsc, 12, 0x0200, 288, 288)
+        struct.pack_into("<I", arsc, 20, 0x7F)
+        arsc[24 : 24 + len("moe.low.arc") * 2] = "moe.low.arc".encode("utf-16-le")
+        patched_arsc, changed = android_manifest.rewrite_arsc_package_name(bytes(arsc), "moe.low.arc", "gem.arc.aml")
+        self.assertEqual(changed, 1)
+        decoded_pkg = patched_arsc[24 : 24 + 256].decode("utf-16-le").split("\x00", 1)[0]
+        self.assertEqual(decoded_pkg, "gem.arc.aml")
+
+        # 4. Community Release Packager Ed25519 sign/verify & compliance self-test
+        self._assert_tool_ok("tools/release_packager.py", "--self-test")
+
 
 if __name__ == "__main__":
     unittest.main()

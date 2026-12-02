@@ -1,8 +1,8 @@
-# C-ABI v2.0：第一方扩展接口表 (5 表)
+# C-ABI v2.0：第一方扩展接口表 (7 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **5 张接口表 / 66 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 79 个 C 方法**。
 
-6 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 5 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost），第三方原生 Mod 可直接导入复用。
+8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
 
 ## 接口表索引
 
@@ -13,6 +13,8 @@
 | [`ArkStoryVnAPI`](#arkstoryvnapi) | `ark_story_vn_api.h` | `ark:story_vn` | `1.1` | 12 |
 | [`ArkModesAPI`](#arkmodesapi) | `ark_modes_api.h` | `ark:modes` | `1.0` | 14 |
 | [`ArkReplayAPI`](#arkreplayapi) | `ark_replay_api.h` | `ark:replay` | `1.0` | 18 |
+| [`ArkDiagnosticsAPI`](#arkdiagnosticsapi) | `ark_diagnostics_api.h` | `ark:diagnostics` | `1.0` | 6 |
+| [`ArkUpdaterAPI`](#arkupdaterapi) | `ark_updater_api.h` | `ark:updater` | `1.0` | 7 |
 
 ---
 
@@ -529,4 +531,107 @@ typedef struct ArkReplayPlaybackSnapshot {
 | `ARK_REPLAY_API_VERSION` | `0x00010000u` |
 | `ARK_REPLAY_TOPIC_GHOST_PACE` | `"ark.replay.ghost_pace"` |
 | `ARK_REPLAY_TAG_GHOST_PACE` | `0x41524750u` |
+
+---
+
+## `ArkDiagnosticsAPI`
+
+- **头文件**：`sdk/c_api/ark_diagnostics_api.h`
+- **版本**：`v1.0`
+- **说明**：First-Party Launch Diagnostics, OS Crash Collection & Resumable Report Uploader
+- **ModBus 发现**：`host->import_mod_api("ark", "diagnostics", min_ver, &exp)`
+
+### 方法列表（6 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_status` | `bool` | `ArkDiagnosticsStatus* out_status` | `ark.diagnostics.status` |
+| `record_section` | `bool` | `const char* section, const char* text, char* out_err, size_t out_err_cap` | `ark.diagnostics.record` |
+| `export_logs` | `bool` | `char* out_path, size_t out_path_cap, char* out_notice, size_t out_notice_cap` | `ark.diagnostics.export_logs` |
+| `configure_uploader` | `bool` | `const char* server_url, const char* upload_token, bool auto_upload, char* out_err, size_t out_err_cap` | `ark.diagnostics.configure` |
+| `trigger_upload_now` | `bool` | `char* out_err, size_t out_err_cap` | `ark.diagnostics.upload_now` |
+| `queue_crash_report` | `bool` | `const char* reason, char* out_report_id, size_t out_id_cap, char* out_err, size_t out_err_cap` | `ark.diagnostics.queue_report` |
+
+### `ark_diagnostics_api.h` 结构体定义（1 项）
+
+#### `struct ArkDiagnosticsStatus`
+
+```c
+typedef struct ArkDiagnosticsStatus {
+    uint32_t struct_size;
+    uint32_t pending_count;
+    uint8_t auto_upload;
+    uint8_t previous_crash_detected;
+    uint8_t safe_mode;
+    uint8_t upload_in_flight;
+    char session_id[40];
+    char previous_session_id[40];
+    char server_url[256];
+    char upload_state[256];
+    char last_export_path[512];
+} ArkDiagnosticsStatus;
+```
+
+### `ark_diagnostics_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_DIAGNOSTICS_API_MOD_ID` | `"ark"` |
+| `ARK_DIAGNOSTICS_API_NAME` | `"diagnostics"` |
+| `ARK_DIAGNOSTICS_API_VERSION` | `0x00010000u` |
+
+---
+
+## `ArkUpdaterAPI`
+
+- **头文件**：`sdk/c_api/ark_updater_api.h`
+- **版本**：`v1.0`
+- **说明**：First-Party Community Signed Updater (L1 Hot-Update + L2 Android APK / iOS IPA Repackager)
+- **ModBus 发现**：`host->import_mod_api("ark", "updater", min_ver, &exp)`
+
+### 方法列表（7 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_status` | `bool` | `ArkUpdaterStatus* out_status` | `ark.updater.status` |
+| `configure` | `bool` | `const char* manifest_url, const char* public_key_hex, const char* mirror_url, const char* ios_handoff, char* out_err, size_t out_err_cap` | `ark.updater.configure` |
+| `configure_android_signing` | `bool` | `const char* keystore_path, const char* alias, const char* password, bool skip_sign, char* out_err, size_t out_err_cap` | `ark.updater.configure_android_signing` |
+| `check_for_updates` | `bool` | `char* out_err, size_t out_err_cap` | `ark.updater.check` |
+| `verify_manifest_blob` | `bool` | `const char* manifest_json, size_t manifest_len, const char* signature_hex, char* out_err, size_t out_err_cap` | `ark.updater.verify_manifest` |
+| `apply_update` | `bool` | `bool allow_downgrade, char* out_err, size_t out_err_cap` | `ark.updater.apply` |
+| `cleanup_temp_packages` | `uint32_t` | `void` | `ark.updater.cleanup` |
+
+### `ark_updater_api.h` 结构体定义（1 项）
+
+#### `struct ArkUpdaterStatus`
+
+```c
+typedef struct ArkUpdaterStatus {
+    uint32_t struct_size;
+    uint32_t progress_percent;
+    uint32_t current_version_code;
+    uint32_t available_version_code;
+    uint8_t update_available;
+    uint8_t busy;
+    uint8_t requires_native_repack;
+    uint8_t safe_mode;
+    char state[64];
+    char platform[32];
+    char current_version[64];
+    char available_version[64];
+    char manifest_url[256];
+    char mirror_url[256];
+    char ios_handoff[32];
+    char last_message[512];
+    char last_output_path[512];
+} ArkUpdaterStatus;
+```
+
+### `ark_updater_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_UPDATER_API_MOD_ID` | `"ark"` |
+| `ARK_UPDATER_API_NAME` | `"updater"` |
+| `ARK_UPDATER_API_VERSION` | `0x00010000u` |
 

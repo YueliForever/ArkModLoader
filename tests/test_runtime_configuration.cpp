@@ -7,11 +7,13 @@
 
 #include "ark/core/binding_profile.hpp"
 #include "ark/core/loader.hpp"
+#include "ark_diagnostics_api.h"
 #include "ark_live_art_api.h"
 #include "ark_modes_api.h"
 #include "ark_partner_api.h"
 #include "ark_replay_api.h"
 #include "ark_story_vn_api.h"
+#include "ark_updater_api.h"
 #include "extensions/first_party_extensions.hpp"
 #include "gameplay_service/gameplay_events.hpp"
 #include "host/runtime_host.hpp"
@@ -48,6 +50,7 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     using namespace runtime;
     const bool presentation = enable_first_party && ARK_EXT_PRESENTATION;
     const bool play = enable_first_party && ARK_EXT_PLAY;
+    const bool ops = enable_first_party && ARK_EXT_OPS;
     RuntimeHostConfig config;
     if (enable_first_party) {
         configure_first_party_extensions(config);
@@ -68,8 +71,8 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     ARK_CHECK(summary.error.empty() && host.is_started());
     auto& modules = host.module_registry();
     ARK_CHECK(modules.find("gameplay"));
-    // M9.4: All 6 first-party extensions are standalone C-ABI shared libraries, never in-process modules.
-    for (const auto* id : {"live_art", "partners", "story", "world", "modes", "replay"}) {
+    // All first-party extensions are standalone C-ABI shared libraries, never in-process modules.
+    for (const auto* id : {"live_art", "partners", "story", "world", "modes", "replay", "diagnostics", "updater"}) {
         ARK_CHECK(modules.find(id) == nullptr);
     }
 
@@ -84,18 +87,23 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     ARK_CHECK(supports("story_graph_injection") == presentation);
     ARK_CHECK(supports("custom_courses") == play);
     ARK_CHECK(supports("replay_recorder") == play);
+    ARK_CHECK(supports("diagnostics_collector") == ops);
+    ARK_CHECK(supports("community_updater") == ops);
 
     auto& bus = host.loader()->mod_bus();
-    ArkModApiExport live_art{}, partners{}, story_vn{}, modes{}, replay{};
+    ArkModApiExport live_art{}, partners{}, story_vn{}, modes{}, replay{}, diagnostics{}, updater{};
     ARK_CHECK(bus.import_native_api("ark", "live_art", ARK_LIVE_ART_API_VERSION, &live_art) == presentation);
     ARK_CHECK(bus.import_native_api(ARK_PARTNER_API_MOD_ID, ARK_PARTNER_API_NAME, ARK_PARTNER_API_VERSION, &partners) == presentation);
     ARK_CHECK(bus.import_native_api(ARK_STORY_VN_API_MOD_ID, ARK_STORY_VN_API_NAME, 0, &story_vn) == presentation);
     ARK_CHECK(bus.import_native_api("ark", "modes", 0x00010000u, &modes) == play);
     ARK_CHECK(bus.import_native_api("ark", "replay", ARK_REPLAY_API_VERSION, &replay) == play);
+    ARK_CHECK(bus.import_native_api(ARK_DIAGNOSTICS_API_MOD_ID, ARK_DIAGNOSTICS_API_NAME, ARK_DIAGNOSTICS_API_VERSION, &diagnostics) == ops);
+    ARK_CHECK(bus.import_native_api(ARK_UPDATER_API_MOD_ID, ARK_UPDATER_API_NAME, ARK_UPDATER_API_VERSION, &updater) == ops);
 
     std::string script = "local presentation = ";
     script += presentation ? "true\n" : "false\n";
     script += play ? "local play = true\n" : "local play = false\n";
+    script += ops ? "local ops = true\n" : "local ops = false\n";
     script += R"LUA(
         assert(type(ark.ui.tree) == "table")
         assert(type(ark.scenes) == "table")
@@ -104,6 +112,9 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
         end
         for _, name in ipairs({"modes", "replay"}) do
             assert((type(ark[name]) == "table") == play, name)
+        end
+        for _, name in ipairs({"diagnostics", "updater"}) do
+            assert((type(ark[name]) == "table") == ops, name)
         end
     )LUA";
     std::string error;
@@ -197,7 +208,7 @@ void test_runtime_selected_configuration() {
 }
 
 void test_runtime_kernel_only_configuration() {
-    if constexpr (ARK_EXT_PRESENTATION || ARK_EXT_PLAY) {
+    if constexpr (ARK_EXT_PRESENTATION || ARK_EXT_PLAY || ARK_EXT_OPS) {
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto root = fs::temp_directory_path() / ("ark-runtime-kernel-" + std::to_string(stamp));
         check_configuration(root, false);
@@ -334,7 +345,8 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
     {
         RuntimeHostConfig probe_cfg;
         configure_first_party_extensions(probe_cfg);
-        const size_t expected_count = (ARK_EXT_PRESENTATION ? 4u : 0u) + (ARK_EXT_PLAY ? 2u : 0u);
+        const size_t expected_count =
+            (ARK_EXT_PRESENTATION ? 4u : 0u) + (ARK_EXT_PLAY ? 2u : 0u) + (ARK_EXT_OPS ? 2u : 0u);
         ARK_CHECK(probe_cfg.first_party_extensions.size() == expected_count);
         for (const auto& mf : probe_cfg.first_party_extensions) {
             ARK_CHECK(mf.manifest_version == 3u);

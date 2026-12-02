@@ -16,6 +16,7 @@
 #include "ark_api.h"
 #include "ark_capabilities_api.h"
 #include "ark_chart_pipeline_api.h"
+#include "ark_diagnostics_api.h"
 #include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
 #include "ark_graphics_media_api.h"
@@ -36,6 +37,7 @@
 #include "ark_runtime_services_api.h"
 #include "ark_story_vn_api.h"
 #include "ark_ui_tree_api.h"
+#include "ark_updater_api.h"
 
 #ifdef __cplusplus
 #define ARK_STATIC_ASSERT(cond, msg) static_assert((cond), msg)
@@ -149,6 +151,10 @@ ARK_STATIC_ASSERT(sizeof(ArkGhostPaceSnapshot) == 328, "ArkGhostPaceSnapshot siz
 ARK_STATIC_ASSERT(sizeof(ArkStoryVnStatus) == 36, "ArkStoryVnStatus size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetCommunityProfile) == 1224, "ArkNetCommunityProfile size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetServerInfo) == 520, "ArkNetServerInfo size lock");
+ARK_STATIC_ASSERT(sizeof(ArkHostAppInfo) == 1576, "ArkHostAppInfo size lock");
+ARK_STATIC_ASSERT(sizeof(ArkCrashStatusSnapshot) == 472, "ArkCrashStatusSnapshot size lock");
+ARK_STATIC_ASSERT(sizeof(ArkDiagnosticsStatus) == 1116, "ArkDiagnosticsStatus size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUpdaterStatus) == 1812, "ArkUpdaterStatus size lock");
 
 /* --- 4. Uniform API table header contract (api_version @ 0, struct_size @ 4) --- */
 #define ARK_ASSERT_API_TABLE_HEADER(TableType)                                         \
@@ -178,6 +184,8 @@ ARK_ASSERT_API_TABLE_HEADER(ArkNetAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkReplayAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkRuntimeServicesAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkStoryVnAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkDiagnosticsAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkUpdaterAPI);
 
 /* --- 5. 64-bit ABI layout locks (Android arm64-v8a, iOS arm64, Win64, Linux x86_64) --- */
 #if UINTPTR_MAX == UINT64_MAX
@@ -317,8 +325,10 @@ ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, trigger_motion) == 88, "ArkLiveArtAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 392, "ArkRuntimeServicesAPI v1.4 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 424, "ArkRuntimeServicesAPI v1.5 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_set_bgm_source_override) == 384, "ArkRuntimeServicesAPI v1.4 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_get_crash_status) == 392, "ArkRuntimeServicesAPI v1.5 manager_get_crash_status offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_reload_all) == 416, "ArkRuntimeServicesAPI v1.5 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, destroy_game_std_string) == 200, "ArkRuntimeServicesAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_has_capability) == 208, "ArkRuntimeServicesAPI v1.1 registry_has_capability offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_list_capabilities) == 232, "ArkRuntimeServicesAPI v1.1 tail offset lock");
@@ -336,11 +346,13 @@ ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, set_pack_cover) == 152, "ArkLiveCa
 ARK_STATIC_ASSERT(sizeof(ArkFormFieldSpec) == 40, "ArkFormFieldSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlaceholderCoverSpec) == 72, "ArkPlaceholderCoverSpec 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 144, "ArkPlatformBridgeAPI v1.2 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 200, "ArkPlatformBridgeAPI v1.3 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, unregister_mod) == 104, "ArkPlatformBridgeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_form) == 112, "ArkPlatformBridgeAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_toast) == 120, "ArkPlatformBridgeAPI v1.2 show_toast offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, render_placeholder_cover) == 136, "ArkPlatformBridgeAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, ed25519_verify_hex) == 144, "ArkPlatformBridgeAPI v1.3 ed25519_verify_hex offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, repackage_and_install_update) == 192, "ArkPlatformBridgeAPI v1.3 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");
@@ -365,6 +377,12 @@ ARK_STATIC_ASSERT(offsetof(ArkNetRequestSpec, download_path) == 80, "ArkNetReque
 ARK_STATIC_ASSERT(sizeof(ArkNetResponseView) == 80, "ArkNetResponseView 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkNetAPI) == 104, "ArkNetAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkNetAPI, unregister_mod) == 96, "ArkNetAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkDiagnosticsAPI) == 56, "ArkDiagnosticsAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkDiagnosticsAPI, queue_crash_report) == 48, "ArkDiagnosticsAPI v1.0 tail offset lock");
+
+ARK_STATIC_ASSERT(sizeof(ArkUpdaterAPI) == 64, "ArkUpdaterAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkUpdaterAPI, cleanup_temp_packages) == 56, "ArkUpdaterAPI v1.0 tail offset lock");
 #endif /* UINTPTR_MAX == UINT64_MAX */
 
 #undef ARK_ASSERT_API_TABLE_HEADER

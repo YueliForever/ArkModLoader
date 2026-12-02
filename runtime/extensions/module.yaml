@@ -16,3 +16,4 @@ public_depends:
 public_compile_definitions:
   - ARK_EXT_PRESENTATION=$<BOOL:${ARK_EXT_PRESENTATION}>
   - ARK_EXT_PLAY=$<BOOL:${ARK_EXT_PLAY}>
+  - ARK_EXT_OPS=$<BOOL:${ARK_EXT_OPS}>

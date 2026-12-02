@@ -80,7 +80,7 @@ jobs:
       - name: Configure, build & test kernel-only configuration
         shell: pwsh
         run: |
-          cmake -B build/host-win64-kernel -A x64 -DARK_BUILD_TESTS=ON -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF
+          cmake -B build/host-win64-kernel -A x64 -DARK_BUILD_TESTS=ON -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF -DARK_EXT_OPS=OFF
           cmake --build build/host-win64-kernel --config Release -- /m
           ctest --test-dir build/host-win64-kernel -C Release --output-on-failure
 
@@ -109,7 +109,7 @@ jobs:
 
       - name: Configure, build & test Clang kernel-only configuration
         run: |
-          cmake --preset host-clang-asan -B build/host-clang-kernel -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF
+          cmake --preset host-clang-asan -B build/host-clang-kernel -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF -DARK_EXT_OPS=OFF
           cmake --build build/host-clang-kernel
           ctest --test-dir build/host-clang-kernel --output-on-failure
 
@@ -166,10 +166,10 @@ jobs:
           cmake --build --preset android-arm64
           cmake --build --preset android-arm64 --target ark_native_tilted_lanes_mod
 
-      - name: Verify default loader & all 6 standalone extension ELFs (AArch64, 16KB alignment, clean exports)
+      - name: Verify default loader & all 8 standalone extension ELFs (AArch64, 16KB alignment, clean exports)
         run: |
           python tools/patcher/ark_patcher.py verify-loader build/android-arm64/libarkloader.so
-          for ext in live_art world partners story modes replay; do
+          for ext in live_art world partners story modes replay diagnostics updater; do
             python tools/patcher/ark_patcher.py verify-extension "build/android-arm64/libark_${ext}_ext.so"
           done
 
@@ -178,6 +178,10 @@ jobs:
           cmake --preset android-arm64-kernel
           cmake --build --preset android-arm64-kernel
           python tools/patcher/ark_patcher.py verify-loader build/android-arm64-kernel/libarkloader.so
+          if ls build/android-arm64-kernel/libark_*_ext.so 1>/dev/null 2>&1; then
+            echo "ERROR: kernel-only build unexpectedly emitted extension .so files"
+            exit 1
+          fi
 
       - name: Build & verify standalone C++ starter
         run: |
@@ -212,7 +216,7 @@ jobs:
           "$QEMU_BIN" ./build/arm64-exec/arm64_trampoline_exec_test
 
   ios-arm64-compile:
-    name: iOS arm64 (AppleClang + UIKit/Foundation + 6 Extensions + verify-loader)
+    name: iOS arm64 (AppleClang + UIKit/Foundation + 8 Extensions + verify-loader)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -221,15 +225,15 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
-      - name: Configure & build iOS arm64 libarkloader.dylib + 6 extensions (CODE_SIGNING_ALLOWED=NO)
+      - name: Configure & build iOS arm64 libarkloader.dylib + 8 extensions (CODE_SIGNING_ALLOWED=NO)
         run: |
           cmake --preset ios-arm64 -DPython3_EXECUTABLE="$(which python3)"
           cmake --build --preset ios-arm64
 
-      - name: Verify iOS arm64 Mach-O loader & all 6 standalone extensions
+      - name: Verify iOS arm64 Mach-O loader & all 8 standalone extensions
         run: |
           file build/ios-arm64/libarkloader.dylib
           python3 tools/patcher/ark_patcher.py verify-loader build/ios-arm64/libarkloader.dylib
-          for ext in live_art world partners story modes replay; do
+          for ext in live_art world partners story modes replay diagnostics updater; do
             python3 tools/patcher/ark_patcher.py verify-extension "build/ios-arm64/libark_${ext}_ext.dylib"
           done

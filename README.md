@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-1.2.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-1.3.0--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Alpha)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`1.2.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`1.3.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -74,7 +74,7 @@
 | :--- | :--- |
 | **UI 与图形接口** | 封装常用 Cocos2d-x 节点操作、`.csb` 加载拦截与补丁、矢量 `DrawNode`、动态 GLSL 着色器、3D 四边形、主题与 `.mo` 本地化覆写 |
 | **玩法与谱面接口** | 判定事件与 `delta_ms`/UR 统计回调、4 阶段谱面编译钩子、`AffDocument` AST 读写、自定义音符基础管线、时间轴 Seek / A-B 循环 / 倍速与流速补偿 |
-| **内容扩展模块** | 6 个独立编译的第一方扩展（`live_art`、`world`、`partners`、`story`、`modes`、`replay`），通过公开 C-ABI 与宿主通信（仍在持续测试完善中） |
+| **内容扩展模块** | 8 个独立编译的第一方扩展：展示组（`live_art`、`world`、`partners`、`story`）、游玩组（`modes`、`replay`）以及**可选网络运维组**（`diagnostics`、`updater`），全部通过公开 C-ABI 与宿主通信 |
 | **音频与虚拟文件系统** | 按优先级与作用域挂载的 VFS 路径覆写、FMOD 音效路径解析回调（可用于修复部分特殊天键音频路径） |
 | **脚本隔离与故障保护** | 每 Mod 独立 Lua `_ENV`、50 万指令执行上限、启动崩溃面包屑（`CrashBreadcrumb` + `CrashGuard`）、安全模式与事务化安装回滚机制 |
 | **内置工具与调试** | 内置基础游戏内 Mod 管理面板（`ark.mod_manager`）、本地回环 JSON-RPC 2.0 IPC 与实验性 VSCode Lua DAP 调试适配脚本、Ed25519 签名 `.amod` 打包脚本 |
@@ -120,7 +120,7 @@ flowchart TB
     subgraph Mods["Mod 与扩展层"]
         LuaMods["Lua 5.4.7 脚本 Mod<br/>(examples/ & 用户 mods/)"]
         BuiltinUI["内置 Mod 管理器<br/>(mods_builtin/ark.mod_manager)"]
-        FirstPartyExt["6 个独立第一方 C-ABI 扩展<br/>(live_art / world / partners / story / modes / replay)"]
+        FirstPartyExt["8 个独立第一方 C-ABI 扩展<br/>(presentation: 4 · play: 2 · ops: diagnostics / updater)"]
         NativeMods["第三方 C++20 原生 Mod<br/>(仅依赖 sdk/cpp + sdk/c_api)"]
     end
 
@@ -200,7 +200,12 @@ flowchart TB
 
 ### 5. 第一方扩展与内置 Mod 管理器 (`extensions/` + `mods_builtin/`)
 
-- **6 个独立第一方扩展（`extensions/`）**：`live_art`、`world`、`partners`、`story`、`modes`、`replay`。均以仅依赖 `sdk/c_api/` + `sdk/cpp/` 的独立 `.so` 形式构建，仅导出 `ark_mod_min_api_version`、`ark_mod_init`、`ark_mod_shutdown` 三个符号。
+- **8 个独立第一方扩展（`extensions/`）**：分为 `presentation`（`live_art`、`world`、`partners`、`story`）、`play`（`modes`、`replay`）以及**可选网络运维组 `ops`**（`diagnostics`、`updater`）。均以仅依赖 `sdk/c_api/` + `sdk/cpp/` 的独立 `.so` / `.dylib` 形式构建，仅导出 `ark_mod_min_api_version`、`ark_mod_init`、`ark_mod_shutdown` 三个符号；**不安装任意扩展均不影响主程序及其他模块正常运行**。
+- **可选网络层扩展（`ark.diagnostics` 与 `ark.updater`）**：
+  - **`ark.diagnostics`（`libark_diagnostics_ext.{so,dylib}`）**：提供双会话启动日志追踪、CrashGuard + Android `logcat`/`ApplicationExitInfo` + iOS `OSLogStore`/`MetricKit` 崩溃采集、本地日志一键导出/分享，以及 **128 KiB 断点续传 HTTPS 崩溃上报**。
+  - **`ark.updater`（`libark_updater_ext.{so,dylib}`）**：面向开源社区的 Ed25519 验签自更新扩展（严格禁止托管任何专有游戏文件与指向 `*.lowiro.com`）：支持 L1 `.amod`/Profile 零重打包热更新，以及 L2 本机流式重打包（Android 16KB 对齐 + 纯 Java APK Signature v2 重签安装；iOS 剥离签名与 `ALTBundleIdentifier` 归一化生成未签名 IPA 并通过系统分享或回环交接 SideStore/AltStore/TrollStore）。
+  - **Safe Mode 存活与零耦合裁剪**：两者在 CrashGuard 安全模式下保持激活（除非自身触发隔离），且编译期可通过 `-DARK_EXT_OPS=OFF` 完全关闭；打包期若未附带 `libark_updater_ext.so`，Android 打包器**不会**向 `AndroidManifest.xml` 注入 `REQUEST_INSTALL_PACKAGES` 权限、也**不会**在 Bridge DEX 中编入 `ArkApkUpdater`（但默认仍会将包名重命名为 **`gem.arc.aml`** / 国服 `gem.arc.aml.cn` 以避免覆盖官方原包，可用 `--keep-package-name` 显式关闭）。
+  - **客户端服务器设置**：可在游戏内「Mod 管理器 → 配置」的 **「软件更新」**（填入 `manifest_url`、64 位 Ed25519 `public_key_hex`、可选 `mirror_url` 与 iOS 交接方式）和 **「诊断与日志」**（填入接收服务 HTTPS `server_url` 与 `upload_token`）面板直接配置，或通过 Lua API `ark.updater.configure(...)` / `ark.diagnostics.configure(...)` 设置。**完整的社区更新源发布与崩溃日志接收服务器搭建教程请见 [Wiki：网络扩展与服务器搭建指南](wiki/guide/ops-extensions-and-server.md)**。
 - **内置 Mod 管理器（`mods_builtin/ark.mod_manager/`）**：构建期经 `tools/pack_builtin_mods.py` 打包入加载器，在游戏内提供基础 Mod 列表、详情查看、单 Mod 配置页、启停、热重载与安全模式提示。
 
 ---
@@ -227,7 +232,7 @@ ArkModLoader/
 ├── core/                  # 核心底层库：ark_fabric（Hook/RTTI/签名/跳板/VFS/ModBus/加密）与 ark_loader
 ├── bindings/              # Arcaea 版本适配层：Build-ID Profiles、ResolvedBindings 与 Native Views
 ├── runtime/               # 27 个模块化运行时服务、module.yaml 拓扑声明、Lua 5.4 宿主与投影层
-├── extensions/            # 6 个独立 C-ABI 第一方扩展（live_art / world / partners / story / modes / replay）
+├── extensions/            # 8 个独立 C-ABI 第一方扩展（live_art / world / partners / story / modes / replay / diagnostics / updater）
 ├── mods_builtin/          # 内置 Mod（ark.mod_manager 游戏内管理界面与字体资源）
 ├── examples/              # 6 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题）
 ├── platforms/             # 平台适配代码（Android JNI/HAL/HTTP/Bootstrap；iOS Mach-O/W^X/UIKit/NSURLSession/Bootstrap）
@@ -239,7 +244,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：1.2.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：1.3.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 
@@ -300,9 +305,12 @@ python tools/patcher/ark_patcher.py verify-loader build/android-arm64/libarkload
 
 构建产物位于 `build/android-arm64/`：
 - 核心加载器：`libarkloader.so`
-- 第一方独立扩展（可通过 `-DARK_EXT_PRESENTATION=OFF` / `-DARK_EXT_PLAY=OFF` 裁剪）：
-  - `libark_live_art_ext.so`、`libark_world_ext.so`、`libark_partners_ext.so`、`libark_story_ext.so`
-  - `libark_modes_ext.so`、`libark_replay_ext.so`
+- 第一方独立扩展（均完全可选，可通过 `-DARK_EXT_PRESENTATION=OFF` / `-DARK_EXT_PLAY=OFF` / `-DARK_EXT_OPS=OFF` 按组裁剪）：
+  - 展示组（`presentation`）：`libark_live_art_ext.so`、`libark_world_ext.so`、`libark_partners_ext.so`、`libark_story_ext.so`
+  - 游玩组（`play`）：`libark_modes_ext.so`、`libark_replay_ext.so`
+  - 网络运维组（`ops`，可选）：`libark_diagnostics_ext.so`、`libark_updater_ext.so`
+
+> **Android 打包默认规则**：`ark_patcher.py patch` 默认将包名重命名为 **`gem.arc.aml`**（国服为 `gem.arc.aml.cn`）以免覆盖官方客户端；未附带 `libark_updater_ext.so` 时不会注入 `REQUEST_INSTALL_PACKAGES` 权限，也不会在 Bridge DEX 中编入 `ArkApkUpdater`。详见 [Wiki：社区更新与崩溃诊断（含服务器搭建）](wiki/guide/ops-extensions-and-server.md)。
 
 ### 4. 编译 iOS `arm64` 加载器与打包未签名注入版 IPA
 

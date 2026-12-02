@@ -54,7 +54,11 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::lifecycle_return_to_start_scene) lifecycle_return_to_start_scene,
     decltype(ArkRuntimeServicesAPI::lifecycle_purge_caches) lifecycle_purge_caches,
     decltype(ArkRuntimeServicesAPI::catalog_reload) catalog_reload,
-    decltype(ArkRuntimeServicesAPI::audio_set_bgm_source_override) audio_set_bgm_source_override) noexcept {
+    decltype(ArkRuntimeServicesAPI::audio_set_bgm_source_override) audio_set_bgm_source_override,
+    decltype(ArkRuntimeServicesAPI::manager_get_crash_status) manager_get_crash_status,
+    decltype(ArkRuntimeServicesAPI::manager_install_profile_package) manager_install_profile_package,
+    decltype(ArkRuntimeServicesAPI::manager_import_mod_archive) manager_import_mod_archive,
+    decltype(ArkRuntimeServicesAPI::manager_reload_all) manager_reload_all) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -106,6 +110,10 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .lifecycle_purge_caches = lifecycle_purge_caches,
         .catalog_reload = catalog_reload,
         .audio_set_bgm_source_override = audio_set_bgm_source_override,
+        .manager_get_crash_status = manager_get_crash_status,
+        .manager_install_profile_package = manager_install_profile_package,
+        .manager_import_mod_archive = manager_import_mod_archive,
+        .manager_reload_all = manager_reload_all,
     };
 }
 

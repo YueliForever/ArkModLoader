@@ -363,6 +363,39 @@ bool abi_binding_restore_code_patch(const void* mod_ctx, const char* patch_key) 
     return cp->restore_binding_code_patch(static_cast<const ArkModContext*>(mod_ctx), patch_key);
 }
 
+bool abi_manager_get_crash_status(ArkCrashStatusSnapshot* out_status) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    return ops.get_crash_status ? ops.get_crash_status(ops.ctx, out_status) : false;
+}
+
+bool abi_manager_install_profile_package(const char* amod_path, char* out_err, size_t out_err_cap) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    if (!ops.install_profile_package) {
+        copy_cstr_out(out_err, out_err_cap, "Manager service unavailable");
+        return false;
+    }
+    return ops.install_profile_package(ops.ctx, amod_path, out_err, out_err_cap);
+}
+
+bool abi_manager_import_mod_archive(const char* archive_path, const char* display_name,
+                                    uint32_t* out_imported_count, char* out_err, size_t out_err_cap) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    if (!ops.import_mod_archive) {
+        copy_cstr_out(out_err, out_err_cap, "Manager service unavailable");
+        return false;
+    }
+    return ops.import_mod_archive(ops.ctx, archive_path, display_name, out_imported_count, out_err, out_err_cap);
+}
+
+bool abi_manager_reload_all() {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    return ops.reload_all ? ops.reload_all(ops.ctx) : false;
+}
+
 class CAbiBridgeModule final : public CAbiBridgeModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
@@ -417,6 +450,7 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
     audio_ops_ = {};
     vfs_ops_ = {};
     lifecycle_ops_ = {};
+    manager_ops_ = {};
     services_api_ = idl::make_ArkRuntimeServicesAPI(
         abi_storage_get_string,
         abi_storage_set_string,
@@ -465,7 +499,11 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_lifecycle_return_to_start_scene,
         abi_lifecycle_purge_caches,
         abi_catalog_reload,
-        abi_audio_set_bgm_source_override);
+        abi_audio_set_bgm_source_override,
+        abi_manager_get_crash_status,
+        abi_manager_install_profile_package,
+        abi_manager_import_mod_archive,
+        abi_manager_reload_all);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {
@@ -520,6 +558,10 @@ void RuntimeServicesFacade::register_vfs_ops(const RuntimeServicesVfsOps& ops) n
 
 void RuntimeServicesFacade::register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept {
     lifecycle_ops_ = ops;
+}
+
+void RuntimeServicesFacade::register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept {
+    manager_ops_ = ops;
 }
 
 std::unique_ptr<IRuntimeModule> create_c_abi_bridge_module() {

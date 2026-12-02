@@ -4,7 +4,7 @@ id: net
 kind: kernel
 layer: kernel
 factory: create_net_module
-required_in_safe_mode: false
+required_in_safe_mode: true
 boot_phase: 1
 includes:
   - runtime/net_service/include

@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.4"
+  version: "1.5"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x00010004u"
+      value: "0x00010005u"
     - kind: callback
       name: ArkKvEntryVisitor
       return_type: bool
@@ -88,6 +88,35 @@ c_api:
         - name: reserved
           type: uint8_t
           array: "3"
+    - kind: struct
+      name: ArkCrashStatusSnapshot
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: consecutive_crashes
+          type: int32_t
+        - name: last_crash_signal
+          type: int32_t
+        - name: quarantined_count
+          type: uint32_t
+        - name: safe_mode
+          type: uint8_t
+        - name: safe_mode_exit_scheduled
+          type: uint8_t
+        - name: targeted_quarantine_applied
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "5"
+        - name: last_culprit_mod
+          type: char
+          array: "128"
+        - name: last_crash_phase
+          type: char
+          array: "64"
+        - name: safe_mode_reason
+          type: char
+          array: "256"
     - kind: api_table
       name: ArkRuntimeServicesAPI
       runtime_export: ARK_RUNTIME_SERVICES_API
@@ -240,5 +269,21 @@ c_api:
           return_type: bool
           params: "const char* owner_mod_id, const char* song_id, int32_t difficulty, float rate, const char* host_audio_path"
           lua_equiv: ark.audio.set_bgm_source_override
+        - name: manager_get_crash_status
+          return_type: bool
+          params: "ArkCrashStatusSnapshot* out_status"
+          lua_equiv: ark.manager.crash_status
+        - name: manager_install_profile_package
+          return_type: bool
+          params: "const char* amod_path, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.manager.install_profile
+        - name: manager_import_mod_archive
+          return_type: bool
+          params: "const char* archive_path, const char* display_name, uint32_t* out_imported_count, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.manager.import_archive
+        - name: manager_reload_all
+          return_type: bool
+          params: void
+          lua_equiv: ark.manager.reload_all
 lua:
   namespaces: []

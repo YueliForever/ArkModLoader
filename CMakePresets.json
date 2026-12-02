@@ -23,7 +23,8 @@
       "binaryDir": "${sourceDir}/build/host-win64-kernel",
       "cacheVariables": {
         "ARK_EXT_PRESENTATION": "OFF",
-        "ARK_EXT_PLAY": "OFF"
+        "ARK_EXT_PLAY": "OFF",
+        "ARK_EXT_OPS": "OFF"
       }
     },
     {
@@ -81,7 +82,8 @@
       "binaryDir": "${sourceDir}/build/android-arm64-kernel",
       "cacheVariables": {
         "ARK_EXT_PRESENTATION": "OFF",
-        "ARK_EXT_PLAY": "OFF"
+        "ARK_EXT_PLAY": "OFF",
+        "ARK_EXT_OPS": "OFF"
       }
     },
     {
@@ -107,7 +109,8 @@
       "binaryDir": "${sourceDir}/build/ios-arm64-kernel",
       "cacheVariables": {
         "ARK_EXT_PRESENTATION": "OFF",
-        "ARK_EXT_PLAY": "OFF"
+        "ARK_EXT_PLAY": "OFF",
+        "ARK_EXT_OPS": "OFF"
       }
     },
     {
@@ -128,7 +131,8 @@
       "binaryDir": "${sourceDir}/build/ios-arm64-cross-kernel",
       "cacheVariables": {
         "ARK_EXT_PRESENTATION": "OFF",
-        "ARK_EXT_PLAY": "OFF"
+        "ARK_EXT_PLAY": "OFF",
+        "ARK_EXT_OPS": "OFF"
       }
     }
   ],

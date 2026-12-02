@@ -1,9 +1,16 @@
 package org.arkmodloader.bridge;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.Application;
+import android.app.ApplicationExitInfo;
 import android.app.Fragment;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -16,13 +23,18 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.util.Base64;
+import android.util.Base64OutputStream;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -43,6 +55,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -53,6 +68,8 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -89,6 +106,8 @@ public final class ArkPlatformBridge {
     private static native void nativeOnPickerResult(long reqId, int ok, String stagedPath, String error);
     private static native void nativeOnImageResult(long reqId, int ok, int width, int height, long bytes, String error);
     private static native boolean nativeOnKeyEvent(int keyCode, String keyName, int action, int metaState);
+    private static native void nativeOnUpdateProgress(long reqId, int percent, String stage);
+    private static native void nativeOnUpdateResult(long reqId, int ok, String outputPath, String message);
 
     private ArkPlatformBridge() {}
 
@@ -388,6 +407,196 @@ public final class ArkPlatformBridge {
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "nativeOnImageResult not bound", e);
         }
+    }
+
+    private static void safeUpdateProgress(long reqId, int percent, String stage) {
+        try {
+            nativeOnUpdateProgress(reqId, percent, stage == null ? "" : stage);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "nativeOnUpdateProgress not bound", e);
+        }
+    }
+
+    private static void safeUpdateResult(long reqId, int ok, String outputPath, String message) {
+        try {
+            nativeOnUpdateResult(reqId, ok, outputPath == null ? "" : outputPath, message == null ? "" : message);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "nativeOnUpdateResult not bound", e);
+        }
+    }
+
+    public static String getHostAppInfoJson() {
+        Activity a = owner();
+        if (a == null) return "{}";
+        try {
+            Context app = a.getApplicationContext();
+            JSONObject obj = new JSONObject();
+            String pkg = app.getPackageName();
+            obj.put("package_id", pkg == null ? "" : pkg);
+            obj.put("original_bundle_id", pkg == null ? "" : pkg);
+            obj.put("source_path", app.getApplicationInfo() != null && app.getApplicationInfo().sourceDir != null
+                ? app.getApplicationInfo().sourceDir : "");
+            try {
+                PackageInfo pi = app.getPackageManager().getPackageInfo(pkg, 0);
+                obj.put("app_version", pi.versionName == null ? "" : pi.versionName);
+                long vc = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                obj.put("app_build", Long.toString(vc));
+            } catch (Throwable ignored) {
+                obj.put("app_version", "");
+                obj.put("app_build", "");
+            }
+            String certFp = "";
+            boolean canInstall = false;
+            try {
+                Class<?> updCls = Class.forName("org.arkmodloader.bridge.ArkApkUpdater");
+                Object fp = updCls.getMethod("getInstalledSigningCertSha256", Context.class).invoke(null, app);
+                if (fp instanceof String) certFp = (String) fp;
+                Object ci = updCls.getMethod("canRequestPackageInstalls", Context.class).invoke(null, app);
+                if (ci instanceof Boolean) canInstall = (Boolean) ci;
+            } catch (Throwable ignored) {
+                // ArkApkUpdater is optional and omitted when libark_updater_ext.so is not bundled.
+            }
+            obj.put("signing_cert_sha256", certFp);
+            obj.put("can_request_package_installs", canInstall);
+            return obj.toString();
+        } catch (Throwable t) {
+            Log.w(TAG, "getHostAppInfoJson failed", t);
+            return "{}";
+        }
+    }
+
+    public static String copyToClipboard(final String text) {
+        final Activity a = owner();
+        if (a == null) return "Activity unavailable";
+        if (text == null) return "Empty text";
+        if (text.length() > 160 * 1024) {
+            return "Text exceeds Android clipboard Binder limit (160 KiB); use exported file";
+        }
+        FutureTask<String> task = new FutureTask<>(() -> {
+            ClipboardManager cm = (ClipboardManager) a.getApplicationContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm == null) return "Clipboard service unavailable";
+            cm.setPrimaryClip(ClipData.newPlainText("ArkModLoader", text));
+            return "";
+        });
+        new Handler(Looper.getMainLooper()).post(task);
+        try {
+            return task.get(6, TimeUnit.SECONDS);
+        } catch (Throwable t) {
+            task.cancel(false);
+            return "Clipboard write failed: " + t.getMessage();
+        }
+    }
+
+    public static String openUrl(final String url) {
+        final Activity a = owner();
+        if (a == null) return "Activity unavailable";
+        if (url == null || url.isEmpty()) return "Empty URL";
+        if ("android-settings://unknown-sources".equals(url)) {
+            try {
+                Class<?> updCls = Class.forName("org.arkmodloader.bridge.ArkApkUpdater");
+                Object ok = updCls.getMethod("openUnknownSourcesSettings", Activity.class).invoke(null, a);
+                return Boolean.TRUE.equals(ok) ? "" : "Unable to open unknown sources settings";
+            } catch (Throwable t) {
+                return "On-device APK updater bridge is not bundled in this build";
+            }
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            a.startActivity(intent);
+            return "";
+        } catch (Throwable t) {
+            return "Failed opening URL: " + t.getMessage();
+        }
+    }
+
+    public static boolean collectExitInfo(String directory, int pid, long sinceMs, long beforeMs) {
+        Activity a = owner();
+        if (a == null || directory == null || directory.isEmpty()) return false;
+        Context app = a.getApplicationContext();
+        File file = new File(directory, "android-exit.log");
+        try (PrintWriter out = new PrintWriter(new OutputStreamWriter(new FileOutputStream(file), "UTF-8"))) {
+            if (Build.VERSION.SDK_INT < 30) {
+                out.println("ApplicationExitInfo requires Android 11+");
+                return false;
+            }
+            return Api30ExitInfo.write(app, out, directory, pid, sinceMs, beforeMs);
+        } catch (Throwable t) {
+            Log.w(TAG, "collectExitInfo failed", t);
+            return false;
+        }
+    }
+
+    private static final class Api30ExitInfo {
+        static boolean write(Context app, PrintWriter out, String directory, int pid, long since, long before) {
+            ActivityManager manager = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager == null) {
+                out.println("ActivityManager unavailable");
+                return false;
+            }
+            List<ApplicationExitInfo> exits = manager.getHistoricalProcessExitReasons(app.getPackageName(), pid, 16);
+            String procName = Application.getProcessName();
+            for (ApplicationExitInfo e : exits) {
+                if ((pid != 0 && e.getPid() != pid) || !procName.equals(e.getProcessName()) ||
+                    e.getTimestamp() < since || e.getTimestamp() > before) {
+                    continue;
+                }
+                out.println("process=" + e.getProcessName() + " pid=" + e.getPid() + " unix_ms=" + e.getTimestamp());
+                out.println("reason=" + e.getReason() + " status=" + e.getStatus() + " description=" + e.getDescription());
+                out.println("importance=" + e.getImportance() + " pss_kb=" + e.getPss() + " rss_kb=" + e.getRss());
+                boolean crash = e.getReason() == ApplicationExitInfo.REASON_CRASH ||
+                                e.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE ||
+                                e.getReason() == ApplicationExitInfo.REASON_ANR;
+                if (crash) {
+                    try (InputStream in = e.getTraceInputStream()) {
+                        if (in == null) {
+                            out.println("system trace unavailable");
+                        } else {
+                            File trace = new File(directory, "android-trace-base64.log");
+                            try (OutputStream dest = new Base64OutputStream(new FileOutputStream(trace), Base64.NO_WRAP)) {
+                                byte[] buf = new byte[32768];
+                                int n;
+                                while ((n = in.read(buf)) != -1) dest.write(buf, 0, n);
+                            }
+                            out.println("trace: base64 of original system bytes (native tombstone protobuf on API 31+)");
+                        }
+                    } catch (Throwable ex) {
+                        out.println("system trace unavailable: " + ex);
+                    }
+                }
+                return crash;
+            }
+            out.println("no matching historical exit for this process and launch");
+            return false;
+        }
+    }
+
+    public static void repackageAndInstallApkAsync(final long reqId, final String specJson) {
+        IO.execute(() -> {
+            String outPath = "";
+            try {
+                JSONObject spec = new JSONObject(specJson == null ? "{}" : specJson);
+                outPath = spec.optString("output_path", "");
+                Class<?> updCls;
+                try {
+                    updCls = Class.forName("org.arkmodloader.bridge.ArkApkUpdater");
+                } catch (ClassNotFoundException cnf) {
+                    safeUpdateResult(reqId, 0, outPath,
+                                     "ArkApkUpdater is not bundled (package libark_updater_ext.so to enable self-update)");
+                    return;
+                }
+                java.util.function.BiConsumer<Integer, String> progressCb =
+                    (pct, stage) -> safeUpdateProgress(reqId, pct == null ? 0 : pct, stage == null ? "" : stage);
+                Object resObj = updCls.getMethod(
+                        "repackAndMaybeInstallReflect",
+                        Activity.class, String.class, java.util.function.BiConsumer.class)
+                    .invoke(null, owner(), specJson, progressCb);
+                String msg = resObj instanceof String ? (String) resObj : "APK update ready";
+                safeUpdateResult(reqId, 1, outPath, msg);
+            } catch (Throwable t) {
+                safeUpdateResult(reqId, 0, outPath, t.getMessage() == null ? "APK repackage failed" : t.getMessage());
+            }
+        });
     }
 
     public static void showToast(final String message, final boolean longDuration) {

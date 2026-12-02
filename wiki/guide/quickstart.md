@@ -93,6 +93,8 @@ cmake --build --preset android-arm64
 | `libark_story_ext.so` | 剧情与 VN 脚本扩展 | `ARK_EXT_PRESENTATION` |
 | `libark_modes_ext.so` | 自定义段位与玩法修饰符扩展 | `ARK_EXT_PLAY` |
 | `libark_replay_ext.so` | 回放录制与 Ghost 扩展 | `ARK_EXT_PLAY` |
+| `libark_diagnostics_ext.so` | 可选：双会话日志、系统崩溃采集与断点续传 HTTPS 上报 | `ARK_EXT_OPS` |
+| `libark_updater_ext.so` | 可选：Ed25519 验签社区自更新与本机 APK/IPA 重打包 | `ARK_EXT_OPS` |
 
 纯内核精简构建（不含第一方扩展）：
 
@@ -119,7 +121,8 @@ python tools/patcher/ark_patcher.py verify-extension build/android-arm64/libark_
 # 检查 APK 是否包含 DEX Bootstrap（ArkLoaderInitProvider）与 ArkPlatformBridge
 python tools/patcher/ark_patcher.py inspect <input.apk>
 
-# 注入 libarkloader.so（可附加 --mod-so 打包原生扩展或原生 Mod）
+# 注入 libarkloader.so（默认将包名改为 gem.arc.aml / 国服 gem.arc.aml.cn 以免覆盖官方原包；
+# 仅在 --mod-so 包含 libark_updater_ext.so 时才会自动注入 REQUEST_INSTALL_PACKAGES 与 ArkApkUpdater DEX）
 python tools/patcher/ark_patcher.py patch `
   --apk <input.apk> `
   --loader build/android-arm64/libarkloader.so `
@@ -127,7 +130,9 @@ python tools/patcher/ark_patcher.py patch `
   --keystore <debug.keystore> --alias androiddebugkey --pass android
 ```
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.2.0-alpha`）：
+> 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
+
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.3.0-alpha`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"

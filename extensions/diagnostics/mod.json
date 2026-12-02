@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "id": "ark.diagnostics",
+  "name": "Ark Diagnostics & Crash Reporter",
+  "version": "1.0.0",
+  "loader_api": "^1.2.0",
+  "abi_min": "2.0",
+  "extension_group": "ops",
+  "priority": -100,
+  "enabled": true,
+  "entry_script": "libark_diagnostics_ext.so",
+  "permissions": ["platform_ui", "net_route"],
+  "depends": [],
+  "required_binding_keys": [],
+  "provided_capabilities": ["diagnostics_collector", "crash_reporter"]
+}

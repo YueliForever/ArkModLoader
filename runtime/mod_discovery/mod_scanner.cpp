@@ -348,10 +348,11 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
         }
     }
 
-    // Manifest v3 optional bundled extension group ("presentation" | "play")
+    // Manifest v3 optional bundled extension group ("presentation" | "play" | "ops")
     if (const auto* grp_val = root.find("extension_group")) {
-        if (!grp_val->is_str() || (grp_val->as_str() != "presentation" && grp_val->as_str() != "play")) {
-            if (out_error) *out_error = "Field 'extension_group' must be 'presentation' or 'play'";
+        if (!grp_val->is_str() ||
+            (grp_val->as_str() != "presentation" && grp_val->as_str() != "play" && grp_val->as_str() != "ops")) {
+            if (out_error) *out_error = "Field 'extension_group' must be 'presentation', 'play', or 'ops'";
             return std::nullopt;
         }
         mod.manifest.extension_group = grp_val->as_str();

@@ -97,6 +97,12 @@ inline const char* resolve_test_first_party_plugin_path(const core::ModManifest&
 #ifdef ARK_EXT_REPLAY_PLUGIN_PATH
     if (id == "ark.replay" || entry.find("ark_replay_ext") != std::string_view::npos) return ARK_EXT_REPLAY_PLUGIN_PATH;
 #endif
+#ifdef ARK_EXT_DIAGNOSTICS_PLUGIN_PATH
+    if (id == "ark.diagnostics" || entry.find("ark_diagnostics_ext") != std::string_view::npos) return ARK_EXT_DIAGNOSTICS_PLUGIN_PATH;
+#endif
+#ifdef ARK_EXT_UPDATER_PLUGIN_PATH
+    if (id == "ark.updater" || entry.find("ark_updater_ext") != std::string_view::npos) return ARK_EXT_UPDATER_PLUGIN_PATH;
+#endif
     return nullptr;
 }
 

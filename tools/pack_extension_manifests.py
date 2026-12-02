@@ -117,8 +117,8 @@ def validate_extension_manifests(
             errors.append(f"{rel}: invalid or missing 'abi_min' ({abi_min!r}, expected e.g. '1.2')")
 
         group = obj.get("extension_group")
-        if group not in ("presentation", "play"):
-            errors.append(f"{rel}: 'extension_group' must be 'presentation' or 'play' (got {group!r})")
+        if group not in ("presentation", "play", "ops"):
+            errors.append(f"{rel}: 'extension_group' must be 'presentation', 'play', or 'ops' (got {group!r})")
             group = ""
 
         entry = obj.get("entry_script")

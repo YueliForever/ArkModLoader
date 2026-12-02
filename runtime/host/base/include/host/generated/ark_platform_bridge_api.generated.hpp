@@ -23,7 +23,14 @@ inline ArkPlatformBridgeAPI make_ArkPlatformBridgeAPI(
     decltype(ArkPlatformBridgeAPI::show_form) show_form,
     decltype(ArkPlatformBridgeAPI::show_toast) show_toast,
     decltype(ArkPlatformBridgeAPI::process_image) process_image,
-    decltype(ArkPlatformBridgeAPI::render_placeholder_cover) render_placeholder_cover) noexcept {
+    decltype(ArkPlatformBridgeAPI::render_placeholder_cover) render_placeholder_cover,
+    decltype(ArkPlatformBridgeAPI::ed25519_verify_hex) ed25519_verify_hex,
+    decltype(ArkPlatformBridgeAPI::get_host_app_info) get_host_app_info,
+    decltype(ArkPlatformBridgeAPI::copy_text_to_clipboard) copy_text_to_clipboard,
+    decltype(ArkPlatformBridgeAPI::share_file) share_file,
+    decltype(ArkPlatformBridgeAPI::open_url) open_url,
+    decltype(ArkPlatformBridgeAPI::collect_platform_diagnostics) collect_platform_diagnostics,
+    decltype(ArkPlatformBridgeAPI::repackage_and_install_update) repackage_and_install_update) noexcept {
     return {
         .api_version = ARK_PLATFORM_BRIDGE_API_VERSION,
         .struct_size = sizeof(ArkPlatformBridgeAPI),
@@ -44,6 +51,13 @@ inline ArkPlatformBridgeAPI make_ArkPlatformBridgeAPI(
         .show_toast = show_toast,
         .process_image = process_image,
         .render_placeholder_cover = render_placeholder_cover,
+        .ed25519_verify_hex = ed25519_verify_hex,
+        .get_host_app_info = get_host_app_info,
+        .copy_text_to_clipboard = copy_text_to_clipboard,
+        .share_file = share_file,
+        .open_url = open_url,
+        .collect_platform_diagnostics = collect_platform_diagnostics,
+        .repackage_and_install_update = repackage_and_install_update,
     };
 }
 

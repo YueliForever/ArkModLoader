@@ -41,7 +41,7 @@
     },
     "extension_group": {
       "type": "string",
-      "enum": ["presentation", "play"]
+      "enum": ["presentation", "play", "ops"]
     },
     "priority": {
       "type": "integer",

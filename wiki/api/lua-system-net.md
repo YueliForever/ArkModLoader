@@ -1,8 +1,8 @@
-# Lua SDK：平台、网络、IPC 与管理器
+# Lua SDK：平台、网络、更新诊断、IPC 与管理器
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **4 个命名空间 / 84 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 97 个 Lua 函数**。
 
-涵盖 Android 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
+涵盖 Android/iOS 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、可选第一方诊断日志与崩溃上报（`ark.diagnostics`）、可选第一方 Ed25519 签名社区自更新（`ark.updater`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
 
 ## 本页命名空间速览
 
@@ -10,6 +10,8 @@
 | :--- | :---: | :---: | :--- |
 | [`ark.platform`](#arkplatform) | 23 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
+| [`ark.diagnostics`](#arkdiagnostics) | 6 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
+| [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.manager`](#arkmanager) | 24 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 
@@ -93,6 +95,37 @@ Sandboxed HTTP client, streaming downloads, community server routing, and offici
 
 ---
 
+## `ark.diagnostics`
+
+First-party launch diagnostics, crash log export & resumable HTTPS report uploader *（引入版本：`1.2`，所属契约域：`diagnostics`，共 6 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.diagnostics.status` | `ark.diagnostics.status() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkDiagnosticsAPI.get_status` | Returns current diagnostics session, crash detection, pending queue count, and upload state. |
+| `ark.diagnostics.record` | `ark.diagnostics.record(section: string, text: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkDiagnosticsAPI.record_section` | Appends or writes a diagnostic section log into the active launch session. |
+| `ark.diagnostics.export_logs` | `ark.diagnostics.export_logs() -> boolean, string, string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `platform_ui` | `any` | `ArkDiagnosticsAPI.export_logs` | Exports previous and current launch logs atomically and copies/notifies the exported file. |
+| `ark.diagnostics.configure` | `ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `net_route` | `any` | `ArkDiagnosticsAPI.configure_uploader` | Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag. |
+| `ark.diagnostics.upload_now` | `ark.diagnostics.upload_now() -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `net_route` | `any` | `ArkDiagnosticsAPI.trigger_upload_now` | Triggers an immediate upload attempt for pending crash reports. |
+| `ark.diagnostics.queue_report` | `ark.diagnostics.queue_report(reason?: string) -> string\|nil, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkDiagnosticsAPI.queue_crash_report` | Snapshots current and previous launch sessions into the pending crash report queue. |
+
+---
+
+## `ark.updater`
+
+First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) *（引入版本：`1.2`，所属契约域：`updater`，共 7 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.updater.status` | `ark.updater.status() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkUpdaterAPI.get_status` | Returns current updater state, available release metadata, progress, and last status message. |
+| `ark.updater.configure` | `ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `net_route` | `any` | `ArkUpdaterAPI.configure` | Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode. |
+| `ark.updater.configure_android_signing` | `ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `file_import` | `any` | `ArkUpdaterAPI.configure_android_signing` | Configures Android APK signing keystore or unsigned export mode for L2 self-updates. |
+| `ark.updater.check` | `ark.updater.check() -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `net_route` | `any` | `ArkUpdaterAPI.check_for_updates` | Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates. |
+| `ark.updater.verify_manifest` | `ark.updater.verify_manifest(manifest_json: string, signature_hex: string) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkUpdaterAPI.verify_manifest_blob` | Verifies a raw release-manifest.json blob against its Ed25519 signature and stages it as the active update candidate. |
+| `ark.updater.apply` | `ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `net_route` | `any` | `ArkUpdaterAPI.apply_update` | Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging. |
+| `ark.updater.cleanup` | `ark.updater.cleanup() -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkUpdaterAPI.cleanup_temp_packages` | Deletes temporary staged downloads and exported update packages, returning the number of removed files. |
+
+---
+
 ## `ark.ipc`
 
 Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge *（引入版本：`0.2`，所属契约域：`lua_services`，共 18 个函数）*
@@ -128,11 +161,11 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版�
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
 | `ark.manager.list_mods` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.manager.set_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.manager.reload_all` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.reload_all` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.manager_reload_all` | - |
 | `ark.manager.reload_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.manager.vm_memory_bytes` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.manager.import_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.manager.import_archive` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.manager.import_archive` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.manager_import_mod_archive` | - |
 | `ark.manager.import_pending` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.manager.delete_mod` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.manager.in_safe_mode` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
@@ -146,8 +179,8 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版�
 | `ark.manager.get_granted_permissions` | `(mod_id: string) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query persisted granted high-risk permission bitmask for a mod |
 | `ark.manager.mod_metrics` | `(mod_id?: string) -> table\|table[]\|nil` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query per-mod callback timing, call count, error count, and approximate Lua allocation deltas |
 | `ark.manager.reset_mod_metrics` | `(mod_id?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Reset accumulated per-mod resource accounting metrics for one mod or all mods |
-| `ark.manager.crash_status` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state |
+| `ark.manager.crash_status` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | `ArkRuntimeServicesAPI.manager_get_crash_status` | Query CrashGuard boot status, last attributed culprit mod/phase/signal, and targeted quarantine state |
 | `ark.manager.server_info` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
 | `ark.manager.verify_amod` | `(path: string, require_trusted?: boolean) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
-| `ark.manager.install_profile` | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
+| `ark.manager.install_profile` | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.manager_install_profile_package` | Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
 

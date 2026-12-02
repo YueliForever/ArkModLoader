@@ -13,7 +13,7 @@ class PlatformBridgeModule final : public PlatformBridgeModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
         platform_bridge_ = std::make_unique<PlatformBridgeService>(
-            ctx.base_files_dir + "/ark_asset_store", ctx.staging_root, ctx.logger, ctx.main_thread);
+            ctx.base_files_dir + "/ark_asset_store", ctx.staging_root, ctx.logger, ctx.main_thread, ctx.base_files_dir);
         if (deps().mod_bus_facet) {
             (void)platform_bridge_->export_to_mod_bus(deps().mod_bus_facet->mod_bus());
         }

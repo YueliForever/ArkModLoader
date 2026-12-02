@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "id": "ark.updater",
+  "name": "Ark Community Self-Updater",
+  "version": "1.0.0",
+  "loader_api": "^1.2.0",
+  "abi_min": "2.0",
+  "extension_group": "ops",
+  "priority": -90,
+  "enabled": true,
+  "entry_script": "libark_updater_ext.so",
+  "permissions": ["platform_ui", "net_route", "file_import"],
+  "depends": [],
+  "required_binding_keys": [],
+  "provided_capabilities": ["community_updater", "on_device_repackager"]
+}

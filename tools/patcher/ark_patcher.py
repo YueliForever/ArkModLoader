@@ -28,10 +28,21 @@ import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+# Python defaults ZIP64_LIMIT to 2 GiB - 1 (0x7FFFFFFF), which emits ZIP64 headers on 2-4 GiB APKs.
+# Android zipalign & PackageManager require standard 32-bit ZIP offsets up to 4 GiB - 1 (0xFFFFFFFE).
+zipfile.ZIP64_LIMIT = 0xFFFFFFFE
+
 _PATCHER_DIR = Path(__file__).resolve().parent
 if str(_PATCHER_DIR) not in sys.path:
     sys.path.insert(0, str(_PATCHER_DIR))
 
+from android_manifest import (  # noqa: E402
+    REQUEST_INSTALL_PACKAGES,
+    AxmlDocument,
+    inspect_manifest_bytes,
+    patch_manifest_bytes,
+    rewrite_arsc_package_name,
+)
 from macho_ipa import (  # noqa: E402
     cmd_inspect_ipa,
     cmd_patch_ipa,
@@ -227,7 +238,18 @@ def cmd_inspect(apk_path: Path) -> int:
     with zipfile.ZipFile(apk_path, "r") as zf:
         libs = [zi for zi in zf.infolist() if zi.filename.startswith("lib/")]
         bs_dex, br_dex = inspect_dex_bootstrap(zf)
+        pkg_name = "unknown"
+        has_install_perm = False
+        if "AndroidManifest.xml" in zf.namelist():
+            try:
+                minfo = inspect_manifest_bytes(zf.read("AndroidManifest.xml"))
+                pkg_name = str(minfo.get("package", "unknown"))
+                has_install_perm = REQUEST_INSTALL_PACKAGES in minfo.get("uses_permissions", [])
+            except Exception as exc:
+                pkg_name = f"parse-error ({exc})"
         print(f"APK: {apk_path} ({apk_path.stat().st_size:,} bytes)")
+        print(f"Package Name        : {pkg_name}")
+        print(f"Self-Update Perm    : {'present' if has_install_perm else 'absent'} ({REQUEST_INSTALL_PACKAGES})")
         print(f"DEX Bootstrap       : {bs_dex if bs_dex else 'MISSING (libarkloader.so will NOT load!)'}")
         print(f"ArkPlatformBridge   : {br_dex if br_dex else 'absent'}")
         print(f"Native libraries ({len(libs)}):")
@@ -271,7 +293,7 @@ def find_android_jar() -> Optional[Path]:
     return candidates[0][1]
 
 
-def build_platform_bridge_dex(java_source: Path, out_dex: Path) -> bool:
+def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updater: bool = False) -> bool:
     javac = shutil.which("javac")
     d8 = find_build_tool("d8")
     android_jar = find_android_jar()
@@ -291,6 +313,15 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path) -> bool:
         dex_dir = tmp / "dex"
         classes_dir.mkdir()
         dex_dir.mkdir()
+        if include_updater:
+            java_sources = sorted(str(p) for p in java_source.parent.glob("*.java"))
+        else:
+            java_sources = sorted(
+                str(p) for p in java_source.parent.glob("*.java")
+                if p.name != "ArkApkUpdater.java"
+            )
+        if str(java_source) not in java_sources:
+            java_sources.append(str(java_source))
         subprocess.run(
             [
                 javac,
@@ -304,7 +335,7 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path) -> bool:
                 str(android_jar),
                 "-d",
                 str(classes_dir),
-                str(java_source),
+                *java_sources,
             ],
             check=True,
         )
@@ -335,8 +366,8 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path) -> bool:
     return True
 
 
-def cmd_build_bridge_dex(java_source: Path, out_dex: Path) -> int:
-    return 0 if build_platform_bridge_dex(java_source, out_dex) else 1
+def cmd_build_bridge_dex(java_source: Path, out_dex: Path, *, include_updater: bool = False) -> int:
+    return 0 if build_platform_bridge_dex(java_source, out_dex, include_updater=include_updater) else 1
 
 
 def cmd_patch_project(project_dir: Path, loader_so: Path, extra_mods: List[Path],
@@ -424,6 +455,9 @@ def cmd_patch(
     ks_pass: str,
     bridge_dex: Optional[Path] = None,
     allow_unbootstrapped: bool = False,
+    package_name: Optional[str] = None,
+    keep_package_name: bool = False,
+    ensure_install_permission: Optional[bool] = None,
 ) -> int:
     zipalign = find_build_tool("zipalign")
     apksigner = find_build_tool("apksigner")
@@ -460,12 +494,15 @@ def cmd_patch(
             return 1
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
 
+    has_updater_ext = any(m.name == "libark_updater_ext.so" for m in extra_mods)
+    effective_install_perm = has_updater_ext if ensure_install_permission is None else bool(ensure_install_permission)
+
     with tempfile.TemporaryDirectory(prefix="arkpatcher_") as tmp_str:
         tmp = Path(tmp_str)
         unsigned_apk = tmp / "unsigned.apk"
         aligned_apk = tmp / "aligned.apk"
 
-        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(unsigned_apk, "w") as zout:
+        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(unsigned_apk, "w", allowZip64=True) as zout:
             replace_dex_name = None
             if bridge_dex is not None:
                 for item in zin.infolist():
@@ -473,6 +510,28 @@ def cmd_patch(
                         if b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" in zin.read(item.filename):
                             replace_dex_name = item.filename
                             break
+
+            old_pkg = ""
+            final_pkg = ""
+            patched_manifest: Optional[bytes] = None
+            if "AndroidManifest.xml" in zin.namelist():
+                raw_manifest = zin.read("AndroidManifest.xml")
+                new_manifest, old_pkg, final_pkg, rename_changes, perm_injected = patch_manifest_bytes(
+                    raw_manifest,
+                    target_package=package_name,
+                    keep_package=keep_package_name,
+                    ensure_install_permission=effective_install_perm,
+                )
+                if rename_changes > 0 or perm_injected:
+                    patched_manifest = new_manifest
+                if old_pkg != final_pkg:
+                    print(f"[PKG] Renamed Android package: {old_pkg} -> {final_pkg} ({rename_changes} manifest updates)")
+                else:
+                    print(f"[PKG] Android package unchanged: {final_pkg}")
+                if perm_injected:
+                    print(f"[PERM] Injected {REQUEST_INSTALL_PACKAGES} into AndroidManifest.xml (ark.updater enabled)")
+                elif not effective_install_perm:
+                    print(f"[PERM] Skipped {REQUEST_INSTALL_PACKAGES} injection (libark_updater_ext.so not bundled)")
 
             for item in zin.infolist():
                 if item.filename.startswith("META-INF/") and (
@@ -483,11 +542,53 @@ def cmd_patch(
                     continue
                 if replace_dex_name and item.filename == replace_dex_name:
                     continue
-                data = zin.read(item.filename)
+                if item.filename == "AndroidManifest.xml" and patched_manifest is not None:
+                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                    zi.compress_type = item.compress_type
+                    zi.external_attr = item.external_attr
+                    zout.writestr(zi, patched_manifest)
+                    continue
+                if item.filename == "resources.arsc" and old_pkg and final_pkg and old_pkg != final_pkg:
+                    arsc_bytes, arsc_changes = rewrite_arsc_package_name(zin.read(item.filename), old_pkg, final_pkg)
+                    if arsc_changes:
+                        print(f"[ARSC] Updated resources.arsc package table: {old_pkg} -> {final_pkg}")
+                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                    zi.compress_type = zipfile.ZIP_STORED
+                    zi.external_attr = item.external_attr
+                    zout.writestr(zi, arsc_bytes)
+                    continue
+                if (
+                    old_pkg
+                    and final_pkg
+                    and old_pkg != final_pkg
+                    and item.filename.startswith("res/xml/")
+                    and item.filename.endswith(".xml")
+                ):
+                    raw_xml = zin.read(item.filename)
+                    if len(raw_xml) >= 8 and raw_xml[:2] == b"\x03\x00":
+                        try:
+                            xdoc = AxmlDocument.parse(raw_xml)
+                            xchg = xdoc.rewrite_target_package_in_xml(old_pkg, final_pkg)
+                            if xchg > 0:
+                                raw_xml = xdoc.serialize()
+                                print(f"[XML] Updated targetPackage in {item.filename} ({xchg} ref)")
+                        except Exception:
+                            pass
+                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                    zi.compress_type = item.compress_type
+                    zi.external_attr = item.external_attr
+                    zout.writestr(zi, raw_xml)
+                    continue
+
                 zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
                 zi.compress_type = item.compress_type
                 zi.external_attr = item.external_attr
-                zout.writestr(zi, data)
+                zi.flag_bits = item.flag_bits & ~0x8
+                if item.is_dir():
+                    zout.writestr(zi, b"")
+                else:
+                    with zin.open(item, "r") as src, zout.open(zi, "w", force_zip64=item.file_size >= 0xFFFFFFFF) as dst:
+                        shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
 
             for arc_name, host_file in inject_map.items():
                 zout.write(host_file, arcname=arc_name, compress_type=zipfile.ZIP_STORED)
@@ -562,6 +663,8 @@ def main() -> int:
     p_bd = sub.add_parser("build-bridge-dex", help="Compile ArkPlatformBridge.java into classes.dex")
     p_bd.add_argument("--java", type=Path, default=default_bridge_java)
     p_bd.add_argument("--out", required=True, type=Path)
+    p_bd.add_argument("--with-updater", action="store_true",
+                      help="Include ArkApkUpdater.java for on-device APK repackaging/signing (only needed with libark_updater_ext.so)")
 
     p_proj = sub.add_parser("patch-project", help="Inject libarkloader.so into an unpacked APK project dir")
     p_proj.add_argument("--project-dir", required=True, type=Path)
@@ -582,6 +685,14 @@ def main() -> int:
     p_pat.add_argument("--pass", dest="ks_pass", default="arkmodloader", help="Keystore password")
     p_pat.add_argument("--allow-unbootstrapped", action="store_true",
                        help="Allow patching an APK whose DEX lacks System.loadLibrary(\"arkloader\")")
+    p_pat.add_argument("--package-name", default=None,
+                       help="Override output Android package name (default: gem.arc.aml / gem.arc.aml.cn)")
+    p_pat.add_argument("--keep-package-name", action="store_true",
+                       help="Keep the original Android package name instead of renaming to gem.arc.aml")
+    p_pat.add_argument("--with-install-permission", action="store_true",
+                       help="Force injecting android.permission.REQUEST_INSTALL_PACKAGES (auto-enabled only when libark_updater_ext.so is bundled)")
+    p_pat.add_argument("--no-install-permission", action="store_true",
+                       help="Never inject android.permission.REQUEST_INSTALL_PACKAGES even when libark_updater_ext.so is bundled")
 
     p_ipa = sub.add_parser("patch-ipa", help="Inject libarkloader.dylib (+ extensions & AOT static bridge) into a decrypted iOS IPA -> unsigned IPA")
     p_ipa.add_argument("--ipa", required=True, type=Path, help="Input decrypted IPA path")
@@ -618,22 +729,32 @@ def main() -> int:
     if args.cmd == "bootstrap-smali":
         return cmd_bootstrap_smali(args.out_dir)
     if args.cmd == "build-bridge-dex":
-        return cmd_build_bridge_dex(args.java, args.out)
+        return cmd_build_bridge_dex(args.java, args.out, include_updater=args.with_updater)
     if args.cmd == "patch-project":
         bdex = args.bridge_dex
         if args.with_platform_bridge and bdex is None:
             bdex = Path("build/ark_platform_bridge.dex")
-            if not build_platform_bridge_dex(default_bridge_java, bdex):
+            has_upd = any(m.name == "libark_updater_ext.so" for m in args.mod_so)
+            if not build_platform_bridge_dex(default_bridge_java, bdex, include_updater=has_upd):
                 return 1
         return cmd_patch_project(args.project_dir, args.loader, args.mod_so, bdex)
     if args.cmd == "patch":
+        has_upd = any(m.name == "libark_updater_ext.so" for m in args.mod_so)
         bdex = args.bridge_dex
         if args.with_platform_bridge and bdex is None:
             bdex = Path("build/ark_platform_bridge.dex")
-            if not build_platform_bridge_dex(default_bridge_java, bdex):
+            if not build_platform_bridge_dex(default_bridge_java, bdex, include_updater=has_upd):
                 return 1
+        install_perm_opt: Optional[bool] = None
+        if args.no_install_permission:
+            install_perm_opt = False
+        elif args.with_install_permission:
+            install_perm_opt = True
         return cmd_patch(args.apk, args.loader, args.mod_so, args.out, args.keystore, args.alias, args.ks_pass, bdex,
-                         allow_unbootstrapped=args.allow_unbootstrapped)
+                         allow_unbootstrapped=args.allow_unbootstrapped,
+                         package_name=args.package_name,
+                         keep_package_name=args.keep_package_name,
+                         ensure_install_permission=install_perm_opt)
     return 1
 
 

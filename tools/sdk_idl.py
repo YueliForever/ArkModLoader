@@ -255,6 +255,20 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "stability": "stable",
     },
     {
+        "domain": "diagnostics",
+        "summary": "First-Party Session Logging, Crash Diagnostics Export & Chunked Community Reporter (ark.diagnostics)",
+        "c_header": "ark_diagnostics_api.h",
+        "lua_namespaces": ["diagnostics"],
+        "stability": "stable",
+    },
+    {
+        "domain": "updater",
+        "summary": "First-Party Ed25519-Verified Community Self-Updater & On-Device Repackager (ark.updater)",
+        "c_header": "ark_updater_api.h",
+        "lua_namespaces": ["updater"],
+        "stability": "stable",
+    },
+    {
         "domain": "lua_services",
         "summary": "Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)",
         "c_header": None,

@@ -57,7 +57,6 @@ private:
     static std::string unescape_field(std::string_view s);
 
     std::string storage_path_;
-    core::ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;
     std::string display_name_ = "Offline Player";
     int32_t selected_partner_id_ = 0;

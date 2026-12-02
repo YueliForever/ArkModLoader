@@ -1,0 +1,244 @@
+# ArkModLoader SDK Contract IDL — Domain: updater
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: updater
+summary: "First-Party Community Signed Updater (L1 Hot-Update + L2 Android APK / iOS IPA Repackager)"
+stability: stable
+c_api:
+  header: ark_updater_api.h
+  guard: ARK_UPDATER_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: updater
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_UPDATER_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_UPDATER_API_NAME
+      value: "\"updater\""
+    - kind: macro
+      name: ARK_UPDATER_API_VERSION
+      value: "0x00010000u"
+    - kind: struct
+      name: ArkUpdaterStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: progress_percent
+          type: uint32_t
+        - name: current_version_code
+          type: uint32_t
+        - name: available_version_code
+          type: uint32_t
+        - name: update_available
+          type: uint8_t
+        - name: busy
+          type: uint8_t
+        - name: requires_native_repack
+          type: uint8_t
+        - name: safe_mode
+          type: uint8_t
+        - name: state
+          type: char
+          array: "64"
+        - name: platform
+          type: char
+          array: "32"
+        - name: current_version
+          type: char
+          array: "64"
+        - name: available_version
+          type: char
+          array: "64"
+        - name: manifest_url
+          type: char
+          array: "256"
+        - name: mirror_url
+          type: char
+          array: "256"
+        - name: ios_handoff
+          type: char
+          array: "32"
+        - name: last_message
+          type: char
+          array: "512"
+        - name: last_output_path
+          type: char
+          array: "512"
+    - kind: api_table
+      name: ArkUpdaterAPI
+      methods:
+        - name: get_status
+          return_type: bool
+          params: "ArkUpdaterStatus* out_status"
+          lua_equiv: ark.updater.status
+        - name: configure
+          return_type: bool
+          params: "const char* manifest_url, const char* public_key_hex, const char* mirror_url, const char* ios_handoff, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.updater.configure
+        - name: configure_android_signing
+          return_type: bool
+          params: "const char* keystore_path, const char* alias, const char* password, bool skip_sign, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.updater.configure_android_signing
+        - name: check_for_updates
+          return_type: bool
+          params: "char* out_err, size_t out_err_cap"
+          lua_equiv: ark.updater.check
+        - name: verify_manifest_blob
+          return_type: bool
+          params: "const char* manifest_json, size_t manifest_len, const char* signature_hex, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.updater.verify_manifest
+        - name: apply_update
+          return_type: bool
+          params: "bool allow_downgrade, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.updater.apply
+        - name: cleanup_temp_packages
+          return_type: uint32_t
+          params: void
+          lua_equiv: ark.updater.cleanup
+lua:
+  codecs:
+    encoders:
+      - name: encode_updater_status
+        source: extensions/updater/updater_lua_bridge.cpp
+        cpp_type: ArkUpdaterStatus
+        fields:
+          - [integer, progress_percent, progress_percent]
+          - [integer, current_version_code, current_version_code]
+          - [integer, available_version_code, available_version_code]
+          - [bool, update_available, update_available]
+          - [bool, busy, busy]
+          - [bool, requires_native_repack, requires_native_repack]
+          - [bool, safe_mode, safe_mode]
+          - [string, state, state]
+          - [string, platform, platform]
+          - [string, current_version, current_version]
+          - [string, available_version, available_version]
+          - [string, manifest_url, manifest_url]
+          - [string, mirror_url, mirror_url]
+          - [string, ios_handoff, ios_handoff]
+          - [string, last_message, last_message]
+          - [string, last_output_path, last_output_path]
+  namespaces:
+    - path: updater
+      since: "1.2"
+      doc: "First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking)"
+      source_files:
+        - extensions/updater/updater_lua_bridge.cpp
+      c_abi_table: ArkUpdaterAPI
+      registrations:
+        - id: updater
+          source: extensions/updater/updater_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->mod_context()"
+      functions:
+        - name: status
+          c_fn: lua_updater_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.status() -> table"
+          doc: "Returns current updater state, available release metadata, progress, and last status message."
+          c_equiv: ArkUpdaterAPI.get_status
+          bind:
+            method: status_snapshot
+            result: encoder
+            encoder: encode_updater_status
+        - name: configure
+          c_fn: lua_updater_configure
+          capability: ARK_CAP_NET_ROUTE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.configure(manifest_url: string, pubkey_hex?: string, mirror_url?: string, ios_handoff?: string) -> boolean, string?"
+          doc: "Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode."
+          c_equiv: ArkUpdaterAPI.configure
+          bind:
+            method: configure
+            args: [[string_view, 1], [opt_string_view, 2, ""], [opt_string_view, 3, ""], [opt_string_view, 4, ""]]
+            result: bool_error
+        - name: configure_android_signing
+          c_fn: lua_updater_configure_android_signing
+          capability: ARK_CAP_FILE_IMPORT
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.configure_android_signing(keystore_path: string, alias?: string, password?: string, skip_sign?: boolean) -> boolean, string?"
+          doc: "Configures Android APK signing keystore or unsigned export mode for L2 self-updates."
+          c_equiv: ArkUpdaterAPI.configure_android_signing
+          bind:
+            method: configure_android_signing
+            args: [[opt_string_view, 1, ""], [opt_string_view, 2, ""], [opt_string_view, 3, ""], [bool, 4, false]]
+            result: bool_error
+        - name: check
+          c_fn: lua_updater_check
+          capability: ARK_CAP_NET_ROUTE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.check() -> boolean, string?"
+          doc: "Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates."
+          c_equiv: ArkUpdaterAPI.check_for_updates
+          bind:
+            method: check_for_updates
+            result: bool_error
+        - name: verify_manifest
+          c_fn: lua_updater_verify_manifest
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.verify_manifest(manifest_json: string, signature_hex: string) -> boolean, string?"
+          doc: "Verifies a raw release-manifest.json blob against its Ed25519 signature and stages it as the active update candidate."
+          c_equiv: ArkUpdaterAPI.verify_manifest_blob
+          bind:
+            method: verify_manifest_blob
+            args: [[string_view, 1], [string_view, 2]]
+            result: bool_error
+        - name: apply
+          c_fn: lua_updater_apply
+          capability: ARK_CAP_NET_ROUTE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.apply(allow_downgrade?: boolean) -> boolean, string?"
+          doc: "Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging."
+          c_equiv: ArkUpdaterAPI.apply_update
+          bind:
+            method: apply_update
+            args: [[bool, 1, false]]
+            result: bool_error
+        - name: cleanup
+          c_fn: lua_updater_cleanup
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.updater.cleanup() -> integer"
+          doc: "Deletes temporary staged downloads and exported update packages, returning the number of removed files."
+          c_equiv: ArkUpdaterAPI.cleanup_temp_packages
+          bind:
+            method: cleanup_temp_packages
+            result: integer

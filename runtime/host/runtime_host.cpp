@@ -13,6 +13,7 @@
 #include "game/resolved_bindings.hpp"
 #include "host/kernel_modules.hpp"
 #include "host/registry_port.hpp"
+#include "host/runtime_services_port.hpp"
 #include "host/script_debug_port.hpp"
 #include "host/vfs_cache_port.hpp"
 #include "lua_projection/lua_projection.hpp"
@@ -319,6 +320,9 @@ void RuntimeHost::shutdown() {
     post_frame_ch_ = {};
     host_subs_.clear();
     if (main_thread_) main_thread_->clear();
+    if (auto* rs_port = modules_.service<IRuntimeServicesRegistryPort>()) {
+        rs_port->register_manager_ops({});
+    }
     hot_reload_.reset();
     if (loader_) loader_->shutdown_native_mods();
     if (loader_) loader_->set_native_event_bridge(nullptr);
@@ -453,6 +457,73 @@ void RuntimeHost::wire_script_and_hot_reload() {
     hrc.logger = logger_raw_;
     hot_reload_ = std::make_unique<HotReloadManager>(std::move(hrc));
     modules_.provide_service(hot_reload_.get());
+
+    if (auto* rs_port = modules_.service<IRuntimeServicesRegistryPort>()) {
+        RuntimeServicesManagerOps mops{};
+        mops.ctx = this;
+        mops.get_crash_status = [](void* ctx, ArkCrashStatusSnapshot* out) -> bool {
+            if (!ctx || !out) return false;
+            auto* self = static_cast<RuntimeHost*>(ctx);
+            std::memset(out, 0, sizeof(*out));
+            out->struct_size = sizeof(*out);
+            const auto st = self->crash_guard_ ? self->crash_guard_->status() : decltype(self->crash_guard_->status()){};
+            const size_t q_count = self->crash_guard_ ? self->crash_guard_->quarantined_mods().size() : 0u;
+            out->consecutive_crashes = static_cast<int32_t>(st.consecutive_crashes);
+            out->last_crash_signal = static_cast<int32_t>(st.last_crash_signal);
+            out->quarantined_count = static_cast<uint32_t>(q_count);
+            out->safe_mode = st.safe_mode ? 1u : 0u;
+            out->safe_mode_exit_scheduled = st.safe_mode_exit_scheduled ? 1u : 0u;
+            out->targeted_quarantine_applied = st.targeted_quarantine_applied ? 1u : 0u;
+            auto cp = [](char* dst, size_t cap, const std::string& src) {
+                if (!dst || cap == 0) return;
+                const size_t n = std::min(src.size(), cap - 1);
+                if (n > 0) std::memcpy(dst, src.data(), n);
+                dst[n] = '\0';
+            };
+            cp(out->last_culprit_mod, sizeof(out->last_culprit_mod), st.last_culprit_mod);
+            cp(out->last_crash_phase, sizeof(out->last_crash_phase), st.last_crash_phase);
+            cp(out->safe_mode_reason, sizeof(out->safe_mode_reason), st.safe_mode_reason);
+            return true;
+        };
+        mops.install_profile_package = [](void* ctx, const char* amod_path, char* out_err, size_t out_err_cap) -> bool {
+            auto* self = static_cast<RuntimeHost*>(ctx);
+            if (!self || !self->hot_reload_ || !amod_path || !amod_path[0]) {
+                if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Invalid profile package path");
+                return false;
+            }
+            const auto res = self->hot_reload_->install_profile_package(amod_path);
+            if (!res.ok && out_err && out_err_cap > 0) {
+                const size_t n = std::min(res.error.size(), out_err_cap - 1);
+                if (n > 0) std::memcpy(out_err, res.error.data(), n);
+                out_err[n] = '\0';
+            }
+            return res.ok;
+        };
+        mops.import_mod_archive = [](void* ctx, const char* archive_path, const char* display_name,
+                                     uint32_t* out_imported_count, char* out_err, size_t out_err_cap) -> bool {
+            auto* self = static_cast<RuntimeHost*>(ctx);
+            if (!self || !self->hot_reload_ || !archive_path || !archive_path[0]) {
+                if (out_err && out_err_cap > 0) std::snprintf(out_err, out_err_cap, "Invalid archive path");
+                return false;
+            }
+            const auto res = self->hot_reload_->import_mod_archive(
+                archive_path, display_name ? std::string_view(display_name) : std::string_view{});
+            if (out_imported_count) *out_imported_count = static_cast<uint32_t>(res.imported_count);
+            if (res.imported_count == 0 && out_err && out_err_cap > 0) {
+                const size_t n = std::min(res.error.size(), out_err_cap - 1);
+                if (n > 0) std::memcpy(out_err, res.error.data(), n);
+                out_err[n] = '\0';
+            }
+            return res.imported_count > 0;
+        };
+        mops.reload_all = [](void* ctx) -> bool {
+            auto* self = static_cast<RuntimeHost*>(ctx);
+            if (!self || !self->hot_reload_) return false;
+            (void)self->hot_reload_->reload_all_mods();
+            return true;
+        };
+        rs_port->register_manager_ops(mops);
+    }
 
     runtime_ctx_.effective_sandbox_mode = [this]() -> ArkSandboxMode {
         return hot_reload_ ? hot_reload_->effective_sandbox_mode() : ARK_SANDBOX_STANDARD;

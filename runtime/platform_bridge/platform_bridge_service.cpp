@@ -1,8 +1,10 @@
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "host/generated/ark_platform_bridge_api.generated.hpp"
 #include "ark/core/crc32.hpp"
+#include "ark/core/crypto.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
+#include "data/package_repackager.hpp"
 #include "data/zip_archive.hpp"
 
 #include <algorithm>
@@ -15,6 +17,11 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#if defined(_WIN32)
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace ark::runtime {
 
@@ -379,6 +386,92 @@ uint64_t capi_render_placeholder_cover(const char* mod,
     });
 }
 
+int32_t capi_ed25519_verify_hex(const char* sig_hex, const char* msg, size_t msg_len, const char* pubkey_hex) {
+    if (!sig_hex || !pubkey_hex || (!msg && msg_len > 0)) return 0;
+    return PlatformBridgeService::ed25519_verify_hex(
+               sig_hex, std::string_view(msg ? msg : "", msg_len), pubkey_hex)
+               ? 1
+               : 0;
+}
+
+int32_t capi_get_host_app_info(ArkHostAppInfo* out_info) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !out_info) return 0;
+    return svc->get_host_app_info(*out_info) ? 1 : 0;
+}
+
+int32_t capi_copy_text_to_clipboard(const char* text, size_t len, char* out_err, size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || (!text && len > 0)) {
+        copy_cstr("Clipboard bridge unavailable", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->copy_text_to_clipboard(std::string(text ? text : "", len), &err);
+    if (!ok) copy_cstr(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_share_file(const char* file_path, const char* mime_type, const char* title,
+                        char* out_err, size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !file_path || !file_path[0]) {
+        copy_cstr("Invalid share file path", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->share_file(file_path, mime_type ? mime_type : "*/*", title ? title : "", &err);
+    if (!ok) copy_cstr(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_open_url(const char* url, char* out_err, size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !url || !url[0]) {
+        copy_cstr("Invalid URL", out_err, out_err_cap);
+        return 0;
+    }
+    std::string err;
+    const bool ok = svc->open_url(url, &err);
+    if (!ok) copy_cstr(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+int32_t capi_collect_platform_diagnostics(const char* session_dir, int64_t prev_pid,
+                                          int64_t prev_start_ms, int64_t cur_start_ms,
+                                          int32_t* out_prev_crash, char* out_err, size_t out_err_cap) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !session_dir || !session_dir[0]) {
+        copy_cstr("Invalid diagnostics session directory", out_err, out_err_cap);
+        return 0;
+    }
+    bool prev_crash = false;
+    std::string err;
+    const bool ok = svc->collect_platform_diagnostics(session_dir, prev_pid, prev_start_ms,
+                                                      cur_start_ms, prev_crash, &err);
+    if (out_prev_crash) *out_prev_crash = prev_crash ? 1 : 0;
+    if (!ok) copy_cstr(err, out_err, out_err_cap);
+    return ok ? 1 : 0;
+}
+
+uint64_t capi_repackage_and_install_update(const char* owner_mod_id,
+                                           const char* spec_json,
+                                           ArkPackageUpdateProgressFn on_progress,
+                                           ArkPackageUpdateResultFn on_complete,
+                                           void* user_data) {
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc || !spec_json || !spec_json[0]) return 0;
+    return svc->repackage_and_install_update(
+        owner_mod_id ? owner_mod_id : "",
+        spec_json,
+        [on_progress, user_data](uint64_t id, uint32_t pct, const std::string& stage) {
+            if (on_progress) on_progress(id, pct, stage.c_str(), user_data);
+        },
+        [on_complete, user_data](uint64_t id, bool ok, const std::string& path, const std::string& msg) {
+            if (on_complete) on_complete(id, ok ? 1 : 0, path.c_str(), msg.c_str(), user_data);
+        });
+}
+
 struct RgbaColor {
     uint8_t r = 0, g = 0, b = 0, a = 255;
 };
@@ -650,9 +743,11 @@ ImageProcessResult process_image_host_fallback(const ImageProcessSpec& spec) {
 PlatformBridgeService::PlatformBridgeService(std::string store_root,
                                              std::string staging_root,
                                              core::ILogger* logger,
-                                             MainThreadDispatcher* main_thread)
+                                             MainThreadDispatcher* main_thread,
+                                             std::string data_root)
     : store_root_(std::move(store_root)),
       staging_root_(std::move(staging_root)),
+      data_root_(std::move(data_root)),
       logger_(logger),
       dispatcher_owner_("ark:platform_bridge#" + std::to_string(next_platform_bridge_seq())),
       alive_(std::make_shared<std::atomic<bool>>(true)) {
@@ -680,7 +775,14 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
         &capi_show_form,
         &capi_show_toast,
         &capi_process_image,
-        &capi_render_placeholder_cover);
+        &capi_render_placeholder_cover,
+        &capi_ed25519_verify_hex,
+        &capi_get_host_app_info,
+        &capi_copy_text_to_clipboard,
+        &capi_share_file,
+        &capi_open_url,
+        &capi_collect_platform_diagnostics,
+        &capi_repackage_and_install_update);
 }
 
 PlatformBridgeService::~PlatformBridgeService() {
@@ -1419,7 +1521,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
             }
         }
         if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path, ev.error);
-    } else {
+    } else if (ev.kind == CompletedEvent::Kind::Image) {
         ImageCallback cb;
         {
             std::lock_guard lock(mutex_);
@@ -1430,7 +1532,256 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
             }
         }
         if (cb) cb(ev.req_id, ev.image_result);
+    } else if (ev.kind == CompletedEvent::Kind::UpdateProgress) {
+        UpdateProgressCallback cb;
+        {
+            std::lock_guard lock(mutex_);
+            if (auto it = pending_updates_.find(ev.req_id); it != pending_updates_.end()) {
+                cb = it->second.on_progress;
+            }
+        }
+        if (cb) cb(ev.req_id, ev.progress_percent, ev.text_or_path);
+    } else if (ev.kind == CompletedEvent::Kind::UpdateResult) {
+        UpdateResultCallback cb;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = pending_updates_.find(ev.req_id);
+            if (it != pending_updates_.end()) {
+                cb = std::move(it->second.on_complete);
+                pending_updates_.erase(it);
+            }
+        }
+        if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path, ev.error);
     }
+}
+
+void PlatformBridgeService::post_update_progress(uint64_t req_id, uint32_t percent, std::string stage) {
+    std::string owner = dispatcher_owner_;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = pending_updates_.find(req_id);
+            it != pending_updates_.end() && !it->second.owner_mod_id.empty()) {
+            owner = it->second.owner_mod_id;
+        }
+    }
+    auto* d = active_dispatcher();
+    if (!d) return;
+    CompletedEvent ev;
+    ev.kind = CompletedEvent::Kind::UpdateProgress;
+    ev.req_id = req_id;
+    ev.progress_percent = percent;
+    ev.text_or_path = std::move(stage);
+    auto alive = alive_;
+    (void)d->post(
+        [this, alive = std::move(alive), ev = std::move(ev)]() {
+            if (!alive->load(std::memory_order_acquire)) return;
+            deliver_completed_event(ev);
+        },
+        owner);
+}
+
+void PlatformBridgeService::post_update_result(uint64_t req_id, bool ok,
+                                               std::string output_path, std::string message) {
+    std::string owner = dispatcher_owner_;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = pending_updates_.find(req_id);
+            it != pending_updates_.end() && !it->second.owner_mod_id.empty()) {
+            owner = it->second.owner_mod_id;
+        }
+    }
+    auto* d = active_dispatcher();
+    if (!d) return;
+    CompletedEvent ev;
+    ev.kind = CompletedEvent::Kind::UpdateResult;
+    ev.req_id = req_id;
+    ev.ok_or_accepted = ok;
+    ev.text_or_path = std::move(output_path);
+    ev.error = std::move(message);
+    auto alive = alive_;
+    (void)d->post(
+        [this, alive = std::move(alive), ev = std::move(ev)]() {
+            if (!alive->load(std::memory_order_acquire)) return;
+            deliver_completed_event(ev);
+        },
+        owner);
+}
+
+bool PlatformBridgeService::ed25519_verify_hex(std::string_view sig_hex,
+                                               std::string_view msg,
+                                               std::string_view pubkey_hex) noexcept {
+    return core::crypto::ed25519_verify_hex(sig_hex, msg, pubkey_hex);
+}
+
+bool PlatformBridgeService::get_host_app_info(ArkHostAppInfo& out_info) const {
+    std::memset(&out_info, 0, sizeof(out_info));
+    out_info.struct_size = sizeof(out_info);
+#if defined(_WIN32)
+    out_info.pid = static_cast<int64_t>(_getpid());
+#else
+    out_info.pid = static_cast<int64_t>(getpid());
+#endif
+    copy_cstr("host", out_info.platform, sizeof(out_info.platform));
+    copy_cstr("x64", out_info.arch, sizeof(out_info.arch));
+    const std::string data_dir = !data_root_.empty() ? data_root_ : staging_root_;
+    copy_cstr(data_dir, out_info.data_root, sizeof(out_info.data_root));
+    if (!data_dir.empty()) {
+        std::error_code ec;
+        const auto sp = fs::space(fs::path(data_dir), ec);
+        if (!ec) out_info.available_storage_bytes = sp.available;
+    }
+
+    std::function<bool(ArkHostAppInfo&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.get_host_app_info;
+    }
+    if (fn) {
+        (void)fn(out_info);
+    }
+    return true;
+}
+
+bool PlatformBridgeService::copy_text_to_clipboard(const std::string& text, std::string* out_error) {
+    std::function<bool(const std::string&, std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.copy_text_to_clipboard;
+    }
+    if (!fn) {
+        if (out_error) *out_error = "Clipboard bridge unavailable on this host";
+        return false;
+    }
+    std::string err;
+    const bool ok = fn(text, err);
+    if (!ok && out_error) *out_error = err.empty() ? "Clipboard write failed" : err;
+    return ok;
+}
+
+bool PlatformBridgeService::share_file(const std::string& file_path, const std::string& mime_type,
+                                       const std::string& title, std::string* out_error) {
+    std::function<bool(const std::string&, const std::string&, const std::string&, std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.share_file;
+    }
+    if (!fn) {
+        if (out_error) *out_error = "File share bridge unavailable on this host";
+        return false;
+    }
+    std::string err;
+    const bool ok = fn(file_path, mime_type, title, err);
+    if (!ok && out_error) *out_error = err.empty() ? "File share failed" : err;
+    return ok;
+}
+
+bool PlatformBridgeService::open_url(const std::string& url, std::string* out_error) {
+    std::function<bool(const std::string&, std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.open_url;
+    }
+    if (!fn) {
+        if (out_error) *out_error = "URL handoff bridge unavailable on this host";
+        return false;
+    }
+    std::string err;
+    const bool ok = fn(url, err);
+    if (!ok && out_error) *out_error = err.empty() ? "Failed opening URL" : err;
+    return ok;
+}
+
+bool PlatformBridgeService::collect_platform_diagnostics(const std::string& session_dir,
+                                                         int64_t prev_pid,
+                                                         int64_t prev_start_ms,
+                                                         int64_t cur_start_ms,
+                                                         bool& out_prev_crash,
+                                                         std::string* out_error) {
+    out_prev_crash = false;
+    std::function<bool(const std::string&, int64_t, int64_t, int64_t, bool&, std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        fn = jni_.collect_platform_diagnostics;
+    }
+    if (fn) {
+        std::string err;
+        const bool ok = fn(session_dir, prev_pid, prev_start_ms, cur_start_ms, out_prev_crash, err);
+        if (!ok && out_error) *out_error = err;
+        return ok;
+    }
+    // Portable host fallback: mirror arkloader.log if present in <data_root>/logs/
+    std::error_code ec;
+    fs::create_directories(fs::path(session_dir), ec);
+    if (!data_root_.empty()) {
+        const fs::path log_src = fs::path(data_root_) / "logs" / "arkloader.log";
+        if (fs::is_regular_file(log_src, ec) && !ec) {
+            fs::copy_file(log_src, fs::path(session_dir) / "arkloader.log",
+                          fs::copy_options::overwrite_existing, ec);
+        }
+    }
+    return true;
+}
+
+uint64_t PlatformBridgeService::repackage_and_install_update(std::string owner_mod_id,
+                                                             const std::string& spec_json,
+                                                             UpdateProgressCallback on_progress,
+                                                             UpdateResultCallback on_complete) {
+    uint64_t req_id = 0;
+    std::function<void(uint64_t, const std::string&)> fn;
+    {
+        std::lock_guard lock(mutex_);
+        req_id = next_req_id_++;
+        pending_updates_[req_id] = PendingUpdate{std::move(owner_mod_id),
+                                                 std::move(on_progress),
+                                                 std::move(on_complete)};
+        fn = jni_.repackage_and_install_update;
+    }
+    if (fn) {
+        fn(req_id, spec_json);
+        return req_id;
+    }
+
+    // Portable fallback for ios_ipa bundle repacking (used on host tests & non-UI backends)
+    auto alive = alive_;
+    std::thread([this, alive = std::move(alive), req_id, spec_json]() {
+        if (!alive->load(std::memory_order_acquire)) return;
+        auto parsed = core::json::parse(spec_json);
+        if (!parsed || !parsed->is_obj()) {
+            post_update_result(req_id, false, "", "Invalid repackage spec JSON");
+            return;
+        }
+        const auto* mode_v = parsed->find("mode");
+        const std::string mode = mode_v ? mode_v->as_str() : "";
+        if (mode == "ios_ipa") {
+            data::IosIpaRepackageRequest req;
+            if (const auto* v = parsed->find("source_path")) req.bundle_dir = v->as_str();
+            if (const auto* v = parsed->find("app_dir_name")) req.app_dir_name = v->as_str();
+            if (const auto* v = parsed->find("executable_name")) req.executable_name = v->as_str();
+            if (const auto* v = parsed->find("output_path")) req.output_ipa_path = v->as_str();
+            if (const auto* rep = parsed->find("replacements"); rep && rep->is_arr()) {
+                for (const auto& item : *rep->as_arr()) {
+                    if (!item.is_obj()) continue;
+                    const auto* ap = item.find("arc_path");
+                    const auto* sp = item.find("src_path");
+                    if (ap && sp && !ap->as_str().empty() && !sp->as_str().empty()) {
+                        req.replacements[ap->as_str()] = sp->as_str();
+                    }
+                }
+            }
+            const auto r = data::repackage_ios_app_bundle_to_ipa(
+                req, [this, alive, req_id](uint32_t pct, const std::string& st) {
+                    if (alive->load(std::memory_order_acquire)) {
+                        post_update_progress(req_id, pct, st);
+                    }
+                });
+            if (alive->load(std::memory_order_acquire)) {
+                post_update_result(req_id, r.ok, r.output_path, r.ok ? "Unsigned IPA generated" : r.error);
+            }
+            return;
+        }
+        post_update_result(req_id, false, "", "Native package updater bridge unavailable on this host");
+    }).detach();
+    return req_id;
 }
 
 void PlatformBridgeService::drain_on_main_thread() {
@@ -1454,6 +1805,10 @@ void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
         if (it->second.owner_mod_id == mod_id) it = pending_images_.erase(it);
         else ++it;
     }
+    for (auto it = pending_updates_.begin(); it != pending_updates_.end(); ) {
+        if (it->second.owner_mod_id == mod_id) it = pending_updates_.erase(it);
+        else ++it;
+    }
 }
 
 PlatformBridgeStatus PlatformBridgeService::status() const {
@@ -1461,7 +1816,8 @@ PlatformBridgeStatus PlatformBridgeService::status() const {
     PlatformBridgeStatus st;
     st.jni_bridge_available = jni_available_;
     st.zlib_deflate_available = SecureZipExtractor::has_zlib_deflate();
-    st.pending_requests = static_cast<uint32_t>(pending_dialogs_.size() + pending_pickers_.size() + pending_images_.size());
+    st.pending_requests = static_cast<uint32_t>(
+        pending_dialogs_.size() + pending_pickers_.size() + pending_images_.size() + pending_updates_.size());
     st.store_root = store_root_;
     st.staging_root = staging_root_;
     return st;

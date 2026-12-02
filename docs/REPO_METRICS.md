@@ -10,13 +10,13 @@
 | Runtime single-source targets | **35** (5 infra, 27 kernel, 0 in-process ext, 3 composition) | `runtime/**/module.yaml` |
 | Runtime kernel modules | **27** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **27** | `runtime/**/module.yaml` |
-| Standalone C-ABI first-party extensions | **6** | `extensions/*/mod.json` |
-| SDK IDL domains | **24** | `sdk/idl/manifest.yaml` |
+| Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
+| SDK IDL domains | **26** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **23** / **108** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **44** / **757** | `sdk/idl/*.yaml` |
-| Validated mod & extension manifests (`mod.json`) | **13** | `examples/`, `extensions/`, `mods_builtin/` |
+| Declarative Lua SDK namespaces / functions | **46** / **770** | `sdk/idl/*.yaml` |
+| Validated mod & extension manifests (`mod.json`) | **15** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
 
@@ -40,8 +40,8 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **142** across **15** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **26**
+- **Per-test CTest registrations**: **147** across **16** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **27**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
@@ -56,6 +56,7 @@
 | `hook_contracts` | 3 |
 | `mod_isolation` | 7 |
 | `mods_sandbox` | 20 |
+| `ops_extensions` | 5 |
 | `package_trust` | 5 |
 | `runtime_contracts` | 22 |
 | `sdk_audit` | 4 |

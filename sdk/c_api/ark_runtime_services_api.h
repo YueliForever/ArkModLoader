@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_RUNTIME_SERVICES_API_MOD_ID "ark"
 #define ARK_RUNTIME_SERVICES_API_NAME "runtime_services"
-#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010004u
+#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010005u
 
 typedef bool (*ArkKvEntryVisitor)(const char* key, const char* value, void* user_data);
 typedef bool (*ArkCapabilityVisitor)(const char* capability, void* user_data);
@@ -45,6 +45,20 @@ typedef struct ArkLocalCustomSongInfo {
     uint8_t found;
     uint8_t reserved[3];
 } ArkLocalCustomSongInfo;
+
+typedef struct ArkCrashStatusSnapshot {
+    uint32_t struct_size;
+    int32_t consecutive_crashes;
+    int32_t last_crash_signal;
+    uint32_t quarantined_count;
+    uint8_t safe_mode;
+    uint8_t safe_mode_exit_scheduled;
+    uint8_t targeted_quarantine_applied;
+    uint8_t reserved[5];
+    char last_culprit_mod[128];
+    char last_crash_phase[64];
+    char safe_mode_reason[256];
+} ArkCrashStatusSnapshot;
 
 typedef struct ArkRuntimeServicesAPI {
     uint32_t api_version;
@@ -98,6 +112,10 @@ typedef struct ArkRuntimeServicesAPI {
     bool (*lifecycle_purge_caches)(void);
     bool (*catalog_reload)(void);
     bool (*audio_set_bgm_source_override)(const char* owner_mod_id, const char* song_id, int32_t difficulty, float rate, const char* host_audio_path);
+    bool (*manager_get_crash_status)(ArkCrashStatusSnapshot* out_status);
+    bool (*manager_install_profile_package)(const char* amod_path, char* out_err, size_t out_err_cap);
+    bool (*manager_import_mod_archive)(const char* archive_path, const char* display_name, uint32_t* out_imported_count, char* out_err, size_t out_err_cap);
+    bool (*manager_reload_all)(void);
 } ArkRuntimeServicesAPI;
 
 #ifdef __cplusplus

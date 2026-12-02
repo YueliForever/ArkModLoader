@@ -22,6 +22,9 @@ void configure_first_party_extensions(RuntimeHostConfig& config) {
 #if ARK_EXT_PLAY
             (grp == "play") ||
 #endif
+#if ARK_EXT_OPS
+            (grp == "ops") ||
+#endif
             false;
         if (!selected) continue;
 

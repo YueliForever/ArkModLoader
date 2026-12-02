@@ -246,13 +246,6 @@ std::string resolve_audio_file_for_rc(const LiveSongSpec& spec, int32_t rc, bool
     return spec.audio_filename.empty() ? std::string("base.ogg") : spec.audio_filename;
 }
 
-std::string resolve_bg_file_for_rc(const LiveSongSpec& spec, int32_t rc) {
-    if (auto it = spec.background_files.find(rc); it != spec.background_files.end() && !it->second.empty()) {
-        return it->second;
-    }
-    return spec.background_filename;
-}
-
 std::string join_path(std::string_view dir, std::string_view file) {
     if (dir.empty()) return std::string(file);
     if (file.empty()) return std::string(dir);

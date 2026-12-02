@@ -114,6 +114,8 @@ public:
     using DialogCallback = std::function<void(uint64_t req_id, bool accepted, const std::string& text)>;
     using PickerCallback = std::function<void(uint64_t req_id, bool ok, const std::string& staged_path, const std::string& error)>;
     using ImageCallback = std::function<void(uint64_t req_id, const ImageProcessResult& result)>;
+    using UpdateProgressCallback = std::function<void(uint64_t req_id, uint32_t percent, const std::string& stage)>;
+    using UpdateResultCallback = std::function<void(uint64_t req_id, bool ok, const std::string& output_path, const std::string& message)>;
     using KeyEventHandler = IPlatformInputPort::KeyEventHandler;
 
     struct JniDispatch {
@@ -128,12 +130,20 @@ public:
         std::function<void(uint64_t, const std::string&)> render_placeholder_cover;
         std::function<void(bool, bool, bool)> set_window_input_block;
         std::function<void(bool)> set_key_forwarding_enabled;
+        /* v1.3 Ops / Self-Update / Diagnostics OS hooks */
+        std::function<bool(ArkHostAppInfo&)> get_host_app_info;
+        std::function<bool(const std::string&, std::string&)> copy_text_to_clipboard;
+        std::function<bool(const std::string&, const std::string&, const std::string&, std::string&)> share_file;
+        std::function<bool(const std::string&, std::string&)> open_url;
+        std::function<bool(const std::string&, int64_t, int64_t, int64_t, bool&, std::string&)> collect_platform_diagnostics;
+        std::function<void(uint64_t, const std::string&)> repackage_and_install_update;
     };
 
     PlatformBridgeService(std::string store_root,
                           std::string staging_root,
                           core::ILogger* logger = nullptr,
-                          MainThreadDispatcher* main_thread = nullptr);
+                          MainThreadDispatcher* main_thread = nullptr,
+                          std::string data_root = {});
     ~PlatformBridgeService();
 
     PlatformBridgeService(const PlatformBridgeService&) = delete;
@@ -150,6 +160,28 @@ public:
     void post_dialog_result(uint64_t req_id, bool accepted, std::string text);
     void post_picker_result(uint64_t req_id, bool ok, std::string staged_path, std::string error);
     void post_image_result(uint64_t req_id, ImageProcessResult result);
+    void post_update_progress(uint64_t req_id, uint32_t percent, std::string stage);
+    void post_update_result(uint64_t req_id, bool ok, std::string output_path, std::string message);
+
+    /* v1.3 Ops / Crypto / Self-Update / Diagnostics primitives */
+    [[nodiscard]] static bool ed25519_verify_hex(std::string_view sig_hex,
+                                                 std::string_view msg,
+                                                 std::string_view pubkey_hex) noexcept;
+    bool get_host_app_info(ArkHostAppInfo& out_info) const;
+    bool copy_text_to_clipboard(const std::string& text, std::string* out_error = nullptr);
+    bool share_file(const std::string& file_path, const std::string& mime_type,
+                    const std::string& title, std::string* out_error = nullptr);
+    bool open_url(const std::string& url, std::string* out_error = nullptr);
+    bool collect_platform_diagnostics(const std::string& session_dir,
+                                      int64_t prev_pid,
+                                      int64_t prev_start_ms,
+                                      int64_t cur_start_ms,
+                                      bool& out_prev_crash,
+                                      std::string* out_error = nullptr);
+    uint64_t repackage_and_install_update(std::string owner_mod_id,
+                                          const std::string& spec_json,
+                                          UpdateProgressCallback on_progress,
+                                          UpdateResultCallback on_complete);
 
     /* Non-blocking OS Toast notification */
     bool show_toast(const std::string& message, bool long_duration = false);
@@ -251,11 +283,18 @@ private:
         ImageCallback cb;
     };
 
+    struct PendingUpdate {
+        std::string owner_mod_id;
+        UpdateProgressCallback on_progress;
+        UpdateResultCallback on_complete;
+    };
+
     struct CompletedEvent {
-        enum class Kind : uint8_t { Dialog = 0, Picker = 1, Image = 2 };
+        enum class Kind : uint8_t { Dialog = 0, Picker = 1, Image = 2, UpdateProgress = 3, UpdateResult = 4 };
         Kind kind = Kind::Dialog;
         uint64_t req_id = 0;
         bool ok_or_accepted = false;
+        uint32_t progress_percent = 0;
         std::string text_or_path;
         std::string error;
         ImageProcessResult image_result{};
@@ -267,6 +306,7 @@ private:
 
     std::string store_root_;
     std::string staging_root_;
+    std::string data_root_;
     core::ILogger* logger_ = nullptr;
     std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
     std::atomic<MainThreadDispatcher*> dispatcher_{nullptr};
@@ -280,6 +320,7 @@ private:
     std::unordered_map<uint64_t, PendingDialog> pending_dialogs_;
     std::unordered_map<uint64_t, PendingPicker> pending_pickers_;
     std::unordered_map<uint64_t, PendingImage> pending_images_;
+    std::unordered_map<uint64_t, PendingUpdate> pending_updates_;
     KeyEventHandler key_event_handler_;
     bool window_block_touch_ = false;
     bool window_block_back_ = false;

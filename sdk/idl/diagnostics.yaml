@@ -1,0 +1,196 @@
+# ArkModLoader SDK Contract IDL — Domain: diagnostics
+# Authoritative source for C-ABI header, LuaLS stubs, API docs & parity checks.
+
+domain: diagnostics
+summary: "First-Party Launch Diagnostics, OS Crash Collection & Resumable Report Uploader"
+stability: stable
+c_api:
+  header: ark_diagnostics_api.h
+  guard: ARK_DIAGNOSTICS_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  mod_id: ark
+  api_name: diagnostics
+  version: "1.0"
+  declarations:
+    - kind: macro
+      name: ARK_DIAGNOSTICS_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_DIAGNOSTICS_API_NAME
+      value: "\"diagnostics\""
+    - kind: macro
+      name: ARK_DIAGNOSTICS_API_VERSION
+      value: "0x00010000u"
+    - kind: struct
+      name: ArkDiagnosticsStatus
+      fields:
+        - name: struct_size
+          type: uint32_t
+        - name: pending_count
+          type: uint32_t
+        - name: auto_upload
+          type: uint8_t
+        - name: previous_crash_detected
+          type: uint8_t
+        - name: safe_mode
+          type: uint8_t
+        - name: upload_in_flight
+          type: uint8_t
+        - name: session_id
+          type: char
+          array: "40"
+        - name: previous_session_id
+          type: char
+          array: "40"
+        - name: server_url
+          type: char
+          array: "256"
+        - name: upload_state
+          type: char
+          array: "256"
+        - name: last_export_path
+          type: char
+          array: "512"
+    - kind: api_table
+      name: ArkDiagnosticsAPI
+      methods:
+        - name: get_status
+          return_type: bool
+          params: "ArkDiagnosticsStatus* out_status"
+          lua_equiv: ark.diagnostics.status
+        - name: record_section
+          return_type: bool
+          params: "const char* section, const char* text, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.diagnostics.record
+        - name: export_logs
+          return_type: bool
+          params: "char* out_path, size_t out_path_cap, char* out_notice, size_t out_notice_cap"
+          lua_equiv: ark.diagnostics.export_logs
+        - name: configure_uploader
+          return_type: bool
+          params: "const char* server_url, const char* upload_token, bool auto_upload, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.diagnostics.configure
+        - name: trigger_upload_now
+          return_type: bool
+          params: "char* out_err, size_t out_err_cap"
+          lua_equiv: ark.diagnostics.upload_now
+        - name: queue_crash_report
+          return_type: bool
+          params: "const char* reason, char* out_report_id, size_t out_id_cap, char* out_err, size_t out_err_cap"
+          lua_equiv: ark.diagnostics.queue_report
+lua:
+  codecs:
+    encoders:
+      - name: encode_diagnostics_status
+        source: extensions/diagnostics/diagnostics_lua_bridge.cpp
+        cpp_type: ArkDiagnosticsStatus
+        fields:
+          - [integer, pending_count, pending_count]
+          - [bool, auto_upload, auto_upload]
+          - [bool, previous_crash_detected, previous_crash_detected]
+          - [bool, safe_mode, safe_mode]
+          - [bool, upload_in_flight, upload_in_flight]
+          - [string, session_id, session_id]
+          - [string, previous_session_id, previous_session_id]
+          - [string, server_url, server_url]
+          - [string, upload_state, upload_state]
+          - [string, last_export_path, last_export_path]
+  namespaces:
+    - path: diagnostics
+      since: "1.2"
+      doc: "First-party launch diagnostics, crash log export & resumable HTTPS report uploader"
+      source_files:
+        - extensions/diagnostics/diagnostics_lua_bridge.cpp
+      c_abi_table: ArkDiagnosticsAPI
+      registrations:
+        - id: diagnostics
+          source: extensions/diagnostics/diagnostics_lua_bridge.cpp
+          bridge:
+            ext_expr: "active_extension()"
+            lua_expr: "ext->lua_bridge()"
+            ctx_expr: "ext->mod_context()"
+      functions:
+        - name: status
+          c_fn: lua_diagnostics_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.status() -> table"
+          doc: "Returns current diagnostics session, crash detection, pending queue count, and upload state."
+          c_equiv: ArkDiagnosticsAPI.get_status
+          bind:
+            method: status_snapshot
+            result: encoder
+            encoder: encode_diagnostics_status
+        - name: record
+          c_fn: lua_diagnostics_record
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.record(section: string, text: string) -> boolean, string?"
+          doc: "Appends or writes a diagnostic section log into the active launch session."
+          c_equiv: ArkDiagnosticsAPI.record_section
+          bind:
+            method: record_section
+            args: [[string_view, 1], [string_view, 2]]
+            result: bool_error
+        - name: export_logs
+          c_fn: lua_diagnostics_export_logs
+          capability: ARK_CAP_PLATFORM_UI
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.export_logs() -> boolean, string, string"
+          doc: "Exports previous and current launch logs atomically and copies/notifies the exported file."
+          c_equiv: ArkDiagnosticsAPI.export_logs
+        - name: configure
+          c_fn: lua_diagnostics_configure
+          capability: ARK_CAP_NET_ROUTE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?"
+          doc: "Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag."
+          c_equiv: ArkDiagnosticsAPI.configure_uploader
+          bind:
+            method: configure_uploader
+            args: [[opt_string_view, 1, ""], [opt_string_view, 2, ""], [bool, 3, true]]
+            result: bool_error
+        - name: upload_now
+          c_fn: lua_diagnostics_upload_now
+          capability: ARK_CAP_NET_ROUTE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.upload_now() -> boolean, string?"
+          doc: "Triggers an immediate upload attempt for pending crash reports."
+          c_equiv: ArkDiagnosticsAPI.trigger_upload_now
+          bind:
+            method: trigger_upload_now
+            result: bool_error
+        - name: queue_report
+          c_fn: lua_diagnostics_queue_report
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          signature: "ark.diagnostics.queue_report(reason?: string) -> string|nil, string?"
+          doc: "Snapshots current and previous launch sessions into the pending crash report queue."
+          c_equiv: ArkDiagnosticsAPI.queue_crash_report

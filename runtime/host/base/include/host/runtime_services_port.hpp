@@ -118,6 +118,16 @@ struct RuntimeServicesLifecycleOps {
     bool (*purge_texture_cache)(void* ctx) = nullptr;
 };
 
+struct RuntimeServicesManagerOps {
+    void* ctx = nullptr;
+    bool (*get_crash_status)(void* ctx, ArkCrashStatusSnapshot* out_status) = nullptr;
+    bool (*install_profile_package)(void* ctx, const char* amod_path,
+                                    char* out_err, size_t out_err_cap) = nullptr;
+    bool (*import_mod_archive)(void* ctx, const char* archive_path, const char* display_name,
+                               uint32_t* out_imported_count, char* out_err, size_t out_err_cap) = nullptr;
+    bool (*reload_all)(void* ctx) = nullptr;
+};
+
 /**
  * Domain-free Pure-Virtual Port for Assembling the Frozen `ark:runtime_services` C-ABI Table.
  *
@@ -139,6 +149,7 @@ public:
     virtual void register_audio_ops(const RuntimeServicesAudioOps& ops) noexcept = 0;
     virtual void register_vfs_ops(const RuntimeServicesVfsOps& ops) noexcept = 0;
     virtual void register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept = 0;
+    virtual void register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept = 0;
 };
 
 } // namespace ark::runtime

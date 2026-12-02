@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 4 | **4** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **158/757** functions (20.9%) referenced across `mods_builtin/` + `examples/`; **11/44** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **158/770** functions (20.5%) referenced across `mods_builtin/` + `examples/`; **13/46** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -55,6 +55,8 @@
 | `ark.modes` | `extension` | **0** | 1996 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `ark.replay` | `extension` | **0** | 1996 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `ark.world` | `extension` | **0** | 1966 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ark.diagnostics` | `extension` | **0** | 655 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ark.updater` | `extension` | **0** | 583 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `platform_bridge` | `kernel` | **0** | 54 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `vfs` | `kernel` | **0** | 54 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
@@ -105,6 +107,8 @@
 | `ark.hooks` | `core` | 10 | 0/10 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
 | `ark.mods` | `core` | 9 | 0/9 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `data`, `mod_discovery` |
 | `ark.registry` | `core` | 9 | 0/9 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
+| `ark.updater` | `updater` | 7 | 0/7 (0%) | **0** | 583 | 0 | 0 | 0 | 0 | 0 | `ark.updater` |
+| `ark.diagnostics` | `diagnostics` | 6 | 0/6 (0%) | **0** | 655 | 0 | 0 | 0 | 0 | 0 | `ark.diagnostics` |
 | `ark.events` | `core` | 6 | 6/6 (100%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark` | `core` | 4 | 3/4 (75%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark.json` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
@@ -136,6 +140,8 @@
 | `ark:vfs` | `ark_host_vfs_api.h` | 11 | **0** | 54 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `vfs` |
 | `ark:capabilities` | `ark_capabilities_api.h` | 8 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
 | `ark:binding` | `ark_host_binding_api.h` | 7 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
+| `ark:diagnostics` | `ark_diagnostics_api.h` | 0 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ark:updater` | `ark_updater_api.h` | 0 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ## 5. Struct-Offset Concentration & Reduction Targets (Inputs for M12.6 & M12.10)
 

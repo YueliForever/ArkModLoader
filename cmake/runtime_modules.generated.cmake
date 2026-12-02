@@ -12,6 +12,7 @@ function(ark_define_infra_libraries)
         SOURCES
             runtime/data/amod_package.cpp
             runtime/data/atomic_document_store.cpp
+            runtime/data/package_repackager.cpp
             runtime/data/zip_archive.cpp
         PUBLIC_LINKS ark_fabric
         EXTRA_LINKS ark_miniz
@@ -490,5 +491,6 @@ function(ark_define_composition_libraries)
         PUBLIC_COMPILE_DEFINITIONS
             "ARK_EXT_PRESENTATION=$<BOOL:${ARK_EXT_PRESENTATION}>"
             "ARK_EXT_PLAY=$<BOOL:${ARK_EXT_PLAY}>"
+            "ARK_EXT_OPS=$<BOOL:${ARK_EXT_OPS}>"
     )
 endfunction()

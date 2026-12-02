@@ -1,6 +1,6 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `1.2.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。
+> 提示：ArkModLoader 当前处于 `1.3.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。
 
 仓库提供了 Lua 和 C++ 两个最小模板，加载和切换场景时会输出日志。Lua 模板可直接复制到测试设备目录；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 SDK 的 Mod。
 

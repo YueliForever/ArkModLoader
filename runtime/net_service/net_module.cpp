@@ -87,7 +87,7 @@ public:
     }
 
     bool install_hooks(RuntimeContext& ctx) override {
-        if (!ctx.has_rtti() || !ctx.inline_hooks_available || !deps().hook_facet) return true;
+        if (ctx.safe_mode || !ctx.has_rtti() || !ctx.inline_hooks_available || !deps().hook_facet) return true;
         return net_service_->install_native_observer(*ctx.image, deps().hook_facet->hook_registry(), ctx.logger);
     }
 

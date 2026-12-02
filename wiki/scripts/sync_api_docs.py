@@ -190,9 +190,9 @@ end
     },
     {
         "file": "lua-system-net.md",
-        "title": "Lua SDK：平台、网络、IPC 与管理器",
-        "intro": "涵盖 Android 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。",
-        "namespaces": ["platform", "net", "ipc", "manager"],
+        "title": "Lua SDK：平台、网络、更新诊断、IPC 与管理器",
+        "intro": "涵盖 Android/iOS 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、可选第一方诊断日志与崩溃上报（`ark.diagnostics`）、可选第一方 Ed25519 签名社区自更新（`ark.updater`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。",
+        "namespaces": ["platform", "net", "diagnostics", "updater", "ipc", "manager"],
         "example": """```lua
 -- 检测当前连接的服务器类型（official / community / offline）
 local srv = ark.net.server_info()
@@ -246,14 +246,16 @@ C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
     },
     {
         "file": "c-abi-extensions.md",
-        "title": "C-ABI v2.0：第一方扩展接口表 (5 表)",
-        "intro": "6 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 5 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost），第三方原生 Mod 可直接导入复用。",
+        "title": "C-ABI v2.0：第一方扩展接口表 (7 表)",
+        "intro": "8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。",
         "domains": [
             "live_art",
             "partners",
             "story_vn",
             "modes",
             "replay",
+            "diagnostics",
+            "updater",
         ],
     },
 ]

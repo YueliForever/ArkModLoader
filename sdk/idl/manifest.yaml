@@ -31,4 +31,6 @@ modules:
   - modes.yaml
   - replay.yaml
   - net.yaml
+  - diagnostics.yaml
+  - updater.yaml
   - lua_services.yaml

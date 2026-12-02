@@ -6,6 +6,11 @@
 
 ---
 
+## [1.3.0-alpha] — 2026-12-02
+
+- **可选网络运维第一方扩展组（`ops`：`ark.diagnostics` & `ark.updater`）**。新增独立 C-ABI v2.0 扩展 `libark_diagnostics_ext.{so,dylib}`（双会话启动追踪、CrashGuard + Android `logcat`/`ApplicationExitInfo` + iOS `OSLogStore`/`MetricKit` 崩溃采集、本地日志原子导出/分享、128 KiB 断点续传 HTTPS 上报）与 `libark_updater_ext.{so,dylib}`（Fail-Closed Ed25519 验签社区发布清单、L1 `.amod`/Profile 零重打包热更新、L2 本机流式重打包：Android 16KB 对齐 + 纯 Java APK Signature v2 重签安装、iOS 剥离签名与 `ALTBundleIdentifier` 归一化生成未签名 IPA 并支持分享/回环交接）；两者均完全可选（`-DARK_EXT_OPS=OFF` 或打包期省略均不影响主程序与其他模块），并在 CrashGuard 安全模式下保持激活（除非自身触发隔离）。
+- **Android 打包器默认改包名与按需裁剪**。`tools/patcher/ark_patcher.py patch` 默认将 Android 包名改为 `gem.arc.aml`（国服 `gem.arc.aml.cn`）以免覆盖官方客户端，同步更新 `AndroidManifest.xml`、`resources.arsc`、`res/xml/*.xml` 并保持 DEX/JNI 类名不变；未附带 `libark_updater_ext.so` 时不注入 `REQUEST_INSTALL_PACKAGES` 权限，也不在 Bridge DEX 中编入 `ArkApkUpdater`。新增零依赖社区发布清单签名脚本 `tools/release_packager.py`，并在 README 与 Wiki 新增客户端配置与自建更新源/崩溃接收服务器搭建指南。
+
 ## [1.2.0-alpha] — 2026-12-02
 
 - **动态立绘与全景主题示例**。在 [`examples/ark.theme.gemini_hakimi`](examples/ark.theme.gemini_hakimi/) 新增综合视觉主题与动态搭档示例 Mod（覆盖 VFS 贴图/主题、`ark.theme` / `ark.i18n` 文案、`ark.live_art` 分层动态搭档、FMOD 原声点击语音与实时选歌难度锐评）。`ark.live_art` 扩展支持主菜单搭档容器自动识别与持续延迟挂载、姿态镜像子节点存活校验；同步修正 `ark.partners` 扩展 `BackgroundCharacter` 虚表钩子返回值签名。

@@ -26,6 +26,7 @@
 ---@field catalog ark.catalog
 ---@field chart_pipeline ark.chart_pipeline
 ---@field charts ark.charts
+---@field diagnostics ark.diagnostics
 ---@field events ark.events
 ---@field fx ark.fx
 ---@field game ark.game
@@ -58,6 +59,7 @@
 ---@field theme ark.theme
 ---@field ui ark.ui
 ---@field unlocks ark.unlocks
+---@field updater ark.updater
 ---@field vfs ark.vfs
 ---@field world ark.world
 ark = {}
@@ -615,6 +617,46 @@ ark.charts = {}
 ---@param ... any
 ---@return any
 function ark.charts.register(...) end
+
+---First-party launch diagnostics, crash log export & resumable HTTPS report uploader (since 1.2)
+---@class ark.diagnostics
+ark.diagnostics = {}
+
+---Returns current diagnostics session, crash detection, pending queue count, and upload state.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.diagnostics.status(...) end
+
+---Appends or writes a diagnostic section log into the active launch session.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.diagnostics.record(...) end
+
+---Exports previous and current launch logs atomically and copies/notifies the exported file.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_PLATFORM_UI]
+---@param ... any
+---@return any
+function ark.diagnostics.export_logs(...) end
+
+---Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---@param ... any
+---@return any
+function ark.diagnostics.configure(...) end
+
+---Triggers an immediate upload attempt for pending crash reports.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---@param ... any
+---@return any
+function ark.diagnostics.upload_now(...) end
+
+---Snapshots current and previous launch sessions into the pending crash report queue.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.diagnostics.queue_report(...) end
 
 ---Lifecycle, scene, note judgement, and per-frame event hooks (since 0.1)
 ---@class ark.events
@@ -3987,6 +4029,52 @@ function ark.unlocks.record_progress(...) end
 ---@param ... any
 ---@return any
 function ark.unlocks.list_rules(...) end
+
+---First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) (since 1.2)
+---@class ark.updater
+ark.updater = {}
+
+---Returns current updater state, available release metadata, progress, and last status message.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.updater.status(...) end
+
+---Configures release manifest URL, Ed25519 publisher public key, optional mirror prefix, and iOS handoff mode.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---@param ... any
+---@return any
+function ark.updater.configure(...) end
+
+---Configures Android APK signing keystore or unsigned export mode for L2 self-updates.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_FILE_IMPORT]
+---@param ... any
+---@return any
+function ark.updater.configure_android_signing(...) end
+
+---Fetches the release manifest and its Ed25519 signature, verifies authenticity, and evaluates available updates.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---@param ... any
+---@return any
+function ark.updater.check(...) end
+
+---Verifies a raw release-manifest.json blob against its Ed25519 signature and stages it as the active update candidate.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.updater.verify_manifest(...) end
+
+---Downloads verified artifacts and applies L1 hot-updates and/or L2 on-device APK/IPA repackaging.
+---[stability=stable, tier=standard, thread=any, since=1.2, cap=ARK_CAP_NET_ROUTE]
+---@param ... any
+---@return any
+function ark.updater.apply(...) end
+
+---Deletes temporary staged downloads and exported update packages, returning the number of removed files.
+---[stability=stable, tier=standard, thread=any, since=1.2]
+---@param ... any
+---@return any
+function ark.updater.cleanup(...) end
 
 ---Virtual file system asset mounting and resolution (since 0.1)
 ---@class ark.vfs

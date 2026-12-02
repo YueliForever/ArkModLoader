@@ -136,10 +136,17 @@ void RuntimeHost::load_first_party_extensions() {
     }
 
     const bool safe_mode = runtime_ctx_.safe_mode || (crash_guard_ && crash_guard_->in_safe_mode());
+    std::vector<core::ModManifest> candidates;
     if (safe_mode) {
         std::unordered_set<std::string> seen_ids;
         for (const auto& manifest : first_party_extensions_) {
             if (manifest.id.empty() || !seen_ids.insert(manifest.id).second) continue;
+            // Ops extensions (diagnostics & updater) stay active in Safe Mode so users
+            // can still export crash logs and pull recovery updates, unless individually quarantined.
+            if (manifest.extension_group == "ops") {
+                candidates.push_back(manifest);
+                continue;
+            }
             NativeExtensionPreflightResult pre{};
             pre.state = ModuleActivationState::DegradedSafeMode;
             pre.error = "Skipped in CrashGuard Safe Mode";
@@ -151,7 +158,11 @@ void RuntimeHost::load_first_party_extensions() {
                                      "' skipped before load: Skipped in CrashGuard Safe Mode");
             }
         }
-        return;
+        if (candidates.empty()) {
+            return;
+        }
+    } else {
+        candidates = first_party_extensions_;
     }
 
     auto* registry = modules_.service<IRegistryPort>();
@@ -159,7 +170,7 @@ void RuntimeHost::load_first_party_extensions() {
     const core::SemVer loader_api_ver = core::ModManifest::current_loader_api_version();
 
     std::unordered_map<std::string, std::string> unavailable_reasons;
-    const auto topo = resolve_extension_load_order(first_party_extensions_, modules_);
+    const auto topo = resolve_extension_load_order(candidates, modules_);
     for (const auto& [bad_manifest, reason] : topo.rejected) {
         unavailable_reasons[bad_manifest.id] = reason;
         NativeExtensionPreflightResult pre{};
