@@ -17,6 +17,7 @@
 #include "ark/core/hal.hpp"
 #include "ark/core/rtti_resolver.hpp"
 #include "ark/core/signature_resolver.hpp"
+#include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
 #include "audio_service/audio_port.hpp"
 #include "chart_service/aff_document.hpp"
@@ -125,6 +126,13 @@ public:
     [[nodiscard]] LiveGameplayState read_state() const override;
     [[nodiscard]] int32_t current_time_ms() const override;
     [[nodiscard]] float current_hp() const override;
+    [[nodiscard]] ArkGameplayGaugeContext read_gauge_context() const override;
+    bool set_next_launch_gauge_override(const ArkGameplayGaugeContext& override_ctx) override;
+    void clear_gauge_override() override;
+    void on_before_game_scene_init(void* game_scene);
+    void on_after_game_scene_init(void* game_scene);
+    void set_mock_gauge_context_for_test(std::optional<ArkGameplayGaugeContext> ctx);
+    [[nodiscard]] std::optional<ArkGameplayGaugeContext> active_gauge_override_for_test() const;
     [[nodiscard]] std::optional<float> track_depth_at(int32_t time_ms, int32_t group,
                                                      int32_t reference_ms) const;
 
@@ -136,6 +144,7 @@ public:
     [[nodiscard]] ArkNodeHandle track_layer_handle() const override;
 
     /* Live RTTI note/event classification, 3D Camera::project, rewind/launcher & hot-rebuild bindings */
+    void bind_game_image(const core::IBinaryImage& image) noexcept;
     void bind_note_vtables(const core::RttiResolver& resolver);
     void bind_visual_vtables(const core::RttiResolver& resolver);
     void bind_rewind_runtime(const core::IBinaryImage& image, const core::RttiResolver& resolver);
@@ -466,6 +475,18 @@ private:
     uintptr_t scene_ctrl_event_vt_ = 0;
     uintptr_t visual_handler_vt_ = 0;
     uintptr_t score_state_vt_ = 0;
+    uintptr_t image_base_ = 0;
+
+    /* Replay / sandbox partner, skill-seal & gauge mode override state (never persisted to UserDefault) */
+    std::optional<ArkGameplayGaugeContext> pending_gauge_override_;
+    std::optional<ArkGameplayGaugeContext> active_gauge_override_;
+    std::optional<ArkGameplayGaugeContext> mock_gauge_ctx_;
+    bool has_saved_native_gauge_state_ = false;
+    void* saved_native_selected_char_ = nullptr;
+    bool saved_native_skill_sealed_ = false;
+
+    bool apply_native_partner_and_skill_locked(const ArkGameplayGaugeContext& ov) noexcept;
+    void restore_native_partner_and_skill_locked() noexcept;
 
     CameraResetFn cam_reset_cb_;
     ApplyCameraEventFn apply_cam_cb_;

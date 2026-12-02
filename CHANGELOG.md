@@ -6,6 +6,21 @@
 
 ---
 
+## [1.3.1-alpha] — 2026-12-02
+
+启用全部第一方独立扩展的配置面板与管理入口，并集中修复第一方扩展（`ark.mod_manager`、`ark.modes`、`ark.replay`、`ark.live_art`、`ark.diagnostics`、`ark.updater`）与游玩/输入运行时中残存的缺陷：
+
+- **第一方扩展配置面板启用与 Mod 管理器可见性控制（`ark.mod_manager` v1.1.0）**。内置 Mod 管理器新增「第一方扩展显示」配置分类，支持逐一控制各已加载第一方扩展在 Mod 列表中的显示/隐藏状态，并自动为所有已激活且声明配置页的第一方扩展暴露原生配置入口；同步补全并修复 `ark.diagnostics`、`ark.updater`、`ark.live_art`、`ark.modes`、`ark.replay` 的配置项注册与持久化回调。
+- **Autoplay 游玩表现与离线沙箱（`NOT SAVED`）修复**。修复 `AdvancedInputService` 在 Autoplay 下不会自动触发 Tap / ArcTap 判定、以及 Hold / Arc 漏过判定线后方且连接 Arc 断裂未按整体呈现的问题；确保启用 Autoplay 或回放模式时在 `OnlineSyncIsolator` 与成绩状态上可靠锁存 `NOT SAVED`。
+- **游玩模式扩展（`ark.modes`）修饰符与谱面管线修复**。`ChartCompilationService` 在 `on_init()` 导出 `ark:chart_pipeline`（`ArkChartPipelineAPI` 增量升级至 v1.1，新增 `register_aff_preprocessor` 与 `register_sky_ranges`），修复 **Mirror**、**Random**、**S-Random** 轨道随机失效的问题；新增内置 **天地翻转（Sky Flip，`ark:sky_flip`）** 修饰符；按 Arcaea 实际轨道深度（`kLaneFarZ = -8700.0`）重新校准 **上隐（Sudden+）** 与 **下隐（Hidden+）** 遮罩区间并保存恢复基线透明度，修复上隐无效的问题。
+- **回放扩展（`ark.replay`）真实记录回放、管理界面、暂停修复与搭档血条重建**。
+  - **真实记录回放**：`ArkInputPipelineAPI` 升级至 v1.2（新增 `ArkReplayJudgeEvent`、`start_replay_playback`、`seek_replay_playback`、`stop_replay_playback`），回放播放时直接按录制好的逐键判定时间轴（`tick_replay_playback`）还原当年真实击打、偏差与断连，不再错误退化为 Autoplay 全连。
+  - **暂停键与返回键修复**：移除播放回放时对全局游戏输入的粗暴屏蔽，改为在 `AdvancedInputService` 挂钩 `InputPipeline::touch_start` 并在回放期仅抑制游玩判定输入（`touch_start` / `touch_move_active` / `on_touch_begin`），确保原生暂停按钮、暂停菜单、返回键与 Mod 管理器面板在回放中完全可交互。
+  - **回放管理设置页**：`ArkRuntimeServicesAPI` 升级至 v1.6（新增 `settings_ui_refresh`、`settings_ui_go_back`、`settings_ui_close`），在 `ark.replay` 配置页新增回放管理器，支持浏览全部本地 `.arkrep` 录像的基本信息（曲目、难度、分数、准确率、搭档与血条），并一键 **播放回放 / 设为幽灵（Ghost）/ 删除**。
+  - **搭档、技能与血条模式记录与重建（`.arkrep` v2）**：`ArkGameplayAPI` 升级至 v1.5（新增 `ArkGameplayGaugeContext`、`get_gauge_context`、`set_next_launch_gauge_override`、`clear_gauge_override`），在录制时保存实际生效的搭档 ID、技能封锁/激活状态与血条模式（Normal / Easy / Hard / Tempest / Fatalis 等，向下兼容 v1 录像），并在回放启动时通过 `GameScene::init` 虚表钩子在内存中临时重建对应搭档、技能与血条表现（退出后自动还原，不修改用户持久化存档）。同步修正 Hard / Tempest / Fatalis 血条在归零（Track Lost）时的 `cleared` 判定。
+- **iOS 打包器默认修改 Bundle ID（`gem.arc.aml`）**。`tools/patcher/ark_patcher.py patch-ipa` 与 Android 打包器保持一致，默认将 `Info.plist` 中的 `CFBundleIdentifier` 重命名为 `gem.arc.aml`（国服 `.cn` 为 `gem.arc.aml.cn`，并同步清理历史 `ALTBundleIdentifier` 与重写嵌套 `PlugIns/` / `Watch/` 扩展前缀），以免与官方客户端冲突；支持 `--bundle-id <id>` 自定义或 `--keep-bundle-id` 显式保留原标识。
+- **编译警告清理与文档/Wiki 同步**。清理测试中的 `-Wrange-loop-construct` 与 `-Wmissing-field-initializers` 警告，同步更新双端 SDK 生成产物、`README.md` 与中文 VitePress Wiki。
+
 ## [1.3.0-alpha] — 2026-12-02
 
 - **可选网络运维第一方扩展组（`ops`：`ark.diagnostics` & `ark.updater`）**。新增独立 C-ABI v2.0 扩展 `libark_diagnostics_ext.{so,dylib}`（双会话启动追踪、CrashGuard + Android `logcat`/`ApplicationExitInfo` + iOS `OSLogStore`/`MetricKit` 崩溃采集、本地日志原子导出/分享、128 KiB 断点续传 HTTPS 上报）与 `libark_updater_ext.{so,dylib}`（Fail-Closed Ed25519 验签社区发布清单、L1 `.amod`/Profile 零重打包热更新、L2 本机流式重打包：Android 16KB 对齐 + 纯 Java APK Signature v2 重签安装、iOS 剥离签名与 `ALTBundleIdentifier` 归一化生成未签名 IPA 并支持分享/回环交接）；两者均完全可选（`-DARK_EXT_OPS=OFF` 或打包期省略均不影响主程序与其他模块），并在 CrashGuard 安全模式下保持激活（除非自身触发隔离）。

@@ -521,25 +521,44 @@ class ToolsSelfTestSuite(unittest.TestCase):
             with self.assertRaises(ValueError):
                 macho_ipa.inject_dylib_into_macho(enc_exe, "@rpath/libarkloader.dylib")
 
-            # Synthetic IPA end-to-end patch & verify
+            # Default iOS bundle ID derivation & validation (mirrors Android gem.arc.aml / gem.arc.aml.cn)
+            self.assertEqual(macho_ipa.derive_aml_bundle_id("moe.low.arc"), "gem.arc.aml")
+            self.assertEqual(macho_ipa.derive_aml_bundle_id("moe.low.arc.cn"), "gem.arc.aml.cn")
+            self.assertEqual(macho_ipa.derive_aml_bundle_id("com.example.game"), "gem.arc.aml")
+            self.assertEqual(macho_ipa.derive_aml_bundle_id("gem.arc.aml"), "gem.arc.aml")
+            self.assertEqual(macho_ipa.derive_aml_bundle_id("gem.arc.aml.cn"), "gem.arc.aml.cn")
+            with self.assertRaises(ValueError):
+                macho_ipa.validate_target_bundle_id("moe.low.arc")
+            macho_ipa.validate_target_bundle_id("gem.arc.aml")
+            macho_ipa.validate_target_bundle_id("moe.low.arc", allow_official=True)
+
+            # Synthetic IPA end-to-end patch & verify (including default bundle ID rename & nested appex rewrite)
             orig_ipa = tmp / "orig.ipa"
             out_ipa = tmp / "patched-unsigned.ipa"
             exe_bytes = make_synthetic_macho(filetype=macho_ipa.MH_EXECUTE, cryptid=0, add_code_sig=True)
             plist_bytes = plistlib.dumps({
                 "CFBundleExecutable": "Arc-mobile",
                 "CFBundleIdentifier": "moe.low.arc.test",
+                "ALTBundleIdentifier": "moe.low.arc.test",
                 "CFBundleShortVersionString": "7.3.1",
                 "CFBundleVersion": "1",
+            }, fmt=plistlib.FMT_BINARY)
+            appex_plist_bytes = plistlib.dumps({
+                "CFBundleExecutable": "NotifExt",
+                "CFBundleIdentifier": "moe.low.arc.test.notif",
+                "WKCompanionAppBundleIdentifier": "moe.low.arc.test",
             }, fmt=plistlib.FMT_BINARY)
             with zipfile.ZipFile(orig_ipa, "w") as zf:
                 zf.writestr("Payload/Arc-mobile.app/Info.plist", plist_bytes)
                 zf.writestr("Payload/Arc-mobile.app/Arc-mobile", exe_bytes)
+                zf.writestr("Payload/Arc-mobile.app/PlugIns/Notif.appex/Info.plist", appex_plist_bytes)
                 zf.writestr("Payload/Arc-mobile.app/_CodeSignature/CodeResources", b"stale")
                 zf.writestr("Payload/Arc-mobile.app/SC_Info/Arc-mobile.sinf", b"stale")
 
             rc = macho_ipa.cmd_patch_ipa(orig_ipa, loader, [ext], out_ipa, enable_static_bridge=False)
             self.assertEqual(rc, 0)
             info = macho_ipa.inspect_ipa(out_ipa)
+            self.assertEqual(info["bundle_id"], "gem.arc.aml")
             self.assertIn("@rpath/libarkloader.dylib", info["injected_dylibs"])
             self.assertIn("@executable_path/Frameworks", info["rpaths"])
             self.assertEqual(info["frameworks_dylibs"], ["libark_demo_ext.dylib", "libarkloader.dylib"])
@@ -548,6 +567,25 @@ class ToolsSelfTestSuite(unittest.TestCase):
             self.assertTrue(info["file_sharing"])
             self.assertTrue(info["document_browser"])
             self.assertFalse(info["static_bridge"]["present"])
+            with zipfile.ZipFile(out_ipa, "r") as zf:
+                out_plist = plistlib.loads(zf.read("Payload/Arc-mobile.app/Info.plist"))
+                self.assertNotIn("ALTBundleIdentifier", out_plist)
+                out_appex = plistlib.loads(zf.read("Payload/Arc-mobile.app/PlugIns/Notif.appex/Info.plist"))
+                self.assertEqual(out_appex["CFBundleIdentifier"], "gem.arc.aml.notif")
+                self.assertEqual(out_appex["WKCompanionAppBundleIdentifier"], "gem.arc.aml")
+
+            # Verify --keep-bundle-id preserves original identifier and --bundle-id rejects official 'low'
+            out_keep_ipa = tmp / "patched-keep-bid.ipa"
+            self.assertEqual(
+                macho_ipa.cmd_patch_ipa(orig_ipa, loader, [ext], out_keep_ipa, enable_static_bridge=False, keep_bundle_id=True),
+                0,
+            )
+            self.assertEqual(macho_ipa.inspect_ipa(out_keep_ipa)["bundle_id"], "moe.low.arc.test")
+            out_bad_ipa = tmp / "patched-bad-bid.ipa"
+            self.assertNotEqual(
+                macho_ipa.cmd_patch_ipa(orig_ipa, loader, [ext], out_bad_ipa, enable_static_bridge=False, bundle_id="moe.low.arc"),
+                0,
+            )
 
             # AOT Static Bridge: ARM64 relocator + Mach-O __ARK_TEXT/__ARK_DATA injection & __LINKEDIT shift
             reloc_plain = macho_ipa.relocate_arm64_insn(0xA9BE4FF4, 0x100004000, 0x100008000)

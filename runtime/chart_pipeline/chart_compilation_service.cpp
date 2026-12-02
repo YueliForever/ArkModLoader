@@ -692,14 +692,6 @@ void hooked_arctap_position(void* render, const float* pos, uintptr_t a2, uintpt
     }
 }
 
-void multiply_cocos_node_opacity(void* node, float factor, const bindings::ResolvedBindings& b) noexcept {
-    if (!node) return;
-    const bindings::CocosNodeView nview(node, b);
-    const uint8_t cur = nview.get_opacity();
-    const float scaled = std::clamp(static_cast<float>(cur) * factor, 0.0f, 255.0f);
-    nview.set_opacity(static_cast<uint8_t>(scaled));
-}
-
 } // namespace
 
 ArkTimingGroupProps ChartCompilationService::parse_standard_timinggroup_attrs(
@@ -880,6 +872,16 @@ void ChartCompilationService::init_exported_api_table() {
             svc->destroy_synthetic_ast(ast);
         }
     };
+    const auto chart_pipeline_register_aff_preprocessor = [](const char* mod, int32_t priority,
+                                                             ArkAffPreprocessFn fn, void* ud) -> uint64_t {
+        auto* svc = pipeline_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod) ? svc->register_native_aff_preprocessor(mod, priority, fn, ud) : 0;
+    };
+    const auto chart_pipeline_register_sky_ranges = [](const char* mod,
+                                                       ArkSkyRangesFn fn, void* ud) -> uint64_t {
+        auto* svc = pipeline_hook_state().instance.load(std::memory_order_acquire);
+        return (svc && mod) ? svc->register_native_sky_ranges(mod, fn, ud) : 0;
+    };
 
     exported_api_ = idl::make_ArkChartPipelineAPI(
         chart_pipeline_is_ready,
@@ -903,7 +905,16 @@ void ChartCompilationService::init_exported_api_table() {
         chart_pipeline_inject_timing_events,
         chart_pipeline_resolve_note_position,
         chart_pipeline_parse_synthetic_aff,
-        chart_pipeline_destroy_synthetic_ast);
+        chart_pipeline_destroy_synthetic_ast,
+        chart_pipeline_register_aff_preprocessor,
+        chart_pipeline_register_sky_ranges);
+}
+
+bool ChartCompilationService::export_to_mod_bus(core::ModBus& mod_bus) {
+    pipeline_hook_state().instance.store(this, std::memory_order_release);
+    if (mod_bus_ == &mod_bus) return true;
+    mod_bus_ = &mod_bus;
+    return idl::export_api(*mod_bus_, exported_api_);
 }
 
 bool ChartCompilationService::install(const core::IBinaryImage& image,
@@ -969,9 +980,8 @@ bool ChartCompilationService::install(const core::IBinaryImage& image,
     st.read_float_addr.store(token_read_float_addr_, std::memory_order_release);
     st.expect_addr.store(token_expect_addr_, std::memory_order_release);
 
-    mod_bus_ = mod_bus;
-    if (mod_bus_) {
-        idl::export_api(*mod_bus_, exported_api_);
+    if (mod_bus) {
+        (void)export_to_mod_bus(*mod_bus);
     }
 
     if (!registry.is_inline_hooking_available()) {
@@ -1056,6 +1066,7 @@ void ChartCompilationService::uninstall() {
     {
         std::lock_guard lock(mutex_);
         ast_pending_carriers_.clear();
+        saved_opacity_baselines_.clear();
     }
 
     auto& st = pipeline_hook_state();
@@ -1293,6 +1304,49 @@ uint64_t ChartCompilationService::register_native_note_opacity_hook(std::string_
     const uint64_t h = next_handle_++;
     opacity_hooks_.push_back({h, std::string(mod_id), fn, user_data});
     return h;
+}
+
+uint64_t ChartCompilationService::register_native_aff_preprocessor(std::string_view mod_id,
+                                                                   int32_t priority,
+                                                                   ArkAffPreprocessFn fn,
+                                                                   void* user_data) {
+    if (mod_id.empty() || !fn) return 0;
+    return register_aff_preprocess(mod_id, priority, [fn, user_data](std::string_view input) -> std::optional<std::string> {
+        std::string out;
+        bool wrote = false;
+        struct WriteCtx {
+            std::string* out;
+            bool* wrote;
+        } ctx{&out, &wrote};
+        const auto writer = [](const char* data, size_t len, void* raw_ctx) -> bool {
+            auto* w = static_cast<WriteCtx*>(raw_ctx);
+            if (!w || !w->out || !w->wrote || !data || len == 0 || len > (16u * 1024u * 1024u)) return false;
+            w->out->assign(data, len);
+            *w->wrote = true;
+            return true;
+        };
+        if (fn(input.data(), input.size(), writer, &ctx, user_data) && wrote) {
+            return out;
+        }
+        return std::nullopt;
+    });
+}
+
+uint64_t ChartCompilationService::register_native_sky_ranges(std::string_view mod_id,
+                                                             ArkSkyRangesFn fn,
+                                                             void* user_data) {
+    if (mod_id.empty() || !fn) return 0;
+    return register_sky_ranges(mod_id, [fn, user_data](const ChartPrepareSummary& chart) -> std::vector<ChartTimeRange> {
+        ArkChartTimeRange buf[64]{};
+        const size_t n = std::min<size_t>(
+            fn(chart.song_id.c_str(), chart.last_note_ms, buf, 64u, user_data), 64u);
+        std::vector<ChartTimeRange> out;
+        out.reserve(n);
+        for (size_t i = 0; i < n; ++i) {
+            out.push_back(ChartTimeRange{buf[i].start_ms, buf[i].end_ms});
+        }
+        return out;
+    });
 }
 
 uint64_t ChartCompilationService::register_lua_directive(std::string_view mod_id,
@@ -2070,6 +2124,65 @@ void ChartCompilationService::forget_chart_locked(void* logic_chart) {
         }
         chart_owned_notes_.erase(it);
     }
+    saved_opacity_baselines_.clear();
+}
+
+void ChartCompilationService::apply_node_opacity_tracked(void* node,
+                                                         float factor,
+                                                         bool control_visibility,
+                                                         const bindings::ResolvedBindings& b) {
+    if (!node) return;
+    const bindings::CocosNodeView nview(node, b);
+    const uint8_t cur_op = nview.get_opacity();
+    const bool cur_vis = nview.visible();
+
+    if (factor >= 0.999f) {
+        std::optional<SavedOpacityState> saved;
+        {
+            std::lock_guard lock(mutex_);
+            if (auto it = saved_opacity_baselines_.find(node); it != saved_opacity_baselines_.end()) {
+                saved = it->second;
+                saved_opacity_baselines_.erase(it);
+            }
+        }
+        if (saved) {
+            if (cur_op == saved->last_written_opacity) {
+                nview.set_opacity(saved->original_opacity);
+            }
+            if (control_visibility && cur_vis == saved->last_written_visible) {
+                nview.set_visible(saved->original_visible);
+            }
+        }
+        return;
+    }
+
+    SavedOpacityState st{};
+    {
+        std::lock_guard lock(mutex_);
+        if (saved_opacity_baselines_.size() > 16384u) {
+            saved_opacity_baselines_.clear();
+        }
+        auto it = saved_opacity_baselines_.find(node);
+        if (it == saved_opacity_baselines_.end()) {
+            st.original_opacity = cur_op;
+            st.original_visible = cur_vis;
+        } else {
+            st = it->second;
+            if (cur_op != st.last_written_opacity) st.original_opacity = cur_op;
+            if (control_visibility && cur_vis != st.last_written_visible) st.original_visible = cur_vis;
+        }
+        const float scaled = std::clamp(static_cast<float>(st.original_opacity) * factor, 0.0f, 255.0f);
+        const auto next_op = static_cast<uint8_t>(std::lround(scaled));
+        const bool next_vis = control_visibility ? (st.original_visible && next_op > 1u) : cur_vis;
+        st.last_written_opacity = next_op;
+        st.last_written_visible = next_vis;
+        saved_opacity_baselines_[node] = st;
+    }
+
+    nview.set_opacity(st.last_written_opacity);
+    if (control_visibility) {
+        nview.set_visible(st.last_written_visible);
+    }
 }
 
 void ChartCompilationService::on_ast_destroyed(void* ast_chart) {
@@ -2171,12 +2284,14 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
 
     ChartLowerHiddenRule rule{};
     std::vector<OpacityHookEntry> snap;
+    bool has_saved = false;
     {
         std::lock_guard lock(mutex_);
         if (auto it = note_lower_hidden_rules_.find(logic_note); it != note_lower_hidden_rules_.end()) {
             rule = it->second;
         }
         snap = opacity_hooks_;
+        has_saved = !saved_opacity_baselines_.empty();
     }
     if (!rule.enabled && snap.empty()) return;
 
@@ -2198,23 +2313,44 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
             if (std::isfinite(f)) factor *= std::clamp(f, 0.0f, 1.0f);
         }
     }
-    if (factor >= 0.999f) return;
-
-    if (note_kind != 2) {
-        multiply_cocos_node_opacity(render_note, factor, b);
+    if (factor >= 0.999f && !has_saved) return;
+    if (note_kind == 2) {
+        // Solid Arc (voidType == 0): apply tracked opacity/visibility across mesh children + head/cap
+        if (bindings::LogicArcNoteView(logic_note, b).void_type() != 0) return;
+        const bindings::RenderNoteView rview(render_note, b);
+        const bool hide_when_zero = (factor <= 0.01f || factor >= 0.999f);
+        if (const auto mesh = rview.arc_mesh_child()) {
+            const auto* children = static_cast<const RawPtrVec*>(mesh.get_children_vector());
+            size_t child_count = 0;
+            if (children && safe_ptr_vec_count(*children, child_count)) {
+                for (size_t i = 0; i < child_count; ++i) {
+                    apply_node_opacity_tracked(children->begin[i], factor, hide_when_zero, b);
+                }
+            }
+        }
+        if (const auto head = rview.arc_head_node()) {
+            apply_node_opacity_tracked(head.raw(), factor, hide_when_zero, b);
+        }
+        if (const auto cap = rview.arc_cap_sprite()) {
+            apply_node_opacity_tracked(cap.raw(), factor, hide_when_zero, b);
+        }
         return;
     }
 
-    // Solid Arc (voidType == 0): multiply opacity across arc mesh child nodes at [render + 696]
-    if (bindings::LogicArcNoteView(logic_note, b).void_type() != 0) return;
-    const auto mesh = bindings::RenderNoteView(render_note, b).arc_mesh_child();
-    if (!mesh) return;
-    const auto* children = static_cast<const RawPtrVec*>(mesh.get_children_vector());
-    size_t child_count = 0;
-    if (!children || !safe_ptr_vec_count(*children, child_count)) return;
-    for (size_t i = 0; i < child_count; ++i) {
-        multiply_cocos_node_opacity(children->begin[i], factor, b);
+    if (note_kind == 3) {
+        // ArcTap: fade/hide both root node, 3D model, and floor shadow with clean baseline restore
+        const bindings::RenderNoteView rview(render_note, b);
+        apply_node_opacity_tracked(render_note, factor, true, b);
+        if (const auto model = rview.arctap_model()) {
+            apply_node_opacity_tracked(model.raw(), factor, true, b);
+        }
+        if (const auto shadow = rview.arctap_ground_shadow()) {
+            apply_node_opacity_tracked(shadow.raw(), (factor <= 0.05f) ? 0.0f : 1.0f, true, b);
+        }
+        return;
     }
+
+    apply_node_opacity_tracked(render_note, factor, false, b);
 }
 
 } // namespace ark::runtime

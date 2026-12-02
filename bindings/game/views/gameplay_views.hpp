@@ -133,6 +133,13 @@ public:
     void update_vcall(int32_t time_ms) const {
         if (auto fn = vslot<void (*)(void*, int32_t)>(gl().render_note_update_slot)) fn(ptr_, time_ms);
     }
+    [[nodiscard]] bool try_enable_arc_clip_vcall() const {
+        if (!ptr_ || gl().render_arc_enable_clip_slot == 0) return false;
+        auto fn = vslot<void (*)(void*)>(gl().render_arc_enable_clip_slot);
+        if (!fn) return false;
+        fn(ptr_);
+        return true;
+    }
 
 private:
     [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
@@ -252,36 +259,6 @@ public:
     }
 };
 
-class LogicArcNoteView : public LogicLongNoteView {
-public:
-    using LogicLongNoteView::LogicLongNoteView;
-
-    [[nodiscard]] int32_t void_type() const noexcept { return read<int32_t>(gl().logic_arc_void_type_offset); }
-    void set_void_type(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_void_type_offset, v); }
-    [[nodiscard]] float start_y_factor() const noexcept { return read<float>(gl().logic_arc_start_y_factor_offset); }
-    void set_start_y_factor(float v) const noexcept { write<float>(gl().logic_arc_start_y_factor_offset, v); }
-    [[nodiscard]] float end_y_factor() const noexcept { return read<float>(gl().logic_arc_end_y_factor_offset); }
-    void set_end_y_factor(float v) const noexcept { write<float>(gl().logic_arc_end_y_factor_offset, v); }
-    [[nodiscard]] RawVec2 touch_point() const noexcept { return read<RawVec2>(gl().logic_arc_touch_point_offset); }
-    void set_touch_point(RawVec2 v) const noexcept { write<RawVec2>(gl().logic_arc_touch_point_offset, v); }
-    [[nodiscard]] void* const* arctaps_begin() const noexcept {
-        return read<void* const*>(gl().logic_arc_arctaps_begin_offset);
-    }
-    [[nodiscard]] void* const* arctaps_end() const noexcept {
-        return read<void* const*>(gl().logic_arc_arctaps_end_offset);
-    }
-    [[nodiscard]] int32_t color() const noexcept { return read<int32_t>(gl().logic_arc_color_offset); }
-    void set_color(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_color_offset, v); }
-};
-
-class LogicArcTapNoteView : public LogicNoteView {
-public:
-    using LogicNoteView::LogicNoteView;
-
-    [[nodiscard]] RawVec3 world_pos() const noexcept { return read<RawVec3>(gl().logic_arctap_world_pos_offset); }
-    void set_world_pos(RawVec3 v) const noexcept { write<RawVec3>(gl().logic_arctap_world_pos_offset, v); }
-};
-
 class LogicArcGroupView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
@@ -296,6 +273,10 @@ public:
         return read<int32_t>(gl().logic_arc_group_lock_expire_ms_offset);
     }
     void set_lock_expire_ms(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_group_lock_expire_ms_offset, v); }
+    [[nodiscard]] float lock_expire_ms_f() const noexcept {
+        return read<float>(gl().logic_arc_group_lock_expire_ms_offset);
+    }
+    void set_lock_expire_ms_f(float v) const noexcept { write<float>(gl().logic_arc_group_lock_expire_ms_offset, v); }
     [[nodiscard]] uint8_t touched_frame() const noexcept {
         return read<uint8_t>(gl().logic_arc_group_touched_frame_offset);
     }
@@ -315,6 +296,50 @@ public:
 
 private:
     [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
+};
+
+class LogicArcNoteView : public LogicLongNoteView {
+public:
+    using LogicLongNoteView::LogicLongNoteView;
+
+    [[nodiscard]] int32_t void_type() const noexcept { return read<int32_t>(gl().logic_arc_void_type_offset); }
+    void set_void_type(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_void_type_offset, v); }
+    [[nodiscard]] float start_y_factor() const noexcept { return read<float>(gl().logic_arc_start_y_factor_offset); }
+    void set_start_y_factor(float v) const noexcept { write<float>(gl().logic_arc_start_y_factor_offset, v); }
+    [[nodiscard]] float end_y_factor() const noexcept { return read<float>(gl().logic_arc_end_y_factor_offset); }
+    void set_end_y_factor(float v) const noexcept { write<float>(gl().logic_arc_end_y_factor_offset, v); }
+    [[nodiscard]] RawVec2 touch_point() const noexcept { return read<RawVec2>(gl().logic_arc_touch_point_offset); }
+    void set_touch_point(RawVec2 v) const noexcept { write<RawVec2>(gl().logic_arc_touch_point_offset, v); }
+    [[nodiscard]] LogicArcGroupView arc_group() const noexcept {
+        return LogicArcGroupView(read<void*>(gl().logic_arc_group_ptr_offset), bindings());
+    }
+    [[nodiscard]] void* color_state() const noexcept { return read<void*>(gl().logic_arc_color_state_offset); }
+    void clear_color_red_tint() const noexcept {
+        void* cs = color_state();
+        if (!cs) return;
+        if (gl().arc_color_state_red_timer_offset != 0) {
+            detail::write_mem<int32_t>(cs, gl().arc_color_state_red_timer_offset, -1);
+        }
+        if (gl().arc_color_state_red_start_offset != 0) {
+            detail::write_mem<int32_t>(cs, gl().arc_color_state_red_start_offset, -1);
+        }
+    }
+    [[nodiscard]] void* const* arctaps_begin() const noexcept {
+        return read<void* const*>(gl().logic_arc_arctaps_begin_offset);
+    }
+    [[nodiscard]] void* const* arctaps_end() const noexcept {
+        return read<void* const*>(gl().logic_arc_arctaps_end_offset);
+    }
+    [[nodiscard]] int32_t color() const noexcept { return read<int32_t>(gl().logic_arc_color_offset); }
+    void set_color(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_color_offset, v); }
+};
+
+class LogicArcTapNoteView : public LogicNoteView {
+public:
+    using LogicNoteView::LogicNoteView;
+
+    [[nodiscard]] RawVec3 world_pos() const noexcept { return read<RawVec3>(gl().logic_arctap_world_pos_offset); }
+    void set_world_pos(RawVec3 v) const noexcept { write<RawVec3>(gl().logic_arctap_world_pos_offset, v); }
 };
 
 class LogicCameraControlView : public LogicNoteView {
@@ -842,8 +867,28 @@ public:
     void set_difficulty(int32_t v) const noexcept { write<int32_t>(gl().game_scene_difficulty_offset, v); }
     [[nodiscard]] int32_t gauge_type() const noexcept { return read<int32_t>(gl().game_scene_gauge_type_offset); }
     void set_gauge_type(int32_t v) const noexcept { write<int32_t>(gl().game_scene_gauge_type_offset, v); }
+    [[nodiscard]] void* character_ptr() const noexcept {
+        const size_t off = gl().game_scene_character_ability_offset;
+        return (off >= sizeof(void*)) ? read<void*>(off - sizeof(void*)) : nullptr;
+    }
     [[nodiscard]] void* character_ability() const noexcept {
         return read<void*>(gl().game_scene_character_ability_offset);
+    }
+    [[nodiscard]] std::optional<int32_t> ability_gauge_type() const {
+        void* ab = character_ability();
+        const size_t slot = bindings().partner.ability_get_gauge_type_slot;
+        if (!ab || slot == 0) return std::nullopt;
+        const auto* vt = *reinterpret_cast<void* const* const*>(ab);
+        if (!vt || !vt[slot]) return std::nullopt;
+        return reinterpret_cast<int32_t (*)(void*)>(vt[slot])(ab);
+    }
+    [[nodiscard]] std::optional<int32_t> ability_gauge_visual() const {
+        void* ab = character_ability();
+        const size_t slot = bindings().partner.ability_get_gauge_visual_slot;
+        if (!ab || slot == 0) return std::nullopt;
+        const auto* vt = *reinterpret_cast<void* const* const*>(ab);
+        if (!vt || !vt[slot]) return std::nullopt;
+        return reinterpret_cast<int32_t (*)(void*)>(vt[slot])(ab);
     }
     [[nodiscard]] uint8_t flag_344() const noexcept { return read<uint8_t>(gl().game_scene_flag_344_offset); }
     void set_flag_344(uint8_t v) const noexcept { write<uint8_t>(gl().game_scene_flag_344_offset, v); }

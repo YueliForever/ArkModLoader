@@ -292,9 +292,81 @@ public:
     }
 };
 
+class CharacterView : public NativeViewBase {
+public:
+    using NativeViewBase::NativeViewBase;
+
+    static constexpr size_t kCharacterIdOffset = 0x0c;
+    static constexpr size_t kCharacterAbilityOffset = 0xd0;
+
+    [[nodiscard]] int32_t character_id() const noexcept {
+        return read<int32_t>(kCharacterIdOffset);
+    }
+    [[nodiscard]] void* character_ability() const noexcept {
+        return read<void*>(kCharacterAbilityOffset);
+    }
+};
+
+class CharacterManagerView : public NativeViewBase {
+public:
+    using NativeViewBase::NativeViewBase;
+
+    static constexpr size_t kCharactersBeginOffset = 0x18;
+    static constexpr size_t kCharactersEndOffset = 0x20;
+    static constexpr size_t kSelectedCharacterOffset = 0x58;
+
+    [[nodiscard]] void** characters_begin() const noexcept {
+        return read<void**>(kCharactersBeginOffset);
+    }
+    [[nodiscard]] void** characters_end() const noexcept {
+        return read<void**>(kCharactersEndOffset);
+    }
+    [[nodiscard]] CharacterView selected_character() const noexcept {
+        return CharacterView(read<void*>(kSelectedCharacterOffset), bindings());
+    }
+    void set_selected_character(void* ch) const noexcept {
+        write<void*>(kSelectedCharacterOffset, ch);
+    }
+    [[nodiscard]] CharacterView find_by_id(int32_t partner_id) const noexcept {
+        if (!*this || partner_id < 0) return CharacterView(nullptr, bindings());
+        void** begin = characters_begin();
+        void** end = characters_end();
+        if (!begin || !end || end <= begin) return CharacterView(nullptr, bindings());
+        const size_t count = static_cast<size_t>(end - begin);
+        if (count > 512u) return CharacterView(nullptr, bindings());
+        for (size_t i = 0; i < count; ++i) {
+            void* ch = begin[i];
+            if (!ch) continue;
+            const CharacterView cv(ch, bindings());
+            if (cv.character_id() == partner_id) return cv;
+        }
+        return CharacterView(nullptr, bindings());
+    }
+};
+
+class UserDataView : public NativeViewBase {
+public:
+    using NativeViewBase::NativeViewBase;
+
+    static constexpr size_t kSkillSealedOffset = 0x0c;
+    static constexpr size_t kCharacterManagerOffset = 0x18;
+
+    [[nodiscard]] bool is_skill_sealed() const noexcept {
+        return read<uint8_t>(kSkillSealedOffset) != 0;
+    }
+    void set_skill_sealed(bool sealed) const noexcept {
+        write<uint8_t>(kSkillSealedOffset, sealed ? 1u : 0u);
+    }
+    [[nodiscard]] CharacterManagerView character_manager() const noexcept {
+        return CharacterManagerView(read<void*>(kCharacterManagerOffset), bindings());
+    }
+};
+
 class GameManagerView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
+
+    static constexpr size_t kUserDataOffset = 0x78;
 
     [[nodiscard]] static GameManagerView from_base(uintptr_t image_base,
                                                    uintptr_t global_rva,
@@ -330,6 +402,9 @@ public:
     }
     [[nodiscard]] ScoreManagerView score_manager() const noexcept {
         return ScoreManagerView(read<void*>(bindings().online_isolation.game_manager_score_manager_offset), bindings());
+    }
+    [[nodiscard]] UserDataView user_data() const noexcept {
+        return UserDataView(read<void*>(kUserDataOffset), bindings());
     }
 };
 

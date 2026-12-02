@@ -128,6 +128,13 @@ struct RuntimeServicesManagerOps {
     bool (*reload_all)(void* ctx) = nullptr;
 };
 
+struct RuntimeServicesSettingsUiOps {
+    void* ctx = nullptr;
+    bool (*refresh)(void* ctx) = nullptr;
+    bool (*go_back)(void* ctx) = nullptr;
+    bool (*close)(void* ctx) = nullptr;
+};
+
 /**
  * Domain-free Pure-Virtual Port for Assembling the Frozen `ark:runtime_services` C-ABI Table.
  *
@@ -150,6 +157,7 @@ public:
     virtual void register_vfs_ops(const RuntimeServicesVfsOps& ops) noexcept = 0;
     virtual void register_lifecycle_ops(const RuntimeServicesLifecycleOps& ops) noexcept = 0;
     virtual void register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept = 0;
+    virtual void register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept = 0;
 };
 
 } // namespace ark::runtime

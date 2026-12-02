@@ -19,8 +19,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -58,6 +60,84 @@ int64_t now_unix_sec() noexcept {
 
 int32_t compute_ex_score(int32_t max_pure, int32_t pure) noexcept {
     return std::max<int32_t>(0, max_pure) * 2 + std::max<int32_t>(0, pure);
+}
+
+std::string difficulty_label(int32_t diff) {
+    switch (diff) {
+        case 0: return "PST";
+        case 1: return "PRS";
+        case 2: return "FTR";
+        case 3: return "BYD";
+        case 4: return "ETR";
+        default: return "D" + std::to_string(diff);
+    }
+}
+
+std::string format_score_grouped(int32_t score) {
+    const bool neg = score < 0;
+    const std::string raw = std::to_string(neg ? -static_cast<int64_t>(score) : static_cast<int64_t>(score));
+    std::string out;
+    out.reserve(raw.size() + raw.size() / 3 + 1);
+    if (neg) out.push_back('-');
+    const size_t n = raw.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0 && ((n - i) % 3) == 0) out.push_back(',');
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
+std::string format_duration_mmss(int32_t ms) {
+    const int32_t sec = std::max<int32_t>(0, ms / 1000);
+    const int32_t m = sec / 60;
+    const int32_t s = sec % 60;
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%02d:%02d", m, s);
+    return std::string(buf);
+}
+
+std::string format_timestamp_short(int64_t unix_sec) {
+    if (unix_sec <= 0) return "--";
+    const std::time_t tt = static_cast<std::time_t>(unix_sec);
+    std::tm tm_val{};
+#if defined(_WIN32)
+    if (localtime_s(&tm_val, &tt) != 0) return "--";
+#else
+    if (!localtime_r(&tt, &tm_val)) return "--";
+#endif
+    char buf[32]{};
+    if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_val) == 0) return "--";
+    return std::string(buf);
+}
+
+std::string format_one_decimal(float v) {
+    if (!std::isfinite(v)) return "0.0";
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(v));
+    return std::string(buf);
+}
+
+std::string gauge_mode_label(int32_t gauge_type) {
+    switch (gauge_type) {
+        case 0: return "Normal";
+        case 1: return "Hard";
+        case 2: return "Easy";
+        case 3: return "Tempest";
+        case 4: return "Fatalis";
+        case 10: return "Insight";
+        default:
+            if (gauge_type < 0) return "未记录";
+            return "Mode #" + std::to_string(gauge_type);
+    }
+}
+
+bool has_recorded_gauge_context(const ReplaySummary& s) noexcept {
+    return s.partner_id >= 0 || s.skill_sealed >= 0 || s.skill_active >= 0 ||
+           s.scene_gauge_type >= 0 || s.effective_gauge_type >= 0;
+}
+
+bool is_survival_gauge_mode(int32_t gauge_type) noexcept {
+    return gauge_type == 1 || gauge_type == 3 || gauge_type == 4;
 }
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
@@ -248,6 +328,14 @@ std::vector<uint8_t> serialize_binary(const ReplayData& data) {
         write_i32(payload, cp.lost);
     }
 
+    // Format v2 trailer: partner character, skill seal/active state, and gauge mode.
+    write_i32(payload, data.summary.partner_id);
+    write_u8(payload, static_cast<uint8_t>(data.summary.skill_sealed));
+    write_u8(payload, static_cast<uint8_t>(data.summary.skill_active));
+    write_i32(payload, data.summary.scene_gauge_type);
+    write_i32(payload, data.summary.effective_gauge_type);
+    write_i32(payload, data.summary.gauge_visual);
+
     const uint32_t crc = crc32_compute(payload.data(), payload.size());
     std::vector<uint8_t> out;
     out.reserve(12 + payload.size());
@@ -279,7 +367,9 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
 
     BinReader r{bytes + 12, size - 12, 0};
     ReplayData out;
-    if (!r.read_u32(out.summary.format_version) || out.summary.format_version != kFormatVersion) {
+    if (!r.read_u32(out.summary.format_version) ||
+        out.summary.format_version < kMinSupportedFormatVersion ||
+        out.summary.format_version > kFormatVersion) {
         fail(out_error, "unsupported replay format version");
         return std::nullopt;
     }
@@ -380,6 +470,22 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
         out.checkpoints.push_back(cp);
     }
 
+    if (out.summary.format_version >= 2) {
+        uint8_t sealed_u8 = static_cast<uint8_t>(-1);
+        uint8_t active_u8 = static_cast<uint8_t>(-1);
+        if (!r.read_i32(out.summary.partner_id) ||
+            !r.read_u8(sealed_u8) ||
+            !r.read_u8(active_u8) ||
+            !r.read_i32(out.summary.scene_gauge_type) ||
+            !r.read_i32(out.summary.effective_gauge_type) ||
+            !r.read_i32(out.summary.gauge_visual)) {
+            fail(out_error, "truncated v2 replay gauge metadata");
+            return std::nullopt;
+        }
+        out.summary.skill_sealed = static_cast<int8_t>(sealed_u8);
+        out.summary.skill_active = static_cast<int8_t>(active_u8);
+    }
+
     out.summary.touch_count = out.touches.size();
     out.summary.judge_count = out.judgements.size();
     return out;
@@ -410,10 +516,11 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
 
     const std::string_view dir = sdk_.data_dir();
     if (!dir.empty()) {
-        replays_dir_ = std::string(dir);
+        std::lock_guard lock(mutex_);
+        default_replays_dir_ = std::string(dir);
+        replays_dir_ = default_replays_dir_;
         std::error_code ec;
         fs::create_directories(replays_dir_, ec);
-        std::lock_guard lock(mutex_);
         load_pb_index_locked();
     }
 
@@ -505,6 +612,8 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
     }
 
     lua_registered_ = register_replay_lua_namespace(sdk_.ctx(), sdk_.lua());
+    load_persisted_config();
+    register_mod_settings();
 
     sdk_.log(ARK_LOG_INFO, kMetadata.id,
              lua_registered_
@@ -514,6 +623,15 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
 }
 
 void StandaloneReplayExtension::shutdown() {
+    if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_clear_items) &&
+        services_->settings_mod_clear_items) {
+        (void)services_->settings_mod_clear_items(kMetadata.id, nullptr, nullptr);
+    }
+    {
+        std::lock_guard lock(mutex_);
+        replay_list_bindings_.clear();
+        selected_replay_id_.clear();
+    }
     stop_playback();
     destroy_ghost_hud();
 
@@ -543,6 +661,8 @@ void StandaloneReplayExtension::shutdown() {
     input_pipeline_ = nullptr;
     ui_tree_ = nullptr;
     geometry_ = nullptr;
+    services_ = nullptr;
+    platform_ = nullptr;
     sdk_.reset();
 }
 
@@ -557,6 +677,48 @@ bool StandaloneReplayExtension::is_auto_record_enabled() const noexcept {
 bool StandaloneReplayExtension::is_recording() const {
     std::lock_guard lock(mutex_);
     return recording_;
+}
+
+std::string StandaloneReplayExtension::replays_dir() const {
+    std::lock_guard lock(mutex_);
+    return replays_dir_;
+}
+
+std::string StandaloneReplayExtension::default_replays_dir() const {
+    std::lock_guard lock(mutex_);
+    return default_replays_dir_;
+}
+
+bool StandaloneReplayExtension::set_replays_dir(std::string_view dir, std::string* out_error) {
+    while (!dir.empty() && (dir.front() == ' ' || dir.front() == '\t' || dir.front() == '\r' || dir.front() == '\n')) {
+        dir.remove_prefix(1);
+    }
+    while (!dir.empty() && (dir.back() == ' ' || dir.back() == '\t' || dir.back() == '\r' || dir.back() == '\n')) {
+        dir.remove_suffix(1);
+    }
+
+    std::string target;
+    {
+        std::lock_guard lock(mutex_);
+        target = dir.empty() ? default_replays_dir_ : std::string(dir);
+    }
+    if (target.empty()) {
+        return fail(out_error, "replay directory path is empty");
+    }
+    std::error_code ec;
+    fs::create_directories(target, ec);
+    if (ec || !fs::is_directory(target, ec)) {
+        return fail(out_error, "cannot create or access replay directory");
+    }
+
+    std::lock_guard lock(mutex_);
+    if (replays_dir_ != target) {
+        replays_dir_ = std::move(target);
+        memory_replays_.clear();
+        pb_index_.clear();
+        load_pb_index_locked();
+    }
+    return true;
 }
 
 std::vector<std::string> StandaloneReplayExtension::snapshot_active_modifiers() const {
@@ -580,6 +742,28 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
                                                 std::vector<std::string> active_modifiers,
                                                 std::string* out_error) {
     if (song_id.empty()) return fail(out_error, "song_id required for replay recording");
+    ArkGameplayGaugeContext gctx{};
+    gctx.partner_id = -1;
+    gctx.scene_gauge_type = -1;
+    gctx.effective_gauge_type = -1;
+    gctx.gauge_visual = -1;
+    gctx.skill_sealed = -1;
+    gctx.skill_active = -1;
+    bool have_gctx = false;
+    if (gameplay_ &&
+        ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, get_gauge_context) &&
+        gameplay_->get_gauge_context) {
+        have_gctx = gameplay_->get_gauge_context(&gctx);
+    } else if (gameplay_ &&
+               ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, get_selected_partner) &&
+               gameplay_->get_selected_partner) {
+        const int32_t pid = gameplay_->get_selected_partner();
+        if (pid >= 0) {
+            gctx.partner_id = pid;
+            have_gctx = true;
+        }
+    }
+
     std::lock_guard lock(mutex_);
     if (playback_active_) {
         return fail(out_error, "cannot record while replay playback is active");
@@ -595,6 +779,14 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
     rec.summary.recorded_at_unix = ts;
     rec.summary.chart_revision = chart_revision;
     rec.summary.active_modifiers = std::move(active_modifiers);
+    if (have_gctx) {
+        rec.summary.partner_id = gctx.partner_id;
+        rec.summary.skill_sealed = gctx.skill_sealed;
+        rec.summary.skill_active = gctx.skill_active;
+        rec.summary.scene_gauge_type = gctx.scene_gauge_type;
+        rec.summary.effective_gauge_type = gctx.effective_gauge_type;
+        rec.summary.gauge_visual = gctx.gauge_visual;
+    }
     active_rec_ = std::move(rec);
     recording_ = true;
     return true;
@@ -623,7 +815,10 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
         finished.summary.far = final_state->far;
         finished.summary.lost = final_state->lost;
         finished.summary.final_hp = std::isfinite(final_state->hp) ? final_state->hp : 0.0f;
-        finished.summary.cleared = (final_state->finished != 0 && finished.summary.final_hp >= 70.0f);
+        const bool survival = is_survival_gauge_mode(finished.summary.effective_gauge_type);
+        finished.summary.cleared = (final_state->finished != 0) &&
+                                   (survival ? (finished.summary.final_hp > 0.0f)
+                                             : (finished.summary.final_hp >= 70.0f));
         finished.summary.duration_ms = std::max(finished.summary.duration_ms, final_state->time_ms);
     }
     if (has_telemetry) {
@@ -775,10 +970,36 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
 
     const std::string song_id = loaded->summary.song_id;
     const int32_t diff = loaded->summary.difficulty;
+    std::vector<ArkReplayJudgeEvent> judge_events;
+    judge_events.reserve(loaded->judgements.size());
+    for (const auto& j : loaded->judgements) {
+        ArkReplayJudgeEvent ev{};
+        ev.time_ms = j.time_ms;
+        ev.note_time_ms = j.note_time_ms;
+        ev.delta_ms = j.delta_ms;
+        ev.judge_type = j.judge_type;
+        ev.early_late = j.early_late;
+        ev.note_kind = j.note_kind;
+        ev.lane = j.lane;
+        ev.x = j.x;
+        ev.y = j.y;
+        judge_events.push_back(ev);
+    }
+    ArkGameplayGaugeContext recorded_gauge{};
+    recorded_gauge.partner_id = loaded->summary.partner_id;
+    recorded_gauge.scene_gauge_type = loaded->summary.scene_gauge_type;
+    recorded_gauge.effective_gauge_type = loaded->summary.effective_gauge_type;
+    recorded_gauge.gauge_visual = loaded->summary.gauge_visual;
+    recorded_gauge.skill_sealed = loaded->summary.skill_sealed;
+    recorded_gauge.skill_active = loaded->summary.skill_active;
+    recorded_gauge.valid = has_recorded_gauge_context(loaded->summary) ? 1u : 0u;
+
     {
         std::lock_guard lock(mutex_);
         playback_active_ = true;
         playback_free_camera_ = opts.free_camera;
+        playback_applied_driver_ = false;
+        playback_applied_gauge_override_ = false;
         free_camera_pose_ = {};
         playback_owner_mod_ = std::string(owner_mod_id);
         playback_data_ = std::move(*loaded);
@@ -813,10 +1034,28 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         gameplay_->latch_chart_not_saved) {
         (void)gameplay_->latch_chart_not_saved("replay:playback");
     }
-    if (input_pipeline_ && input_pipeline_->set_autoplay) {
-        if (input_pipeline_->set_autoplay(kMetadata.id, true, 0)) {
+    if (input_pipeline_ &&
+        ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, start_replay_playback) &&
+        input_pipeline_->start_replay_playback) {
+        if (input_pipeline_->start_replay_playback(
+                kMetadata.id,
+                judge_events.empty() ? nullptr : judge_events.data(),
+                judge_events.size(),
+                opts.start_ms)) {
             std::lock_guard lock(mutex_);
-            playback_applied_autoplay_ = true;
+            playback_applied_driver_ = true;
+        }
+    }
+    // Reconstruct the exact partner, skill seal state, and gauge mode recorded in this replay
+    // (applied temporarily in-memory for the replay GameScene; restored on stop_playback / scene exit).
+    // Do NOT call set_game_input_blocked() here — AdvancedInputService suppresses note-playfield
+    // touches inside GameModel so Arcaea's native Pause button & Back key remain usable.
+    if (recorded_gauge.valid != 0 && gameplay_ &&
+        ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, set_next_launch_gauge_override) &&
+        gameplay_->set_next_launch_gauge_override) {
+        if (gameplay_->set_next_launch_gauge_override(&recorded_gauge)) {
+            std::lock_guard lock(mutex_);
+            playback_applied_gauge_override_ = true;
         }
     }
     if (opts.launch_song && gameplay_ && gameplay_->launch_song) {
@@ -829,15 +1068,18 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
 }
 
 void StandaloneReplayExtension::stop_playback() {
-    bool undo_autoplay = false;
+    bool undo_driver = false;
+    bool clear_gauge_ov = false;
     bool reset_cam = false;
     {
         std::lock_guard lock(mutex_);
         if (!playback_active_) return;
         playback_active_ = false;
-        undo_autoplay = playback_applied_autoplay_;
+        undo_driver = playback_applied_driver_;
+        clear_gauge_ov = playback_applied_gauge_override_;
         reset_cam = playback_free_camera_;
-        playback_applied_autoplay_ = false;
+        playback_applied_driver_ = false;
+        playback_applied_gauge_override_ = false;
         playback_free_camera_ = false;
         free_camera_pose_ = {};
         playback_owner_mod_.clear();
@@ -849,8 +1091,15 @@ void StandaloneReplayExtension::stop_playback() {
         playback_state_ = ReplayPlaybackState{};
         playback_snap_ = ArkReplayPlaybackSnapshot{};
     }
-    if (undo_autoplay && input_pipeline_ && input_pipeline_->set_autoplay) {
-        (void)input_pipeline_->set_autoplay(kMetadata.id, false, 0);
+    if (undo_driver && input_pipeline_ &&
+        ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, stop_replay_playback) &&
+        input_pipeline_->stop_replay_playback) {
+        (void)input_pipeline_->stop_replay_playback(kMetadata.id);
+    }
+    if (clear_gauge_ov && gameplay_ &&
+        ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, clear_gauge_override) &&
+        gameplay_->clear_gauge_override) {
+        gameplay_->clear_gauge_override();
     }
     if (reset_cam) {
         apply_free_camera_unlocked(false, FreeCameraPose{});
@@ -865,6 +1114,11 @@ bool StandaloneReplayExtension::seek_playback(int32_t target_ms, std::string* ou
         std::lock_guard lock(mutex_);
         if (!playback_active_) return fail(out_error, "no active replay playback");
         update_playback_cursors_locked(target_ms, true);
+    }
+    if (input_pipeline_ &&
+        ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, seek_replay_playback) &&
+        input_pipeline_->seek_replay_playback) {
+        (void)input_pipeline_->seek_replay_playback(kMetadata.id, target_ms);
     }
     if (gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, seek_to_ms) &&
         gameplay_->seek_to_ms) {
@@ -1058,17 +1312,500 @@ bool StandaloneReplayExtension::refresh_domain_apis() {
     if (!sdk_.bound()) return false;
 
     gameplay_ = sdk_.import_api<ArkGameplayAPI>(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
-                                                ARK_GAMEPLAY_API_VERSION);
+                                                (1u << 16) | 0u);
     if (!gameplay_) return false;
 
     input_pipeline_ = sdk_.import_api<ArkInputPipelineAPI>(ARK_INPUT_PIPELINE_API_MOD_ID,
                                                            ARK_INPUT_PIPELINE_API_NAME,
-                                                           ARK_INPUT_PIPELINE_API_VERSION);
+                                                           (1u << 16) | 0u);
     ui_tree_ = sdk_.import_api<ArkUiTreeAPI>(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
                                              ARK_UI_TREE_API_VERSION);
     geometry_ = sdk_.import_api<ArkGeometryAPI>(ARK_GEOMETRY_API_MOD_ID, ARK_GEOMETRY_API_NAME,
                                                 ARK_GEOMETRY_API_VERSION);
+    services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
+                                                       ARK_RUNTIME_SERVICES_API_NAME,
+                                                       (1u << 16) | 3u);
+    platform_ = sdk_.import_api<ArkPlatformBridgeAPI>(ARK_PLATFORM_BRIDGE_API_MOD_ID,
+                                                      ARK_PLATFORM_BRIDGE_API_NAME,
+                                                      ARK_PLATFORM_BRIDGE_API_VERSION);
     return true;
+}
+
+void StandaloneReplayExtension::load_persisted_config() {
+    if (!services_) return;
+    if (services_->storage_get_bool) {
+        bool val = false;
+        if (services_->storage_get_bool(kMetadata.id, "auto_record", &val)) {
+            auto_record_.store(val, std::memory_order_release);
+        }
+        if (services_->storage_get_bool(kMetadata.id, "auto_pb_ghost", &val)) {
+            auto_pb_ghost_.store(val, std::memory_order_release);
+        }
+        if (services_->storage_get_bool(kMetadata.id, "ghost_hud", &val)) {
+            ghost_hud_enabled_.store(val, std::memory_order_release);
+        }
+    }
+    if (services_->storage_get_string) {
+        char buf[1024]{};
+        size_t len = 0;
+        if (services_->storage_get_string(kMetadata.id, "replays_dir", buf, sizeof(buf), &len) && len > 0) {
+            const std::string_view saved(buf, std::min(len, sizeof(buf) - 1));
+            (void)set_replays_dir(saved);
+        }
+    }
+}
+
+void StandaloneReplayExtension::save_persisted_config() {
+    if (!services_) return;
+    if (services_->storage_set_bool) {
+        (void)services_->storage_set_bool(kMetadata.id, "auto_record", auto_record_.load(std::memory_order_acquire));
+        (void)services_->storage_set_bool(kMetadata.id, "auto_pb_ghost", auto_pb_ghost_.load(std::memory_order_acquire));
+        (void)services_->storage_set_bool(kMetadata.id, "ghost_hud", ghost_hud_enabled_.load(std::memory_order_acquire));
+    }
+    if (services_->storage_set_string) {
+        const std::string cur_dir = replays_dir();
+        const std::string def_dir = default_replays_dir();
+        const std::string to_save = (cur_dir == def_dir) ? std::string{} : cur_dir;
+        (void)services_->storage_set_string(kMetadata.id, "replays_dir", to_save.c_str());
+    }
+    if (services_->storage_save) {
+        (void)services_->storage_save(kMetadata.id);
+    }
+}
+
+void StandaloneReplayExtension::populate_replay_list_submenu() {
+    if (!services_ ||
+        !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_clear_items) ||
+        !services_->settings_mod_clear_items ||
+        !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_submenu) ||
+        !services_->settings_mod_register_submenu) {
+        return;
+    }
+
+    (void)services_->settings_mod_clear_items(kMetadata.id, "replay", "replay_list");
+    std::vector<std::unique_ptr<ReplayRowBinding>> new_bindings;
+    const auto list = list_replays();
+
+    if (list.empty()) {
+        if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_text) &&
+            services_->settings_mod_register_text) {
+            const std::string dir = replays_dir();
+            const std::string desc = dir.empty() ? "完成一局游玩后会自动保存 .arkrep 回放文件。"
+                                                 : ("目录: " + dir);
+            services_->settings_mod_register_text(
+                kMetadata.id, "replay_list_empty", "replay", "暂无已保存回放",
+                desc.c_str(), "0 条记录", "", false, "replay_list", nullptr, nullptr);
+        }
+        std::lock_guard lock(mutex_);
+        replay_list_bindings_ = std::move(new_bindings);
+        return;
+    }
+
+    const size_t cap = std::min<size_t>(list.size(), 120u);
+    new_bindings.reserve(cap);
+    for (size_t i = 0; i < cap; ++i) {
+        const auto& s = list[i];
+        auto b = std::make_unique<ReplayRowBinding>();
+        b->self = this;
+        b->replay_id = s.replay_id;
+        ReplayRowBinding* raw = b.get();
+        new_bindings.push_back(std::move(b));
+
+        const std::string item_id = "rep_row_" + std::to_string(i);
+        const std::string title = s.song_id + " [" + difficulty_label(s.difficulty) + "]  " +
+                                  format_score_grouped(s.total_score);
+        std::ostringstream desc;
+        desc << "P " << s.pure << "(" << s.max_pure << ") F " << s.far << " L " << s.lost
+             << " | EX " << s.ex_score << " | " << format_timestamp_short(s.recorded_at_unix);
+
+        services_->settings_mod_register_submenu(
+            kMetadata.id, item_id.c_str(), "replay", title.c_str(), desc.str().c_str(),
+            "replay_detail", "操作 >", "replay_list",
+            [](void* ud) {
+                auto* row = static_cast<ReplayRowBinding*>(ud);
+                if (!row || !row->self) return;
+                row->self->populate_replay_detail_submenu(row->replay_id);
+            },
+            raw);
+    }
+
+    std::lock_guard lock(mutex_);
+    replay_list_bindings_ = std::move(new_bindings);
+}
+
+void StandaloneReplayExtension::populate_replay_detail_submenu(std::string_view replay_id) {
+    if (!services_ ||
+        !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_clear_items) ||
+        !services_->settings_mod_clear_items ||
+        !services_->settings_mod_register_action) {
+        return;
+    }
+
+    {
+        std::lock_guard lock(mutex_);
+        selected_replay_id_ = std::string(replay_id);
+    }
+    (void)services_->settings_mod_clear_items(kMetadata.id, "replay", "replay_detail");
+
+    const auto loaded = load_replay(replay_id);
+    if (!loaded) {
+        if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_text) &&
+            services_->settings_mod_register_text) {
+            services_->settings_mod_register_text(
+                kMetadata.id, "detail_missing", "replay", "回放不存在或已损坏",
+                "文件可能已被删除或校验失败。", "--", "", false, "replay_detail", nullptr, nullptr);
+        }
+        return;
+    }
+
+    const auto& s = loaded->summary;
+    if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_text) &&
+        services_->settings_mod_register_text) {
+        const std::string song_val = s.song_id + " [" + difficulty_label(s.difficulty) + "]";
+        const std::string song_desc =
+            std::string("状态: ") + (s.cleared ? "Clear" : "Track Lost") +
+            " | 时长 " + format_duration_mmss(s.duration_ms) +
+            " | 录制 " + format_timestamp_short(s.recorded_at_unix);
+        services_->settings_mod_register_text(
+            kMetadata.id, "detail_song", "replay", "曲目与状态",
+            song_desc.c_str(), song_val.c_str(), "", false, "replay_detail", nullptr, nullptr);
+
+        const std::string score_val = format_score_grouped(s.total_score);
+        std::ostringstream score_desc;
+        score_desc << "EX " << s.ex_score << " | MaxCombo " << s.max_combo
+                   << " | HP " << format_one_decimal(s.final_hp);
+        services_->settings_mod_register_text(
+            kMetadata.id, "detail_score", "replay", "成绩与连击",
+            score_desc.str().c_str(), score_val.c_str(), "", false, "replay_detail", nullptr, nullptr);
+
+        std::ostringstream judge_val;
+        judge_val << "P" << s.pure << " / F" << s.far << " / L" << s.lost;
+        std::ostringstream judge_desc;
+        judge_desc << "MaxPure " << s.max_pure
+                   << " | 均偏 " << format_one_decimal(s.mean_delta_ms) << "ms"
+                   << " | UR " << format_one_decimal(s.unstable_rate);
+        services_->settings_mod_register_text(
+            kMetadata.id, "detail_judge", "replay", "判定明细",
+            judge_desc.str().c_str(), judge_val.str().c_str(), "", false, "replay_detail", nullptr, nullptr);
+
+        std::ostringstream mods_str;
+        if (s.active_modifiers.empty()) {
+            mods_str << "无";
+        } else {
+            for (size_t i = 0; i < s.active_modifiers.size(); ++i) {
+                if (i > 0) mods_str << ", ";
+                mods_str << s.active_modifiers[i];
+            }
+        }
+        std::ostringstream meta_val;
+        meta_val << s.judge_count << " 判 / " << s.touch_count << " 触";
+        std::ostringstream meta_desc;
+        meta_desc << "修改器: " << mods_str.str() << " | ID: " << s.replay_id;
+        services_->settings_mod_register_text(
+            kMetadata.id, "detail_meta", "replay", "录制详情",
+            meta_desc.str().c_str(), meta_val.str().c_str(), "", false, "replay_detail", nullptr, nullptr);
+
+        std::string gauge_val = "未记录 (旧版v1)";
+        std::string gauge_desc = "旧版回放未记录角色/技能/血条信息，将沿用当前角色配置。";
+        if (has_recorded_gauge_context(s)) {
+            const int32_t eff_g = (s.effective_gauge_type >= 0) ? s.effective_gauge_type : s.scene_gauge_type;
+            gauge_val = gauge_mode_label(eff_g);
+            std::ostringstream gd;
+            gd << "角色: " << (s.partner_id >= 0 ? ("#" + std::to_string(s.partner_id)) : "默认");
+            if (s.skill_sealed == 1) {
+                gd << " | 技能: 已封印";
+            } else if (s.skill_active == 1) {
+                gd << " | 技能: 已开启";
+            } else if (s.skill_active == 0) {
+                gd << " | 技能: 无/未触发";
+            }
+            if (s.scene_gauge_type > 0) {
+                gd << " | 场景血条: " << gauge_mode_label(s.scene_gauge_type);
+            }
+            gauge_desc = gd.str();
+        }
+        services_->settings_mod_register_text(
+            kMetadata.id, "detail_gauge", "replay", "角色与血条",
+            gauge_desc.c_str(), gauge_val.c_str(), "", false, "replay_detail", nullptr, nullptr);
+    }
+
+    services_->settings_mod_register_action(
+        kMetadata.id, "detail_play", "replay", "播放此回放",
+        "在离线沙盒下按录制时的判定与操作回放本次游玩（强制 NOT SAVED）。",
+        "播放", "replay_detail",
+        [](void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            std::string rid;
+            {
+                std::lock_guard lock(self->mutex_);
+                rid = self->selected_replay_id_;
+            }
+            if (rid.empty()) return;
+            if (self->sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("请先切换至离线沙盒再播放回放", 1);
+                }
+                return;
+            }
+            if (self->services_ &&
+                ARK_API_HAS_FIELD(self->services_, ArkRuntimeServicesAPI, settings_ui_close) &&
+                self->services_->settings_ui_close) {
+                (void)self->services_->settings_ui_close();
+            }
+            std::string err;
+            ReplayPlaybackOptions opts{};
+            opts.launch_song = true;
+            opts.free_camera = false;
+            opts.start_ms = 0;
+            if (self->start_playback(kMetadata.id, rid, opts, &err)) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("正在播放录制回放（NOT SAVED）", 0);
+                }
+            } else if (self->platform_ && self->platform_->show_toast) {
+                const std::string msg = err.empty() ? "无法启动回放" : err;
+                self->platform_->show_toast(msg.c_str(), 1);
+            }
+        },
+        this);
+
+    services_->settings_mod_register_action(
+        kMetadata.id, "detail_ghost", "replay", "设为幽灵对比",
+        "加载此回放作为幽灵目标，进入游玩时实时对比分数进度差。",
+        "设为幽灵", "replay_detail",
+        [](void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            std::string rid;
+            {
+                std::lock_guard lock(self->mutex_);
+                rid = self->selected_replay_id_;
+            }
+            if (rid.empty()) return;
+            std::string err;
+            if (self->load_ghost(kMetadata.id, rid, "GHOST", &err)) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("已设为当前幽灵对比目标", 0);
+                }
+            } else if (self->platform_ && self->platform_->show_toast) {
+                const std::string msg = err.empty() ? "加载幽灵失败" : err;
+                self->platform_->show_toast(msg.c_str(), 1);
+            }
+        },
+        this);
+
+    services_->settings_mod_register_action(
+        kMetadata.id, "detail_delete", "replay", "删除此回放",
+        "永久删除本地 .arkrep 文件并同步更新 PB 索引。",
+        "删除", "replay_detail",
+        [](void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            std::string rid;
+            {
+                std::lock_guard lock(self->mutex_);
+                rid = self->selected_replay_id_;
+            }
+            if (rid.empty()) return;
+            bool bridge_ready = false;
+            if (self->platform_ && self->platform_->get_status) {
+                ArkPlatformBridgeStatus pst{};
+                self->platform_->get_status(&pst);
+                bridge_ready = (pst.jni_bridge_available != 0);
+            }
+            if (bridge_ready && self->platform_ && self->platform_->show_confirm) {
+                const std::string msg = "确认永久删除回放记录？\n" + rid;
+                const uint64_t req = self->platform_->show_confirm(
+                    kMetadata.id, "确认删除回放", msg.c_str(), "删除", "取消",
+                    [](uint64_t /*req_id*/, int32_t accepted, const char* /*text*/, void* /*cud*/) {
+                        if (!accepted) return;
+                        if (auto* ext = active_extension()) {
+                            ext->delete_selected_replay_and_back();
+                        }
+                    },
+                    nullptr);
+                if (req != 0) return;
+            }
+            self->delete_selected_replay_and_back();
+        },
+        this);
+}
+
+void StandaloneReplayExtension::delete_selected_replay_and_back() {
+    std::string rid;
+    {
+        std::lock_guard lock(mutex_);
+        rid = selected_replay_id_;
+        selected_replay_id_.clear();
+    }
+    if (rid.empty()) return;
+    const bool deleted = delete_replay(rid);
+    populate_replay_list_submenu();
+    if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_ui_go_back) &&
+        services_->settings_ui_go_back) {
+        (void)services_->settings_ui_go_back();
+    }
+    if (platform_ && platform_->show_toast) {
+        platform_->show_toast(deleted ? "已删除回放记录" : "回放文件不存在", deleted ? 0 : 1);
+    }
+}
+
+void StandaloneReplayExtension::register_mod_settings() {
+    if (!services_ || !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_category) ||
+        !services_->settings_mod_register_category || !services_->settings_mod_register_toggle ||
+        !services_->settings_mod_register_action) {
+        return;
+    }
+    services_->settings_mod_register_category(kMetadata.id, "replay", "回放与幽灵", 10);
+    static const char* kToggleOpts[2] = {"关闭", "开启"};
+
+    if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_submenu) &&
+        services_->settings_mod_register_submenu) {
+        services_->settings_mod_register_submenu(
+            kMetadata.id, "replay_manager", "replay", "回放列表与管理",
+            "浏览全部已保存回放的曲目、分数、判定与时间，支持指定播放、设为幽灵或删除。",
+            "replay_list", "打开 >", nullptr,
+            [](void* ud) {
+                if (auto* self = static_cast<StandaloneReplayExtension*>(ud)) {
+                    self->populate_replay_list_submenu();
+                }
+            },
+            this);
+    }
+
+    services_->settings_mod_register_action(
+        kMetadata.id, "play_latest", "replay", "播放最近回放",
+        "在离线沙盒下直接按录制轨迹播放最新保存的 .arkrep 回放（强制 NOT SAVED）。",
+        "播放", nullptr,
+        [](void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            const auto list = self->list_replays();
+            if (list.empty()) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("当前回放目录暂无已保存回放", 0);
+                }
+                return;
+            }
+            if (self->sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("请先切换至离线沙盒再播放回放", 1);
+                }
+                return;
+            }
+            if (self->services_ &&
+                ARK_API_HAS_FIELD(self->services_, ArkRuntimeServicesAPI, settings_ui_close) &&
+                self->services_->settings_ui_close) {
+                (void)self->services_->settings_ui_close();
+            }
+            std::string err;
+            ReplayPlaybackOptions opts{};
+            opts.launch_song = true;
+            opts.free_camera = false;
+            opts.start_ms = 0;
+            const auto& latest = list.front();
+            if (self->start_playback(kMetadata.id, latest.replay_id, opts, &err)) {
+                if (self->platform_ && self->platform_->show_toast) {
+                    const std::string msg = "正在回放: " + latest.song_id + " (" +
+                                            format_score_grouped(latest.total_score) + ")";
+                    self->platform_->show_toast(msg.c_str(), 0);
+                }
+            } else if (self->platform_ && self->platform_->show_toast) {
+                const std::string msg = err.empty() ? "无法启动回放（需先切至离线沙盒）" : err;
+                self->platform_->show_toast(msg.c_str(), 1);
+            }
+        },
+        this);
+
+    services_->settings_mod_register_toggle(
+        kMetadata.id, "auto_record", "replay", "自动录制游玩回放",
+        "每局开始游玩时自动录制触控与判定轨迹，并在结算时保存为本地 .arkrep 文件。",
+        kToggleOpts, 2, is_auto_record_enabled() ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            self->set_auto_record(opt != 0);
+            self->save_persisted_config();
+        },
+        this);
+
+    services_->settings_mod_register_toggle(
+        kMetadata.id, "auto_pb_ghost", "replay", "自动加载 PB 幽灵进度",
+        "进入游玩时自动加载当前谱面最佳成绩（PB）回放用于实时分差对比。",
+        kToggleOpts, 2, is_auto_pb_ghost_enabled() ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            self->set_auto_pb_ghost(opt != 0);
+            self->save_persisted_config();
+        },
+        this);
+
+    services_->settings_mod_register_toggle(
+        kMetadata.id, "ghost_hud", "replay", "显示幽灵进度 HUD",
+        "加载幽灵回放时在局内显示实时分差与进度提示 HUD。",
+        kToggleOpts, 2, is_ghost_hud_enabled() ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self) return;
+            self->set_ghost_hud_enabled(opt != 0);
+            self->save_persisted_config();
+        },
+        this);
+
+    if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_text) &&
+        services_->settings_mod_register_text) {
+        const std::string cur_dir = replays_dir();
+        services_->settings_mod_register_text(
+            kMetadata.id, "replays_dir", "replay", "回放保存路径",
+            "本地 .arkrep 回放与 PB 索引存储目录；留空可恢复默认目录。",
+            cur_dir.c_str(), "留空恢复默认路径", true, nullptr,
+            [](const char* value, void* ud) {
+                auto* self = static_cast<StandaloneReplayExtension*>(ud);
+                if (!self) return;
+                std::string err;
+                const bool ok = self->set_replays_dir(value ? std::string_view(value) : std::string_view{}, &err);
+                if (ok) {
+                    self->save_persisted_config();
+                    if (self->platform_ && self->platform_->show_toast) {
+                        const std::string msg = "回放路径已更新: " + self->replays_dir();
+                        self->platform_->show_toast(msg.c_str(), 0);
+                    }
+                } else if (self->platform_ && self->platform_->show_toast) {
+                    const std::string msg = "回放路径无效: " + (err.empty() ? std::string("无法访问目录") : err);
+                    self->platform_->show_toast(msg.c_str(), 1);
+                }
+            },
+            this);
+    }
+
+    services_->settings_mod_register_action(
+        kMetadata.id, "view_stats", "replay", "查看回放目录与统计",
+        "查看回放保存目录、已保存回放总数、最近录制记录与幽灵 HUD 状态。",
+        "查看", nullptr,
+        [](void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            if (!self || !self->platform_ || !self->platform_->show_alert) return;
+            const auto list = self->list_replays();
+            const std::string dir = self->replays_dir();
+            std::ostringstream oss;
+            oss << "回放保存路径:\n" << (dir.empty() ? "(未初始化 / 仅内存)" : dir) << "\n\n"
+                << "已保存回放数: " << list.size() << "\n"
+                << "自动录制: " << (self->is_auto_record_enabled() ? "开启" : "关闭") << "\n"
+                << "自动 PB 幽灵: " << (self->is_auto_pb_ghost_enabled() ? "开启" : "关闭") << "\n"
+                << "幽灵进度 HUD: " << (self->is_ghost_hud_enabled() ? "开启" : "关闭");
+            if (!list.empty()) {
+                oss << "\n\n最近回放:";
+                const size_t show = std::min<size_t>(list.size(), 5u);
+                for (size_t i = 0; i < show; ++i) {
+                    const auto& s = list[i];
+                    oss << "\n• " << s.song_id << " [" << difficulty_label(s.difficulty) << "] "
+                        << format_score_grouped(s.total_score) << " (" << format_timestamp_short(s.recorded_at_unix) << ")";
+                }
+            }
+            self->platform_->show_alert(kMetadata.id, "回放与幽灵状态", oss.str().c_str(), "确定", nullptr, nullptr);
+        },
+        this);
 }
 
 void StandaloneReplayExtension::on_scene_enter(const ArkSceneEventInfo& ev) {
@@ -1197,15 +1934,35 @@ void StandaloneReplayExtension::on_note_judged(const ArkGameplayNoteJudgedEvent&
 }
 
 void StandaloneReplayExtension::on_gameplay_frame(const ArkGameplaySnapshot& snap) {
+    bool need_gauge_capture = false;
     std::optional<ArkGhostPaceSnapshot> emit_pace;
     {
         std::lock_guard lock(mutex_);
         last_known_time_ms_ = snap.time_ms;
+        if (recording_ && !has_recorded_gauge_context(active_rec_.summary)) {
+            need_gauge_capture = true;
+        }
         if (playback_active_) {
             update_playback_cursors_locked(snap.time_ms, false);
         }
         if (ghost_active_) {
             emit_pace = compute_and_store_ghost_pace_locked(snap.time_ms, snap, false);
+        }
+    }
+    if (need_gauge_capture && gameplay_ &&
+        ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, get_gauge_context) &&
+        gameplay_->get_gauge_context) {
+        ArkGameplayGaugeContext gctx{};
+        if (gameplay_->get_gauge_context(&gctx) && gctx.valid != 0) {
+            std::lock_guard lock(mutex_);
+            if (recording_ && !has_recorded_gauge_context(active_rec_.summary)) {
+                active_rec_.summary.partner_id = gctx.partner_id;
+                active_rec_.summary.skill_sealed = gctx.skill_sealed;
+                active_rec_.summary.skill_active = gctx.skill_active;
+                active_rec_.summary.scene_gauge_type = gctx.scene_gauge_type;
+                active_rec_.summary.effective_gauge_type = gctx.effective_gauge_type;
+                active_rec_.summary.gauge_visual = gctx.gauge_visual;
+            }
         }
     }
     if (emit_pace) {

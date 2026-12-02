@@ -609,6 +609,22 @@ bool url_matches_origin_prefix(std::string_view url, std::string_view prefix) no
     return next_ch == '/' || next_ch == '?';
 }
 
+bool is_automated_play_reason(std::string_view reason) noexcept {
+    return reason == "input_pipeline_autoplay" ||
+           reason == "replay:playback" ||
+           reason == "modes:autoplay" ||
+           reason.find("autoplay") != std::string_view::npos ||
+           reason.find("replay:playback") != std::string_view::npos ||
+           reason.find("replay_playback") != std::string_view::npos;
+}
+
+bool has_automated_play_reason(const std::set<std::string>& reasons) noexcept {
+    for (const auto& r : reasons) {
+        if (is_automated_play_reason(r)) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 IsolationRuntimeStatus OnlineSyncIsolator::runtime_status() const {
@@ -904,6 +920,10 @@ std::vector<std::string> OnlineSyncIsolator::modification_reasons() const {
 bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id) const {
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
+    // Automated play (Autoplay / Replay playback) ALWAYS forces NOT SAVED, even in Community Mode!
+    if (has_automated_play_reason(session_reasons_)) {
+        return true;
+    }
     const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
     const bool is_custom_song =
         (!song_id.empty() && protected_songs_.contains(std::string(song_id))) ||
@@ -954,6 +974,10 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
     }
 
     std::lock_guard lock(mutex_);
+    // Automated play (Autoplay / Replay playback) ALWAYS blocks online score submission!
+    if (has_automated_play_reason(session_reasons_)) {
+        return true;
+    }
     const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
     const bool is_custom_song =
         (!song_id.empty() && protected_songs_.find(std::string(song_id)) != protected_songs_.end()) ||
@@ -993,6 +1017,10 @@ bool OnlineSyncIsolator::should_block_http_score_upload(std::string_view target_
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     const auto sb_mode = sandbox_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
+    // Automated play (Autoplay / Replay playback) ALWAYS blocks score upload HTTP traffic!
+    if (has_automated_play_reason(session_reasons_)) {
+        return true;
+    }
 
     const bool is_custom_song =
         (!song_id.empty() && protected_songs_.find(std::string(song_id)) != protected_songs_.end()) ||

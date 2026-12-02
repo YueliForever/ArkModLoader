@@ -150,6 +150,7 @@ public:
     [[nodiscard]] const bindings::ResolvedBindings& resolved_bindings() const noexcept {
         return bindings_.get();
     }
+    bool export_to_mod_bus(core::ModBus& mod_bus);
     bool install(const core::IBinaryImage& image,
                  core::NativeHookRegistry& registry,
                  core::ModBus* mod_bus = nullptr);
@@ -215,6 +216,13 @@ public:
     uint64_t register_native_note_opacity_hook(std::string_view mod_id,
                                                ArkNoteOpacityFn fn,
                                                void* user_data);
+    uint64_t register_native_aff_preprocessor(std::string_view mod_id,
+                                              int32_t priority,
+                                              ArkAffPreprocessFn fn,
+                                              void* user_data);
+    uint64_t register_native_sky_ranges(std::string_view mod_id,
+                                        ArkSkyRangesFn fn,
+                                        void* user_data);
 
     /* Lua-friendly callback registration */
     uint64_t register_lua_directive(std::string_view mod_id,
@@ -361,9 +369,17 @@ private:
         int32_t end_z = 600;
         float arc_floor = 0.2f;
     };
+    struct SavedOpacityState {
+        uint8_t original_opacity = 255;
+        uint8_t last_written_opacity = 255;
+        bool original_visible = true;
+        bool last_written_visible = true;
+    };
 
     void init_exported_api_table();
     void forget_chart_locked(void* logic_chart);
+    void apply_node_opacity_tracked(void* node, float factor, bool control_visibility,
+                                    const bindings::ResolvedBindings& b);
 
     ISandboxIsolationPort* isolator_ = nullptr;
     core::ILogger* logger_ = nullptr;
@@ -438,6 +454,7 @@ private:
     std::optional<core::CodeWordChange> camera_control_gate_patch_;
     std::unordered_map<void*, int32_t> note_arctap_visual_types_;
     std::unordered_map<void*, ChartLowerHiddenRule> note_lower_hidden_rules_;
+    std::unordered_map<void*, SavedOpacityState> saved_opacity_baselines_;
 };
 
 } // namespace ark::runtime

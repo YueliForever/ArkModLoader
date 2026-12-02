@@ -25,6 +25,7 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
         if (is_blank_sandbox_mode()) set_blank_sandbox_mode(false);
         if (is_time_frozen()) set_time_frozen(false);
         (void)set_no_fail(false);
+        clear_gauge_override();
         judgement_gates_.store(0, std::memory_order_release);
         if (telemetry_) telemetry_->set_finish_suppressed(active_scene(), false);
     }
@@ -115,6 +116,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         if (was_blank) notify_blank_sandbox_state(false);
         if (note_pipeline_) note_pipeline_->forget_scene_notes(detached);
         if (telemetry_) telemetry_->set_finish_suppressed(detached, false);
+        clear_gauge_override();
         if (isolator_) isolator_->end_gameplay_session();
     }
 }
@@ -351,6 +353,207 @@ bool GameplayContext::suppresses_judgement(JudgementGate gate, const void* score
     if (!score) return true;
     const auto scene = bindings::GameSceneView(active_scene(), bindings_.get());
     return scene.game_model().score_state().raw() == score;
+}
+
+void GameplayContext::bind_game_image(const core::IBinaryImage& image) noexcept {
+    std::lock_guard lock(mutex_);
+    image_base_ = image.base_address();
+}
+
+void GameplayContext::set_mock_gauge_context_for_test(std::optional<ArkGameplayGaugeContext> ctx) {
+    std::lock_guard lock(mutex_);
+    mock_gauge_ctx_ = ctx;
+}
+
+std::optional<ArkGameplayGaugeContext> GameplayContext::active_gauge_override_for_test() const {
+    std::lock_guard lock(mutex_);
+    if (pending_gauge_override_) return pending_gauge_override_;
+    return active_gauge_override_;
+}
+
+ArkGameplayGaugeContext GameplayContext::read_gauge_context() const {
+    ArkGameplayGaugeContext out{};
+    out.partner_id = -1;
+    out.scene_gauge_type = -1;
+    out.effective_gauge_type = -1;
+    out.gauge_visual = -1;
+    out.skill_sealed = -1;
+    out.skill_active = -1;
+    out.valid = 0;
+
+    void* scene = nullptr;
+    uintptr_t img_base = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (mock_gauge_ctx_) return *mock_gauge_ctx_;
+        scene = active_scene_;
+        img_base = image_base_;
+    }
+
+    const auto& b = bindings_.get();
+    const auto gm = bindings::GameManagerView::from_isolation_global(img_base, b);
+    const auto ud = gm ? gm.user_data() : bindings::UserDataView(nullptr, b);
+    const auto cm = ud ? ud.character_manager() : bindings::CharacterManagerView(nullptr, b);
+    if (ud) {
+        out.skill_sealed = ud.is_skill_sealed() ? 1 : 0;
+    }
+
+    if (scene) {
+        const bindings::GameSceneView sv(scene, b);
+        out.scene_gauge_type = sv.gauge_type();
+        void* ch_ptr = sv.character_ptr();
+        if (!ch_ptr && cm) ch_ptr = cm.selected_character().raw();
+        void* ab = sv.character_ability();
+        out.skill_active = (ab != nullptr) ? 1 : 0;
+        if (ch_ptr) {
+            const bindings::CharacterView ch(ch_ptr, b);
+            out.partner_id = ch.character_id();
+            if (out.skill_sealed < 0) {
+                if (ab != nullptr) {
+                    out.skill_sealed = 0;
+                } else if (ch.character_ability() != nullptr) {
+                    out.skill_sealed = 1;
+                } else {
+                    out.skill_sealed = 0;
+                }
+            }
+        }
+        if (ab != nullptr) {
+            if (auto gt = sv.ability_gauge_type()) out.effective_gauge_type = *gt;
+            if (auto gv = sv.ability_gauge_visual()) out.gauge_visual = *gv;
+        }
+        if (out.scene_gauge_type > 0) {
+            out.effective_gauge_type = out.scene_gauge_type;
+        } else if (out.effective_gauge_type < 0) {
+            out.effective_gauge_type = std::max<int32_t>(0, out.scene_gauge_type);
+        }
+        out.valid = 1;
+        return out;
+    }
+
+    if (cm) {
+        const auto ch = cm.selected_character();
+        if (ch) {
+            out.partner_id = ch.character_id();
+            out.scene_gauge_type = 0;
+            out.skill_active = (ch.character_ability() != nullptr && out.skill_sealed == 0) ? 1 : 0;
+            out.valid = 1;
+        }
+    }
+    return out;
+}
+
+bool GameplayContext::apply_native_partner_and_skill_locked(const ArkGameplayGaugeContext& ov) noexcept {
+    if (image_base_ == 0) return false;
+    const auto& b = bindings_.get();
+    const auto gm = bindings::GameManagerView::from_isolation_global(image_base_, b);
+    if (!gm) return false;
+    const auto ud = gm.user_data();
+    if (!ud) return false;
+    const auto cm = ud.character_manager();
+
+    if (!has_saved_native_gauge_state_) {
+        saved_native_skill_sealed_ = ud.is_skill_sealed();
+        saved_native_selected_char_ = cm ? cm.selected_character().raw() : nullptr;
+        has_saved_native_gauge_state_ = true;
+    }
+
+    bool partner_matched = false;
+    if (ov.partner_id >= 0 && cm) {
+        const auto target = cm.find_by_id(ov.partner_id);
+        if (target) {
+            cm.set_selected_character(target.raw());
+            partner_matched = true;
+        }
+    }
+
+    if (ov.partner_id >= 0 && !partner_matched) {
+        ud.set_skill_sealed(true);
+    } else if (ov.skill_sealed >= 0) {
+        const bool want_sealed = (ov.skill_sealed != 0) || (ov.skill_active == 0);
+        ud.set_skill_sealed(want_sealed);
+    } else if (ov.skill_active >= 0) {
+        ud.set_skill_sealed(ov.skill_active == 0);
+    }
+    return partner_matched;
+}
+
+void GameplayContext::restore_native_partner_and_skill_locked() noexcept {
+    if (!has_saved_native_gauge_state_) return;
+    if (image_base_ != 0) {
+        const auto& b = bindings_.get();
+        if (const auto gm = bindings::GameManagerView::from_isolation_global(image_base_, b)) {
+            if (const auto ud = gm.user_data()) {
+                ud.set_skill_sealed(saved_native_skill_sealed_);
+                if (const auto cm = ud.character_manager(); cm && saved_native_selected_char_) {
+                    cm.set_selected_character(saved_native_selected_char_);
+                }
+            }
+        }
+    }
+    has_saved_native_gauge_state_ = false;
+    saved_native_selected_char_ = nullptr;
+    saved_native_skill_sealed_ = false;
+}
+
+bool GameplayContext::set_next_launch_gauge_override(const ArkGameplayGaugeContext& override_ctx) {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return false;
+    const bool has_any = override_ctx.partner_id >= 0 || override_ctx.skill_sealed >= 0 ||
+                         override_ctx.skill_active >= 0 || override_ctx.scene_gauge_type >= 0 ||
+                         override_ctx.effective_gauge_type >= 0;
+    if (!has_any) return false;
+
+    std::lock_guard lock(mutex_);
+    pending_gauge_override_ = override_ctx;
+    active_gauge_override_ = override_ctx;
+    (void)apply_native_partner_and_skill_locked(override_ctx);
+    return true;
+}
+
+void GameplayContext::clear_gauge_override() {
+    std::lock_guard lock(mutex_);
+    pending_gauge_override_.reset();
+    active_gauge_override_.reset();
+    restore_native_partner_and_skill_locked();
+}
+
+void GameplayContext::on_before_game_scene_init(void* game_scene) {
+    if (!game_scene || sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
+    std::lock_guard lock(mutex_);
+    if (!pending_gauge_override_ && !active_gauge_override_) return;
+    const ArkGameplayGaugeContext ov = pending_gauge_override_ ? *pending_gauge_override_ : *active_gauge_override_;
+    pending_gauge_override_.reset();
+    active_gauge_override_ = ov;
+
+    const bool partner_matched = apply_native_partner_and_skill_locked(ov);
+    const bindings::GameSceneView sv(game_scene, bindings_.get());
+    if (ov.scene_gauge_type > 0) {
+        sv.set_gauge_type(ov.scene_gauge_type);
+    } else if ((!partner_matched || ov.partner_id < 0) && ov.effective_gauge_type > 0) {
+        sv.set_gauge_type(ov.effective_gauge_type);
+    } else if (ov.scene_gauge_type == 0) {
+        sv.set_gauge_type(0);
+    }
+}
+
+void GameplayContext::on_after_game_scene_init(void* game_scene) {
+    if (!game_scene) return;
+    bool had_override = false;
+    {
+        std::lock_guard lock(mutex_);
+        had_override = active_gauge_override_.has_value();
+    }
+    if (!had_override || !logger_) return;
+    const auto& b = bindings_.get();
+    const bindings::GameSceneView sv(game_scene, b);
+    const void* ch_ptr = sv.character_ptr();
+    const int32_t pid = ch_ptr ? bindings::CharacterView(ch_ptr, b).character_id() : -1;
+    const int32_t ab_gt = sv.ability_gauge_type().value_or(-1);
+    logger_->log(ARK_LOG_INFO, "GameplayContext",
+                 "Reconstructed replay gauge context: partner_id=" + std::to_string(pid) +
+                     " ability=" + std::string(sv.character_ability() ? "active" : "none") +
+                     " scene_gauge=" + std::to_string(sv.gauge_type()) +
+                     " ability_gauge=" + std::to_string(ab_gt));
 }
 
 } // namespace ark::runtime

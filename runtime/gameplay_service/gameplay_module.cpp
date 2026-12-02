@@ -60,6 +60,17 @@ struct ArcClipHook {
 };
 using ArcClipPool = core::TrampolineSlotPool<ArcClipHook, void(void*)>;
 
+struct GameSceneInitHook {
+    using Service = GameplayContext;
+    static bool invoke(GameplayContext* game, bool (*next)(void*), void* scene) {
+        if (game) game->on_before_game_scene_init(scene);
+        const bool ok = next ? next(scene) : false;
+        if (game && ok) game->on_after_game_scene_init(scene);
+        return ok;
+    }
+};
+using GameSceneInitPool = core::TrampolineSlotPool<GameSceneInitHook, bool(void*)>;
+
 void copy_fixed_str(char* dst, size_t cap, std::string_view src) noexcept {
     if (!dst || cap == 0) return;
     const size_t n = std::min(src.size(), cap - 1);
@@ -112,6 +123,9 @@ public:
 
         gameplay_ctx_ = std::make_unique<GameplayContext>(cocos, iso, ctx.logger);
         gameplay_ctx_->set_bindings(ctx.bindings);
+        if (ctx.image) {
+            gameplay_ctx_->bind_game_image(*ctx.image);
+        }
 
         if (ctx.has_rtti() && deps().rtti_facet) {
             const auto& rtti = deps().rtti_facet->rtti_resolver();
@@ -203,6 +217,26 @@ public:
         if (!ctx.has_rtti()) return true;
         if (verified_layout_ && !safe_mode_ && ctx.inline_hooks_available && deps().hook_facet) {
             install_judgement_hooks(ctx, deps().hook_facet->hook_registry());
+        }
+        if (verified_layout_ && !safe_mode_ && deps().rtti_facet && deps().hook_facet) {
+            auto& reg = deps().hook_facet->hook_registry();
+            const size_t init_slot = gameplay_ctx_->resolved_bindings().gameplay.game_scene_init_slot;
+            if (reg.is_vtable_hooking_available() && init_slot > 0) {
+                if (const auto* gs = deps().rtti_facet->rtti_resolver().find_class("GameScene");
+                    gs && gs->vtable_vaddr != 0 && init_slot < gs->vfunc_count()) {
+                    auto lease = GameSceneInitPool::acquire(gameplay_ctx_.get());
+                    if (lease) {
+                        auto** slot_va = reinterpret_cast<void**>(gs->vtable_vaddr + init_slot * sizeof(void*));
+                        ArkHookResult res{};
+                        if (reg.hook_vtable_slot(kJudgementHookOwner, slot_va, lease.fn_ptr(), 20, &res)) {
+                            lease.bind_next(res.next_fn_slot);
+                            judgement_registry_ = &reg;
+                            judgement_hooks_.push_back(res.handle);
+                            gs_init_hook_ = std::move(lease);
+                        }
+                    }
+                }
+            }
         }
 
         const bool touch_consumer_ready =
@@ -332,9 +366,11 @@ public:
             sustain_hook_.release();
             hit_sound_hook_.release();
             arc_clip_hook_.release();
+            gs_init_hook_.release();
             gameplay_ctx_->bind_arc_segment_set_start(nullptr);
             arc_rewind_ready_ = false;
         }
+        if (gameplay_ctx_) gameplay_ctx_->clear_gauge_override();
         gameplay_frame_ch_ = {};
         c_abi_subs_.clear();
         if (c_abi_bridge_) c_abi_bridge_->unexport();
@@ -685,6 +721,7 @@ private:
     SustainPool::Lease sustain_hook_;
     HitSoundPool::Lease hit_sound_hook_;
     ArcClipPool::Lease arc_clip_hook_;
+    GameSceneInitPool::Lease gs_init_hook_;
     bool arc_rewind_ready_ = false;
     EventSubscriptionScope subs_;
     EventSubscriptionScope c_abi_subs_;

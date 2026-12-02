@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import re
 import shutil
 import struct
 import sys
@@ -25,6 +26,43 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+
+DEFAULT_AML_BUNDLE_ID = "gem.arc.aml"
+_BUNDLE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$")
+
+
+def is_valid_ios_bundle_id(bundle_id: str) -> bool:
+    return bool(bundle_id and len(bundle_id) <= 120 and _BUNDLE_ID_RE.fullmatch(bundle_id))
+
+
+def has_low_segment(bundle_id: str) -> bool:
+    return any("low" in seg.lower() for seg in bundle_id.split("."))
+
+
+def has_aml_segment(bundle_id: str) -> bool:
+    return any(seg.lower() in ("aml", "arkmodloader") or "aml" in seg.lower() for seg in bundle_id.split("."))
+
+
+def derive_aml_bundle_id(orig_bundle_id: str) -> str:
+    """Derive the default non-official AML iOS CFBundleIdentifier (`gem.arc.aml` / `gem.arc.aml.cn`)."""
+    raw = (orig_bundle_id or "").strip()
+    if not is_valid_ios_bundle_id(raw):
+        return DEFAULT_AML_BUNDLE_ID
+    if not has_low_segment(raw) and has_aml_segment(raw):
+        return raw
+    segs = raw.split(".")
+    if segs[-1].lower() == "cn":
+        return f"{DEFAULT_AML_BUNDLE_ID}.cn"
+    return DEFAULT_AML_BUNDLE_ID
+
+
+def validate_target_bundle_id(bundle_id: str, *, allow_official: bool = False) -> None:
+    if not is_valid_ios_bundle_id(bundle_id):
+        raise ValueError(f"Invalid iOS CFBundleIdentifier: {bundle_id!r}")
+    if not allow_official and has_low_segment(bundle_id):
+        raise ValueError(
+            f"Refusing iOS bundle ID {bundle_id!r} containing 'low' segment (use --keep-bundle-id to opt out)"
+        )
 
 MH_MAGIC_64 = 0xFEEDFACF
 CPU_TYPE_ARM64 = 0x0100000C
@@ -129,7 +167,8 @@ STATIC_BRIDGE_INLINE_SYMBOLS: Tuple[str, ...] = (
     "GameTimeline::updateClock",
     "GameScene::relaunch",
     "LogicChart::create",
-    # Input Pipeline (3)
+    # Input Pipeline (4)
+    "InputPipeline::touch_start",
     "InputPipeline::touch_move_active",
     "InputPipeline::continuous_update",
     "InputPipeline::arctap_hit_check",
@@ -1477,12 +1516,17 @@ def cmd_patch_ipa(
     enable_file_sharing: bool = True,
     profile_path: Optional[Path] = None,
     enable_static_bridge: bool = True,
+    bundle_id: Optional[str] = None,
+    keep_bundle_id: bool = False,
 ) -> int:
     if not ipa_path.is_file():
         print(f"[ERROR] Input IPA not found: {ipa_path}", file=sys.stderr)
         return 1
     if profile_path is not None and not profile_path.is_file():
         print(f"[ERROR] Binding profile not found: {profile_path}", file=sys.stderr)
+        return 1
+    if keep_bundle_id and bundle_id:
+        print("[ERROR] Cannot combine --keep-bundle-id with --bundle-id", file=sys.stderr)
         return 1
     if not verify_loader_macho(loader_dylib, verbose=True):
         print("[ERROR] Loader .dylib verification failed; aborting IPA patch", file=sys.stderr)
@@ -1500,6 +1544,14 @@ def cmd_patch_ipa(
             app_dir = _find_app_dir_in_ipa(zin)
             plist_arc = f"{app_dir}/Info.plist"
             plist = plistlib.loads(zin.read(plist_arc))
+            orig_bundle_id = str(plist.get("CFBundleIdentifier", "")).strip()
+            if keep_bundle_id:
+                target_bundle_id = orig_bundle_id
+                print(f"[BUNDLE] Keeping original CFBundleIdentifier: {orig_bundle_id or '<unset>'}")
+            else:
+                target_bundle_id = (bundle_id or "").strip() or derive_aml_bundle_id(orig_bundle_id)
+                validate_target_bundle_id(target_bundle_id, allow_official=False)
+
             exec_name = str(plist.get("CFBundleExecutable", ""))
             if not exec_name:
                 raise ValueError(f"CFBundleExecutable missing from {plist_arc}")
@@ -1542,8 +1594,16 @@ def cmd_patch_ipa(
                         "emitting VTable-only IPA (pass --profile <path> to enable AOT static bridge)"
                     )
 
-            # Ensure iOS Files app access to Documents/ArkModLoader/
+            # Rewrite CFBundleIdentifier (default: gem.arc.aml / gem.arc.aml.cn) and ensure Files app sharing
             plist_modified = False
+            renamed_bundle_id = bool(target_bundle_id and target_bundle_id != orig_bundle_id)
+            if renamed_bundle_id:
+                plist["CFBundleIdentifier"] = target_bundle_id
+                plist_modified = True
+                print(f"[BUNDLE] Renamed CFBundleIdentifier: {orig_bundle_id or '<unset>'} -> {target_bundle_id}")
+            if not keep_bundle_id and "ALTBundleIdentifier" in plist:
+                del plist["ALTBundleIdentifier"]
+                plist_modified = True
             if enable_file_sharing:
                 if not plist.get("UIFileSharingEnabled"):
                     plist["UIFileSharingEnabled"] = True
@@ -1552,6 +1612,36 @@ def cmd_patch_ipa(
                     plist["UISupportsDocumentBrowser"] = True
                     plist_modified = True
             plist_bytes = plistlib.dumps(plist, fmt=plistlib.FMT_BINARY) if plist_modified else None
+
+            nested_plist_overrides: Dict[str, bytes] = {}
+            if renamed_bundle_id and orig_bundle_id and not strip_plugins:
+                orig_prefix = f"{orig_bundle_id}."
+                plugins_prefix = f"{app_dir}/PlugIns/"
+                watch_prefix = f"{app_dir}/Watch/"
+                for item in zin.infolist():
+                    fn = item.filename
+                    if not fn.endswith("/Info.plist"):
+                        continue
+                    if not (fn.startswith(plugins_prefix) or fn.startswith(watch_prefix)):
+                        continue
+                    try:
+                        sub_plist = plistlib.loads(zin.read(fn))
+                    except Exception:
+                        continue
+                    sub_changed = False
+                    sub_bid = sub_plist.get("CFBundleIdentifier")
+                    if isinstance(sub_bid, str) and sub_bid.startswith(orig_prefix):
+                        sub_plist["CFBundleIdentifier"] = f"{target_bundle_id}.{sub_bid[len(orig_prefix):]}"
+                        sub_changed = True
+                    if sub_plist.get("WKCompanionAppBundleIdentifier") == orig_bundle_id:
+                        sub_plist["WKCompanionAppBundleIdentifier"] = target_bundle_id
+                        sub_changed = True
+                    if "ALTBundleIdentifier" in sub_plist:
+                        del sub_plist["ALTBundleIdentifier"]
+                        sub_changed = True
+                    if sub_changed:
+                        nested_plist_overrides[fn] = plistlib.dumps(sub_plist, fmt=plistlib.FMT_BINARY)
+                        print(f"[BUNDLE] Updated nested extension Info.plist: {fn} -> {sub_plist.get('CFBundleIdentifier', '')}")
 
             fw_prefix = f"{app_dir}/Frameworks/"
             inject_dylibs: Dict[str, Path] = {f"{fw_prefix}{loader_dylib.name}": loader_dylib}
@@ -1592,6 +1682,12 @@ def cmd_patch_ipa(
                         zi.compress_type = zipfile.ZIP_DEFLATED
                         zi.external_attr = item.external_attr
                         zout.writestr(zi, plist_bytes)
+                        continue
+                    if fn in nested_plist_overrides:
+                        zi = zipfile.ZipInfo(fn, date_time=item.date_time)
+                        zi.compress_type = zipfile.ZIP_DEFLATED
+                        zi.external_attr = item.external_attr
+                        zout.writestr(zi, nested_plist_overrides[fn])
                         continue
                     _stream_copy_zip_entry(zin, item, zout)
 

@@ -132,7 +132,7 @@ python tools/patcher/ark_patcher.py patch `
 
 > 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.3.0-alpha`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.3.1-alpha`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -144,13 +144,13 @@ adb logcat -s "ArkModLoader/Bootstrap:I"
 python tools/run_device_sdk_suite.py --device <serial> --include-gameplay --timeout 60
 ```
 
-`1.2.0-alpha` 的 MuMu 游玩验证覆盖 Arcaea 7.3.1c，包含主菜单动态立绘自动挂载、选曲浏览实时难度/切歌同步、借用 UI 句柄防 UAF 与 `examples/ark.theme.gemini_hakimi` 主题联调，并延续 `1.1.0-alpha` 的零血 No-Fail、Arc 回拖后分数保持不变、倍速和返回选曲用例。`6.x` 基线及 `7.3.1` 的绑定档案已与本地二进制校验。FMOD 预排程音效的设备验证覆盖钩点安装，实际播放时序待专项验证。
+`1.3.1-alpha` 的 MuMu 游玩验证覆盖 Arcaea 7.3.1c，包含内置 Mod 管理器第一方扩展显隐开关与原生配置入口、Autoplay 全键型判定与 `NOT SAVED` 锁存、`ark.modes` 轨道随机/天地翻转/上隐下隐，以及 `ark.replay` 真实记录回放、暂停键无阻塞交互、内置回放管理器与 `.arkrep` v2 搭档/技能/血条重建；同时延续此前版本的动态立绘、选曲同步、离线练习与绑定档案校验。`6.x` 基线及 `7.3.1` 的绑定档案已与本地二进制校验。FMOD 预排程音效的设备验证覆盖钩点安装，实际播放时序待专项验证。
 
 ---
 
 ## 五、编译 iOS `arm64` 加载器与打包未签名注入版 IPA
 
-ArkModLoader 支持两种 iOS 构建方式，均会产出核心加载器 `libarkloader.dylib` 以及全部 6 个独立第一方扩展（`libark_live_art_ext.dylib`、`libark_world_ext.dylib`、`libark_partners_ext.dylib`、`libark_story_ext.dylib`、`libark_modes_ext.dylib`、`libark_replay_ext.dylib`），并自动设置 `LC_ID_DYLIB = @rpath/<filename>` 与严格导出符号白名单。
+ArkModLoader 支持两种 iOS 构建方式，均会产出核心加载器 `libarkloader.dylib` 以及全部 8 个独立第一方扩展（`libark_live_art_ext.dylib`、`libark_world_ext.dylib`、`libark_partners_ext.dylib`、`libark_story_ext.dylib`、`libark_modes_ext.dylib`、`libark_replay_ext.dylib`、`libark_diagnostics_ext.dylib`、`libark_updater_ext.dylib`），并自动设置 `LC_ID_DYLIB = @rpath/<filename>` 与严格导出符号白名单。
 
 ### 方式 A：macOS 原生编译（Xcode / AppleClang + Ninja）
 
@@ -189,8 +189,8 @@ cmake --build --preset ios-arm64-cross
 # 校验核心加载器（ARM64 MH_DYLIB、iOS 平台、@rpath/libarkloader.dylib、仅导出 _ark_get_host_api）
 python tools/patcher/ark_patcher.py verify-loader build/ios-arm64-cross/libarkloader.dylib
 
-# 校验 6 个独立第一方扩展（仅导出 3 个 _ark_mod_* 符号、零 libark* 链接依赖）
-foreach ($ext in @("live_art","world","partners","story","modes","replay")) {
+# 校验 8 个独立第一方扩展（仅导出 3 个 _ark_mod_* 符号、零 libark* 链接依赖）
+foreach ($ext in @("live_art","world","partners","story","modes","replay","diagnostics","updater")) {
   python tools/patcher/ark_patcher.py verify-extension "build/ios-arm64-cross/libark_${ext}_ext.dylib"
 }
 ```
@@ -203,7 +203,7 @@ foreach ($ext in @("live_art","world","partners","story","modes","replay")) {
 python tools/patcher/ark_patcher.py inspect-ipa <Arcaea-7.3.1-Original.ipa>
 ```
 
-2. **执行注入打包**：自动完成 `LC_LOAD_DYLIB @rpath/libarkloader.dylib` 注入、按 `LC_UUID` 自动匹配内嵌 Profile 注入 **AOT 静态桥接段**（`__ARK_TEXT` RX + `__ARK_DATA` RW，7.3.1 预埋 67 个内联桩 + 4 个门控桩 + 3 个动态立即数桩；可用 `--profile <path>` 显式指定或 `--no-static-bridge` 切回纯 VTable 模式）、清除失效 `LC_CODE_SIGNATURE` 与 `_CodeSignature/`/`SC_Info/`/`embedded.mobileprovision`、打包 7 个 `.dylib` 到 `Frameworks/`（保留 `0755` 可执行权限），并确保 `Info.plist` 开启 `UIFileSharingEnabled` 与 `UISupportsDocumentBrowser`：
+2. **执行注入打包**：自动完成 `LC_LOAD_DYLIB @rpath/libarkloader.dylib` 注入、按 `LC_UUID` 自动匹配内嵌 Profile 注入 **AOT 静态桥接段**（`__ARK_TEXT` RX + `__ARK_DATA` RW，7.3.1 预埋 68 个内联桩 + 4 个门控桩 + 3 个动态立即数桩；可用 `--profile <path>` 显式指定或 `--no-static-bridge` 切回纯 VTable 模式）、**默认将 `Info.plist` 中的 `CFBundleIdentifier` 重命名为 `gem.arc.aml`**（国服为 `gem.arc.aml.cn`，以免覆盖官方原包，可用 `--bundle-id <id>` 自定义或 `--keep-bundle-id` 保留原标识）、清除失效 `LC_CODE_SIGNATURE` 与 `_CodeSignature/`/`SC_Info/`/`embedded.mobileprovision`、打包核心加载器与最多 8 个独立扩展 `.dylib` 到 `Frameworks/`（保留 `0755` 可执行权限），并确保 `Info.plist` 开启 `UIFileSharingEnabled` 与 `UISupportsDocumentBrowser`：
 
 ```powershell
 python tools/patcher/ark_patcher.py patch-ipa `
@@ -215,7 +215,9 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --mod-dylib build/ios-arm64-cross/libark_story_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_modes_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_replay_ext.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-unsigned.ipa
+  --mod-dylib build/ios-arm64-cross/libark_diagnostics_ext.dylib `
+  --mod-dylib build/ios-arm64-cross/libark_updater_ext.dylib `
+  --out build/Arcaea-7.3.1-ArkModLoader-1.3.1-alpha-full-unsigned.ipa
 ```
 
 3. **重签与真机安装**：

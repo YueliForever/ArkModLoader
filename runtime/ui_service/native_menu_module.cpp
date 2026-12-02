@@ -31,6 +31,27 @@ public:
         }
         ctx.publish->provide_service(settings_ui_.get());
         ctx.publish->provide_service(native_menu_.get());
+        if (auto* rs = deps().runtime_services_registry) {
+            RuntimeServicesSettingsUiOps ui_ops{};
+            ui_ops.ctx = settings_ui_.get();
+            ui_ops.refresh = [](void* ud) -> bool {
+                auto* inj = static_cast<SettingsUiInjector*>(ud);
+                if (!inj || !inj->is_modal_open()) return false;
+                inj->refresh();
+                return true;
+            };
+            ui_ops.go_back = [](void* ud) -> bool {
+                auto* inj = static_cast<SettingsUiInjector*>(ud);
+                return inj && inj->go_back();
+            };
+            ui_ops.close = [](void* ud) -> bool {
+                auto* inj = static_cast<SettingsUiInjector*>(ud);
+                if (!inj || !inj->is_modal_open()) return false;
+                inj->close_modal(true);
+                return true;
+            };
+            rs->register_settings_ui_ops(ui_ops);
+        }
         if (ctx.events) {
             subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
                 if (settings_ui_) settings_ui_->on_scene_enter(ev.scene.name, ev.scene.root);
@@ -67,6 +88,9 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) {
+            rs->register_settings_ui_ops({});
+        }
         subs_.clear();
         if (native_menu_) native_menu_->uninstall();
     }

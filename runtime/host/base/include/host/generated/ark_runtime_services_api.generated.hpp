@@ -58,7 +58,10 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::manager_get_crash_status) manager_get_crash_status,
     decltype(ArkRuntimeServicesAPI::manager_install_profile_package) manager_install_profile_package,
     decltype(ArkRuntimeServicesAPI::manager_import_mod_archive) manager_import_mod_archive,
-    decltype(ArkRuntimeServicesAPI::manager_reload_all) manager_reload_all) noexcept {
+    decltype(ArkRuntimeServicesAPI::manager_reload_all) manager_reload_all,
+    decltype(ArkRuntimeServicesAPI::settings_ui_refresh) settings_ui_refresh,
+    decltype(ArkRuntimeServicesAPI::settings_ui_go_back) settings_ui_go_back,
+    decltype(ArkRuntimeServicesAPI::settings_ui_close) settings_ui_close) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -114,6 +117,9 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .manager_install_profile_package = manager_install_profile_package,
         .manager_import_mod_archive = manager_import_mod_archive,
         .manager_reload_all = manager_reload_all,
+        .settings_ui_refresh = settings_ui_refresh,
+        .settings_ui_go_back = settings_ui_go_back,
+        .settings_ui_close = settings_ui_close,
     };
 }
 

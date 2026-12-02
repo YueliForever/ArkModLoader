@@ -85,7 +85,7 @@ static int lua_input_pipeline_status(lua_State* L) {
         return 1;
     }
     const auto value = service->status();
-    lua_createtable(L, 0, 10);
+    lua_createtable(L, 0, 11);
     lua_pushboolean(L, static_cast<bool>(value.installed));
     lua_setfield(L, -2, "installed");
     lua_pushboolean(L, static_cast<bool>(value.touch_move_hooked));
@@ -96,6 +96,8 @@ static int lua_input_pipeline_status(lua_State* L) {
     lua_setfield(L, -2, "arctap_hit_hooked");
     lua_pushboolean(L, static_cast<bool>(value.autoplay_active));
     lua_setfield(L, -2, "autoplay_active");
+    lua_pushboolean(L, static_cast<bool>(value.replay_playback_active));
+    lua_setfield(L, -2, "replay_playback_active");
     lua_pushboolean(L, static_cast<bool>(value.timing_override_active));
     lua_setfield(L, -2, "timing_override_active");
     lua_pushinteger(L, static_cast<lua_Integer>(value.gesture_rule_count));

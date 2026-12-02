@@ -112,8 +112,8 @@ AFF chart parsing, mutation, and serialization *（引入版本：`0.1`，所属
 | `ark.chart_pipeline.register_directive` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | `ArkChartPipelineAPI.register_directive` | - |
 | `ark.chart_pipeline.on_timinggroup_attrs` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
 | `ark.chart_pipeline.on_chart_build` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
-| `ark.chart_pipeline.on_aff_preprocess` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
-| `ark.chart_pipeline.sky_ranges` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
+| `ark.chart_pipeline.on_aff_preprocess` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | `ArkChartPipelineAPI.register_aff_preprocessor` | - |
+| `ark.chart_pipeline.sky_ranges` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | `ArkChartPipelineAPI.register_sky_ranges` | - |
 | `ark.chart_pipeline.parse_timinggroup_attrs` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
 | `ark.chart_pipeline.unregister` | `(...)` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `custom_chart` | `main_gl` | - | - |
 

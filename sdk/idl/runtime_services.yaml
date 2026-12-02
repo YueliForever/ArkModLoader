@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.5"
+  version: "1.6"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x00010005u"
+      value: "0x00010006u"
     - kind: callback
       name: ArkKvEntryVisitor
       return_type: bool
@@ -285,5 +285,14 @@ c_api:
           return_type: bool
           params: void
           lua_equiv: ark.manager.reload_all
+        - name: settings_ui_refresh
+          return_type: bool
+          params: void
+        - name: settings_ui_go_back
+          return_type: bool
+          params: void
+        - name: settings_ui_close
+          return_type: bool
+          params: void
 lua:
   namespaces: []

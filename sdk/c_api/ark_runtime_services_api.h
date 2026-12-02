@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_RUNTIME_SERVICES_API_MOD_ID "ark"
 #define ARK_RUNTIME_SERVICES_API_NAME "runtime_services"
-#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010005u
+#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010006u
 
 typedef bool (*ArkKvEntryVisitor)(const char* key, const char* value, void* user_data);
 typedef bool (*ArkCapabilityVisitor)(const char* capability, void* user_data);
@@ -116,6 +116,9 @@ typedef struct ArkRuntimeServicesAPI {
     bool (*manager_install_profile_package)(const char* amod_path, char* out_err, size_t out_err_cap);
     bool (*manager_import_mod_archive)(const char* archive_path, const char* display_name, uint32_t* out_imported_count, char* out_err, size_t out_err_cap);
     bool (*manager_reload_all)(void);
+    bool (*settings_ui_refresh)(void);
+    bool (*settings_ui_go_back)(void);
+    bool (*settings_ui_close)(void);
 } ArkRuntimeServicesAPI;
 
 #ifdef __cplusplus

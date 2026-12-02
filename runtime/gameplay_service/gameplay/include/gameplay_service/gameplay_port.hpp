@@ -10,6 +10,7 @@
 #include <string_view>
 #include <utility>
 
+#include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
 #include "gameplay_service/telemetry_port.hpp"
 #include "host/node_handle.hpp"
@@ -159,6 +160,21 @@ public:
     [[nodiscard]] virtual LiveGameplayState read_state() const = 0;
     [[nodiscard]] virtual int32_t current_time_ms() const = 0;
     [[nodiscard]] virtual float current_hp() const = 0;
+    [[nodiscard]] virtual ArkGameplayGaugeContext read_gauge_context() const {
+        ArkGameplayGaugeContext empty{};
+        empty.partner_id = -1;
+        empty.scene_gauge_type = -1;
+        empty.effective_gauge_type = -1;
+        empty.gauge_visual = -1;
+        empty.skill_sealed = -1;
+        empty.skill_active = -1;
+        return empty;
+    }
+    virtual bool set_next_launch_gauge_override(const ArkGameplayGaugeContext& override_ctx) {
+        (void)override_ctx;
+        return false;
+    }
+    virtual void clear_gauge_override() {}
 
     [[nodiscard]] virtual ArkNodeHandle scene_handle() const = 0;
     [[nodiscard]] virtual ArkNodeHandle background_layer_handle() const = 0;

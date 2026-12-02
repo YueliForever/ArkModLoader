@@ -415,14 +415,14 @@ void test_declarative_bindings_and_module_self_registration() {
         open_calls = 0;
         gated_calls = 0;
 
-        // Verify compile-time default loader version matches 1.3.0-alpha
-        ARK_CHECK(std::string_view(ARK_LOADER_VERSION) == "1.3.0-alpha");
+        // Verify compile-time default loader version matches 1.3.1-alpha
+        ARK_CHECK(std::string_view(ARK_LOADER_VERSION) == "1.3.1-alpha");
         {
             LuaScriptHost default_ver_host(ScriptHostConfig{});
             lua_bind::register_root(default_ver_host);
             std::string ver_err;
             ARK_CHECK(default_ver_host.execute_script("mod.ver_check", 10, R"LUA(
-                assert(ark.get_version() == "1.3.0-alpha")
+                assert(ark.get_version() == "1.3.1-alpha")
             )LUA", &ver_err));
         }
 
@@ -728,13 +728,13 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     ARK_CHECK(exp.api_version == 0x00010001u && exp.struct_size == sizeof(ArkModesAPI));
     ARK_CHECK(api.import_mod_api(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
                                  ARK_GAMEPLAY_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010004u && exp.struct_size == sizeof(ArkGameplayAPI));
+    ARK_CHECK(exp.api_version == 0x00010005u && exp.struct_size == sizeof(ArkGameplayAPI));
     ARK_CHECK(api.import_mod_api(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
                                  ARK_UI_TREE_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkUiTreeAPI));
     ARK_CHECK(api.import_mod_api(ARK_INPUT_PIPELINE_API_MOD_ID, ARK_INPUT_PIPELINE_API_NAME,
                                  ARK_INPUT_PIPELINE_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010001u && exp.struct_size == sizeof(ArkInputPipelineAPI));
+    ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkInputPipelineAPI));
     ARK_CHECK(api.import_mod_api(ARK_HOST_VFS_API_MOD_ID, ARK_HOST_VFS_API_NAME,
                                  ARK_HOST_VFS_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkHostVfsAPI));
@@ -1154,7 +1154,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     }
 
     // Offline Playback: fail-closed in STANDARD sandbox, succeeds in OFFLINE sandbox,
-    // latches NOT SAVED via ArkGameplayAPI v1.1, toggles autoplay via ArkInputPipelineAPI, and seeks!
+    // latches NOT SAVED via ArkGameplayAPI v1.1, activates faithful recorded playback via ArkInputPipelineAPI, and seeks!
     loader.set_sandbox_mode(ARK_SANDBOX_STANDARD);
     ARK_CHECK(!replay_api->start_playback("mod.viewer", pb_id, false, true));
 
@@ -1162,10 +1162,12 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     isolator->begin_gameplay_session("dogfood_song", mock_game_scene);
     ARK_CHECK(!isolator->is_session_modified());
     ARK_CHECK(!input_pipe->status().autoplay_active);
+    ARK_CHECK(!input_pipe->status().replay_playback_active);
     ARK_CHECK(replay_api->start_playback("mod.viewer", pb_id, false, true));
     ARK_CHECK(isolator->is_session_modified());
     ARK_CHECK(isolator->should_force_result_not_saved("dogfood_song"));
-    ARK_CHECK(input_pipe->status().autoplay_active);
+    ARK_CHECK(input_pipe->status().replay_playback_active);
+    ARK_CHECK(!input_pipe->status().autoplay_active);
 
     ARK_CHECK(replay_api->seek_playback(1500));
     ArkReplayPlaybackSnapshot pb_snap{};
@@ -1174,6 +1176,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     ARK_CHECK(pb_snap.expected_score == 4950000 && pb_snap.judge_cursor == 1);
 
     replay_api->stop_playback();
+    ARK_CHECK(!input_pipe->status().replay_playback_active);
     ARK_CHECK(!input_pipe->status().autoplay_active);
 
     // Unloading standalone native extensions cleanly removes ("ark", "replay") & ("ark", "modes")

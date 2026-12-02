@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 201 | 168 | 342 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 201 | 168 | 342 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` | 201 | 168 | 342 | 4 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 201 | 168 | 342 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 201 | 168 | 342 | 4 |
+| `android-arm64-74c3213a` | `6.x-baseline` | 201 | 169 | 346 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 201 | 169 | 346 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` | 201 | 169 | 346 | 4 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 201 | 169 | 346 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 201 | 169 | 346 | 4 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -40,7 +40,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **147** across **16** suites
+- **Per-test CTest registrations**: **148** across **16** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **27**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
@@ -51,7 +51,7 @@
 | `binding_profiles` | 12 |
 | `configuration` | 4 |
 | `core_hooks` | 14 |
-| `extensions` | 6 |
+| `extensions` | 7 |
 | `gameplay_charts` | 8 |
 | `hook_contracts` | 3 |
 | `mod_isolation` | 7 |

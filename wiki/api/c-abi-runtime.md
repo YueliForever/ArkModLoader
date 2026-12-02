@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 276 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 287 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -8,16 +8,16 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.4` | 25 |
+| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.5` | 28 |
 | [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.0` | 16 |
-| [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.0` | 22 |
+| [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
-| [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.1` | 15 |
+| [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.2` | 18 |
 | [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.2` | 55 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
 | [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.3` | 24 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
-| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.5` | 52 |
+| [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.6` | 55 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
 
 ---
@@ -25,11 +25,11 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 ## `ArkGameplayAPI`
 
 - **头文件**：`sdk/c_api/ark_gameplay_api.h`
-- **版本**：`v1.4`
+- **版本**：`v1.5`
 - **说明**：Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies
 - **ModBus 发现**：`host->import_mod_api("ark", "gameplay", min_ver, &exp)`
 
-### 方法列表（25 项）
+### 方法列表（28 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -58,8 +58,11 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | `is_no_fail` | `bool` | `void` | `ark.game.is_no_fail` |
 | `quit_to_song_select` | `bool` | `void` | `ark.game.quit_to_song_select` |
 | `set_judgement_suppressed` | `bool` | `bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx` | `ark.game.set_judgement_suppressed` |
+| `get_gauge_context` | `bool` | `ArkGameplayGaugeContext* out_ctx` | - |
+| `set_next_launch_gauge_override` | `bool` | `const ArkGameplayGaugeContext* override_ctx` | - |
+| `clear_gauge_override` | `void` | `void` | - |
 
-### `ark_gameplay_api.h` 结构体定义（11 项）
+### `ark_gameplay_api.h` 结构体定义（12 项）
 
 #### `struct ArkGameplaySnapshot`
 
@@ -232,6 +235,21 @@ typedef struct ArkNoteRenderTransformCtx {
 } ArkNoteRenderTransformCtx;
 ```
 
+#### `struct ArkGameplayGaugeContext`
+
+```c
+typedef struct ArkGameplayGaugeContext {
+    int32_t partner_id;
+    int32_t scene_gauge_type;
+    int32_t effective_gauge_type;
+    int32_t gauge_visual;
+    int8_t skill_sealed;
+    int8_t skill_active;
+    uint8_t valid;
+    uint8_t _pad0;
+} ArkGameplayGaugeContext;
+```
+
 ### `ark_gameplay_api.h` 回调与类型定义
 
 ```c
@@ -243,7 +261,7 @@ typedef struct ArkNoteRenderTransformCtx {
 | :--- | :--- |
 | `ARK_GAMEPLAY_API_MOD_ID` | `"ark"` |
 | `ARK_GAMEPLAY_API_NAME` | `"gameplay"` |
-| `ARK_GAMEPLAY_API_VERSION` | `0x00010004u` |
+| `ARK_GAMEPLAY_API_VERSION` | `0x00010005u` |
 | `ARK_GAMEPLAY_TOPIC_CHART_READY` | `"ark.gameplay.chart_ready"` |
 | `ARK_GAMEPLAY_TAG_CHART_READY` | `0x41474352u` |
 | `ARK_GAMEPLAY_TOPIC_FRAME` | `"ark.gameplay.frame"` |
@@ -559,11 +577,11 @@ typedef struct ArkCustomNoteTypeDesc {
 ## `ArkChartPipelineAPI`
 
 - **头文件**：`sdk/c_api/ark_chart_pipeline_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：4-Stage Native Chart Compilation Pipeline, AFF AST & Unlocks
 - **ModBus 发现**：`host->import_mod_api("ark", "chart_pipeline", min_ver, &exp)`
 
-### 方法列表（22 项）
+### 方法列表（24 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -589,8 +607,10 @@ typedef struct ArkCustomNoteTypeDesc {
 | `resolve_note_position` | `bool` | `void* ast_lane_num, bool mirror, float* out_x, float* out_y, float* out_lane` | - |
 | `parse_synthetic_aff` | `void*` | `const char* aff_text, uint32_t parse_mode` | - |
 | `destroy_synthetic_ast` | `void` | `void* ast_chart` | - |
+| `register_aff_preprocessor` | `uint64_t` | `const char* mod_id, int32_t priority, ArkAffPreprocessFn fn, void* user_data` | `ark.chart_pipeline.on_aff_preprocess` |
+| `register_sky_ranges` | `uint64_t` | `const char* mod_id, ArkSkyRangesFn fn, void* user_data` | `ark.chart_pipeline.sky_ranges` |
 
-### `ark_chart_pipeline_api.h` 结构体定义（3 项）
+### `ark_chart_pipeline_api.h` 结构体定义（4 项）
 
 #### `struct ArkTokenStreamOps`
 
@@ -634,6 +654,15 @@ typedef struct ArkTimingInjectionEvent {
 } ArkTimingInjectionEvent;
 ```
 
+#### `struct ArkChartTimeRange`
+
+```c
+typedef struct ArkChartTimeRange {
+    int32_t start_ms;
+    int32_t end_ms;
+} ArkChartTimeRange;
+```
+
 ### `ark_chart_pipeline_api.h` 回调与类型定义
 
 ```c
@@ -645,7 +674,7 @@ typedef struct ArkTimingInjectionEvent {
 | :--- | :--- |
 | `ARK_CHART_PIPELINE_API_MOD_ID` | `"ark"` |
 | `ARK_CHART_PIPELINE_API_NAME` | `"chart_pipeline"` |
-| `ARK_CHART_PIPELINE_API_VERSION` | `((1u << 16) \| 0u)` |
+| `ARK_CHART_PIPELINE_API_VERSION` | `((1u << 16) \| 1u)` |
 
 ---
 
@@ -747,11 +776,11 @@ typedef struct ArkLiveCatalogStatus {
 ## `ArkInputPipelineAPI`
 
 - **头文件**：`sdk/c_api/ark_input_pipeline_api.h`
-- **版本**：`v1.1`
+- **版本**：`v1.2`
 - **说明**：Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration
 - **ModBus 发现**：`host->import_mod_api("ark", "input_pipeline", min_ver, &exp)`
 
-### 方法列表（15 项）
+### 方法列表（18 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -770,8 +799,11 @@ typedef struct ArkLiveCatalogStatus {
 | `unregister_callback` | `bool` | `const char* mod_id, uint64_t handle` | - |
 | `unregister_mod` | `void` | `const char* mod_id` | - |
 | `set_game_input_blocked` | `bool` | `const char* mod_id, bool blocked, bool allow_ui_overlays` | `ark.input_pipeline.set_game_input_blocked` |
+| `start_replay_playback` | `bool` | `const char* mod_id, const ArkReplayJudgeEvent* events, size_t count, int32_t start_ms` | - |
+| `seek_replay_playback` | `bool` | `const char* mod_id, int32_t target_ms` | - |
+| `stop_replay_playback` | `bool` | `const char* mod_id` | - |
 
-### `ark_input_pipeline_api.h` 结构体定义（4 项）
+### `ark_input_pipeline_api.h` 结构体定义（5 项）
 
 #### `struct ArkActiveFingerSample`
 
@@ -839,6 +871,23 @@ typedef struct ArkTimingWindowOverride {
 } ArkTimingWindowOverride;
 ```
 
+#### `struct ArkReplayJudgeEvent`
+
+```c
+typedef struct ArkReplayJudgeEvent {
+    int32_t time_ms;
+    int32_t note_time_ms;
+    int32_t delta_ms;
+    int32_t judge_type;
+    int32_t early_late;
+    uint8_t note_kind;
+    uint8_t reserved[3];
+    int32_t lane;
+    float x;
+    float y;
+} ArkReplayJudgeEvent;
+```
+
 ### `ark_input_pipeline_api.h` 回调与类型定义
 
 ```c
@@ -850,7 +899,7 @@ typedef struct ArkTimingWindowOverride {
 | :--- | :--- |
 | `ARK_INPUT_PIPELINE_API_MOD_ID` | `"ark"` |
 | `ARK_INPUT_PIPELINE_API_NAME` | `"input_pipeline"` |
-| `ARK_INPUT_PIPELINE_API_VERSION` | `((1u << 16) \| 1u)` |
+| `ARK_INPUT_PIPELINE_API_VERSION` | `((1u << 16) \| 2u)` |
 
 ---
 
@@ -1274,11 +1323,11 @@ typedef struct ArkPlaceholderCoverSpec {
 ## `ArkRuntimeServicesAPI`
 
 - **头文件**：`sdk/c_api/ark_runtime_services_api.h`
-- **版本**：`v1.5`
+- **版本**：`v1.6`
 - **说明**：Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 - **ModBus 发现**：`host->import_mod_api("ark", "runtime_services", min_ver, &exp)`
 
-### 方法列表（52 项）
+### 方法列表（55 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1334,6 +1383,9 @@ typedef struct ArkPlaceholderCoverSpec {
 | `manager_install_profile_package` | `bool` | `const char* amod_path, char* out_err, size_t out_err_cap` | `ark.manager.install_profile` |
 | `manager_import_mod_archive` | `bool` | `const char* archive_path, const char* display_name, uint32_t* out_imported_count, char* out_err, size_t out_err_cap` | `ark.manager.import_archive` |
 | `manager_reload_all` | `bool` | `void` | `ark.manager.reload_all` |
+| `settings_ui_refresh` | `bool` | `void` | - |
+| `settings_ui_go_back` | `bool` | `void` | - |
+| `settings_ui_close` | `bool` | `void` | - |
 
 ### `ark_runtime_services_api.h` 结构体定义（4 项）
 
@@ -1401,7 +1453,7 @@ typedef struct ArkCrashStatusSnapshot {
 | :--- | :--- |
 | `ARK_RUNTIME_SERVICES_API_MOD_ID` | `"ark"` |
 | `ARK_RUNTIME_SERVICES_API_NAME` | `"runtime_services"` |
-| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010005u` |
+| `ARK_RUNTIME_SERVICES_API_VERSION` | `0x00010006u` |
 
 ---
 

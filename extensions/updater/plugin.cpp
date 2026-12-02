@@ -454,7 +454,7 @@ bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkH
 #ifdef ARK_LOADER_VERSION
     current_version_ = ARK_LOADER_VERSION;
 #else
-    current_version_ = "1.3.0-alpha";
+    current_version_ = "1.3.1-alpha";
 #endif
     current_version_code_ = parse_loader_version_code(current_version_);
     if (platform_ && ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, get_host_app_info)) {
@@ -645,7 +645,10 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 mir = self->mirror_url_;
                 ho = self->ios_handoff_;
             }
-            (void)self->configure(txt ? txt : "", pk, mir, ho, &err);
+            const bool ok = self->configure(txt ? txt : "", pk, mir, ho, &err);
+            if (self->platform_ && self->platform_->show_toast) {
+                self->platform_->show_toast(ok ? "已保存发布清单地址" : err.c_str(), ok ? 0 : 1);
+            }
         },
         this);
     services_->settings_mod_register_text(
@@ -662,7 +665,10 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 mir = self->mirror_url_;
                 ho = self->ios_handoff_;
             }
-            (void)self->configure(mu, txt ? txt : "", mir, ho, &err);
+            const bool ok = self->configure(mu, txt ? txt : "", mir, ho, &err);
+            if (self->platform_ && self->platform_->show_toast) {
+                self->platform_->show_toast(ok ? "已保存发布者 Ed25519 公钥" : err.c_str(), ok ? 0 : 1);
+            }
         },
         this);
     services_->settings_mod_register_text(
@@ -679,7 +685,23 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 pk = self->public_key_hex_;
                 ho = self->ios_handoff_;
             }
-            (void)self->configure(mu, pk, txt ? txt : "", ho, &err);
+            const bool ok = self->configure(mu, pk, txt ? txt : "", ho, &err);
+            if (self->platform_ && self->platform_->show_toast) {
+                self->platform_->show_toast(ok ? "已保存镜像前缀" : err.c_str(), ok ? 0 : 1);
+            }
+        },
+        this);
+    static const char* kSignSkipOpts[2] = {"自动重签安装", "仅导出未签名 APK"};
+    services_->settings_mod_register_toggle(
+        kModId, "android_skip_sign", "updater", "Android 重打包模式",
+        "自动重签后直接呼起安装，或仅导出 16KB 对齐未签名 APK 供外部工具签名。",
+        kSignSkipOpts, 2, android_skip_sign_ ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            if (!self) return;
+            std::lock_guard lock(self->mutex_);
+            self->android_skip_sign_ = (opt != 0);
+            self->save_persisted_config();
         },
         this);
     static const char* kIosHandoffs[5] = {"share", "sidestore", "altstore", "trollstore", "export_only"};

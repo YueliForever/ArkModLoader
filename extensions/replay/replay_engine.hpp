@@ -14,12 +14,15 @@
 #include "ark_geometry_api.h"
 #include "ark_input_pipeline_api.h"
 #include "ark_modes_api.h"
+#include "ark_platform_bridge_api.h"
 #include "ark_replay_api.h"
+#include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -29,7 +32,8 @@
 
 namespace ark_replay_ext {
 
-inline constexpr uint32_t kFormatVersion = 1;
+inline constexpr uint32_t kMinSupportedFormatVersion = 1;
+inline constexpr uint32_t kFormatVersion = 2;
 inline constexpr size_t kMaxTouchSamples = 250000;
 inline constexpr size_t kMaxJudgeSamples = 65536;
 inline constexpr uint64_t kInvalidNodeHandle = 0;
@@ -99,6 +103,12 @@ struct ReplaySummary {
     float unstable_rate = 0.0f;
     size_t touch_count = 0;
     size_t judge_count = 0;
+    int32_t partner_id = -1;
+    int8_t skill_sealed = -1;
+    int8_t skill_active = -1;
+    int32_t scene_gauge_type = -1;
+    int32_t effective_gauge_type = -1;
+    int32_t gauge_visual = -1;
 };
 
 struct ReplayData {
@@ -165,6 +175,9 @@ public:
     void set_auto_record(bool en) noexcept;
     [[nodiscard]] bool is_auto_record_enabled() const noexcept;
     [[nodiscard]] bool is_recording() const;
+    [[nodiscard]] std::string replays_dir() const;
+    [[nodiscard]] std::string default_replays_dir() const;
+    bool set_replays_dir(std::string_view dir, std::string* out_error = nullptr);
     [[nodiscard]] std::vector<std::string> snapshot_active_modifiers() const;
     bool start_recording(std::string_view song_id,
                          int32_t difficulty,
@@ -227,8 +240,18 @@ private:
         int32_t best_score = 0;
         std::string replay_id;
     };
+    struct ReplayRowBinding {
+        StandaloneReplayExtension* self = nullptr;
+        std::string replay_id;
+    };
 
     bool refresh_domain_apis();
+    void load_persisted_config();
+    void save_persisted_config();
+    void register_mod_settings();
+    void populate_replay_list_submenu();
+    void populate_replay_detail_submenu(std::string_view replay_id);
+    void delete_selected_replay_and_back();
     void on_scene_enter(const ArkSceneEventInfo& ev);
     void on_scene_exit(const ArkSceneEventInfo& ev);
     void on_chart_ready(const ArkGameplayChartReadyEvent& ev);
@@ -259,6 +282,8 @@ private:
     const ArkInputPipelineAPI* input_pipeline_ = nullptr;
     const ArkUiTreeAPI* ui_tree_ = nullptr;
     const ArkGeometryAPI* geometry_ = nullptr;
+    const ArkRuntimeServicesAPI* services_ = nullptr;
+    const ArkPlatformBridgeAPI* platform_ = nullptr;
 
     bool lua_registered_ = false;
 
@@ -268,6 +293,7 @@ private:
     std::atomic<bool> ghost_hud_enabled_{true};
 
     mutable std::mutex mutex_;
+    std::string default_replays_dir_;
     std::string replays_dir_;
     uint64_t next_replay_seq_ = 1;
     uint64_t next_listener_handle_ = 1;
@@ -282,7 +308,8 @@ private:
 
     bool playback_active_ = false;
     bool playback_free_camera_ = false;
-    bool playback_applied_autoplay_ = false;
+    bool playback_applied_driver_ = false;
+    bool playback_applied_gauge_override_ = false;
     FreeCameraPose free_camera_pose_{};
     std::string playback_owner_mod_;
     ReplayData playback_data_{};
@@ -292,6 +319,9 @@ private:
     std::unordered_map<int64_t, ReplayActiveTouch> playback_active_touches_;
     ReplayPlaybackState playback_state_{};
     ArkReplayPlaybackSnapshot playback_snap_{};
+
+    std::string selected_replay_id_;
+    std::vector<std::unique_ptr<ReplayRowBinding>> replay_list_bindings_;
 
     bool ghost_active_ = false;
     std::string ghost_owner_mod_;

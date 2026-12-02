@@ -289,7 +289,8 @@ ARK_STATIC_ASSERT(offsetof(ArkHostLuaBridgeAPI, unregister_lua_hook_payload) == 
 ARK_STATIC_ASSERT(sizeof(ArkCapabilitiesAPI) == 72, "ArkCapabilitiesAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkCapabilitiesAPI, is_offline_sandbox_capability_id) == 64, "ArkCapabilitiesAPI v1.0 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 208, "ArkGameplayAPI v1.4 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayGaugeContext) == 20, "ArkGameplayGaugeContext 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 232, "ArkGameplayAPI v1.5 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, apply_chart_aff) == 48, "ArkGameplayAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, seek_to_ms) == 56, "ArkGameplayAPI::seek_to_ms offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, latch_chart_not_saved) == 64, "ArkGameplayAPI v1.1 tail offset lock");
@@ -299,16 +300,24 @@ ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, prepare_segment) == 160, "ArkGameplay
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_timing_policy) == 168, "ArkGameplayAPI v1.3 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_no_fail) == 176, "ArkGameplayAPI v1.4 set_no_fail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_judgement_suppressed) == 200, "ArkGameplayAPI v1.4 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, get_gauge_context) == 208, "ArkGameplayAPI v1.5 get_gauge_context offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, clear_gauge_override) == 224, "ArkGameplayAPI v1.5 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGeometryAPI) == 136, "ArkGeometryAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "ArkGeometryAPI::unregister_track_mesh_3d offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 184, "ArkChartPipelineAPI v1.0 size lock");
-ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, destroy_synthetic_ast) == 176, "ArkChartPipelineAPI tail offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkChartTimeRange) == 8, "ArkChartTimeRange 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkChartPipelineAPI) == 200, "ArkChartPipelineAPI v1.1 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, destroy_synthetic_ast) == 176, "ArkChartPipelineAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_aff_preprocessor) == 184, "ArkChartPipelineAPI v1.1 register_aff_preprocessor offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkChartPipelineAPI, register_sky_ranges) == 192, "ArkChartPipelineAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkInputPipelineAPI) == 128, "ArkInputPipelineAPI v1.1 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkReplayJudgeEvent) == 36, "ArkReplayJudgeEvent 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkInputPipelineAPI) == 152, "ArkInputPipelineAPI v1.2 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, unregister_mod) == 112, "ArkInputPipelineAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, set_game_input_blocked) == 120, "ArkInputPipelineAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, start_replay_playback) == 128, "ArkInputPipelineAPI v1.2 start_replay_playback offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkInputPipelineAPI, stop_replay_playback) == 144, "ArkInputPipelineAPI v1.2 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGraphicsMediaAPI) == 208, "ArkGraphicsMediaAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, unregister_mod) == 176, "ArkGraphicsMediaAPI v1.0 tail offset lock");
@@ -325,10 +334,12 @@ ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, trigger_motion) == 88, "ArkLiveArtAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 424, "ArkRuntimeServicesAPI v1.5 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkRuntimeServicesAPI) == 448, "ArkRuntimeServicesAPI v1.6 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, audio_set_bgm_source_override) == 384, "ArkRuntimeServicesAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_get_crash_status) == 392, "ArkRuntimeServicesAPI v1.5 manager_get_crash_status offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, manager_reload_all) == 416, "ArkRuntimeServicesAPI v1.5 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, settings_ui_refresh) == 424, "ArkRuntimeServicesAPI v1.6 settings_ui_refresh offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, settings_ui_close) == 440, "ArkRuntimeServicesAPI v1.6 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, destroy_game_std_string) == 200, "ArkRuntimeServicesAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_has_capability) == 208, "ArkRuntimeServicesAPI v1.1 registry_has_capability offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkRuntimeServicesAPI, registry_list_capabilities) == 232, "ArkRuntimeServicesAPI v1.1 tail offset lock");

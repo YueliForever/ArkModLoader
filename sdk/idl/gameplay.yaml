@@ -97,7 +97,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: gameplay
-  version: "1.4"
+  version: "1.5"
   declarations:
     - kind: macro
       name: ARK_GAMEPLAY_API_MOD_ID
@@ -107,7 +107,7 @@ c_api:
       value: "\"gameplay\""
     - kind: macro
       name: ARK_GAMEPLAY_API_VERSION
-      value: "0x00010004u"
+      value: "0x00010005u"
     - kind: macro
       name: ARK_GAMEPLAY_TOPIC_CHART_READY
       value: "\"ark.gameplay.chart_ready\""
@@ -390,6 +390,25 @@ c_api:
       name: ArkGlobalNoteRenderTransformFn
       return_type: void
       params: "ArkNoteRenderTransformCtx* ctx, void* user_data"
+    - kind: struct
+      name: ArkGameplayGaugeContext
+      fields:
+        - name: partner_id
+          type: int32_t
+        - name: scene_gauge_type
+          type: int32_t
+        - name: effective_gauge_type
+          type: int32_t
+        - name: gauge_visual
+          type: int32_t
+        - name: skill_sealed
+          type: int8_t
+        - name: skill_active
+          type: int8_t
+        - name: valid
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
     - kind: api_table
       name: ArkGameplayAPI
       runtime_export: ARK_GAMEPLAY_API
@@ -488,6 +507,15 @@ c_api:
           return_type: bool
           params: "bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx"
           lua_equiv: ark.game.set_judgement_suppressed
+        - name: get_gauge_context
+          return_type: bool
+          params: "ArkGameplayGaugeContext* out_ctx"
+        - name: set_next_launch_gauge_override
+          return_type: bool
+          params: "const ArkGameplayGaugeContext* override_ctx"
+        - name: clear_gauge_override
+          return_type: void
+          params: void
 lua:
   codecs:
     encoders:

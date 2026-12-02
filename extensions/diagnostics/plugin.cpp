@@ -427,7 +427,7 @@ void StandaloneDiagnosticsExtension::init_sessions() {
 #ifdef ARK_LOADER_VERSION
     const char* loader_ver = ARK_LOADER_VERSION;
 #else
-    const char* loader_ver = "1.3.0-alpha";
+    const char* loader_ver = "1.3.1-alpha";
 #endif
     std::ostringstream oss;
     oss << "loader_version=" << loader_ver << '\n'
@@ -565,7 +565,10 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 tok = self->upload_token_;
                 au = self->auto_upload_;
             }
-            (void)self->configure_uploader(txt ? txt : "", tok, au, &err);
+            const bool ok = self->configure_uploader(txt ? txt : "", tok, au, &err);
+            if (self->platform_ && self->platform_->show_toast) {
+                self->platform_->show_toast(ok ? "已保存日志接收地址" : err.c_str(), ok ? 0 : 1);
+            }
         },
         this);
     services_->settings_mod_register_text(
@@ -583,7 +586,10 @@ void StandaloneDiagnosticsExtension::register_mod_settings() {
                 url = self->server_url_;
                 au = self->auto_upload_;
             }
-            (void)self->configure_uploader(url, txt ? txt : "", au, &err);
+            const bool ok = self->configure_uploader(url, txt ? txt : "", au, &err);
+            if (self->platform_ && self->platform_->show_toast) {
+                self->platform_->show_toast(ok ? "已保存上传令牌" : err.c_str(), ok ? 0 : 1);
+            }
         },
         this);
 }

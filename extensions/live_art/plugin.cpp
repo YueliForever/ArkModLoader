@@ -166,6 +166,9 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
     services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
                                                        ARK_RUNTIME_SERVICES_API_NAME,
                                                        ARK_RUNTIME_SERVICES_API_VERSION);
+    platform_ = sdk_.import_api<ArkPlatformBridgeAPI>(ARK_PLATFORM_BRIDGE_API_MOD_ID,
+                                                      ARK_PLATFORM_BRIDGE_API_NAME,
+                                                      ARK_PLATFORM_BRIDGE_API_VERSION);
 
     if (sdk_.binding() && sdk_.binding()->query_symbol) {
         ArkVerifiedSymbolInfo sym{};
@@ -247,12 +250,76 @@ bool StandaloneLiveArtExtension::init(const ArkModContext* ctx, const ArkHostAPI
                                    &StandaloneLiveArtExtension::on_mod_unloaded_cb, this));
 
     (void)register_live_art_lua_bridge(sdk_.ctx(), sdk_.lua());
+    load_persisted_config();
+    register_mod_settings();
     log(ARK_LOG_INFO,
         "Bound standalone LiveArtExtension: sprite3d=" + std::string(sprite3d_create_file_addr_ ? "1" : "0"));
     return true;
 }
 
+void StandaloneLiveArtExtension::load_persisted_config() {
+    if (!services_ || !services_->storage_get_bool) return;
+    bool val = true;
+    if (services_->storage_get_bool("ark.live_art", "gyro_parallax", &val)) {
+        gyro_parallax_enabled_.store(val, std::memory_order_release);
+    }
+}
+
+void StandaloneLiveArtExtension::save_persisted_config() {
+    if (!services_ || !services_->storage_set_bool) return;
+    (void)services_->storage_set_bool("ark.live_art", "gyro_parallax",
+                                      gyro_parallax_enabled_.load(std::memory_order_acquire));
+    if (services_->storage_save) {
+        (void)services_->storage_save("ark.live_art");
+    }
+}
+
+void StandaloneLiveArtExtension::register_mod_settings() {
+    if (!services_ || !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_register_category) ||
+        !services_->settings_mod_register_category || !services_->settings_mod_register_toggle ||
+        !services_->settings_mod_register_action) {
+        return;
+    }
+    services_->settings_mod_register_category("ark.live_art", "live_art", "动态立绘", 10);
+    static const char* kToggleOpts[2] = {"关闭", "开启"};
+
+    services_->settings_mod_register_toggle(
+        "ark.live_art", "gyro_parallax", "live_art", "陀螺仪视差效果",
+        "开启后动态搭档立绘随设备倾斜产生重力/陀螺仪视差反馈。",
+        kToggleOpts, 2, gyro_parallax_enabled_.load(std::memory_order_acquire) ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+            if (!self) return;
+            self->gyro_parallax_enabled_.store(opt != 0, std::memory_order_release);
+            self->save_persisted_config();
+        },
+        this);
+
+    services_->settings_mod_register_action(
+        "ark.live_art", "view_status", "live_art", "动态立绘状态",
+        "查看 Sprite3D 支持、陀螺仪钩子及当前活跃动态立绘实例数量。",
+        "查看", nullptr,
+        [](void* ud) {
+            auto* self = static_cast<StandaloneLiveArtExtension*>(ud);
+            if (!self || !self->platform_ || !self->platform_->show_alert) return;
+            const auto st = self->status();
+            const std::string body =
+                "Sprite3D 支持: " + std::string(st.sprite3d_ready ? "就绪" : "不可用") + "\n" +
+                "陀螺仪钩子: " + std::string(st.gyro_hook_installed ? "已挂载" : "未挂载") + "\n" +
+                "视差反馈: " + std::string(self->gyro_parallax_enabled_.load(std::memory_order_acquire) ? "开启" : "关闭") + "\n" +
+                "活跃立绘实例: " + std::to_string(st.active_instances) + "\n" +
+                "搭档绑定数: " + std::to_string(st.partner_bindings) + "\n" +
+                "外部渲染后端: " + std::to_string(st.registered_external_backends);
+            self->platform_->show_alert("ark.live_art", "动态立绘状态", body.c_str(), "确定", nullptr, nullptr);
+        },
+        this);
+}
+
 void StandaloneLiveArtExtension::shutdown() {
+    if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, settings_mod_clear_items) &&
+        services_->settings_mod_clear_items) {
+        (void)services_->settings_mod_clear_items("ark.live_art", nullptr, nullptr);
+    }
     if (sdk_.bound()) {
         unregister_live_art_lua_bridge(sdk_.ctx(), sdk_.lua());
     }
@@ -284,6 +351,7 @@ void StandaloneLiveArtExtension::shutdown() {
     ui_tree_ = nullptr;
     gfx_ = nullptr;
     services_ = nullptr;
+    platform_ = nullptr;
     sdk_.reset();
 }
 
@@ -1557,7 +1625,9 @@ void StandaloneLiveArtExtension::tick(float dt) {
         smooth_tilt_.x += (raw_tilt_.x - smooth_tilt_.x) * alpha;
         smooth_tilt_.y += (raw_tilt_.y - smooth_tilt_.y) * alpha;
         smooth_tilt_.z += (raw_tilt_.z - smooth_tilt_.z) * alpha;
-        tilt = use_synthetic_tilt_ ? synth_tilt_ : smooth_tilt_;
+        tilt = use_synthetic_tilt_
+            ? synth_tilt_
+            : (gyro_parallax_enabled_.load(std::memory_order_acquire) ? smooth_tilt_ : ArkLiveArtTilt{0.0f, 0.0f, 0.0f});
 
         for (auto it = instances_.begin(); it != instances_.end();) {
             auto& inst = *it;

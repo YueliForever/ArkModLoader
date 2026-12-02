@@ -73,9 +73,11 @@ cmake --preset android-arm64-kernel
 cmake --build --preset android-arm64-kernel
 ```
 
-### 2. Android 打包器（`ark_patcher.py`）默认改包名与按需注入规则
+### 2. Android & iOS 打包器（`ark_patcher.py`）默认改包名 / Bundle ID 与按需注入规则
 
-为防止修改版 APK 覆盖手机上已安装的官方 Arcaea，`ark_patcher.py patch` **默认会将 Android 包名修改为 `gem.arc.aml`**（若原包为国服 `.cn` 则自动改为 `gem.arc.aml.cn`），并同步更新 `AndroidManifest.xml`（包名、自定义权限前缀、Provider `authorities`、`cct.<pkg>` 等，同时展开 `.ClassName` 相对类名确保 `low.moe.AppActivity` 等 DEX/JNI 类名完整不变）、`resources.arsc` 与 `res/xml/*.xml`。
+为防止修改版安装包覆盖手机上已安装的官方 Arcaea，`ark_patcher.py patch`（Android）与 `ark_patcher.py patch-ipa`（iOS）**均默认将包名 / `CFBundleIdentifier` 修改为 `gem.arc.aml`**（若原包为国服 `.cn` 则自动改为 `gem.arc.aml.cn`，分别可通过 `--keep-package-name` / `--keep-bundle-id` 显式保留原标识或通过 `--package-name` / `--bundle-id` 自定义）：
+- **Android**：同步更新 `AndroidManifest.xml`（包名、自定义权限前缀、Provider `authorities`、`cct.<pkg>` 等，同时展开 `.ClassName` 相对类名确保 `low.moe.AppActivity` 等 DEX/JNI 类名完整不变）、`resources.arsc` 与 `res/xml/*.xml`。
+- **iOS**：更新主程序 `Info.plist` 的 `CFBundleIdentifier`、清理历史残留的 `ALTBundleIdentifier`，并同步重写未裁剪的嵌套 `PlugIns/*.appex` / `Watch/` 扩展前缀，使侧载工具与 `ark.updater` L2 自更新始终以 `gem.arc.aml` 稳定识别。
 
 同时，打包器严格区分“默认改包名”与“仅 `ark.updater` 所需的改动”：
 
@@ -117,7 +119,7 @@ python tools/patcher/ark_patcher.py patch `
 
 ### 1. 通过游戏内设置面板（推荐）
 
-打开游戏内 **Mod 管理器 → 配置 / 设置**：
+打开游戏内 **Mod 管理器**，在列表中找到 **「社区自更新（`ark.updater`）」** 与 **「崩溃诊断与日志（`ark.diagnostics`）」** 并点击对应的 **「配置」**（无需额外安装 Lua Mod；可在「Mod 管理器 → 配置 → 第一方扩展显示」中控制各第一方扩展是否在列表显示）：
 - **「软件更新」分类（`ark.updater`）**：
   - 点击 **「配置更新源」**，在原生表单中填入：
     - `manifest_url`：发布清单 HTTPS 地址（例如 `https://github.com/<org>/<repo>/releases/latest/download/release-manifest.json` 或自建静态地址）

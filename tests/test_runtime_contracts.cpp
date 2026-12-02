@@ -551,6 +551,21 @@ void test_runtime_host_dispatcher_and_community_net() {
         ARK_CHECK(iso.should_block_http_score_upload(
             "https://arcapi-v3.lowiro.com/steeptennis/40/score/song", "custom_song_1"));
 
+        // Automated play (Autoplay / Replay playback) ALWAYS forces NOT SAVED and blocks submission,
+        // even on a community server with allow_modified_gameplay_scores = true!
+        iso.begin_gameplay_session("sayonarahatsukoi");
+        ARK_CHECK(!iso.should_force_result_not_saved("sayonarahatsukoi"));
+        iso.latch_chart_not_saved("input_pipeline_autoplay");
+        ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi"));
+        ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0));
+        ARK_CHECK(iso.should_block_http_score_upload("https://open.example.org/api/score/song", "sayonarahatsukoi"));
+
+        iso.begin_gameplay_session("sayonarahatsukoi");
+        iso.latch_chart_not_saved("replay:playback");
+        ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi"));
+        ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0));
+        ARK_CHECK(iso.should_block_http_score_upload("https://open.example.org/api/score/song", "sayonarahatsukoi"));
+
         // Unregistering owning mod reverts network mode cleanly back to Official!
         net.unregister_mod("community.mod");
         ARK_CHECK(net.network_mode() == ARK_NET_MODE_OFFICIAL);

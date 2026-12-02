@@ -1493,6 +1493,90 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
     ARK_CHECK(lower_custom_aff(notes, kArcholdAff, retry_aff, retry_pending, retry_err));
     ARK_CHECK(retry_pending.size() == 2);
 
+    // 4. Verify Autoplay drives Hold head clipping flag, connected Arc chain LogicArcGroup
+    //    unified highlight, ArcColorHandState red-tint clear, and per-session NOT SAVED latch!
+    {
+        FakeTypeInfo ti_arc{0, "12LogicArcNote"};
+        uintptr_t vt_arc_arr[2]{reinterpret_cast<uintptr_t>(&ti_arc), 0};
+        void* vt_arc = &vt_arc_arr[1];
+        gctx.set_note_vtables(0, reinterpret_cast<uintptr_t>(vt_hold), reinterpret_cast<uintptr_t>(vt_arc), 0, 0);
+
+        alignas(16) std::array<uint8_t, 0x80> shared_arc_group{};
+        alignas(16) std::array<uint8_t, 0x60> shared_color_state{};
+        write_field(shared_color_state.data(), G::kArcColorStateRedTimerOffset, int32_t{250});
+        write_field(shared_color_state.data(), G::kArcColorStateRedStartOffset, int32_t{1000});
+
+        alignas(16) std::array<uint8_t, 0x180> arc1{}, arc2{};
+        auto init_arc = [&](auto& buf, int32_t s_ms, int32_t e_ms) {
+            write_field(buf.data(), 0, vt_arc);
+            write_field(buf.data(), G::kLogicNoteActiveFlagOffset, uint8_t{1});
+            write_field(buf.data(), G::kLogicNoteStartTimeMsOffset, s_ms);
+            write_field(buf.data(), G::kLogicNoteEndTimeMsOffset, e_ms);
+            write_field(buf.data(), G::kLogicArcVoidTypeOffset, int32_t{0});
+            write_field(buf.data(), G::kLogicArcGroupPtrOffset, static_cast<void*>(shared_arc_group.data()));
+            write_field(buf.data(), G::kLogicArcColorStateOffset, static_cast<void*>(shared_color_state.data()));
+        };
+        init_arc(arc1, 1000, 2000);
+        init_arc(arc2, 2000, 3000);
+
+        write_field(hold1.data(), G::kLogicHoldTouchedFlagOffset, uint8_t{0});
+        write_field(hold1.data(), G::kLogicLongNoteHeldFlag0Offset, uint8_t{0});
+        write_field(hold1.data(), G::kLogicLongNoteHeldFlag1Offset, uint8_t{0});
+
+        void* autoplay_notes[3] = {arc1.data(), arc2.data(), hold1.data()};
+        write_field(fake_game.data(), G::kGameNotesVectorBeginOffset, static_cast<void*>(autoplay_notes));
+        write_field(fake_game.data(), G::kGameNotesVectorEndOffset, static_cast<void*>(autoplay_notes + 3));
+
+        input_pipe.reset_session_state();
+        ARK_CHECK(input_pipe.set_autoplay("ark.modes", true, 0));
+        // Simulate a fresh gameplay session started AFTER set_autoplay was toggled on:
+        isolator.begin_gameplay_session("autoplay_chain_song");
+        ARK_CHECK(!isolator.should_force_result_not_saved("autoplay_chain_song"));
+
+        // Before arc1 (t = 500): session latched NOT SAVED, chain unlit
+        write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{500});
+        input_pipe.on_continuous_update(fake_game.data());
+        ARK_CHECK(isolator.should_force_result_not_saved("autoplay_chain_song"));
+        ARK_CHECK(read_u8(shared_arc_group.data(), G::kLogicArcGroupLockFlag2Offset) == 0);
+        ARK_CHECK(read_u8(arc1.data(), G::kLogicLongNoteHeldFlag0Offset) == 0);
+
+        // Inside arc1 (t = 1500): arc1 held, shared LogicArcGroup locked/lit for whole chain, red tint cleared
+        write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{1500});
+        input_pipe.on_continuous_update(fake_game.data());
+        ARK_CHECK(read_u8(arc1.data(), G::kLogicLongNoteHeldFlag0Offset) == 1);
+        ARK_CHECK(read_u8(arc1.data(), G::kLogicLongNoteHeldFlag1Offset) == 1);
+        ARK_CHECK(read_u8(shared_arc_group.data(), G::kLogicArcGroupLockFlag0Offset) == 1);
+        ARK_CHECK(read_u8(shared_arc_group.data(), G::kLogicArcGroupLockFlag2Offset) == 1);
+        float expire_f = 0.0f;
+        std::memcpy(&expire_f, shared_arc_group.data() + G::kLogicArcGroupLockExpireMsOffset, sizeof(expire_f));
+        ARK_CHECK(std::fabs(expire_f - 2000.0f) < 1e-3f);
+        int32_t red_timer = 0;
+        std::memcpy(&red_timer, shared_color_state.data() + G::kArcColorStateRedTimerOffset, sizeof(red_timer));
+        ARK_CHECK(red_timer == -1);
+
+        // Inside connected arc2 (t = 2500): chain stays continuously lit with refreshed float expire
+        write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{2500});
+        input_pipe.on_continuous_update(fake_game.data());
+        ARK_CHECK(read_u8(arc2.data(), G::kLogicLongNoteHeldFlag0Offset) == 1);
+        ARK_CHECK(read_u8(shared_arc_group.data(), G::kLogicArcGroupLockFlag2Offset) == 1);
+        std::memcpy(&expire_f, shared_arc_group.data() + G::kLogicArcGroupLockExpireMsOffset, sizeof(expire_f));
+        ARK_CHECK(std::fabs(expire_f - 3000.0f) < 1e-3f);
+
+        // After chain ends (t = 3500): lock_flag2 released cleanly
+        write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{3500});
+        input_pipe.on_continuous_update(fake_game.data());
+        ARK_CHECK(read_u8(shared_arc_group.data(), G::kLogicArcGroupLockFlag2Offset) == 0);
+
+        // Inside hold1 (t = 5500): hold_touched_flag set for Z=0 head clipping + held flags set
+        write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{5500});
+        input_pipe.on_continuous_update(fake_game.data());
+        ARK_CHECK(read_u8(hold1.data(), G::kLogicHoldTouchedFlagOffset) == 1);
+        ARK_CHECK(read_u8(hold1.data(), G::kLogicLongNoteHeldFlag0Offset) == 1);
+        ARK_CHECK(read_u8(hold1.data(), G::kLogicLongNoteHeldFlag1Offset) == 1);
+
+        ARK_CHECK(input_pipe.set_autoplay("ark.modes", false, 0));
+    }
+
     (void)root_h;
     input_pipe.reset_session_state();
     gctx.detach_game_scene(fake_scene.data());

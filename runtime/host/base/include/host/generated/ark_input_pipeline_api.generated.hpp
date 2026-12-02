@@ -21,7 +21,10 @@ inline ArkInputPipelineAPI make_ArkInputPipelineAPI(
     decltype(ArkInputPipelineAPI::settle_note_miss) settle_note_miss,
     decltype(ArkInputPipelineAPI::unregister_callback) unregister_callback,
     decltype(ArkInputPipelineAPI::unregister_mod) unregister_mod,
-    decltype(ArkInputPipelineAPI::set_game_input_blocked) set_game_input_blocked) noexcept {
+    decltype(ArkInputPipelineAPI::set_game_input_blocked) set_game_input_blocked,
+    decltype(ArkInputPipelineAPI::start_replay_playback) start_replay_playback,
+    decltype(ArkInputPipelineAPI::seek_replay_playback) seek_replay_playback,
+    decltype(ArkInputPipelineAPI::stop_replay_playback) stop_replay_playback) noexcept {
     return {
         .api_version = ARK_INPUT_PIPELINE_API_VERSION,
         .struct_size = sizeof(ArkInputPipelineAPI),
@@ -40,6 +43,9 @@ inline ArkInputPipelineAPI make_ArkInputPipelineAPI(
         .unregister_callback = unregister_callback,
         .unregister_mod = unregister_mod,
         .set_game_input_blocked = set_game_input_blocked,
+        .start_replay_playback = start_replay_playback,
+        .seek_replay_playback = seek_replay_playback,
+        .stop_replay_playback = stop_replay_playback,
     };
 }
 

@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: input_pipeline
-  version: "1.1"
+  version: "1.2"
   declarations:
     - kind: macro
       name: ARK_INPUT_PIPELINE_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"input_pipeline\""
     - kind: macro
       name: ARK_INPUT_PIPELINE_API_VERSION
-      value: "((1u << 16) | 1u)"
+      value: "((1u << 16) | 2u)"
     - kind: struct
       name: ArkActiveFingerSample
       fields:
@@ -115,6 +115,30 @@ c_api:
           type: int32_t
         - name: lost_ms
           type: int32_t
+    - kind: struct
+      name: ArkReplayJudgeEvent
+      fields:
+        - name: time_ms
+          type: int32_t
+        - name: note_time_ms
+          type: int32_t
+        - name: delta_ms
+          type: int32_t
+        - name: judge_type
+          type: int32_t
+        - name: early_late
+          type: int32_t
+        - name: note_kind
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+          array: "3"
+        - name: lane
+          type: int32_t
+        - name: x
+          type: float
+        - name: y
+          type: float
     - kind: callback
       name: ArkActiveTouchMoveFn
       return_type: void
@@ -186,6 +210,15 @@ c_api:
           return_type: bool
           params: "const char* mod_id, bool blocked, bool allow_ui_overlays"
           lua_equiv: ark.input_pipeline.set_game_input_blocked
+        - name: start_replay_playback
+          return_type: bool
+          params: "const char* mod_id, const ArkReplayJudgeEvent* events, size_t count, int32_t start_ms"
+        - name: seek_replay_playback
+          return_type: bool
+          params: "const char* mod_id, int32_t target_ms"
+        - name: stop_replay_playback
+          return_type: bool
+          params: "const char* mod_id"
 lua:
   codecs:
     encoders:
@@ -255,6 +288,7 @@ lua:
               - [bool, continuous_hooked, continuous_hooked]
               - [bool, arctap_hit_hooked, arctap_hit_hooked]
               - [bool, autoplay_active, autoplay_active]
+              - [bool, replay_playback_active, replay_playback_active]
               - [bool, timing_override_active, timing_override_active]
               - [integer, gesture_rule_count, gesture_rule_count]
               - [integer, dynamic_area_count, dynamic_area_count]

@@ -2,15 +2,15 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `1.3.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
+> 注：本项目处于 `1.3.1-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
 
 ## 一、四层单向依赖结构
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  生态层：用户 Lua Mod · 内置 ark.mod_manager · 6 个独立 C-ABI 扩展 · C++ Mod  │
+│  生态层：用户 Lua Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展 · C++ Mod  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (44 NS / 757 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (46 NS / 770 API) │ C-ABI v2.0 + ark_sdk_cpp │
 │              LuaScriptHost (Lua 5.4.7 纯 ANSI C)   │ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
@@ -31,7 +31,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 1. **`core/` 与游戏布局解耦**：`ark_fabric` 与 `ark_loader` 不存放具体 Arcaea 结构体偏移或内嵌 Profile。
 2. **`bindings/` 集中维护偏移与符号**：`runtime/` 与 `extensions/` 开启 `ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS`，避免业务代码中直接硬编码 `base + 0x...`。
 3. **内核服务模块不依赖 Lua**：27 个内核模块不直接 `#include <lua.h>`，Lua 绑定统一放在组合层 `ark_lua_projection`。
-4. **独立第一方扩展不链接内核库**：`extensions/` 下的 6 个扩展仅引用 `sdk/c_api/` 与 `sdk/cpp/ark_sdk.hpp`，经 `ModBus` 调用宿主能力，仅导出 3 个 C 符号。
+4. **独立第一方扩展不链接内核库**：`extensions/` 下的 8 个扩展仅引用 `sdk/c_api/` 与 `sdk/cpp/ark_sdk.hpp`，经 `ModBus` 调用宿主能力，仅导出 3 个 C 符号。
 
 ---
 
@@ -65,7 +65,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
 
-1. **Schema v2 `BindingProfile`**：目前每份档案包含 201 个命名符号（RVA + 16B 序言）、168 个虚表槽、342 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
+1. **Schema v2 `BindingProfile`**：目前每份档案包含 201 个命名符号（RVA + 16B 序言）、169 个虚表槽、346 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
 2. **只读 `ResolvedBindings`**：启动时按 `.so` 的 Build-ID（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案）构建解析结果。
 3. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段，配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
 
@@ -79,7 +79,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ### 2. Boot-0 / Boot-1 / Boot-2 启动流程
 - **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。
 - **Boot-1**：按拓扑顺序初始化 27 个内核模块，并通过 `CapabilityGraph` 逐项评估绑定满足情况，缺失非关键绑定时对相关能力做局部降级。
-- **Boot-2**：在安全模式门控下加载 6 个第一方扩展与用户 Mod（单 Mod 依赖不满足时仅跳过该 Mod 及其下游）；进入稳定帧循环后调用 `CrashGuard::mark_boot_stable()`。
+- **Boot-2**：在安全模式门控下加载 8 个第一方扩展与用户 Mod（单 Mod 依赖不满足时仅跳过该 Mod 及其下游；`ops` 扩展组在安全模式下保持存活，除非自身被隔离）；进入稳定帧循环后调用 `CrashGuard::mark_boot_stable()`。
 
 ### 3. 线程与生命周期约定
 - **GL 主线程限制**：Cocos2d-x 场景与节点读写限制在 GL 主线程；后台线程（网络、IPC、音频回调）通过 `MainThreadDispatcher` 投递任务到主线程执行，并在对应 Mod 卸载时取消未执行任务。
@@ -89,11 +89,11 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ## 五、双端 SDK 与 IDL (`sdk/`)
 
-公开接口集中在 `sdk/idl/*.yaml`（24 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
+公开接口集中在 `sdk/idl/*.yaml`（26 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（22 个文件） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（25 个文件） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
 | 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码与 ModBus 适配器 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |
 | 参考文档 | `docs/API_REFERENCE.md`、`docs/SDK_PARITY_REPORT.md` | 本 Wiki API 页面同样从该 IDL 同步生成 |

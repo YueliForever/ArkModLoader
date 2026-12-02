@@ -6,7 +6,7 @@
   "arch": "arm64",
   "build_id": "c2e0da47ca7635848133fdd35226366f",
   "baseline_elf_sha256": "c70c3ef7c16bcf8fa0321ed65ec289e5634afa8b5111b574ccd643d5fa97f2f8",
-  "layout_digest_sha256": "162466bb816abdfe9f18f3a4250c2d7eeae9039f306ae98f4794d3db20992f1b",
+  "layout_digest_sha256": "f3087bee418fbedc9f8cedcbfae24890ebb2349de4f9aca612bcdbe3c5f96d05",
   "counts": {
     "total_rtti_classes": 835,
     "special_scene_count": 23,
@@ -14,8 +14,8 @@
     "vn_script_classes": 17,
     "profile_symbols": 103,
     "code_patches": 4,
-    "vtable_slots": 168,
-    "struct_offsets": 342,
+    "vtable_slots": 169,
+    "struct_offsets": 346,
     "data_rvas": 23,
     "inline_hooked_entries": 10,
     "relocation_seeds": 0

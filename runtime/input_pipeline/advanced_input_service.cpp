@@ -16,10 +16,10 @@ namespace ark::runtime {
 
 namespace {
 
+using TouchStartFn       = void (*)(void* game_model, void* touch, void* event);
 using TouchMoveActiveFn  = void* (*)(void* game_model);
 using ContinuousUpdateFn = void (*)(void* game_model, void* unused);
 using ArcTapHitCheckFn   = bool (*)(void* game_model, float* touch_pos, float* target_pos, int32_t is_arctap, float pad);
-using ClockFn            = int32_t (*)(void* game_model);
 using RegisterJudgeFn    = uintptr_t (*)(void* score_state, void* logic_note,
                                          uint32_t judge_type, uint32_t early_late,
                                          int32_t hit_time_ms, int32_t extra);
@@ -27,6 +27,7 @@ using RegisterMissFn     = void (*)(void* score_state, void* logic_note);
 
 struct InputHookState {
     std::atomic<AdvancedInputService*> instance{nullptr};
+    std::atomic<void* const*> next_touch_start{nullptr};
     std::atomic<void* const*> next_touch_move{nullptr};
     std::atomic<void* const*> next_continuous{nullptr};
     std::atomic<void* const*> next_arctap_hit{nullptr};
@@ -58,7 +59,49 @@ bool is_note_live_and_unjudged(const void* logic_note, const bindings::ResolvedB
     return nv.active_flag() != 0 && nv.group_hidden() == 0 && nv.missed_flag() == 0 && nv.judged_flag() == 0;
 }
 
+bool is_note_unjudged_unhidden(const void* logic_note, const bindings::ResolvedBindings& b) noexcept {
+    if (!logic_note) return false;
+    const bindings::LogicNoteView nv(logic_note, b);
+    return nv.group_hidden() == 0 && nv.missed_flag() == 0 && nv.judged_flag() == 0;
+}
+
+bool is_child_arctap_unjudged(const void* arctap,
+                              const bindings::LogicArcNoteView& parent,
+                              const bindings::ResolvedBindings& b) noexcept {
+    if (!arctap || !parent || parent.group_hidden() != 0) return false;
+    const bindings::LogicNoteView nv(arctap, b);
+    if (nv.group_hidden() != 0 || nv.missed_flag() != 0 || nv.judged_flag() != 0) return false;
+    return parent.active_flag() != 0 || nv.active_flag() != 0;
+}
+
+bool has_unjudged_long_note_points(const bindings::LogicLongNoteView& lnv) noexcept {
+    const size_t n = lnv.judge_point_count();
+    if (n == 0 || n > 4096u) return false;
+    for (size_t i = 0; i < n; ++i) {
+        if (lnv.judge_point_judged(i) == 0) return true;
+    }
+    return false;
+}
+
+void hooked_touch_start(void* game_model, void* touch, void* event) {
+    if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+        if (svc->should_suppress_player_gameplay_input()) {
+            // Suppress only note-playfield hits during replay playback; native Cocos2d-x UI
+            // (Pause button, Pause menu, Android Back key) remains completely responsive.
+            return;
+        }
+    }
+    if (auto next = load_next<TouchStartFn>(input_hook_state().next_touch_start)) {
+        next(game_model, touch, event);
+    }
+}
+
 void* hooked_touch_move_active(void* game_model) {
+    if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
+        if (svc->should_suppress_player_gameplay_input()) {
+            return nullptr;
+        }
+    }
     auto next = load_next<TouchMoveActiveFn>(input_hook_state().next_touch_move);
     void* result = next ? next(game_model) : nullptr;
     if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire)) {
@@ -211,6 +254,19 @@ void AdvancedInputService::init_exported_api_table() {
         opts.allow_ui_overlays = allow_ui_overlays;
         return svc->set_game_input_blocked(mod, blocked, opts);
     };
+    const auto input_pipeline_start_replay_playback = [](const char* mod, const ArkReplayJudgeEvent* events,
+                                                         size_t count, int32_t start_ms) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->start_replay_playback(mod, events, count, start_ms);
+    };
+    const auto input_pipeline_seek_replay_playback = [](const char* mod, int32_t target_ms) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->seek_replay_playback(mod, target_ms);
+    };
+    const auto input_pipeline_stop_replay_playback = [](const char* mod) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->stop_replay_playback(mod);
+    };
 
     exported_api_ = idl::make_ArkInputPipelineAPI(
         input_pipeline_is_ready,
@@ -227,7 +283,10 @@ void AdvancedInputService::init_exported_api_table() {
         input_pipeline_settle_note_miss,
         input_pipeline_unregister_callback,
         input_pipeline_unregister_mod,
-        input_pipeline_set_game_input_blocked);
+        input_pipeline_set_game_input_blocked,
+        input_pipeline_start_replay_playback,
+        input_pipeline_seek_replay_playback,
+        input_pipeline_stop_replay_playback);
 }
 
 bool AdvancedInputService::export_to_mod_bus(core::ModBus& mod_bus) {
@@ -245,12 +304,13 @@ bool AdvancedInputService::install(const core::IBinaryImage& image,
     using S = bindings::AdvancedInputSignatures;
     using NP = bindings::NotePipelineSignatures;
     core::SignatureResolver sig(image);
-    if (auto a = sig.verify_entry(NP::kScoreStateRegisterJudge)) register_judge_addr_ = *a;
-    if (auto a = sig.verify_entry(NP::kScoreStateRegisterMiss)) register_miss_addr_ = *a;
-    if (auto a = sig.verify_entry(S::kArcTapJudgeCallSite)) arctap_judge_return_ = *a + 16;
-    if (auto a = sig.verify_entry(bindings::GameplayTimelineSignatures::kClockUpdate)) {
-        clock_fn_addr_ = *a;
-    }
+    auto resolve_entry = [&](const core::VerifiedEntry& entry) -> std::optional<uintptr_t> {
+        if (auto a = registry.resolve_verified_entry(entry)) return a;
+        return sig.verify_entry(entry);
+    };
+    if (auto a = resolve_entry(NP::kScoreStateRegisterJudge)) register_judge_addr_ = *a;
+    if (auto a = resolve_entry(NP::kScoreStateRegisterMiss)) register_miss_addr_ = *a;
+    if (auto a = resolve_entry(S::kArcTapJudgeCallSite)) arctap_judge_return_ = *a + 16;
 
     auto& st = input_hook_state();
     st.instance.store(this, std::memory_order_release);
@@ -268,6 +328,13 @@ bool AdvancedInputService::install(const core::IBinaryImage& image,
     constexpr int32_t kPrio = 400;
 
     ArkHookResult res{};
+    if (registry.hook_inline_verified(kOwner, S::kTouchStart,
+                                      reinterpret_cast<void*>(&hooked_touch_start),
+                                      kPrio, &res)) {
+        st.next_touch_start.store(res.next_fn_slot, std::memory_order_release);
+        hook_handles_.push_back(res.handle);
+        touch_start_hooked_ = true;
+    }
     if (registry.hook_inline_verified(kOwner, S::kTouchMoveActive,
                                       reinterpret_cast<void*>(&hooked_touch_move_active),
                                       kPrio, &res)) {
@@ -290,12 +357,15 @@ bool AdvancedInputService::install(const core::IBinaryImage& image,
         arctap_hit_hooked_ = true;
     }
 
-    installed_ = touch_move_hooked_ || continuous_hooked_ || arctap_hit_hooked_;
+    installed_ = touch_start_hooked_ || touch_move_hooked_ || continuous_hooked_ || arctap_hit_hooked_;
     log(ARK_LOG_INFO,
-        "Installed M5.2 advanced input pipeline: touch_move=" +
-            std::string(touch_move_hooked_ ? "1" : "0") +
+        "Installed M5.2 advanced input pipeline: touch_start=" +
+            std::string(touch_start_hooked_ ? "1" : "0") +
+            " touch_move=" + (touch_move_hooked_ ? "1" : "0") +
             " continuous=" + (continuous_hooked_ ? "1" : "0") +
-            " arctap_hit=" + (arctap_hit_hooked_ ? "1" : "0"));
+            " arctap_hit=" + (arctap_hit_hooked_ ? "1" : "0") +
+            " judge_fn=" + (register_judge_addr_ != 0 ? "1" : "0") +
+            " miss_fn=" + (register_miss_addr_ != 0 ? "1" : "0"));
     return installed_;
 }
 
@@ -312,20 +382,25 @@ void AdvancedInputService::uninstall() {
         registry_ = nullptr;
     }
     installed_ = false;
+    touch_start_hooked_ = false;
     touch_move_hooked_ = false;
     continuous_hooked_ = false;
     arctap_hit_hooked_ = false;
 
     auto& st = input_hook_state();
-    st.next_touch_move.store(nullptr, std::memory_order_release);
-    st.next_continuous.store(nullptr, std::memory_order_release);
-    st.next_arctap_hit.store(nullptr, std::memory_order_release);
-    st.instance.store(nullptr, std::memory_order_release);
+    AdvancedInputService* expected = this;
+    if (st.instance.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) {
+        st.next_touch_start.store(nullptr, std::memory_order_release);
+        st.next_touch_move.store(nullptr, std::memory_order_release);
+        st.next_continuous.store(nullptr, std::memory_order_release);
+        st.next_arctap_hit.store(nullptr, std::memory_order_release);
+    }
 }
 
 void AdvancedInputService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     std::lock_guard lock(mutex_);
     sandbox_mode_ = mode;
+    refresh_gameplay_input_suppression_locked();
 }
 
 bool AdvancedInputService::set_game_input_blocked(std::string_view mod_id,
@@ -343,10 +418,12 @@ AdvancedInputStatus AdvancedInputService::status() const {
     std::lock_guard lock(mutex_);
     AdvancedInputStatus st{};
     st.installed = installed_;
+    st.touch_start_hooked = touch_start_hooked_;
     st.touch_move_hooked = touch_move_hooked_;
     st.continuous_hooked = continuous_hooked_;
     st.arctap_hit_hooked = arctap_hit_hooked_;
     st.autoplay_active = !autoplay_mods_.empty();
+    st.replay_playback_active = replay_playback_active_;
     st.timing_override_active = !timing_overrides_.empty();
     st.gesture_rule_count = gesture_rules_.size();
     st.dynamic_area_count = dynamic_areas_.size();
@@ -553,6 +630,87 @@ bool AdvancedInputService::set_autoplay(std::string_view mod_id, bool enabled, i
     return true;
 }
 
+void AdvancedInputService::resync_replay_cursors_locked(int32_t target_ms) {
+    replay_point_consumed_.assign(replay_point_events_.size(), 0u);
+    if (target_ms > 0) {
+        for (size_t i = 0; i < replay_point_events_.size(); ++i) {
+            if (replay_point_events_[i].time_ms < target_ms) {
+                replay_point_consumed_[i] = 1u;
+            }
+        }
+    }
+    have_replay_clock_ = false;
+    last_replay_clock_ms_ = target_ms;
+}
+
+bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
+                                                 const ArkReplayJudgeEvent* events,
+                                                 size_t count,
+                                                 int32_t start_ms) {
+    if (mod_id.empty() || (count > 0 && !events) || count > 200000u) return false;
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    if (isolator_) isolator_->latch_chart_not_saved("replay:playback");
+
+    replay_point_events_.clear();
+    replay_long_events_.clear();
+    replay_point_events_.reserve(count);
+    replay_long_events_.reserve(count / 2u);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& ev = events[i];
+        if (ev.note_kind == static_cast<uint8_t>(NoteKind::Hold) ||
+            ev.note_kind == static_cast<uint8_t>(NoteKind::Arc)) {
+            replay_long_events_.push_back(ev);
+        } else {
+            replay_point_events_.push_back(ev);
+        }
+    }
+    std::stable_sort(replay_point_events_.begin(), replay_point_events_.end(),
+                     [](const ArkReplayJudgeEvent& a, const ArkReplayJudgeEvent& b) {
+                         if (a.time_ms != b.time_ms) return a.time_ms < b.time_ms;
+                         return a.note_time_ms < b.note_time_ms;
+                     });
+    std::stable_sort(replay_long_events_.begin(), replay_long_events_.end(),
+                     [](const ArkReplayJudgeEvent& a, const ArkReplayJudgeEvent& b) {
+                         if (a.note_time_ms != b.note_time_ms) return a.note_time_ms < b.note_time_ms;
+                         return a.time_ms < b.time_ms;
+                     });
+
+    replay_playback_active_ = true;
+    replay_session_latched_ = true;
+    replay_owner_mod_ = std::string(mod_id);
+    replay_start_ms_ = start_ms;
+    resync_replay_cursors_locked(start_ms);
+    refresh_gameplay_input_suppression_locked();
+    return true;
+}
+
+bool AdvancedInputService::seek_replay_playback(std::string_view mod_id, int32_t target_ms) {
+    if (mod_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    if (!replay_playback_active_ || replay_owner_mod_ != mod_id) return false;
+    replay_start_ms_ = target_ms;
+    resync_replay_cursors_locked(target_ms);
+    return true;
+}
+
+bool AdvancedInputService::stop_replay_playback(std::string_view mod_id) {
+    if (mod_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    if (!replay_playback_active_ || replay_owner_mod_ != mod_id) return false;
+    replay_playback_active_ = false;
+    replay_session_latched_ = false;
+    have_replay_clock_ = false;
+    last_replay_clock_ms_ = 0;
+    replay_start_ms_ = 0;
+    replay_owner_mod_.clear();
+    replay_point_events_.clear();
+    replay_point_consumed_.clear();
+    replay_long_events_.clear();
+    refresh_gameplay_input_suppression_locked();
+    return true;
+}
+
 bool AdvancedInputService::set_timing_window_override(std::string_view mod_id,
                                                       const ArkTimingWindowOverride& win) {
     if (mod_id.empty() || win.max_pure_ms < 0 || win.pure_ms < win.max_pure_ms ||
@@ -584,18 +742,36 @@ std::optional<ArkTimingWindowOverride> AdvancedInputService::active_timing_windo
     return timing_overrides_.begin()->second;
 }
 
-bool AdvancedInputService::settle_note_judge(void* game_model,
-                                             void* logic_note,
-                                             int32_t judge_type,
-                                             int32_t early_late,
-                                             int32_t hit_time_ms) const {
+bool AdvancedInputService::resolve_now_ms(void* game_model, int32_t& out_ms) const noexcept {
+    if (game_model) {
+        if (const auto tl = bindings::GameModelView(game_model, bindings_.get()).timeline()) {
+            out_ms = tl.effective_time_ms();
+            return true;
+        }
+    }
+    if (gameplay_ && gameplay_->is_active()) {
+        out_ms = gameplay_->current_time_ms();
+        return true;
+    }
+    return false;
+}
+
+bool AdvancedInputService::settle_note_judge_internal(void* game_model,
+                                                      void* logic_note,
+                                                      int32_t judge_type,
+                                                      int32_t early_late,
+                                                      int32_t hit_time_ms,
+                                                      bool allow_inactive_child) const {
     if (!game_model || !logic_note || !register_judge_addr_) return false;
     {
         std::lock_guard lock(mutex_);
         if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
     }
     const auto& b = bindings_.get();
-    if (is_input_bypassed(game_model) || !is_note_live_and_unjudged(logic_note, b)) return false;
+    const bool eligible = allow_inactive_child
+        ? is_note_unjudged_unhidden(logic_note, b)
+        : is_note_live_and_unjudged(logic_note, b);
+    if (is_input_bypassed(game_model) || !eligible) return false;
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_judge");
 
     const bindings::GameModelView gm(game_model, b);
@@ -622,14 +798,27 @@ bool AdvancedInputService::settle_note_judge(void* game_model,
     return true;
 }
 
-bool AdvancedInputService::settle_note_miss(void* game_model, void* logic_note) const {
+bool AdvancedInputService::settle_note_judge(void* game_model,
+                                             void* logic_note,
+                                             int32_t judge_type,
+                                             int32_t early_late,
+                                             int32_t hit_time_ms) const {
+    return settle_note_judge_internal(game_model, logic_note, judge_type, early_late, hit_time_ms, false);
+}
+
+bool AdvancedInputService::settle_note_miss_internal(void* game_model,
+                                                     void* logic_note,
+                                                     bool allow_inactive_child) const {
     if (!game_model || !logic_note || !register_miss_addr_) return false;
     {
         std::lock_guard lock(mutex_);
         if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
     }
     const auto& b = bindings_.get();
-    if (is_input_bypassed(game_model) || !is_note_live_and_unjudged(logic_note, b)) return false;
+    const bool eligible = allow_inactive_child
+        ? is_note_unjudged_unhidden(logic_note, b)
+        : is_note_live_and_unjudged(logic_note, b);
+    if (is_input_bypassed(game_model) || !eligible) return false;
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_miss");
 
     const bindings::GameModelView gm(game_model, b);
@@ -645,12 +834,21 @@ bool AdvancedInputService::settle_note_miss(void* game_model, void* logic_note) 
     return true;
 }
 
+bool AdvancedInputService::settle_note_miss(void* game_model, void* logic_note) const {
+    return settle_note_miss_internal(game_model, logic_note, false);
+}
+
 void AdvancedInputService::reset_session_state() {
     std::lock_guard lock(mutex_);
     have_clock_ = false;
     last_clock_ms_ = 0;
     have_autoplay_clock_ = false;
     last_autoplay_clock_ms_ = 0;
+    autoplay_session_latched_ = false;
+    replay_session_latched_ = false;
+    if (replay_playback_active_) {
+        resync_replay_cursors_locked(replay_start_ms_);
+    }
     last_fingers_.clear();
     for (auto& g : gesture_rules_) g.state.reset();
     dynamic_areas_.clear();
@@ -691,6 +889,19 @@ size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
     has_dynamic_areas_.store(!dynamic_areas_.empty(), std::memory_order_release);
     removed += autoplay_mods_.erase(std::string(mod_id));
     removed += timing_overrides_.erase(std::string(mod_id));
+    if (replay_playback_active_ && replay_owner_mod_ == mod_id) {
+        replay_playback_active_ = false;
+        replay_session_latched_ = false;
+        have_replay_clock_ = false;
+        last_replay_clock_ms_ = 0;
+        replay_start_ms_ = 0;
+        replay_owner_mod_.clear();
+        replay_point_events_.clear();
+        replay_point_consumed_.clear();
+        replay_long_events_.clear();
+        refresh_gameplay_input_suppression_locked();
+        ++removed;
+    }
     for (auto it = arctap_spans_.begin(); it != arctap_spans_.end();) {
         if (it->second.owner_mod_id == mod_id) {
             it = arctap_spans_.erase(it);
@@ -759,7 +970,7 @@ std::vector<ArkActiveFingerSample> AdvancedInputService::active_fingers() const 
 }
 
 void AdvancedInputService::on_touch_begin(void* game_model, int32_t touch_id, float design_x, float design_y) {
-    if (!game_model || is_input_bypassed(game_model) || !gameplay_) return;
+    if (!game_model || is_input_bypassed(game_model) || should_suppress_player_gameplay_input() || !gameplay_) return;
     if (!std::isfinite(design_x) || !std::isfinite(design_y)) return;
 
     {
@@ -767,9 +978,10 @@ void AdvancedInputService::on_touch_begin(void* game_model, int32_t touch_id, fl
         if (gesture_rules_.empty()) return;
     }
 
-    const int32_t now_ms = clock_fn_addr_
-        ? reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model)
-        : gameplay_->current_time_ms();
+    int32_t now_ms = 0;
+    if (!resolve_now_ms(game_model, now_ms)) {
+        now_ms = gameplay_->current_time_ms();
+    }
 
     float sky_x = 0.0f, sky_y = 0.0f;
     bool has_sky = false;
@@ -993,7 +1205,7 @@ void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_
         if (nk == NoteKind::Hold && held) {
             const uint8_t prev_touched = ln.hold_touched_flag();
             ln.set_hold_touched_flag(1);
-            if (prev_touched == 0 && clock_fn_addr_ != 0) {
+            if (prev_touched == 0 && installed_) {
                 (void)ln.try_on_held_vcall(0, now_ms);
             }
         }
@@ -1013,6 +1225,7 @@ int32_t AdvancedInputService::compute_autoplay_window_ms(int32_t tick_dt_ms, flo
 
 void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     bool active = false;
+    bool need_latch = false;
     int32_t target_delta = 0;
     int32_t tick_dt_ms = 17;
     {
@@ -1025,12 +1238,20 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
             }
             last_autoplay_clock_ms_ = now_ms;
             have_autoplay_clock_ = true;
+            if (!autoplay_session_latched_) {
+                autoplay_session_latched_ = true;
+                need_latch = true;
+            }
         }
     }
     if (!active || !game_model || is_input_bypassed(game_model)) return;
+    if (need_latch && isolator_) {
+        isolator_->latch_chart_not_saved("input_pipeline_autoplay");
+    }
 
     // now_ms advance already reflects playback rate; widen tolerance dynamically on high rates or frame drops.
     const int32_t hit_window_ms = compute_autoplay_window_ms(tick_dt_ms, 1.0f);
+    const int32_t tail_grace_ms = std::max<int32_t>(16, hit_window_ms);
 
     const auto& b = bindings_.get();
     using C = bindings::GameplayConstants;
@@ -1045,6 +1266,9 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
     // LogicSceneControl entries in GameModel->notes (offset +0x5c collides with SceneControl::type!).
     if (!gameplay_) return;
 
+    std::unordered_set<void*> all_arc_groups;
+    std::unordered_set<void*> active_arc_groups;
+
     for (size_t i = 0; i < count; ++i) {
         void* note = begin[i];
         if (!note) continue;
@@ -1052,6 +1276,7 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
         if (kind == NoteKind::Unknown) continue;
 
         // Always settle child LogicArcTapNotes carried by both solid arcs and void skylines.
+        // Arcaea's continuous_update checks active_flag only on the parent arc, never on child arctaps.
         if (kind == NoteKind::Arc) {
             const bindings::LogicArcNoteView aview(note, b);
             auto* at_begin = aview.arctaps_begin();
@@ -1059,14 +1284,15 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
             if (at_begin && at_end && at_end > at_begin && static_cast<size_t>(at_end - at_begin) <= 4096u) {
                 for (auto* it = at_begin; it != at_end; ++it) {
                     void* arctap = *it;
-                    if (!is_note_live_and_unjudged(arctap, b)) continue;
+                    if (!is_child_arctap_unjudged(arctap, aview, b)) continue;
                     const int32_t t_ms = bindings::LogicNoteView(arctap, b).start_time_ms();
                     if (now_ms >= t_ms + target_delta && now_ms <= t_ms + target_delta + hit_window_ms) {
-                        (void)settle_note_judge(game_model, arctap, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
+                        (void)settle_note_judge_internal(
+                            game_model, arctap, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms, true);
                     }
                 }
             }
-            // Skip void/skyline traces (only solid arcs carry held-state flags).
+            // Skip void/skyline traces (only solid arcs carry held-state flags and clip meshes).
             if (aview.void_type() != 0) continue;
         }
 
@@ -1074,21 +1300,348 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
         const bindings::LogicLongNoteView lnv(note, b);
         const int32_t start_ms = lnv.start_time_ms();
         const int32_t end_ms = lnv.end_time_ms();
-        if (kind == NoteKind::Hold || kind == NoteKind::Arc) {
-            if (now_ms >= start_ms - 10 && now_ms <= end_ms + 10) {
+        if (kind == NoteKind::Hold) {
+            const bool within_body = (now_ms >= start_ms + target_delta - 10) &&
+                                     (now_ms <= end_ms ||
+                                      (now_ms <= end_ms + tail_grace_ms && has_unjudged_long_note_points(lnv)));
+            if (within_body) {
+                const uint8_t prev_touched = lnv.hold_touched_flag();
+                // RenderHoldNote::update clamps the head at Z=0 (judgement line) only once hold_touched_flag != 0.
+                lnv.set_hold_touched_flag(1);
+                if (prev_touched == 0 && installed_) {
+                    (void)lnv.try_on_held_vcall(0, now_ms);
+                }
                 lnv.set_held_flag0(1);
                 lnv.set_held_flag1(1);
+            } else if (now_ms > end_ms && now_ms <= end_ms + tail_grace_ms && lnv.hold_touched_flag() == 0) {
+                lnv.set_hold_touched_flag(1);
+            }
+        } else if (kind == NoteKind::Arc) {
+            const bindings::LogicArcNoteView aview(note, b);
+            const auto grp = aview.arc_group();
+            if (grp) all_arc_groups.insert(grp.raw());
+
+            const bool is_slam = (end_ms <= start_ms);
+            const int32_t active_start = start_ms + target_delta - 10;
+            const bool active_arc = is_slam
+                ? (now_ms >= active_start && now_ms <= start_ms + target_delta + tail_grace_ms)
+                : (now_ms >= active_start &&
+                   (now_ms <= end_ms + 10 ||
+                    (now_ms <= end_ms + tail_grace_ms && has_unjudged_long_note_points(aview))));
+
+            if (active_arc) {
+                aview.set_held_flag0(1);
+                aview.set_held_flag1(1);
+                // Enable RenderArcNote::clipMesh (vtable slot 166) so the arc clips cleanly at the judgement line.
+                if (installed_) {
+                    if (const auto rn = aview.render_note()) {
+                        (void)rn.try_enable_arc_clip_vcall();
+                    }
+                }
+                aview.clear_color_red_tint();
+                // Drive the shared LogicArcGroup so all connected segments light up as one unified chain.
+                if (grp) {
+                    active_arc_groups.insert(grp.raw());
+                    grp.set_lock_flag0(1);
+                    grp.set_lock_flag2(1);
+                    grp.set_lock_expire_ms_f(static_cast<float>(now_ms) + 500.0f);
+                }
+            } else if (now_ms > end_ms + 10 && installed_) {
+                if (const auto rn = aview.render_note()) {
+                    (void)rn.try_enable_arc_clip_vcall();
+                }
             }
         } else if (kind == NoteKind::Tap || kind == NoteKind::ArcTap || kind == NoteKind::Flick) {
             if (now_ms >= start_ms + target_delta && now_ms <= start_ms + target_delta + hit_window_ms) {
-                (void)settle_note_judge(game_model, note, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms);
+                (void)settle_note_judge_internal(
+                    game_model, note, C::kJudgeMaxPure, C::kEarlyLateNone, now_ms, false);
+            }
+        }
+    }
+
+    for (void* grp_ptr : all_arc_groups) {
+        if (active_arc_groups.find(grp_ptr) == active_arc_groups.end()) {
+            bindings::LogicArcGroupView(grp_ptr, b).set_lock_flag2(0);
+        }
+    }
+}
+
+void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms) {
+    bool active = false;
+    bool need_latch = false;
+    int32_t tick_dt_ms = 17;
+    std::vector<ArkReplayJudgeEvent> point_events;
+    std::vector<uint8_t> point_consumed;
+    std::vector<ArkReplayJudgeEvent> long_events;
+    {
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ == ARK_SANDBOX_OFFLINE && replay_playback_active_) {
+            active = true;
+            if (have_replay_clock_) {
+                if (now_ms + 250 < last_replay_clock_ms_) {
+                    resync_replay_cursors_locked(now_ms);
+                } else if (now_ms >= last_replay_clock_ms_) {
+                    tick_dt_ms = std::clamp(now_ms - last_replay_clock_ms_, 8, 120);
+                }
+            }
+            last_replay_clock_ms_ = now_ms;
+            have_replay_clock_ = true;
+            if (!replay_session_latched_) {
+                replay_session_latched_ = true;
+                need_latch = true;
+            }
+            point_events = replay_point_events_;
+            point_consumed = replay_point_consumed_;
+            long_events = replay_long_events_;
+        }
+    }
+    if (!active || !game_model || is_input_bypassed(game_model) || !gameplay_) return;
+    if (need_latch && isolator_) {
+        isolator_->latch_chart_not_saved("replay:playback");
+    }
+
+    const int32_t tail_grace_ms = std::max<int32_t>(24, compute_autoplay_window_ms(tick_dt_ms, 1.0f));
+    const auto& b = bindings_.get();
+    using C = bindings::GameplayConstants;
+    const bindings::GameModelView gm(game_model, b);
+    auto** begin = gm.notes_begin();
+    auto** end = gm.notes_end();
+    if (!begin || !end || end <= begin) return;
+    const size_t count = static_cast<size_t>(end - begin);
+    if (count > 20000u) return;
+
+    auto read_note_lane = [&](void* note_ptr) noexcept -> int32_t {
+        if (const auto pos = bindings::LogicNoteView(note_ptr, b).start_pos()) {
+            const float l = pos.lane();
+            return std::isfinite(l) ? static_cast<int32_t>(std::lround(l)) : -1;
+        }
+        return -1;
+    };
+
+    struct PointCandidate {
+        void* ptr = nullptr;
+        NoteKind kind = NoteKind::Unknown;
+        int32_t start_ms = 0;
+        int32_t lane = -1;
+        bool is_child_arctap = false;
+        bool used = false;
+    };
+    std::vector<PointCandidate> point_cands;
+    std::unordered_set<void*> all_arc_groups;
+    std::unordered_set<void*> active_arc_groups;
+
+    // Helper: decide whether a recorded Hold or solid Arc should be held right now.
+    auto should_hold_recorded_long = [&](NoteKind kind,
+                                         const bindings::LogicLongNoteView& lnv,
+                                         int32_t start_ms,
+                                         int32_t end_ms,
+                                         int32_t note_lane) -> bool {
+        if (long_events.empty()) return false;
+        const uint8_t kind_u8 = static_cast<uint8_t>(kind);
+        // Binary search into sorted long_events by note_time_ms in [start_ms - 5, start_ms + 5].
+        auto it = std::lower_bound(long_events.begin(), long_events.end(), start_ms - 5,
+                                   [](const ArkReplayJudgeEvent& e, int32_t t) { return e.note_time_ms < t; });
+        std::vector<const ArkReplayJudgeEvent*> exact_lane_evs;
+        std::vector<const ArkReplayJudgeEvent*> any_lane_evs;
+        for (; it != long_events.end() && it->note_time_ms <= start_ms + 5; ++it) {
+            if (it->note_kind != kind_u8) continue;
+            any_lane_evs.push_back(&(*it));
+            if (it->lane == note_lane) exact_lane_evs.push_back(&(*it));
+        }
+        const auto& matched = !exact_lane_evs.empty() ? exact_lane_evs : any_lane_evs;
+        if (matched.empty()) return false;
+
+        const size_t jp_count = lnv.judge_point_count();
+        if (jp_count > 0 && jp_count <= 4096u) {
+            size_t next_k = jp_count;
+            for (size_t k = 0; k < jp_count; ++k) {
+                if (lnv.judge_point_judged(k) == 0) {
+                    next_k = k;
+                    break;
+                }
+            }
+            if (next_k >= jp_count) return false;
+            const int32_t jp_time = lnv.judge_point_time(next_k);
+            const int32_t engage_at = std::min(start_ms, jp_time) - 25;
+            if (now_ms < engage_at || now_ms > std::max(end_ms, jp_time) + tail_grace_ms) return false;
+
+            if (matched.size() == jp_count) {
+                return matched[next_k]->judge_type != C::kJudgeLost;
+            }
+            const ArkReplayJudgeEvent* best = nullptr;
+            int32_t best_score = 1000000;
+            for (const auto* ev : matched) {
+                const int32_t diff = ev->time_ms - jp_time;
+                if (diff < -90 || diff > 260) continue;
+                const int32_t penalty = (diff < -15) ? (std::abs(diff) + 40) : std::abs(diff);
+                if (penalty < best_score) {
+                    best_score = penalty;
+                    best = ev;
+                }
+            }
+            if (best) return best->judge_type != C::kJudgeLost;
+            // Fallback: if we have an exact index match within matched bounds, use it.
+            if (next_k < matched.size()) {
+                return matched[next_k]->judge_type != C::kJudgeLost;
+            }
+            return false;
+        }
+
+        // Slam arc (0ms duration) or long note without judge_points vector:
+        if (now_ms < start_ms - 25 || now_ms > std::max(end_ms, start_ms) + tail_grace_ms) return false;
+        for (const auto* ev : matched) {
+            if (ev->judge_type != C::kJudgeLost) return true;
+        }
+        return false;
+    };
+
+    for (size_t i = 0; i < count; ++i) {
+        void* note = begin[i];
+        if (!note) continue;
+        const NoteKind kind = gameplay_->classify_note(note);
+        if (kind == NoteKind::Unknown) continue;
+
+        if (kind == NoteKind::Arc) {
+            const bindings::LogicArcNoteView aview(note, b);
+            auto* at_begin = aview.arctaps_begin();
+            auto* at_end = aview.arctaps_end();
+            if (at_begin && at_end && at_end > at_begin && static_cast<size_t>(at_end - at_begin) <= 4096u) {
+                for (auto* it = at_begin; it != at_end; ++it) {
+                    void* arctap = *it;
+                    if (!is_child_arctap_unjudged(arctap, aview, b)) continue;
+                    const int32_t t_ms = bindings::LogicNoteView(arctap, b).start_time_ms();
+                    point_cands.push_back(PointCandidate{
+                        arctap, NoteKind::ArcTap, t_ms, read_note_lane(arctap), true, false});
+                }
+            }
+            if (aview.void_type() != 0) continue;
+        }
+
+        if (!is_note_live_and_unjudged(note, b)) continue;
+        const bindings::LogicLongNoteView lnv(note, b);
+        const int32_t start_ms = lnv.start_time_ms();
+        const int32_t end_ms = lnv.end_time_ms();
+
+        if (kind == NoteKind::Hold) {
+            const bool hold_now = should_hold_recorded_long(kind, lnv, start_ms, end_ms, read_note_lane(note));
+            if (hold_now) {
+                const uint8_t prev_touched = lnv.hold_touched_flag();
+                lnv.set_hold_touched_flag(1);
+                if (prev_touched == 0 && installed_) {
+                    (void)lnv.try_on_held_vcall(0, now_ms);
+                }
+                lnv.set_held_flag0(1);
+                lnv.set_held_flag1(1);
+            } else {
+                lnv.set_held_flag0(0);
+                lnv.set_held_flag1(0);
+            }
+        } else if (kind == NoteKind::Arc) {
+            const bindings::LogicArcNoteView aview(note, b);
+            const auto grp = aview.arc_group();
+            if (grp) all_arc_groups.insert(grp.raw());
+
+            const bool hold_now = should_hold_recorded_long(kind, aview, start_ms, end_ms, read_note_lane(note));
+            if (hold_now) {
+                aview.set_held_flag0(1);
+                aview.set_held_flag1(1);
+                if (installed_) {
+                    if (const auto rn = aview.render_note()) {
+                        (void)rn.try_enable_arc_clip_vcall();
+                    }
+                }
+                aview.clear_color_red_tint();
+                if (grp) {
+                    active_arc_groups.insert(grp.raw());
+                    grp.set_lock_flag0(1);
+                    grp.set_lock_flag2(1);
+                    grp.set_lock_expire_ms_f(static_cast<float>(now_ms) + 500.0f);
+                }
+            } else {
+                aview.set_held_flag0(0);
+                aview.set_held_flag1(0);
+            }
+        } else if (kind == NoteKind::Tap || kind == NoteKind::ArcTap || kind == NoteKind::Flick) {
+            point_cands.push_back(PointCandidate{
+                note, kind, start_ms, read_note_lane(note), false, false});
+        }
+    }
+
+    for (void* grp_ptr : all_arc_groups) {
+        if (active_arc_groups.find(grp_ptr) == active_arc_groups.end()) {
+            bindings::LogicArcGroupView(grp_ptr, b).set_lock_flag2(0);
+        }
+    }
+
+    // Settle due recorded point-note judgements (Tap / ArcTap / Flick) with exact recorded judge_type & early_late.
+    bool consumed_dirty = false;
+    for (size_t idx = 0; idx < point_events.size(); ++idx) {
+        if (point_consumed[idx] != 0) continue;
+        const auto& ev = point_events[idx];
+        if (ev.time_ms > now_ms) break; // point_events is sorted by time_ms ascending
+
+        if (now_ms > ev.time_ms + 500) {
+            point_consumed[idx] = 1u;
+            consumed_dirty = true;
+            continue;
+        }
+
+        // For recorded Lost: let native Arcaea miss it naturally at ev.time_ms; only settle explicitly
+        // after a 25ms grace (covers headless tests / non-native cases without double-missing live notes).
+        if (ev.judge_type == C::kJudgeLost && now_ms < ev.time_ms + 25) {
+            continue;
+        }
+
+        size_t best_ci = point_cands.size();
+        int32_t best_rank = -1;
+        for (size_t ci = 0; ci < point_cands.size(); ++ci) {
+            const auto& cand = point_cands[ci];
+            if (cand.used) continue;
+            if (static_cast<uint8_t>(cand.kind) != ev.note_kind) continue;
+            const int32_t t_diff = std::abs(cand.start_ms - ev.note_time_ms);
+            if (t_diff > 16) continue;
+            int32_t rank = 100 - t_diff;
+            if (t_diff == 0) rank += 1000;
+            if (ev.lane >= 0 && cand.lane == ev.lane) rank += 500;
+            if (rank > best_rank) {
+                best_rank = rank;
+                best_ci = ci;
+            }
+        }
+
+        if (best_ci < point_cands.size()) {
+            auto& cand = point_cands[best_ci];
+            bool settled = false;
+            if (ev.judge_type == C::kJudgeLost) {
+                settled = settle_note_miss_internal(game_model, cand.ptr, cand.is_child_arctap);
+            } else {
+                settled = settle_note_judge_internal(
+                    game_model, cand.ptr, ev.judge_type, ev.early_late, ev.time_ms, cand.is_child_arctap);
+            }
+            if (settled) {
+                cand.used = true;
+                point_consumed[idx] = 1u;
+                consumed_dirty = true;
+            }
+        } else if (ev.judge_type == C::kJudgeLost) {
+            // Native already missed the note on time; mark the Lost event consumed.
+            point_consumed[idx] = 1u;
+            consumed_dirty = true;
+        }
+    }
+
+    if (consumed_dirty) {
+        std::lock_guard lock(mutex_);
+        if (replay_playback_active_ && replay_point_consumed_.size() == point_consumed.size()) {
+            for (size_t i = 0; i < point_consumed.size(); ++i) {
+                if (point_consumed[i] != 0) replay_point_consumed_[i] = 1u;
             }
         }
     }
 }
 
 void AdvancedInputService::on_touch_move_active(void* game_model) {
-    if (!game_model || is_input_bypassed(game_model) || !clock_fn_addr_) return;
+    if (!game_model || is_input_bypassed(game_model)) return;
 
     std::vector<TouchMoveEntry> hooks_snap;
     bool has_work = false;
@@ -1099,7 +1652,8 @@ void AdvancedInputService::on_touch_move_active(void* game_model) {
     }
     if (!has_work) return;
 
-    const int32_t now_ms = reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model);
+    int32_t now_ms = 0;
+    if (!resolve_now_ms(game_model, now_ms)) return;
     std::vector<ArkActiveFingerSample> fingers;
     collect_active_fingers(game_model, fingers);
     {
@@ -1121,20 +1675,24 @@ void AdvancedInputService::on_touch_move_active(void* game_model) {
 
 void AdvancedInputService::on_continuous_update(void* game_model) {
     if (!game_model) return;
-    if (!clock_fn_addr_ && (!gameplay_ || !gameplay_->is_active())) return;
 
     std::vector<ContinuousEntry> hooks_snap;
     std::vector<ArkActiveFingerSample> fingers_snap;
     bool has_work = false;
     bool need_fingers = false;
+    bool replay_active = false;
     {
         std::lock_guard lock(mutex_);
         hooks_snap = continuous_hooks_;
         fingers_snap = last_fingers_;
         need_fingers = !dynamic_areas_.empty() || !gesture_rules_.empty();
-        has_work = !hooks_snap.empty() || need_fingers || !autoplay_mods_.empty();
+        replay_active = replay_playback_active_;
+        has_work = !hooks_snap.empty() || need_fingers || !autoplay_mods_.empty() || replay_active;
     }
     if (!has_work) return;
+
+    int32_t now_ms = 0;
+    if (!resolve_now_ms(game_model, now_ms)) return;
 
     if (need_fingers) {
         const bindings::GameModelView gm(game_model, bindings_.get());
@@ -1149,15 +1707,16 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
         }
     }
 
-    const int32_t now_ms = clock_fn_addr_
-        ? reinterpret_cast<ClockFn>(clock_fn_addr_)(game_model)
-        : gameplay_->current_time_ms();
     if (!is_input_bypassed(game_model)) {
         if (!gesture_rules_.empty()) {
             evaluate_gestures(game_model, now_ms, fingers_snap);
         }
         evaluate_dynamic_areas(game_model, now_ms, fingers_snap);
-        tick_autoplay(game_model, now_ms);
+        if (replay_active) {
+            tick_replay_playback(game_model, now_ms);
+        } else {
+            tick_autoplay(game_model, now_ms);
+        }
     }
     for (const auto& h : hooks_snap) {
         if (h.native_fn) h.native_fn(game_model, now_ms, h.user_data);

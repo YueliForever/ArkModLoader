@@ -44,6 +44,7 @@ provided_capabilities:
 optional_ports:
   - IGameplayPort
   - ITouchRouterPort
+  - IRuntimeServicesRegistryPort
 core_facets:
   - hook
   - vfs

@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: chart_pipeline
-  version: "1.0"
+  version: "1.1"
   declarations:
     - kind: macro
       name: ARK_CHART_PIPELINE_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"chart_pipeline\""
     - kind: macro
       name: ARK_CHART_PIPELINE_API_VERSION
-      value: "((1u << 16) | 0u)"
+      value: "((1u << 16) | 1u)"
     - kind: struct
       name: ArkTokenStreamOps
       fields:
@@ -92,6 +92,13 @@ c_api:
           type: float
         - name: scroll_speed
           type: float
+    - kind: struct
+      name: ArkChartTimeRange
+      fields:
+        - name: start_ms
+          type: int32_t
+        - name: end_ms
+          type: int32_t
     - kind: callback
       name: ArkNativeNoteParserFn
       return_type: "void*"
@@ -124,6 +131,18 @@ c_api:
       name: ArkNoteOpacityFn
       return_type: float
       params: "void* logic_note, int32_t progress_z, uint8_t note_kind, void* user_data"
+    - kind: callback
+      name: ArkAffWriteFn
+      return_type: bool
+      params: "const char* data, size_t len, void* write_ctx"
+    - kind: callback
+      name: ArkAffPreprocessFn
+      return_type: bool
+      params: "const char* aff_text, size_t aff_len, ArkAffWriteFn write_out, void* write_ctx, void* user_data"
+    - kind: callback
+      name: ArkSkyRangesFn
+      return_type: size_t
+      params: "const char* song_id, int32_t last_note_ms, ArkChartTimeRange* out_ranges, size_t max_ranges, void* user_data"
     - kind: api_table
       name: ArkChartPipelineAPI
       runtime_export: ARK_CHART_PIPELINE_API
@@ -197,6 +216,14 @@ c_api:
         - name: destroy_synthetic_ast
           return_type: void
           params: "void* ast_chart"
+        - name: register_aff_preprocessor
+          return_type: uint64_t
+          params: "const char* mod_id, int32_t priority, ArkAffPreprocessFn fn, void* user_data"
+          lua_equiv: ark.chart_pipeline.on_aff_preprocess
+        - name: register_sky_ranges
+          return_type: uint64_t
+          params: "const char* mod_id, ArkSkyRangesFn fn, void* user_data"
+          lua_equiv: ark.chart_pipeline.sky_ranges
 lua:
   codecs:
     encoders:

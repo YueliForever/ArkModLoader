@@ -7,6 +7,7 @@
 #include "ark/core/core_facets.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "host/runtime_module.hpp"
+#include "host/runtime_services_port.hpp"
 #include "host/service_locator.hpp"
 #include "storage_service/settings_port.hpp"
 #include "ui_service/touch_port.hpp"
@@ -18,6 +19,7 @@ struct NativeMenuDeps {
     ISettingsPort* settings = nullptr;
     IUiBridgePort* ui_bridge = nullptr;
     IGameplayPort* gameplay = nullptr;
+    IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
     ITouchRouterPort* touch_router = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     core::IVfsFacet* vfs_facet = nullptr;
@@ -34,6 +36,7 @@ public:
         deps_.settings = &services.require<ISettingsPort>();
         deps_.ui_bridge = &services.require<IUiBridgePort>();
         deps_.gameplay = services.get<IGameplayPort>();
+        deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
         deps_.touch_router = services.get<ITouchRouterPort>();
         deps_.hook_facet = facets.hook;
         deps_.vfs_facet = facets.vfs;

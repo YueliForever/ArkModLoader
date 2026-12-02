@@ -22,6 +22,7 @@
 #include "ark_gameplay_api.h"
 #include "ark_graphics_media_api.h"
 #include "ark_live_art_api.h"
+#include "ark_platform_bridge_api.h"
 #include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
 
@@ -232,6 +233,9 @@ private:
     };
 
     void ensure_alpha_video_shaders();
+    void load_persisted_config();
+    void save_persisted_config();
+    void register_mod_settings();
     void destroy_instance_internal(LiveArtInstance& inst);
     void log(ArkLogLevel level, std::string_view msg) const;
     void on_bg_char_initialized(void* bg_char, int32_t partner_id);
@@ -274,11 +278,13 @@ private:
     const ArkUiTreeAPI* ui_tree_ = nullptr;
     const ArkGraphicsMediaAPI* gfx_ = nullptr;
     const ArkRuntimeServicesAPI* services_ = nullptr;
+    const ArkPlatformBridgeAPI* platform_ = nullptr;
 
     bool bound_ = false;
     bool gyro_hook_installed_ = false;
     bool bg_char_hook_installed_ = false;
     bool alpha_shaders_compiled_ = false;
+    std::atomic<bool> gyro_parallax_enabled_{true};
     std::atomic<void* const*> next_accel_fn_{nullptr};
     std::atomic<void* const*> next_bg_char_fn_{nullptr};
 

@@ -262,6 +262,18 @@ size_t abi_settings_mod_clear_items(const char* mod_id, const char* category, co
                ? f->settings_ops().mod_clear_items(f->settings_ops().ctx, mod_id, category, submenu_id)
                : 0u;
 }
+bool abi_settings_ui_refresh() {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && f->settings_ui_ops().refresh && f->settings_ui_ops().refresh(f->settings_ui_ops().ctx);
+}
+bool abi_settings_ui_go_back() {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && f->settings_ui_ops().go_back && f->settings_ui_ops().go_back(f->settings_ui_ops().ctx);
+}
+bool abi_settings_ui_close() {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && f->settings_ui_ops().close && f->settings_ui_ops().close(f->settings_ui_ops().ctx);
+}
 
 bool abi_catalog_get_local_custom_song(const char* song_id, ArkLocalCustomSongInfo* out_info) {
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
@@ -451,6 +463,7 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
     vfs_ops_ = {};
     lifecycle_ops_ = {};
     manager_ops_ = {};
+    settings_ui_ops_ = {};
     services_api_ = idl::make_ArkRuntimeServicesAPI(
         abi_storage_get_string,
         abi_storage_set_string,
@@ -503,7 +516,10 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_manager_get_crash_status,
         abi_manager_install_profile_package,
         abi_manager_import_mod_archive,
-        abi_manager_reload_all);
+        abi_manager_reload_all,
+        abi_settings_ui_refresh,
+        abi_settings_ui_go_back,
+        abi_settings_ui_close);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {
@@ -562,6 +578,10 @@ void RuntimeServicesFacade::register_lifecycle_ops(const RuntimeServicesLifecycl
 
 void RuntimeServicesFacade::register_manager_ops(const RuntimeServicesManagerOps& ops) noexcept {
     manager_ops_ = ops;
+}
+
+void RuntimeServicesFacade::register_settings_ui_ops(const RuntimeServicesSettingsUiOps& ops) noexcept {
+    settings_ui_ops_ = ops;
 }
 
 std::unique_ptr<IRuntimeModule> create_c_abi_bridge_module() {

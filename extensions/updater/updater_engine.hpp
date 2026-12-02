@@ -107,8 +107,8 @@ private:
     std::filesystem::path data_dir_;
     ArkHostAppInfo host_info_{};
     bool safe_mode_ = false;
-    std::string current_version_ = "1.3.0-alpha";
-    uint32_t current_version_code_ = 10200;
+    std::string current_version_ = "1.3.1-alpha";
+    uint32_t current_version_code_ = 10301;
 
     std::string manifest_url_;
     std::string public_key_hex_;

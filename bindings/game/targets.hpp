@@ -316,6 +316,7 @@ struct GameplaySeams {
     static constexpr size_t kLogicSceneControlParam2Offset   = 0x64;  /* int32_t param2 (enable/hidden toggle) */
 
     static constexpr size_t kLogicArcVoidTypeOffset          = 0x9c;  /* int32_t 0=solid arc, >=1=skyline/void (0xd59768, 0xd59838) */
+    static constexpr size_t kLogicArcColorStateOffset        = 0xa8;  /* ArcColorHandState* (6.x: 0xa8, 7.x: 0xb0; LogicArcNote::onHeld 0x8bc214 / 0x13c65c8) */
     static constexpr size_t kLogicArcArcTapsBeginOffset      = 0x118; /* LogicArcTapNote** begin (0x1571928) */
     static constexpr size_t kLogicArcArcTapsEndOffset        = 0x120; /* LogicArcTapNote** end (0x1571928) */
     static constexpr size_t kLogicArcColorOffset             = 0x154; /* int32_t 0=blue, 1=red, 2=green (0xd59818) */
@@ -323,6 +324,9 @@ struct GameplaySeams {
     static constexpr size_t kLogicArcStartYFactorOffset     = 0xa0;  /* float authored start y (0xECAD80 -> 0xD5976C), also used at 0xA7A964 */
     static constexpr size_t kLogicArcEndYFactorOffset       = 0xa4;  /* float authored end y (0xECAD80 -> 0xD5976C) */
     static constexpr size_t kLogicArcTouchPointOffset       = 0xcc;  /* Vec2 live center before parent offset (0xa7a9b0) */
+    static constexpr size_t kLogicArcGroupPtrOffset          = 0xd8;  /* LogicArcGroup* shared across connected arcs (6.x: 0xd8, 7.x: 0xe0) */
+    static constexpr size_t kArcColorStateRedTimerOffset     = 0x34;  /* int32_t red-arc tint timer, -1 = normal (0x17b2cf8, 0x1658050) */
+    static constexpr size_t kArcColorStateRedStartOffset     = 0x38;  /* int32_t red-arc start time, -1 = normal (0x165800c, 0x1658050) */
 
     static constexpr size_t kRenderNoteJudgeXOffset          = 0x2a0; /* int32_t judge world X (slot[164] 0x7e53e0) */
     static constexpr size_t kRenderNoteJudgeYOffset          = 0x2a4; /* int32_t judge world Y (slot[165] 0x137de34) */
@@ -338,6 +342,7 @@ struct GameplaySeams {
     static constexpr size_t kRenderNoteGetLogicNoteSlot      = 161;   /* +0x508: LogicNote* getLogicNote() (0x017550e4) */
     static constexpr size_t kRenderNoteUpdatePosSlot         = 162;   /* +0x510: void updatePosition() */
     static constexpr size_t kRenderNoteUpdateSlot            = 163;   /* +0x518: void update(int32_t timeMs), called from TrackLayer::visit->0x1801c80 */
+    static constexpr size_t kRenderArcEnableClipSlot         = 166;   /* +0x530: void enableClip() sets clipMesh gate (6.x: 0x129020c, 7.x: 0x13639f4) */
 
     /* Verified authentic 3D world hitbox dimensions (disassembled from 0xadff94 & 0x8b9078..0x8b9310) */
     static constexpr float kWorldLaneWidth                   = 425.0f;

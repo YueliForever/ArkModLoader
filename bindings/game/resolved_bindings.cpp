@@ -624,12 +624,20 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
         off("GameplaySeams.LogicSceneControlParam2Offset", GameplaySeams::kLogicSceneControlParam2Offset);
 
     g.logic_arc_void_type_offset = off("GameplaySeams.LogicArcVoidTypeOffset", GameplaySeams::kLogicArcVoidTypeOffset);
+    g.logic_arc_color_state_offset = off(
+        "GameplaySeams.LogicArcColorStateOffset",
+        g.logic_arc_void_type_offset +
+            (GameplaySeams::kLogicArcColorStateOffset - GameplaySeams::kLogicArcVoidTypeOffset));
     g.logic_arc_start_y_factor_offset =
         off("GameplaySeams.LogicArcStartYFactorOffset", GameplaySeams::kLogicArcStartYFactorOffset);
     g.logic_arc_end_y_factor_offset =
         off("GameplaySeams.LogicArcEndYFactorOffset", GameplaySeams::kLogicArcEndYFactorOffset);
     g.logic_arc_touch_point_offset =
         off("GameplaySeams.LogicArcTouchPointOffset", GameplaySeams::kLogicArcTouchPointOffset);
+    g.logic_arc_group_ptr_offset = off(
+        "GameplaySeams.LogicArcGroupPtrOffset",
+        g.logic_arc_touch_point_offset +
+            (GameplaySeams::kLogicArcGroupPtrOffset - GameplaySeams::kLogicArcTouchPointOffset));
     g.logic_arc_arctaps_begin_offset =
         off("GameplaySeams.LogicArcArcTapsBeginOffset", GameplaySeams::kLogicArcArcTapsBeginOffset);
     g.logic_arc_arctaps_end_offset =
@@ -637,6 +645,10 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
     g.logic_arc_color_offset = off("GameplaySeams.LogicArcColorOffset", GameplaySeams::kLogicArcColorOffset);
     g.logic_arctap_world_pos_offset =
         off("GameplaySeams.LogicArcTapWorldPosOffset", GameplaySeams::kLogicArcTapWorldPosOffset);
+    g.arc_color_state_red_timer_offset =
+        off("GameplaySeams.ArcColorStateRedTimerOffset", GameplaySeams::kArcColorStateRedTimerOffset);
+    g.arc_color_state_red_start_offset =
+        off("GameplaySeams.ArcColorStateRedStartOffset", GameplaySeams::kArcColorStateRedStartOffset);
 
     g.note_pos_x_offset = off("GameplaySeams.NotePosXOffset", GameplaySeams::kNotePosXOffset);
     g.note_pos_y_offset = off("GameplaySeams.NotePosYOffset", GameplaySeams::kNotePosYOffset);
@@ -651,6 +663,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile, std::string
     g.render_note_update_pos_slot =
         slot("GameplaySeams.RenderNoteUpdatePosSlot", GameplaySeams::kRenderNoteUpdatePosSlot);
     g.render_note_update_slot = slot("GameplaySeams.RenderNoteUpdateSlot", GameplaySeams::kRenderNoteUpdateSlot);
+    g.render_arc_enable_clip_slot =
+        slot("GameplaySeams.RenderArcEnableClipSlot", GameplaySeams::kRenderArcEnableClipSlot);
     g.render_note_judge_x_offset = off("GameplaySeams.RenderNoteJudgeXOffset", GameplaySeams::kRenderNoteJudgeXOffset);
     g.render_note_judge_y_offset = off("GameplaySeams.RenderNoteJudgeYOffset", GameplaySeams::kRenderNoteJudgeYOffset);
     g.render_note_logic_note_offset =

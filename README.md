@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-1.3.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-1.3.1--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Alpha)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`1.3.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`1.3.1-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -56,7 +56,7 @@
 
 **ArkModLoader** 是一个面向 **Arcaea**（基于 Cocos2d-x 3.12、Cocos Studio `.csb`、FMOD 与 Gettext `.mo` 构建）的进程内 Mod 加载器与双端 SDK 实验框架。
 
-当前主力测试平台为 **Android `arm64-v8a`**（免 Root，通过重打包注入加载器），并已接入 **iOS `arm64`（免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接，Alpha 测试中）**：支持原生 macOS AppleClang 及 Windows/Linux Clang + `ld64.lld` 交叉编译 `libarkloader.dylib` 与 6 个独立第一方扩展，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa`（默认自动为匹配 `LC_UUID` 的版本注入 `__ARK_TEXT` RX + `__ARK_DATA` RW 静态桥接段，使免越狱 iOS 7.3.1 解锁几乎全部内联 Hook 与代码门控能力，待真机全面验证）。
+当前主力测试平台为 **Android `arm64-v8a`**（免 Root，通过重打包注入加载器），并已接入 **iOS `arm64`（免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接，Alpha 测试中）**：支持原生 macOS AppleClang 及 Windows/Linux Clang + `ld64.lld` 交叉编译 `libarkloader.dylib` 与 8 个独立第一方扩展，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa`（默认自动为匹配 `LC_UUID` 的版本注入 `__ARK_TEXT` RX + `__ARK_DATA` RW 静态桥接段，使免越狱 iOS 7.3.1 解锁几乎全部内联 Hook 与代码门控能力，待真机全面验证）。
 
 本项目试图把底层游戏符号/偏移适配、Hook 管理、沙箱约束与业务 Mod 解耦，以支持在游戏进程内加载 **Lua 5.4.7 脚本 Mod** 与 **C11 / C++20 原生 Mod**：
 
@@ -97,13 +97,13 @@
 
 | Profile ID | 对应 Arcaea 版本 | 平台架构 | 已核验符号项 | 虚表槽位 | 结构体偏移 | 代码补丁位点 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
-| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
-| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 103（VTable 模式） | 168 | 342 | 0（VTable 模式） |
-| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **199（AOT 静态桥接全量集）** | 168 | 342 | **4（AOT 门控）** |
+| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
+| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
+| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 103（VTable 模式） | 169 | 346 | 0（VTable 模式） |
+| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **199（AOT 静态桥接全量集）** | 169 | 346 | **4（AOT 门控）** |
 
-> **iOS ABI 与 AOT 静态桥接说明**：iOS `Arc-mobile` 使用 Apple ARM64 `libc++` 交替字符串布局（`_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT`）、32 字节 `std::function`（`__f_` 位于 `+0x18`，导致 `Node`/`Widget`/`Text`/`Button` 子类偏移相较 Android 前移 `-0x40`/`-0x60`/`-0x90`）、Apple RTTI 非唯一名称位（bit 63），以及 `GLViewImpl` 虚表 `+1` 偏移（插入 `getEAGLView()`）。为在免越狱 iOS 严格 W^X 限制下实现与 Android 接近 100% 的功能对齐，`ark_patcher.py patch-ipa` 在离线打包阶段向主程序追加 16KB 页对齐的 `__ARK_TEXT`（`r-x` 静态分派桩）与 `__ARK_DATA`（`rw-` 原子控制槽），预埋 67 个内联函数入口桩、4 个门控补丁桩与 3 个原生设置页动态立即数桩（零运行时代码改写、零 RWX 页、零 dyld rebase 修正；若未注入静态桥接段或传入 `--no-static-bridge`，运行时自动回退至纯 VTable 模式）。注：由于 iOS `Arc-mobile` 将 FMOD C API 静态链接并剥离导出符号，FMOD 音频变速/变调 DSP 仍仅限 Android 端可用。
+> **iOS ABI 与 AOT 静态桥接说明**：iOS `Arc-mobile` 使用 Apple ARM64 `libc++` 交替字符串布局（`_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT`）、32 字节 `std::function`（`__f_` 位于 `+0x18`，导致 `Node`/`Widget`/`Text`/`Button` 子类偏移相较 Android 前移 `-0x40`/`-0x60`/`-0x90`）、Apple RTTI 非唯一名称位（bit 63），以及 `GLViewImpl` 虚表 `+1` 偏移（插入 `getEAGLView()`）。为在免越狱 iOS 严格 W^X 限制下实现与 Android 接近 100% 的功能对齐，`ark_patcher.py patch-ipa` 在离线打包阶段向主程序追加 16KB 页对齐的 `__ARK_TEXT`（`r-x` 静态分派桩）与 `__ARK_DATA`（`rw-` 原子控制槽），预埋 68 个内联函数入口桩、4 个门控补丁桩与 3 个原生设置页动态立即数桩（零运行时代码改写、零 RWX 页、零 dyld rebase 修正；若未注入静态桥接段或传入 `--no-static-bridge`，运行时自动回退至纯 VTable 模式）。注：由于 iOS `Arc-mobile` 将 FMOD C API 静态链接并剥离导出符号，FMOD 音频变速/变调 DSP 仍仅限 Android 端可用。
 
 > **外部档案覆盖**：如需适配其他游戏版本，可参考 [`docs/GAME_VERSION_UPGRADE_SOP.md`](docs/GAME_VERSION_UPGRADE_SOP.md) 使用 `tools/upgrade_game_version.py`（支持 ELF64 与 Mach-O ARM64）辅助分析并人工核对后，将 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试（iOS 可在“文件”App 访问 `我的 iPhone / Arcaea / ArkModLoader / profiles/`）。运行时可通过 `ark.registry.host_profile()` 查看当前生效的 Profile 与各能力状态。
 
@@ -127,7 +127,7 @@ flowchart TB
     subgraph DualSDK["双端 SDK 与投影层 (IDL: sdk/idl/*.yaml)"]
         LuaProj["ark_lua_projection<br/>Lua 命名空间与函数绑定"]
         ScriptHost["LuaScriptHost (Lua 5.4.7 ANSI C)<br/>独立 _ENV · 只读代理 · 500k 指令上限"]
-        CAbi["C-ABI v2.0 (sdk/c_api/) + ark_sdk_cpp<br/>18 方法核心表 + 22 张 ModBus 领域表"]
+        CAbi["C-ABI v2.0 (sdk/c_api/) + ark_sdk_cpp<br/>18 方法核心表 + 24 张 ModBus 领域表"]
     end
 
     subgraph Runtime["模块化运行时宿主 (runtime/)"]
@@ -193,9 +193,9 @@ flowchart TB
 
 ### 4. 双端 SDK 与沙箱机制 (`sdk/` + `runtime/script_host/`)
 
-- **单源 IDL（`sdk/idl/*.yaml`）**：24 个 YAML 文件定义当前公开的 Lua 函数、C-ABI 表/结构体/枚举及领域事件；运行 `python tools/sdk_idl.py` 同步生成头文件、桥接代码、`ark.meta.lua` 与文档。
+- **单源 IDL（`sdk/idl/*.yaml`）**：26 个 YAML 文件定义当前公开的 Lua 函数、C-ABI 表/结构体/枚举及领域事件；运行 `python tools/sdk_idl.py` 同步生成头文件、桥接代码、`ark.meta.lua` 与文档。
 - **Lua 5.4.7 沙箱运行时**：嵌入纯 ANSI C Lua 5.4.7 解释器（无 JIT）；每个 Mod 分配独立 `_ENV`、只读 `ark.*` 代理表、裁剪高危标准库（移除 `os`/`io`/`package`/`debug` 等）并设置 50 万指令执行上限；Lua 绑定层（`ark_lua_projection`）与内核服务模块分开编译。
-- **C-ABI v2.0 与 C++20 封装**：`ArkHostAPI` 固定 18 个基础方法，其余 22 张表通过 ModBus 按需导入；`sdk/cpp/ark_sdk.hpp` 提供轻量 RAII 包装。
+- **C-ABI v2.0 与 C++20 封装**：`ArkHostAPI` 固定 18 个基础方法，其余 24 张表通过 ModBus 按需导入（总计 25 张接口表 / 451 个 C 函数 / 117 个结构体）；`sdk/cpp/ark_sdk.hpp` 提供轻量 RAII 包装。
 - **Mod 分类与沙箱策略**：根据 `mod.json` 中的 `type`（`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`）、权限声明与运行时域名检测决定开放的能力边界。
 
 ### 5. 第一方扩展与内置 Mod 管理器 (`extensions/` + `mods_builtin/`)
@@ -204,9 +204,12 @@ flowchart TB
 - **可选网络层扩展（`ark.diagnostics` 与 `ark.updater`）**：
   - **`ark.diagnostics`（`libark_diagnostics_ext.{so,dylib}`）**：提供双会话启动日志追踪、CrashGuard + Android `logcat`/`ApplicationExitInfo` + iOS `OSLogStore`/`MetricKit` 崩溃采集、本地日志一键导出/分享，以及 **128 KiB 断点续传 HTTPS 崩溃上报**。
   - **`ark.updater`（`libark_updater_ext.{so,dylib}`）**：面向开源社区的 Ed25519 验签自更新扩展（严格禁止托管任何专有游戏文件与指向 `*.lowiro.com`）：支持 L1 `.amod`/Profile 零重打包热更新，以及 L2 本机流式重打包（Android 16KB 对齐 + 纯 Java APK Signature v2 重签安装；iOS 剥离签名与 `ALTBundleIdentifier` 归一化生成未签名 IPA 并通过系统分享或回环交接 SideStore/AltStore/TrollStore）。
-  - **Safe Mode 存活与零耦合裁剪**：两者在 CrashGuard 安全模式下保持激活（除非自身触发隔离），且编译期可通过 `-DARK_EXT_OPS=OFF` 完全关闭；打包期若未附带 `libark_updater_ext.so`，Android 打包器**不会**向 `AndroidManifest.xml` 注入 `REQUEST_INSTALL_PACKAGES` 权限、也**不会**在 Bridge DEX 中编入 `ArkApkUpdater`（但默认仍会将包名重命名为 **`gem.arc.aml`** / 国服 `gem.arc.aml.cn` 以避免覆盖官方原包，可用 `--keep-package-name` 显式关闭）。
-  - **客户端服务器设置**：可在游戏内「Mod 管理器 → 配置」的 **「软件更新」**（填入 `manifest_url`、64 位 Ed25519 `public_key_hex`、可选 `mirror_url` 与 iOS 交接方式）和 **「诊断与日志」**（填入接收服务 HTTPS `server_url` 与 `upload_token`）面板直接配置，或通过 Lua API `ark.updater.configure(...)` / `ark.diagnostics.configure(...)` 设置。**完整的社区更新源发布与崩溃日志接收服务器搭建教程请见 [Wiki：网络扩展与服务器搭建指南](wiki/guide/ops-extensions-and-server.md)**。
-- **内置 Mod 管理器（`mods_builtin/ark.mod_manager/`）**：构建期经 `tools/pack_builtin_mods.py` 打包入加载器，在游戏内提供基础 Mod 列表、详情查看、单 Mod 配置页、启停、热重载与安全模式提示。
+  - **Safe Mode 存活与零耦合裁剪**：两者在 CrashGuard 安全模式下保持激活（除非自身触发隔离），且编译期可通过 `-DARK_EXT_OPS=OFF` 完全关闭；打包期若未附带 `libark_updater_ext.so`，Android 打包器**不会**向 `AndroidManifest.xml` 注入 `REQUEST_INSTALL_PACKAGES` 权限、也**不会**在 Bridge DEX 中编入 `ArkApkUpdater`（Android `patch` 与 iOS `patch-ipa` 均默认将包名 / `CFBundleIdentifier` 重命名为 **`gem.arc.aml`** / 国服 `gem.arc.aml.cn` 以避免覆盖官方原包，分别可用 `--keep-package-name` / `--keep-bundle-id` 显式关闭）。
+  - **客户端服务器设置**：可在游戏内「Mod 管理器」列表中点击 **「社区自更新（`ark.updater`）」→ 配置**（填入 `manifest_url`、64 位 Ed25519 `public_key_hex`、可选 `mirror_url` 与 iOS 交接方式）与 **「崩溃诊断与日志（`ark.diagnostics`）」→ 配置**（填入接收服务 HTTPS `server_url` 与 `upload_token`）直接配置，或通过 Lua API `ark.updater.configure(...)` / `ark.diagnostics.configure(...)` 设置。**完整的社区更新源发布与崩溃日志接收服务器搭建教程请见 [Wiki：网络扩展与服务器搭建指南](wiki/guide/ops-extensions-and-server.md)**。
+- **游玩与展示扩展配置面板（`ark.modes`、`ark.replay`、`ark.live_art`）**：
+  - **`ark.modes`**：提供 Autoplay（自动击打 Tap/ArcTap/Hold/Arc 并锁存 `NOT SAVED`）、Mirror、Random、S-Random、天地翻转（Sky Flip）、上隐（Sudden+）/下隐（Hidden+）与段位挑战等玩法修饰符配置。
+  - **`ark.replay`**：支持逐键真实记录回放（`.arkrep` v2 同步记录并内存中重建搭档、技能与血条模式）、Ghost 对比、回放内暂停/返回键无阻塞交互，并在内置配置页提供回放管理器（浏览元数据、播放、设幽灵、删除）。
+- **内置 Mod 管理器（`mods_builtin/ark.mod_manager/`，v1.1.0）**：构建期经 `tools/pack_builtin_mods.py` 打包入加载器，在游戏内提供 Mod 与第一方扩展列表、详情查看、各扩展与 Mod 原生配置页、**第一方扩展显示/隐藏开关**、启停、热重载与安全模式提示。
 
 ---
 
@@ -244,7 +247,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：1.3.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：1.3.1-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

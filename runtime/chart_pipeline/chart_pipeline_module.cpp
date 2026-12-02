@@ -16,6 +16,9 @@ public:
             deps().sandbox_isolation, ctx.logger);
         chart_pipeline_->set_bindings(ctx.bindings);
         chart_pipeline_->set_note_pipeline(deps().note_pipeline);
+        if (deps().mod_bus_facet) {
+            (void)chart_pipeline_->export_to_mod_bus(deps().mod_bus_facet->mod_bus());
+        }
         ctx.publish->provide_service(chart_pipeline_.get());
         ctx.publish->provide_port<IChartPipelinePort>(chart_pipeline_.get());
         if (ctx.events) {

@@ -202,6 +202,10 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto gameplay_get_selected_partner = []() -> int32_t {
         auto* self = active_instance();
+        if (self && self->cfg_.gameplay) {
+            const auto gc = self->cfg_.gameplay->read_gauge_context();
+            if (gc.valid && gc.partner_id >= 0) return gc.partner_id;
+        }
         return (self && self->cfg_.launch_source) ? self->cfg_.launch_source->selected_partner() : 0;
     };
 
@@ -275,6 +279,27 @@ void GameplayCAbiBridge::init_tables() {
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->set_judgement_suppressed(judge, burst, hit_sfx);
     };
+    const auto gameplay_get_gauge_context = [](ArkGameplayGaugeContext* out_ctx) -> bool {
+        auto* self = active_instance();
+        if (!self || !out_ctx || !self->cfg_.gameplay) return false;
+        *out_ctx = self->cfg_.gameplay->read_gauge_context();
+        if (!out_ctx->valid && self->cfg_.launch_source) {
+            const int32_t fallback_pid = self->cfg_.launch_source->selected_partner();
+            if (fallback_pid >= 0) out_ctx->partner_id = fallback_pid;
+        }
+        return out_ctx->valid != 0 || out_ctx->partner_id >= 0;
+    };
+    const auto gameplay_set_next_launch_gauge_override = [](const ArkGameplayGaugeContext* override_ctx) -> bool {
+        auto* self = active_instance();
+        return self && override_ctx && self->cfg_.gameplay &&
+               self->cfg_.gameplay->set_next_launch_gauge_override(*override_ctx);
+    };
+    const auto gameplay_clear_gauge_override = []() {
+        auto* self = active_instance();
+        if (self && self->cfg_.gameplay) {
+            self->cfg_.gameplay->clear_gauge_override();
+        }
+    };
 
     gameplay_api_ = idl::make_ArkGameplayAPI(
         gameplay_get_gameplay_snapshot,
@@ -301,7 +326,10 @@ void GameplayCAbiBridge::init_tables() {
         gameplay_set_no_fail,
         gameplay_is_no_fail,
         gameplay_quit_to_song_select,
-        gameplay_set_judgement_suppressed);
+        gameplay_set_judgement_suppressed,
+        gameplay_get_gauge_context,
+        gameplay_set_next_launch_gauge_override,
+        gameplay_clear_gauge_override);
 
     const auto geometry_project_world_to_screen = [](const ArkVec3* world, ArkProjectedPoint* out) -> bool {
         auto* self = active_instance();

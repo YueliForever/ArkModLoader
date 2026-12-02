@@ -325,7 +325,7 @@ local function apply_topbar_brand(root)
     if not root or root == 0 then return false end
     local title_lbl = ark.ui.find_child_recursive(root, "titleLabel", 10)
     if title_lbl ~= 0 then
-        local ver = ark.get_version() or "1.3.0-alpha"
+        local ver = ark.get_version() or "1.3.1-alpha"
         ark.ui.set_text(title_lbl, "ArkModLoader " .. ver)
         return true
     end
@@ -593,6 +593,145 @@ local function update_entry_badge()
     end
 end
 
+local FIRST_PARTY_EXT_META = {
+    ["ark.updater"] = {
+        name = "社区自更新扩展",
+        display_type = "FUN",
+        order = 10,
+        description = "检查社区发布源 Ed25519 签名版本清单，支持 .amod 热更新与本机重打包更新。",
+    },
+    ["ark.diagnostics"] = {
+        name = "诊断日志与崩溃汇报",
+        display_type = "FIX",
+        order = 20,
+        description = "保留双会话启动与崩溃日志，支持一键导出分享与 HTTPS 分片崩溃上报。",
+    },
+    ["ark.modes"] = {
+        name = "扩展玩法与内置修改器",
+        display_type = "FUN",
+        order = 30,
+        description = "管理 Sudden+、Hidden+、Mirror、Random、Autoplay、Strict Timing 等内置玩法修改器。",
+    },
+    ["ark.replay"] = {
+        name = "回放录制与幽灵进度",
+        display_type = "HELP",
+        order = 40,
+        description = "管理自动录制回放、回放路径设置、自动加载 PB 幽灵进度与局内幽灵 HUD 显示。",
+    },
+    ["ark.live_art"] = {
+        name = "动态立绘与视差渲染",
+        display_type = "VIS",
+        order = 50,
+        description = "管理动态搭档立绘的陀螺仪/重力视差反馈与运行状态查看。",
+    },
+    ["ark.world"] = {
+        name = "离线世界模式扩展",
+        display_type = "FUN",
+        order = 60,
+        description = "离线自定义世界地图与进度扩展配置。",
+    },
+    ["ark.partners"] = {
+        name = "自定义搭档技能扩展",
+        display_type = "FUN",
+        order = 70,
+        description = "自定义搭档与多态技能扩展配置。",
+    },
+    ["ark.story"] = {
+        name = "故事模式与原生 VN 扩展",
+        display_type = "VIS",
+        order = 80,
+        description = "自定义剧情章节与原生 VN 脚本扩展配置。",
+    },
+}
+
+local function ext_visibility_item_id(ext_id)
+    return "show_ext_" .. tostring(ext_id):gsub("[^%w_]", "_")
+end
+
+-- Dynamically discovers active first-party standalone extensions that expose ModConfig settings.
+-- Uninstalled/omitted extensions never appear (zero footprint when not bundled).
+local function discover_first_party_extensions(ver, exclude_ids)
+    local ext_entries = {}
+    if not (ark.mod_settings and ark.mod_settings.has_config
+            and ark.registry and ark.registry.host_profile) then
+        return ext_entries
+    end
+    local hp = ark.registry.host_profile()
+    local mcs = (type(hp) == "table" and type(hp.module_capabilities) == "table")
+        and hp.module_capabilities or nil
+    if not mcs then return ext_entries end
+
+    for ext_id, mc in pairs(mcs) do
+        if type(ext_id) == "string"
+            and ext_id:sub(1, 4) == "ark."
+            and ext_id ~= "ark.mod_manager"
+            and not (exclude_ids and exclude_ids[ext_id])
+            and type(mc) == "table"
+            and (mc.state == "active" or mc.state == "host_stub_mode")
+            and ark.mod_settings.has_config(ext_id) then
+            local meta = FIRST_PARTY_EXT_META[ext_id]
+            local caps = type(mc.active_capabilities) == "table" and mc.active_capabilities or {}
+            table.insert(ext_entries, {
+                id = ext_id,
+                name = (meta and meta.name) or ext_id,
+                version = ver or (ark.get_version() or "1.3.1-alpha"),
+                display_type = (meta and meta.display_type) or "FUN",
+                description = (meta and meta.description)
+                    or ("第一方独立扩展（" .. ext_id .. "），点击「配置」管理扩展选项。"),
+                protected = true,
+                is_first_party_extension = true,
+                loaded = true,
+                enabled = true,
+                sandbox_enforced = false,
+                risk_warning = false,
+                capabilities = caps,
+                _sort_order = (meta and meta.order) or 999,
+            })
+        end
+    end
+    table.sort(ext_entries, function(a, b)
+        if a._sort_order ~= b._sort_order then
+            return a._sort_order < b._sort_order
+        end
+        return a.id < b.id
+    end)
+    return ext_entries
+end
+
+local function is_extension_visible(ext_id)
+    if ark.mod_settings and ark.mod_settings.get_option then
+        local opt = ark.mod_settings.get_option(ext_visibility_item_id(ext_id))
+        if opt ~= nil then
+            return opt ~= 0
+        end
+    end
+    return true
+end
+
+local function sync_extension_visibility_settings(ver, exclude_ids)
+    local ext_entries = discover_first_party_extensions(ver, exclude_ids)
+    if not (ark.mod_settings and ark.mod_settings.add_category and ark.mod_settings.add_toggle) then
+        return ext_entries
+    end
+    if ark.mod_settings.clear_items then
+        ark.mod_settings.clear_items("extensions")
+    end
+    if #ext_entries > 0 then
+        ark.mod_settings.add_category("extensions", "第一方扩展显示", 10)
+        for _, ext in ipairs(ext_entries) do
+            ark.mod_settings.add_toggle(
+                ext_visibility_item_id(ext.id),
+                "extensions",
+                "显示 " .. ext.name,
+                "控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "）。",
+                { "隐藏", "显示" },
+                1
+            )
+        end
+    end
+    return ext_entries
+end
+
 open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
     local host_root = host_root_override or (state.panel_host_root ~= 0 and state.panel_host_root or state.scene_root)
     if host_root == 0 or not ark.ui.is_valid(host_root) then return end
@@ -603,7 +742,32 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
 
     local safe_mode = ark.manager.in_safe_mode()
     local mods      = ark.manager.list_mods() or {}
-    local ver       = ark.get_version() or "1.3.0-alpha"
+    local ver       = ark.get_version() or "1.3.1-alpha"
+
+    local hidden_ext_count = 0
+    do
+        local seen_ids = {}
+        local insert_pos = 1
+        for i, m in ipairs(mods) do
+            if type(m.id) == "string" then
+                seen_ids[m.id] = true
+            end
+            if m.protected then
+                insert_pos = i + 1
+            end
+        end
+
+        local ext_entries = sync_extension_visibility_settings(ver, seen_ids)
+        local shown_idx = 0
+        for _, ext in ipairs(ext_entries) do
+            if is_extension_visible(ext.id) then
+                shown_idx = shown_idx + 1
+                table.insert(mods, insert_pos + shown_idx - 1, ext)
+            else
+                hidden_ext_count = hidden_ext_count + 1
+            end
+        end
+    end
 
     -- Exact Cocos2d-x virtual-pixel visible rect across all device resolutions & aspect ratios
     local vis_ox, vis_oy, vis_w, vis_h = ark.ui.get_visible_rect()
@@ -695,7 +859,11 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
         local state_tag = "已禁用"
         local badge_col = m.risk_warning and COL_BADGE_WARN or COL_BADGE_DISABLED
         local sub_text  = ""
-        if m.protected then
+        if m.is_first_party_extension then
+            state_tag = "第一方扩展"
+            badge_col = COL_BADGE_CORE
+            sub_text  = "[第一方扩展 · 内置配置]  " .. m.id
+        elseif m.protected then
             state_tag = "核心内置"
             badge_col = COL_BADGE_CORE
             sub_text  = "[核心内置 · 不可禁用/删除]  " .. m.id
@@ -1096,8 +1264,16 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
             end
         end
 
-        -- Section 6: Protected Built-in Core / IPC Info
-        if m.protected then
+        -- Section 6: Protected Built-in Core / First-Party Extension Info
+        if m.is_first_party_extension then
+            add_section_header("第一方独立扩展 (C-ABI v2.0)", COL_BADGE_CORE)
+            add_wrapped_paragraph(
+                "该扩展以独立动态库形式随加载器启动，点击下方「配置」即可管理扩展设置；如不需要可在打包阶段省略对应动态库。",
+                0.53, COL_INK_MUTED, 4.0)
+            if type(m.capabilities) == "table" and #m.capabilities > 0 then
+                add_wrapped_paragraph("已激活能力：" .. table.concat(m.capabilities, ", "), 0.52, COL_INK_PRIMARY, 4.0)
+            end
+        elseif m.protected then
             add_section_header("受保护核心与 IPC 调试", COL_BADGE_CORE)
             add_wrapped_paragraph("内置 Mod 管理核心在安全模式与热重载期间始终保持活跃，不可禁用或删除。", 0.53, COL_INK_MUTED, 4.0)
             local pair = (ark.ipc and ark.ipc.pairing_info) and ark.ipc.pairing_info() or nil
@@ -1258,9 +1434,14 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
     -- Count summary metrics
     local active_count = 0
     local user_count   = 0
+    local ext_count    = 0
     for _, m in ipairs(mods) do
         if m.loaded then active_count = active_count + 1 end
-        if not m.protected then user_count = user_count + 1 end
+        if m.is_first_party_extension then
+            ext_count = ext_count + 1
+        elseif not m.protected then
+            user_count = user_count + 1
+        end
     end
 
     local crash_st       = (ark.manager.crash_status and ark.manager.crash_status()) or {}
@@ -1270,7 +1451,15 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
     if safe_mode and exit_scheduled then
         summary_text = "已计划下次启动退出安全模式：当前进程仍处于安全模式，请重启游戏生效"
     elseif safe_mode then
-        summary_text = "检测到启动崩溃保护：已暂停扩展与用户 Mod，处理异常项后退出并重启"
+        summary_text = ext_count > 0
+            and string.format("安全模式：已保留 %d 个运维扩展可配置/导日志，处理异常后退出重启", ext_count)
+            or "检测到启动崩溃保护：已暂停扩展与用户 Mod，处理异常项后退出并重启"
+    elseif ext_count > 0 and hidden_ext_count > 0 then
+        summary_text = string.format("第一方扩展 %d（已隐藏 %d） · 用户 Mod %d  |  点击卡片看详情", ext_count, hidden_ext_count, user_count)
+    elseif ext_count > 0 then
+        summary_text = string.format("第一方扩展 %d · 用户 Mod %d  |  运行中 %d  |  点击卡片看详情", ext_count, user_count, active_count)
+    elseif hidden_ext_count > 0 then
+        summary_text = string.format("共 %d 个 Mod（已隐藏 %d 个扩展）  |  运行中 %d  |  可在内置管理器配置中开启显示", #mods, hidden_ext_count, active_count)
     else
         summary_text = string.format("共 %d 个 Mod（用户 %d）  |  运行中 %d  |  点击卡片查看详情", #mods, user_count, active_count)
     end
@@ -1404,7 +1593,7 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
                 x = has_cfg and (bw - 98.0) or (bw - 104.0), y = vp_cy,
                 w = has_cfg and 112.0 or 128.0, h = 38.0, z = 18,
                 style = "locked",
-                text = "核心详情",
+                text = m.is_first_party_extension and "扩展详情" or "核心详情",
                 font_scale = 0.52,
                 text_color = COL_BADGE_CORE,
                 on_click = open_detail,
@@ -1459,7 +1648,7 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
         table.insert(state.row_widgets, row)
     end
 
-    if user_count == 0 then
+    if user_count == 0 and #state.row_widgets <= 1 then
         local empty_lbl = ark.ui.create_label(
             base,
             "暂无外部 Mod · 点击下方「导入 Mod」选择 ZIP 压缩包导入",
@@ -1959,4 +2148,5 @@ ark.events.on_scene_exit(function(scene_name, root)
     end
 end)
 
-ark.log("info", "Built-in Mod Manager UI initialized (version " .. (ark.get_version() or "1.3.0-alpha") .. ")")
+sync_extension_visibility_settings()
+ark.log("info", "Built-in Mod Manager UI initialized (version " .. (ark.get_version() or "1.3.1-alpha") .. ")")

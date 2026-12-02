@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_CHART_PIPELINE_API_MOD_ID "ark"
 #define ARK_CHART_PIPELINE_API_NAME "chart_pipeline"
-#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 0u)
+#define ARK_CHART_PIPELINE_API_VERSION ((1u << 16) | 1u)
 
 typedef struct ArkTokenStreamOps {
     bool (*peek_token_text)(void* token_stream, char* out_buf, size_t buf_size);
@@ -46,6 +46,11 @@ typedef struct ArkTimingInjectionEvent {
     float scroll_speed;
 } ArkTimingInjectionEvent;
 
+typedef struct ArkChartTimeRange {
+    int32_t start_ms;
+    int32_t end_ms;
+} ArkChartTimeRange;
+
 typedef void* (*ArkNativeNoteParserFn)(void* token_stream, const char* keyword, const ArkTokenStreamOps* ops, void* user_data);
 typedef bool (*ArkNativeDirectiveFn)(void* ast_chart, const char* keyword, const char* const* args, size_t arg_count, void* user_data);
 typedef void (*ArkTimingGroupAttrFn)(void* ast_chart, int32_t group_index, const char* raw_attrs, ArkTimingGroupProps* io_props, void* user_data);
@@ -54,6 +59,9 @@ typedef void (*ArkLogicPostBuildFn)(void* logic_chart, void* ast_chart, uint32_t
 typedef void (*ArkChartLifetimeFn)(void* ptr, void* user_data);
 typedef void (*ArkRenderArcTapBuiltFn)(void* render_arctap, void* logic_arctap, void* logic_chart, void* user_data);
 typedef float (*ArkNoteOpacityFn)(void* logic_note, int32_t progress_z, uint8_t note_kind, void* user_data);
+typedef bool (*ArkAffWriteFn)(const char* data, size_t len, void* write_ctx);
+typedef bool (*ArkAffPreprocessFn)(const char* aff_text, size_t aff_len, ArkAffWriteFn write_out, void* write_ctx, void* user_data);
+typedef size_t (*ArkSkyRangesFn)(const char* song_id, int32_t last_note_ms, ArkChartTimeRange* out_ranges, size_t max_ranges, void* user_data);
 
 typedef struct ArkChartPipelineAPI {
     uint32_t api_version;
@@ -81,6 +89,8 @@ typedef struct ArkChartPipelineAPI {
     bool (*resolve_note_position)(void* ast_lane_num, bool mirror, float* out_x, float* out_y, float* out_lane);
     void* (*parse_synthetic_aff)(const char* aff_text, uint32_t parse_mode);
     void (*destroy_synthetic_ast)(void* ast_chart);
+    uint64_t (*register_aff_preprocessor)(const char* mod_id, int32_t priority, ArkAffPreprocessFn fn, void* user_data);
+    uint64_t (*register_sky_ranges)(const char* mod_id, ArkSkyRangesFn fn, void* user_data);
 } ArkChartPipelineAPI;
 
 #ifdef __cplusplus

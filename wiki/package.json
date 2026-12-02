@@ -1,6 +1,6 @@
 {
   "name": "arkmodloader-wiki",
-  "version": "1.3.0-alpha",
+  "version": "1.3.1-alpha",
   "private": true,
   "description": "ArkModLoader 官方中文文档与全量双端 SDK API Wiki",
   "scripts": {

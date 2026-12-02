@@ -40,10 +40,12 @@ struct AdvancedInputSignatureStatus {
 
 struct AdvancedInputStatus {
     bool installed = false;
+    bool touch_start_hooked = false;
     bool touch_move_hooked = false;
     bool continuous_hooked = false;
     bool arctap_hit_hooked = false;
     bool autoplay_active = false;
+    bool replay_playback_active = false;
     bool timing_override_active = false;
     size_t gesture_rule_count = 0;
     size_t dynamic_area_count = 0;
@@ -110,6 +112,9 @@ public:
     [[nodiscard]] std::optional<float> authored_arctap_pad(const void* tap, uintptr_t caller) const;
     [[nodiscard]] AdvancedInputStatus status() const;
     [[nodiscard]] bool is_installed() const noexcept { return installed_; }
+    [[nodiscard]] bool should_suppress_player_gameplay_input() const noexcept {
+        return suppress_gameplay_input_.load(std::memory_order_acquire);
+    }
     [[nodiscard]] static bool is_input_bypassed(const void* game_model) noexcept;
 
     /* Native C-ABI registrations */
@@ -146,6 +151,12 @@ public:
                                     float center_x,
                                     float half_width_px);
     bool set_autoplay(std::string_view mod_id, bool enabled, int32_t target_delta_ms = 0);
+    bool start_replay_playback(std::string_view mod_id,
+                               const ArkReplayJudgeEvent* events,
+                               size_t count,
+                               int32_t start_ms = 0);
+    bool seek_replay_playback(std::string_view mod_id, int32_t target_ms);
+    bool stop_replay_playback(std::string_view mod_id);
     bool set_timing_window_override(std::string_view mod_id, const ArkTimingWindowOverride& win);
     bool clear_timing_window_override(std::string_view mod_id);
     [[nodiscard]] std::optional<ArkTimingWindowOverride> active_timing_window_override() const;
@@ -233,12 +244,29 @@ private:
     };
 
     void init_exported_api_table();
+    [[nodiscard]] bool resolve_now_ms(void* game_model, int32_t& out_ms) const noexcept;
+    bool settle_note_judge_internal(void* game_model,
+                                    void* logic_note,
+                                    int32_t judge_type,
+                                    int32_t early_late,
+                                    int32_t hit_time_ms,
+                                    bool allow_inactive_child) const;
+    bool settle_note_miss_internal(void* game_model,
+                                   void* logic_note,
+                                   bool allow_inactive_child) const;
     void collect_active_fingers(void* game_model, std::vector<ArkActiveFingerSample>& out) const;
     void evaluate_gestures(void* game_model, int32_t now_ms,
                            const std::vector<ArkActiveFingerSample>& fingers);
     void evaluate_dynamic_areas(void* game_model, int32_t now_ms,
                                 const std::vector<ArkActiveFingerSample>& fingers);
     void tick_autoplay(void* game_model, int32_t now_ms);
+    void tick_replay_playback(void* game_model, int32_t now_ms);
+    void resync_replay_cursors_locked(int32_t target_ms);
+    void refresh_gameplay_input_suppression_locked() noexcept {
+        suppress_gameplay_input_.store(
+            sandbox_mode_ == ARK_SANDBOX_OFFLINE && replay_playback_active_,
+            std::memory_order_release);
+    }
     void log(ArkLogLevel level, std::string_view msg) const;
 
     IGameplayPort* gameplay_ = nullptr;
@@ -253,15 +281,16 @@ private:
     core::ModBus* mod_bus_ = nullptr;
     std::vector<uint64_t> hook_handles_;
 
-    uintptr_t clock_fn_addr_ = 0;
     uintptr_t register_judge_addr_ = 0;
     uintptr_t register_miss_addr_ = 0;
 
     bool installed_ = false;
+    bool touch_start_hooked_ = false;
     bool touch_move_hooked_ = false;
     bool continuous_hooked_ = false;
     bool arctap_hit_hooked_ = false;
     ArkSandboxMode sandbox_mode_ = ARK_SANDBOX_STANDARD;
+    std::atomic<bool> suppress_gameplay_input_{false};
 
     ArkInputPipelineAPI exported_api_{};
 
@@ -271,6 +300,7 @@ private:
     bool have_clock_ = false;
     int32_t last_autoplay_clock_ms_ = 0;
     bool have_autoplay_clock_ = false;
+    bool autoplay_session_latched_ = false;
     std::vector<ArkActiveFingerSample> last_fingers_;
 
     std::vector<TouchMoveEntry> touch_move_hooks_;
@@ -283,6 +313,17 @@ private:
 
     std::unordered_map<std::string, int32_t> autoplay_mods_; /* mod_id -> target_delta_ms */
     std::unordered_map<std::string, ArkTimingWindowOverride> timing_overrides_;
+
+    /* Faithful recorded replay playback state (exclusively supersedes autoplay while active) */
+    bool replay_playback_active_ = false;
+    bool replay_session_latched_ = false;
+    bool have_replay_clock_ = false;
+    int32_t last_replay_clock_ms_ = 0;
+    int32_t replay_start_ms_ = 0;
+    std::string replay_owner_mod_;
+    std::vector<ArkReplayJudgeEvent> replay_point_events_;
+    std::vector<uint8_t> replay_point_consumed_;
+    std::vector<ArkReplayJudgeEvent> replay_long_events_;
 };
 
 } // namespace ark::runtime

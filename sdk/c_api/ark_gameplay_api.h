@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_GAMEPLAY_API_MOD_ID "ark"
 #define ARK_GAMEPLAY_API_NAME "gameplay"
-#define ARK_GAMEPLAY_API_VERSION 0x00010004u
+#define ARK_GAMEPLAY_API_VERSION 0x00010005u
 #define ARK_GAMEPLAY_TOPIC_CHART_READY "ark.gameplay.chart_ready"
 #define ARK_GAMEPLAY_TAG_CHART_READY 0x41474352u
 #define ARK_GAMEPLAY_TOPIC_FRAME "ark.gameplay.frame"
@@ -163,6 +163,17 @@ typedef struct ArkNoteRenderTransformCtx {
 
 typedef void (*ArkGlobalNoteRenderTransformFn)(ArkNoteRenderTransformCtx* ctx, void* user_data);
 
+typedef struct ArkGameplayGaugeContext {
+    int32_t partner_id;
+    int32_t scene_gauge_type;
+    int32_t effective_gauge_type;
+    int32_t gauge_visual;
+    int8_t skill_sealed;
+    int8_t skill_active;
+    uint8_t valid;
+    uint8_t _pad0;
+} ArkGameplayGaugeContext;
+
 typedef struct ArkGameplayAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -192,6 +203,9 @@ typedef struct ArkGameplayAPI {
     bool (*is_no_fail)(void);
     bool (*quit_to_song_select)(void);
     bool (*set_judgement_suppressed)(bool suppress_judge, bool suppress_burst, bool suppress_hit_sfx);
+    bool (*get_gauge_context)(ArkGameplayGaugeContext* out_ctx);
+    bool (*set_next_launch_gauge_override)(const ArkGameplayGaugeContext* override_ctx);
+    void (*clear_gauge_override)(void);
 } ArkGameplayAPI;
 
 #ifdef __cplusplus

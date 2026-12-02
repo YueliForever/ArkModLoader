@@ -703,6 +703,10 @@ def main() -> int:
     p_ipa.add_argument("--no-static-bridge", action="store_true", help="Disable AOT __ARK_TEXT/__ARK_DATA static-bridge injection (emit VTable-only IPA)")
     p_ipa.add_argument("--strip-plugins", action="store_true", help="Remove PlugIns/ and Watch/ app extensions (helpful for free Apple ID sideloading)")
     p_ipa.add_argument("--no-file-sharing", action="store_true", help="Do not set UIFileSharingEnabled / UISupportsDocumentBrowser in Info.plist")
+    p_ipa.add_argument("--bundle-id", default=None,
+                       help="Override output iOS CFBundleIdentifier (default: gem.arc.aml / gem.arc.aml.cn)")
+    p_ipa.add_argument("--keep-bundle-id", action="store_true",
+                       help="Keep the original iOS CFBundleIdentifier instead of renaming to gem.arc.aml")
 
     args = parser.parse_args()
     if args.cmd == "doctor":
@@ -725,6 +729,8 @@ def main() -> int:
             enable_file_sharing=not args.no_file_sharing,
             profile_path=args.profile,
             enable_static_bridge=not args.no_static_bridge,
+            bundle_id=args.bundle_id,
+            keep_bundle_id=args.keep_bundle_id,
         )
     if args.cmd == "bootstrap-smali":
         return cmd_bootstrap_smali(args.out_dir)

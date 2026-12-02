@@ -2,14 +2,21 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`1.3.0-alpha`）
+::: warning 内部测试版说明（`1.3.1-alpha`）
 当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
 - **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、770 个函数、16 个根常量
-- **原生 C-ABI（`v2.0`）**：25 张接口表、114 个结构体、16 个枚举
+- **原生 C-ABI（`v2.0`）**：25 张接口表、451 个 C 函数、117 个结构体、16 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 1.3.1-alpha 启用第一方扩展配置与游玩/回放缺陷修复
+
+- **第一方扩展配置与显隐控制**：内置 Mod 管理器（`ark.mod_manager` v1.1.0）自动为已加载并声明配置页的第一方扩展提供配置入口，并新增「第一方扩展显示」独立开关。
+- **Autoplay、修饰符与谱面管线修复**：修复 Autoplay 自动击打 Tap/ArcTap、Hold/Arc 裁剪衔接与 `NOT SAVED` 锁存；`ArkChartPipelineAPI` 升级至 v1.1（`register_aff_preprocessor` / `register_sky_ranges`），修复 `ark.modes` 中 Mirror / Random / S-Random、天地翻转（`ark:sky_flip`）与上隐（Sudden+）/下隐（Hidden+）。
+- **回放真实记录播放、管理页与搭档血条重建**：`ArkInputPipelineAPI` 升级至 v1.2（`ArkReplayJudgeEvent` 与回放时间轴控制）、`ArkGameplayAPI` 升级至 v1.5（`ArkGameplayGaugeContext` 与内存中临时搭档/技能/血条覆写）、`ArkRuntimeServicesAPI` 升级至 v1.6（`settings_ui_refresh` / `settings_ui_go_back` / `settings_ui_close`）。`ark.replay` 支持真实记录回放、暂停/返回键无阻塞交互、内置回放管理器及 `.arkrep` v2 搭档与血条重建。
+- **iOS 打包器默认 Bundle ID 重命名**：`ark_patcher.py patch-ipa` 与 Android 对齐，默认将 `CFBundleIdentifier` 重命名为 `gem.arc.aml`（国服 `.cn` 为 `gem.arc.aml.cn`，可用 `--bundle-id` 或 `--keep-bundle-id` 覆写/关闭）。
 
 ### 1.3.0-alpha 新增网络运维扩展与打包改进
 
@@ -40,7 +47,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一�
 | [UI、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.anim`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
 | [音频、VFS 与存储设置](/api/lua-audio-storage) | `ark.audio`, `ark.vfs`, `ark.storage`, `ark.settings`, `ark.mod_settings`, `ark.history`, `ark.profile` | FMOD 音频与 SFX 解析器、VFS 挂载、每 Mod 存储、设置页与私人 2 级配置 |
 | [剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 由独立第一方扩展提供的剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
-| [平台、网络、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.ipc`, `ark.manager` | Android 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、本地回环 IPC、管理器接口 |
+| [平台、网络、更新诊断、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.diagnostics`, `ark.updater`, `ark.ipc`, `ark.manager` | Android/iOS 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、诊断日志与自更新、本地回环 IPC、管理器接口 |
 
 ### 原生 C-ABI v2.0 & C++20 SDK
 
@@ -49,7 +56,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一�
 | [C-ABI v2.0 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
 | [宿主内核接口表 (7 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
 | [运行时服务接口表 (11 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
-| [第一方扩展接口表 (5 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI` |
+| [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
 
 ---
@@ -73,7 +80,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "1.3.0-alpha"
+local ver = ark.get_version()         -- "1.3.1-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

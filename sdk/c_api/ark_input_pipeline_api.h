@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_INPUT_PIPELINE_API_MOD_ID "ark"
 #define ARK_INPUT_PIPELINE_API_NAME "input_pipeline"
-#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 1u)
+#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 2u)
 
 typedef struct ArkActiveFingerSample {
     int32_t touch_id;
@@ -66,6 +66,19 @@ typedef struct ArkTimingWindowOverride {
     int32_t lost_ms;
 } ArkTimingWindowOverride;
 
+typedef struct ArkReplayJudgeEvent {
+    int32_t time_ms;
+    int32_t note_time_ms;
+    int32_t delta_ms;
+    int32_t judge_type;
+    int32_t early_late;
+    uint8_t note_kind;
+    uint8_t reserved[3];
+    int32_t lane;
+    float x;
+    float y;
+} ArkReplayJudgeEvent;
+
 typedef void (*ArkActiveTouchMoveFn)(void* game_model, int32_t clock_ms, const ArkActiveFingerSample* fingers, size_t finger_count, void* user_data);
 typedef void (*ArkContinuousTickFn)(void* game_model, int32_t clock_ms, void* user_data);
 typedef void (*ArkGestureTriggeredFn)(void* game_model, void* logic_note, int32_t touch_id, int32_t clock_ms, int32_t delta_ms, void* user_data);
@@ -90,6 +103,9 @@ typedef struct ArkInputPipelineAPI {
     bool (*unregister_callback)(const char* mod_id, uint64_t handle);
     void (*unregister_mod)(const char* mod_id);
     bool (*set_game_input_blocked)(const char* mod_id, bool blocked, bool allow_ui_overlays);
+    bool (*start_replay_playback)(const char* mod_id, const ArkReplayJudgeEvent* events, size_t count, int32_t start_ms);
+    bool (*seek_replay_playback)(const char* mod_id, int32_t target_ms);
+    bool (*stop_replay_playback)(const char* mod_id);
 } ArkInputPipelineAPI;
 
 #ifdef __cplusplus

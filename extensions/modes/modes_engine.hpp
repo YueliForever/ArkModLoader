@@ -22,9 +22,11 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_chart_pipeline_api.h"
 #include "ark_gameplay_api.h"
 #include "ark_input_pipeline_api.h"
 #include "ark_modes_api.h"
+#include "ark_platform_bridge_api.h"
 #include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
 
@@ -278,10 +280,16 @@ private:
 
     struct VisibilityTransformParams {
         std::atomic<bool> want_sudden{false};
-        std::atomic<float> cutoff_z{0.0f};
+        std::atomic<float> cutoff_z{-4785.0f};
+        std::atomic<float> fade_start_z{-5220.0f};
+        std::atomic<float> fade_end_z{-1066.0f};
+        std::atomic<bool> opacity_hook_active{false};
     };
 
     void seed_builtin_modifiers();
+    void register_mod_settings();
+    void sync_chart_compile_modifiers();
+    void clear_chart_compile_modifiers();
     bool modifiers_conflict_locked(const ModifierSpec& a, const ModifierSpec& b) const;
     std::vector<ResolvedCourseStage> resolve_course_stages(const CourseSpec& spec, uint64_t seed) const;
     bool launch_stage_unlocked(const ResolvedCourseStage& stage,
@@ -306,14 +314,21 @@ private:
     static void on_presentation_fallback_cb(void* ud);
     static void on_setting_toggled_cb(int32_t opt, void* ud);
     static void visibility_render_transform_cb(ArkNoteRenderTransformCtx* ctx, void* ud);
+    static float visibility_opacity_hook_cb(void* logic_note, int32_t progress_z, uint8_t note_kind, void* ud);
+    static bool chart_aff_preprocess_cb(const char* aff_text, size_t aff_len,
+                                        ArkAffWriteFn write_out, void* write_ctx, void* ud);
+    static size_t chart_sky_flip_ranges_cb(const char* song_id, int32_t last_note_ms,
+                                           ArkChartTimeRange* out_ranges, size_t max_ranges, void* ud);
 
     ark::sdk::HostClient sdk_;
     ark::sdk::ScopedModApiExport api_export_;
     ark::sdk::SubscriptionBag subs_;
+    const ArkChartPipelineAPI* chart_pipeline_ = nullptr;
     const ArkGameplayAPI* gameplay_ = nullptr;
     const ArkInputPipelineAPI* input_pipeline_ = nullptr;
     const ArkUiTreeAPI* ui_tree_ = nullptr;
     const ArkRuntimeServicesAPI* services_ = nullptr;
+    const ArkPlatformBridgeAPI* platform_ = nullptr;
 
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
     VisibilityTransformParams vis_params_{};
@@ -330,12 +345,16 @@ private:
     std::unordered_map<std::string, CourseSpec> courses_;
     std::unordered_map<std::string, ModifierState> modifiers_;
     std::unordered_map<std::string, std::unique_ptr<SettingToggleBinding>> setting_bindings_;
+    std::vector<std::unique_ptr<SettingToggleBinding>> builtin_setting_bindings_;
 
     uint64_t next_run_id_ = 1;
     std::optional<ActiveCourseRun> active_run_;
     std::optional<ActiveCourseRun> last_run_;
     bool gameplay_active_ = false;
     uint64_t visibility_render_transform_id_ = 0;
+    uint64_t visibility_opacity_hook_id_ = 0;
+    uint64_t aff_preprocessor_handle_ = 0;
+    uint64_t sky_ranges_handle_ = 0;
     bool applied_autoplay_ = false;
     bool applied_timing_override_ = false;
 

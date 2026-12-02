@@ -3,10 +3,12 @@
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
 
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +19,7 @@
 #include "ark_gameplay_api.h"
 #include "ark_modes_api.h"
 #include "ark_replay_api.h"
+#include "chart_pipeline/chart_compilation_service.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/gameplay_events.hpp"
@@ -541,7 +544,8 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     isolator->begin_gameplay_session("test_song");
     ARK_CHECK(run("assert(ark.replay.start_playback(_G.saved_replay_id, {launch_song=false, free_camera=true}))"));
     ARK_CHECK(isolator->should_force_result_not_saved("test_song"));
-    ARK_CHECK(input_pipe->status().autoplay_active);
+    ARK_CHECK(input_pipe->status().replay_playback_active);
+    ARK_CHECK(!input_pipe->status().autoplay_active);
 
     // Advance to t=1500ms -> finger 101 is held, score checkpoint=3,000,000
     LiveGameplayState pb_live{};
@@ -577,6 +581,7 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
         ark.replay.stop_playback()
         assert(not ark.replay.get_playback_state().active)
     )LUA"));
+    ARK_CHECK(!input_pipe->status().replay_playback_active);
     ARK_CHECK(!input_pipe->status().autoplay_active);
 
     // 3. Real-Time Ghost / PB Pace Delta Engine + Auto-PB + HUD + Lua Listener
@@ -634,6 +639,24 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
         ARK_CHECK(host2.lua_host()->execute_script("verify.reload", 0,
             std::string("assert(ark.replay.get_pb('test_song', 2) == '") + pb_id + "')\n"
             "assert(#ark.replay.list('test_song', 2) == 1)\n", &err2));
+
+        // Verify ark.replay exposes replays_dir in ModConfig and supports switching / resetting path
+        auto* settings2 = host2.module_registry().service<SettingsRegistry>();
+        ARK_CHECK(settings2 != nullptr);
+        const auto cur_dir = settings2->get_mod_text("ark.replay", "replays_dir");
+        ARK_CHECK(cur_dir.has_value() && !cur_dir->empty());
+        const fs::path custom_dir = tmp_dir / "custom_replays_dir";
+        ARK_CHECK(settings2->set_mod_text("ark.replay", "replays_dir", custom_dir.generic_string()));
+        ARK_CHECK(fs::is_directory(custom_dir));
+        // Empty custom dir has 0 replays until restored to default
+        ARK_CHECK(host2.lua_host()->execute_script("verify.custom_dir", 0,
+            "assert(#ark.replay.list('test_song', 2) == 0)\n", &err2));
+        // Blank input restores default path and reloads saved PB & replays!
+        ARK_CHECK(settings2->set_mod_text("ark.replay", "replays_dir", ""));
+        ARK_CHECK(host2.lua_host()->execute_script("verify.restored_dir", 0,
+            std::string("assert(ark.replay.get_pb('test_song', 2) == '") + pb_id + "')\n"
+            "assert(#ark.replay.list('test_song', 2) == 1)\n", &err2));
+
         host2.shutdown();
     }
 
@@ -773,8 +796,356 @@ void test_lua_sdk_course_select_and_sample_mod_e2e() {
 }
 
 
+void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_modifiers_and_replay_ui";
+    std::error_code ec;
+    fs::remove_all(tmp_dir, ec);
+    fs::create_directories(tmp_dir, ec);
+
+    MockNodeOps* mock_ops = nullptr;
+    RuntimeHost host;
+    const auto summary = host.start(make_replay_host_config(tmp_dir, &mock_ops));
+    ARK_CHECK(summary.error.empty() && host.is_started());
+
+    auto& loader = *host.loader();
+    auto& modules = host.module_registry();
+    auto* chart_pipe = modules.service<ChartCompilationService>();
+    auto* note_pipe = modules.service<NotePipelineService>();
+    auto* input_pipe = modules.service<AdvancedInputService>();
+    auto* settings = modules.service<SettingsRegistry>();
+    auto* cocos = modules.service<CocosBridge>();
+    auto* lua = host.lua_host();
+    ARK_CHECK(chart_pipe && note_pipe && input_pipe && settings && cocos && lua);
+
+    ArkModApiExport modes_exp{};
+    ARK_CHECK(loader.mod_bus().import_native_api(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME,
+                                                 ARK_MODES_API_VERSION, &modes_exp));
+    const auto* modes_api = static_cast<const ArkModesAPI*>(modes_exp.api_table);
+    ARK_CHECK(modes_api != nullptr);
+
+    ArkModApiExport replay_exp{};
+    ARK_CHECK(loader.mod_bus().import_native_api(ARK_REPLAY_API_MOD_ID, ARK_REPLAY_API_NAME,
+                                                 ARK_REPLAY_API_VERSION, &replay_exp));
+    const auto* replay_api = static_cast<const ArkReplayAPI*>(replay_exp.api_table);
+    ARK_CHECK(replay_api != nullptr);
+
+    modules.notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    lua->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    loader.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    static constexpr const char* kSampleAff =
+        "AudioOffset:0\n"
+        "-\n"
+        "timing(0,180.00,4.00);\n"
+        "(1000,1);\n"
+        "(1000,2);\n"
+        "(1200,3);\n"
+        "hold(1500,2200,1);\n"
+        "(1800,4);\n"
+        "arc(2000,3000,0.00,1.00,s,1.00,0.00,0,none,false);\n"
+        "arc(3000,4000,0.25,0.75,s,1.00,1.00,0,none,true)[arctap(3500)];\n";
+
+    // 1. Mirror transforms ground lanes (1<->4, 2<->3), solid arc X & color (0<->1), skyline X only
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:mirror", true, true));
+    ARK_CHECK(chart_pipe->has_aff_preprocessors());
+    std::string mirrored;
+    ARK_CHECK(chart_pipe->run_aff_preprocessors(kSampleAff, mirrored));
+    ARK_CHECK(mirrored.find("(1000,4);") != std::string::npos);
+    ARK_CHECK(mirrored.find("(1000,3);") != std::string::npos);
+    ARK_CHECK(mirrored.find("(1200,2);") != std::string::npos);
+    ARK_CHECK(mirrored.find("hold(1500,2200,4);") != std::string::npos);
+    ARK_CHECK(mirrored.find("(1800,1);") != std::string::npos);
+    ARK_CHECK(mirrored.find("arc(2000,3000,1.00,0.00,s,1.00,0.00,1,none,false);") != std::string::npos);
+    ARK_CHECK(mirrored.find("arc(3000,4000,0.75,0.25,s,1.00,1.00,0,none,true)[arctap(3500)];") != std::string::npos);
+
+    // 2. Random Lanes deterministically permutes lanes 1..4 to a non-identity permutation
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:random_lanes", true, true));
+    std::string rand1, rand2;
+    ARK_CHECK(chart_pipe->run_aff_preprocessors(kSampleAff, rand1));
+    ARK_CHECK(chart_pipe->run_aff_preprocessors(kSampleAff, rand2));
+    ARK_CHECK(rand1 == rand2 && rand1 != kSampleAff);
+    // Solid arc untouched by Random Lanes
+    ARK_CHECK(rand1.find("arc(2000,3000,0.00,1.00,s,1.00,0.00,0,none,false);") != std::string::npos);
+
+    // 3. S-Random avoids simultaneous chord & hold-overlap lane collisions
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:s_random", true, true));
+    std::string srand_out;
+    ARK_CHECK(chart_pipe->run_aff_preprocessors(kSampleAff, srand_out));
+    ARK_CHECK(srand_out != kSampleAff);
+    // Extract the two notes at t=1000 and verify they landed on different lanes!
+    const size_t p1 = srand_out.find("(1000,");
+    const size_t p2 = srand_out.find("(1000,", p1 + 6);
+    ARK_CHECK(p1 != std::string::npos && p2 != std::string::npos);
+    ARK_CHECK(srand_out[p1 + 6] != srand_out[p2 + 6]);
+    // Extract hold(1500,2200,L) and tap(1800,M) and verify M != L (no hold overlap!)
+    const size_t ph = srand_out.find("hold(1500,2200,");
+    const size_t pt = srand_out.find("(1800,");
+    ARK_CHECK(ph != std::string::npos && pt != std::string::npos);
+    ARK_CHECK(srand_out[ph + 15] != srand_out[pt + 6]);
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:s_random", false, false));
+    ARK_CHECK(!chart_pipe->has_aff_preprocessors());
+
+    // 4. Sky Flip ("天地翻转") hooks ChartCompilationService sky_ranges for full chart
+    ARK_CHECK(!chart_pipe->has_sky_ranges_hooks());
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:sky_flip", true, false));
+    ARK_CHECK(chart_pipe->has_sky_ranges_hooks());
+    const auto ranges = chart_pipe->sky_ranges(ChartPrepareSummary{"dement", 120000});
+    ARK_CHECK(ranges.size() == 1u && ranges[0].start_ms == 0 && ranges[0].end_ms > 1000000);
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:sky_flip", false, false));
+    ARK_CHECK(!chart_pipe->has_sky_ranges_hooks());
+
+    // 5. Calibrated Sudden+ (-8700 far Z) actually hides visible top-half notes (z = -7000) & shows near notes (-2000)
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:sudden_plus", true, true));
+    MockNode* fake_game_scene = mock_ops->alloc_node("GameScene");
+    const ArkNodeHandle game_root = cocos->register_scene_root(fake_game_scene, "GameScene");
+    modules.events().publish(ChartReadyEvent{RuntimeChartEvent{fake_game_scene, game_root, "dement", 2, 1}});
+    {
+        RenderTransformContext top_vis{};
+        top_vis.pos_z = -7000.0f; // Inside Arcaea's real [-8700..0] visible lane!
+        note_pipe->dispatch_render_updated(top_vis);
+        ARK_CHECK(top_vis.hidden && top_vis.alpha == 0.0f);
+
+        RenderTransformContext near_vis{};
+        near_vis.pos_z = -2000.0f;
+        note_pipe->dispatch_render_updated(near_vis);
+        ARK_CHECK(!near_vis.hidden && near_vis.alpha == 1.0f);
+    }
+
+    // 6. Calibrated Hidden+ shows top notes (-7000) and hides near notes (-500)
+    ARK_CHECK(modes_api->set_modifier_enabled("ark:hidden_plus", true, true));
+    {
+        RenderTransformContext top_vis{};
+        top_vis.pos_z = -7000.0f;
+        note_pipe->dispatch_render_updated(top_vis);
+        ARK_CHECK(!top_vis.hidden && top_vis.alpha == 1.0f);
+
+        RenderTransformContext near_tap{};
+        near_tap.kind = StockNoteKind::Tap;
+        near_tap.pos_z = -500.0f;
+        note_pipe->dispatch_render_updated(near_tap);
+        ARK_CHECK(near_tap.hidden && near_tap.alpha == 0.0f);
+
+        RenderTransformContext near_arc{};
+        near_arc.kind = StockNoteKind::Arc;
+        near_arc.pos_z = -500.0f;
+        note_pipe->dispatch_render_updated(near_arc);
+        ARK_CHECK(!near_arc.hidden && near_arc.alpha >= 0.19f && near_arc.alpha <= 0.21f);
+    }
+    {
+        const RuntimeSceneEvent sc{"GameScene", fake_game_scene, game_root, true};
+        RuntimeGameExitEvent exit_ev{sc, nullptr, nullptr, nullptr, {}, 2};
+        modules.events().publish(SettleGameplayEvent{&exit_ev});
+    }
+
+    // 7. Replay Manager Submenu UI + Partner/Skill/Gauge v2 recording & reconstruction + Pause-safe input suppression
+    auto* gameplay_ctx = modules.service<GameplayContext>();
+    ARK_CHECK(gameplay_ctx != nullptr && input_pipe != nullptr);
+    ArkGameplayGaugeContext mock_gc{};
+    mock_gc.partner_id = 5;
+    mock_gc.scene_gauge_type = 0;
+    mock_gc.effective_gauge_type = 1; // Hard gauge (e.g. Grievous Lady)
+    mock_gc.gauge_visual = 1;
+    mock_gc.skill_sealed = 0;
+    mock_gc.skill_active = 1;
+    mock_gc.valid = 1;
+    gameplay_ctx->set_mock_gauge_context_for_test(mock_gc);
+
+    std::string lua_err;
+    ARK_CHECK(lua->execute_script("test_rep_mgr", 0, R"LUA(
+        assert(ark.replay.start_recording("dement", 2, 1))
+        local sum = assert(ark.replay.stop_recording(true))
+        _G.test_rep_id = sum.replay_id
+    )LUA", &lua_err));
+    gameplay_ctx->set_mock_gauge_context_for_test(std::nullopt);
+
+    // Verify faithful replay playback takes exclusive precedence over Autoplay & reproduces Hold drops
+    {
+        using namespace ark::bindings;
+        const auto& b = ResolvedBindings::baseline();
+        const auto& gl = b.gameplay;
+
+        // Build mock GameModel + Timeline + 1 Hold note with 2 judge points (tick 0 = Pure, tick 1 = Lost)
+        alignas(16) std::array<uint8_t, 512> fake_gm{};
+        alignas(16) std::array<uint8_t, 256> fake_tl{};
+        alignas(16) std::array<uint8_t, 512> fake_hold{};
+        alignas(16) std::array<uint8_t, 64> fake_pos{};
+        alignas(16) std::array<uint8_t, 128> jp_buf{};
+
+        auto w_i32 = [](uint8_t* p, size_t off, int32_t v) { std::memcpy(p + off, &v, sizeof(v)); };
+        auto w_u8  = [](uint8_t* p, size_t off, uint8_t v) { p[off] = v; };
+        auto w_f32 = [](uint8_t* p, size_t off, float v)   { std::memcpy(p + off, &v, sizeof(v)); };
+        auto w_ptr = [](uint8_t* p, size_t off, void* v)   { std::memcpy(p + off, &v, sizeof(v)); };
+
+        // Minimal mock IGameplayPort classifying fake_hold as Hold
+        struct MockClassifyPort final : public IGameplayPort {
+            void* hold_ptr = nullptr;
+            bool is_active() const noexcept override { return true; }
+            void* active_scene() const noexcept override { return nullptr; }
+            bool is_gameplay_thread() const noexcept override { return true; }
+            GameplayChartIdentity chart_identity() const override { return {}; }
+            bool chart_is_mirrored() const override { return false; }
+            NoteKind classify_note(const void* ptr) const noexcept override {
+                return (ptr == hold_ptr) ? NoteKind::Hold : NoteKind::Unknown;
+            }
+            Vec2f win_size() const noexcept override { return {1280.0f, 720.0f}; }
+            LiveGameplayState read_state() const override { return {}; }
+            int32_t current_time_ms() const override { return 0; }
+            float current_hp() const override { return 100.0f; }
+            ArkNodeHandle scene_handle() const override { return 0; }
+            ArkNodeHandle background_layer_handle() const override { return 0; }
+            ArkNodeHandle ui_layer_handle() const override { return 0; }
+            ArkNodeHandle hp_bar_handle() const override { return 0; }
+            ArkNodeHandle track_layer_handle() const override { return 0; }
+            std::optional<ProjectedPoint> project_world_to_screen(float, float, float) const override { return std::nullopt; }
+            std::optional<WorldRay> unproject_screen_ray(float, float) const override { return std::nullopt; }
+            uint16_t track_camera_mask() const override { return 0; }
+            uint64_t register_track_lane(ArkNodeHandle, std::string_view, std::string_view, const ArkTrackLaneSpec&) override { return 0; }
+            bool unregister_track_lane(std::string_view, uint64_t) override { return false; }
+            bool set_track_lane_mesh(std::string_view, uint64_t, std::span<const ArkTrackMeshVertex>) override { return false; }
+            std::optional<ArkTrackLaneHit> pick_track_lane(float, float) const override { return std::nullopt; }
+            std::optional<std::array<ArkVec3, 4>> track_lane_quad(uint64_t) const override { return std::nullopt; }
+            size_t read_track_touches(uint64_t, ArkTrackTouch*, size_t) const override { return 0; }
+            uint64_t register_track_mesh_3d(ArkNodeHandle, std::string_view, std::string_view) override { return 0; }
+            bool set_track_mesh_3d(std::string_view, uint64_t, std::span<const ArkTrackMesh3DVertex>) override { return false; }
+            bool unregister_track_mesh_3d(std::string_view, uint64_t) override { return false; }
+            uint64_t chart_revision() const noexcept override { return 0; }
+            ChartEditResult apply_chart_aff(std::string_view, std::optional<int32_t>, uint64_t, void*) override { return {}; }
+            bool seek_to_ms(int32_t, bool, bool) override { return false; }
+            bool set_hp(float) override { return false; }
+            bool add_hp(float) override { return false; }
+            bool end_game(bool) override { return false; }
+            bool set_no_fail(bool) override { return false; }
+            bool is_no_fail() const override { return false; }
+            bool quit_to_song_select() override { return false; }
+            bool set_judgement_suppressed(bool, bool, bool) override { return false; }
+            bool set_not_saved(bool) override { return false; }
+            bool set_side(int32_t, std::string_view, std::string_view) override { return false; }
+            bool set_background_texture(std::string_view) override { return false; }
+            bool set_song_metadata(std::string_view, std::string_view, std::string_view, std::string_view) override { return false; }
+            std::optional<std::string> get_hud_text(HudText) const override { return std::nullopt; }
+            bool set_hud_text(HudText, std::string_view) override { return false; }
+            bool set_hud_jacket(std::string_view) override { return false; }
+            std::string hud_jacket_override() const override { return {}; }
+            LiveScrollTimingState read_scroll_timing_state() const override { return {}; }
+            ChartEditResult set_scroll_speed(float, uint64_t, void*) override { return {}; }
+            ChartEditResult set_bpm_base_override(std::optional<float>, uint64_t, void*) override { return {}; }
+            void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
+            void set_sandbox_launcher(SandboxLauncherFn) override {}
+            void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
+            bool queue_pending_launch_options(SandboxLaunchOptions, std::string*) override { return false; }
+            void clear_pending_sandbox() override {}
+            bool launch_native_game_scene(void*, int32_t, std::string*) const override { return false; }
+        } mock_gp;
+        mock_gp.hold_ptr = fake_hold.data();
+
+        AdvancedInputService local_input(&mock_gp, nullptr, nullptr);
+        local_input.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        // Enable Autoplay at the same time — replay playback MUST take exclusive precedence!
+        ARK_CHECK(local_input.set_autoplay("ark.modes", true, 0));
+
+        w_f32(fake_pos.data(), gl.note_pos_lane_offset, 2.0f);
+        w_ptr(fake_hold.data(), gl.logic_note_start_pos_offset, fake_pos.data());
+        w_i32(fake_hold.data(), gl.logic_note_start_time_ms_offset, 1000);
+        w_i32(fake_hold.data(), gl.logic_note_end_time_ms_offset, 1500);
+        w_u8(fake_hold.data(), gl.logic_note_active_flag_offset, 1);
+
+        const size_t stride = gl.logic_long_note_judge_pt_stride;
+        w_i32(jp_buf.data() + 0 * stride, gl.logic_long_note_judge_pt_time_offset, 1050);
+        w_u8(jp_buf.data() + 0 * stride, gl.logic_long_note_judge_pt_judged_offset, 0);
+        w_i32(jp_buf.data() + 1 * stride, gl.logic_long_note_judge_pt_time_offset, 1300);
+        w_u8(jp_buf.data() + 1 * stride, gl.logic_long_note_judge_pt_judged_offset, 0);
+        w_ptr(fake_hold.data(), gl.logic_long_note_judge_pts_begin_offset, jp_buf.data());
+        w_ptr(fake_hold.data(), gl.logic_long_note_judge_pts_end_offset, jp_buf.data() + 2 * stride);
+
+        void* notes_arr[1] = {fake_hold.data()};
+        w_ptr(fake_gm.data(), gl.game_timeline_offset, fake_tl.data());
+        w_ptr(fake_gm.data(), gl.game_notes_vector_begin_offset, notes_arr);
+        w_ptr(fake_gm.data(), gl.game_notes_vector_end_offset, notes_arr + 1);
+
+        const auto tl_view = GameModelView(fake_gm.data(), b).timeline();
+        tl_view.set_use_override(1);
+
+        // Recorded replay: Hold tick 0 was MaxPure (held), Hold tick 1 was Lost (dropped!)
+        ArkReplayJudgeEvent evs[2]{};
+        evs[0].time_ms = 1060; evs[0].note_time_ms = 1000; evs[0].judge_type = 0; evs[0].note_kind = 2; evs[0].lane = 2;
+        evs[1].time_ms = 1320; evs[1].note_time_ms = 1000; evs[1].judge_type = 3; evs[1].note_kind = 2; evs[1].lane = 2;
+        ARK_CHECK(local_input.start_replay_playback("ark.replay", evs, 2, 0));
+        ARK_CHECK(local_input.should_suppress_player_gameplay_input());
+
+        // At t=1050ms (tick 0 = Pure): Hold MUST be held!
+        tl_view.set_override_ms(1050);
+        local_input.on_continuous_update(fake_gm.data());
+        ARK_CHECK(fake_hold[gl.logic_long_note_held_flag0_offset] == 1);
+        ARK_CHECK(fake_hold[gl.logic_hold_touched_flag_offset] == 1);
+
+        // Mark tick 0 judged -> advance to t=1300ms (tick 1 = Lost): Hold MUST be RELEASED (even though Autoplay is on!)
+        w_u8(jp_buf.data() + 0 * stride, gl.logic_long_note_judge_pt_judged_offset, 1);
+        tl_view.set_override_ms(1300);
+        local_input.on_continuous_update(fake_gm.data());
+        ARK_CHECK(fake_hold[gl.logic_long_note_held_flag0_offset] == 0);
+        ARK_CHECK(fake_hold[gl.logic_long_note_held_flag1_offset] == 0);
+        ARK_CHECK(local_input.stop_replay_playback("ark.replay"));
+        ARK_CHECK(!local_input.should_suppress_player_gameplay_input());
+    }
+
+    // Opening "replay_manager" dynamically populates "replay_list" with saved replay rows
+    ARK_CHECK(settings->trigger_mod_action("ark.replay", "replay_manager"));
+    const auto list_rows = settings->mod_item_snapshots_in_submenu("ark.replay", "replay", "replay_list");
+    ARK_CHECK(list_rows.size() == 1u);
+    ARK_CHECK(list_rows[0].spec.type == SettingControlType::Submenu);
+    ARK_CHECK(list_rows[0].spec.target_submenu_id == "replay_detail");
+    ARK_CHECK(list_rows[0].spec.title.find("dement") != std::string::npos);
+    ARK_CHECK(list_rows[0].spec.title.find("[FTR]") != std::string::npos);
+
+    // Selecting row 0 populates "replay_detail" with metadata (including partner/skill/gauge) + Play / Ghost / Delete
+    ARK_CHECK(settings->trigger_mod_action("ark.replay", list_rows[0].spec.id));
+    const auto detail_rows = settings->mod_item_snapshots_in_submenu("ark.replay", "replay", "replay_detail");
+    ARK_CHECK(detail_rows.size() == 8u);
+    bool found_gauge_row = false;
+    for (const auto& r : detail_rows) {
+        if (r.spec.id == "detail_gauge") {
+            found_gauge_row = true;
+            ARK_CHECK(r.cur_text == "Hard");
+            ARK_CHECK(r.spec.description.find("#5") != std::string::npos);
+        }
+    }
+    ARK_CHECK(found_gauge_row);
+
+    // Playback MUST reconstruct recorded partner/skill/gauge AND keep Cocos2d-x Pause button unblocked!
+    ARK_CHECK(lua->execute_script("test_rep_mgr", 0,
+        "assert(ark.replay.start_playback(_G.test_rep_id, {launch_song=false, free_camera=false}))", &lua_err));
+    ARK_CHECK(!input_pipe->is_game_input_blocked());
+    ARK_CHECK(input_pipe->should_suppress_player_gameplay_input());
+    const auto armed_gc = gameplay_ctx->active_gauge_override_for_test();
+    ARK_CHECK(armed_gc.has_value());
+    ARK_CHECK(armed_gc->partner_id == 5 && armed_gc->skill_sealed == 0 &&
+              armed_gc->skill_active == 1 && armed_gc->effective_gauge_type == 1);
+    replay_api->stop_playback();
+    ARK_CHECK(!input_pipe->should_suppress_player_gameplay_input());
+    ARK_CHECK(!gameplay_ctx->active_gauge_override_for_test().has_value());
+
+    // Trigger "detail_ghost" -> loads selected replay as active ghost
+    ARK_CHECK(settings->trigger_mod_action("ark.replay", "detail_ghost"));
+    ArkGhostPaceSnapshot gp{};
+    ARK_CHECK(replay_api->get_ghost_pace(&gp) && gp.active);
+
+    // Trigger "detail_delete" -> deletes replay file & refreshes "replay_list" to empty state
+    ARK_CHECK(settings->trigger_mod_action("ark.replay", "detail_delete"));
+    const auto after_list = settings->mod_item_snapshots_in_submenu("ark.replay", "replay", "replay_list");
+    ARK_CHECK(after_list.size() == 1u && after_list[0].spec.id == "replay_list_empty");
+    ARK_CHECK(!lua->execute_script("test_rep_mgr", 0, "assert(ark.replay.get(_G.test_rep_id) ~= nil)", &lua_err));
+
+    host.shutdown();
+    fs::remove_all(tmp_dir, ec);
+}
+
+
 ARK_REGISTER_TEST(extensions, test_courses_modifiers_and_real_binary_rtti);
 ARK_REGISTER_TEST(extensions, test_replay_recorder_playback_rewind_and_ghost_pace);
 ARK_REGISTER_TEST(extensions, test_lua_sdk_course_select_and_sample_mod_e2e);
+ARK_REGISTER_TEST(extensions, test_modifiers_aff_skyflip_sudden_and_replay_manager_ui);
 
 } // namespace ark::tests

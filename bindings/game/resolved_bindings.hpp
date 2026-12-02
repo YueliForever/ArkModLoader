@@ -440,13 +440,17 @@ struct ResolvedBindings {
         size_t logic_scene_control_param2_offset = 0;
 
         size_t logic_arc_void_type_offset = 0;
+        size_t logic_arc_color_state_offset = 0;
         size_t logic_arc_start_y_factor_offset = 0;
         size_t logic_arc_end_y_factor_offset = 0;
         size_t logic_arc_touch_point_offset = 0;
+        size_t logic_arc_group_ptr_offset = 0;
         size_t logic_arc_arctaps_begin_offset = 0;
         size_t logic_arc_arctaps_end_offset = 0;
         size_t logic_arc_color_offset = 0;
         size_t logic_arctap_world_pos_offset = 0;
+        size_t arc_color_state_red_timer_offset = 0;
+        size_t arc_color_state_red_start_offset = 0;
 
         // NotePosition
         size_t note_pos_x_offset = 0;
@@ -460,6 +464,7 @@ struct ResolvedBindings {
         size_t render_note_get_logic_note_slot = 0;
         size_t render_note_update_pos_slot = 0;
         size_t render_note_update_slot = 0;
+        size_t render_arc_enable_clip_slot = 0;
         size_t render_note_judge_x_offset = 0;
         size_t render_note_judge_y_offset = 0;
         size_t render_note_logic_note_offset = 0;
