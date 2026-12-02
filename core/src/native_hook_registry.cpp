@@ -68,9 +68,8 @@ bool NativeHookRegistry::replace_code_words(std::span<const CodeWordChange> chan
         for (const auto& [address, chain] : inline_chains_) {
             if (change.address >= address && change.address - address < chain->pristine_bytes.size()) return false;
         }
-        uint32_t current = 0;
-        std::memcpy(&current, text->vaddr_to_ptr(change.address), sizeof(current));
-        if (current != change.expected) return false;
+        const auto current = image_->read_effective_code_word(change.address);
+        if (!current || *current != change.expected) return false;
     }
     return backend_->replace_code_words(changes);
 }
@@ -86,8 +85,7 @@ bool NativeHookRegistry::read_host_or_live_bytes(uintptr_t addr, uint8_t* out_bu
             std::memcpy(out_buf, ptr, len);
             return true;
         };
-        if (try_sec(image_->text_section()) ||
-            try_sec(image_->plt_section()) ||
+        if (image_->read_pristine_code(addr, out_buf, len) ||
             try_sec(image_->rodata_section()) ||
             try_sec(image_->relro_section())) {
             return true;

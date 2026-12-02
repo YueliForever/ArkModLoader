@@ -138,6 +138,9 @@ private:
 
     std::atomic<bool> native_settings_enabled_{false};
     std::atomic<int32_t> patched_extra_tabs_{0};
+    uint32_t base_word_0_ = 0;
+    uint32_t base_word_1_ = 0;
+    uint32_t base_word_2_ = 0;
     std::atomic<bool> extra_tabs_appended_this_open_{false};
     std::atomic<bool> blank_sandbox_mode_{false};
 

@@ -91,6 +91,7 @@ public:
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (ev.scene.name == "SongSelectScene" && song_select_service_ && ev.scene.scene) {
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root);
+                    song_select_service_->mark_scene_initialized(ev.scene.scene);
                 }
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
@@ -114,6 +115,11 @@ public:
                     song_select_service_->detach_scene(ev.scene.scene);
                 } else if (is_result_scene(ev.scene.name)) {
                     song_select_service_->detach_results_scene(ev.scene.scene);
+                }
+            });
+            subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
+                if (song_select_service_ && song_select_service_->is_scene_active()) {
+                    song_select_service_->poll_live_selection();
                 }
             });
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {

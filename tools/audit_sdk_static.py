@@ -1080,9 +1080,10 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
     for pf in profiles:
         obj = json.loads(pf.read_text(encoding="utf-8"))
         cp = obj.get("code_patches", {})
+        is_ios_wx = obj.get("platform") == "ios-arm64"
         for pk in required_patches:
             entry = cp.get(pk) if isinstance(cp, dict) else None
-            if not isinstance(entry, dict) or not entry.get("sites"):
+            if not isinstance(entry, dict) or (not entry.get("sites") and not (is_ios_wx and entry.get("disabled") is True)):
                 fail(errors, f"{pf.name}: missing non-empty code_patches['{pk}']")
         syms = obj.get("symbols", {})
         for sname, slot_key in GAME_MODEL_DELEGATE_SLOTS.items():
@@ -1464,13 +1465,13 @@ def audit_domain_generated_artifacts_and_hygiene(so_path: pathlib.Path, errors: 
             fail(errors, f"Binding facts snapshot: {fe}")
 
     presets_txt = (ROOT / "CMakePresets.json").read_text(encoding="utf-8")
-    ios_mm = (ROOT / "platforms/ios/ios_hal.mm").read_text(encoding="utf-8")
+    ios_mm = "\n".join(p.read_text(encoding="utf-8") for p in sorted((ROOT / "platforms/ios").glob("*.mm")))
     for label, cond in (
         ("CMakeLists.txt missing SKIP_RETURN_CODE 77 or LUA_USE_IOS",
          "SKIP_RETURN_CODE 77" in cmake_txt and "LUA_USE_IOS" in cmake_txt),
         ("CI missing arm64-trampoline-qemu or ios-arm64-compile",
          "arm64-trampoline-qemu" in ci_yml and "ios-arm64-compile" in ci_yml and '"ios-arm64"' in presets_txt),
-        ("platforms/ios/ios_hal.mm missing RuntimeHost or ark_get_host_api",
+        ("platforms/ios/*.mm missing RuntimeHost or ark_get_host_api",
          "RuntimeHost" in ios_mm and "ark_get_host_api" in ios_mm),
     ):
         if not cond:

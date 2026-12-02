@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -98,6 +99,42 @@ public:
      * In offline unit tests, the implementation can synthesize relocated targets from .rela.dyn.
      */
     [[nodiscard]] virtual std::optional<uintptr_t> read_relro_pointer(uintptr_t slot_vaddr) const = 0;
+
+    /**
+     * Reads pristine (pre-AOT-bridge) executable code bytes at `vaddr` from `text_section()`
+     * or `plt_section()`. Platforms that pre-instrument `__TEXT` with an AOT static bridge
+     * (e.g. non-jailbreak iOS) override this to restore original 4-byte instruction words from
+     * `__ARK_DATA` so signature verification and pristine reads stay transparent.
+     */
+    [[nodiscard]] virtual bool read_pristine_code(uintptr_t vaddr, uint8_t* out_buf, size_t len) const {
+        if (!out_buf || len == 0) return false;
+        auto copy_from = [&](const std::optional<SectionView>& sec) -> bool {
+            if (!sec || !sec->valid() || !sec->contains_vaddr(vaddr) || len > sec->size - (vaddr - sec->vaddr)) {
+                return false;
+            }
+            const uint8_t* ptr = sec->vaddr_to_ptr(vaddr);
+            if (!ptr) return false;
+            std::memcpy(out_buf, ptr, len);
+            return true;
+        };
+        return copy_from(text_section()) || copy_from(plt_section());
+    }
+
+    /**
+     * Reads the logical current 32-bit instruction word at `vaddr` in `text_section()` for
+     * code-patch validation. On AOT-instrumented iOS images, reflects live `__ARK_DATA` gate
+     * flags and immediate deltas rather than the static `B stub` instruction.
+     */
+    [[nodiscard]] virtual std::optional<uint32_t> read_effective_code_word(uintptr_t vaddr) const {
+        const auto text = text_section();
+        if (!text || !text->valid() || (vaddr % sizeof(uint32_t)) != 0 || !text->contains_vaddr(vaddr) ||
+            vaddr - text->vaddr > text->size - sizeof(uint32_t)) {
+            return std::nullopt;
+        }
+        uint32_t word = 0;
+        std::memcpy(&word, text->vaddr_to_ptr(vaddr), sizeof(word));
+        return word;
+    }
 
 private:
     mutable std::mutex profile_mutex_;

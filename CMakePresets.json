@@ -86,7 +86,7 @@
     },
     {
       "name": "ios-arm64",
-      "displayName": "iOS arm64 Compile-Only (macOS AppleClang + Ninja, CODE_SIGNING_ALLOWED=NO)",
+      "displayName": "iOS arm64 Native (macOS AppleClang + Ninja, CODE_SIGNING_ALLOWED=NO)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/ios-arm64",
       "cacheVariables": {
@@ -98,6 +98,37 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED": "NO",
         "ARK_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "ios-arm64-kernel",
+      "displayName": "iOS arm64 Native Kernel-Only (macOS AppleClang + Ninja)",
+      "inherits": "ios-arm64",
+      "binaryDir": "${sourceDir}/build/ios-arm64-kernel",
+      "cacheVariables": {
+        "ARK_EXT_PRESENTATION": "OFF",
+        "ARK_EXT_PLAY": "OFF"
+      }
+    },
+    {
+      "name": "ios-arm64-cross",
+      "displayName": "iOS arm64 Cross-Compile (Windows/Linux Clang + ld64.lld + Ninja)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/ios-arm64-cross",
+      "toolchainFile": "${sourceDir}/cmake/ios-cross.toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ARK_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "ios-arm64-cross-kernel",
+      "displayName": "iOS arm64 Cross-Compile Kernel-Only (Windows/Linux Clang + ld64.lld)",
+      "inherits": "ios-arm64-cross",
+      "binaryDir": "${sourceDir}/build/ios-arm64-cross-kernel",
+      "cacheVariables": {
+        "ARK_EXT_PRESENTATION": "OFF",
+        "ARK_EXT_PLAY": "OFF"
       }
     }
   ],
@@ -135,6 +166,18 @@
     {
       "name": "ios-arm64",
       "configurePreset": "ios-arm64"
+    },
+    {
+      "name": "ios-arm64-kernel",
+      "configurePreset": "ios-arm64-kernel"
+    },
+    {
+      "name": "ios-arm64-cross",
+      "configurePreset": "ios-arm64-cross"
+    },
+    {
+      "name": "ios-arm64-cross-kernel",
+      "configurePreset": "ios-arm64-cross-kernel"
     }
   ],
   "testPresets": [

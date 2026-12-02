@@ -212,7 +212,7 @@ jobs:
           "$QEMU_BIN" ./build/arm64-exec/arm64_trampoline_exec_test
 
   ios-arm64-compile:
-    name: iOS arm64 Compile-Only (AppleClang + Foundation + W^X Hygiene, M8.12)
+    name: iOS arm64 (AppleClang + UIKit/Foundation + 6 Extensions + verify-loader)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -221,12 +221,15 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
-      - name: Configure & build iOS arm64 libarkloader.dylib (CODE_SIGNING_ALLOWED=NO)
+      - name: Configure & build iOS arm64 libarkloader.dylib + 6 extensions (CODE_SIGNING_ALLOWED=NO)
         run: |
           cmake --preset ios-arm64 -DPython3_EXECUTABLE="$(which python3)"
           cmake --build --preset ios-arm64
 
-      - name: Verify iOS arm64 Mach-O architecture & exported symbol hygiene
+      - name: Verify iOS arm64 Mach-O loader & all 6 standalone extensions
         run: |
           file build/ios-arm64/libarkloader.dylib
-          nm -gU build/ios-arm64/libarkloader.dylib | grep ark_get_host_api
+          python3 tools/patcher/ark_patcher.py verify-loader build/ios-arm64/libarkloader.dylib
+          for ext in live_art world partners story modes replay; do
+            python3 tools/patcher/ark_patcher.py verify-extension "build/ios-arm64/libark_${ext}_ext.dylib"
+          done

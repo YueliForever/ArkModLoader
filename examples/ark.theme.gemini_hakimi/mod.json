@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "id": "ark.theme.gemini_hakimi",
+  "name": "Gemini娘 · 极其星穹主题 (哈基米皮肤)",
+  "version": "1.0.0",
+  "author": "Antigravity × 极其猫同人企划",
+  "description": "以 Gemini 拟人（哈基米 / 极其猫）为主题的 Arcaea 全景视觉皮肤与动态搭档 Mod：将搭档光（Hikari）替换为带自然呼吸眨眼、陀螺仪视差与原声点击语音交互的动态 Gemini 娘，覆盖开场动画、主菜单、选歌界面、设定、游戏内及结算排版视觉。",
+  "loader_api": "^1.2.0",
+  "type": "VIS",
+  "sandbox": false,
+  "priority": 120,
+  "enabled": true,
+  "experimental_apis": true,
+  "asset_root": "assets",
+  "entry_script": "main.lua",
+  "permissions": [
+    "vfs_overlay",
+    "hud_overlay",
+    "audio_control",
+    "song_select"
+  ]
+}

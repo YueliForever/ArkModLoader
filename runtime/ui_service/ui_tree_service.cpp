@@ -23,20 +23,29 @@ int& csb_bypass_depth() noexcept {
     return depth;
 }
 
+std::vector<void*>& active_csb_roots() noexcept {
+    static thread_local std::vector<void*> roots;
+    return roots;
+}
+
+struct ScopedActiveCsbRoot {
+    explicit ScopedActiveCsbRoot(void* root) {
+        if (root) active_csb_roots().push_back(root);
+        pushed_ = (root != nullptr);
+    }
+    ~ScopedActiveCsbRoot() {
+        if (pushed_ && !active_csb_roots().empty()) active_csb_roots().pop_back();
+    }
+    ScopedActiveCsbRoot(const ScopedActiveCsbRoot&) = delete;
+    ScopedActiveCsbRoot& operator=(const ScopedActiveCsbRoot&) = delete;
+    bool pushed_ = false;
+};
+
 struct StackGameString {
     std::string owned;
     bindings::GameStdString gs{};
-    explicit StackGameString(std::string_view sv) : owned(sv) {
-        std::memset(&gs, 0, sizeof(gs));
-        if (owned.size() <= bindings::GameStdString::kMaxShortLen) {
-            gs.s.size_shifted = static_cast<uint8_t>(owned.size() << 1);
-            if (!owned.empty()) std::memcpy(gs.s.chars, owned.data(), owned.size());
-        } else {
-            gs.l.cap_flag = (owned.size() + 2u) | 1u;
-            gs.l.size = owned.size();
-            gs.l.ptr = owned.data();
-        }
-    }
+    explicit StackGameString(std::string_view sv)
+        : owned(sv), gs(bindings::GameStdString::make_borrowed(owned)) {}
     const bindings::GameStdString* ptr() const noexcept { return &gs; }
 };
 
@@ -359,7 +368,14 @@ void UiTreeService::init_exported_api_table() {
     const auto ui_tree_add_child_raw = [](void* parent_ptr, void* child_ptr, int32_t z_order) -> bool {
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !parent_ptr || !child_ptr) return false;
-        bindings::CocosNodeView(parent_ptr, svc->bindings_.get()).add_child(child_ptr, z_order);
+        const auto pview = bindings::CocosNodeView(parent_ptr, svc->bindings_.get());
+        pview.add_child(child_ptr, z_order);
+        if (svc->bindings_.get().verified_layout) {
+            const uint16_t pmask = pview.camera_mask_field();
+            if (pmask != 0 && pmask != 1) {
+                bindings::CocosNodeView(child_ptr, svc->bindings_.get()).set_camera_mask(pmask, true);
+            }
+        }
         return true;
     };
     const auto ui_tree_start_tween = [](const ArkTweenHandleSpec* spec) -> uint64_t {
@@ -624,6 +640,46 @@ std::string UiTreeService::get_raw_name(void* cocos_node) const {
     return read_game_str(bindings::CocosNodeView(cocos_node, bindings_.get()).name_c_ptr());
 }
 
+bool UiTreeService::is_raw_node_live_in_tree(void* raw, void* owner_scene) const {
+    if (!raw) return false;
+    auto subtree_contains = [this](void* root, void* target) -> bool {
+        if (!root) return false;
+        if (root == target) return true;
+        std::vector<void*> q;
+        q.reserve(128);
+        q.push_back(root);
+        for (size_t i = 0; i < q.size() && q.size() < 4096; ++i) {
+            for (void* ch : get_raw_children(q[i])) {
+                if (ch == target) return true;
+                q.push_back(ch);
+            }
+        }
+        return false;
+    };
+    if (owner_scene && subtree_contains(owner_scene, raw)) return true;
+    if (void* running = get_running_scene_raw(); running && running != owner_scene) {
+        if (subtree_contains(running, raw)) return true;
+    }
+    for (void* csb_root : active_csb_roots()) {
+        if (subtree_contains(csb_root, raw)) return true;
+    }
+    return false;
+}
+
+void* UiTreeService::resolve_live_raw(ArkNodeHandle h) const {
+    if (!ui_ || h == kInvalidNodeHandle) return nullptr;
+    void* raw = ui_->raw_node_of(h);
+    if (!raw) return nullptr;
+    if (bindings_.get().verified_layout && !ui_->is_owned_by_mod(h)) {
+        void* owner_scene = ui_->owner_scene_of(h);
+        if (owner_scene && raw != owner_scene && !is_raw_node_live_in_tree(raw, owner_scene)) {
+            ui_->invalidate_raw_node(raw);
+            return nullptr;
+        }
+    }
+    return raw;
+}
+
 bool UiTreeService::inspect_raw(void* cocos_node, ArkUiNodeInfo& out) const {
     std::memset(&out, 0, sizeof(out));
     if (!cocos_node) return false;
@@ -672,7 +728,7 @@ bool UiTreeService::inspect_raw(void* cocos_node, ArkUiNodeInfo& out) const {
 
 std::optional<UiNodeSnapshot> UiTreeService::inspect(ArkNodeHandle handle) const {
     if (!ui_ || handle == kInvalidNodeHandle) return std::nullopt;
-    void* raw = ui_->raw_node_of(handle);
+    void* raw = resolve_live_raw(handle);
     if (!raw) return std::nullopt;
     ArkUiNodeInfo info{};
     if (!inspect_raw(raw, info)) return std::nullopt;
@@ -717,7 +773,7 @@ std::optional<UiNodeSnapshot> UiTreeService::inspect(ArkNodeHandle handle) const
 std::vector<UiTreeDumpEntry> UiTreeService::dump_tree(ArkNodeHandle root, int max_depth) const {
     std::vector<UiTreeDumpEntry> out;
     if (!ui_ || root == kInvalidNodeHandle) return out;
-    void* raw_root = ui_->raw_node_of(root);
+    void* raw_root = resolve_live_raw(root);
     void* scene_ptr = ui_->owner_scene_of(root);
     if (!raw_root || !scene_ptr) return out;
     const int depth_limit = std::clamp(max_depth, 0, 24);
@@ -834,7 +890,7 @@ void* UiTreeService::find_by_path_raw(void* root, std::string_view path_expr) co
 
 ArkNodeHandle UiTreeService::find_by_path(ArkNodeHandle root, std::string_view path_expr) const {
     if (!ui_ || root == kInvalidNodeHandle) return kInvalidNodeHandle;
-    void* raw_root = ui_->raw_node_of(root);
+    void* raw_root = resolve_live_raw(root);
     void* scene_ptr = ui_->owner_scene_of(root);
     if (!raw_root || !scene_ptr) return kInvalidNodeHandle;
     void* hit = find_by_path_raw(raw_root, path_expr);
@@ -870,7 +926,7 @@ void* UiTreeService::find_by_rtti_raw(void* root, std::string_view rtti_substr, 
 std::vector<ArkNodeHandle> UiTreeService::find_all(ArkNodeHandle root, const UiTreeQuery& query) const {
     std::vector<ArkNodeHandle> out;
     if (!ui_ || root == kInvalidNodeHandle) return out;
-    void* raw_root = ui_->raw_node_of(root);
+    void* raw_root = resolve_live_raw(root);
     void* scene_ptr = ui_->owner_scene_of(root);
     if (!raw_root || !scene_ptr) return out;
 
@@ -915,7 +971,7 @@ bool UiTreeService::reparent_raw(void* cocos_node, void* new_parent, int32_t z_o
 
 bool UiTreeService::reparent(ArkNodeHandle node, ArkNodeHandle new_parent, int32_t z_order) const {
     if (!ui_) return false;
-    if (!reparent_raw(ui_->raw_node_of(node), ui_->raw_node_of(new_parent), z_order)) return false;
+    if (!reparent_raw(resolve_live_raw(node), resolve_live_raw(new_parent), z_order)) return false;
     (void)ui_->update_parent_handle(node, new_parent);
     return true;
 }
@@ -930,8 +986,8 @@ ArkNodeHandle UiTreeService::clone_widget(std::string_view mod_id,
                                           ArkNodeHandle target_parent,
                                           int32_t z_order) const {
     if (!ui_) return kInvalidNodeHandle;
-    void* raw_w = ui_->raw_node_of(widget);
-    void* raw_p = ui_->raw_node_of(target_parent);
+    void* raw_w = resolve_live_raw(widget);
+    void* raw_p = resolve_live_raw(target_parent);
     void* scene_ptr = ui_->owner_scene_of(target_parent);
     if (!raw_w || !raw_p || !scene_ptr) return kInvalidNodeHandle;
     void* cloned = clone_widget_raw(raw_w);
@@ -948,7 +1004,7 @@ bool UiTreeService::set_name_raw(void* cocos_node, std::string_view name) const 
 }
 
 bool UiTreeService::set_name(ArkNodeHandle h, std::string_view name) const {
-    return ui_ && set_name_raw(ui_->raw_node_of(h), name);
+    return ui_ && set_name_raw(resolve_live_raw(h), name);
 }
 
 bool UiTreeService::set_tag_raw(void* cocos_node, int32_t tag) const {
@@ -958,7 +1014,7 @@ bool UiTreeService::set_tag_raw(void* cocos_node, int32_t tag) const {
 }
 
 bool UiTreeService::set_tag(ArkNodeHandle h, int32_t tag) const {
-    return ui_ && set_tag_raw(ui_->raw_node_of(h), tag);
+    return ui_ && set_tag_raw(resolve_live_raw(h), tag);
 }
 
 bool UiTreeService::set_skew_raw(void* cocos_node, float skew_x, float skew_y) const {
@@ -970,18 +1026,18 @@ bool UiTreeService::set_skew_raw(void* cocos_node, float skew_x, float skew_y) c
 }
 
 bool UiTreeService::set_skew(ArkNodeHandle h, float skew_x, float skew_y) const {
-    return ui_ && set_skew_raw(ui_->raw_node_of(h), skew_x, skew_y);
+    return ui_ && set_skew_raw(resolve_live_raw(h), skew_x, skew_y);
 }
 
 bool UiTreeService::set_cascade_color(ArkNodeHandle h, bool enabled) const {
-    void* raw = ui_ ? ui_->raw_node_of(h) : nullptr;
+    void* raw = resolve_live_raw(h);
     if (!raw) return false;
     bindings::CocosNodeView(raw, bindings_.get()).set_cascade_color(enabled);
     return true;
 }
 
 bool UiTreeService::remove_all_children(ArkNodeHandle h, bool cleanup) const {
-    void* raw = ui_ ? ui_->raw_node_of(h) : nullptr;
+    void* raw = resolve_live_raw(h);
     if (!raw) return false;
     ui_->invalidate_children_of(h);
     bindings::CocosNodeView(raw, bindings_.get()).remove_all_children_with_cleanup(cleanup);
@@ -995,7 +1051,7 @@ bool UiTreeService::set_widget_enabled_raw(void* cocos_widget, bool enabled) con
 }
 
 bool UiTreeService::set_widget_enabled(ArkNodeHandle h, bool enabled) const {
-    return ui_ && set_widget_enabled_raw(ui_->raw_node_of(h), enabled);
+    return ui_ && set_widget_enabled_raw(resolve_live_raw(h), enabled);
 }
 
 bool UiTreeService::set_widget_touch_enabled_raw(void* cocos_widget, bool enabled) const {
@@ -1005,11 +1061,11 @@ bool UiTreeService::set_widget_touch_enabled_raw(void* cocos_widget, bool enable
 }
 
 bool UiTreeService::set_widget_touch_enabled(ArkNodeHandle h, bool enabled) const {
-    return ui_ && set_widget_touch_enabled_raw(ui_->raw_node_of(h), enabled);
+    return ui_ && set_widget_touch_enabled_raw(resolve_live_raw(h), enabled);
 }
 
 bool UiTreeService::set_widget_swallow_touches(ArkNodeHandle h, bool swallow) const {
-    void* raw = ui_ ? ui_->raw_node_of(h) : nullptr;
+    void* raw = resolve_live_raw(h);
     if (!raw || !is_widget_node(raw)) return false;
     bindings::CocosWidgetView(raw, bindings_.get()).set_swallow_touches(swallow);
     return true;
@@ -1022,18 +1078,18 @@ bool UiTreeService::set_layout_clipping_raw(void* cocos_layout, bool enabled) co
 }
 
 bool UiTreeService::set_layout_clipping(ArkNodeHandle h, bool enabled) const {
-    return ui_ && set_layout_clipping_raw(ui_->raw_node_of(h), enabled);
+    return ui_ && set_layout_clipping_raw(resolve_live_raw(h), enabled);
 }
 
 bool UiTreeService::set_layout_type(ArkNodeHandle h, int32_t layout_type) const {
-    void* raw = ui_ ? ui_->raw_node_of(h) : nullptr;
+    void* raw = resolve_live_raw(h);
     if (!raw || !is_layout_node(raw) || layout_type < 0 || layout_type > 3) return false;
     bindings::CocosLayoutView(raw, bindings_.get()).set_layout_type(layout_type);
     return true;
 }
 
 bool UiTreeService::force_do_layout(ArkNodeHandle h) const {
-    void* raw = ui_ ? ui_->raw_node_of(h) : nullptr;
+    void* raw = resolve_live_raw(h);
     if (!raw || !is_layout_node(raw)) return false;
     bindings::CocosLayoutView(raw, bindings_.get()).force_do_layout();
     return true;
@@ -1076,7 +1132,18 @@ ArkNodeHandle UiTreeService::create_container(std::string_view mod_id,
     if (!raw_p || !scene_ptr) return kInvalidNodeHandle;
     void* node = create_node_raw();
     if (!node) return kInvalidNodeHandle;
-    bindings::CocosNodeView(raw_p, bindings_.get()).add_child(node, z_order);
+    const auto pview = bindings::CocosNodeView(raw_p, bindings_.get());
+    const auto nview = bindings::CocosNodeView(node, bindings_.get());
+    pview.add_child(node, z_order);
+    if (bindings_.get().verified_layout) {
+        if (pview.cascade_opacity_field()) {
+            nview.set_cascade_opacity(true);
+        }
+        const uint16_t pmask = pview.camera_mask_field();
+        if (pmask != 0 && pmask != 1) {
+            nview.set_camera_mask(pmask, true);
+        }
+    }
     return ui_->wrap_mod_node(mod_id, node, scene_ptr, parent);
 }
 
@@ -1284,6 +1351,7 @@ void UiTreeService::on_csb_loaded(std::string_view csb_path, void* root_node, vo
     void* scene = owner_scene ? owner_scene : CocosBridge::current_init_scene();
     if (!scene) scene = get_running_scene_raw();
     if (!scene) scene = root_node;
+    ScopedActiveCsbRoot active_csb_guard(root_node);
     const ArkNodeHandle root_h = ui_ ? ui_->wrap_borrowed_node(root_node, scene) : kInvalidNodeHandle;
     const std::string path_owned(csb_path);
 

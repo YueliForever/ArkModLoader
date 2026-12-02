@@ -22,6 +22,7 @@
 #include "ark/core/crash_breadcrumb.hpp"
 #include "ark/core/crc32.hpp"
 #include "ark/core/crypto.hpp"
+#include "ark/core/ios_static_bridge.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/native_hook_registry.hpp"
@@ -1839,11 +1840,20 @@ void test_multi_version_gate_patches_and_upload_rvas() {
             "ui::Text::setFontName",
         };
         for (const auto& prof : BindingProfileLoader::load_embedded_profiles()) {
+            const bool is_ios_vtable_only =
+                (prof.platform == "ios-arm64" && prof.profile_id == "ios-arm64-c2e0da47");
             for (const char* key : kGateKeys) {
                 const auto* cp = prof.find_code_patch(key);
-                ARK_CHECK(cp != nullptr && !cp->disabled && cp->sites.size() == 1u);
-                if (cp && !cp->sites.empty()) {
-                    ARK_CHECK(cp->sites[0].replacement_word == 0xd503201fu);
+                if (is_ios_vtable_only) {
+                    // Legacy VTable-only iOS profile keeps code patches explicitly disabled.
+                    ARK_CHECK(cp != nullptr && cp->disabled && cp->sites.empty());
+                } else {
+                    ARK_CHECK(cp != nullptr && !cp->disabled && cp->sites.size() == 1u);
+                    if (cp && !cp->sites.empty()) {
+                        const uint32_t rw = cp->sites[0].replacement_word;
+                        const bool is_nop_or_b = (rw == 0xd503201fu) || ((rw & 0xfc000000u) == 0x14000000u);
+                        ARK_CHECK(is_nop_or_b);
+                    }
                 }
             }
             for (const char* sym : kUiSyms) {
@@ -2203,8 +2213,8 @@ void test_gameplay_capability_granular_degradation() {
         }
 
         RuntimeHostConfig cfg;
-        cfg.platform = "android-arm64";
-        cfg.arch = "arm64-v8a";
+        cfg.platform = prof.platform;
+        cfg.arch = prof.arch;
         cfg.base_files_dir = sub.generic_string();
         cfg.profiles_dir = prof_dir.generic_string();
         cfg.auto_provision_builtin_manager = false;
@@ -2226,18 +2236,22 @@ void test_gameplay_capability_granular_degradation() {
         host.shutdown();
     };
 
-    // 1. Verify all 3 embedded Android Build ID profiles satisfy gameplay_camera & track_mesh_3d 100%.
+    // 1. Verify all 5 embedded Build ID profiles (3 Android + 2 iOS) satisfy gameplay_camera,
+    //    track_mesh_3d & track_lanes 100%; Android profiles additionally satisfy gameplay_preview.
     const auto& embedded = BindingProfileLoader::load_embedded_profiles();
-    ARK_CHECK(embedded.size() >= 3u);
+    ARK_CHECK(embedded.size() >= 5u);
     for (const auto& prof : embedded) {
+        const bool is_ios = (prof.platform == "ios-arm64");
         run_scenario(
             "embedded_" + prof.profile_id, prof, nullptr, true,
-            [](RuntimeHost& host, const RuntimeHostSummary& summary) {
+            [is_ios](RuntimeHost& host, const RuntimeHostSummary& summary) {
                 ARK_CHECK(summary.is_module_active("gameplay"));
                 ARK_CHECK(summary.has_capability("gameplay_camera"));
                 ARK_CHECK(summary.has_capability("track_mesh_3d"));
                 ARK_CHECK(summary.has_capability("track_lanes"));
-                ARK_CHECK(summary.has_capability("gameplay_preview"));
+                if (!is_ios) {
+                    ARK_CHECK(summary.has_capability("gameplay_preview"));
+                }
                 const auto* cam = summary.capability_graph.find_capability("gameplay_camera");
                 const auto* m3d = summary.capability_graph.find_capability("track_mesh_3d");
                 ARK_CHECK(cam && cam->active && cam->missing_bindings.empty() && cam->missing_prerequisites.empty());
@@ -2437,6 +2451,374 @@ void test_gameplay_capability_granular_degradation() {
     fs::remove_all(tmp, ec);
 }
 
+void test_ios_non_unique_rtti_and_embedded_profiles() {
+    using namespace ark::core;
+    using namespace ark::bindings;
+
+    // 1. Embedded iOS 7.3.1 & 6.15.0 binding profiles load and expose iOS-specific layout & aliases
+    {
+        const auto p731 = BindingProfileLoader::load_for_target(
+            "ios-arm64", "arm64", "e0598f23b9ad36739b2f86feeeea682a");
+        ARK_CHECK(p731.exact_build_match && p731.profile != nullptr);
+        ARK_CHECK(p731.profile->profile_id == "ios-arm64-e0598f23");
+        ARK_CHECK(p731.profile->rtti_name("file_utils", "") == "N7cocos2d14FileUtilsAppleE");
+        ARK_CHECK(p731.profile->vtable_slot("GLViewImplSlots.ExpectedSlotCount", 0) == 34);
+        ARK_CHECK(p731.profile->vtable_slot("GLViewImplSlots.HandleTouchesBegin", 0) == 29);
+        ARK_CHECK(p731.profile->struct_offset("GLViewImplSlots.GetDesignResolutionSize", 0) == 23);
+        ARK_CHECK(p731.profile->struct_offset("GameplaySeams.GameSceneGameModelOffset", 0) == 0x3a0);
+        ARK_CHECK(p731.profile->struct_offset("GameplaySeams.GameModelDelegateOffset", 0) == 0x2a8);
+        ARK_CHECK(p731.profile->struct_offset("CocosDrawNodeOffsets.Dirty", 0) == 0x370);
+        ARK_CHECK(p731.profile->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x16e3ee8);
+        ARK_CHECK(p731.profile->platform_symbol("fmod_lib", "") == "Arc-mobile");
+
+        const auto p615 = BindingProfileLoader::load_for_target(
+            "ios-arm64", "arm64", "c2e0da47ca7635848133fdd35226366f");
+        ARK_CHECK(p615.exact_build_match && p615.profile != nullptr);
+        ARK_CHECK(p615.profile->profile_id == "ios-arm64-c2e0da47");
+        ARK_CHECK(p615.profile->rtti_name("file_utils", "") == "N7cocos2d14FileUtilsAppleE");
+        ARK_CHECK(p615.profile->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x14d50b8);
+    }
+
+    // 2. Apple ARM64 non-unique RTTI bit 63 (_LIBCXXABI_NON_UNIQUE_RTTI_BIT) decoding in RttiResolver
+    if constexpr (sizeof(uintptr_t) == 8) {
+        constexpr uintptr_t kTextBase   = 0x100000;
+        constexpr uintptr_t kRodataBase = 0x200000;
+        constexpr uintptr_t kRelroBase  = 0x300000;
+
+        class SyntheticAppleRttiImage final : public IBinaryImage {
+        public:
+            SyntheticAppleRttiImage() {
+                text_buf.resize(0x200, 0);
+                rodata_buf.resize(0x200, 0);
+                relro_buf.resize(0x200, 0);
+
+                // Place Itanium _ZTS name at rodata + 0x20
+                const std::string zts = "15SettingsLayerV2";
+                std::memcpy(rodata_buf.data() + 0x20, zts.data(), zts.size() + 1);
+                const uintptr_t zts_vaddr = kRodataBase + 0x20;
+                const uintptr_t tagged_zts = zts_vaddr | (uintptr_t{1} << 63);
+
+                // Place typeinfo at relro + 0x20: [+0] vptr(0), [+8] tagged __type_name
+                const uintptr_t ti_vaddr = kRelroBase + 0x20;
+                std::memcpy(relro_buf.data() + 0x28, &tagged_zts, sizeof(uintptr_t));
+
+                // Place vtable at relro + 0x60: [+0] offset_to_top(0), [+8] typeinfo, [+16..+24] 2 vfuncs in text
+                const uintptr_t fn0 = kTextBase + 0x10;
+                const uintptr_t fn1 = kTextBase + 0x40;
+                std::memcpy(relro_buf.data() + 0x68, &ti_vaddr, sizeof(uintptr_t));
+                std::memcpy(relro_buf.data() + 0x70, &fn0, sizeof(uintptr_t));
+                std::memcpy(relro_buf.data() + 0x78, &fn1, sizeof(uintptr_t));
+            }
+
+            std::string image_name() const override { return "Arc-mobile"; }
+            std::string build_id() const override { return "e0598f23b9ad36739b2f86feeeea682a"; }
+            uintptr_t base_address() const override { return kTextBase; }
+            std::optional<SectionView> text_section() const override {
+                return SectionView{"__TEXT,__text", kTextBase, text_buf.data(), text_buf.size()};
+            }
+            std::optional<SectionView> rodata_section() const override {
+                return SectionView{"__TEXT,__const", kRodataBase, rodata_buf.data(), rodata_buf.size()};
+            }
+            std::optional<SectionView> relro_section() const override {
+                return SectionView{"__DATA_CONST,__const", kRelroBase, relro_buf.data(), relro_buf.size()};
+            }
+            void* find_exported_symbol(std::string_view) const override { return nullptr; }
+            std::optional<uintptr_t> read_relro_pointer(uintptr_t vaddr) const override {
+                if (vaddr < kRelroBase || vaddr + sizeof(uintptr_t) > kRelroBase + relro_buf.size()) {
+                    return std::nullopt;
+                }
+                uintptr_t v = 0;
+                std::memcpy(&v, relro_buf.data() + (vaddr - kRelroBase), sizeof(v));
+                return v;
+            }
+
+            std::vector<uint8_t> text_buf;
+            std::vector<uint8_t> rodata_buf;
+            std::vector<uint8_t> relro_buf;
+        } apple_img;
+
+        RttiResolver resolver(apple_img);
+        ARK_CHECK(resolver.build_index() == 1);
+        const auto* cls = resolver.find_class("SettingsLayerV2");
+        ARK_CHECK(cls != nullptr);
+        ARK_CHECK(cls->vtable_vaddr == kRelroBase + 0x70);
+        ARK_CHECK(cls->vfunc_count() == 2);
+    }
+}
+
+void test_ios_static_bridge_table_and_parity() {
+    using namespace ark::core;
+
+    // 1. Verify ios-arm64-e0598f23 (7.3.1 AOT Static Bridge) embeds full parity symbols, patches & offsets
+    {
+        const auto p731 = BindingProfileLoader::load_for_target(
+            "ios-arm64", "arm64", "e0598f23b9ad36739b2f86feeeea682a");
+        ARK_CHECK(p731.exact_build_match && p731.profile != nullptr);
+        const auto& prof = *p731.profile;
+
+        size_t active_syms = 0;
+        for (const auto& [name, entry] : prof.symbols) {
+            (void)name;
+            if (!entry.disabled && entry.rva != 0u) ++active_syms;
+        }
+        ARK_CHECK(active_syms >= 199u);
+        ARK_CHECK(prof.data_rvas.size() >= 23u);
+        ARK_CHECK(prof.struct_offset("OnlineIsolationSignatures.ScoreManagerScoresVecOffset", 0) == 0xb0);
+        ARK_CHECK(prof.struct_offset("OnlineIsolationSignatures.ScoreManagerClearsVecOffset", 0) == 0xc8);
+        ARK_CHECK(prof.struct_offset("ChartCompilationSignatures.RenderArcMeshChildOffset", 0) == 0x278);
+        ARK_CHECK(prof.struct_offset("ChartCompilationSignatures.RenderArcTapMayaHiddenOffset", 0) == 0x299);
+        ARK_CHECK(prof.struct_offset("LiveCatalogOffsets.SongListStateHandleOffset", 0) == 0x838);
+
+        for (const char* k : {"ChartCompile.authored_arctap_gate", "ChartCompile.camera_control_gate",
+                              "ChartCompile.scenecontrol_gate", "StoryProgress.hide_locked_entries"}) {
+            const auto* cp = prof.find_code_patch(k);
+            ARK_CHECK(cp != nullptr && !cp->disabled && cp->sites.size() == 1u);
+        }
+        ARK_CHECK(prof.data_rva("NativeMenuOffsets.AutoCalAudioIdxWordRva", 0) == 0xc895c8u);
+        ARK_CHECK(prof.data_rva("NativeMenuOffsets.PerfVisualIdxWordRva", 0) == 0xc89688u);
+        ARK_CHECK(prof.data_rva("NativeMenuOffsets.PerfVisualPagePtrWordRva", 0) == 0xc896a8u);
+    }
+
+    // 2. Exercise StaticBridgeTable end-to-end with SignatureResolver, NativeHookRegistry & CodePatchService
+    {
+        std::vector<uint8_t> text_buf(0x400, 0x00);
+        const auto write_u32 = [&](size_t off, uint32_t w) {
+            std::memcpy(text_buf.data() + off, &w, sizeof(w));
+        };
+
+        // Original 16-byte prologues (inline target @ 0x40, gate @ 0x80, MOVZ @ 0x100, LDR64 @ 0x120)
+        constexpr uint32_t kInlineOrig = 0xa9be4ff4u; // stp x20, x19, [sp, #-0x20]!
+        constexpr uint32_t kGateOrig   = 0x37006e68u; // tbnz w8, #0, ...
+        constexpr uint32_t kGateRepl   = 0x14000373u; // b target (iOS 7.3.1 scenecontrol_gate)
+        constexpr uint32_t kMovzBase   = 0x52800021u; // mov w1, #1
+        constexpr uint32_t kLdrBase    = 0xf9400900u; // ldr x0, [x8, #0x10]
+        constexpr uint32_t kStubBranch = 0x14001000u; // synthetic AOT `b stub` placed in __TEXT
+
+        std::array<uint8_t, 16> inline_prologue{};
+        const uint32_t inline_words[4] = {kInlineOrig, 0xa9017bfdu, 0x910043fdu, 0xd65f03c0u};
+        std::memcpy(inline_prologue.data(), inline_words, 16);
+        std::memcpy(text_buf.data() + 0x40, inline_words, 16);
+
+        std::array<uint8_t, 16> gate_prologue{};
+        const uint32_t gate_words[4] = {kGateOrig, 0xd503201fu, 0xd503201fu, 0xd65f03c0u};
+        std::memcpy(gate_prologue.data(), gate_words, 16);
+        std::memcpy(text_buf.data() + 0x80, gate_words, 16);
+
+        // Overwrite first 4 bytes in __TEXT with AOT `b stub` (simulating patched Arc-mobile!)
+        write_u32(0x40, kStubBranch);
+        write_u32(0x80, kStubBranch);
+        write_u32(0x100, kStubBranch);
+        write_u32(0x120, kStubBranch);
+
+        // Build RW __ARK_DATA blob matching ArkStaticBridgeHeader ABI
+        struct alignas(8) BridgeBlob {
+            ArkStaticBridgeHeader hdr{};
+            ArkStaticInlineEntry inl{};
+            ArkStaticGateEntry gate{};
+            ArkStaticImmEntry imm[2]{};
+        } blob{};
+
+        static constexpr uint8_t kTestUuid[16] = {
+            0xe0, 0x59, 0x8f, 0x23, 0xb9, 0xad, 0x36, 0x73,
+            0x9b, 0x2f, 0x86, 0xfe, 0xee, 0xea, 0x68, 0x2a,
+        };
+        blob.hdr.magic = kStaticBridgeMagic;
+        blob.hdr.version = kStaticBridgeVersion;
+        blob.hdr.header_size = sizeof(ArkStaticBridgeHeader);
+        blob.hdr.inline_offset = static_cast<uint32_t>(offsetof(BridgeBlob, inl));
+        blob.hdr.inline_count = 1;
+        blob.hdr.gate_offset = static_cast<uint32_t>(offsetof(BridgeBlob, gate));
+        blob.hdr.gate_count = 1;
+        blob.hdr.imm_offset = static_cast<uint32_t>(offsetof(BridgeBlob, imm));
+        blob.hdr.imm_count = 2;
+        blob.hdr.text_rva = 0x200;
+        blob.hdr.text_size = 0x100;
+        std::memcpy(blob.hdr.target_uuid, kTestUuid, 16);
+
+        blob.inl.head_slot_ptr = 0;
+        blob.inl.target_rva = 0x40;
+        blob.inl.trampoline_rva = 0x240;
+        blob.inl.orig_word = kInlineOrig;
+
+        blob.gate.active_flag = 0;
+        blob.gate.target_rva = 0x80;
+        blob.gate.orig_word = kGateOrig;
+        blob.gate.repl_word = kGateRepl;
+
+        blob.imm[0].delta = 0;
+        blob.imm[0].target_rva = 0x100;
+        blob.imm[0].base_word = kMovzBase;
+        blob.imm[0].kind = static_cast<uint32_t>(StaticImmKind::MovzW);
+
+        blob.imm[1].delta = 0;
+        blob.imm[1].target_rva = 0x120;
+        blob.imm[1].base_word = kLdrBase;
+        blob.imm[1].kind = static_cast<uint32_t>(StaticImmKind::Ldr64);
+
+        const uintptr_t base = reinterpret_cast<uintptr_t>(text_buf.data());
+        auto table = std::make_shared<StaticBridgeTable>();
+        // Mismatched UUID must fail bind
+        ARK_CHECK(!table->bind(base, &blob, sizeof(blob), "00000000000000000000000000000000"));
+        ARK_CHECK(!table->valid());
+        // Matching UUID binds cleanly
+        ARK_CHECK(table->bind(base, &blob, sizeof(blob), "e0598f23b9ad36739b2f86feeeea682a"));
+        ARK_CHECK(table->valid() && table->inline_count() == 1 && table->gate_count() == 1 && table->imm_count() == 2);
+
+        struct BridgeImage final : public IBinaryImage {
+            uintptr_t base_addr;
+            const std::vector<uint8_t>& text;
+            std::shared_ptr<StaticBridgeTable> bridge;
+
+            BridgeImage(uintptr_t b, const std::vector<uint8_t>& t, std::shared_ptr<StaticBridgeTable> br)
+                : base_addr(b), text(t), bridge(std::move(br)) {}
+
+            std::string image_name() const override { return "Arc-mobile"; }
+            std::string build_id() const override { return "e0598f23b9ad36739b2f86feeeea682a"; }
+            uintptr_t base_address() const override { return base_addr; }
+            bool supports_native_game_abi() const noexcept override { return true; }
+            std::optional<SectionView> text_section() const override {
+                return SectionView{"__TEXT,__text", base_addr, text.data(), text.size()};
+            }
+            std::optional<SectionView> rodata_section() const override { return std::nullopt; }
+            std::optional<SectionView> relro_section() const override { return std::nullopt; }
+            void* find_exported_symbol(std::string_view) const override { return nullptr; }
+            std::optional<uintptr_t> read_relro_pointer(uintptr_t) const override { return std::nullopt; }
+
+            bool read_pristine_code(uintptr_t vaddr, uint8_t* out_buf, size_t len) const override {
+                if (!IBinaryImage::read_pristine_code(vaddr, out_buf, len)) return false;
+                if (bridge && bridge->valid()) bridge->overlay_pristine_code(vaddr, out_buf, len);
+                return true;
+            }
+            std::optional<uint32_t> read_effective_code_word(uintptr_t vaddr) const override {
+                if (bridge && bridge->valid()) {
+                    if (auto eff = bridge->read_effective_code_word(vaddr)) return eff;
+                }
+                return IBinaryImage::read_effective_code_word(vaddr);
+            }
+        } img(base, text_buf, table);
+
+        struct BridgeBackend final : public IHookBackend {
+            std::shared_ptr<StaticBridgeTable> bridge;
+            uint64_t next_id = 1;
+            std::unordered_map<uint64_t, void*> targets;
+            explicit BridgeBackend(std::shared_ptr<StaticBridgeTable> br) : bridge(std::move(br)) {}
+
+            bool supports_strategy(HookStrategy s) const noexcept override {
+                return s == HookStrategy::InlineCode || s == HookStrategy::VTableSlot;
+            }
+            HookHandle hook_vtable_slot(void**, void*) override { return {}; }
+            HookHandle hook_inline_indirect(void* target_fn, std::atomic<void*>* head_slot) override {
+                auto tr = bridge->install_inline_indirect(target_fn, head_slot);
+                if (!tr) return {};
+                const uint64_t id = next_id++;
+                targets[id] = target_fn;
+                return HookHandle{id, HookStrategy::InlineCode, *tr};
+            }
+            bool replace_code_words(std::span<const CodeWordChange> changes) override {
+                return bridge->replace_code_words(changes);
+            }
+            bool unhook(const HookHandle& h) override {
+                const auto it = targets.find(h.id);
+                if (it == targets.end()) return false;
+                (void)bridge->clear_inline_slot(it->second);
+                targets.erase(it);
+                return true;
+            }
+        } backend(table);
+
+        // Attach synthetic profile matching our inline & gate sites
+        auto prof = std::make_shared<BindingProfile>();
+        prof->profile_id = "synth-ios-bridge";
+        prof->platform = "ios-arm64";
+        prof->arch = "arm64";
+        prof->build_id = "e0598f23b9ad36739b2f86feeeea682a";
+        prof->symbols["Test::inline_fn"] = BindingSymbolEntry{0x40, inline_prologue, false, std::nullopt};
+        prof->symbols["Test::gate_site"] = BindingSymbolEntry{0x80, gate_prologue, false, std::nullopt};
+        prof->code_patches["Test.gate"] = BindingCodePatchEntry{
+            false, {BindingCodePatchSite{"Test::gate_site", 0, kGateOrig, kGateRepl}}};
+        img.set_binding_profile(prof);
+
+        // A. SignatureResolver::verify_entry sees pristine bytes despite `B stub` in __TEXT
+        SignatureResolver sig(img);
+        const VerifiedEntry ve_inline{"Test::inline_fn", 0x40, inline_prologue};
+        ARK_CHECK(sig.verify_entry(ve_inline).value_or(0) == base + 0x40);
+
+        // B. Multi-mod indirect inline hooking via NativeHookRegistry (zero __TEXT writes!)
+        NativeHookRegistry reg(&img, &backend);
+        ArkHookResult h1{}, h2{};
+        void* detour1 = reinterpret_cast<void*>(uintptr_t{0x111100});
+        void* detour2 = reinterpret_cast<void*>(uintptr_t{0x222200});
+        ARK_CHECK(reg.hook_inline_verified("mod.a", ve_inline, detour1, 10, &h1));
+        ARK_CHECK(h1.original_fn == reinterpret_cast<void*>(base + 0x240));
+        ARK_CHECK(blob.inl.head_slot_ptr != 0);
+        auto* head_slot = reinterpret_cast<std::atomic<void*>*>(static_cast<uintptr_t>(blob.inl.head_slot_ptr));
+        ARK_CHECK(head_slot->load() == detour1);
+
+        ARK_CHECK(reg.hook_inline_verified("mod.b", ve_inline, detour2, 20, &h2));
+        ARK_CHECK(head_slot->load() == detour2);
+        ARK_CHECK(*h2.next_fn_slot == detour1);
+        ARK_CHECK(*h1.next_fn_slot == reinterpret_cast<void*>(base + 0x240));
+
+        // Pristine read still returns original prologue bytes even after both AOT + runtime hooks
+        std::array<uint8_t, 16> read_back{};
+        ARK_CHECK(reg.read_pristine_bytes(base + 0x40, read_back.data(), 16));
+        ARK_CHECK(read_back == inline_prologue);
+
+        ARK_CHECK(reg.unhook(h2.handle, "mod.b"));
+        ARK_CHECK(head_slot->load() == detour1);
+        ARK_CHECK(reg.unhook(h1.handle, "mod.a"));
+        ARK_CHECK(head_slot->load() == reinterpret_cast<void*>(base + 0x240));
+
+        // C. CodePatchService gate toggle (0 -> 1 -> 0) via RW active_flag
+        CodePatchService cps(&img, &reg);
+        ARK_CHECK(cps.has_patch("Test.gate"));
+        ARK_CHECK(cps.apply_patch("mod.story", "Test.gate"));
+        ARK_CHECK(blob.gate.active_flag == 1u);
+        ARK_CHECK(img.read_effective_code_word(base + 0x80).value_or(0) == kGateRepl);
+        uint32_t pristine_gate = 0;
+        ARK_CHECK(reg.read_pristine_bytes(base + 0x80, reinterpret_cast<uint8_t*>(&pristine_gate), 4));
+        ARK_CHECK(pristine_gate == kGateOrig);
+        ARK_CHECK(cps.restore_patch("mod.story", "Test.gate"));
+        ARK_CHECK(blob.gate.active_flag == 0u);
+        ARK_CHECK(img.read_effective_code_word(base + 0x80).value_or(0) == kGateOrig);
+
+        // D. Dynamic immediate relocation (MOVZ W1 + LDR X0,[X8,#16]) with transactional rollback
+        const uint32_t movz_plus2 = (kMovzBase & ~(0xFFFFu << 5)) | (3u << 5);   // #1 -> #3
+        const uint32_t ldr_plus2  = (kLdrBase & ~(0xFFFu << 10)) | (4u << 10);   // #2*8 -> #4*8
+        const CodeWordChange apply_imm[] = {
+            {base + 0x100, kMovzBase, movz_plus2},
+            {base + 0x120, kLdrBase, ldr_plus2},
+        };
+        ARK_CHECK(reg.replace_code_words(apply_imm));
+        ARK_CHECK(blob.imm[0].delta == 2 && blob.imm[1].delta == 2);
+        ARK_CHECK(img.read_effective_code_word(base + 0x100).value_or(0) == movz_plus2);
+        ARK_CHECK(img.read_effective_code_word(base + 0x120).value_or(0) == ldr_plus2);
+
+        // Bad batch (second entry mismatched expected) must NOT partially mutate first entry
+        const CodeWordChange bad_batch[] = {
+            {base + 0x100, movz_plus2, kMovzBase},
+            {base + 0x120, 0xdeadbeefu, kLdrBase},
+        };
+        ARK_CHECK(!reg.replace_code_words(bad_batch));
+        ARK_CHECK(blob.imm[0].delta == 2 && blob.imm[1].delta == 2);
+
+        // Restore back to 0
+        const CodeWordChange restore_imm[] = {
+            {base + 0x100, movz_plus2, kMovzBase},
+            {base + 0x120, ldr_plus2, kLdrBase},
+        };
+        ARK_CHECK(reg.replace_code_words(restore_imm));
+        ARK_CHECK(blob.imm[0].delta == 0 && blob.imm[1].delta == 0);
+
+        // Verify __TEXT bytes were NEVER modified at runtime (100% W^X compliant)
+        uint32_t raw_word = 0;
+        std::memcpy(&raw_word, text_buf.data() + 0x40, 4);
+        ARK_CHECK(raw_word == kStubBranch);
+        std::memcpy(&raw_word, text_buf.data() + 0x80, 4);
+        ARK_CHECK(raw_word == kStubBranch);
+    }
+}
+
 ARK_REGISTER_TEST(binding_profiles, test_runtime_binding_profile_loader);
 ARK_REGISTER_TEST(binding_profiles, test_platform_binding_boundary);
 ARK_REGISTER_TEST(binding_profiles, test_typed_native_views_and_profile_driven_layout);
@@ -2447,5 +2829,7 @@ ARK_REGISTER_TEST(binding_profiles, test_binding_coverage_capability_degradation
 ARK_REGISTER_TEST(binding_profiles, test_multi_version_gate_patches_and_upload_rvas);
 ARK_REGISTER_TEST(binding_profiles, test_vcall_preferred_native_views_over_raw_offsets);
 ARK_REGISTER_TEST(binding_profiles, test_gameplay_capability_granular_degradation);
+ARK_REGISTER_TEST(binding_profiles, test_ios_non_unique_rtti_and_embedded_profiles);
+ARK_REGISTER_TEST(binding_profiles, test_ios_static_bridge_table_and_parity);
 
 } // namespace ark::tests

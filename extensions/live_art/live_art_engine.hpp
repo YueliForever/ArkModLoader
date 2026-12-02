@@ -166,6 +166,8 @@ public:
 
     static void hook_accelerometer_on_sensor_changed(void* env, void* thiz,
                                                      float x, float y, float z, int64_t timestamp);
+    static void* hook_apple_event_acceleration_ctor(void* self, const void* acceleration);
+    static bool hook_bg_char_init(void* self, int32_t partner_id, void* a2, void* a3);
 
 private:
     struct LivePartState {
@@ -200,6 +202,15 @@ private:
         uint64_t sprite3d_handle = kInvalidNodeHandle;
         void* external_instance = nullptr;
         ArkLiveArtBackendDriver external_driver{};
+        uint64_t partner_binding_id = 0;
+        void* bound_bg_char = nullptr;
+        uint64_t mirror_container_handle = kInvalidNodeHandle;
+        std::vector<uint64_t> hidden_static_children;
+        uint64_t mirror_target_handle = kInvalidNodeHandle;
+        void* mirror_target_raw = nullptr;
+        float mirror_fit_sx = 1.0f;
+        float mirror_fit_sy = 1.0f;
+        bool mirror_active = false;
     };
 
     struct PartnerArtBinding {
@@ -210,9 +221,43 @@ private:
         LiveArtSpec spec;
     };
 
+    struct ActiveBgScene {
+        std::string scene_name;
+        uint64_t scene_root = kInvalidNodeHandle;
+        void* raw_scene = nullptr;
+        bool attached = false;
+        int32_t retry_ticks = 0;
+        void* last_main_menu_sprite_raw = nullptr;
+        int32_t watch_ticks = 0;
+    };
+
     void ensure_alpha_video_shaders();
     void destroy_instance_internal(LiveArtInstance& inst);
     void log(ArkLogLevel level, std::string_view msg) const;
+    void on_bg_char_initialized(void* bg_char, int32_t partner_id);
+    bool find_main_menu_partner_target(void* raw_scene,
+                                       uint64_t scene_root,
+                                       void*& out_container,
+                                       uint64_t& out_container_h,
+                                       uint64_t& out_main_sprite_h,
+                                       uint64_t& out_shadow_sprite_h,
+                                       int32_t& out_partner_id,
+                                       bool& out_exact_partner) const;
+    bool try_attach_main_menu_partner(std::string_view scene_name,
+                                      uint64_t scene_root,
+                                      void* raw_scene,
+                                      int32_t fallback_partner_id);
+    bool try_attach_bg_char_direct(std::string_view scene_name,
+                                   void* bg_char,
+                                   void* owner_scene,
+                                   int32_t fallback_partner_id,
+                                   bool allow_empty_children);
+    bool try_attach_background_character(std::string_view scene_name,
+                                         uint64_t scene_root,
+                                         void* raw_scene,
+                                         int32_t fallback_partner_id,
+                                         bool allow_empty_children);
+    void process_pending_background_attachments();
 
     static void on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud);
     static void on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud);
@@ -223,6 +268,7 @@ private:
     ark::sdk::ScopedModApiExport api_export_;
     ark::sdk::SubscriptionBag subs_;
     ark::sdk::ScopedNativeHook gyro_hook_;
+    ark::sdk::ScopedNativeHook bg_char_hook_;
 
     const ArkGameplayAPI* gameplay_ = nullptr;
     const ArkUiTreeAPI* ui_tree_ = nullptr;
@@ -231,8 +277,10 @@ private:
 
     bool bound_ = false;
     bool gyro_hook_installed_ = false;
+    bool bg_char_hook_installed_ = false;
     bool alpha_shaders_compiled_ = false;
     std::atomic<void* const*> next_accel_fn_{nullptr};
+    std::atomic<void* const*> next_bg_char_fn_{nullptr};
 
     uintptr_t sprite3d_create_addr_ = 0;
     uintptr_t sprite3d_create_file_addr_ = 0;
@@ -246,6 +294,10 @@ private:
     std::unordered_map<std::string, ExternalBackendEntry> external_backends_;
     std::vector<LiveArtInstance> instances_;
     std::vector<PartnerArtBinding> partner_bindings_;
+    std::vector<ActiveBgScene> active_bg_scenes_;
+    std::unordered_map<void*, int32_t> bg_char_partner_ids_;
+    std::unordered_map<void*, int32_t> pending_bg_chars_;
+    bool pending_bg_rebind_ = false;
     uint64_t next_handle_ = 1;
 };
 

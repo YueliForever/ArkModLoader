@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """
-ArkPatcher - Non-Root Android APK Packaging, Alignment, Bootstrap & Re-Signing CLI.
+ArkPatcher - Non-Root Android APK & iOS IPA Packaging, Alignment, Bootstrap & Verification CLI.
 
 Commands:
   doctor           : Verify Android SDK build-tools (zipalign/apksigner/aapt2), NDK llvm-readelf & keytool
-  verify-loader    : Verify libarkloader.so is AArch64, 16KB page-aligned (0x4000), with clean exports
-  verify-extension : Verify standalone extension libark_*_ext.so is AArch64, 16KB-aligned, 3 C-ABI exports, zero libark* DT_NEEDED
+  verify-loader    : Verify libarkloader.so (Android ELF) or libarkloader.dylib (iOS Mach-O) ABI & exports
+  verify-extension : Verify standalone extension libark_*_ext.{so,dylib} ABI, 3 C-ABI exports & zero libark* link deps
   inspect          : Inspect native libraries inside an APK
+  inspect-ipa      : Inspect bundle metadata, Mach-O UUID/cryptid, LC_LOAD_DYLIB & Frameworks inside an iOS IPA
   bootstrap-smali  : Emit AppActivity.<clinit> Smali snippet & standalone ArkLoaderInitProvider.java
   build-bridge-dex : Compile ArkPlatformBridge.java into a standalone classes.dex via javac + d8
   patch            : Inject libarkloader.so (+ optional native mods & platform bridge DEX) into an APK, zipalign & sign
   patch-project    : Inject libarkloader.so (+ optional native mods & platform bridge DEX) into an unpacked APK project dir
+  patch-ipa        : Inject libarkloader.dylib (+ standalone extensions) into a decrypted iOS IPA -> unsigned IPA
 """
 
 from __future__ import annotations
@@ -25,6 +27,18 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
+
+_PATCHER_DIR = Path(__file__).resolve().parent
+if str(_PATCHER_DIR) not in sys.path:
+    sys.path.insert(0, str(_PATCHER_DIR))
+
+from macho_ipa import (  # noqa: E402
+    cmd_inspect_ipa,
+    cmd_patch_ipa,
+    is_macho64_file,
+    verify_extension_macho,
+    verify_loader_macho,
+)
 
 SMALI_CLINIT_SNIPPET = """\
 # Insert inside low/moe/AppActivity.smali static constructor (<clinit>) right AFTER
@@ -103,8 +117,10 @@ def find_ndk_tool(tool_name: str) -> Optional[Path]:
 
 def verify_loader_so(loader_so: Path, verbose: bool = True) -> bool:
     if not loader_so.is_file():
-        print(f"[ERROR] Loader .so not found: {loader_so}", file=sys.stderr)
+        print(f"[ERROR] Loader binary not found: {loader_so}", file=sys.stderr)
         return False
+    if is_macho64_file(loader_so) or loader_so.suffix == ".dylib":
+        return verify_loader_macho(loader_so, verbose=verbose)
     readelf = find_ndk_tool("llvm-readelf")
     if not readelf:
         print("[WARN] llvm-readelf not found; skipping ELF header verification")
@@ -137,8 +153,10 @@ def verify_loader_so(loader_so: Path, verbose: bool = True) -> bool:
 
 def verify_extension_so(ext_so: Path, verbose: bool = True) -> bool:
     if not ext_so.is_file():
-        print(f"[ERROR] Extension .so not found: {ext_so}", file=sys.stderr)
+        print(f"[ERROR] Extension binary not found: {ext_so}", file=sys.stderr)
         return False
+    if is_macho64_file(ext_so) or ext_so.suffix == ".dylib":
+        return verify_extension_macho(ext_so, verbose=verbose)
     readelf = find_ndk_tool("llvm-readelf")
     if not readelf:
         print("[WARN] llvm-readelf not found; skipping ELF header verification")
@@ -533,6 +551,9 @@ def main() -> int:
     p_ins = sub.add_parser("inspect", help="Inspect native libraries inside an APK")
     p_ins.add_argument("apk", type=Path)
 
+    p_ins_ipa = sub.add_parser("inspect-ipa", help="Inspect bundle info, Mach-O UUID/cryptid, and Frameworks in an iOS IPA")
+    p_ins_ipa.add_argument("ipa", type=Path)
+
     p_bs = sub.add_parser("bootstrap-smali", help="Emit AppActivity.<clinit> smali & Java ContentProvider bootstrap")
     p_bs.add_argument("--out-dir", type=Path, default=None)
 
@@ -562,6 +583,16 @@ def main() -> int:
     p_pat.add_argument("--allow-unbootstrapped", action="store_true",
                        help="Allow patching an APK whose DEX lacks System.loadLibrary(\"arkloader\")")
 
+    p_ipa = sub.add_parser("patch-ipa", help="Inject libarkloader.dylib (+ extensions & AOT static bridge) into a decrypted iOS IPA -> unsigned IPA")
+    p_ipa.add_argument("--ipa", required=True, type=Path, help="Input decrypted IPA path")
+    p_ipa.add_argument("--loader", required=True, type=Path, help="Path to built libarkloader.dylib")
+    p_ipa.add_argument("--mod-dylib", action="append", default=[], type=Path, help="Optional standalone extension/mod .dylib to bundle in Frameworks/")
+    p_ipa.add_argument("--out", required=True, type=Path, help="Output unsigned injected IPA path")
+    p_ipa.add_argument("--profile", type=Path, default=None, help="Explicit iOS binding profile JSON for AOT static bridge (auto-detected by Mach-O UUID when omitted)")
+    p_ipa.add_argument("--no-static-bridge", action="store_true", help="Disable AOT __ARK_TEXT/__ARK_DATA static-bridge injection (emit VTable-only IPA)")
+    p_ipa.add_argument("--strip-plugins", action="store_true", help="Remove PlugIns/ and Watch/ app extensions (helpful for free Apple ID sideloading)")
+    p_ipa.add_argument("--no-file-sharing", action="store_true", help="Do not set UIFileSharingEnabled / UISupportsDocumentBrowser in Info.plist")
+
     args = parser.parse_args()
     if args.cmd == "doctor":
         return cmd_doctor()
@@ -571,6 +602,19 @@ def main() -> int:
         return 0 if verify_extension_so(args.extension, verbose=True) else 1
     if args.cmd == "inspect":
         return cmd_inspect(args.apk)
+    if args.cmd == "inspect-ipa":
+        return cmd_inspect_ipa(args.ipa)
+    if args.cmd == "patch-ipa":
+        return cmd_patch_ipa(
+            args.ipa,
+            args.loader,
+            args.mod_dylib,
+            args.out,
+            strip_plugins=args.strip_plugins,
+            enable_file_sharing=not args.no_file_sharing,
+            profile_path=args.profile,
+            enable_static_bridge=not args.no_static_bridge,
+        )
     if args.cmd == "bootstrap-smali":
         return cmd_bootstrap_smali(args.out_dir)
     if args.cmd == "build-bridge-dex":

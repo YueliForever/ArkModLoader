@@ -278,6 +278,10 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
     void* sp = ops_->create_sprite(texture_path);
     if (!sp) return kInvalidNodeHandle;
     ops_->add_child(parent_ptr, sp, z_order);
+    const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
+    if (pmask != 0 && pmask != 1) {
+        ops_->set_camera_mask(sp, pmask, true);
+    }
 
     std::lock_guard lock(mutex_);
     return alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
@@ -831,6 +835,12 @@ void* CocosBridge::raw_node_of(ArkNodeHandle h) const {
     return s ? s->native_ptr : nullptr;
 }
 
+bool CocosBridge::is_owned_by_mod(ArkNodeHandle h) const {
+    std::lock_guard lock(mutex_);
+    const auto* s = resolve_slot_locked(h);
+    return s ? s->owned_by_mod : false;
+}
+
 size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
     if (!scene_ptr) return 0;
     std::vector<void*> to_detach;
@@ -926,6 +936,10 @@ ArkNodeHandle CocosBridge::create_label(std::string_view mod_id,
     void* lbl = ops_->create_label(text);
     if (!lbl) return kInvalidNodeHandle;
     ops_->add_child(parent_ptr, lbl, z_order);
+    const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
+    if (pmask != 0 && pmask != 1) {
+        ops_->set_camera_mask(lbl, pmask, true);
+    }
     ops_->release_ref(lbl);
     if (font_scale > 0.01f && font_scale != 1.0f) {
         ops_->set_scale(lbl, font_scale, font_scale);
@@ -1410,6 +1424,10 @@ ArkNodeHandle CocosBridge::create_draw_node(std::string_view mod_id,
     void* dn = ops_->create_draw_node(2);
     if (!dn) return kInvalidNodeHandle;
     ops_->add_child(parent_ptr, dn, z_order);
+    const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
+    if (pmask != 0 && pmask != 1) {
+        ops_->set_camera_mask(dn, pmask, true);
+    }
 
     std::lock_guard lock(mutex_);
     const ArkNodeHandle h = alloc_handle_locked(dn, scene_ptr, true, mod_id, parent);

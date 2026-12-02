@@ -75,65 +75,118 @@
     "symbols": {
       "type": "object",
       "additionalProperties": {
-        "type": "object",
-        "required": ["rva", "bytes"],
-        "additionalProperties": false,
-        "properties": {
-          "rva": {
-            "anyOf": [
-              { "type": "integer", "minimum": 0 },
-              { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" }
-            ]
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["disabled"],
+            "additionalProperties": false,
+            "properties": {
+              "disabled": { "const": true },
+              "rva": {
+                "anyOf": [
+                  { "type": "integer", "minimum": 0 },
+                  { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" }
+                ]
+              },
+              "relocation": { "type": "object" }
+            }
           },
-          "bytes": {
-            "type": "string",
-            "pattern": "^([0-9a-fA-F]{2}(\\s+[0-9a-fA-F]{2})*)?$"
-          },
-          "disabled": {
-            "type": "boolean"
-          },
-          "relocation": {
-            "type": "object"
+          {
+            "type": "object",
+            "required": ["rva", "bytes"],
+            "additionalProperties": false,
+            "properties": {
+              "rva": {
+                "anyOf": [
+                  { "type": "integer", "minimum": 0 },
+                  { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" }
+                ]
+              },
+              "bytes": {
+                "type": "string",
+                "pattern": "^([0-9a-fA-F]{2}(\\s+[0-9a-fA-F]{2})*)?$"
+              },
+              "disabled": {
+                "const": false
+              },
+              "relocation": {
+                "type": "object"
+              }
+            }
           }
-        }
+        ]
       }
     },
     "code_patches": {
       "type": "object",
       "additionalProperties": {
-        "type": "object",
-        "required": ["sites"],
-        "additionalProperties": false,
-        "properties": {
-          "disabled": {
-            "type": "boolean"
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["disabled", "sites"],
+            "additionalProperties": false,
+            "properties": {
+              "disabled": { "const": true },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["symbol", "word_offset", "expected_word", "replacement_word"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "symbol": { "type": "string", "minLength": 1 },
+                    "word_offset": { "type": "integer", "minimum": 0 },
+                    "expected_word": {
+                      "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                      ]
+                    },
+                    "replacement_word": {
+                      "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
           },
-          "sites": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "object",
-              "required": ["symbol", "word_offset", "expected_word", "replacement_word"],
-              "additionalProperties": false,
-              "properties": {
-                "symbol": { "type": "string", "minLength": 1 },
-                "word_offset": { "type": "integer", "minimum": 0 },
-                "expected_word": {
-                  "anyOf": [
-                    { "type": "integer", "minimum": 0 },
-                    { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
-                  ]
-                },
-                "replacement_word": {
-                  "anyOf": [
-                    { "type": "integer", "minimum": 0 },
-                    { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
-                  ]
+          {
+            "type": "object",
+            "required": ["sites"],
+            "additionalProperties": false,
+            "properties": {
+              "disabled": { "const": false },
+              "sites": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["symbol", "word_offset", "expected_word", "replacement_word"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "symbol": { "type": "string", "minLength": 1 },
+                    "word_offset": { "type": "integer", "minimum": 0 },
+                    "expected_word": {
+                      "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                      ]
+                    },
+                    "replacement_word": {
+                      "anyOf": [
+                        { "type": "integer", "minimum": 0 },
+                        { "type": "string", "pattern": "^0x[0-9a-fA-F]{1,8}$" }
+                      ]
+                    }
+                  }
                 }
               }
             }
           }
-        }
+        ]
       }
     }
   }

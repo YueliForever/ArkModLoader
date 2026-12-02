@@ -3,7 +3,7 @@
 ## 安装与启动
 
 ### Q1：游戏启动后看不到 Mod 管理器入口，如何排查？
-1. 通过 `adb logcat -s "ArkModLoader/Bootstrap:I" "ArkModLoader/LuaHost:I"` 确认加载器是否已启动，正常日志中会包含 `version=1.1.0-alpha` 与 `dir=<数据目录>`。
+1. 通过 `adb logcat -s "ArkModLoader/Bootstrap:I" "ArkModLoader/LuaHost:I"` 确认加载器是否已启动，正常日志中会包含 `version=1.2.0-alpha` 与 `dir=<数据目录>`。
 2. 检查 APK 是否已集成 DEX Bootstrap（`ArkLoaderInitProvider`）：
    ```powershell
    python tools/patcher/ark_patcher.py inspect <your.apk>
@@ -22,7 +22,10 @@
 - 如当前 Build-ID 尚无对应档案，可参考 [Arcaea 版本升级流程](/guide/version-upgrade) 完成迁移核对，并将 `.profile.json` 放入 `<base_files_dir>/profiles/` 下重启测试。
 
 ### Q4：目前支持 iOS 吗？
-**暂不支持（待支持状态）**。仓库中仅保留了部分架构占位与 CMake 预设，目前全部实际测试与绑定档案均面向 Android `arm64-v8a`。
+**已接入 iOS `arm64`（Alpha，免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接，待真机全面验证）**。仓库已内嵌 iOS `7.3.1`（`ios-arm64-e0598f23`，199 符号 + 4 门控全量 AOT 静态桥接）与 `6.15.0`（`ios-arm64-c2e0da47`，VTable 模式）两份实测 Mach-O 绑定档案，提供 macOS 原生编译（`ios-arm64`）与 Windows/Linux 交叉编译（`ios-arm64-cross`）预设，以及 `tools/patcher/ark_patcher.py patch-ipa` 一键注入未加密 `.ipa`（默认自动写入 `__ARK_TEXT` RX + `__ARK_DATA` RW 静态桥接段）生成待签名安装包。详请参见 [构建与验证指南 — 编译 iOS 与打包 IPA](/guide/quickstart#五、编译-ios-arm64-加载器与打包未签名注入版-ipa)。
+
+### Q4.1：iOS 注入包安装后如何查看日志和放置 Mod？
+`patch-ipa` 会确保开启 `UIFileSharingEnabled` 与 `UISupportsDocumentBrowser`。首次打开应用后，在 iOS 自带 **“文件” App → 我的 iPhone → Arcaea → ArkModLoader** 中即可直接管理 `mods/`、`profiles/` 与查看 `logs/arkloader.log`。原生 C++ 扩展（`.dylib`）因 iOS 代码签名约束不可从 `Documents/` 动态加载，需随 IPA 打包进 `Frameworks/`（通过 `patch-ipa --mod-dylib`）。
 
 ---
 

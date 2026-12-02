@@ -1,6 +1,6 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `1.1.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。
+> 提示：ArkModLoader 当前处于 `1.2.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。
 
 仓库提供了 Lua 和 C++ 两个最小模板，加载和切换场景时会输出日志。Lua 模板可直接复制到测试设备目录；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 SDK 的 Mod。
 
@@ -9,7 +9,7 @@
 | [Lua](../tests/fixtures/mods/starter_lua_mod/) | Manifest v2，`loader_api: ^1.2.0` | `main.lua` |
 | [C++20](../tests/fixtures/starter_cpp_mod/) | Manifest v3，`loader_api: ^1.2.0`，`abi_min: 2.0` | `libark_starter_cpp.so` |
 
-仓库 [`examples/`](../examples/) 目录保留了 5 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入），可作为开发参考。
+仓库 [`examples/`](../examples/) 目录保留了 6 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题），可作为开发参考。
 
 需要先准备一个已集成 ArkModLoader 的 Android 测试包。启动后可用 `adb logcat -s 'ArkModLoader/Bootstrap:I'` 查看 `Ready` 行中的 `dir=`，即下文所说的加载器数据目录。
 

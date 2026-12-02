@@ -11,7 +11,7 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#7c5cff' }],
     ['meta', { name: 'og:type', content: 'website' }],
     ['meta', { name: 'og:title', content: 'ArkModLoader Wiki' }],
-    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / C++20 双端 SDK 文档（1.1.0-alpha 内部测试版）' }]
+    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / C++20 双端 SDK 文档（1.2.0-alpha 内部测试版）' }]
   ],
 
   markdown: {
@@ -55,9 +55,9 @@ export default defineConfig({
       },
       { text: '示例 Mod', link: '/guide/examples' },
       {
-        text: 'v1.1.0-alpha',
+        text: 'v1.2.0-alpha',
         items: [
-          { text: '版本：1.1.0-alpha (内测)', link: '/guide/' },
+          { text: '版本：1.2.0-alpha (内测)', link: '/guide/' },
           { text: 'C-ABI：v2.0', link: '/api/c-abi-overview' },
           { text: 'Lua API：1.2.0', link: '/api/' }
         ]
@@ -168,7 +168,7 @@ export default defineConfig({
     darkModeSwitchTitle: '切换深色模式',
 
     footer: {
-      message: 'ArkModLoader 1.1.0-alpha（内部测试版）· 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
+      message: 'ArkModLoader 1.2.0-alpha（内部测试版）· 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
       copyright: 'ArkModLoader Documentation'
     }
   }

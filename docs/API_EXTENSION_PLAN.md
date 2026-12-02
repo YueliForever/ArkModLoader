@@ -1,22 +1,11 @@
 # ArkModLoader SDK 接口拓展规划（API Extension Plan）
 
-> **文档状态**：Draft / Engineering Proposal
->
-> **目标版本**：SDK v2.2+（保持 C-ABI v2.0 向后兼容，增量追加结构体与表尾方法）
->
-> **基准代码库**：`ArkModLoaderDev`（对标已验证 Profile：`android-arm64-74c3213a` / `android-arm64-831159a0` / `android-arm64-bddf7389`）
->
+> **文档状态**：Draft / Engineering Proposal  
+> **目标版本**：SDK v2.2+（保持 C-ABI v2.0 向后兼容，增量追加结构体与表尾方法）  
+> **基准代码库**：`ArkModLoaderDev`（对标已验证 Profile：`android-arm64-74c3213a` / `android-arm64-831159a0` / `android-arm64-bddf7389`）  
 > **参考来源**：`Arcaea-practice` 完整原生功能集与当前 `ArkModLoader` Lua/C-ABI SDK 的可行性差距分析
 
 ---
-
-## `1.1.0-alpha` 交付范围
-
-- Phase 0 覆盖 VFS、曲库与导入、平台图像处理、交互 UI 和音频 API。Phase 1 增加原生 No-Fail、判定反馈门控、分段预备和直接返回选曲等练习接口。
-- Phase 2 交付 Lua 与 C ABI 的 BGM 来源注册接口，独立高保真拉伸扩展可按需接入。随附 `ark.practice` 使用在 MuMu 验证过的旧版，默认关闭音高补偿。新增练习接口可由其他 Mod 按需调用。
-- 发布版包含旧 Android 桥接 DEX 的文件选择器兼容、暂存导入弹窗按钮点击区域修复，以及离开选曲后清理列表缓存的修复。曲目注册成功后，下次进入选曲会读取新曲库。
-
-下文保留原始规划和验收清单。当前接口签名以 [API 参考](API_REFERENCE.md) 为准，发布变更见 [更新日志](../CHANGELOG.md)。
 
 ## 1. 背景、筛选原则与边界红线
 

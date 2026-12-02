@@ -36,7 +36,7 @@ if str(ROOT / "tools") not in sys.path:
 
 from gen_binding_profile import DEFAULT_PROFILE_JSON, PROFILES_DIR, binding_declarations, require_reviewed_profile  # noqa: E402
 from rtti_dumper.binding_relocation import RelocationImage, verify_game_model_delegate_thunks  # noqa: E402
-from rtti_dumper.dump_rtti import Elf64AArch64Analyzer  # noqa: E402
+from rtti_dumper.dump_rtti import open_binary_analyzer  # noqa: E402
 
 DEFAULT_FACTS_JSON = PROFILES_DIR / "android-arm64-74c3213a.facts.json"
 FORBIDDEN_PROPRIETARY_KEYS = frozenset({
@@ -151,6 +151,15 @@ def discover_profile_paths() -> List[pathlib.Path]:
     return sorted(PROFILES_DIR.glob("*.profile.json"))
 
 
+def _resolve_core_rtti_name(key: str, default_name: str, profile: Dict[str, Any]) -> str:
+    """Resolve platform-specific RTTI target alias (e.g. FileUtilsAndroid -> FileUtilsApple on iOS)."""
+    if key == "FileUtilsAndroid":
+        alias = profile.get("rtti_aliases", {}).get("file_utils")
+        if isinstance(alias, str) and alias:
+            return alias
+    return default_name
+
+
 def generate_facts(
     so_path: pathlib.Path,
     profile_path: pathlib.Path = DEFAULT_PROFILE_JSON,
@@ -160,12 +169,12 @@ def generate_facts(
     if profile is None:
         profile = json.loads(profile_path.read_bytes())
     require_reviewed_profile(profile)
-    elf = Elf64AArch64Analyzer(so_path)
+    elf = open_binary_analyzer(so_path)
     raw_so = elf.data
     build_id = elf.get_build_id()
     if build_id != profile["build_id"]:
         raise ValueError(
-            f"ELF Build-ID '{build_id}' does not match profile build_id '{profile['build_id']}'"
+            f"Binary Build-ID/UUID '{build_id}' does not match profile build_id '{profile['build_id']}'"
         )
 
     verify_game_model_delegate_thunks(elf, profile)
@@ -174,7 +183,8 @@ def generate_facts(
     core_names, vn_names = collect_declared_rtti_targets()
 
     rtti_classes: Dict[str, Dict[str, Any]] = {}
-    for _, rtti_name in core_names:
+    for k, default_name in core_names:
+        rtti_name = _resolve_core_rtti_name(k, default_name, profile)
         needle = (rtti_name.encode("ascii") + b"\x00") if (rtti_name.startswith("N") and rtti_name.endswith("E")) else f"{len(rtti_name)}{rtti_name}\x00".encode("ascii")
         if needle not in raw_so:
             raise ValueError(f"Required CoreTargetNames RTTI symbol '{rtti_name}' missing from {so_path.name}")
@@ -353,7 +363,8 @@ def verify_facts_dict(
     if not isinstance(rtti_map, dict):
         errors.append("facts.rtti_classes must be an object")
     else:
-        for k, name in core_names:
+        for k, default_name in core_names:
+            name = _resolve_core_rtti_name(k, default_name, profile)
             rec = rtti_map.get(name)
             if not isinstance(rec, dict) or not rec.get("present"):
                 errors.append(f"CoreTargetNames::k{k} ('{name}') missing in facts.rtti_classes")
@@ -428,10 +439,13 @@ def discover_local_so_by_build_id() -> Dict[str, pathlib.Path]:
     ):
         if other_root.is_dir():
             candidates.extend(sorted(other_root.rglob("libcocos2dcpp.so")))
+            candidates.extend(sorted(other_root.rglob("Arc-mobile")))
     by_bid: Dict[str, pathlib.Path] = {}
     for p in candidates:
+        if not p.is_file():
+            continue
         try:
-            bid = Elf64AArch64Analyzer(p).get_build_id()
+            bid = open_binary_analyzer(p).get_build_id()
             if bid:
                 by_bid[bid.lower()] = p
         except Exception:

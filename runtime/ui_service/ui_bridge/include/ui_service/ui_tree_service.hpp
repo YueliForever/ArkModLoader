@@ -254,6 +254,8 @@ private:
     void apply_declarative_ops(void* root_node, void* owner_scene, const std::vector<CsbPatchOp>& ops) const;
     std::vector<void*> get_raw_children(void* cocos_node) const;
     std::string get_raw_name(void* cocos_node) const;
+    [[nodiscard]] bool is_raw_node_live_in_tree(void* raw, void* owner_scene) const;
+    [[nodiscard]] void* resolve_live_raw(ArkNodeHandle h) const;
     void log(ArkLogLevel level, std::string_view msg) const;
 
     CocosBridge* ui_ = nullptr;

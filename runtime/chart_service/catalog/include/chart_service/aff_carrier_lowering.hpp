@@ -1,13 +1,13 @@
 #pragma once
 
 #include <array>
-#include <compare>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include "chart_service/aff_document.hpp"
 #include "game/resolved_bindings.hpp"
@@ -23,7 +23,14 @@ struct AffCarrierKey {
     std::array<float, 4> coordinates{};
     bool skyline = false;
 
-    auto operator<=>(const AffCarrierKey&) const = default;
+    bool operator==(const AffCarrierKey& o) const noexcept {
+        return std::tie(kind, group, time_ms, end_ms, coordinates, skyline) ==
+               std::tie(o.kind, o.group, o.time_ms, o.end_ms, o.coordinates, o.skyline);
+    }
+    bool operator<(const AffCarrierKey& o) const noexcept {
+        return std::tie(kind, group, time_ms, end_ms, coordinates, skyline) <
+               std::tie(o.kind, o.group, o.time_ms, o.end_ms, o.coordinates, o.skyline);
+    }
 };
 
 struct PendingAffCarrier {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 1.1.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 1.2.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -323,12 +323,29 @@ function(ark_add_standalone_extension target output_name)
         target_compile_options(${target} PRIVATE -fvisibility=hidden -Wall -Wextra -Wpedantic)
         if (ANDROID)
             target_link_options(${target} PRIVATE -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL)
+        elseif (IOS)
+            set_target_properties(${target} PROPERTIES
+                MACOSX_RPATH ON
+                INSTALL_NAME_DIR "@rpath"
+                BUILD_WITH_INSTALL_NAME_DIR ON
+            )
+            target_link_options(${target} PRIVATE
+                -Wl,-dead_strip
+                -Wl,-exported_symbol,_ark_mod_min_api_version
+                -Wl,-exported_symbol,_ark_mod_init
+                -Wl,-exported_symbol,_ark_mod_shutdown
+            )
         endif()
     endif()
     ark_apply_sanitizers(${target})
 endfunction()
 
-if ((ANDROID AND ARK_EXT_PRESENTATION) OR (ARK_BUILD_TESTS AND NOT IOS))
+if (IOS AND DEFINED ARK_IOS_CROSS_LD64_RULE)
+    set(CMAKE_C_CREATE_SHARED_LIBRARY "${ARK_IOS_CROSS_LD64_RULE}")
+    set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${ARK_IOS_CROSS_LD64_RULE}")
+endif()
+
+if (((ANDROID OR IOS) AND ARK_EXT_PRESENTATION) OR (ARK_BUILD_TESTS AND NOT IOS))
     ark_add_standalone_extension(ark_ext_live_art_plugin ark_live_art_ext
         extensions/live_art/plugin.cpp
         extensions/live_art/live_art_lua_bridge.cpp
@@ -348,7 +365,7 @@ if ((ANDROID AND ARK_EXT_PRESENTATION) OR (ARK_BUILD_TESTS AND NOT IOS))
     )
 endif()
 
-if ((ANDROID AND ARK_EXT_PLAY) OR (ARK_BUILD_TESTS AND NOT IOS))
+if (((ANDROID OR IOS) AND ARK_EXT_PLAY) OR (ARK_BUILD_TESTS AND NOT IOS))
     ark_add_standalone_extension(ark_ext_modes_plugin ark_modes_ext
         extensions/modes/plugin.cpp
         extensions/modes/modes_lua_bridge.cpp
@@ -360,16 +377,46 @@ if ((ANDROID AND ARK_EXT_PLAY) OR (ARK_BUILD_TESTS AND NOT IOS))
 endif()
 
 # -----------------------------------------------------------------------------
-# iOS Platform Target -> libarkloader.dylib / ArkLoader.framework
+# iOS Platform Target -> libarkloader.dylib (+ standalone libark_*_ext.dylib)
 # -----------------------------------------------------------------------------
 if (IOS)
     enable_language(OBJCXX)
+    if (DEFINED ARK_IOS_CROSS_LD64_RULE)
+        set(CMAKE_OBJCXX_CREATE_SHARED_LIBRARY "${ARK_IOS_CROSS_LD64_RULE}")
+    endif()
     add_library(arkloader SHARED
         platforms/ios/ios_hal.mm
+        platforms/ios/ios_http.mm
+        platforms/ios/ios_native_plugins.mm
+        platforms/ios/ios_platform_bridge.mm
+        platforms/ios/ios_runtime_config.mm
+        platforms/ios/bootstrap.mm
     )
-    set_target_properties(arkloader PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
-    target_link_libraries(arkloader PRIVATE ark_runtime ark_loader "-framework Foundation")
+    set_target_properties(arkloader PROPERTIES
+        OBJCXX_STANDARD 20
+        OBJCXX_STANDARD_REQUIRED ON
+        MACOSX_RPATH ON
+        INSTALL_NAME_DIR "@rpath"
+        BUILD_WITH_INSTALL_NAME_DIR ON
+    )
+    target_include_directories(arkloader PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/platforms/ios
+    )
+    target_link_libraries(arkloader PRIVATE
+        ark_runtime
+        ark_loader
+        ark_mod_net
+        ark_mod_platform_bridge
+        "-framework Foundation"
+        "-framework UIKit"
+        "-framework CoreGraphics"
+        "-framework ImageIO"
+    )
     target_compile_options(arkloader PRIVATE -fvisibility=hidden -fobjc-arc -Wall -Wextra)
+    target_link_options(arkloader PRIVATE
+        -Wl,-dead_strip
+        -Wl,-exported_symbol,_ark_get_host_api
+    )
 endif()
 
 # -----------------------------------------------------------------------------

@@ -4,7 +4,7 @@ layout: home
 hero:
   name: ArkModLoader
   text: Arcaea 进程内 Mod 加载器与双端 SDK（内部测试版）
-  tagline: 面向 Cocos2d-x 3.12 + FMOD 的模块化扩展框架 · 当前版本 v1.1.0-alpha（Android arm64-v8a 测试中 / iOS 待支持）
+  tagline: 面向 Cocos2d-x 3.12 + FMOD 的模块化扩展框架 · 当前版本 v1.2.0-alpha（Android arm64-v8a & iOS arm64 Alpha）
   actions:
     - theme: brand
       text: 安全说明与项目简介
@@ -18,8 +18,8 @@ hero:
 
 features:
   - icon: 🧬
-    title: 多版本绑定档案管理
-    details: 按 libcocos2dcpp.so 的 GNU Build-ID 匹配内嵌 BindingProfile（目前含 6.x / 7.3.1 / 7.3.1c 三份 Android 档案），经 RTTI 与 16B 序言核验后按能力粒度降级启用。
+    title: 多版本与双平台绑定档案
+    details: 启动时按 Android GNU Build-ID 或 iOS Mach-O LC_UUID 自动匹配内嵌 BindingProfile（含 Android 6.x / 7.3.1 / 7.3.1c 与 iOS 6.15.0 / 7.3.1 共 5 份档案），经 RTTI 与 16B 序言核验后按能力粒度降级启用。
   - icon: 🧩
     title: 单源 IDL 双端接口
     details: 从 sdk/idl/*.yaml 同步生成 Lua 5.4.7 沙箱接口（44 命名空间 / 757 函数）、C-ABI v2.0 接口表（23 表 / 416 函数）、C++20 头文件封装与 LuaLS 类型存根。
@@ -39,15 +39,15 @@ features:
 
 ::: warning 内部测试与免责声明
 - **本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成**，可能存在表述不准确、代码 BUG、冗余无用代码或 AI 幻觉等问题，欢迎共同排查与改善。
-- 当前版本为 **`1.1.0-alpha` 内部测试版**，仅供技术研究与离线/社区扩展实验，与 **lowiro** 无任何官方关联；不提供任何绕过官方付费内容、体力或 DRM/IAP 校验的功能，也不建议在重要官方账号上使用测试功能。
+- 当前版本为 **`1.2.0-alpha` 内部测试版**，仅供技术研究与离线/社区扩展实验，与 **lowiro** 无任何官方关联；不提供任何绕过官方付费内容、体力或 DRM/IAP 校验的功能，也不建议在重要官方账号上使用测试功能。
 :::
 
 ## 当前状态与规格概览
 
-| 维度 | 当前状态（`v1.1.0-alpha` 内部测试） |
+| 维度 | 当前状态（`v1.2.0-alpha` 内部测试） |
 | :--- | :--- |
-| **目标平台** | Android `arm64-v8a`（内部测试中，16KB 页对齐） · **iOS `arm64`（待支持）** |
-| **内嵌绑定档案** | `6.x` 基线（`74c3213a`） · `7.3.1` 国际服（`831159a0`） · `7.3.1c` 国服（`bddf7389`），各 201 个符号项 |
+| **目标平台** | Android `arm64-v8a`（内部测试中，16KB 页对齐） · **iOS `arm64`（Alpha，免越狱 W^X 安全模式，待真机验证）** |
+| **内嵌绑定档案** | Android：`6.x`（`74c3213a`）/ `7.3.1`（`831159a0`）/ `7.3.1c`（`bddf7389`） · iOS：`6.15.0`（`c2e0da47`）/ `7.3.1`（`e0598f23`） |
 | **运行时模块** | 27 个 `module.yaml` 内核模块 · 27 个接口 Port · 6 个独立 C-ABI 第一方扩展 |
 | **Lua SDK** | Lua 5.4.7（纯 ANSI C） · `loader_api 1.2.0` · 44 个命名空间 / 757 个函数 / 16 个根常量 |
 | **原生 SDK** | C-ABI `v2.0` · 23 张接口表 / 416 个 C 函数 / 108 个结构体 / 16 个枚举 · 纯头文件 C++20 `ark_sdk.hpp` |

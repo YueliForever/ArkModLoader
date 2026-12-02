@@ -61,7 +61,9 @@ def _fde_encoding(frame: bytes, cie: int) -> int | None:
 
 
 def function_ranges(elf: Elf64AArch64Analyzer) -> dict[int, int]:
-    """Read bounded functions from the Android .eh_frame_hdr and cross-check their FDEs."""
+    """Read bounded functions from ELF .eh_frame_hdr or Mach-O LC_FUNCTION_STARTS."""
+    if hasattr(elf, "get_function_ranges"):
+        return elf.get_function_ranges()
     hdr_addr, header = _section(elf, ".eh_frame_hdr")
     frame_addr, frame = _section(elf, ".eh_frame")
     text = elf.sections.get(".text")
@@ -296,6 +298,24 @@ def _vtable_slots(classes: dict[str, VTableInfo]) -> dict[int, set[tuple[str, in
 
 
 def _dynamic_symbols(elf: Elf64AArch64Analyzer) -> tuple[dict[int, bytes], dict[int, bytes], dict[bytes, set[int]]]:
+    if hasattr(elf, "get_bound_symbols"):
+        got: dict[int, bytes] = {}
+        for addr, name in elf.get_bound_symbols().items():
+            # Normalize leading Mach-O underscore so imports match ELF names (e.g. __Znwm -> _Znwm)
+            norm = name[1:] if name.startswith("_") else name
+            got[addr] = norm.encode("ascii", errors="ignore")
+        plt: dict[int, bytes] = {}
+        plt_addr, code = _section(elf, ".plt")
+        for off in range(0, len(code) - 11, 12):
+            adrp, ldr, br = struct.unpack_from("<III", code, off)
+            if (adrp & 0x9F00001F, ldr & 0xFFC003FF, br) != (0x90000010, 0xF9400210, 0xD61F0200):
+                continue
+            page = _adrp_page(adrp, plt_addr + off)
+            slot_offset = ((ldr >> 10) & 0xFFF) * 8
+            if page + slot_offset in got:
+                plt[plt_addr + off] = got[page + slot_offset]
+        return got, plt, defaultdict(set)
+
     _, symbols = _section(elf, ".dynsym")
     _, strings = _section(elf, ".dynstr")
     got = {}

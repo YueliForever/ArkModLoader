@@ -47,6 +47,7 @@ local preview_return_ms = nil
 local preview_last_ms = -1
 local preview_last_t = -1
 local ui_clock_s = 0.0
+local prior_pitch_preserve
 local MODAL_ID = "ark.practice.panel"
 
 local function alert(message)
@@ -127,9 +128,17 @@ local function restart(anchor_ms)
     if ark.game.set_preserve_scroll_speed then
         ark.game.set_preserve_scroll_speed(range.speed_hold)
     end
+    local rebuild_scroll = built_state.speed_hold ~= range.speed_hold
+        or (range.speed_hold and math.abs(built_state.rate - range.rate) > 1e-4)
     built_state.rate = range.rate
     built_state.speed_hold = range.speed_hold
     if range.loop then
+        if not rebuild_scroll and ark.game.prepare_segment and ark.game.prepare_segment(range.a, {
+            lead_real_ms = lead_ms, freeze_enwiden = true, suppress_until_start = true,
+        }) then
+            restarting = false
+            return true
+        end
         local start_pos = math.max(-lead_ms, range.a - lead_ms)
         if ark.game.set_note_hide_before_ms(range.a) and ark.game.restart_at(start_pos) then
             return true
@@ -272,7 +281,12 @@ local function open_native_panel()
     end
     panel_node = panel
     ark.ui.draw_solid_rect(panel, ox, oy, vw, vh, 8, 10, 18, 155)
-    if ark.ui.push_modal then ark.ui.push_modal(MODAL_ID, root) end
+    if ark.ui.push_modal then
+        ark.ui.push_modal(MODAL_ID, {
+            owner = root,
+            on_back_key = function() close_panel(true) end,
+        })
+    end
 
     -- Centered 1280x720 design frame matching legacy practice_layer.cpp geometry
     local fx = ox + (vw - 1280) * 0.5
@@ -322,6 +336,24 @@ local function open_native_panel()
     make_label("练习设置", fx + 640, title_y, 1.05, 25, 255, 255, 255)
     local lbl_time = make_label("目前时间  " .. fmt_time(cur_ms), fx + 640, time_y, 0.86, 25, 235, 240, 255)
 
+    local scene = ark.scenes and ark.scenes.of and ark.scenes.of(root)
+    local chart = scene and scene.chart
+    if chart and chart.song_id and ark.audio.extract_waveform then
+        local waveform = ark.ui.create_draw_node(panel, 9)
+        if waveform and waveform ~= 0 then
+            ark.audio.extract_waveform({song_id = chart.song_id, difficulty = chart.difficulty}, {bins = 128},
+                function(result)
+                    if panel_node ~= panel or not result.ok or not ark.ui.is_valid(waveform) then return end
+                    local bins = result.bins
+                    local y = fy + 579
+                    for i, value in ipairs(bins) do
+                        local x = track_l + (i - 0.5) * track_w / #bins
+                        ark.ui.draw_line(waveform, x, y - value * 18, x, y + value * 18,
+                            1.5, 145, 192, 247, 190)
+                    end
+                end)
+        end
+    end
     local slider_rows = {
         { name = "A 起点", y = row_a_y, fill = {130, 175, 255, 215} },
         { name = "B 终点", y = row_b_y, fill = {245, 130, 200, 215} },
@@ -451,7 +483,7 @@ local function open_native_panel()
         if ark.ui.register_drag_rect then
             local did = ark.ui.register_drag_rect(panel, track_cx, row_y, track_w + 44, 68, true,
                 function(phase, x)
-                    if panel_node == 0 then return end
+                    if panel_node == 0 or phase == 3 then return end
                     local t = (x - track_l) / track_w
                     apply_slider_t(i, t, phase == 2)
                 end)
@@ -557,7 +589,15 @@ ark.events.on_scene_enter(function(name, node)
     built_state.rate = range.rate
     built_state.speed_hold = range.speed_hold
     ark.game.set_not_saved(true)
+    if ark.game.set_no_fail then ark.game.set_no_fail(true) end
+    if ark.audio.is_pitch_preserve and ark.audio.set_pitch_preserve then
+        prior_pitch_preserve = ark.audio.is_pitch_preserve()
+        ark.audio.set_pitch_preserve(true)
+    end
     if ark.game.timeline_ready() then
+        if ark.game.set_timing_policy then
+            ark.game.set_timing_policy({ scale_device_offset = true, smooth_audio_sync = true })
+        end
         ark.game.set_clock_rate(range.rate)
         if ark.game.set_preserve_scroll_speed then
             ark.game.set_preserve_scroll_speed(range.speed_hold)
@@ -602,6 +642,10 @@ end)
 
 ark.events.on_scene_exit(function(name, node)
     if name ~= "GameScene" or node ~= root then return end
+    if prior_pitch_preserve ~= nil then
+        ark.audio.set_pitch_preserve(prior_pitch_preserve)
+        prior_pitch_preserve = nil
+    end
     close_panel(false)
     root = 0
     if pause_button ~= 0 then

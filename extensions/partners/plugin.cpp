@@ -21,7 +21,7 @@ constexpr size_t kMaxAbilityVtables = 256;
 constexpr uint32_t kEaseInCubic = 4u;
 constexpr uint32_t kEaseOutCubic = 5u;
 
-using BgCharSetFn = void (*)(void* self, void* a1, void* a2, void* a3);
+using BgCharSetFn = bool (*)(void* self, void* a1, void* a2, void* a3);
 using GaugeTypeFn = int32_t (*)(void* self);
 using GaugeVisualFn = int32_t (*)(void* self);
 using ExtraLostFn = float (*)(void* self, void* a1, void* a2);
@@ -70,13 +70,15 @@ VtableNextTable g_next_gauge_visual;
 VtableNextTable g_next_extra_lost;
 VtableNextTable g_next_drain_interval;
 
-void detour_bg_char_set(void* self, void* a1, void* a2, void* a3) {
+bool detour_bg_char_set(void* self, void* a1, void* a2, void* a3) {
+    bool ok = true;
     if (void* const* slot = g_bg_char_next.load(std::memory_order_acquire); slot && *slot) {
-        reinterpret_cast<BgCharSetFn>(*slot)(self, a1, a2, a3);
+        ok = reinterpret_cast<BgCharSetFn>(*slot)(self, a1, a2, a3);
     }
     if (auto* ext = g_ext.load(std::memory_order_acquire)) {
         ext->handle_background_char_set_post(self);
     }
+    return ok;
 }
 
 int32_t detour_gauge_type(void* self) {

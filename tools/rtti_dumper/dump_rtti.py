@@ -41,6 +41,7 @@ CURATED_CLASSES = [
     "N7cocos2d19DisplayLinkDirectorE",
     "N7cocos2d9FileUtilsE",
     "N7cocos2d16FileUtilsAndroidE",
+    "N7cocos2d14FileUtilsAppleE",
     "N7cocos2d4NodeE",
     "N7cocos2d5SceneE",
     "N7cocos2d5LayerE",
@@ -518,6 +519,560 @@ class Elf64AArch64Analyzer:
         }
 
 
+def _read_uleb128(data: bytes, pos: int) -> Tuple[int, int]:
+    result = 0
+    shift = 0
+    while pos < len(data):
+        byte = data[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        if (byte & 0x80) == 0:
+            return result, pos
+        shift += 7
+    raise ValueError("Truncated ULEB128 in Mach-O load data")
+
+
+def _read_sleb128(data: bytes, pos: int) -> Tuple[int, int]:
+    result = 0
+    shift = 0
+    byte = 0
+    while pos < len(data):
+        byte = data[pos]
+        pos += 1
+        result |= (byte & 0x7F) << shift
+        shift += 7
+        if (byte & 0x80) == 0:
+            if byte & 0x40:
+                result |= -(1 << shift)
+            return result, pos
+    raise ValueError("Truncated SLEB128 in Mach-O load data")
+
+
+class MachO64Arm64Analyzer:
+    """Offline Mach-O 64-bit ARM64 (iOS) RTTI / VTable / Function analyzer."""
+
+    MH_MAGIC_64 = 0xFEEDFACF
+    CPU_TYPE_ARM64 = 0x0100000C
+    LC_SYMTAB = 0x02
+    LC_LOAD_DYLIB = 0x0C
+    LC_LOAD_WEAK_DYLIB = 0x80000018
+    LC_SEGMENT_64 = 0x19
+    LC_UUID = 0x1B
+    LC_DYLD_INFO = 0x22
+    LC_DYLD_INFO_ONLY = 0x80000022
+    LC_FUNCTION_STARTS = 0x26
+    LC_ENCRYPTION_INFO_64 = 0x2C
+    APPLE_NON_UNIQUE_RTTI_BIT = 1 << 63
+    PURE_VIRTUAL_SENTINEL = -1
+
+    def __init__(self, binary_path: Path) -> None:
+        self.path = binary_path
+        self.data = binary_path.read_bytes()
+        if len(self.data) < 32:
+            raise ValueError(f"Truncated Mach-O binary: {binary_path}")
+        (
+            magic,
+            cputype,
+            self.cpusubtype,
+            self.filetype,
+            self.ncmds,
+            self.sizeofcmds,
+            self.flags,
+            _,
+        ) = struct.unpack_from("<IIIIIIII", self.data, 0)
+        if magic != self.MH_MAGIC_64 or cputype != self.CPU_TYPE_ARM64:
+            raise ValueError(
+                f"Unsupported binary (expected Mach-O 64-bit ARM64): {binary_path} "
+                f"(magic=0x{magic:x}, cputype=0x{cputype:x})"
+            )
+
+        self.base_vmaddr: int = 0
+        self.uuid: str = ""
+        self.cryptid: int = 0
+        self.dylibs: List[str] = []
+        self.segments: List[dict] = []
+        self.macho_sections: Dict[Tuple[str, str], dict] = {}
+        self.sections: Dict[str, dict] = {}
+        self._dyld_info: Optional[Tuple[int, ...]] = None
+        self._fn_starts: Optional[Tuple[int, int]] = None
+        self._symtab: Optional[Tuple[int, int, int, int]] = None
+        self._rebased_rvas: Optional[Dict[int, int]] = None
+        self._bound_rvas: Optional[Dict[int, str]] = None
+        self._parse_load_commands()
+
+    def _parse_load_commands(self) -> None:
+        off = 32
+        for _ in range(self.ncmds):
+            cmd, cmdsize = struct.unpack_from("<II", self.data, off)
+            if cmd == self.LC_SEGMENT_64:
+                segname = self.data[off + 8 : off + 24].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+                vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, sflags = struct.unpack_from(
+                    "<QQQQIIII", self.data, off + 24
+                )
+                if segname == "__TEXT":
+                    self.base_vmaddr = vmaddr
+                self.segments.append({
+                    "name": segname,
+                    "vmaddr": vmaddr,
+                    "vmsize": vmsize,
+                    "fileoff": fileoff,
+                    "filesize": filesize,
+                    "maxprot": maxprot,
+                    "initprot": initprot,
+                    "flags": sflags,
+                })
+                soff = off + 72
+                for _ in range(nsects):
+                    sectname = self.data[soff : soff + 16].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+                    ssegname = self.data[soff + 16 : soff + 32].split(b"\x00", 1)[0].decode("ascii", errors="replace")
+                    addr, size, foff, align, reloff, nreloc, stype, r1, r2, r3 = struct.unpack_from(
+                        "<QQIIIIIIII", self.data, soff + 32
+                    )
+                    self.macho_sections[(ssegname, sectname)] = {
+                        "segname": ssegname,
+                        "sectname": sectname,
+                        "vmaddr": addr,
+                        "size": size,
+                        "offset": foff,
+                        "align": align,
+                        "stype": stype,
+                        "reserved1": r1,
+                        "reserved2": r2,
+                    }
+                    soff += 80
+            elif cmd == self.LC_UUID:
+                self.uuid = self.data[off + 8 : off + 24].hex()
+            elif cmd in (self.LC_DYLD_INFO, self.LC_DYLD_INFO_ONLY):
+                self._dyld_info = struct.unpack_from("<IIIIIIIIII", self.data, off + 8)
+            elif cmd == self.LC_FUNCTION_STARTS:
+                self._fn_starts = struct.unpack_from("<II", self.data, off + 8)
+            elif cmd == self.LC_ENCRYPTION_INFO_64:
+                _, _, self.cryptid = struct.unpack_from("<III", self.data, off + 8)
+            elif cmd == self.LC_SYMTAB:
+                self._symtab = struct.unpack_from("<IIII", self.data, off + 8)
+            elif cmd in (self.LC_LOAD_DYLIB, self.LC_LOAD_WEAK_DYLIB):
+                stroff = struct.unpack_from("<I", self.data, off + 8)[0]
+                name = self.data[off + stroff : off + cmdsize].split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+                self.dylibs.append(name)
+            off += cmdsize
+
+        # Build canonical ELF-compatible section aliases in RVA space (addr = vmaddr - base_vmaddr)
+        def _alias(key: Tuple[str, str], elf_name: str, flags: int = 0) -> None:
+            sec = self.macho_sections.get(key)
+            if not sec:
+                return
+            self.sections[elf_name] = {
+                "type": 1,
+                "flags": flags,
+                "addr": sec["vmaddr"] - self.base_vmaddr,
+                "offset": sec["offset"],
+                "size": sec["size"],
+                "link": 0,
+                "entsize": 0,
+            }
+
+        _alias(("__TEXT", "__text"), ".text", flags=6)
+        _alias(("__TEXT", "__stubs"), ".plt", flags=6)
+        for key, sec in self.macho_sections.items():
+            self.sections[f"{key[0]},{key[1]}"] = {
+                "type": 1,
+                "flags": 6 if key[0] == "__TEXT" and key[1] in ("__text", "__stubs") else 2,
+                "addr": sec["vmaddr"] - self.base_vmaddr,
+                "offset": sec["offset"],
+                "size": sec["size"],
+                "link": 0,
+                "entsize": 0,
+            }
+
+        # Combine __TEXT,__const and __TEXT,__cstring into a contiguous .rodata view
+        ro_parts = [
+            sec for k in (("__TEXT", "__const"), ("__TEXT", "__cstring"))
+            if (sec := self.macho_sections.get(k)) is not None
+        ]
+        if ro_parts:
+            ro_start_vm = min(s["vmaddr"] for s in ro_parts)
+            ro_end_vm = max(s["vmaddr"] + s["size"] for s in ro_parts)
+            ro_start_off = min(s["offset"] for s in ro_parts)
+            ro_end_off = max(s["offset"] + s["size"] for s in ro_parts)
+            if ro_end_vm - ro_start_vm == ro_end_off - ro_start_off:
+                self.sections[".rodata"] = {
+                    "type": 1,
+                    "flags": 2,
+                    "addr": ro_start_vm - self.base_vmaddr,
+                    "offset": ro_start_off,
+                    "size": ro_end_vm - ro_start_vm,
+                    "link": 0,
+                    "entsize": 0,
+                }
+            else:
+                _alias(("__TEXT", "__const"), ".rodata", flags=2)
+
+        if ("__DATA_CONST", "__const") in self.macho_sections:
+            _alias(("__DATA_CONST", "__const"), ".data.rel.ro", flags=3)
+        elif ("__DATA", "__const") in self.macho_sections:
+            _alias(("__DATA", "__const"), ".data.rel.ro", flags=3)
+
+    def _vmaddr_to_fileoff(self, vmaddr: int) -> Optional[int]:
+        for seg in self.segments:
+            if seg["vmaddr"] <= vmaddr < seg["vmaddr"] + seg["filesize"]:
+                return seg["fileoff"] + (vmaddr - seg["vmaddr"])
+        return None
+
+    def _ensure_dyld_tables(self) -> None:
+        if self._rebased_rvas is not None and self._bound_rvas is not None:
+            return
+        rebased: Dict[int, int] = {}
+        bound: Dict[int, str] = {}
+        if self._dyld_info is None:
+            self._rebased_rvas = rebased
+            self._bound_rvas = bound
+            return
+
+        rebase_off, rebase_size, bind_off, bind_size = self._dyld_info[:4]
+        lazy_bind_off, lazy_bind_size = self._dyld_info[6], self._dyld_info[7]
+
+        def record_rebase(seg_idx: int, seg_off: int) -> None:
+            if not (0 <= seg_idx < len(self.segments)):
+                return
+            seg = self.segments[seg_idx]
+            if not (0 <= seg_off <= seg["filesize"] - 8):
+                return
+            vm = seg["vmaddr"] + seg_off
+            fo = seg["fileoff"] + seg_off
+            raw = struct.unpack_from("<Q", self.data, fo)[0]
+            clean = raw & ~self.APPLE_NON_UNIQUE_RTTI_BIT
+            if clean >= self.base_vmaddr:
+                target = clean - self.base_vmaddr
+                if raw & self.APPLE_NON_UNIQUE_RTTI_BIT:
+                    target |= self.APPLE_NON_UNIQUE_RTTI_BIT
+                rebased[vm - self.base_vmaddr] = target
+
+        p, end = rebase_off, rebase_off + rebase_size
+        seg_idx = 0
+        seg_off = 0
+        while p < end:
+            b = self.data[p]
+            p += 1
+            op, imm = b & 0xF0, b & 0x0F
+            if op == 0x00:
+                break
+            elif op == 0x10:
+                pass
+            elif op == 0x20:
+                seg_idx = imm
+                seg_off, p = _read_uleb128(self.data, p)
+            elif op == 0x30:
+                delta, p = _read_uleb128(self.data, p)
+                seg_off = (seg_off + delta) & 0xFFFFFFFFFFFFFFFF
+            elif op == 0x40:
+                seg_off += imm * 8
+            elif op == 0x50:
+                for _ in range(imm):
+                    record_rebase(seg_idx, seg_off)
+                    seg_off += 8
+            elif op == 0x60:
+                cnt, p = _read_uleb128(self.data, p)
+                for _ in range(cnt):
+                    record_rebase(seg_idx, seg_off)
+                    seg_off += 8
+            elif op == 0x70:
+                skip, p = _read_uleb128(self.data, p)
+                record_rebase(seg_idx, seg_off)
+                seg_off += 8 + skip
+            elif op == 0x80:
+                cnt, p = _read_uleb128(self.data, p)
+                skip, p = _read_uleb128(self.data, p)
+                for _ in range(cnt):
+                    record_rebase(seg_idx, seg_off)
+                    seg_off += 8 + skip
+            else:
+                raise ValueError(f"Unknown Mach-O rebase opcode 0x{op:x}")
+
+        def parse_bind_stream(start_off: int, size: int, stop_on_done: bool) -> None:
+            bp, bend = start_off, start_off + size
+            bseg_idx = 0
+            bseg_off = 0
+            sym_name = ""
+            while bp < bend:
+                b = self.data[bp]
+                bp += 1
+                op, imm = b & 0xF0, b & 0x0F
+                if op == 0x00:
+                    if stop_on_done:
+                        break
+                    continue
+                elif op == 0x10:
+                    pass
+                elif op == 0x20:
+                    _, bp = _read_uleb128(self.data, bp)
+                elif op == 0x30:
+                    pass
+                elif op == 0x40:
+                    nul = self.data.index(b"\x00", bp)
+                    sym_name = self.data[bp:nul].decode("ascii", errors="replace")
+                    bp = nul + 1
+                elif op == 0x50:
+                    pass
+                elif op == 0x60:
+                    _, bp = _read_sleb128(self.data, bp)
+                elif op == 0x70:
+                    bseg_idx = imm
+                    bseg_off, bp = _read_uleb128(self.data, bp)
+                elif op == 0x80:
+                    delta, bp = _read_sleb128(self.data, bp)
+                    bseg_off = (bseg_off + delta) & 0xFFFFFFFFFFFFFFFF
+                elif op == 0x90:
+                    if 0 <= bseg_idx < len(self.segments):
+                        bound[self.segments[bseg_idx]["vmaddr"] + bseg_off - self.base_vmaddr] = sym_name
+                    bseg_off += 8
+                elif op == 0xA0:
+                    delta, bp = _read_uleb128(self.data, bp)
+                    if 0 <= bseg_idx < len(self.segments):
+                        bound[self.segments[bseg_idx]["vmaddr"] + bseg_off - self.base_vmaddr] = sym_name
+                    bseg_off += 8 + delta
+                elif op == 0xB0:
+                    if 0 <= bseg_idx < len(self.segments):
+                        bound[self.segments[bseg_idx]["vmaddr"] + bseg_off - self.base_vmaddr] = sym_name
+                    bseg_off += 8 + imm * 8
+                elif op == 0xC0:
+                    cnt, bp = _read_uleb128(self.data, bp)
+                    skip, bp = _read_uleb128(self.data, bp)
+                    for _ in range(cnt):
+                        if 0 <= bseg_idx < len(self.segments):
+                            bound[self.segments[bseg_idx]["vmaddr"] + bseg_off - self.base_vmaddr] = sym_name
+                        bseg_off += 8 + skip
+                else:
+                    raise ValueError(f"Unknown Mach-O bind opcode 0x{op:x}")
+
+        parse_bind_stream(bind_off, bind_size, stop_on_done=True)
+        if lazy_bind_size:
+            parse_bind_stream(lazy_bind_off, lazy_bind_size, stop_on_done=False)
+
+        self._rebased_rvas = rebased
+        self._bound_rvas = bound
+
+    def get_build_id(self) -> str:
+        return self.uuid
+
+    def read_section_at(self, name: str, address: int, size: int) -> bytes:
+        section = self.sections.get(name)
+        if section is not None:
+            delta = address - section["addr"]
+            offset = section["offset"] + delta
+            if size >= 0 and 0 <= delta <= section["size"] - size and 0 <= offset <= len(self.data) - size:
+                return self.data[offset : offset + size]
+        raise ValueError(f"Mach-O range 0x{address:x}+{size} is outside file-backed {name}")
+
+    def read_code_at(self, address: int, size: int, *, sections: tuple[str, ...] = (".text", ".plt")) -> bytes:
+        if address > 0 and address % 4 == 0 and size > 0:
+            for name in sections:
+                section = self.sections.get(name)
+                if section and (section["flags"] & 4) and section["addr"] <= address < section["addr"] + section["size"]:
+                    return self.read_section_at(name, address, size)
+        raise ValueError(f"Mach-O RVA 0x{address:x}+{size} is outside executable {' or '.join(sections)}")
+
+    def same_loaded_image(self, other: object) -> bool:
+        return False
+
+    def get_relative_relocations(self) -> Dict[int, int]:
+        self._ensure_dyld_tables()
+        assert self._rebased_rvas is not None
+        return {k: (v & ~self.APPLE_NON_UNIQUE_RTTI_BIT) for k, v in self._rebased_rvas.items()}
+
+    def get_bound_symbols(self) -> Dict[int, str]:
+        self._ensure_dyld_tables()
+        assert self._bound_rvas is not None
+        return dict(self._bound_rvas)
+
+    def get_function_ranges(self) -> Dict[int, int]:
+        text = self.sections.get(".text")
+        if not text or not self._fn_starts:
+            return {}
+        fn_off, fn_size = self._fn_starts
+        text_start = text["addr"]
+        text_end = text_start + text["size"]
+        starts: List[int] = []
+        p, end = fn_off, fn_off + fn_size
+        cur = 0
+        while p < end:
+            delta, p = _read_uleb128(self.data, p)
+            if delta == 0:
+                break
+            cur += delta
+            if text_start <= cur < text_end and cur % 4 == 0:
+                starts.append(cur)
+        ranges: Dict[int, int] = {}
+        for idx, start in enumerate(starts):
+            stop = starts[idx + 1] if idx + 1 < len(starts) else text_end
+            span = stop - start
+            if span >= 4 and span % 4 == 0:
+                ranges[start] = span
+        return ranges
+
+    def get_dynamic_info(self) -> Tuple[Optional[str], List[str]]:
+        return self.path.name, list(self.dylibs)
+
+    def get_safe_jni_exports(self) -> Dict[str, int]:
+        return {}
+
+    def extract_rtti_vtables(self) -> Dict[str, VTableInfo]:
+        self._ensure_dyld_tables()
+        assert self._rebased_rvas is not None and self._bound_rvas is not None
+
+        ro = self.sections.get(".rodata")
+        dr = self.sections.get(".data.rel.ro")
+        text = self.sections.get(".text")
+        if not ro or not dr or not text:
+            return {}
+
+        rodata = self.data[ro["offset"] : ro["offset"] + ro["size"]]
+        ro_addr, ro_end = ro["addr"], ro["addr"] + ro["size"]
+        dr_addr, dr_end, dr_off = dr["addr"], dr["addr"] + dr["size"], dr["offset"]
+        text_addr, text_end = text["addr"], text["addr"] + text["size"]
+
+        dr_ptrs: Dict[int, int] = {}
+        pure_virtual_slots = set()
+        for r_off, tgt in self._rebased_rvas.items():
+            if dr_addr <= r_off < dr_end:
+                dr_ptrs[r_off] = tgt & ~self.APPLE_NON_UNIQUE_RTTI_BIT
+        for b_off, sym in self._bound_rvas.items():
+            if dr_addr <= b_off < dr_end and sym in ("___cxa_pure_virtual", "__cxa_pure_virtual"):
+                pure_virtual_slots.add(b_off)
+
+        # 1. Discover typeinfo structs: [ti + 8] points to valid Itanium _ZTS in __TEXT,__const/.rodata
+        ti_to_name: Dict[int, str] = {}
+        for addr, target in dr_ptrs.items():
+            if ro_addr <= target < ro_end:
+                s = read_cstr(rodata, target - ro_addr)
+                cname = is_valid_itanium_rtti_name(s)
+                if cname:
+                    ti_to_name[addr - 8] = cname
+
+        # 2. Extract SI and VMI base classes
+        ti_bases: Dict[int, List[Tuple[str, int]]] = {}
+        for ti in ti_to_name:
+            b1 = dr_ptrs.get(ti + 16, 0)
+            if b1 in ti_to_name:
+                ti_bases[ti] = [(ti_to_name[b1], 0)]
+            else:
+                file_off = dr_off + (ti + 16 - dr_addr)
+                if 0 <= file_off <= len(self.data) - 8:
+                    _, base_cnt = struct.unpack_from("<II", self.data, file_off)
+                    if 1 <= base_cnt <= 24:
+                        bases: List[Tuple[str, int]] = []
+                        valid = True
+                        for idx in range(base_cnt):
+                            bti = dr_ptrs.get(ti + 24 + idx * 16, 0)
+                            if bti not in ti_to_name:
+                                valid = False
+                                break
+                            boff_file = dr_off + (ti + 32 + idx * 16 - dr_addr)
+                            offset_flags = struct.unpack_from("<q", self.data, boff_file)[0]
+                            byte_offset = offset_flags >> 8
+                            bases.append((ti_to_name[bti], byte_offset))
+                        if valid and bases:
+                            ti_bases[ti] = bases
+
+        # 3. Discover primary vtables (offset_to_top == 0)
+        results: Dict[str, VTableInfo] = {}
+        for addr, target in dr_ptrs.items():
+            if target not in ti_to_name:
+                continue
+            first_vfunc = dr_ptrs.get(addr + 8, 0)
+            if not (text_addr <= first_vfunc < text_end or (addr + 8) in pure_virtual_slots):
+                continue
+
+            ott_file = dr_off + (addr - 8 - dr_addr)
+            offset_to_top = struct.unpack_from("<q", self.data, ott_file)[0] if ott_file >= 0 else 0
+            if offset_to_top != 0:
+                continue
+
+            cname = ti_to_name[target]
+            vfuncs: List[int] = []
+            cur = addr + 8
+            while cur + 8 <= dr_end:
+                if cur in pure_virtual_slots:
+                    vfuncs.append(self.PURE_VIRTUAL_SENTINEL)
+                    cur += 8
+                    continue
+                vf = dr_ptrs.get(cur, 0)
+                if text_addr <= vf < text_end:
+                    vfuncs.append(vf)
+                    cur += 8
+                else:
+                    break
+
+            if cname not in results or len(vfuncs) > results[cname].vfunc_count:
+                results[cname] = VTableInfo(
+                    class_name=cname,
+                    typeinfo_vaddr=target,
+                    vtable_vaddr=addr + 8,
+                    vfunc_count=len(vfuncs),
+                    bases=ti_bases.get(target, []),
+                    vfuncs=vfuncs,
+                )
+
+        return results
+
+    def build_report(self, curated_only: bool = False, include_vfuncs: bool = False) -> dict:
+        soname, needed = self.get_dynamic_info()
+        vtables = self.extract_rtti_vtables()
+        selected_names = (
+            [c for c in CURATED_CLASSES if c in vtables] if curated_only else sorted(vtables.keys())
+        )
+        classes_out = {}
+        for name in selected_names:
+            vt = vtables[name]
+            entry = {
+                "typeinfo_rva": f"0x{vt.typeinfo_vaddr:x}",
+                "vtable_rva": f"0x{vt.vtable_vaddr:x}",
+                "vfunc_count": vt.vfunc_count,
+                "bases": [{"name": b, "offset": off} for b, off in vt.bases],
+            }
+            if include_vfuncs:
+                entry["vfuncs_rva"] = [
+                    "__cxa_pure_virtual" if vf == self.PURE_VIRTUAL_SENTINEL else f"0x{vf:x}"
+                    for vf in vt.vfuncs
+                ]
+            classes_out[name] = entry
+
+        return {
+            "schema_version": 1,
+            "platform": "ios-arm64",
+            "binary": {
+                "soname": soname,
+                "size_bytes": len(self.data),
+                "sha256": hashlib.sha256(self.data).hexdigest(),
+                "build_id": self.get_build_id(),
+                "cryptid": self.cryptid,
+                "has_symtab": self._symtab is not None,
+                "dt_needed": needed,
+                "sections": {
+                    k: {"addr": f"0x{v['addr']:x}", "size": f"0x{v['size']:x}"}
+                    for k in (".rodata", ".text", ".data.rel.ro", ".plt")
+                    if k in self.sections
+                    for v in [self.sections[k]]
+                },
+            },
+            "summary": {
+                "total_live_vtables": len(vtables),
+                "exported_classes_in_report": len(classes_out),
+            },
+            "jni_exports": {},
+            "classes": classes_out,
+        }
+
+
+def open_binary_analyzer(binary_path: Path) -> Elf64AArch64Analyzer | MachO64Arm64Analyzer:
+    """Open either an Android ELF64 AArch64 .so or an iOS Mach-O 64-bit ARM64 executable."""
+    head = binary_path.read_bytes()[:4]
+    if head == b"\x7fELF":
+        return Elf64AArch64Analyzer(binary_path)
+    if len(head) == 4 and struct.unpack("<I", head)[0] == MachO64Arm64Analyzer.MH_MAGIC_64:
+        return MachO64Arm64Analyzer(binary_path)
+    raise ValueError(f"Unsupported binary format (expected ELF64 LE or Mach-O 64-bit ARM64): {binary_path}")
+
+
 def migrate_bindings(old: dict, new: dict, base_profile: Path, new_binary: Path) -> tuple[dict, dict]:
     profile = json.loads(base_profile.read_bytes())
     if "review_required" in profile:
@@ -642,7 +1197,7 @@ def main() -> int:
     if not args.binary:
         parser.error("Provide a binary path or --diff OLD NEW")
 
-    analyzer = Elf64AArch64Analyzer(Path(args.binary))
+    analyzer = open_binary_analyzer(Path(args.binary))
     report = analyzer.build_report(curated_only=args.curated, include_vfuncs=args.with_vfuncs)
     if args.out:
         out_path = Path(args.out)

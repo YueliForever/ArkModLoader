@@ -4,13 +4,13 @@
 
 ::: warning 内部测试与 AI 协作声明
 - 声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成；可能存在表述不准确、代码 BUG、乱七八糟的无用代码或 AI 幻觉等问题，欢迎合作改善。
-- 当前对应版本：**ArkModLoader `1.1.0-alpha`（内部测试版）**，代码、绑定档案与接口仍在调整中，不保证稳定可用。
+- 当前对应版本：**ArkModLoader `1.2.0-alpha`（内部测试版）**，代码、绑定档案与接口仍在调整中，不保证稳定可用。
 :::
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与社区生态学习，与 **lowiro** 无任何官方关联。
 2. ArkModLoader 不提供任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，也不支持向官方服务器（`*.lowiro.com`）提交改谱、变速或自制曲记录。
 3. 沙箱与联机隔离逻辑仍处于测试与完善阶段，存在遗漏或误判可能；请勿在重要官方账号上使用测试中的玩法修改功能。
-4. 仓库不包含任何专有游戏二进制文件、APK 或官方资源素材。
+4. 仓库不包含任何专有游戏二进制文件、APK / IPA 或官方资源素材。
 
 ---
 
@@ -19,7 +19,7 @@
 **ArkModLoader** 是面向 **Arcaea**（引擎：Cocos2d-x 3.12 + Cocos Studio `.csb` + FMOD + moFileLib `.mo`）的进程内 Mod 加载器与双端 SDK 实验框架。
 
 - **Android `arm64-v8a`**：当前主要开发与真机测试目标（免 Root，通过重打包注入）。
-- **iOS `arm64`**：**待支持**（当前仅保留少量平台占位与构建预设，暂未实机适配或验证）。
+- **iOS `arm64`**：**Alpha 适配完成（待真机验证）**，采用免越狱 W^X 安全 VTable Hook + **7.3.1 AOT 静态桥接（`__ARK_TEXT` RX + `__ARK_DATA` RW）** 架构，提供原生 macOS 编译与 Windows/Linux 交叉编译支持，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa` 生成待签名安装包。
 
 ### 设计方向
 
@@ -30,12 +30,6 @@
 - **多版本绑定管理**：通过 GNU Build-ID 绑定档案（`BindingProfile`）集中管理符号与偏移，尝试降低随游戏更新时的迁移工作量。
 
 ---
-
-## `1.1.0-alpha` 更新
-
-- SDK 新增 VFS 重写、多难度曲库、模态输入与原生练习控制。Lua 和 C ABI 支持为独立音频扩展注册指定倍速的 BGM 来源。[双端 SDK API 总览](/api/)
-- Mod 管理器和自制曲导入恢复 Android 系统文件选择器。暂存弹窗的按钮可在整个可见区域内点击，从选曲返回主菜单后也可导入自制曲。[示例 Mod 说明](/guide/examples)
-- 随附练习示例沿用 MuMu 验证过的旧版，默认关闭音高补偿。[音频、VFS 与存储设置](/api/lua-audio-storage)
 
 ## 当前包含的功能域
 
@@ -52,15 +46,17 @@
 
 ---
 
-## 当前内嵌的 Android 绑定档案
+## 当前内嵌的绑定档案（Android & iOS）
 
-启动时加载器会读取 `libcocos2dcpp.so` 的 GNU Build-ID 并匹配 `bindings/profiles/*.profile.json`：
+启动时加载器会读取 Android `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `Arc-mobile` 的 Mach-O `LC_UUID`，并匹配 `bindings/profiles/*.profile.json`：
 
-| Profile ID | 对应版本 | 目标架构 | 符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
+| Profile ID | 对应版本 | 目标架构 | 已核验符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
 | `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
 | `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
 | `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 201 | 168 | 342 | 4 |
+| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 103（VTable 模式） | 168 | 342 | 0（VTable 模式） |
+| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **199（AOT 静态桥接）** | 168 | 342 | **4（AOT 门控）** |
 
 ::: info 本地档案覆盖
 若需测试其他游戏版本，可将经人工核对后的 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。可在 Lua 中调用 `ark.registry.host_profile()` 查看当前生效的 Profile 与能力状态。

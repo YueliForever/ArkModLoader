@@ -16,9 +16,9 @@
 | Public C-ABI headers / structs / enums | **23** / **108** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
 | Declarative Lua SDK namespaces / functions | **44** / **757** | `sdk/idl/*.yaml` |
-| Validated mod & extension manifests (`mod.json`) | **12** | `examples/`, `extensions/`, `mods_builtin/` |
+| Validated mod & extension manifests (`mod.json`) | **13** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
-| Non-proprietary binding fact snapshots | **3** | `bindings/profiles/*.facts.json` |
+| Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
 
 ## Embedded Verified Binding Profiles
 
@@ -27,6 +27,8 @@
 | `android-arm64-74c3213a` | `6.x-baseline` | 201 | 168 | 342 | 4 |
 | `android-arm64-831159a0` | `7.3.1` | 201 | 168 | 342 | 4 |
 | `android-arm64-bddf7389` | `7.3.1c` | 201 | 168 | 342 | 4 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 201 | 168 | 342 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 201 | 168 | 342 | 4 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -38,15 +40,15 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **140** across **15** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **25**
+- **Per-test CTest registrations**: **142** across **15** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **26**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
 | `api_extensions` | 7 |
 | `audio_catalog` | 7 |
-| `binding_profiles` | 10 |
+| `binding_profiles` | 12 |
 | `configuration` | 4 |
 | `core_hooks` | 14 |
 | `extensions` | 6 |

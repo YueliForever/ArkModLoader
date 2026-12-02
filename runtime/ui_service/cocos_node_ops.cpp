@@ -25,24 +25,14 @@ namespace {
  * verified in practice_ui.h::RawString.
  */
 bindings::GameStdString make_borrowed_game_string(std::string_view sv) noexcept {
-    bindings::GameStdString s{};
-    std::memset(&s, 0, sizeof(s));
-    if (sv.size() <= bindings::GameStdString::kMaxShortLen) {
-        s.s.size_shifted = static_cast<uint8_t>(sv.size() << 1);
-        if (!sv.empty()) std::memcpy(s.s.chars, sv.data(), sv.size());
-        s.s.chars[sv.size()] = '\0';
-    } else {
-        s.l.cap_flag = (static_cast<uint64_t>(sv.size() + 2) | 1ull);
-        s.l.size = static_cast<uint64_t>(sv.size());
-        s.l.ptr = const_cast<char*>(sv.data());
-    }
-    return s;
+    return bindings::GameStdString::make_borrowed(sv);
 }
 
 /**
- * ABI-exact mirror of libc++ `std::__ndk1::function<void(cocos2d::Ref*)>`
- * verified directly against `ui::Widget::addClickEventListener` (0xCFBEB4)
- * and `__function::__func` vtable (0x1960640) in libcocos2dcpp.so.
+ * ABI-exact mirror of libc++ `std::function<void(cocos2d::Ref*)>`
+ * verified directly against `ui::Widget::addClickEventListener` on both:
+ *  - Android ARM64 (NDK libc++, alignof(long double)==16 -> 32B SBO, f_ptr at +0x20)
+ *  - Apple iOS ARM64 (Apple libc++, alignof(long double)==8 -> 24B SBO, f_ptr at +0x18)
  * Zero dependency on host/NDK STL internal headers.
  */
 struct NativeClickFuncObj {
@@ -51,6 +41,16 @@ struct NativeClickFuncObj {
     void (*dispatch_fn)(uint64_t);
 };
 
+#if defined(__APPLE__) && defined(__MACH__)
+static_assert(sizeof(NativeClickFuncObj) <= 0x18, "Must fit inside Apple libc++ SBO storage");
+
+struct NativeStdFunctionBuf {
+    alignas(8) uint8_t storage[0x18];
+    void* f_ptr;
+};
+
+static_assert(offsetof(NativeStdFunctionBuf, f_ptr) == 0x18, "Apple libc++ f_ptr must be at +0x18");
+#else
 static_assert(sizeof(NativeClickFuncObj) <= 0x20, "Must fit inside libc++ SBO storage");
 
 struct NativeStdFunctionBuf {
@@ -59,6 +59,7 @@ struct NativeStdFunctionBuf {
 };
 
 static_assert(offsetof(NativeStdFunctionBuf, f_ptr) == 0x20, "f_ptr must be at +0x20");
+#endif
 
 void click_fn_dtor_complete(NativeClickFuncObj*) {}
 void click_fn_dtor_deleting(NativeClickFuncObj* self) { delete self; }
@@ -578,7 +579,11 @@ private:
     void apply_system_font_with_size(void* label,
                                      const bindings::CocosWidgetView& widget,
                                      float font_size) {
+#if defined(__APPLE__) && defined(__MACH__)
+        static const std::string kSystemFontName = "PingFangSC-Regular";
+#else
         static const std::string kSystemFontName = "sans-serif";
+#endif
         auto gs_sys = make_borrowed_game_string(kSystemFontName);
         text_set_font_name_(label, &gs_sys);
         widget.set_text_type_field(0);  // ui::Text::Type::SYSTEM
@@ -592,18 +597,25 @@ private:
     void apply_cjk_font_if_needed(void* label, bool force) {
         if (!label || !text_set_font_name_) return;
         // Prefer the full-glyph L2-Semibold.ttf font bundled by ark.mod_manager when mounted via VFS;
-        // otherwise fall back to Android's native sans-serif system font chain (full Latin + CJK
-        // via fonts.xml) while explicitly preserving the label's original font size so Cocos2d-x's
-        // default 12pt _systemFontSize never shrinks fallback text.
+        // otherwise fall back to the platform's native system CJK font chain while explicitly
+        // preserving the label's original font size so Cocos2d-x's default 12pt _systemFontSize
+        // never shrinks fallback text.
         if (vfs_ && vfs_->resolve("Fonts/L2-Semibold.ttf").has_value()) {
             return;
         }
         if (!bindings_) return;
 
+#if defined(__APPLE__) && defined(__MACH__)
+        static constexpr std::string_view kSystemFontView = "PingFangSC-Regular";
+        static constexpr const char* kSystemFontLogLabel = "iOS PingFangSC-Regular";
+#else
+        static constexpr std::string_view kSystemFontView = "sans-serif";
+        static constexpr const char* kSystemFontLogLabel = "Android sans-serif";
+#endif
         const bindings::CocosWidgetView widget(label, *bindings_);
         if (!force && widget.text_type_field() == 0) {
             if (const auto current = widget.text_font_name_view();
-                current && *current == "sans-serif") {
+                current && *current == kSystemFontView) {
                 return;
             }
         }
@@ -615,7 +627,8 @@ private:
         if (!logged_system_font_fallback_ && logger_) {
             logged_system_font_fallback_ = true;
             logger_->log(ARK_LOG_INFO, "CocosBridge",
-                         "System CJK font fallback active: Android sans-serif (preserved font size " +
+                         std::string("System CJK font fallback active: ") + kSystemFontLogLabel +
+                             " (preserved font size " +
                              std::to_string(static_cast<int>(orig_font_size)) + ")");
         }
     }

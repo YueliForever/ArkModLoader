@@ -58,6 +58,7 @@ struct SongSelectRuntimeState {
 
     mutable std::mutex mutex;
     void* active_scene = nullptr;
+    bool scene_initialized = false;
     ArkNodeHandle root_handle = kInvalidNodeHandle;
     ArkNodeHandle pack_list_handle = kInvalidNodeHandle;
     ArkNodeHandle song_list_handle = kInvalidNodeHandle;
@@ -87,6 +88,7 @@ struct SongSelectRuntimeState {
     PlayLaunchOptions last_launch_options{};
 
     std::unordered_map<std::string, void*> song_ptr_cache;
+    void* last_validated_song_ptr = nullptr;
     SongSelectService::NativeSongLookupFn lookup_override;
     SongSelectService::RetryLauncherFn retry_launcher;
 
@@ -254,18 +256,7 @@ void hooked_song_selected(void* self,
 }
 
 bindings::GameStdString make_stack_game_string(std::string_view sv) noexcept {
-    bindings::GameStdString s{};
-    std::memset(&s, 0, sizeof(s));
-    if (sv.size() <= bindings::GameStdString::kMaxShortLen) {
-        s.s.size_shifted = static_cast<uint8_t>(sv.size() << 1);
-        if (!sv.empty()) std::memcpy(s.s.chars, sv.data(), sv.size());
-        s.s.chars[sv.size()] = '\0';
-    } else {
-        s.l.cap_flag = (static_cast<uint64_t>(sv.size() + 2) | 1ull);
-        s.l.size = static_cast<uint64_t>(sv.size());
-        s.l.ptr = const_cast<char*>(sv.data());
-    }
-    return s;
+    return bindings::GameStdString::make_borrowed(sv);
 }
 
 int32_t song_rating_for(const CatalogSong& s, int32_t diff) {
@@ -425,7 +416,9 @@ void SongSelectService::uninstall() {
     {
         std::lock_guard lock(st.mutex);
         st.active_scene = nullptr;
+        st.scene_initialized = false;
         st.root_handle = kInvalidNodeHandle;
+        st.last_validated_song_ptr = nullptr;
         st.pack_list_handle = kInvalidNodeHandle;
         st.song_list_handle = kInvalidNodeHandle;
         st.selected_song_handle = kInvalidNodeHandle;
@@ -449,6 +442,7 @@ void SongSelectService::uninstall() {
         st.last_launch = PlayLaunchRequest{};
         st.last_launch_options = PlayLaunchOptions{};
         st.song_ptr_cache.clear();
+        st.last_validated_song_ptr = nullptr;
         st.lookup_override = nullptr;
         st.retry_launcher = nullptr;
         st.sel_subs.clear();
@@ -506,13 +500,31 @@ bool SongSelectService::check_launch_gates(const PlayLaunchRequest& req, std::st
 }
 
 void SongSelectService::attach_scene(void* scene_ptr, ArkNodeHandle root_handle) {
-    auto& st = ss_state();
-    std::lock_guard lock(st.mutex);
-    st.active_scene = scene_ptr;
-    st.root_handle = root_handle;
-    st.native_ui_visible = true;
-    st.pack_list_visible = true;
-    discover_native_layers_locked(scene_ptr, root_handle);
+    {
+        auto& st = ss_state();
+        std::lock_guard lock(st.mutex);
+        if (st.active_scene != scene_ptr) {
+            st.scene_initialized = false;
+            st.last_validated_song_ptr = nullptr;
+        }
+        st.active_scene = scene_ptr;
+        st.root_handle = root_handle;
+        st.native_ui_visible = true;
+        st.pack_list_visible = true;
+        discover_native_layers_locked(scene_ptr, root_handle);
+    }
+    poll_live_selection();
+}
+
+void SongSelectService::mark_scene_initialized(void* scene_ptr) {
+    {
+        auto& st = ss_state();
+        std::lock_guard lock(st.mutex);
+        if (scene_ptr && st.active_scene == scene_ptr) {
+            st.scene_initialized = true;
+        }
+    }
+    poll_live_selection();
 }
 
 void SongSelectService::detach_scene(void* scene_ptr) {
@@ -520,7 +532,9 @@ void SongSelectService::detach_scene(void* scene_ptr) {
     std::lock_guard lock(st.mutex);
     if (!scene_ptr || st.active_scene == scene_ptr) {
         st.active_scene = nullptr;
+        st.scene_initialized = false;
         st.root_handle = kInvalidNodeHandle;
+        st.last_validated_song_ptr = nullptr;
         st.pack_list_handle = kInvalidNodeHandle;
         st.song_list_handle = kInvalidNodeHandle;
         st.selected_song_handle = kInvalidNodeHandle;
@@ -666,11 +680,156 @@ std::string SongSelectService::read_song_id_from_ptr(const void* song_ptr) noexc
     return sv ? std::string(*sv) : std::string{};
 }
 
+namespace {
+
+struct NativePointerVector {
+    void** begin = nullptr;
+    void** end = nullptr;
+    void** cap = nullptr;
+};
+
+bool is_known_live_song_ptr(uintptr_t image_base,
+                            const bindings::ResolvedBindings& b,
+                            void* candidate,
+                            const SongSelectRuntimeState& st) noexcept {
+    if (!candidate) return false;
+    const auto addr = reinterpret_cast<uintptr_t>(candidate);
+    if (addr < 0x10000u || (addr & (alignof(void*) - 1u)) != 0u) return false;
+    if (candidate == st.last_validated_song_ptr) return true;
+    for (const auto& [_, cached] : st.song_ptr_cache) {
+        if (cached == candidate) return true;
+    }
+    if (image_base == 0 || !b.verified_layout) return false;
+    void* song_db = bindings::GameManagerView::from_audio_global(image_base, b).song_database().raw();
+    if (!song_db) return false;
+    NativePointerVector vec{};
+    std::memcpy(&vec, static_cast<const uint8_t*>(song_db) + b.live_catalog.songs_order_vector_offset, sizeof(vec));
+    if (!vec.begin || !vec.end || vec.end < vec.begin) return false;
+    const auto begin_addr = reinterpret_cast<uintptr_t>(vec.begin);
+    if (begin_addr < 0x10000u || (begin_addr & (alignof(void*) - 1u)) != 0u) return false;
+    const auto count = static_cast<size_t>(vec.end - vec.begin);
+    if (count == 0 || count > 32768u) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (vec.begin[i] == candidate) return true;
+    }
+    return false;
+}
+
+bool is_plausible_song_id(std::string_view sv) noexcept {
+    if (sv.empty() || sv.size() > 128) return false;
+    for (unsigned char c : sv) {
+        if (c < 0x20 || c > 0x7E) return false;
+    }
+    return true;
+}
+
+bool sync_live_selection_locked(SongSelectRuntimeState& st, uintptr_t image_base) {
+    void* scene = st.active_scene;
+    const auto& b = st.bindings.get();
+    if (image_base == 0 || !scene || !b.verified_layout) return false;
+    const size_t song_off = b.song_select.selected_song_ptr_offset;
+    const size_t diff_off = b.song_select.selected_difficulty_offset;
+    if (song_off == 0 || diff_off == 0) return false;
+
+    const auto* base = static_cast<const uint8_t*>(scene);
+    void* live_song = nullptr;
+    int32_t live_diff = -1;
+
+    // 1. Primary: Live browsing selection inside SongSelectSceneStateAccess ([scene + (song_off - 0xA8)] -> state):
+    //    Verified across 6.x (+0x360) and 7.3.1c (+0x368):
+    //      state_access[+0x18] == SongSelectSceneStateAccessDelegate* (back-pointer into SongSelectScene + 0x200..0x380)
+    //      state = *state_access:
+    //        [state + 0x28] = DifficultyClass (selected difficulty tab 0..4)
+    //        [state + 0x30] = Song*           (currently previewed Song*)
+    //        [state + 0x38] = DifficultyClass (currently previewed SongDifficultyPair.diff 0..4)
+    //    Only read AFTER SongSelectScene::init() completes (`scene_initialized == true`), because
+    //    SongSelectScene's constructor does not initialize the state_access pointer until init()!
+    bool matched_state_access = false;
+    if (st.scene_initialized && song_off >= 0xA8u) {
+        void* state_access = nullptr;
+        std::memcpy(&state_access, base + (song_off - 0xA8u), sizeof(state_access));
+        const auto sa_addr = reinterpret_cast<uintptr_t>(state_access);
+        if (sa_addr >= 0x10000u && (sa_addr & (alignof(void*) - 1u)) == 0u) {
+            void* delegate_backptr = nullptr;
+            std::memcpy(&delegate_backptr, static_cast<const uint8_t*>(state_access) + 0x18u, sizeof(delegate_backptr));
+            const auto scene_addr = reinterpret_cast<uintptr_t>(scene);
+            const auto del_addr = reinterpret_cast<uintptr_t>(delegate_backptr);
+            if (del_addr >= scene_addr + 0x200u && del_addr <= scene_addr + 0x380u) {
+                void* state_ptr = nullptr;
+                std::memcpy(&state_ptr, state_access, sizeof(state_ptr));
+                const auto st_addr = reinterpret_cast<uintptr_t>(state_ptr);
+                if (st_addr >= 0x10000u && (st_addr & (alignof(void*) - 1u)) == 0u) {
+                    const auto* sb = static_cast<const uint8_t*>(state_ptr);
+                    void* pair_song = nullptr;
+                    int32_t pair_diff = -1;
+                    int32_t tab_diff = -1;
+                    std::memcpy(&pair_song, sb + 0x30u, sizeof(pair_song));
+                    std::memcpy(&pair_diff, sb + 0x38u, sizeof(pair_diff));
+                    std::memcpy(&tab_diff, sb + 0x28u, sizeof(tab_diff));
+                    if (is_known_live_song_ptr(image_base, b, pair_song, st)) {
+                        live_song = pair_song;
+                        live_diff = (pair_diff >= 0 && pair_diff <= 4) ? pair_diff : tab_diff;
+                        matched_state_access = true;
+                    } else if (tab_diff >= 0 && tab_diff <= 4 && tab_diff != st.cur_difficulty) {
+                        st.cur_difficulty = tab_diff;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: Launched/selected song fields ([scene + song_off], [scene + diff_off]).
+    //    SongSelectScene's constructor leaves these uninitialized (heap garbage e.g. 0x42500000!)
+    //    until selectSong() runs, so NEVER dereference live_song unless it matches SongDatabase!
+    if (!matched_state_access) {
+        std::memcpy(&live_song, base + song_off, sizeof(live_song));
+        std::memcpy(&live_diff, base + diff_off, sizeof(live_diff));
+        if (!is_known_live_song_ptr(image_base, b, live_song, st)) {
+            return false;
+        }
+    }
+    st.last_validated_song_ptr = live_song;
+
+    bool changed = false;
+    if (live_diff >= 0 && live_diff <= 4 && live_diff != st.cur_difficulty) {
+        st.cur_difficulty = live_diff;
+        changed = true;
+    }
+    const auto sid_sv = bindings::SongView(live_song, b).song_select_id_view();
+    if (sid_sv && is_plausible_song_id(*sid_sv)) {
+        if (st.cur_song_id != *sid_sv) {
+            st.cur_song_id = std::string(*sid_sv);
+            st.pres_title.clear();
+            st.pres_artist.clear();
+            st.pres_jacket.clear();
+            changed = true;
+        }
+        st.song_ptr_cache[st.cur_song_id] = live_song;
+    }
+    return changed;
+}
+
+} // namespace
+
+void SongSelectService::poll_live_selection() {
+    bool changed = false;
+    {
+        auto& st = ss_state();
+        std::lock_guard lock(st.mutex);
+        changed = sync_live_selection_locked(st, image_.base_address());
+    }
+    if (changed) {
+        fire_selection_listeners(this);
+    }
+}
+
 SongSelectionState SongSelectService::current_selection() const {
     SongSelectionState out{};
     auto& st = ss_state();
     {
         std::lock_guard lock(st.mutex);
+        (void)sync_live_selection_locked(st, image_.base_address());
         out.active = (st.active_scene != nullptr);
         out.song_id = st.cur_song_id;
         out.pack_id = st.cur_pack_id;

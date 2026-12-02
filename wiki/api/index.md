@@ -2,7 +2,7 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`1.1.0-alpha`）
+::: warning 内部测试版说明（`1.2.0-alpha`）
 当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
 - **Lua SDK（`loader_api 1.2.0`）**：44 个命名空间、757 个函数（657 stable / 85 experimental / 15 deprecated）、16 个根常量
 - **原生 C-ABI（`v2.0`）**：23 张接口表、416 个 C 函数、108 个结构体、16 个枚举
@@ -10,6 +10,12 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一�
 :::
 
 ---
+
+### 1.2.0-alpha 运行时与扩展改进
+
+- **动态立绘（`ark.live_art`）**：支持主菜单搭档容器自动识别与延迟自动挂载、呼吸/眨眼/陀螺仪视差及容器子节点存活校验；配套综合示例见 [`ark.theme.gemini_hakimi`](/guide/examples)。
+- **选曲实时同步（`ark.song_select`）**：在 `SceneInitEvent` 后读取 `SongSelectState` 实时浏览态，使 `get_selection()` 与 `on_selection_changed()` 在切歌与切换难度时即时更新。
+- **UI 树与音频加固（`ark.ui.tree` / `ark.audio`）**：对借用节点句柄增加存活树可达性检查以防止原生弹窗关闭后的 UAF 崩溃；`ark.audio.play_sfx_file()` / `set_sfx_volume()` 音量上限提升至 `4.0`。
 
 ### 1.1.0-alpha 新增接口
 
@@ -62,7 +68,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（24 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "1.1.0-alpha"
+local ver = ark.get_version()         -- "1.2.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

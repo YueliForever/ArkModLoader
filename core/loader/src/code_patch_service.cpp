@@ -67,9 +67,8 @@ bool CodePatchService::resolve_sites(std::string_view patch_key,
             out_changes.clear();
             return false;
         }
-        uint32_t current_word = 0;
-        std::memcpy(&current_word, text->vaddr_to_ptr(target_addr), sizeof(current_word));
-        if (current_word != site.expected_word) {
+        const auto current_word = image_->read_effective_code_word(target_addr);
+        if (!current_word || *current_word != site.expected_word) {
             out_changes.clear();
             return false;
         }

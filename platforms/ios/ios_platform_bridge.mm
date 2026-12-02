@@ -1,0 +1,793 @@
+#if defined(__APPLE__) && defined(__MACH__)
+
+#include "ios_platform_bridge.hpp"
+
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#import <ImageIO/ImageIO.h>
+#import <UIKit/UIKit.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ark/core/json.hpp"
+
+@interface ArkIosDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
+@property (nonatomic, assign) uint64_t requestId;
+@property (nonatomic, assign) BOOL directoryMode;
+@end
+
+namespace ark::ios {
+namespace {
+
+struct IosBridgeState {
+    runtime::PlatformBridgeService* bridge = nullptr;
+    std::string staging_root;
+    core::ILogger* logger = nullptr;
+    std::mutex mutex;
+    UIView* input_blocker = nil;
+    ArkIosDocumentPickerDelegate* active_picker_delegate = nil;
+};
+
+std::shared_ptr<IosBridgeState>& shared_bridge_state() {
+    static std::shared_ptr<IosBridgeState> st = std::make_shared<IosBridgeState>();
+    return st;
+}
+
+UIWindow* find_key_window() {
+    UIApplication* app = [UIApplication sharedApplication];
+    if (!app) return nil;
+    if ([app respondsToSelector:@selector(connectedScenes)]) {
+        NSSet* scenes = [app performSelector:@selector(connectedScenes)];
+        for (id scene in scenes) {
+            if ([scene respondsToSelector:@selector(windows)]) {
+                NSArray<UIWindow*>* wins = [scene performSelector:@selector(windows)];
+                for (UIWindow* w in wins) {
+                    if (w.isKeyWindow && !w.isHidden) return w;
+                }
+                if (wins.firstObject) return wins.firstObject;
+            }
+        }
+    }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (app.keyWindow) return app.keyWindow;
+    return app.windows.firstObject;
+#pragma clang diagnostic pop
+}
+
+UIViewController* top_view_controller() {
+    UIWindow* win = find_key_window();
+    UIViewController* vc = win ? win.rootViewController : nil;
+    while (vc && vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) {
+        vc = vc.presentedViewController;
+    }
+    return vc;
+}
+
+NSString* to_ns(const std::string& s) {
+    return [NSString stringWithUTF8String:s.c_str()] ?: @"";
+}
+
+std::string from_ns(NSString* s) {
+    if (!s || !s.UTF8String) return {};
+    return std::string(s.UTF8String);
+}
+
+void parse_rgba_hex(const std::string& hex, CGFloat out[4],
+                    CGFloat def_r, CGFloat def_g, CGFloat def_b, CGFloat def_a) {
+    out[0] = def_r;
+    out[1] = def_g;
+    out[2] = def_b;
+    out[3] = def_a;
+    std::string s = hex;
+    if (!s.empty() && s[0] == '#') s.erase(0, 1);
+    if (s.size() != 6 && s.size() != 8) return;
+    auto hex_byte = [&](size_t idx) -> int {
+        auto nibble = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+            if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+            return -1;
+        };
+        const int hi = nibble(s[idx]);
+        const int lo = nibble(s[idx + 1]);
+        return (hi >= 0 && lo >= 0) ? ((hi << 4) | lo) : -1;
+    };
+    const int r = hex_byte(0);
+    const int g = hex_byte(2);
+    const int b = hex_byte(4);
+    const int a = (s.size() == 8) ? hex_byte(6) : 255;
+    if (r < 0 || g < 0 || b < 0 || a < 0) return;
+    out[0] = static_cast<CGFloat>(r) / 255.0;
+    out[1] = static_cast<CGFloat>(g) / 255.0;
+    out[2] = static_cast<CGFloat>(b) / 255.0;
+    out[3] = static_cast<CGFloat>(a) / 255.0;
+}
+
+std::string json_get_string(const core::json::JsonVal& obj, std::string_view key,
+                            std::string_view fallback = {}) {
+    if (const auto* v = obj.find(key)) {
+        return v->as_str(fallback);
+    }
+    return std::string(fallback);
+}
+
+double json_get_number(const core::json::JsonVal& obj, std::string_view key, double fallback) {
+    if (const auto* v = obj.find(key)) {
+        return v->as_num(fallback);
+    }
+    return fallback;
+}
+
+runtime::ImageProcessResult process_image_ios_impl(const std::string& spec_json) {
+    runtime::ImageProcessResult res{};
+    @autoreleasepool {
+        auto parsed = core::json::parse(spec_json);
+        if (!parsed || !parsed->is_obj()) {
+            res.error = "Invalid process_image JSON payload";
+            return res;
+        }
+        const auto& obj = *parsed;
+        const std::string src_path = json_get_string(obj, "src_path");
+        const std::string dst_path = json_get_string(obj, "dst_path");
+        const int32_t width = std::clamp(static_cast<int32_t>(json_get_number(obj, "width", 512)), 16, 4096);
+        const int32_t height = std::clamp(static_cast<int32_t>(json_get_number(obj, "height", 512)), 16, 4096);
+        const std::string fit = json_get_string(obj, "fit", "cover_crop");
+        std::string format = json_get_string(obj, "format");
+        const int32_t quality = std::clamp(static_cast<int32_t>(json_get_number(obj, "quality", 92)), 1, 100);
+        const std::string bg_color = json_get_string(obj, "bg_color", "#000000FF");
+        const uint64_t max_px = std::clamp<uint64_t>(
+            static_cast<uint64_t>(json_get_number(obj, "max_input_pixels", 33554432.0)),
+            256ull, 67108864ull);
+
+        if (src_path.empty() || dst_path.empty()) {
+            res.error = "src_path and dst_path are required";
+            return res;
+        }
+
+        NSURL* srcUrl = [NSURL fileURLWithPath:to_ns(src_path)];
+        CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)srcUrl, nil);
+        if (!src) {
+            res.error = "Failed to open source image";
+            return res;
+        }
+        CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil);
+        uint64_t src_w = 0, src_h = 0;
+        if (props) {
+            NSNumber* wn = (__bridge NSNumber*)CFDictionaryGetValue(props, kCGImagePropertyPixelWidth);
+            NSNumber* hn = (__bridge NSNumber*)CFDictionaryGetValue(props, kCGImagePropertyPixelHeight);
+            src_w = wn ? wn.unsignedLongLongValue : 0;
+            src_h = hn ? hn.unsignedLongLongValue : 0;
+            CFRelease(props);
+        }
+        if (src_w == 0 || src_h == 0 || (src_w * src_h) > max_px) {
+            CFRelease(src);
+            res.error = "Source image dimensions invalid or exceed max_input_pixels";
+            return res;
+        }
+
+        CGImageRef cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil);
+        CFRelease(src);
+        if (!cgImg) {
+            res.error = "Failed to decode source image";
+            return res;
+        }
+
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(
+            nullptr, static_cast<size_t>(width), static_cast<size_t>(height), 8,
+            static_cast<size_t>(width) * 4u, cs,
+            static_cast<uint32_t>(kCGImageAlphaPremultipliedLast) |
+                static_cast<uint32_t>(kCGBitmapByteOrder32Big));
+        CGColorSpaceRelease(cs);
+        if (!ctx) {
+            CGImageRelease(cgImg);
+            res.error = "Failed to allocate CoreGraphics bitmap context";
+            return res;
+        }
+
+        CGFloat bg[4];
+        parse_rgba_hex(bg_color, bg, 0.0, 0.0, 0.0, 1.0);
+        CGContextSetRGBFillColor(ctx, bg[0], bg[1], bg[2], bg[3]);
+        CGContextFillRect(ctx, CGRectMake(0, 0, width, height));
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+
+        const CGFloat sw = static_cast<CGFloat>(CGImageGetWidth(cgImg));
+        const CGFloat sh = static_cast<CGFloat>(CGImageGetHeight(cgImg));
+        const CGFloat dw = static_cast<CGFloat>(width);
+        const CGFloat dh = static_cast<CGFloat>(height);
+        CGRect draw_rect = CGRectMake(0, 0, dw, dh);
+        if (fit == "contain") {
+            const CGFloat scale = std::min(dw / sw, dh / sh);
+            const CGFloat rw = sw * scale;
+            const CGFloat rh = sh * scale;
+            draw_rect = CGRectMake((dw - rw) * 0.5, (dh - rh) * 0.5, rw, rh);
+        } else if (fit != "stretch") {
+            // cover_crop
+            const CGFloat scale = std::max(dw / sw, dh / sh);
+            const CGFloat rw = sw * scale;
+            const CGFloat rh = sh * scale;
+            draw_rect = CGRectMake((dw - rw) * 0.5, (dh - rh) * 0.5, rw, rh);
+        }
+        CGContextDrawImage(ctx, draw_rect, cgImg);
+        CGImageRelease(cgImg);
+
+        CGImageRef outCg = CGBitmapContextCreateImage(ctx);
+        CGContextRelease(ctx);
+        if (!outCg) {
+            res.error = "Failed to snapshot resized CGImage";
+            return res;
+        }
+
+        if (format.empty()) {
+            const auto ext = std::filesystem::path(dst_path).extension().string();
+            if (ext == ".jpg" || ext == ".JPG" || ext == ".jpeg" || ext == ".JPEG") {
+                format = "jpeg";
+            } else {
+                format = "png";
+            }
+        }
+        UIImage* outUi = [UIImage imageWithCGImage:outCg];
+        CGImageRelease(outCg);
+        NSData* encoded = (format == "jpeg" || format == "jpg")
+                              ? UIImageJPEGRepresentation(outUi, static_cast<CGFloat>(quality) / 100.0)
+                              : UIImagePNGRepresentation(outUi);
+        if (!encoded) {
+            res.error = "Failed to encode output image";
+            return res;
+        }
+
+        std::error_code ec;
+        std::filesystem::path dst(dst_path);
+        if (dst.has_parent_path()) {
+            std::filesystem::create_directories(dst.parent_path(), ec);
+        }
+        NSError* writeErr = nil;
+        if (![encoded writeToFile:to_ns(dst_path) options:NSDataWritingAtomic error:&writeErr]) {
+            res.error = writeErr ? from_ns(writeErr.localizedDescription) : "Failed writing output image";
+            return res;
+        }
+
+        res.ok = true;
+        res.width = width;
+        res.height = height;
+        res.bytes = static_cast<uint64_t>(encoded.length);
+        return res;
+    }
+}
+
+runtime::ImageProcessResult render_placeholder_cover_ios_impl(const std::string& spec_json) {
+    runtime::ImageProcessResult res{};
+    @autoreleasepool {
+        auto parsed = core::json::parse(spec_json);
+        if (!parsed || !parsed->is_obj()) {
+            res.error = "Invalid render_placeholder_cover JSON payload";
+            return res;
+        }
+        const auto& obj = *parsed;
+        const std::string dst_path = json_get_string(obj, "dst_path");
+        const std::string title = json_get_string(obj, "title");
+        const std::string subtitle = json_get_string(obj, "subtitle");
+        const int32_t width = std::clamp(static_cast<int32_t>(json_get_number(obj, "width", 272)), 16, 4096);
+        const int32_t height = std::clamp(static_cast<int32_t>(json_get_number(obj, "height", 360)), 16, 4096);
+        const std::string top_hex = json_get_string(obj, "bg_top_color", "#2A2440");
+        const std::string bot_hex = json_get_string(obj, "bg_bottom_color", "#141124");
+        const std::string acc_hex = json_get_string(obj, "accent_color", "#9A7CFF");
+
+        if (dst_path.empty()) {
+            res.error = "dst_path is required";
+            return res;
+        }
+
+        CGSize sz = CGSizeMake(width, height);
+        UIGraphicsBeginImageContextWithOptions(sz, YES, 1.0);
+        CGContextRef ctx = UIGraphicsGetCurrentContext();
+        if (!ctx) {
+            UIGraphicsEndImageContext();
+            res.error = "Failed to create CoreGraphics image context";
+            return res;
+        }
+
+        CGFloat topC[4], botC[4], accC[4];
+        parse_rgba_hex(top_hex, topC, 0.16, 0.14, 0.25, 1.0);
+        parse_rgba_hex(bot_hex, botC, 0.08, 0.07, 0.14, 1.0);
+        parse_rgba_hex(acc_hex, accC, 0.60, 0.49, 1.0, 1.0);
+
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat comps[8] = {topC[0], topC[1], topC[2], topC[3], botC[0], botC[1], botC[2], botC[3]};
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+        CGContextDrawLinearGradient(ctx, grad, CGPointMake(0, 0), CGPointMake(0, height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+
+        // Accent border & top stripe
+        CGContextSetRGBFillColor(ctx, accC[0], accC[1], accC[2], 0.85);
+        CGContextFillRect(ctx, CGRectMake(0, 0, width, std::max<CGFloat>(4.0, height * 0.02)));
+        CGContextSetRGBStrokeColor(ctx, accC[0], accC[1], accC[2], 0.45);
+        CGContextSetLineWidth(ctx, 2.0);
+        CGContextStrokeRect(ctx, CGRectMake(6, 6, width - 12, height - 12));
+
+        NSMutableParagraphStyle* para = [[NSMutableParagraphStyle alloc] init];
+        para.alignment = NSTextAlignmentCenter;
+        para.lineBreakMode = NSLineBreakByWordWrapping;
+
+        const CGFloat titleSize = std::max<CGFloat>(14.0, std::min<CGFloat>(width, height) * 0.10);
+        NSDictionary* titleAttrs = @{
+            NSFontAttributeName: [UIFont boldSystemFontOfSize:titleSize],
+            NSForegroundColorAttributeName: [UIColor whiteColor],
+            NSParagraphStyleAttributeName: para,
+        };
+        [to_ns(title) drawInRect:CGRectMake(16, height * 0.36, width - 32, height * 0.32)
+                  withAttributes:titleAttrs];
+
+        if (!subtitle.empty()) {
+            const CGFloat subSize = std::max<CGFloat>(11.0, titleSize * 0.62);
+            NSDictionary* subAttrs = @{
+                NSFontAttributeName: [UIFont systemFontOfSize:subSize],
+                NSForegroundColorAttributeName: [UIColor colorWithWhite:0.84 alpha:1.0],
+                NSParagraphStyleAttributeName: para,
+            };
+            [to_ns(subtitle) drawInRect:CGRectMake(16, height * 0.68, width - 32, height * 0.22)
+                         withAttributes:subAttrs];
+        }
+
+        UIImage* img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        NSData* png = img ? UIImagePNGRepresentation(img) : nil;
+        if (!png) {
+            res.error = "Failed to render placeholder cover PNG";
+            return res;
+        }
+        std::error_code ec;
+        std::filesystem::path dst(dst_path);
+        if (dst.has_parent_path()) {
+            std::filesystem::create_directories(dst.parent_path(), ec);
+        }
+        NSError* writeErr = nil;
+        if (![png writeToFile:to_ns(dst_path) options:NSDataWritingAtomic error:&writeErr]) {
+            res.error = writeErr ? from_ns(writeErr.localizedDescription) : "Failed writing placeholder cover";
+            return res;
+        }
+
+        res.ok = true;
+        res.width = width;
+        res.height = height;
+        res.bytes = static_cast<uint64_t>(png.length);
+        return res;
+    }
+}
+
+void copy_picked_item_to_staging(uint64_t req_id, BOOL directory_mode, NSURL* url) {
+    auto st = shared_bridge_state();
+    if (!st || !st->bridge) return;
+    if (!url) {
+        st->bridge->post_picker_result(req_id, false, "", "Selection cancelled");
+        return;
+    }
+
+    const bool accessed = [url startAccessingSecurityScopedResource];
+    std::string staged_path;
+    std::string error;
+    bool ok = false;
+
+    @autoreleasepool {
+        const std::string src = from_ns(url.path);
+        const std::string leaf = std::filesystem::path(src).filename().string();
+        std::filesystem::path stage_dir =
+            std::filesystem::path(st->staging_root) / ("pick_" + std::to_string(req_id));
+        std::error_code ec;
+        std::filesystem::remove_all(stage_dir, ec);
+        ec.clear();
+        std::filesystem::create_directories(stage_dir, ec);
+        if (ec) {
+            error = "Failed to create staging directory: " + ec.message();
+        } else if (directory_mode) {
+            std::filesystem::copy(src, stage_dir,
+                                  std::filesystem::copy_options::recursive |
+                                      std::filesystem::copy_options::overwrite_existing,
+                                  ec);
+            if (ec) {
+                error = "Failed copying selected directory: " + ec.message();
+            } else {
+                staged_path = stage_dir.string();
+                ok = true;
+            }
+        } else {
+            const std::filesystem::path dst = stage_dir / (leaf.empty() ? "picked.bin" : leaf);
+            std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+            if (ec) {
+                error = "Failed copying selected file: " + ec.message();
+            } else {
+                staged_path = dst.string();
+                ok = true;
+            }
+        }
+    }
+
+    if (accessed) {
+        [url stopAccessingSecurityScopedResource];
+    }
+    st->bridge->post_picker_result(req_id, ok, std::move(staged_path), std::move(error));
+}
+
+} // namespace
+} // namespace ark::ios
+
+@implementation ArkIosDocumentPickerDelegate
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller
+didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    (void)controller;
+    NSURL* first = urls.firstObject;
+    const uint64_t reqId = self.requestId;
+    const BOOL dirMode = self.directoryMode;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        ark::ios::copy_picked_item_to_staging(reqId, dirMode, first);
+    });
+    auto st = ark::ios::shared_bridge_state();
+    if (st) {
+        std::lock_guard lock(st->mutex);
+        if (st->active_picker_delegate == self) st->active_picker_delegate = nil;
+    }
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)controller {
+    (void)controller;
+    auto st = ark::ios::shared_bridge_state();
+    if (st && st->bridge) {
+        st->bridge->post_picker_result(self.requestId, false, "", "Selection cancelled");
+    }
+    if (st) {
+        std::lock_guard lock(st->mutex);
+        if (st->active_picker_delegate == self) st->active_picker_delegate = nil;
+    }
+}
+
+@end
+
+namespace ark::ios {
+
+void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
+                              const std::string& staging_root,
+                              core::ILogger* logger) {
+    auto st = shared_bridge_state();
+    {
+        std::lock_guard lock(st->mutex);
+        st->bridge = &bridge;
+        st->staging_root = staging_root;
+        st->logger = logger;
+    }
+
+    runtime::PlatformBridgeService::JniDispatch dispatch{};
+
+    dispatch.show_alert = [st](uint64_t req_id, const std::string& title,
+                               const std::string& message, const std::string& ok_label) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_dialog_result(req_id, false, "No active UIViewController");
+                return;
+            }
+            UIAlertController* ac = [UIAlertController alertControllerWithTitle:to_ns(title)
+                                                                        message:to_ns(message)
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            NSString* okTitle = ok_label.empty() ? @"OK" : to_ns(ok_label);
+            [ac addAction:[UIAlertAction actionWithTitle:okTitle
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction*) {
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, true, "");
+                                                 }]];
+            [vc presentViewController:ac animated:YES completion:nil];
+        });
+    };
+
+    dispatch.show_confirm = [st](uint64_t req_id, const std::string& title, const std::string& message,
+                                 const std::string& ok_label, const std::string& cancel_label) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_dialog_result(req_id, false, "No active UIViewController");
+                return;
+            }
+            UIAlertController* ac = [UIAlertController alertControllerWithTitle:to_ns(title)
+                                                                        message:to_ns(message)
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            NSString* cancelTitle = cancel_label.empty() ? @"Cancel" : to_ns(cancel_label);
+            NSString* okTitle = ok_label.empty() ? @"OK" : to_ns(ok_label);
+            [ac addAction:[UIAlertAction actionWithTitle:cancelTitle
+                                                   style:UIAlertActionStyleCancel
+                                                 handler:^(UIAlertAction*) {
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, false, "");
+                                                 }]];
+            [ac addAction:[UIAlertAction actionWithTitle:okTitle
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction*) {
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, true, "");
+                                                 }]];
+            [vc presentViewController:ac animated:YES completion:nil];
+        });
+    };
+
+    dispatch.show_text_input = [st](uint64_t req_id, const std::string& title, const std::string& hint,
+                                    const std::string& initial_text, const std::string& ok_label,
+                                    const std::string& cancel_label) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_dialog_result(req_id, false, "");
+                return;
+            }
+            UIAlertController* ac = [UIAlertController alertControllerWithTitle:to_ns(title)
+                                                                        message:nil
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+                tf.placeholder = to_ns(hint);
+                tf.text = to_ns(initial_text);
+            }];
+            NSString* cancelTitle = cancel_label.empty() ? @"Cancel" : to_ns(cancel_label);
+            NSString* okTitle = ok_label.empty() ? @"OK" : to_ns(ok_label);
+            [ac addAction:[UIAlertAction actionWithTitle:cancelTitle
+                                                   style:UIAlertActionStyleCancel
+                                                 handler:^(UIAlertAction*) {
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, false, "");
+                                                 }]];
+            [ac addAction:[UIAlertAction actionWithTitle:okTitle
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction*) {
+                                                     UITextField* tf = ac.textFields.firstObject;
+                                                     if (st->bridge) {
+                                                         st->bridge->post_dialog_result(req_id, true, from_ns(tf.text));
+                                                     }
+                                                 }]];
+            [vc presentViewController:ac animated:YES completion:nil];
+        });
+    };
+
+    dispatch.show_form = [st](uint64_t req_id, const std::string& title, const std::string& message,
+                              const std::string& fields_json, const std::string& ok_label,
+                              const std::string& cancel_label) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_dialog_result(req_id, false, "");
+                return;
+            }
+            auto parsed = core::json::parse(fields_json);
+            std::vector<std::string> keys;
+            UIAlertController* ac = [UIAlertController alertControllerWithTitle:to_ns(title)
+                                                                        message:message.empty() ? nil : to_ns(message)
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+            if (parsed && parsed->is_arr()) {
+                for (const auto& item : *parsed->as_arr()) {
+                    if (!item.is_obj()) continue;
+                    const std::string key = json_get_string(item, "key");
+                    const std::string label = json_get_string(item, "label");
+                    const std::string hint = json_get_string(item, "hint");
+                    const std::string initial = json_get_string(item, "initial");
+                    bool is_pw = false;
+                    if (const auto* pv = item.find("password")) {
+                        is_pw = pv->as_bool(false);
+                    }
+                    keys.push_back(key);
+                    const std::string ph = !label.empty() ? (hint.empty() ? label : (label + " — " + hint)) : hint;
+                    [ac addTextFieldWithConfigurationHandler:^(UITextField* tf) {
+                        tf.placeholder = to_ns(ph);
+                        tf.text = to_ns(initial);
+                        tf.secureTextEntry = is_pw ? YES : NO;
+                    }];
+                }
+            }
+
+            NSString* cancelTitle = cancel_label.empty() ? @"Cancel" : to_ns(cancel_label);
+            NSString* okTitle = ok_label.empty() ? @"OK" : to_ns(ok_label);
+            [ac addAction:[UIAlertAction actionWithTitle:cancelTitle
+                                                   style:UIAlertActionStyleCancel
+                                                 handler:^(UIAlertAction*) {
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, false, "");
+                                                 }]];
+            [ac addAction:[UIAlertAction actionWithTitle:okTitle
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction*) {
+                                                     core::json::JsonObject out;
+                                                     NSArray<UITextField*>* tfs = ac.textFields;
+                                                     for (size_t i = 0; i < keys.size() && i < tfs.count; ++i) {
+                                                         out.emplace_back(keys[i], core::json::JsonVal{from_ns(tfs[i].text)});
+                                                     }
+                                                     const std::string payload =
+                                                         core::json::serialize(core::json::JsonVal{std::move(out)});
+                                                     if (st->bridge) st->bridge->post_dialog_result(req_id, true, payload);
+                                                 }]];
+            [vc presentViewController:ac animated:YES completion:nil];
+        });
+    };
+
+    dispatch.pick_directory = [st](uint64_t req_id) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_picker_result(req_id, false, "", "No active UIViewController");
+                return;
+            }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            UIDocumentPickerViewController* picker =
+                [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.folder"]
+                                                                       inMode:UIDocumentPickerModeOpen];
+#pragma clang diagnostic pop
+            ArkIosDocumentPickerDelegate* del = [[ArkIosDocumentPickerDelegate alloc] init];
+            del.requestId = req_id;
+            del.directoryMode = YES;
+            {
+                std::lock_guard lock(st->mutex);
+                st->active_picker_delegate = del;
+            }
+            picker.delegate = del;
+            picker.allowsMultipleSelection = NO;
+            [vc presentViewController:picker animated:YES completion:nil];
+        });
+    };
+
+    dispatch.pick_file = [st](uint64_t req_id, const std::string& /*mime_type*/) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController* vc = top_view_controller();
+            if (!vc) {
+                if (st->bridge) st->bridge->post_picker_result(req_id, false, "", "No active UIViewController");
+                return;
+            }
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            UIDocumentPickerViewController* picker =
+                [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.item", @"public.data"]
+                                                                       inMode:UIDocumentPickerModeImport];
+#pragma clang diagnostic pop
+            ArkIosDocumentPickerDelegate* del = [[ArkIosDocumentPickerDelegate alloc] init];
+            del.requestId = req_id;
+            del.directoryMode = NO;
+            {
+                std::lock_guard lock(st->mutex);
+                st->active_picker_delegate = del;
+            }
+            picker.delegate = del;
+            picker.allowsMultipleSelection = NO;
+            [vc presentViewController:picker animated:YES completion:nil];
+        });
+    };
+
+    dispatch.show_toast = [](const std::string& message, bool long_duration) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow* win = find_key_window();
+            if (!win) return;
+            UILabel* lbl = [[UILabel alloc] init];
+            lbl.text = to_ns(message);
+            lbl.textColor = [UIColor whiteColor];
+            lbl.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.84];
+            lbl.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+            lbl.textAlignment = NSTextAlignmentCenter;
+            lbl.numberOfLines = 0;
+            lbl.layer.cornerRadius = 10.0;
+            lbl.layer.masksToBounds = YES;
+            lbl.alpha = 0.0;
+
+            const CGFloat maxW = std::max<CGFloat>(160.0, win.bounds.size.width - 64.0);
+            CGSize fit = [lbl sizeThatFits:CGSizeMake(maxW - 28.0, 200.0)];
+            const CGFloat w = std::min(maxW, fit.width + 28.0);
+            const CGFloat h = fit.height + 16.0;
+            lbl.frame = CGRectMake((win.bounds.size.width - w) * 0.5,
+                                   win.bounds.size.height - h - 56.0, w, h);
+            [win addSubview:lbl];
+
+            const NSTimeInterval hold = long_duration ? 3.2 : 1.8;
+            [UIView animateWithDuration:0.20 animations:^{
+                lbl.alpha = 1.0;
+            } completion:^(BOOL) {
+                [UIView animateWithDuration:0.25 delay:hold options:UIViewAnimationOptionCurveEaseIn animations:^{
+                    lbl.alpha = 0.0;
+                } completion:^(BOOL) {
+                    [lbl removeFromSuperview];
+                }];
+            }];
+        });
+    };
+
+    dispatch.process_image = [st](uint64_t req_id, const std::string& spec_json) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            auto result = process_image_ios_impl(spec_json);
+            if (st->bridge) st->bridge->post_image_result(req_id, std::move(result));
+        });
+    };
+
+    dispatch.render_placeholder_cover = [st](uint64_t req_id, const std::string& spec_json) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            auto result = render_placeholder_cover_ios_impl(spec_json);
+            if (st->bridge) st->bridge->post_image_result(req_id, std::move(result));
+        });
+    };
+
+    dispatch.set_window_input_block = [st](bool block_touch, bool /*block_back*/, bool /*block_kb*/) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            std::lock_guard lock(st->mutex);
+            if (block_touch) {
+                if (!st->input_blocker) {
+                    UIWindow* win = find_key_window();
+                    if (!win) return;
+                    UIView* blocker = [[UIView alloc] initWithFrame:win.bounds];
+                    blocker.backgroundColor = [UIColor clearColor];
+                    blocker.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                    blocker.userInteractionEnabled = YES;
+                    [win addSubview:blocker];
+                    st->input_blocker = blocker;
+                }
+            } else if (st->input_blocker) {
+                [st->input_blocker removeFromSuperview];
+                st->input_blocker = nil;
+            }
+        });
+    };
+
+    dispatch.set_key_forwarding_enabled = [](bool) {};
+
+    bridge.bind_jni_dispatch(std::move(dispatch));
+    if (logger) {
+        logger->log(ARK_LOG_INFO, "PlatformBridge",
+                    "Bound iOS UIKit/CoreGraphics PlatformBridge (alerts, forms, toast, document picker, image)");
+    }
+}
+
+core::VfsApkAssetLister make_ios_bundle_asset_lister() {
+    return [](std::string_view prefix, bool recursive,
+              const std::function<bool(std::string_view)>& emit) {
+        if (!emit) return;
+        @autoreleasepool {
+            NSString* resRoot = NSBundle.mainBundle.resourcePath;
+            if (!resRoot || !resRoot.UTF8String) return;
+            const std::filesystem::path root(resRoot.UTF8String);
+            std::filesystem::path dir = root;
+            if (!prefix.empty()) {
+                dir /= std::string(prefix);
+            }
+            std::error_code ec;
+            if (!std::filesystem::is_directory(dir, ec) || ec) {
+                return;
+            }
+            std::vector<std::string> results;
+            auto collect_entry = [&](const std::filesystem::directory_entry& entry) {
+                std::error_code st_ec;
+                if (!entry.is_regular_file(st_ec) || st_ec) return;
+                const std::string rel = std::filesystem::relative(entry.path(), root, st_ec).generic_string();
+                if (!st_ec && !rel.empty() && rel[0] != '.') {
+                    results.push_back(rel);
+                }
+            };
+            if (recursive) {
+                for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
+                    if (ec) break;
+                    collect_entry(entry);
+                }
+            } else {
+                for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                    if (ec) break;
+                    collect_entry(entry);
+                }
+            }
+            std::sort(results.begin(), results.end());
+            for (const auto& rel : results) {
+                if (!emit(rel)) break;
+            }
+        }
+    };
+}
+
+} // namespace ark::ios
+
+#endif // __APPLE__ && __MACH__

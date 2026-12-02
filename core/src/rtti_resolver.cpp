@@ -104,13 +104,26 @@ size_t RttiResolver::build_index() {
     const uintptr_t pure_virtual_addr =
         reinterpret_cast<uintptr_t>(image_.find_exported_symbol("__cxa_pure_virtual"));
 
-    // Pass 1: Locate typeinfo objects where [ti + kPtrSize] points to a valid _ZTS string in .rodata
+    // Pass 1: Locate typeinfo objects where [ti + kPtrSize] points to a valid _ZTS string in .rodata.
+    // On Apple ARM64 (iOS Mach-O), libc++abi sets bit 63 (_LIBCXXABI_NON_UNIQUE_RTTI_BIT) on
+    // non-unique typeinfo __type_name pointers; mask it off when the unmasked target lies in rodata.
+    constexpr uintptr_t kAppleNonUniqueRttiBit =
+        (sizeof(uintptr_t) == 8) ? (uintptr_t{1} << 63) : uintptr_t{0};
     std::unordered_map<uintptr_t, std::string> ti_to_name;
     for (uintptr_t addr = relro_start + kPtrSize; addr + kPtrSize <= relro_end; addr += kPtrSize) {
         const auto target = image_.read_relro_pointer(addr);
-        if (!target || !rodata->contains_vaddr(*target)) continue;
+        if (!target) continue;
+        uintptr_t zts_addr = *target;
+        if (!rodata->contains_vaddr(zts_addr)) {
+            if (kAppleNonUniqueRttiBit != 0 && (zts_addr & kAppleNonUniqueRttiBit) != 0 &&
+                rodata->contains_vaddr(zts_addr & ~kAppleNonUniqueRttiBit)) {
+                zts_addr &= ~kAppleNonUniqueRttiBit;
+            } else {
+                continue;
+            }
+        }
 
-        const std::string_view raw = read_cstr_bounded(*rodata, *target);
+        const std::string_view raw = read_cstr_bounded(*rodata, zts_addr);
         if (auto parsed = parse_itanium_zts(raw)) {
             ti_to_name.emplace(addr - kPtrSize, std::move(*parsed));
         }

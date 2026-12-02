@@ -25,15 +25,13 @@ using bindings::GameStdStringBridge;
 using bindings::GameplayHotRebuildSignatures;
 using bindings::NativeMenuSignatures;
 
-/* ABI-exact libc++ std::string (long form) for passing read-only strings to SettingsLayerV2 */
+/* ABI-exact libc++ std::string for passing read-only strings to SettingsLayerV2 */
 struct RawHostString {
-    uint64_t capacity = 0;
-    uint64_t size = 0;
-    const char* data = nullptr;
+    GameStdString gs{};
 
     RawHostString() = default;
-    explicit RawHostString(const std::string& storage)
-        : capacity((storage.size() + 2u) | 1u), size(storage.size()), data(storage.c_str()) {}
+    explicit RawHostString(std::string_view storage) noexcept
+        : gs(GameStdString::make_borrowed(storage)) {}
 };
 
 struct RawHostVector {
@@ -45,7 +43,9 @@ struct RawHostVector {
 static_assert(sizeof(RawHostString) == 24, "Host libc++ std::string must be 24 bytes");
 static_assert(sizeof(RawHostVector) == 24, "Host libc++ std::vector must be 24 bytes");
 
-/* ABI-exact libc++ std::function storage & vtable (verified on Android arm64-v8a Build-ID 74c3213a) */
+/* ABI-exact libc++ std::function storage & vtable:
+ *  - Android ARM64: 32B SBO storage, __f_ at +0x20
+ *  - Apple iOS ARM64: 24B SBO storage, __f_ at +0x18 */
 struct NativeClosureVtable;
 struct NativeClosure {
     const NativeClosureVtable* vtable = nullptr;
@@ -56,9 +56,17 @@ struct NativeFunctionStore {
     const NativeClosureVtable* vtable = nullptr;
     void* capture = nullptr;
     void* unused0 = nullptr;
+#if !(defined(__APPLE__) && defined(__MACH__))
     void* unused1 = nullptr;
+#endif
     void* self = nullptr;
 };
+
+#if defined(__APPLE__) && defined(__MACH__)
+static_assert(offsetof(NativeFunctionStore, self) == 0x18, "Apple libc++ std::function __f_ must be at +0x18");
+#else
+static_assert(offsetof(NativeFunctionStore, self) == 0x20, "Android libc++ std::function __f_ must be at +0x20");
+#endif
 
 using NativeInvokeFn = uintptr_t (*)(NativeClosure*, uintptr_t, uintptr_t);
 using NativeTargetFn = void* (*)(NativeClosure*, void*);
@@ -410,17 +418,34 @@ bool NativeMenuService::apply_dialog_index_relocation(int32_t extra_tabs) {
         return (base_word & ~(0xFFFu << 10)) | (next_imm << 10);
     };
 
-    const uint32_t cur_w0 = shift_movz_imm(nm.auto_cal_audio_idx_orig_word, current);
-    const uint32_t cur_w1 = shift_movz_imm(nm.perf_visual_idx_orig_word, current);
-    const uint32_t cur_w2 = shift_ldr64_imm(nm.perf_visual_page_ptr_orig_word, current);
-
-    const uint32_t new_w0 = shift_movz_imm(nm.auto_cal_audio_idx_orig_word, extra_tabs);
-    const uint32_t new_w1 = shift_movz_imm(nm.perf_visual_idx_orig_word, extra_tabs);
-    const uint32_t new_w2 = shift_ldr64_imm(nm.perf_visual_page_ptr_orig_word, extra_tabs);
-
     const uintptr_t a0 = host_base_ + nm.auto_cal_audio_idx_word_rva;
     const uintptr_t a1 = host_base_ + nm.perf_visual_idx_word_rva;
     const uintptr_t a2 = host_base_ + nm.perf_visual_page_ptr_word_rva;
+
+    // Resolve pristine base instruction words from the loaded binary when available so
+    // register-allocation differences across platforms (e.g. iOS x8 vs Android x19) work seamlessly.
+    auto resolve_base_word = [&](uintptr_t addr, uint32_t fallback, bool is_ldr) -> uint32_t {
+        if (current == 0 && registry_) {
+            uint32_t live = 0;
+            if (registry_->read_pristine_bytes(addr, reinterpret_cast<uint8_t*>(&live), sizeof(live))) {
+                const bool valid = is_ldr ? ((live & 0xFFC00000u) == 0xF9400000u)
+                                          : ((live & 0xFFE00000u) == 0x52800000u);
+                if (valid) return live;
+            }
+        }
+        return fallback;
+    };
+    if (base_word_0_ == 0) base_word_0_ = resolve_base_word(a0, nm.auto_cal_audio_idx_orig_word, false);
+    if (base_word_1_ == 0) base_word_1_ = resolve_base_word(a1, nm.perf_visual_idx_orig_word, false);
+    if (base_word_2_ == 0) base_word_2_ = resolve_base_word(a2, nm.perf_visual_page_ptr_orig_word, true);
+
+    const uint32_t cur_w0 = shift_movz_imm(base_word_0_, current);
+    const uint32_t cur_w1 = shift_movz_imm(base_word_1_, current);
+    const uint32_t cur_w2 = shift_ldr64_imm(base_word_2_, current);
+
+    const uint32_t new_w0 = shift_movz_imm(base_word_0_, extra_tabs);
+    const uint32_t new_w1 = shift_movz_imm(base_word_1_, extra_tabs);
+    const uint32_t new_w2 = shift_ldr64_imm(base_word_2_, extra_tabs);
 
     const core::CodeWordChange changes[] = {{a0, cur_w0, new_w0}, {a1, cur_w1, new_w1}, {a2, cur_w2, new_w2}};
     if (!registry_ || !registry_->replace_code_words(changes)) return false;
@@ -752,7 +777,11 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
         if (void* title_lbl = btn_w.button_title_renderer()) {
             const bindings::CocosLabelView lbl(title_lbl, b);
             if (lbl.current_label_type_field() != bindings::CocosLabelView::kLabelTypeTtf) {
+#if defined(__APPLE__) && defined(__MACH__)
+                RawHostString rsys("PingFangSC-Regular");
+#else
                 RawHostString rsys("sans-serif");
+#endif
                 set_font(btn, &rsys);
                 set_fsize(btn, 39.0f);
                 const float lbl_scale = lbl.scale_x();

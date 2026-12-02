@@ -135,7 +135,11 @@ std::string rtti_name_of(const void* obj) {
     if (!vt) return {};
     const uintptr_t ti = vt[-1];
     if (!ti) return {};
-    const char* name = read_at<const char*>(reinterpret_cast<const void*>(ti), 8);
+    uintptr_t raw_name = read_at<uintptr_t>(reinterpret_cast<const void*>(ti), 8);
+    if constexpr (sizeof(uintptr_t) == 8) {
+        raw_name &= ~(uintptr_t{1} << 63); /* Strip Apple ARM64 _LIBCXXABI_NON_UNIQUE_RTTI_BIT */
+    }
+    const char* name = reinterpret_cast<const char*>(raw_name);
     if (!name) return {};
     size_t len = 0;
     while (len < 96 && name[len] != '\0') ++len;
@@ -216,15 +220,7 @@ bool read_current_token_text(void* token_stream, std::string& out_text, bool all
 }
 
 bool make_stack_game_string(bindings::GameStdString& out, std::string_view text) noexcept {
-    std::memset(&out, 0, sizeof(out));
-    if (text.size() <= bindings::GameStdString::kMaxShortLen) {
-        out.s.size_shifted = static_cast<uint8_t>(text.size() << 1);
-        std::memcpy(out.s.chars, text.data(), text.size());
-        return true;
-    }
-    out.l.cap_flag = (text.size() + 2u) | 1u;
-    out.l.size = text.size();
-    out.l.ptr = const_cast<char*>(text.data());
+    out = bindings::GameStdString::make_borrowed(text);
     return true;
 }
 

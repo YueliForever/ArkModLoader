@@ -183,9 +183,11 @@ std::optional<uintptr_t> SignatureResolver::verify_entry(const VerifiedEntry& en
     const auto size = binding->expected_bytes.size();
     const auto addr = executable_address(binding->rva, size);
     if (!addr) return std::nullopt;
-    const uint8_t* bytes = section_bytes(image_.text_section(), *addr, size);
-    if (!bytes) bytes = section_bytes(image_.plt_section(), *addr, size);
-    if (bytes && std::memcmp(bytes, binding->expected_bytes.data(), size) == 0) return addr;
+    std::array<uint8_t, 16> bytes{};
+    if (image_.read_pristine_code(*addr, bytes.data(), size) &&
+        std::memcmp(bytes.data(), binding->expected_bytes.data(), size) == 0) {
+        return addr;
+    }
     return std::nullopt;
 }
 

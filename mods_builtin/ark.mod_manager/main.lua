@@ -325,7 +325,7 @@ local function apply_topbar_brand(root)
     if not root or root == 0 then return false end
     local title_lbl = ark.ui.find_child_recursive(root, "titleLabel", 10)
     if title_lbl ~= 0 then
-        local ver = ark.get_version() or "1.1.0-alpha"
+        local ver = ark.get_version() or "1.2.0-alpha"
         ark.ui.set_text(title_lbl, "ArkModLoader " .. ver)
         return true
     end
@@ -603,7 +603,7 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
 
     local safe_mode = ark.manager.in_safe_mode()
     local mods      = ark.manager.list_mods() or {}
-    local ver       = ark.get_version() or "1.1.0-alpha"
+    local ver       = ark.get_version() or "1.2.0-alpha"
 
     -- Exact Cocos2d-x virtual-pixel visible rect across all device resolutions & aspect ratios
     local vis_ox, vis_oy, vis_w, vis_h = ark.ui.get_visible_rect()
@@ -1959,4 +1959,4 @@ ark.events.on_scene_exit(function(scene_name, root)
     end
 end)
 
-ark.log("info", "Built-in Mod Manager UI initialized (version " .. (ark.get_version() or "1.1.0-alpha") .. ")")
+ark.log("info", "Built-in Mod Manager UI initialized (version " .. (ark.get_version() or "1.2.0-alpha") .. ")")

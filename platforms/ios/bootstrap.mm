@@ -1,0 +1,77 @@
+#if defined(__APPLE__) && defined(__MACH__)
+
+#import <Foundation/Foundation.h>
+#include <os/log.h>
+
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "ark/core/loader.hpp"
+#include "host/runtime_host.hpp"
+#include "ios_runtime_config.hpp"
+
+namespace ark::ios {
+namespace {
+
+std::string resolve_ios_documents_dir() {
+    @autoreleasepool {
+        NSArray<NSString*>* paths =
+            NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+        NSString* docs = paths.firstObject ?: @"";
+        const char* utf8 = docs.UTF8String;
+        return std::string(utf8 ? utf8 : "") + "/ArkModLoader";
+    }
+}
+
+std::once_flag g_ios_init_once;
+std::unique_ptr<runtime::RuntimeHost> g_ios_host;
+
+} // namespace
+} // namespace ark::ios
+
+extern "C" {
+
+__attribute__((visibility("default")))
+const ArkHostAPI* ark_get_host_api(void) {
+    auto* loader = ark::core::ArkLoader::active_instance();
+    return loader ? &loader->host_api() : nullptr;
+}
+
+__attribute__((constructor))
+static void ark_ios_dylib_init(void) {
+    std::call_once(ark::ios::g_ios_init_once, []() {
+        const std::string base_dir = ark::ios::resolve_ios_documents_dir();
+        if (base_dir.empty()) {
+            os_log_error(OS_LOG_DEFAULT, "[ArkModLoader/iOS] Documents directory unavailable; skipping boot");
+            return;
+        }
+        ark::ios::g_ios_host = std::make_unique<ark::runtime::RuntimeHost>();
+        const auto s = ark::ios::g_ios_host->start(ark::ios::make_ios_runtime_config(base_dir));
+        os_log(OS_LOG_DEFAULT,
+               "[ArkModLoader/iOS] Ready v%{public}s: dir=%{public}s safe_mode=%d mods=%zu/%zu "
+               "quarantined=%zu modules=%zu/%zu cov=%.0f%% degraded=%zu boot_ms=%.1f "
+               "vfs=%d touch=%d dtick=%d scenes=%zu song_sel=%d telemetry=%d",
+               ARK_LOADER_VERSION,
+               base_dir.c_str(),
+               s.safe_mode ? 1 : 0,
+               s.reload.loaded,
+               s.reload.discovered,
+               s.reload.quarantined,
+               s.modules_hooked,
+               s.modules_initialized,
+               s.binding_coverage_ratio() * 100.0,
+               s.capability_graph.degraded_modules.size(),
+               static_cast<double>(s.boot_timings.total_boot_us) / 1000.0,
+               s.health("vfs") ? 1 : 0,
+               s.health("touch") ? 1 : 0,
+               s.health("director_tick") ? 1 : 0,
+               s.counter("scene_hooks"),
+               s.health("song_select") ? 1 : 0,
+               s.health("telemetry") ? 1 : 0);
+    });
+}
+
+} // extern "C"
+
+#endif // __APPLE__ && __MACH__

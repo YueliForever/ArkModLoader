@@ -43,17 +43,8 @@ using GameplayFxRootFn   = void* (*)(void* game_scene);
 struct StackGameString {
     std::string owned;
     bindings::GameStdString gs{};
-    explicit StackGameString(std::string_view sv) : owned(sv) {
-        std::memset(&gs, 0, sizeof(gs));
-        if (owned.size() <= bindings::GameStdString::kMaxShortLen) {
-            gs.s.size_shifted = static_cast<uint8_t>(owned.size() << 1);
-            if (!owned.empty()) std::memcpy(gs.s.chars, owned.data(), owned.size());
-        } else {
-            gs.l.cap_flag = (owned.size() + 2u) | 1u;
-            gs.l.size = owned.size();
-            gs.l.ptr = owned.data();
-        }
-    }
+    explicit StackGameString(std::string_view sv)
+        : owned(sv), gs(bindings::GameStdString::make_borrowed(owned)) {}
     const bindings::GameStdString* ptr() const noexcept { return &gs; }
 };
 

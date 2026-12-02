@@ -410,6 +410,237 @@ class ToolsSelfTestSuite(unittest.TestCase):
             broken = audit_sdk_static.find_broken_doc_links(tmp, docs=("README.md",))
             self.assertEqual(broken, ["README.md -> docs/missing.md"])
 
+    def test_macho_ipa_verifier_and_injector(self) -> None:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "patcher"))
+        import json
+        import plistlib
+        import zipfile
+
+        import macho_ipa
+
+        def make_synthetic_macho(
+            *,
+            filetype: int,
+            dylib_id: str = "",
+            exports: list[str] = (),
+            load_dylibs: list[str] = (),
+            rpaths: list[str] = (),
+            cryptid: int = 0,
+            add_code_sig: bool = False,
+        ) -> bytes:
+            cmds: list[bytes] = []
+            # LC_SEGMENT_64 __TEXT with 1 section __text starting at file offset 0x4000
+            seg_text = bytearray(72 + 80)
+            struct.pack_into("<II", seg_text, 0, macho_ipa.LC_SEGMENT_64, len(seg_text))
+            seg_text[8:14] = b"__TEXT"
+            struct.pack_into("<QQQQIIII", seg_text, 24, 0x100000000, 0x8000, 0, 0x8000, 5, 5, 1, 0)
+            seg_text[72:78] = b"__text"
+            seg_text[88:94] = b"__TEXT"
+            struct.pack_into("<QQI", seg_text, 104, 0x100004000, 0x100, 0x4000)
+            cmds.append(bytes(seg_text))
+
+            # __LINKEDIT starting at 0x8000
+            sig_blob = b"\xfa\xde\x0c\xc0" + b"\x00" * 60 if add_code_sig else b""
+            strtab = bytearray(b"\x00")
+            nlists = bytearray()
+            for sym in exports:
+                off = len(strtab)
+                strtab.extend(sym.encode("ascii") + b"\x00")
+                nlists.extend(struct.pack("<IBBHQ", off, macho_ipa.N_EXT | macho_ipa.N_SECT, 1, 0, 0x100004000))
+            symoff = 0x8000
+            stroff = symoff + len(nlists)
+            sigoff = stroff + len(strtab)
+            linkedit_size = len(nlists) + len(strtab) + len(sig_blob)
+
+            seg_le = bytearray(72)
+            struct.pack_into("<II", seg_le, 0, macho_ipa.LC_SEGMENT_64, 72)
+            seg_le[8:18] = b"__LINKEDIT"
+            struct.pack_into("<QQQQIIII", seg_le, 24, 0x100008000, 0x4000, 0x8000, linkedit_size, 1, 1, 0, 0)
+            cmds.append(bytes(seg_le))
+
+            # LC_UUID
+            cmds.append(struct.pack("<II", macho_ipa.LC_UUID, 24) + bytes.fromhex("00112233445566778899aabbccddeeff"))
+            # LC_BUILD_VERSION (iOS 14.0, SDK 16.5)
+            cmds.append(struct.pack("<IIIIII", macho_ipa.LC_BUILD_VERSION, 24, macho_ipa.PLATFORM_IOS, 0x000E0000, 0x00100500, 0))
+            # LC_ENCRYPTION_INFO_64 (24 bytes: cmd, cmdsize, cryptoff, cryptsize, cryptid, pad)
+            cmds.append(struct.pack("<IIIIII", macho_ipa.LC_ENCRYPTION_INFO_64, 24, 0x4000, 0x100, cryptid, 0))
+            # LC_SYMTAB
+            cmds.append(struct.pack("<IIIIII", macho_ipa.LC_SYMTAB, 24, symoff, len(exports), stroff, len(strtab)))
+            if dylib_id:
+                raw = dylib_id.encode("utf-8") + b"\x00"
+                csz = (24 + len(raw) + 7) & ~7
+                cmds.append(struct.pack("<IIIIII", macho_ipa.LC_ID_DYLIB, csz, 24, 2, 0x10000, 0x10000) + raw + b"\x00" * (csz - 24 - len(raw)))
+            for lib in load_dylibs:
+                cmds.append(macho_ipa._build_lc_load_dylib(lib))
+            for rp in rpaths:
+                cmds.append(macho_ipa._build_lc_rpath(rp))
+            if add_code_sig:
+                cmds.append(struct.pack("<IIII", macho_ipa.LC_CODE_SIGNATURE, 16, sigoff, len(sig_blob)))
+
+            cmd_blob = b"".join(cmds)
+            hdr = struct.pack("<IIIIIIII", macho_ipa.MH_MAGIC_64, macho_ipa.CPU_TYPE_ARM64, 0, filetype, len(cmds), len(cmd_blob), 0, 0)
+            out = bytearray(0x8000)
+            out[0:32] = hdr
+            out[32 : 32 + len(cmd_blob)] = cmd_blob
+            out.extend(nlists)
+            out.extend(strtab)
+            out.extend(sig_blob)
+            return bytes(out)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            loader = tmp / "libarkloader.dylib"
+            loader.write_bytes(make_synthetic_macho(
+                filetype=macho_ipa.MH_DYLIB,
+                dylib_id="@rpath/libarkloader.dylib",
+                exports=["_ark_get_host_api"],
+                load_dylibs=["/usr/lib/libc++.1.dylib"],
+            ))
+            self.assertTrue(macho_ipa.verify_loader_macho(loader, verbose=False))
+
+            ext = tmp / "libark_demo_ext.dylib"
+            ext.write_bytes(make_synthetic_macho(
+                filetype=macho_ipa.MH_DYLIB,
+                dylib_id="@rpath/libark_demo_ext.dylib",
+                exports=["_ark_mod_min_api_version", "_ark_mod_init", "_ark_mod_shutdown"],
+                load_dylibs=["/usr/lib/libc++.1.dylib"],
+            ))
+            self.assertTrue(macho_ipa.verify_extension_macho(ext, verbose=False))
+
+            bad_ext = tmp / "libark_bad_ext.dylib"
+            bad_ext.write_bytes(make_synthetic_macho(
+                filetype=macho_ipa.MH_DYLIB,
+                dylib_id="@rpath/libark_bad_ext.dylib",
+                exports=["_ark_mod_min_api_version", "_ark_mod_init", "_ark_mod_shutdown"],
+                load_dylibs=["@rpath/libarkloader.dylib"],
+            ))
+            self.assertFalse(macho_ipa.verify_extension_macho(bad_ext, verbose=False))
+
+            # Encrypted binary must be rejected
+            enc_exe = make_synthetic_macho(filetype=macho_ipa.MH_EXECUTE, cryptid=1)
+            with self.assertRaises(ValueError):
+                macho_ipa.inject_dylib_into_macho(enc_exe, "@rpath/libarkloader.dylib")
+
+            # Synthetic IPA end-to-end patch & verify
+            orig_ipa = tmp / "orig.ipa"
+            out_ipa = tmp / "patched-unsigned.ipa"
+            exe_bytes = make_synthetic_macho(filetype=macho_ipa.MH_EXECUTE, cryptid=0, add_code_sig=True)
+            plist_bytes = plistlib.dumps({
+                "CFBundleExecutable": "Arc-mobile",
+                "CFBundleIdentifier": "moe.low.arc.test",
+                "CFBundleShortVersionString": "7.3.1",
+                "CFBundleVersion": "1",
+            }, fmt=plistlib.FMT_BINARY)
+            with zipfile.ZipFile(orig_ipa, "w") as zf:
+                zf.writestr("Payload/Arc-mobile.app/Info.plist", plist_bytes)
+                zf.writestr("Payload/Arc-mobile.app/Arc-mobile", exe_bytes)
+                zf.writestr("Payload/Arc-mobile.app/_CodeSignature/CodeResources", b"stale")
+                zf.writestr("Payload/Arc-mobile.app/SC_Info/Arc-mobile.sinf", b"stale")
+
+            rc = macho_ipa.cmd_patch_ipa(orig_ipa, loader, [ext], out_ipa, enable_static_bridge=False)
+            self.assertEqual(rc, 0)
+            info = macho_ipa.inspect_ipa(out_ipa)
+            self.assertIn("@rpath/libarkloader.dylib", info["injected_dylibs"])
+            self.assertIn("@executable_path/Frameworks", info["rpaths"])
+            self.assertEqual(info["frameworks_dylibs"], ["libark_demo_ext.dylib", "libarkloader.dylib"])
+            self.assertFalse(info["has_code_signature"])
+            self.assertFalse(info["has_sc_info"])
+            self.assertTrue(info["file_sharing"])
+            self.assertTrue(info["document_browser"])
+            self.assertFalse(info["static_bridge"]["present"])
+
+            # AOT Static Bridge: ARM64 relocator + Mach-O __ARK_TEXT/__ARK_DATA injection & __LINKEDIT shift
+            reloc_plain = macho_ipa.relocate_arm64_insn(0xA9BE4FF4, 0x100004000, 0x100008000)
+            self.assertEqual(len(reloc_plain), 2)
+            self.assertEqual(reloc_plain[0], 0xA9BE4FF4)
+            reloc_b = macho_ipa.relocate_arm64_insn(0x14000010, 0x100004000, 0x100008000)
+            self.assertEqual(len(reloc_b), 1)
+            reloc_cbz = macho_ipa.relocate_arm64_insn(0xB4000181, 0x100004000, 0x100008000)
+            self.assertEqual(len(reloc_cbz), 3)
+            self.assertEqual(reloc_cbz[0], 0xB5000041)  # inverted cbnz x1, +8
+            reloc_tbz = macho_ipa.relocate_arm64_insn(0x36000108, 0x100004000, 0x100008000)
+            self.assertEqual(len(reloc_tbz), 3)
+            self.assertEqual(reloc_tbz[0], 0x37000048)  # inverted tbnz w8, #0, +8
+            reloc_bne = macho_ipa.relocate_arm64_insn(0x54000081, 0x100004000, 0x100008000)
+            self.assertEqual(len(reloc_bne), 3)
+            self.assertEqual(reloc_bne[0], 0x54000040)  # inverted b.eq +8
+
+            # Populate synthetic __TEXT code at 0x4000..0x4080 (plain inline, ADRP inline, gate, MOVZ, LDR64)
+            exe_mut = bytearray(make_synthetic_macho(
+                filetype=macho_ipa.MH_EXECUTE,
+                exports=["_main"],
+                cryptid=0,
+                add_code_sig=True,
+            ))
+            struct.pack_into("<4I", exe_mut, 0x4000, 0xA9BE4FF4, 0xA9017BFD, 0x910043FD, 0xD65F03C0)
+            struct.pack_into("<4I", exe_mut, 0x4020, 0x90000028, 0xD503201F, 0xD503201F, 0xD65F03C0)
+            struct.pack_into("<4I", exe_mut, 0x4040, 0x37000088, 0xD503201F, 0xD503201F, 0xD65F03C0)
+            struct.pack_into("<I", exe_mut, 0x4060, 0x52800021)  # mov w1, #1
+            struct.pack_into("<I", exe_mut, 0x4064, 0xF9400900)  # ldr x0, [x8, #0x10]
+
+            synth_prof = tmp / "synth-ios.profile.json"
+            synth_prof.write_text(json.dumps({
+                "schema_version": 2,
+                "profile_id": "ios-arm64-00112233",
+                "platform": "ios-arm64",
+                "arch": "arm64",
+                "build_id": "00112233445566778899aabbccddeeff",
+                "symbols": {
+                    "ChartCompile::parse_ast": {"rva": "0x4000", "bytes": bytes(exe_mut[0x4000:0x4010]).hex()},
+                    "ScorePolicy::online_eligible": {"rva": "0x4020", "bytes": bytes(exe_mut[0x4020:0x4030]).hex()},
+                    "ChartCompile::scenecontrol_gate": {"rva": "0x4040", "bytes": bytes(exe_mut[0x4040:0x4050]).hex()},
+                },
+                "code_patches": {
+                    "ChartCompile.scenecontrol_gate": {
+                        "disabled": False,
+                        "sites": [{
+                            "symbol": "ChartCompile::scenecontrol_gate",
+                            "word_offset": 0,
+                            "expected_word": "0x37000088",
+                            "replacement_word": "0x14000004",
+                        }],
+                    }
+                },
+                "data_rvas": {
+                    "NativeMenuOffsets.AutoCalAudioIdxWordRva": "0x4060",
+                    "NativeMenuOffsets.PerfVisualPagePtrWordRva": "0x4064",
+                },
+            }), encoding="utf-8")
+
+            orig_aot_ipa = tmp / "orig-aot.ipa"
+            out_aot_ipa = tmp / "patched-aot.ipa"
+            with zipfile.ZipFile(orig_aot_ipa, "w") as zf:
+                zf.writestr("Payload/Arc-mobile.app/Info.plist", plist_bytes)
+                zf.writestr("Payload/Arc-mobile.app/Arc-mobile", bytes(exe_mut))
+                zf.writestr("Payload/Arc-mobile.app/_CodeSignature/CodeResources", b"stale")
+
+            rc_aot = macho_ipa.cmd_patch_ipa(
+                orig_aot_ipa, loader, [ext], out_aot_ipa,
+                profile_path=synth_prof, enable_static_bridge=True,
+            )
+            self.assertEqual(rc_aot, 0)
+            aot_info = macho_ipa.inspect_ipa(out_aot_ipa)
+            sb = aot_info["static_bridge"]
+            self.assertTrue(sb["present"])
+            self.assertEqual(sb["inline_count"], 2)
+            self.assertEqual(sb["gate_count"], 1)
+            self.assertEqual(sb["imm_count"], 2)
+            self.assertEqual(sb["text_vmsize"], 0x4000)
+            self.assertEqual(sb["data_vmsize"], 0x4000)
+
+            # Verify shifted __LINKEDIT symtab still decodes exported symbol `_main`
+            with zipfile.ZipFile(out_aot_ipa, "r") as zf:
+                patched_exe = zf.read("Payload/Arc-mobile.app/Arc-mobile")
+            m_info = macho_ipa.inspect_macho(patched_exe)
+            self.assertIn("_main", m_info.exports)
+            self.assertIn("__ARK_TEXT", m_info.segments)
+            self.assertIn("__ARK_DATA", m_info.segments)
+            # Double-patching must fail cleanly
+            with self.assertRaises(ValueError):
+                macho_ipa.inject_static_bridge_into_macho(
+                    patched_exe, macho_ipa.load_static_bridge_plan_from_profile(synth_prof)
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `1.1.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构，部分边界与平台适配（尤其是 iOS，目前为**待支持**）仍在演进中。
+> 注：本项目处于 `1.2.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
 
 ## 一、四层单向依赖结构
 
@@ -22,7 +22,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 │  核心底层库 (core/)：ark_loader (编排/句柄表/补丁) + ark_fabric (通用原语)      │
 │  RttiResolver · SignatureResolver · Arm64Trampoline · HookRegistry · VFS   │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  宿主游戏进程：libcocos2dcpp.so (Cocos2d-x 3.12) + libfmodProvider.so       │
+│  宿主游戏进程：Android libcocos2dcpp.so + libfmodProvider.so / iOS Arc-mobile │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -38,18 +38,23 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ## 二、核心底层库 (`core/`)
 
 ### 1. Itanium RTTI 与虚表解析 (`RttiResolver`)
-- 读取内存映像中的 ELF64 节区（Mach-O 解析代码暂为占位，iOS 目前**待支持**），解析 Itanium C++ ABI 的 `__class_type_info` / `__si_class_type_info` / `__vmi_class_type_info` 信息与虚表指针数组。
+- 同时支持 Android ELF64 节区与 iOS Mach-O 节区（兼容 7.3.1+ `__DATA_CONST,__const` 与 6.15.0 `__DATA,__const`，并自动屏蔽 Apple ARM64 `libc++abi` 非唯一 RTTI 名称指针的 bit 63 标志位 `_LIBCXXABI_NON_UNIQUE_RTTI_BIT`），解析 Itanium C++ ABI 的 `__class_type_info` / `__si_class_type_info` / `__vmi_class_type_info` 信息与虚表指针数组。
 - 对多继承次虚表检查 `offset_to_top` 与 thunk 调整偏移，降低跨版本虚表误判风险。
 
 ### 2. 签名校验与 Hook 链 (`SignatureResolver` & `NativeHookRegistry`)
 - **序言校验**：非虚函数绑定项（`VerifiedEntry`）记录 16 字节预期序言或掩码，安装前比对目标地址字节；不匹配时跳过挂钩并降级对应功能。
-- **挂钩优先级**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式，尽量减少对可执行代码页的直接修改。
-- **AArch64 内联跳板 (`Arm64TrampolineBuilder`)**：需要内联 Hook 时生成 16 字节跳转与间接分派桩，对原始序言中常见的 `ADRP`、`ADR`、`B`、`BL`、`CBZ`/`CBNZ`、`TBZ`/`TBNZ` 指令做重定位。
+- **挂钩优先级与 iOS W^X 安全（VTable + AOT 静态桥接）**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式。在免越狱 iOS 上，`IosHookBackend` 始终支持通过 Mach `vm_protect(VM_PROT_READ | VM_PROT_WRITE)`（回退 `VM_PROT_COPY`）修补数据页虚表槽；当主程序经 `ark_patcher.py patch-ipa` 离线注入 **AOT 静态桥接段**（位于 `__LINKEDIT` 之前、16KB 页对齐的 `__ARK_TEXT` `r-x` 静态分派桩段与 `__ARK_DATA` `rw-` 原子控制表段，`core/include/ark/core/ios_static_bridge.hpp`）时，`IosHookBackend` 自动启用 `InlineCode`（`hook_inline_indirect`）与 `replace_code_words`，所有内联 Hook 链切换、4 处门控补丁与 3 处 `NativeMenuService` 动态立即数重定位均通过读写 `__ARK_DATA` 原子槽完成，全程不写入任何可执行代码页、不申请 RWX 内存、无需 dyld rebase 修正；`MachOBinaryImage` 同步覆写 `read_pristine_code()` 与 `read_effective_code_word()` 以向 `SignatureResolver`/`NativeHookRegistry`/`CodePatchService` 透明还原原始序言。若未注入静态桥接段，运行时自动无痛回退至纯 VTable 模式。
+- **AArch64 内联跳板 (`Arm64TrampolineBuilder`)**：Android 平台需要内联 Hook 时生成 16 字节跳转与间接分派桩，对原始序言中常见的 `ADRP`、`ADR`、`B`、`BL`、`CBZ`/`CBNZ`、`TBZ`/`TBNZ` 指令做重定位。
 - **多 Hook 串联**：支持多个模块按优先级挂载到同一 Hook 点，并在卸载时摘除。
 
 ### 3. 虚拟文件系统 (`VirtualFileSystem`) 与 `ModBus`
-- `VfsHookService` 挂钩 `cocos2d::FileUtilsAndroid` 虚表槽，按优先级与作用域把逻辑路径映射到宿主文件；提供 `read_original_string` 读取原包文本，供曲库合并等逻辑使用。
+- `VfsHookService` 在 Android 上挂钩 `cocos2d::FileUtilsAndroid`、在 iOS 上通过 `rtti_aliases.file_utils` 自动挂钩 `cocos2d::FileUtilsApple` 虚表槽，按优先级与作用域把逻辑路径映射到宿主文件；提供 `read_original_string` 读取原包文本，供曲库合并等逻辑使用。
 - `ModBus` 负责进程内版本化 C-ABI 接口表注册与二进制事件分发（检查 `type_tag` 与 `struct_size`）。
+
+### 4. 平台桥接与 ABI 适配 (`platforms/android/` & `platforms/ios/`)
+- **Android**：提供 JNI HAL、`HttpURLConnection` 传输、SAF/Dialog/Toast/Bitmap 平台桥接与 `lib*.so` 扩展加载。
+- **iOS**：提供 Mach-O `IBinaryImage`、`IosHookBackend`、滚动文件日志（`Documents/ArkModLoader/logs/arkloader.log`）、`NSURLSession` 传输（手动重定向校验与官方域名隔离）、UIKit/CoreGraphics 平台桥接（`UIAlertController` / 悬浮 Toast / `UIDocumentPickerViewController` / 图片缩放与占位封面）、`NSBundle` 资源枚举以及 `@rpath/lib*.dylib` 扩展加载。
+- **Apple ARM64 `libc++` ABI 兼容**：`GameStdString` 自动按平台切换 Android 默认布局与 Apple 交替布局（`_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT`）；UI 闭包桩自动适配 Apple 32 字节 `std::function`（`__f_` 位于 `+0x18`），iOS Profile 精确反映 `Node`/`Widget`/`Text`/`Button` 子类偏移前移与 `GLViewImpl` 虚表 `+1` 偏移。
 
 ### 4. 崩溃记录 (`CrashBreadcrumb`)
 - 使用固定大小原子槽位记录当前执行阶段（避免在信号处理器内分配堆内存或加锁），在发生 `SIGSEGV`/`SIGABRT` 时写入 `ARKCRASH1` 记录，供下次启动时由 `CrashGuard` 识别和隔离故障 Mod。

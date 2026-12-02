@@ -73,7 +73,7 @@ from rtti_dumper.binding_relocation import (  # noqa: E402
     game_model_delegate_slot_targets,
     verify_game_model_delegate_thunks,
 )
-from rtti_dumper.dump_rtti import Elf64AArch64Analyzer  # noqa: E402
+from rtti_dumper.dump_rtti import Elf64AArch64Analyzer, open_binary_analyzer  # noqa: E402
 from rtti_dumper.function_relocation import FunctionIndex, FunctionRelocator  # noqa: E402
 from rtti_dumper.layout_relocation import (  # noqa: E402
     recover_aligned_struct_offsets,
@@ -186,13 +186,13 @@ def _affected_vtable_slot_keys(
     return affected
 
 
-def local_references() -> dict[str, tuple[pathlib.Path, pathlib.Path]]:
+def local_references(platform: str = "android-arm64") -> dict[str, tuple[pathlib.Path, pathlib.Path]]:
     binaries = discover_local_so_by_build_id()
     references = {}
     for path in discover_profile_paths():
         profile = json.loads(path.read_bytes())
         build_id = profile.get("build_id", "").lower()
-        if profile.get("platform") == "android-arm64" and build_id in binaries:
+        if profile.get("platform") == platform and build_id in binaries:
             require_reviewed_profile(profile)
             references[build_id] = path, binaries[build_id]
     return references
@@ -211,18 +211,19 @@ def select_reference(
     cached_indexes: dict[str, FunctionIndex] | None = None,
 ) -> ReferenceSelection | None:
     """Rank local reviewed builds by corroborated bindings and then by RTTI distance."""
-    target = Elf64AArch64Analyzer(new_so)
+    target = open_binary_analyzer(new_so)
+    target_platform = "ios-arm64" if type(target).__name__.startswith("MachO") else "android-arm64"
     target_classes = target.extract_rtti_vtables()
     cached_indexes = cached_indexes or {}
     target_index = cached_indexes.get(target.get_build_id())
     best_rank = None
     best = None
     votes: dict[str, dict[str, int]] = {}
-    for build_id, (profile, old_so) in sorted(local_references().items()):
+    for build_id, (profile, old_so) in sorted(local_references(target_platform).items()):
         if build_id == target.get_build_id():
             continue
         source_index = cached_indexes.get(build_id)
-        reference = source_index.elf if source_index is not None else Elf64AArch64Analyzer(old_so)
+        reference = source_index.elf if source_index is not None else open_binary_analyzer(old_so)
         if reference.same_loaded_image(target):
             return ReferenceSelection(profile, old_so, None, {})
         old_classes = reference.extract_rtti_vtables()
@@ -289,17 +290,17 @@ def analyze_upgrade(
     if int(base_profile.get("schema_version", 0)) != 2:
         raise ValueError(f"Base profile {base_profile_path} must use schema_version 2")
 
-    new_elf = function_indexes[1].elf if function_indexes else Elf64AArch64Analyzer(new_so)
+    new_elf = function_indexes[1].elf if function_indexes else open_binary_analyzer(new_so)
     new_build_id = new_elf.get_build_id().lower()
     if len(new_build_id) < 16:
-        raise ValueError(f"Target ELF {new_so} missing valid GNU Build-ID")
+        raise ValueError(f"Target binary {new_so} missing valid Build-ID / LC_UUID")
     new_sha256 = _sha256_hex(new_elf.data)
     new_vtables = new_elf.extract_rtti_vtables()
     new_report = new_elf.build_report(curated_only=False, include_vfuncs=False)
 
     old_elf = function_indexes[0].elf if function_indexes else None
     if old_elf is None and old_so is not None:
-        old_elf = Elf64AArch64Analyzer(old_so)
+        old_elf = open_binary_analyzer(old_so)
     old_source, old_counts, old_specials = _load_old_rtti_counts(
         base_profile_path, old_elf, old_rtti_json, base_profile["build_id"].lower()
     )
@@ -841,7 +842,7 @@ def benchmark_relocation(out_dir: pathlib.Path, *, auto_reference: bool = False)
     if len(references) < 2:
         raise ValueError("Benchmark needs at least two reviewed Android Profile / local ELF pairs")
     results = []
-    indexes = {build_id: FunctionIndex(Elf64AArch64Analyzer(binary)) for build_id, (_, binary) in references.items()}
+    indexes = {build_id: FunctionIndex(open_binary_analyzer(binary)) for build_id, (_, binary) in references.items()}
     for target_id, (target_profile, target_so) in sorted(references.items()):
         if auto_reference:
             selection = select_reference(target_so, use_function_evidence=True, cached_indexes=indexes)
@@ -990,11 +991,11 @@ def finalize_upgrade(
     if cp_errs:
         raise ValueError("code_patches validation failed: " + "; ".join(cp_errs))
 
-    elf = Elf64AArch64Analyzer(so_path)
+    elf = open_binary_analyzer(so_path)
     actual_build_id = elf.get_build_id().lower()
     if len(actual_build_id) < 16 or actual_build_id != str(profile.get("build_id", "")).lower():
         raise ValueError(
-            f"Target ELF Build-ID '{actual_build_id}' != profile build_id '{profile.get('build_id')}'"
+            f"Target binary Build-ID/UUID '{actual_build_id}' != profile build_id '{profile.get('build_id')}'"
         )
 
     inline_syms = _inline_hooked_symbols()
@@ -1519,7 +1520,7 @@ def main() -> int:
         function_indexes = None
         reference_votes = None
         if source_profile is None and old_so is not None:
-            source_id = Elf64AArch64Analyzer(old_so).get_build_id()
+            source_id = open_binary_analyzer(old_so).get_build_id()
             source_profile = next(
                 (path for path in discover_profile_paths() if json.loads(path.read_bytes())["build_id"].lower() == source_id),
                 None,

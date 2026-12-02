@@ -16,6 +16,13 @@ namespace ark::runtime {
 inline const std::vector<std::string>& resolve_system_cjk_font_candidates() {
     static const std::vector<std::string> kResolved = []() -> std::vector<std::string> {
         static constexpr const char* kCandidates[] = {
+#if defined(__APPLE__) && defined(__MACH__)
+            "/System/Library/Fonts/LanguageSupport/PingFang.ttc",
+            "/System/Library/Fonts/Core/PingFang.ttc",
+            "/System/Library/Fonts/CoreUI/PingFang.ttc",
+            "/System/Library/Fonts/CoreAddition/HiraginoSans-W3.ttc",
+            "/System/Library/Fonts/Core/Helvetica.ttc",
+#else
             "/system/fonts/NotoSansSC-Regular.otf",
             "/system/fonts/NotoSansSC-Regular.ttf",
             "/system/fonts/SourceHanSansSC-Regular.otf",
@@ -25,6 +32,7 @@ inline const std::vector<std::string>& resolve_system_cjk_font_candidates() {
             "/system/fonts/NotoSansCJKsc-Regular.ttf",
             "/system/fonts/NotoSansCJK-Regular.ttc",
             "/system/fonts/DroidSansFallback.ttf",
+#endif
         };
         std::vector<std::string> found;
         std::error_code ec;

@@ -61,7 +61,11 @@ std::string_view type(const void* object) {
     if (!object) return {};
     const auto* table = read<const uintptr_t*>(object, 0);
     if (!table || !table[-1]) return {};
-    const auto* name = read<const char*>(reinterpret_cast<const void*>(table[-1]), 8);
+    uintptr_t raw_name = read<uintptr_t>(reinterpret_cast<const void*>(table[-1]), 8);
+    if constexpr (sizeof(uintptr_t) == 8) {
+        raw_name &= ~(uintptr_t{1} << 63); /* Strip Apple ARM64 _LIBCXXABI_NON_UNIQUE_RTTI_BIT */
+    }
+    const auto* name = reinterpret_cast<const char*>(raw_name);
     return name ? std::string_view(name) : std::string_view{};
 }
 

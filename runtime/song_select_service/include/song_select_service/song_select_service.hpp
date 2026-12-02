@@ -149,6 +149,7 @@ public:
 
     /* Lifecycle hooks invoked from SceneLifecycleService */
     void attach_scene(void* scene_ptr, ArkNodeHandle root_handle);
+    void mark_scene_initialized(void* scene_ptr);
     void detach_scene(void* scene_ptr);
     [[nodiscard]] bool is_scene_active() const override;
 
@@ -171,6 +172,7 @@ public:
     [[nodiscard]] bool is_pack_list_visible() const;
 
     /* Selection inspection & programmatic control */
+    void poll_live_selection();
     [[nodiscard]] SongSelectionState current_selection() const;
     bool select_pack(std::string_view pack_id);
     [[nodiscard]] std::string selected_pack() const override;

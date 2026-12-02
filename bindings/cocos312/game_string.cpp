@@ -47,9 +47,13 @@ bool GameStdStringBridge::init_from_view(GameStdString* uninit_dst, std::string_
     }
 
     if (value.size() <= GameStdString::kMaxShortLen) {
-        uninit_dst->s.size_shifted = static_cast<uint8_t>(value.size() << 1);
         std::memcpy(uninit_dst->s.chars, value.data(), value.size());
         uninit_dst->s.chars[value.size()] = '\0';
+#if defined(__APPLE__) && defined(__MACH__)
+        uninit_dst->s.size_and_flag = static_cast<uint8_t>(value.size());
+#else
+        uninit_dst->s.size_shifted = static_cast<uint8_t>(value.size() << 1);
+#endif
         return true;
     }
 

@@ -91,7 +91,11 @@ std::string rtti_name_of(const void* obj) {
     if (!vt) return {};
     const uintptr_t ti = vt[-1];
     if (!ti) return {};
-    const char* name = read_mem<const char*>(reinterpret_cast<const void*>(ti), 8);
+    uintptr_t raw_name = read_mem<uintptr_t>(reinterpret_cast<const void*>(ti), 8);
+    if constexpr (sizeof(uintptr_t) == 8) {
+        raw_name &= ~(uintptr_t{1} << 63); /* Strip Apple ARM64 _LIBCXXABI_NON_UNIQUE_RTTI_BIT */
+    }
+    const char* name = reinterpret_cast<const char*>(raw_name);
     if (!name) return {};
     size_t len = 0;
     while (len < 96 && name[len] != '\0') ++len;

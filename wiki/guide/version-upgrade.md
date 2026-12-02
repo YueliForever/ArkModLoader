@@ -1,11 +1,12 @@
 # Arcaea 版本升级流程
 
-当 Arcaea 发布新版本（`libcocos2dcpp.so` 产生新的 GNU Build-ID）时，可以通过仓库中的 `analyze → 人工反汇编复核 → finalize` 流程协助迁移 `BindingProfile`。
+当 Arcaea 发布新版本（Android `libcocos2dcpp.so` 产生新的 GNU Build-ID，或 iOS `Arc-mobile` 产生新的 Mach-O `LC_UUID`）时，可以通过仓库中的 `analyze → 人工反汇编复核 → finalize` 流程协助迁移 `BindingProfile`（`tools/rtti_dumper/` 与 `tools/upgrade_game_version.py` 均已自动识别 ELF64 与 Mach-O ARM64 二进制）。
 
 ::: danger 合规与安全提示
-1. 切勿将专有游戏二进制（`libcocos2dcpp.so`、`*.apk`）提交到 Git 仓库（本地请放在已忽略的 `Others/game_binaries/`）。
+1. 切勿将专有游戏二进制（`libcocos2dcpp.so`、`Arc-mobile`、`*.apk`、`*.ipa`）提交到 Git 仓库（本地请放在已忽略的 `Others/game_binaries/`）。
 2. 提交至 `bindings/profiles/*.facts.json` 的事实快照不包含原始机器码或反汇编指令，仅保留结构计数、RTTI 类名、虚表槽位数与单向 SHA-256 摘要。
 3. 每次升级都需要复核 `GameResultScene` 子类、`ResultPanel::build*`、`ScorePolicy::online_eligible` 与 `ResultData::not_saved`，避免新增模式绕过 `OnlineSyncIsolator`。
+4. **iOS 迁移提示**：iOS 新版本之间请以已有 `ios-arm64-*.profile.json` 作为 `--base-profile`（`Mach-O -> Mach-O` 同编译器 ABI 指纹重定位率极高），并保持免越狱 `code_patches` 为 `disabled: true`。
 :::
 
 ---

@@ -1226,7 +1226,7 @@ bool FmodAudioService::play_sfx_file(std::string_view path, bool loop, float vol
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.play_sfx || path.empty()) return false;
     std::string owned(path);
-    const float v = std::isfinite(volume) ? std::clamp(volume, 0.0f, 2.0f) : 1.0f;
+    const float v = std::isfinite(volume) ? std::clamp(volume, 0.0f, 4.0f) : 1.0f;
     try {
         // The provider's playSFX looks up `path` via std::map::at().
         // auto-preload once if not yet seen so un-preloaded custom/SpecialScene SFX never abort.
@@ -1294,7 +1294,7 @@ bool FmodAudioService::set_sfx_volume(std::string_view path, float volume) {
     if (!prov || !provider_api_.set_sfx_volume || path.empty() || !std::isfinite(volume)) return false;
     std::string owned(path);
     try {
-        provider_api_.set_sfx_volume(prov, owned.c_str(), std::clamp(volume, 0.0f, 2.0f));
+        provider_api_.set_sfx_volume(prov, owned.c_str(), std::clamp(volume, 0.0f, 4.0f));
         return true;
     } catch (...) {
         return false;
