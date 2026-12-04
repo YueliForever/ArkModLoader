@@ -195,22 +195,22 @@ python tools/patcher/ark_patcher.py build-bridge-dex --with-updater --out build/
 
 # 2. 打包发布清单与 Ed25519 签名（--copy-artifacts 会把全部可发布文件复制到 dist/artifacts/）
 python tools/release_packager.py build `
-  --version 1.2.1 `
-  --channel stable `
-  --notes "Bug fixes and 7.3.1 profile update" `
-  --base-url https://releases.example.org/v1.2.1 `
+  --version 2.6.0-alpha `
+  --channel beta `
+  --notes "2.6.0-alpha release with Android 0400 private DCL and iOS CS_DEBUGGED adaptive mode" `
+  --base-url https://releases.example.org/v2.6.0-alpha `
   --android-build-dir build/android-arm64 `
   --ios-build-dir build/ios-arm64-cross `
   --bridge-dex build/ark_platform_bridge.dex `
-  --out-dir ./dist/v1.2.1 `
+  --out-dir ./dist/v2.6.0-alpha `
   --key ./release_keys/community-release-v1.priv.json `
   --copy-artifacts
 
 # 3. 本地自检清单签名与所有产物 SHA-256
 python tools/release_packager.py verify `
-  ./dist/v1.2.1/release-manifest.json `
+  ./dist/v2.6.0-alpha/release-manifest.json `
   --pubkey ./release_keys/community-release-v1.pub.json `
-  --artifacts-dir ./dist/v1.2.1/artifacts
+  --artifacts-dir ./dist/v2.6.0-alpha/artifacts
 ```
 
 ::: warning 内置合规护栏
@@ -223,15 +223,15 @@ python tools/release_packager.py verify `
 
 #### 方案 A：GitHub Releases（零成本推荐）
 
-1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v1.2.1` 重新执行 `build`。
-2. 创建 Tag `v1.2.1` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v1.2.1/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
+1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v2.6.0-alpha` 重新执行 `build`。
+2. 创建 Tag `v2.6.0-alpha` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v2.6.0-alpha/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
 3. 客户端 `manifest_url` 填写：
    `https://github.com/<owner>/<repo>/releases/latest/download/release-manifest.json`
    （如需加速下载，可在客户端选填社区自建的 HTTPS 镜像前缀 `mirror_url`）。
 
 #### 方案 B：自托管 Nginx / Caddy / 对象存储（R2 / S3 / OSS）
 
-将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v1.2.1/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
+将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v2.6.0-alpha/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
 
 Nginx 参考配置：
 

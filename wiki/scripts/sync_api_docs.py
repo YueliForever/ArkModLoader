@@ -218,8 +218,8 @@ end)
 C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
     {
         "file": "c-abi-host.md",
-        "title": "C-ABI v2.0：宿主内核接口表 (8 表)",
-        "intro": "ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。",
+        "title": "C-ABI v2.0：宿主内核接口表 (11 表)",
+        "intro": "ArkModLoader 核心层导出的 11 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 Shadow VTable、同步 Dispatch、Event v2、VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。",
         "domains": [
             "core",
             "host_vfs",
@@ -642,7 +642,7 @@ def main() -> int:
     _, domains = load_all_idl()
     ns_map = collect_lua_namespaces(domains)
 
-    # Verify all 44 Lua namespaces are covered by LUA_PAGE_GROUPS
+    # Verify all Lua namespaces are covered by LUA_PAGE_GROUPS
     covered_ns = {ns for g in LUA_PAGE_GROUPS for ns in g["namespaces"]}
     missing_ns = sorted(set(ns_map.keys()) - covered_ns)
     if missing_ns:

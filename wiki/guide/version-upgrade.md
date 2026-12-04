@@ -6,7 +6,7 @@
 1. 切勿将专有游戏二进制（`libcocos2dcpp.so`、`Arc-mobile`、`*.apk`、`*.ipa`）提交到 Git 仓库（本地请放在已忽略的 `Others/game_binaries/`）。
 2. 提交至 `bindings/profiles/*.facts.json` 的事实快照不包含原始机器码或反汇编指令，仅保留结构计数、RTTI 类名、虚表槽位数与单向 SHA-256 摘要。
 3. 每次升级都需要复核 `GameResultScene` 子类、`ResultPanel::build*`、`ScorePolicy::online_eligible` 与 `ResultData::not_saved`，避免新增模式绕过 `OnlineSyncIsolator`。
-4. **iOS 迁移提示**：iOS 新版本之间请以已有 `ios-arm64-*.profile.json` 作为 `--base-profile`（`Mach-O -> Mach-O` 同编译器 ABI 指纹重定位率极高），并保持免越狱 `code_patches` 为 `disabled: true`。
+4. **iOS 迁移提示**：iOS 新版本之间请以已有 `ios-arm64-*.profile.json` 作为 `--base-profile`（`Mach-O -> Mach-O` 同编译器 ABI 指纹重定位率极高）；若目标版本采用 **AOT 静态桥接**（如 7.3.1 的 `ios-arm64-e0598f23`），4 项 `code_patches` 将以 AOT 门控位点启用，仅纯 VTable 回退模式（无静态桥接）需保持 `code_patches` 为 `disabled: true`。
 :::
 
 ---
@@ -26,7 +26,7 @@ python tools/upgrade_game_version.py analyze `
 
 脚本会产出 `MIGRATION_REPORT.md` 与草稿 Profile，主要步骤包括：
 - **RTTI Diff**：对比新旧版本的类与虚表槽位数变化。
-- **`.eh_frame` 函数边界与指纹重定位**。结合指令指纹、调用图、动态符号、字符串引用与虚表槽重定位命名符号。无法唯一确认的条目会写入 `review_required` 清单，等待人工核实。
+- **`.eh_frame` 函数边界与重定位 2.0 联合评分**。结合规范化 ARM64 控制流、RTTI 继承图、虚表邻居、调用图、动态符号、字符串及浮点引用重定位命名符号；出现多个合格候选时自动保持 `disabled: true` 并在报告中记录 `disabled_reason`，无法唯一确认的条目写入 `review_required` 清单等待人工核实。打包阶段亦可直接传 `--auto-adapt` 自动产出并捆绑保守适配 Profile。
 - **虚表槽与结构体偏移推导**：沿对齐方法比对旧/新指令偏移差，出现冲突时拒收并要求人工确认。
 - **`code_patches` 检查与模块绑定预检**：检查各模块及扩展所需的绑定键状态。
 

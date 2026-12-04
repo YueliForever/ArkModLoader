@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arkmodloader-tools"
-version = "1.5.0"
-description = "ArkModLoader offline binary analysis, binding migration, APK/IPA patcher, sprite atlas packer, and unified ark CLI"
+version = "2.6.0"
+description = "ArkModLoader offline binary analysis, binding migration, APK/IPA patcher, sprite atlas packer, Wasm build helpers, and unified ark CLI"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -31,6 +31,7 @@ py-modules = [
     "sprite_atlas",
     "upgrade_game_version",
     "validate_schemas",
+    "wasm_project",
 ]
 
 [tool.setuptools.packages.find]

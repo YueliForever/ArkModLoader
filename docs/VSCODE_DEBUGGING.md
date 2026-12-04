@@ -56,8 +56,8 @@ Inspector 使用设计坐标。树和命中结果提供节点句柄、语义 ID 
 
 ```bash
 adb forward tcp:24680 tcp:24680
-# 方式 A：通过 adb 从应用私有目录拉取令牌（debuggable 包）或直接从 Mod Manager UI 读取
-adb shell run-as moe.low.arc cat files/ipc_pairing_token.txt > ipc_pairing_token.txt
+# 方式 A：通过 adb 从应用私有目录拉取令牌（默认改包名 gem.arc.aml / 国服 gem.arc.aml.cn；保留原包名则为 moe.low.arc）或直接从 Mod Manager UI 读取
+adb shell run-as gem.arc.aml cat files/ipc_pairing_token.txt > ipc_pairing_token.txt
 ```
 
 3. 使用零依赖 CLI 工具 [`tools/ipc_client/ark_dev_cli.py`](../tools/ipc_client/ark_dev_cli.py)（支持 `--token`、`--token-file`、`ARK_IPC_TOKEN`、`ARK_IPC_TOKEN_FILE` 与 `--mod-scope`）：

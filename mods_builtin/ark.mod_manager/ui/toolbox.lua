@@ -56,6 +56,15 @@ function M.render(ctx)
 
     local insp_active = inspector.is_active()
     local perf_active = perf_monitor.is_active()
+    local sec_status  = (ark.manager and ark.manager.platform_security_status)
+        and ark.manager.platform_security_status() or nil
+    local dcl_allowed = (sec_status and sec_status.allow_unbundled_native_extensions == true)
+        or ((ark.manager and ark.manager.allow_unbundled_native_extensions)
+            and ark.manager.allow_unbundled_native_extensions() == true) or false
+    local dcl_avail   = sec_status and sec_status.private_dcl_available == true or false
+    local dcl_staged  = sec_status and (tonumber(sec_status.staged_dcl_count) or 0) or 0
+    local ios_dbg     = sec_status and sec_status.ios_cs_debugged == true or false
+    local ios_mode    = sec_status and tostring(sec_status.ios_execution_mode or "standard") or "standard"
     local tex_stats   = (ark.ui and ark.ui.get_texture_stats) and ark.ui.get_texture_stats() or nil
     local tex_mb      = tex_stats and string.format("%.1f", (tonumber(tex_stats.total_bytes) or 0) / (1024.0 * 1024.0)) or "0.0"
     local tex_cnt     = tex_stats and (tonumber(tex_stats.texture_count) or 0) or 0
@@ -237,6 +246,53 @@ function M.render(ctx)
                 if ark.scenes and ark.scenes.purge_caches then pcall(ark.scenes.purge_caches) end
                 state.status_text = string.format("已清理 %d 项未引用纹理并触发纹理缓存回收", evicted)
                 ctx.rebuild_panel(true)
+            end,
+        },
+        {
+            title = "允许未内置签名原生扩展（高风险）",
+            sub   = dcl_avail
+                and (dcl_allowed
+                    and string.format("已开启 · Android 0400 只读私有 DCL（已缓存 %d 份 Ed25519 签名库，需重启生效）", dcl_staged)
+                    or "已关闭（默认安全）· 开启后允许加载可信 Ed25519 签名 .amod 中的 lib*.so（锁定 0400 只读）")
+                or (ios_dbg
+                    and string.format("当前平台运行态：%s（已探测 iOS CS_DEBUGGED 自适应模式）", ios_mode)
+                    or string.format("当前平台运行态：%s（仅 Android 应用私有目录支持 0400 DCL）", ios_mode)),
+            col   = dcl_allowed and common.COL_BADGE_WARN or common.COL_BADGE_CORE,
+            btn   = dcl_allowed and "关闭授权" or "开启授权",
+            style = dcl_allowed and "danger" or "secondary",
+            run   = function()
+                if not (ark.manager and ark.manager.set_allow_unbundled_native_extensions) then
+                    state.status_text = "当前宿主不支持私有 DCL 授权开关"
+                    ctx.rebuild_panel(true)
+                    return
+                end
+                local apply_toggle = function(next_val)
+                    local ok, err = ark.manager.set_allow_unbundled_native_extensions(next_val)
+                    if ok then
+                        state.status_text = next_val
+                            and "已开启未内置签名原生扩展授权（0400 只读 DCL），重启游戏后生效"
+                            or "已关闭未内置签名原生扩展授权，重启游戏后生效"
+                    else
+                        state.status_text = "保存授权失败: " .. common.truncate_str(err or "未知错误", 40)
+                    end
+                    ctx.rebuild_panel(true)
+                end
+                if not dcl_allowed and ark.platform and ark.platform.show_confirm then
+                    ark.platform.show_confirm(
+                        "高风险授权确认",
+                        "开启后将允许从应用私有目录（0400 只读）加载通过 Ed25519 签名与 SHA-256 校验的未内置原生 .so 扩展。原生代码不受 Lua/Wasm 沙盒隔离，仅在完全信任发布者时开启。是否继续？",
+                        "确认开启", "取消",
+                        function(accepted)
+                            if accepted then
+                                apply_toggle(true)
+                            else
+                                state.status_text = "已取消开启未内置签名原生扩展授权"
+                                if state.panel_open then ctx.rebuild_panel(true) end
+                            end
+                        end)
+                else
+                    apply_toggle(not dcl_allowed)
+                end
             end,
         },
         {

@@ -13,6 +13,7 @@ function(ark_define_infra_libraries)
             runtime/data/amod_package.cpp
             runtime/data/atomic_document_store.cpp
             runtime/data/package_repackager.cpp
+            runtime/data/private_native_dcl.cpp
             runtime/data/zip_archive.cpp
         PUBLIC_LINKS ark_fabric
         EXTRA_LINKS ark_miniz

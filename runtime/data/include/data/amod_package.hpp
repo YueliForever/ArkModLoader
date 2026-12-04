@@ -101,6 +101,8 @@ struct AmodVerificationResult {
     std::string publisher;
     std::string key_id;
     std::string package_sha256;
+    std::string raw_package_json;
+    std::string raw_signature_json;
     AmodPackageMetadata metadata;
     std::vector<std::string> high_risk_permissions;
     std::string error;

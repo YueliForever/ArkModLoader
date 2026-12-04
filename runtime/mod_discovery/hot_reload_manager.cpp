@@ -20,6 +20,7 @@
 #include "ark/core/result.hpp"
 #include "data/amod_package.hpp"
 #include "data/atomic_document_store.hpp"
+#include "data/private_native_dcl.hpp"
 #include "data/zip_archive.hpp"
 #include "host/native_extension_lifecycle.hpp"
 #include "host/registry_port.hpp"
@@ -803,6 +804,7 @@ void HotReloadManager::evaluate_manifest_gate(const core::ModManifest& m,
 void HotReloadManager::load_toggle_overrides_locked() {
     toggle_overrides_.clear();
     granted_consents_.clear();
+    allow_unbundled_native_extensions_ = false;
     if (b_.state_file_path.empty()) return;
 
     const auto doc = data::load_versioned_document(
@@ -821,6 +823,10 @@ void HotReloadManager::load_toggle_overrides_locked() {
                     if (mask != 0) granted_consents_[id] = mask;
                 }
             }
+        }
+        if (const auto* allow_dcl = doc.payload.find("allow_unbundled_native_extensions");
+            allow_dcl && allow_dcl->is_bool()) {
+            allow_unbundled_native_extensions_ = allow_dcl->as_bool();
         }
         return;
     }
@@ -876,6 +882,8 @@ PersistenceResult HotReloadManager::save_toggle_overrides_locked() const {
     core::json::JsonObject root;
     root.emplace_back("enabled", core::json::JsonVal{std::move(enabled_obj)});
     root.emplace_back("consents", core::json::JsonVal{std::move(consents_obj)});
+    root.emplace_back("allow_unbundled_native_extensions",
+                      core::json::JsonVal{allow_unbundled_native_extensions_});
     std::string error;
     if (!data::save_versioned_document(
             fs::path(b_.state_file_path), "mods_state", /*schema_version=*/1,
@@ -1000,6 +1008,8 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     bool server_is_official = true;
     SandboxChangedCallback sb_cb;
 
+    bool allow_unbundled_native = false;
+    std::vector<AmodTrustedPublisher> trusted_pubs_copy;
     {
         std::lock_guard lock(mutex_);
         prev_user_mounted = mounted_user_mod_ids_;
@@ -1013,8 +1023,13 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         active_native = active_native_mods_;
         edit_mods_copy = high_risk_edit_mods_;
         server_is_official = server_is_official_;
+        allow_unbundled_native = allow_unbundled_native_extensions_;
+        trusted_pubs_copy = trusted_publishers_;
         if (native_startup) {
-            native_startup = !native_startup_attempted_ && b_.load_native_mod;
+            const bool has_native_loader =
+                static_cast<bool>(b_.load_native_mod) ||
+                (b_.supports_private_native_dcl && static_cast<bool>(b_.load_private_dcl_native_mod));
+            native_startup = !native_startup_attempted_ && has_native_loader;
             native_startup_attempted_ = true;
         }
         sb_cb = sandbox_cb_;
@@ -1247,7 +1262,9 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         } else if (st.is_native_binary) {
             st.requires_restart = st.enabled && !st.quarantined && !st.incompatible_api &&
                                   !st.awaiting_consent && !native_startup;
-            if (!b_.load_native_mod && st.last_error.empty()) {
+            if (!b_.load_native_mod &&
+                !(b_.supports_private_native_dcl && b_.load_private_dcl_native_mod) &&
+                st.last_error.empty()) {
                 st.last_error = "Native plugins are unavailable on this host";
             }
         }
@@ -1404,11 +1421,49 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             }
 
             bool native_started_this_pass = false;
+            bool dcl_awaiting_opt_in = false;
             if (mod_ok) {
                 if (b_.main_thread) b_.main_thread->begin_mod_generation(mod.id);
                 mount_mod_assets(mod);
                 if (native_mod) {
-                    mod_ok = b_.load_native_mod(mod, mod_err);
+                    if (b_.load_native_mod) {
+                        mod_ok = b_.load_native_mod(mod, mod_err);
+                    } else {
+                        mod_ok = false;
+                    }
+                    if (!mod_ok && b_.supports_private_native_dcl && b_.load_private_dcl_native_mod) {
+                        const fs::path priv_dir = b_.private_files_dir.empty()
+                                                      ? fs::path(effective_base_files_dir())
+                                                      : fs::path(b_.private_files_dir);
+                        const bool has_att =
+                            !priv_dir.empty() && data::PrivateNativeDclStore::has_attestation(priv_dir, mod.id);
+                        if (!allow_unbundled_native) {
+                            if (has_att) {
+                                dcl_awaiting_opt_in = true;
+                                mod_err = "Unbundled signed native extension requires enabling "
+                                          "'Allow unbundled signed native extensions (High Risk)' and restarting";
+                            } else if (mod_err.empty()) {
+                                mod_err = "Unbundled native extension is disabled (opt-in required)";
+                            }
+                        } else {
+                            std::string dcl_err;
+                            const auto store = build_trust_store(
+                                trusted_pubs_copy, effective_base_files_dir(), dcl_err);
+                            if (!store) {
+                                mod_err = dcl_err;
+                            } else {
+                                const auto staged = data::PrivateNativeDclStore::verify_and_stage(
+                                    priv_dir, mod, *store, b_.native_abi, b_.loader_api_version, &dcl_err);
+                                if (!staged) {
+                                    mod_err = dcl_err;
+                                } else {
+                                    mod_err.clear();
+                                    mod_ok = b_.load_private_dcl_native_mod(
+                                        mod, staged->staged_path, staged->sha256, mod_err);
+                                }
+                            }
+                        }
+                    }
                     native_started_this_pass = mod_ok;
                 }
                 if (mod_ok) mod_ok = load_script_entries(mod, mod_err);
@@ -1450,7 +1505,8 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                             mod, native_pre, ModuleActivationState::DegradedHookFailed, mod_err));
                     cap_graph_dirty = true;
                 }
-                const bool should_quarantine = !degraded_missing_bindings && !dependency_failed;
+                const bool should_quarantine =
+                    !degraded_missing_bindings && !dependency_failed && !dcl_awaiting_opt_in;
                 if (should_quarantine && b_.crash_guard) {
                     b_.crash_guard->record_mod_error(mod.id, mod_err, true);
                 }
@@ -1459,7 +1515,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                         if (st.loaded && summary.loaded > 0) --summary.loaded;
                         st.loaded = false;
                         st.native_active = native_still_active;
-                        st.requires_restart = native_still_active;
+                        st.requires_restart = native_still_active || dcl_awaiting_opt_in;
                         st.quarantined = should_quarantine;
                         st.last_error = mod_err;
                         if (should_quarantine) ++summary.quarantined;
@@ -2264,7 +2320,15 @@ bool HotReloadManager::import_mod(std::string_view source_dir, std::string* out_
     }
 
     std::string error;
-    if (install_mod_batch({InstallSource{mod_id, src}}, {}, error)) return true;
+    if (install_mod_batch({InstallSource{mod_id, src}}, {}, error)) {
+        const fs::path priv_dir = b_.private_files_dir.empty()
+                                      ? fs::path(effective_base_files_dir())
+                                      : fs::path(b_.private_files_dir);
+        if (!priv_dir.empty()) {
+            data::PrivateNativeDclStore::clear_attestation(priv_dir, mod_id);
+        }
+        return true;
+    }
     if (out_error) *out_error = std::move(error);
     return false;
 }
@@ -2393,6 +2457,10 @@ ArchiveImportResult HotReloadManager::import_mod_archive(std::string_view zip_pa
     ScopedDirCleanup cleanup{stage_root};
 
     const fs::path outer_dir = stage_root / "outer";
+    bool verified_native_amod = false;
+    std::string attested_mod_id;
+    std::string attested_pkg_json;
+    std::string attested_sig_json;
     if (data::AmodPackageVerifier::has_amod_extension(src_zip)) {
         std::vector<AmodTrustedPublisher> pubs_copy;
         {
@@ -2423,6 +2491,12 @@ ArchiveImportResult HotReloadManager::import_mod_archive(std::string_view zip_pa
             result.installed_profile_path = pres.installed_path;
             result.imported_ids.push_back(pres.profile_id);
             return result;
+        }
+        if (vres.contains_native_binary && vres.signed_by_trusted_key) {
+            verified_native_amod = true;
+            attested_mod_id = vres.metadata.id;
+            attested_pkg_json = vres.raw_package_json;
+            attested_sig_json = vres.raw_signature_json;
         }
     } else {
         const auto outer_res = SecureZipExtractor::extract(src_zip.string(), outer_dir.string());
@@ -2525,6 +2599,27 @@ ArchiveImportResult HotReloadManager::import_mod_archive(std::string_view zip_pa
         group = sanitize_group_folder_name(requested.empty() ? src_zip.stem().string() : requested);
     }
     if (!install_mod_batch(discovered, group, result.error)) return result;
+
+    const fs::path priv_dir = b_.private_files_dir.empty()
+                                  ? fs::path(effective_base_files_dir())
+                                  : fs::path(b_.private_files_dir);
+    if (!priv_dir.empty()) {
+        for (const auto& mod : discovered) {
+            if (verified_native_amod && mod.id == attested_mod_id) {
+                std::string att_err;
+                if (!data::PrivateNativeDclStore::record_attestation(
+                        priv_dir, mod.id, attested_pkg_json, attested_sig_json, &att_err)) {
+                    if (b_.logger) {
+                        b_.logger->log(ARK_LOG_WARN, "HotReload",
+                                       "Failed to record signed native attestation for '" + mod.id + "': " + att_err);
+                    }
+                }
+                result.requires_restart = true;
+            } else {
+                data::PrivateNativeDclStore::clear_attestation(priv_dir, mod.id);
+            }
+        }
+    }
 
     result.target_subdir = std::move(group);
     for (const auto& mod : discovered) result.imported_ids.push_back(mod.id);
@@ -2655,10 +2750,69 @@ bool HotReloadManager::delete_mod(std::string_view mod_id, std::string* out_erro
     }
 
     reload_all_mods();
+    const fs::path priv_dir = b_.private_files_dir.empty()
+                                  ? fs::path(effective_base_files_dir())
+                                  : fs::path(b_.private_files_dir);
+    if (!priv_dir.empty()) {
+        data::PrivateNativeDclStore::clear_attestation(priv_dir, mod_id);
+    }
     if (b_.logger) {
         b_.logger->log(ARK_LOG_INFO, "HotReload", "Deleted user mod '" + std::string(mod_id) + "'");
     }
     return saved_state;
+}
+
+bool HotReloadManager::allow_unbundled_native_extensions() const {
+    std::lock_guard lock(mutex_);
+    return allow_unbundled_native_extensions_;
+}
+
+bool HotReloadManager::set_allow_unbundled_native_extensions(bool allowed, std::string* out_error) {
+    {
+        std::lock_guard lock(mutex_);
+        const bool prev = allow_unbundled_native_extensions_;
+        allow_unbundled_native_extensions_ = allowed;
+        const auto saved = save_toggle_overrides_locked();
+        if (!saved.ok()) {
+            allow_unbundled_native_extensions_ = prev;
+            if (out_error) *out_error = saved.error().context;
+            return false;
+        }
+        for (auto& m : mods_) {
+            if (m.is_native_binary && m.enabled) {
+                m.requires_restart = true;
+            }
+        }
+    }
+    if (b_.logger) {
+        b_.logger->log(allowed ? ARK_LOG_WARN : ARK_LOG_INFO, "HotReload",
+                       std::string("Unbundled signed native extension DCL opt-in ") +
+                           (allowed ? "ENABLED (high-risk, restart required)" : "DISABLED"));
+    }
+    return true;
+}
+
+PlatformSecurityStatus HotReloadManager::platform_security_status() const {
+    PlatformSecurityStatus st{};
+    if (b_.query_platform_security) {
+        st = b_.query_platform_security();
+    } else {
+        st.platform = b_.platform;
+        st.native_abi = b_.native_abi;
+        st.private_dcl_available = b_.supports_private_native_dcl;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        st.allow_unbundled_native_extensions = allow_unbundled_native_extensions_;
+    }
+    const fs::path priv_dir = b_.private_files_dir.empty()
+                                  ? fs::path(effective_base_files_dir())
+                                  : fs::path(b_.private_files_dir);
+    if (!priv_dir.empty()) {
+        st.staged_dcl_count = static_cast<uint32_t>(
+            data::PrivateNativeDclStore::count_staged_libraries(priv_dir));
+    }
+    return st;
 }
 
 bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::string_view reason) {
@@ -2954,6 +3108,17 @@ bool is_backup_excluded_mods_entry(std::string_view rel_posix) {
     const size_t slash = rel_posix.find('/');
     const std::string_view top = (slash == std::string_view::npos) ? rel_posix : rel_posix.substr(0, slash);
     if (top.empty() || top[0] == '.' || top == HotReloadManager::kBuiltinModManagerId) {
+        return true;
+    }
+    // Unsigned full backups must never archive executable/native binaries; signed native
+    // extensions must be re-imported from their signed .amod packages so Ed25519
+    // attestations and 0400 private DCL staging stay cryptographically bound.
+    std::string ext = fs::path(rel_posix).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == ".so" || ext == ".dylib" || ext == ".dll" ||
+        ext == ".dex" || ext == ".odex" || ext == ".vdex" ||
+        ext == ".apk" || ext == ".jar") {
         return true;
     }
     return false;
@@ -3364,8 +3529,19 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
 
     {
         std::lock_guard lock(mutex_);
+        const bool local_dcl_opt_in = allow_unbundled_native_extensions_;
         load_toggle_overrides_locked();
+        // Never allow an imported backup archive to silently escalate high-risk native DCL opt-in.
+        if (allow_unbundled_native_extensions_ && !local_dcl_opt_in) {
+            allow_unbundled_native_extensions_ = false;
+            (void)save_toggle_overrides_locked();
+        }
         state_write_errors_.clear();
+    }
+    if (!b_.private_files_dir.empty()) {
+        for (const auto& mid : out.restored_mod_ids) {
+            data::PrivateNativeDclStore::clear_attestation(b_.private_files_dir, mid);
+        }
     }
     install_lock.unlock();
 
@@ -3449,6 +3625,19 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
         {"binding_coverage", JsonVal{graph.binding_coverage_ratio}}, {"modules", JsonVal{std::move(modules)}},
         {"capabilities", JsonVal{std::move(capabilities)}}});
     add("binding_report.json", b_.binding_diagnostics ? b_.binding_diagnostics() : JsonObject{});
+
+    const auto sec = platform_security_status();
+    add("platform_security.json", {
+        {"platform", JsonVal{sec.platform}},
+        {"native_abi", JsonVal{sec.native_abi}},
+        {"private_dcl_available", JsonVal{sec.private_dcl_available}},
+        {"allow_unbundled_native_extensions", JsonVal{sec.allow_unbundled_native_extensions}},
+        {"staged_dcl_count", JsonVal{static_cast<double>(sec.staged_dcl_count)}},
+        {"ios_cs_debugged", JsonVal{sec.ios_cs_debugged}},
+        {"ios_cs_flags", JsonVal{static_cast<double>(sec.ios_cs_flags)}},
+        {"ios_execution_mode", JsonVal{sec.ios_execution_mode}},
+        {"aot_static_bridge", JsonVal{sec.aot_static_bridge}},
+    });
 
     auto metrics = b_.script_engine ? b_.script_engine->list_mod_metrics() : std::vector<ModResourceMetrics>{};
     std::ranges::sort(metrics, [](const auto& a, const auto& b) {

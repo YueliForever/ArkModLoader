@@ -662,6 +662,100 @@ static int lua_manager_schedule_safe_mode(lua_State* L) {
     return 1;
 }
 
+static int lua_manager_allow_unbundled_native_extensions(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "allow_unbundled_native_extensions is restricted to ark.mod_manager");
+        return 2;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->allow_unbundled_native_extensions()));
+    return 1;
+}
+
+static int lua_manager_set_allow_unbundled_native_extensions(lua_State* L) {
+    const auto arg1 = lua_toboolean(L, 1) != 0;
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "Manager unavailable");
+        return 2;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "set_allow_unbundled_native_extensions is restricted to ark.mod_manager");
+        return 2;
+    }
+    std::string error;
+    const bool ok = service->set_allow_unbundled_native_extensions(arg1, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    return 1;
+}
+
+static int lua_manager_platform_security_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_createtable(L, 0, 8);
+        lua_pushstring(L, "unknown");
+        lua_setfield(L, -2, "platform");
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "private_dcl_available");
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "allow_unbundled_native_extensions");
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        lua_setfield(L, -2, "staged_dcl_count");
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "ios_cs_debugged");
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        lua_setfield(L, -2, "ios_cs_flags");
+        lua_pushstring(L, "standard");
+        lua_setfield(L, -2, "ios_execution_mode");
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "aot_static_bridge");
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "platform_security_status is restricted to ark.mod_manager");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    const auto value = service->platform_security_status();
+    lua_createtable(L, 0, 9);
+    lua_pushlstring(L, value.platform.data(), value.platform.size());
+    lua_setfield(L, -2, "platform");
+    lua_pushlstring(L, value.native_abi.data(), value.native_abi.size());
+    lua_setfield(L, -2, "native_abi");
+    lua_pushboolean(L, static_cast<bool>(value.private_dcl_available));
+    lua_setfield(L, -2, "private_dcl_available");
+    lua_pushboolean(L, static_cast<bool>(value.allow_unbundled_native_extensions));
+    lua_setfield(L, -2, "allow_unbundled_native_extensions");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.staged_dcl_count));
+    lua_setfield(L, -2, "staged_dcl_count");
+    lua_pushboolean(L, static_cast<bool>(value.ios_cs_debugged));
+    lua_setfield(L, -2, "ios_cs_debugged");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.ios_cs_flags));
+    lua_setfield(L, -2, "ios_cs_flags");
+    lua_pushlstring(L, value.ios_execution_mode.data(), value.ios_execution_mode.size());
+    lua_setfield(L, -2, "ios_execution_mode");
+    lua_pushboolean(L, static_cast<bool>(value.aot_static_bridge));
+    lua_setfield(L, -2, "aot_static_bridge");
+    return 1;
+}
+
 static void idl_register_manager(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_manager_functions[] = {
         {"list_mods", lua_manager_list_mods, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -693,6 +787,9 @@ static void idl_register_manager(ILuaBindingRegistrar& reg) {
         {"export_logs", lua_manager_export_logs, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> table", "1.5", "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"disable_recent_mod", lua_manager_disable_recent_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean, string, string?", "1.5", "Disable the most recently installed or modified enabled user mod (ark.mod_manager only)", false, LuaApiStability::Stable},
         {"schedule_safe_mode", lua_manager_schedule_safe_mode, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(reason?: string) -> boolean", "1.5", "Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"allow_unbundled_native_extensions", lua_manager_allow_unbundled_native_extensions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean", "2.6", "Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"set_allow_unbundled_native_extensions", lua_manager_set_allow_unbundled_native_extensions, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(allowed: boolean) -> boolean, string?", "2.6", "Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"platform_security_status", lua_manager_platform_security_status, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> table", "2.6", "Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"manager", k_manager_functions, std::size(k_manager_functions), "0.1", "Built-in Mod Manager control, single-mod reload, and diagnostics", LuaApiStability::Stable});
 }

@@ -4,10 +4,15 @@
 #include <string>
 
 #include "ark/core/hal.hpp"
+#include "ark/core/ios_debug_mode.hpp"
 #include "ark/core/ios_static_bridge.hpp"
 
 namespace ark::ios {
 
+core::IosCodeSignProbeResult probe_ios_codesign_status() noexcept;
+core::IosAdaptivePolicy evaluate_ios_adaptive_policy(
+    const core::StaticBridgeTable* static_bridge,
+    bool allow_adaptive_dynamic = true) noexcept;
 std::shared_ptr<core::StaticBridgeTable> discover_ios_static_bridge();
 std::unique_ptr<core::IBinaryImage> create_macho_binary_image(
     std::shared_ptr<core::StaticBridgeTable> static_bridge = nullptr);

@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **6 个 Lua 示例 Mod** 与 **1 个 WebAssembly 示例 Mod（`ark.wasm_visualizer`）**，可用于测试加载器基础能力或作为编写 Lua / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器同样处于 `2.5.0-alpha` 内部测试状态，6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
+> 提示：这些示例 Mod 与加载器同样处于 `2.6.0-alpha` 内部测试状态，6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -51,12 +51,12 @@
 
 ## 4. 练习模式 (`ark.practice`)
 
-**功能简介**：为离线打歌提供练习工具，支持设置 A–B 循环区间、3 秒进场预滚、0.25×–2.00× 倍速与流速保持（按倍速反比补偿谱面流速），以及暂停界面的交互调节面板。
+**功能简介**：为离线打歌提供练习工具，支持设置严格 A–B 循环区间、资格快照校验（`get_eligibility`）、可确认暂停预览事务（`preview_seek` / `cancel_preview`）、3 秒进场预滚、`0.25×–2.50×` 双级保调倍速与流速保持（按倍速反比补偿谱面流速），以及暂停界面的交互调节面板。
 
 **主要参考点**：
-- **离线沙箱与 `NOT SAVED`**：时间轴和变速功能仅在离线沙箱下工作，启用后锁存 `NOT SAVED`。
-- **分段练习**。优先用 `ark.game.prepare_segment()` 设置预备段和早期音符屏蔽。流速保持需要重建谱面时，示例通过 `ark.game.restart_at()` 重新载入。`ark.game.set_timing_policy()` 可启用倍速下的设备延迟校准和平滑音频同步。
-- **暂停界面面板**。`ark.ui.push_modal(id, opts)` 会请求取消底层活跃触点，`on_back_key` 用于关闭面板。时间轴通过 `ark.audio.extract_waveform()` 异步绘制波形，练习期间用 `ark.audio.set_pitch_preserve()` 保持音高。
+- **离线沙箱与 `NOT SAVED`**：时间轴、预览事务和变速功能仅在离线沙箱下工作，启用后不可逆锁存 `NOT SAVED`。
+- **严格分段练习与预览事务**：调用 `ark.game.get_eligibility()` 识别当前游玩模式与可用性；优先用 `ark.game.prepare_segment_strict()` 设置 A 前预备段与严格 B 截断，暂停界面调整位置时通过 `ark.game.preview_seek()` / `cancel_preview()` 执行原子预览与回滚；流速保持需要重建谱面时，示例通过 `ark.game.restart_at()` 重新载入。`ark.game.set_timing_policy()` 可启用倍速下的设备延迟校准和平滑音频同步。
+- **暂停界面面板与 `2.50×` 保调**：`ark.ui.push_modal(id, opts)` 会请求取消底层活跃触点，`on_back_key` 用于关闭面板。时间轴通过 `ark.audio.extract_waveform()` 异步绘制波形，练习期间用 `ark.audio.set_pitch_preserve()` 启用最高 `2.50×` 级联双级 PitchShift 保调并通过 `ark.audio.get_rate_status()` 读取诊断状态。
 - **v2.x 范式集成**：通过 `mod.json` 声明式 `settings`、`ark_stdlib.{practice_kit,layout_presets,theme_kit}` 复用时间格式化/A–B 钳制/Safe Area 计算，优先挂载 `ark:pause/root` 语义节点与 `ark.ui.fields` 状态，并经 `ark.dispatch` 注册 `ark.practice:get_range` 只读 RPC 通道供其他 Mod 查询当前练习区间。
 
 ---

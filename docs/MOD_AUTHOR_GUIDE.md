@@ -1,15 +1,16 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `2.2.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` 复用内置只读标准库。
+> 提示：ArkModLoader 当前处于 `2.6.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` 复用内置只读标准库；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
 
-仓库提供了 Lua 和 C++ 两个最小模板，加载和切换场景时会输出日志。Lua 模板可直接复制到测试设备目录；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 SDK 的 Mod。
+仓库提供了 Lua、WebAssembly（C++20 / Rust）与 C++ 原生模板。Lua 与 Wasm Mod 均支持免重签部署与无线热重载（`ark dev --watch`）；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 C-ABI 的 Mod。
 
 | 模板 | 清单 | 入口 |
 | --- | --- | --- |
 | [Lua](../tests/fixtures/mods/starter_lua_mod/) | Manifest v2，`loader_api: ^1.2.0` | `main.lua` |
+| [WebAssembly (C++20 / Rust)](WASM_MODS.md) | Manifest v2，`loader_api: ^1.2.0`（`ark new --wasm-cpp` / `--wasm-rust`） | `mod.wasm`（`wasm_entry`） |
 | [C++20](../tests/fixtures/starter_cpp_mod/) | Manifest v3，`loader_api: ^1.2.0`，`abi_min: 2.0` | `libark_starter_cpp.so` |
 
-仓库 [`examples/`](../examples/) 目录保留了 6 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题），可作为开发参考。
+仓库 [`examples/`](../examples/) 目录保留了 7 个示例 Mod（6 个 v2.0.0 Lua 示例：判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题；以及 1 个 Wasm 示例：`ark.wasm_visualizer`），可作为开发参考。
 
 需要先准备一个已集成 ArkModLoader 的 Android 测试包。启动后可用 `adb logcat -s 'ArkModLoader/Bootstrap:I'` 查看 `Ready` 行中的 `dir=`，即下文所说的加载器数据目录。
 
@@ -48,4 +49,4 @@ adb logcat -s "ArkModLoader/example.starter_cpp:I"
 
 `ark_mod_min_api_version`、`ark_mod_init` 和 `ark_mod_shutdown` 是原生插件的三个入口。模板在 `ark_mod_init` 绑定 `HostClient` 并持有 `ScopedSceneEnterSub`，在 `ark_mod_shutdown` 释放订阅后再重置客户端（参见 [C-ABI v2.0 约定](adr/ADR-005-c-abi-v2-convergence-and-cpp-sdk.md)）。
 
-本地目录适合开发迭代；如需打包 `.amod` 安装包，可参考 [`.amod` 包规范](AMOD_PACKAGE_SPEC.md)。含原生库的 `.amod` 需要由具备原生代码授权的发布者密钥签名。
+本地目录适合开发迭代；如需打包 `.amod` 安装包，可参考 [`.amod` 包规范](AMOD_PACKAGE_SPEC.md)。含原生库的 `.amod` 需要由具备原生代码授权（`allow_native_code == true`）的发布者密钥签名（Android 端除随 APK `--mod-so` 打包外，`2.6.0-alpha` 起在内置管理器工具箱二次确认授权后亦支持 `0400` 只读私有 DCL 加载受信签名 `.amod` 原生扩展）。

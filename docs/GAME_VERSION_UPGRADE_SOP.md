@@ -89,9 +89,9 @@ python tools/upgrade_game_version.py finalize `
    - 检查是否引入新模式结果界面、新核心数据结构（如 `7.3.1` 引入 `LifeBarState` 将血条从 `ScoreState` 拆出、引入 `Konzetsu*` 场景及 `spine::*` 骨骼动画）。
 4. **音频引擎导出符号**：确认 `libfmodProvider.so` 导出符号表与 `platform_symbols` 一致。
 
-### Step 2：183 符号重定位 + 零碰撞 / 零误匹配审计
+### Step 2：201 符号重定位 + 零碰撞 / 零误匹配审计
 
-1. 按置信度分层重定位所有声明符号（`bindings/game/targets.hpp` + `bindings/cocos312/node_abi.hpp`）：
+1. 按置信度分层重定位所有声明符号（单源声明于 `bindings/arkbind/*.arkbind`，生成至 `bindings/generated/` 并经 `bindings/game/targets.hpp` + `bindings/cocos312/node_abi.hpp` 导出）：
    - 虚表直接锚定（RTTI vtable slot）
    - 精确 / 掩码签名匹配（`>= 16B` 函数体相似度校验）
    - 字符串引用与调用图锚定（例如 5 个 `ResultPanel::build*` 由各自 `ResultScene[155]` 唯一调用点锚定）

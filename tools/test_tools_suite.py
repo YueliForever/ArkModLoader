@@ -917,6 +917,7 @@ class ToolsSelfTestSuite(unittest.TestCase):
 
     def test_wp220_reflect_redline_stdlib_packer_and_theme_atlas(self) -> None:
         import json
+
         import arkbind_codegen
         import pack_lua_stdlib
         import sprite_atlas

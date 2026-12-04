@@ -43,8 +43,9 @@ CABI_BRIDGE_FORBIDDEN_TYPES = frozenset({
 })
 HOST_OWNED_TYPES = frozenset({
     "ark::core::ArkLoader", "ark::core::LoaderCoreFacets", "ark::runtime::CrashGuard",
-    "ark::runtime::MainThreadDispatcher", "ark::runtime::LuaScriptHost",
-    "ark::runtime::HotReloadManager",
+    "ark::runtime::MainThreadDispatcher", "ark::runtime::IReflectHostPort",
+    "ark::runtime::LuaScriptHost", "ark::runtime::WasmHostService",
+    "ark::runtime::HotReloadManager", "ark::runtime::CapabilitySnapshot",
 })
 OWNING_POINTER = re.compile(r"^std::(?:__\w+::)?(?:unique_ptr|shared_ptr)<([^,>]+)")
 MUTABLE_CONTAINER_REF = re.compile(
@@ -569,6 +570,26 @@ def run_self_test() -> int:
     }]
     assert check_reload_wiring(hrc_cfg, wiring_defs) == []
 
+    # 9. RuntimeHost owns only core host infrastructure, never domain services
+    clean_host = {
+        "name": "RuntimeHost",
+        "kind": "CXXRecordDecl",
+        "inner": [
+            {"kind": "FieldDecl", "name": "reflect_port_", "type": {"qualType": "std::unique_ptr<ark::runtime::IReflectHostPort>"}},
+            {"kind": "FieldDecl", "name": "wasm_host_", "type": {"qualType": "std::unique_ptr<ark::runtime::WasmHostService>"}},
+            {"kind": "FieldDecl", "name": "capability_snapshot_", "type": {"qualType": "std::shared_ptr<ark::runtime::CapabilitySnapshot>"}},
+        ],
+    }
+    assert check_contract(clean_host) == [], f"clean RuntimeHost failed: {check_contract(clean_host)}"
+    bad_host = {
+        "name": "RuntimeHost",
+        "kind": "CXXRecordDecl",
+        "inner": [
+            {"kind": "FieldDecl", "name": "vfs_", "type": {"qualType": "std::unique_ptr<ark::runtime::VfsHookService>"}},
+        ],
+    }
+    assert len(check_contract(bad_host)) == 1
+
     print("Runtime AST auditor self-test: PASS")
     return 0
 
@@ -596,6 +617,7 @@ def main() -> int:
         errors.extend(check_ark_host_api_freeze(read_record(command, cwd, "ArkHostAPI", namespace="")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IScriptEngine")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IScriptDebugPort")))
+        errors.extend(check_pure_port_interface(read_record(command, cwd, "IReflectHostPort")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IRegistryPort")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IModulePublisher")))
         for facet_name in (

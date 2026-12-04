@@ -1963,6 +1963,74 @@ lua:
           auto_gate: false
           signature: "(reason?: string) -> boolean"
           doc: "Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)"
+        - name: allow_unbundled_native_extensions
+          bind:
+            service: HotReloadManager
+            method: allow_unbundled_native_extensions
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "allow_unbundled_native_extensions is restricted to ark.mod_manager"]
+            result: bool
+          c_fn: lua_manager_allow_unbundled_native_extensions
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "2.6"
+          stability: stable
+          auto_gate: false
+          signature: "() -> boolean"
+          doc: "Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only)"
+        - name: set_allow_unbundled_native_extensions
+          bind:
+            service: HotReloadManager
+            method: set_allow_unbundled_native_extensions
+            args:
+              - [bool, 1]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "set_allow_unbundled_native_extensions is restricted to ark.mod_manager"]
+            missing: "Manager unavailable"
+            result: bool_error
+          c_fn: lua_manager_set_allow_unbundled_native_extensions
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "2.6"
+          stability: stable
+          auto_gate: false
+          signature: "(allowed: boolean) -> boolean, string?"
+          doc: "Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only)"
+        - name: platform_security_status
+          bind:
+            service: HotReloadManager
+            method: platform_security_status
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "platform_security_status is restricted to ark.mod_manager"]
+            missing_record_fields:
+              - [cstr, platform, "unknown"]
+              - [bool, private_dcl_available, false]
+              - [bool, allow_unbundled_native_extensions, false]
+              - [integer, staged_dcl_count, 0]
+              - [bool, ios_cs_debugged, false]
+              - [integer, ios_cs_flags, 0]
+              - [cstr, ios_execution_mode, "standard"]
+              - [bool, aot_static_bridge, false]
+            result: record
+            fields:
+              - [string, platform, platform]
+              - [string, native_abi, native_abi]
+              - [bool, private_dcl_available, private_dcl_available]
+              - [bool, allow_unbundled_native_extensions, allow_unbundled_native_extensions]
+              - [integer, staged_dcl_count, staged_dcl_count]
+              - [bool, ios_cs_debugged, ios_cs_debugged]
+              - [integer, ios_cs_flags, ios_cs_flags]
+              - [string, ios_execution_mode, ios_execution_mode]
+              - [bool, aot_static_bridge, aot_static_bridge]
+          c_fn: lua_manager_platform_security_status
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "2.6"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)"
     - path: registry
       since: "0.2"
       doc: "Typed descriptor registry, HostProfile, and API metadata introspection"

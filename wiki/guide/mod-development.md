@@ -1,8 +1,8 @@
 # Mod 开发入门与清单规范
 
-ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**C11 / C++20 原生 Mod** 以及 **混合（Native + Lua）Mod**，统一通过 Mod 根目录下的 `mod.json` 声明元数据。
+ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**、**C11 / C++20 原生 Mod** 以及 **混合（Lua + Wasm / Native + Lua）Mod**，统一通过 Mod 根目录下的 `mod.json` 声明元数据。
 
-> 提示：项目目前处于 `2.5.0-alpha` 内部测试阶段，部分实验性接口和边缘行为仍在调整中，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
+> 提示：项目目前处于 `2.6.0-alpha` 内部测试阶段，部分实验性接口和边缘行为仍在调整中，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
 
 ---
 
@@ -24,12 +24,17 @@ ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**C11 / C++20 原生 Mod** 以及
 | `sandbox` | `boolean \| string` | 否 | 声明是否要求离线沙箱：`true` / `"offline"` 或 `false` / `"standard"` |
 | `entry_script` | `string` | 视形态 | Lua 入口脚本（如 `"main.lua"`）或纯原生插件库名（如 `"libmy_mod.so"`） |
 | `native_entry` | `string` | 混合 Mod | 混合 Mod 的原生库名（与 `entry_script: "main.lua"` 并存） |
-| `asset_root` | `string` | 否 | VFS 自动挂载资源目录（通常为 `"assets"`） |
+| `wasm_entry` | `string` | Wasm Mod | WebAssembly 入口相对路径（如 `"mod.wasm"`，可与 `entry_script` 混合使用） |
+| `wasm_memory_limit_mb` | `integer` | 否 | Wasm 线性内存上限（`1`–`64` MiB，默认 `16`） |
+| `asset_root` | `string` | 否 | VFS 自动挂载资源目录（通常为 `"assets"`，并自动分配 `<mod_id>/...` 私有前缀） |
+| `spritesheets` | `object` | 否 | 声明式 Cocos2d-x `.plist + .png` 精灵图集映射，激活时自动预注册 |
+| `settings` | `object` | 否 | 声明式设置项定义（支持 `bool`/`toggle`、`int`/`float`、`string`、`enum`/`choice`、`file`、`title`/`header` 与 `requires_restart`） |
 | `priority` | `integer` | 否 | 加载与 VFS 覆盖优先级（`-10000` ~ `10000`，默认 `0`） |
 | `enabled` | `boolean` | 否 | 默认启用状态（默认 `true`） |
 | `experimental_apis` | `boolean` | 否 | 是否允许调用标记为 `experimental` 的 Lua API（默认 `false`） |
 | `permissions` / `capabilities` | `string[]` | 按需 | 申请的受限权限列表（v2+ 推荐用 `permissions`） |
 | `depends` / `dependencies` | `array \| object` | 否 | 依赖声明，支持对象 `{"ark.modes": "^1.0.0"}` 或数组 `[{"id": "ark.story", "version": "^1.0.0", "optional": false}]` |
+| `incompatibilities` | `array \| object` | 否 | SemVer 互斥声明，与已启用冲突 Mod 同时存在时自动拦截并报错 |
 | `required_binding_keys` | `string[]` | v3 | 原生扩展需要的绑定键列表 |
 
 ---
@@ -175,8 +180,10 @@ if (ANDROID)
 endif()
 ```
 
-::: warning Android API 29+ 原生库限制
-受 Android SELinux 策略限制，不能直接对可写数据目录中的 `.so` 执行 `dlopen`。原生 Mod 的 `.so` 需要随 APK 打包到 `lib/arm64-v8a/`（可使用 `ark_patcher.py patch --mod-so ...`），并在 `mods/<id>/mod.json` 中填写同名 `.so` 文件名。
+::: warning Android API 29+ 原生库加载与 `0400` 私有 DCL
+受 Android SELinux 与 Android 14+ Safer DCL 策略限制，不能直接对可写外部目录中的 `.so` 执行 `dlopen`。标准做法是将原生 Mod 的 `.so` 随 APK 打包到 `lib/arm64-v8a/`（可使用 `ark_patcher.py patch --mod-so ...`），并在 `mods/<id>/mod.json` 中填写同名 `.so` 文件名。
+
+自 `2.6.0-alpha` 起，对于通过受信 Ed25519 公钥签名（`allow_native_code == true` 且未被吊销）的 `.amod` 原生扩展，用户亦可在内置 Mod 管理器工具箱通过二次确认显式开启「允许未内置签名原生扩展（高风险）」，由 `PrivateNativeDclStore` 校验 SHA-256 并以只读 `0400` 权限落盘至应用私有 `native_cache/<sha256>.so` 后加载（默认严格关闭）。若需跨双端免重签热重载且追求高性能算力，优先考虑纯解释态 **Wasm Mod**（使用 `ark new --wasm-cpp/--wasm-rust` 与 `ark build`）。
 :::
 
 ---

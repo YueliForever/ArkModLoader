@@ -3,7 +3,7 @@
 ArkModLoader 设计了 Mod 分类、连接域名检测、权限检查、安全模式与 `.amod` 签名校验等机制，用于在支持离线与社区服扩展的同时，尽量降低影响官方服务器或游戏稳定性的风险。
 
 ::: warning 内部测试风险提示
-当前版本（`2.5.0-alpha`）仍处于内部测试阶段，隔离规则与 Hook 拦截依赖目标版本的绑定命中情况，可能存在覆盖不全或边界缺陷。请勿在重要官方账号环境下测试改谱、变速或自定义游玩类 Mod。
+当前版本（`2.6.0-alpha`）仍处于内部测试阶段，隔离规则与 Hook 拦截依赖目标版本的绑定命中情况，可能存在覆盖不全或边界缺陷。请勿在重要官方账号环境下测试改谱、变速或自定义游玩类 Mod。
 :::
 
 ---
@@ -82,3 +82,19 @@ Mod 可在 `mod.json` 的 `type` 字段声明自身类别（若运行期触发 `
 
 ### 3. 事务化更新与恢复
 - Mod 目录更新与压缩包批量导入采用同文件系统两阶段暂存目录（`.ark_tx_<seq>`）和事务日志（`mod_install_tx`），安装中途失败或进程被终止时，在下次启动通过 `recover_interrupted_installs()` 回滚到更新前状态。
+
+---
+
+## 五、平台原生安全边界（Android `0400` DCL 与 iOS `CS_DEBUGGED`）
+
+### 1. 非 Root Android `0400` 只读私有 DCL
+- 默认严格关闭（`allow_unbundled_native_extensions = false`）。仅当用户在内置 Mod 管理器工具箱通过二次确认显式开启授权后，才允许加载未打包进 APK `lib/arm64-v8a/` 的原生 `.so` 扩展。
+- 候选扩展必须来自已通过 Ed25519 签名（且签名公钥满足 `allow_native_code == true` 且未被 `amod_revocations.json` 吊销）、`loader_api`、`native_abi`、ELF64 AArch64 魔数与 SHA-256 完整性校验的 `.amod` 包。
+- 运行期由 `PrivateNativeDclStore` 写入应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，严格按 `open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)` → `fsync` → `close` → `chmod(0400)` → 原子 `rename` → `lstat` 核验权限位 `0400` 与当前进程 UID，并在 `dlopen` 前再次复验只读位与 SHA-256。
+- 无签名整机备份导出自动跳过 `.so/.dylib/.dll/.dex` 等二进制载荷，备份恢复严禁将 `allow_unbundled_native_extensions` 从 `false` 静默提升为 `true` 并同步清理过期签名证明。
+
+### 2. 非越狱 iOS `CS_DEBUGGED` 自适应运行态探测
+- 常规免越狱 iOS 始终运行于 Apple W^X 合规的 `wx-static-bridge`（AOT 静态桥接，零运行时改码）或 `wx-vtable-only` 模式，且严格禁止从可写 `Documents/` 目录 `dlopen` 外部 `.dylib`。
+- 启动与运行期通过 `dlsym(RTLD_DEFAULT, "csops")` 探测当前进程 `CS_DEBUGGED` 标志（例如 SideStore JIT / StikDebug / LiveContainer 附加调试环境）；探针失败或无调试态时默认 fail-closed。
+- 仅在探测到 `CS_DEBUGGED` 时切入 `cs-debugged-hybrid` / `cs-debugged-dynamic`：AOT 静态桥接仍优先覆盖既有位点，未覆盖位点以严格两阶段 W^X（`RW` → `sys_icache_invalidate` → 单向 `RX`，全仓零 RWX）解锁动态回退，WAMR 始终维持纯解释态。
+- 诊断包导出（`ark.manager.export_logs()`）自动附带脱敏的 `platform_security.json`，完整记录双端当前安全模式与开关状态。

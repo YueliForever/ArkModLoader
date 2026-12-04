@@ -1794,6 +1794,23 @@ function ark.manager.disable_recent_mod() end
 ---@return boolean
 function ark.manager.schedule_safe_mode(reason) end
 
+---Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=2.6]
+---@return boolean
+function ark.manager.allow_unbundled_native_extensions() end
+
+---Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=2.6]
+---@param allowed boolean
+---@return boolean
+---@return string?
+function ark.manager.set_allow_unbundled_native_extensions(allowed) end
+
+---Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=2.6]
+---@return table
+function ark.manager.platform_security_status() end
+
 ---Custom courses and composable gameplay modifiers (since 0.6)
 ---@class ark.modes
 ark.modes = {}

@@ -164,6 +164,9 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     const bool async_phase2 = config.async_phase2_diagnostics;
 
     const std::string platform = config.platform.empty() ? "unknown" : std::move(config.platform);
+    arch_ = config.arch;
+    private_files_dir_ = std::move(config.private_files_dir);
+    supports_private_native_dcl_ = config.supports_private_native_dcl;
     const auto ensure_dir = config.ensure_dir ? std::move(config.ensure_dir) : default_ensure_dir;
     auto_provision_builtin_manager_ = config.auto_provision_builtin_manager;
     on_gl_ready_platform_cb_ = std::move(config.on_gl_ready_platform);
@@ -243,8 +246,13 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     const auto& diag = loader_->diagnostics();
 
     load_native_mod_cb_ = {};
+    load_private_dcl_mod_cb_ = {};
+    query_platform_security_cb_ = std::move(config.query_platform_security);
     if (healthy && config.create_native_plugin_loader) {
         load_native_mod_cb_ = config.create_native_plugin_loader(*loader_);
+    }
+    if (healthy && config.create_private_dcl_loader) {
+        load_private_dcl_mod_cb_ = config.create_private_dcl_loader(*loader_);
     }
 
     summary_.healthy = healthy;
@@ -275,7 +283,8 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     runtime_ctx_.defer_phase1_hooks_to_gl_ready = defer_phase1;
     runtime_ctx_.inline_hooks_available = inline_hooks_ok;
     runtime_ctx_.native_bridge = config.native_bridge;
-    runtime_ctx_.native_plugins_available = static_cast<bool>(load_native_mod_cb_);
+    runtime_ctx_.native_plugins_available =
+        static_cast<bool>(load_native_mod_cb_) || static_cast<bool>(load_private_dcl_mod_cb_);
     runtime_ctx_.platform = platform;
     runtime_ctx_.build_id = diag.build_id;
     runtime_ctx_.base_files_dir = std::move(base_files_dir);
@@ -466,6 +475,12 @@ void RuntimeHost::shutdown() {
     loader_facets_.reset();
     if (image_raw_) image_raw_->set_binding_profile(nullptr);
     runtime_ctx_ = {};
+    arch_.clear();
+    private_files_dir_.clear();
+    supports_private_native_dcl_ = false;
+    load_native_mod_cb_ = {};
+    load_private_dcl_mod_cb_ = {};
+    query_platform_security_cb_ = {};
     started_ = false;
     boot_marked_stable_ = false;
 }
@@ -603,7 +618,11 @@ void RuntimeHost::wire_script_and_hot_reload() {
     modules_.register_lua_bindings(*lua_host_);
 
     HotReloadConfig hrc;
+    hrc.platform = runtime_ctx_.platform;
     hrc.base_files_dir = runtime_ctx_.base_files_dir;
+    hrc.private_files_dir = private_files_dir_;
+    hrc.native_abi = arch_;
+    hrc.supports_private_native_dcl = supports_private_native_dcl_;
     hrc.mods_root_dir = mods_root_;
     hrc.import_dir = import_dir_;
     hrc.profiles_dir = profiles_dir_;
@@ -619,6 +638,24 @@ void RuntimeHost::wire_script_and_hot_reload() {
     if (load_native_mod_cb_) {
         hrc.load_native_mod = load_native_mod_cb_;
     }
+    if (load_private_dcl_mod_cb_) {
+        hrc.load_private_dcl_native_mod = load_private_dcl_mod_cb_;
+    }
+    hrc.query_platform_security = [this,
+                                   plat = runtime_ctx_.platform,
+                                   arch = arch_,
+                                   dcl_avail = supports_private_native_dcl_]() {
+        PlatformSecurityStatus st{};
+        if (query_platform_security_cb_) {
+            st = query_platform_security_cb_();
+        }
+        if (st.platform.empty() || st.platform == "unknown") st.platform = plat;
+        if (st.native_abi.empty()) st.native_abi = arch;
+        if (dcl_avail) st.private_dcl_available = true;
+        const auto* bridge = image_raw_ ? image_raw_->aot_bridge() : nullptr;
+        st.aot_static_bridge = bridge && bridge->valid();
+        return st;
+    };
     if (loader_) {
         hrc.shutdown_native_mod = [this](std::string_view mod_id) {
             return loader_ && loader_->shutdown_native_mod(mod_id);

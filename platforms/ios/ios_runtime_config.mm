@@ -104,10 +104,23 @@ runtime::RuntimeHostConfig make_ios_runtime_config(const std::string& base_files
         }
     }
     auto static_bridge = discover_ios_static_bridge();
+    cfg.supports_private_native_dcl = false; // Hard Redline #1: stock non-JB iOS never dlopens external dylibs
     cfg.image = create_macho_binary_image(static_bridge);
     cfg.hook_backend = create_ios_hook_backend(static_bridge);
     cfg.logger = create_ios_logger(base_files_dir + "/logs");
     cfg.storage = create_ios_storage(base_files_dir);
+    cfg.query_platform_security = [static_bridge]() {
+        const auto policy = evaluate_ios_adaptive_policy(static_bridge.get(), true);
+        runtime::PlatformSecurityStatus st{};
+        st.platform = "ios-arm64";
+        st.native_abi = "arm64";
+        st.private_dcl_available = false;
+        st.aot_static_bridge = policy.aot_static_bridge;
+        st.ios_cs_debugged = policy.cs_debugged;
+        st.ios_cs_flags = policy.cs_flags;
+        st.ios_execution_mode = std::string(core::ios_execution_mode_name(policy.mode));
+        return st;
+    };
     cfg.ensure_dir = &ensure_ios_dir;
     cfg.install_crash_signal_handler = &install_ios_crash_guard;
     cfg.http_transport = make_ios_http_transport();

@@ -2,14 +2,19 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.5.0-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.5.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、761 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
+::: warning 内部测试版说明（`2.6.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.6.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、764 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
 - **原生 C-ABI（`v2.0`）**：29 张接口表、487 个 C 函数、132 个结构体、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.6.0-alpha Android `0400` 只读私有 DCL 与 iOS `CS_DEBUGGED` 自适应
+
+- **Android `0400` 只读私有 DCL**：新增受 `ark.mod_manager` 专属门控的 `ark.manager.{allow_unbundled_native_extensions,set_allow_unbundled_native_extensions,platform_security_status}`（默认关闭高风险授权）；开启后对 Ed25519 签名（`allow_native_code == true`）与 SHA-256 核验通过的 `.amod` 原生扩展执行 `fsync` → `close` → `chmod(0400)` 落盘至应用私有 `native_cache/<sha256>.so` 再 `dlopen`。
+- **iOS `CS_DEBUGGED` 自适应运行态探测**：通过 `csops` 探测进程 `CS_DEBUGGED` 状态；常规免越狱环境保持 `wx-static-bridge` / `wx-vtable-only`，调试态切入 `cs-debugged-hybrid` / `cs-debugged-dynamic` 并以严格两阶段 W^X 解锁未覆盖位点回退（全仓 0 RWX，WAMR 保持纯解释态）。诊断 ZIP v2 同步导出 `platform_security.json`。
 
 ### 2.5.0-alpha 纯解释态 WebAssembly（W^X 安全）与混合 Mod
 
@@ -46,6 +51,17 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 - **ArkBind 与 Schema v3 档案**：`bindings/arkbind/*.arkbind` 单源生成布局、强类型视图字段、反射元数据与 AOT 位点清单；5 份内嵌 `BindingProfile` 迁移至 Schema v3（外部 Schema v2 档案保持兼容）。
 - **只读绑定与桥接元数据 C-ABI**：新增只读 [`ArkHostBindingMetaAPI`](/api/c-abi-host#arkhostbindingmetaapi)（`ark:binding_meta` `v1.0`，`get_aot_bridge_status` / `query_class_metadata`），并在 [`ArkHostHookAPI`](/api/c-abi-host#arkhosthookapi)（升级至 `v1.1`）与 [`ArkHostBindingAPI`](/api/c-abi-host#arkhostbindingapi)（升级至 `v1.1`）中追加等效查询方法，同步更新 `sdk/cpp/ark_sdk.hpp` 与 `ArkAotBridgeKind` / `ArkAotBridgeStatus` / `ArkBindingClassMetadata` 类型定义。
 
+### 1.5.0-alpha 逃生门、`ark.node-ids`、自动布局、声明式设置与模块化管理器
+
+- **原生视图层逃生门与整机备份恢复**：启动前 3 秒多指/连击逃生手势与原生急救弹窗；`ark.manager` 新增整机备份/恢复与诊断导出（仅限 `ark.mod_manager` 调用）；Android `ACTION_SEND`/`ACTION_VIEW` 与 iOS `CFBundleDocumentTypes` 接力直投 `import/`。
+- **语义节点、自动布局与 Safe Area**：[`ArkUiTreeAPI`](/api/c-abi-runtime#arkuitreeapi) 升级至 v1.3（`ark.ui.{get_by_id,set_node_id,get_node_id,list_node_ids,hit_test_node}` 与 `AxisLayout`/`AnchorLayout`）、[`ArkPlatformBridgeAPI`](/api/c-abi-runtime#arkplatformbridgeapi) 升级至 v1.4（`ark.platform.get_safe_area_insets`）。
+- **声明式设置与沙盒 `require()`**：`mod.json` 支持 `settings` 与 `incompatibilities`；每 Mod 注入目录隔离的纯文本私有 `require()`，`ark.mod_manager` 升级至 v1.2.0 并拆分为 6 个模块。
+
+### 1.4.0-alpha 可靠性加固、Android 去 RWX、单包聚合、`--auto-adapt` 与 `ark` CLI
+
+- **可靠性与去 RWX**：`InstallTransaction` 幂等事务日志 v2、`MainThreadDispatcher` 代次取消、单一 `CapabilitySnapshot`；Android Hook 后端彻底消除 RWX 并支持 ARM64 xOM 只读映射。
+- **单包聚合、自动适配与离线工具链**：新增 `-DARK_MONOLITHIC_BUNDLE=ON`（iOS 默认开启）、打包期 `--auto-adapt` 自动重定位与捆绑 Profile、统一 `ark` CLI（`tools/ark_cli.py`）、`.plist + .png` 图集打包器及 `<mod_id>/...` 私有 VFS 前缀。
+
 ### 1.3.1-alpha 启用第一方扩展配置与游玩/回放缺陷修复
 
 - **第一方扩展配置与显隐控制**：内置 Mod 管理器（`ark.mod_manager` v1.1.0）自动为已加载并声明配置页的第一方扩展提供配置入口，并新增「第一方扩展显示」独立开关。
@@ -76,11 +92,11 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 
 | 文档页面 | 包含命名空间 | 说明 |
 | :--- | :--- | :--- |
-| [核心、事件与场景](/api/lua-core-events) | `ark`, `ark.events`, `ark.scenes`, `ark.registry`, `ark.hooks`, `ark.mods`, `ark.dispatch`, `ark.reflect`, `ark.json` | 版本与沙箱查询、生命周期事件、场景句柄、注册表自省、Hook 仲裁、跨 Mod 通信、受控引擎反射、JSON |
+| [核心、事件与场景](/api/lua-core-events) | `ark`, `ark.events`, `ark.scenes`, `ark.registry`, `ark.hooks`, `ark.dispatch`, `ark.reflect`, `ark.json`, `ark.wasm` | 版本与沙箱查询、生命周期事件、场景句柄、注册表自省、Hook 仲裁、跨 Mod 同步 RPC、受控引擎反射、JSON 与 Wasm 混合调用 |
 | [玩法、时间轴与输入](/api/lua-gameplay) | `ark.game`, `ark.play`, `ark.results`, `ark.input_pipeline`, `ark.anomaly` | 打歌遥测、Seek/倍速/A-B 练习、3D 轨道与相机、判定框绘制、输入手势、异常演出 |
 | [曲库、谱面与自定义音符](/api/lua-charts-notes) | `ark.catalog`, `ark.charts`, `ark.aff`, `ark.chart_pipeline`, `ark.notes`, `ark.song_select`, `ark.unlocks` | 自制曲注册、AFF AST 读写、4 阶段谱面编译钩子、自定义音符、选曲视图控制 |
-| [UI、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.anim`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
-| [音频、VFS 与存储设置](/api/lua-audio-storage) | `ark.audio`, `ark.vfs`, `ark.storage`, `ark.settings`, `ark.mod_settings`, `ark.history`, `ark.profile` | FMOD 音频与 SFX 解析器、VFS 挂载、每 Mod 存储、设置页与私人 2 级配置 |
+| [UI、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
+| [音频、VFS 与存储设置](/api/lua-audio-storage) | `ark.audio`, `ark.vfs`, `ark.storage`, `ark.settings`, `ark.history`, `ark.profile` | FMOD 音频与 SFX 解析器、VFS 挂载、每 Mod 存储、统一 Mod/原生配置页、离线历史与档案 |
 | [剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 由独立第一方扩展提供的剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
 | [平台、网络、更新诊断、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.diagnostics`, `ark.updater`, `ark.ipc`, `ark.manager` | Android/iOS 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、诊断日志与自更新、本地回环 IPC、管理器接口 |
 
@@ -89,7 +105,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 | 文档页面 | 涵盖内容 |
 | :--- | :--- |
 | [C-ABI v2.0 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
-| [宿主内核接口表 (8 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
+| [宿主内核接口表 (11 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
 | [运行时服务接口表 (11 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
 | [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
@@ -101,7 +117,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 1. 稳定性等级 (`Stability`, ADR-003)
 - <span class="ark-badge ark-badge-stable">stable</span> **stable**：常规接口，尽量在 `loader_api ^1.x` 内保持向后兼容（内测期间仍建议留意更新日志）。
 - <span class="ark-badge ark-badge-experimental">experimental</span> **experimental**：实验接口，需在 `mod.json` 显式声明 `"experimental_apis": true`。
-- <span class="ark-badge ark-badge-deprecated">deprecated</span> **deprecated**：历史兼容接口（如 `ark.anim.*` 已由 `ark.live_art.*` 替代），不建议新代码继续使用。
+- <span class="ark-badge ark-badge-deprecated">deprecated</span> **deprecated**：预留给计划退役的兼容接口，不建议新代码使用（原 `ark.anim.*` 等历史冗余接口已于 `2.3.0-alpha` 彻底移除，当前版本 `deprecated` 计数为 `0`）。
 
 ### 2. 沙箱层级 (`Tier`)
 - `standard`：标准模式与离线模式均可调用。
@@ -115,7 +131,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.5.0-alpha"
+local ver = ark.get_version()         -- "2.6.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

@@ -709,6 +709,8 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
         return res;
     }
 
+    res.raw_package_json = pkg_raw;
+    res.raw_signature_json = sig_raw;
     res.metadata = std::move(meta);
     res.ok = true;
 

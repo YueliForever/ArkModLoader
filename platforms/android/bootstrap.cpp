@@ -18,7 +18,7 @@ std::unique_ptr<runtime::RuntimeHost> g_host;
 
 void start_android_loader(const AndroidEntrypoint& entrypoint) {
     std::call_once(g_init_once, [&entrypoint]() {
-        const auto [vm, base_files_dir] = entrypoint.resolve();
+        const auto [vm, base_files_dir, internal_files_dir] = entrypoint.resolve();
         if (base_files_dir.empty()) {
             __android_log_write(ANDROID_LOG_ERROR, "ArkModLoader/Bootstrap",
                                 "Loader startup skipped: Android app storage directory is unavailable");
@@ -27,7 +27,7 @@ void start_android_loader(const AndroidEntrypoint& entrypoint) {
 
         install_android_atrace_sink();
         g_host = std::make_unique<runtime::RuntimeHost>();
-        const auto s = g_host->start(make_android_runtime_config(vm, base_files_dir));
+        const auto s = g_host->start(make_android_runtime_config(vm, base_files_dir, internal_files_dir));
 
         __android_log_print(
             (s.healthy && !s.safe_mode) ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,

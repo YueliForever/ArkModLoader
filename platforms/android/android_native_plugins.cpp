@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string_view>
 
+#include "data/private_native_dcl.hpp"
 #include "host/native_extension_lifecycle.hpp"
 
 namespace ark::android {
@@ -125,6 +126,75 @@ bool AndroidNativePlugins::load(const core::ModManifest& manifest, std::string& 
     }
 
     // Keep the DSO mapped after init, including a rejected init, until process teardown.
+    libraries_.push_back(lib);
+    return loader_.initialize_native_mod(manifest, init_fn, shutdown_fn, error);
+}
+
+bool AndroidNativePlugins::load_private_dcl(const core::ModManifest& manifest,
+                                            std::string_view staged_dcl_path,
+                                            std::string_view expected_sha256,
+                                            std::string& error) {
+    if (private_files_dir_.empty() || staged_dcl_path.empty()) {
+        error = "App-private internal storage is unavailable for Android 0400 read-only DCL";
+        return false;
+    }
+
+    const std::filesystem::path dcl_path(staged_dcl_path);
+    const std::filesystem::path cache_dir =
+        runtime::data::PrivateNativeDclStore::native_cache_dir(private_files_dir_);
+
+    // Defense-in-depth before dlopen: verify 0400 read-only mode, non-symlink containment
+    // inside `/data/user/0/<pkg>/files/native_cache/`, and exact SHA-256 match.
+    if (!runtime::data::PrivateNativeDclStore::verify_readonly_dcl_file(
+            dcl_path, cache_dir, expected_sha256, &error)) {
+        return false;
+    }
+
+    const std::string path_str = dcl_path.string();
+    void* lib = dlopen(path_str.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) {
+        const char* detail = dlerror();
+        error = "dlopen failed for read-only private DCL " + dcl_path.filename().string() +
+                (detail ? ": " + std::string(detail) : "");
+        return false;
+    }
+
+    auto* version = dlsym(lib, "ark_mod_min_api_version");
+    auto* init = dlsym(lib, "ark_mod_init");
+    auto* shutdown = dlsym(lib, "ark_mod_shutdown");
+    Dl_info version_info{}, init_info{}, shutdown_info{};
+    const std::string expected_fname = dcl_path.filename().string();
+    if (!version || !init || !shutdown ||
+        !dladdr(version, &version_info) ||
+        !dladdr(init, &init_info) ||
+        !dladdr(shutdown, &shutdown_info) ||
+        !version_info.dli_fname ||
+        std::filesystem::path(version_info.dli_fname).filename() != expected_fname ||
+        version_info.dli_fbase != init_info.dli_fbase ||
+        version_info.dli_fbase != shutdown_info.dli_fbase) {
+        error = "Private DCL extension " + expected_fname +
+                " must export ark_mod_min_api_version, ark_mod_init, and ark_mod_shutdown";
+        dlclose(lib);
+        return false;
+    }
+
+    if (std::find(libraries_.begin(), libraries_.end(), lib) != libraries_.end()) {
+        error = "Private DCL native plugin already attempted startup: " + expected_fname;
+        dlclose(lib);
+        return false;
+    }
+
+    auto version_fn = reinterpret_cast<ArkModApiVersionFn>(version);
+    auto init_fn = reinterpret_cast<ArkModInitFn>(init);
+    auto shutdown_fn = reinterpret_cast<ArkModShutdownFn>(shutdown);
+    const uint32_t required = version_fn();
+    const uint32_t provided = loader_.host_api().api_version;
+    if (!runtime::verify_loaded_extension_abi(manifest, required, provided, error)) {
+        dlclose(lib);
+        return false;
+    }
+
+    // Keep the DSO mapped after init until process teardown.
     libraries_.push_back(lib);
     return loader_.initialize_native_mod(manifest, init_fn, shutdown_fn, error);
 }

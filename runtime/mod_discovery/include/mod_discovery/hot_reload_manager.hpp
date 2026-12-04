@@ -124,7 +124,11 @@ struct ProfileInstallSummary {
 };
 
 struct HotReloadConfig {
+    std::string platform = "unknown"; /* "android-arm64", "ios-arm64", "host-test" */
     std::string base_files_dir;       /* Root ArkModLoader data dir (mods/, mod_data/, logs/, cache/, backups/, settings.cfg) */
+    std::string private_files_dir;    /* App-private internal dir for Android 0400 DCL (/data/user/0/<pkg>/files) */
+    std::string native_abi;           /* Expected ABI for private DCL (e.g. "arm64-v8a") */
+    bool supports_private_native_dcl = false;
     std::string mods_root_dir;
     std::string system_mods_root_dir; /* Optional legacy override dir; default places ark.mod_manager in mods_root_dir */
     std::string import_dir;
@@ -140,7 +144,12 @@ struct HotReloadConfig {
     /* Non-destructively backfills missing built-in CJK font assets inside an existing ark.mod_manager dir. */
     std::function<bool(std::string_view manager_mod_dir)> repair_builtin_manager_fonts;
     std::function<bool(const core::ModManifest&, std::string&)> load_native_mod;
+    /* Verified Android 14+ Safer DCL loader: invoked only after explicit user opt-in,
+     * Ed25519 signature + SHA-256 verification, and 0400 read-only staging in private native_cache/. */
+    std::function<bool(const core::ModManifest&, std::string_view staged_dcl_path,
+                       std::string_view sha256_hex, std::string&)> load_private_dcl_native_mod;
     std::function<bool(std::string_view mod_id)> shutdown_native_mod;
+    std::function<PlatformSecurityStatus()> query_platform_security;
     /* Supplies host-provided dependencies (e.g. bundled first-party extensions & kernel modules)
      * with their exact SemVer and live activation state/reason for user mod dependency resolution. */
     std::function<std::vector<core::ProvidedDependency>()> query_host_dependencies;
@@ -257,6 +266,10 @@ public:
     [[nodiscard]] BackupArchiveResult export_boot_and_crash_logs(std::string_view dest_zip_path = {}) const;
     [[nodiscard]] std::string effective_base_files_dir() const;
 
+    [[nodiscard]] bool allow_unbundled_native_extensions() const;
+    bool set_allow_unbundled_native_extensions(bool allowed, std::string* out_error = nullptr);
+    [[nodiscard]] PlatformSecurityStatus platform_security_status() const;
+
     bool rollback_and_quarantine(std::string_view mod_id, std::string_view reason);
     ReloadSummary reset_safe_mode_and_reload();
 
@@ -322,6 +335,7 @@ private:
     std::unordered_map<std::string, core::ModManifest> active_native_mods_;
     std::vector<AmodTrustedPublisher> trusted_publishers_;
     bool native_startup_attempted_ = false;
+    bool allow_unbundled_native_extensions_ = false;
     bool system_mods_loaded_ = false;
     bool server_is_official_ = true;
     ArkNetworkMode server_network_mode_ = ARK_NET_MODE_OFFICIAL;

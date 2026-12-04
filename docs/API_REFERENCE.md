@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `487` C functions
-- **Lua SDK**: `46` namespaces (including root `ark`), `761` functions (`676` stable / `85` experimental / `0` deprecated), `17` root constants
+- **Lua SDK**: `46` namespaces (including root `ark`), `764` functions (`679` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -93,7 +93,7 @@
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
-| [`ark.manager`](#arkmanager) | 29 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+| [`ark.manager`](#arkmanager) | 32 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
@@ -605,6 +605,9 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 | `ark.manager.export_logs` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> table` — Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
 | `ark.manager.disable_recent_mod` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `() -> boolean, string, string?` — Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
 | `ark.manager.schedule_safe_mode` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(reason?: string) -> boolean` — Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
+| `ark.manager.allow_unbundled_native_extensions` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `() -> boolean` — Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only) |
+| `ark.manager.set_allow_unbundled_native_extensions` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `(allowed: boolean) -> boolean, string?` — Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only) |
+| `ark.manager.platform_security_status` | `stable` | `privileged` | - | `main_gl` | `2.6` | - | `() -> table` — Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only) |
 
 ## `ark.modes`
 
