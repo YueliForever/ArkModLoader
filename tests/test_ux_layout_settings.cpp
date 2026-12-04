@@ -290,9 +290,9 @@ void test_full_backup_and_restore_roundtrip() {
     const auto log_res = mgr.export_boot_and_crash_logs();
     ARK_CHECK(log_res.ok);
     ARK_CHECK(fs::is_regular_file(log_res.archive_path));
-    ARK_CHECK(log_res.file_count == 5);
+    ARK_CHECK(log_res.file_count == 6);
     const auto report = ark::runtime::SecureZipExtractor::read_matching_entries(log_res.archive_path, "", ".json");
-    ARK_CHECK(report.size() == 5);
+    ARK_CHECK(report.size() == 6);
     for (const auto& [name, body] : report) {
         ARK_CHECK(body.find("demo.alpha") == std::string::npos);
         ARK_CHECK(body.find("aurora") == std::string::npos);

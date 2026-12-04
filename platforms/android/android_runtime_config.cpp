@@ -184,12 +184,17 @@ std::vector<std::pair<std::string, std::string>> read_android_apk_bundled_profil
 
 } // namespace
 
-runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::string& base_files_dir) {
+runtime::RuntimeHostConfig make_android_runtime_config(
+    JavaVM* vm,
+    const std::string& base_files_dir,
+    const std::string& internal_files_dir) {
     runtime::RuntimeHostConfig cfg;
     runtime::configure_first_party_extensions(cfg);
     cfg.platform = "android-arm64";
     cfg.arch = "arm64-v8a";
     cfg.base_files_dir = base_files_dir;
+    cfg.private_files_dir = internal_files_dir;
+    cfg.supports_private_native_dcl = !internal_files_dir.empty();
     cfg.read_bundled_profiles = &read_android_apk_bundled_profiles;
     cfg.native_bridge = is_running_under_native_bridge();
     cfg.image = create_elf_binary_image("libcocos2dcpp.so");
@@ -213,12 +218,30 @@ runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::st
     cfg.on_gl_ready_platform = [vm]() {
         init_platform_bridge_activity(vm);
     };
-    cfg.create_native_plugin_loader = [](core::ArkLoader& loader) {
-        auto plugins = std::make_shared<AndroidNativePlugins>(loader);
+    auto shared_plugins = std::make_shared<std::shared_ptr<AndroidNativePlugins>>();
+    cfg.create_native_plugin_loader = [shared_plugins, internal_files_dir](core::ArkLoader& loader) {
+        if (!*shared_plugins) {
+            *shared_plugins = std::make_shared<AndroidNativePlugins>(loader, internal_files_dir);
+        }
+        auto plugins = *shared_plugins;
         return [plugins](const core::ModManifest& mod, std::string& error) {
             return plugins->load(mod, error);
         };
     };
+    if (!internal_files_dir.empty()) {
+        cfg.create_private_dcl_loader = [shared_plugins, internal_files_dir](core::ArkLoader& loader) {
+            if (!*shared_plugins) {
+                *shared_plugins = std::make_shared<AndroidNativePlugins>(loader, internal_files_dir);
+            }
+            auto plugins = *shared_plugins;
+            return [plugins](const core::ModManifest& mod,
+                             std::string_view staged_dcl_path,
+                             std::string_view sha256_hex,
+                             std::string& error) {
+                return plugins->load_private_dcl(mod, staged_dcl_path, sha256_hex, error);
+            };
+        };
+    }
     if (!cfg.open_first_party_extension) {
         cfg.open_first_party_extension = &open_first_party_extension;
     }

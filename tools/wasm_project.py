@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path, PurePosixPath
 
 MAGIC = b"\0asm\x01\0\0\0"
 MAX_BYTES = 4 * 1024 * 1024

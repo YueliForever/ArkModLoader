@@ -11,7 +11,7 @@
 | 层级 | 耗时 | 依赖 | 入口命令 | 覆盖不变量与缺陷类型 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier 1: 静态与二进制 ABI 审计** | `< 3s` | Python 3 + 基线 `libcocos2dcpp.so`（无 `.so` 时由事实快照补盲） | `python tools/audit_sdk_static.py --require-so` | **二进制与绑定**：序言声明、Inline Hook 安全性、RTTI 完整性、ARM64 重定位种子、编译期原始偏移守卫与非专有事实快照；<br>**契约与双端 SDK**：单源 IDL（`sdk/idl/*.yaml` → C11 头文件 / Lua 绑定 / LuaLS / API 文档 / 对等报告）、冻结 C-ABI v2.0 锁文件门禁（`ADR-005`）、Lua API 稳定性策略（`ADR-003`）、Mod 清单校验；<br>**结构与隔离**：五大不变量域（ABI、分层/DI、版本适配、沙盒信任、生成物/卫生），覆盖单源分层拓扑、纯生命周期 `IRuntimeModule` / `TypedEventBus` / W^X 跳板槽位池、独立 C-ABI 扩展与 Lua 投影隔离、跨平台边界（`runtime/` 零 Android 符号）、沙盒/热重载/持久化/崩溃归因/IPC/Ed25519 `.amod` 信任链与 `*.lowiro.com` 隔离；<br>**工程卫生**：单一 JSON 解析器、逐用例 CTest 注册、Vendor/注释卫生与活跃文档链接校验 |
-| **Tier 2: 主机构建 + 回归/审计单测 + Android/iOS 门禁** | `~10–30s` | MSVC / Clang + CMake + Android NDK（+ CI QEMU ARM64 / macOS iOS） | `ctest --preset host-win64 --parallel 8` 或 `python tools/run_device_sdk_suite.py`（不含 `--device`） | MSVC `/W4` 与 NDK/Apple Clang `-Wall -Wextra -Wpedantic` 0 警告、C11/C++20 `ark_abi_assertions.h` 编译期布局锁、8 组领域测试套件逐用例并行执行（含 `SKIP_RETURN_CODE 77` 诚实跳过上报、`ARK_TESTS_REQUIRE_BASELINE_SO=1` 严格模式、独立外置插件动态加载、Clang ASan/UBSan、QEMU AArch64 跳板真机执行、iOS `arm64` 编译与纯内核组合测试）、Android 16KB 页对齐与导出符号卫生 |
+| **Tier 2: 主机构建 + 回归/审计单测 + Android/iOS 门禁** | `~10–30s` | MSVC / Clang + CMake + Android NDK（+ CI QEMU ARM64 / macOS iOS） | `ctest --preset host-win64 --parallel 8` 或 `python tools/run_device_sdk_suite.py`（不含 `--device`） | MSVC `/W4` 与 NDK/Apple Clang `-Wall -Wextra -Wpedantic` 0 警告、C11/C++20 `ark_abi_assertions.h` 编译期布局锁、13 组领域测试可执行文件 / 21 个测试套件（184 项逐用例 CTest 并行执行，含 `SKIP_RETURN_CODE 77` 诚实跳过上报、`ARK_TESTS_REQUIRE_BASELINE_SO=1` 严格模式、独立外置插件动态加载、Clang ASan/UBSan、7 个 libFuzzer 冒烟、QEMU AArch64 跳板真机执行、iOS `arm64` 编译与纯内核组合测试）、Android 16KB 页对齐与导出符号卫生 |
 | **Tier 3: 真机 ARM64 自动化自检套件** | `~30–60s` | 已连接的 ARM64 真机（ADB） | `python tools/run_device_sdk_suite.py --device <serial> [--include-gameplay]` | 真实 Cocos2d-x / GL / FMOD / RTTI / VFS / UI / FX / Touch / Settings / Audio / Catalog / LiveArt / I18n / Gameplay 活体运行态、非 16:9 屏幕 `visible_rect`、原生节点增删改与失效句柄防护、崩溃信号 (`SIGSEGV`/`SIGABRT`/`FATAL`/`Lua error`) 零容忍扫描 |
 
 ---
@@ -63,7 +63,7 @@ $py = "$env:ANDROID_HOME\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_
 | `SettingsLayerV2` 的设置页与弹窗 | 设置项可打开、提交及返回，进入同页后仍可再次操作。 |
 | 自定义谱面、LiveCatalog、FMOD | 扩展谱面和曲库可进入、播放及退出。变速后恢复默认速度。禁用补丁时 API 报不可用。 |
 | 离线结算与本地记录 | 逐项检查可达结果场景和本地 SQLite 清理。通过隔离测试环境的日志核对成绩未安排上报。 |
-| 六个内置扩展 | 逐项执行 Live Art 换图、World 入口、搭档技能、Story/VN、模式切换和 Replay 录制及回放。 |
+| 8 个第一方独立扩展 | 逐项验证展示/游玩组（Live Art、World、搭档技能、Story/VN、模式修饰符、Replay 录制与回放）以及可选运维组（Diagnostics 诊断与 Updater 更新）。 |
 | ARM64 与 Houdini | 分别记录原生设备和转译环境的启动、谱面加载与回到主菜单结果。 |
 
 ---
@@ -87,12 +87,12 @@ $py = "$env:ANDROID_HOME\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_
    - `unregister_mod(mod_id)`（热重载/禁用/隔离回滚）
    - `cleanup_scene(scene_ptr)` / `on_gameplay_exit()` / `on_pause_overlay_exit()`（场景退出防 UAF）
    - `uninstall()`（Loader 退出）
-2. **Lua 闭包防泄漏与防重入**：所有存入 C++ 服务的 Lua 回调必须使用 `std::shared_ptr<LuaRefGuard>` 并校验 `vm_token`；`LuaScriptHost::dispatch_*` 与 `ark.mods.emit` 遍历回调快照时必须复查目标 `ref` 仍存活且 `vm_token_` 未变化。
+2. **Lua 闭包防泄漏与防重入**：所有存入 C++ 服务的 Lua 回调必须使用 `std::shared_ptr<LuaRefGuard>` 并校验 `vm_token`；`LuaScriptHost::dispatch_*` 与 `ark.events` / `ark.dispatch` 遍历回调快照时必须复查目标 `ref` 仍存活且 `vm_token_` 未变化。
 3. **用户设置跨重载保持**：`SettingsRegistry::unregister_mod()` 仅卸载条目定义，必须保留 `persisted_options_`/`persisted_floats_` 缓存，避免热重载或临时禁用 Mod 冲掉用户偏好。
 
 ### (D) 沙盒隔离与防作弊边界 (Fail-Closed)
 1. **离线门控 + `NOT SAVED` 锁存**：任何改变玩法判定、谱面时间轴、动态判定区、宽天键判定、自动游玩、异常屏蔽或对局中实时修改 BGM/流速的操作，必须严格要求 `ARK_SANDBOX_OFFLINE` 并立即调用 `OnlineSyncIsolator::latch_chart_not_saved()`。
-2. **平台存储与文件导入隔离**：`ark.platform.store_*` 必须限定命名空间为当前 `active_mod_id_`（`ark.mod_manager` 除外）；`extract_zip_secure` 与 `sha256_file` 必须限定路径位于导入暂存目录或 Mod 专属资产库内。
+2. **平台存储与文件导入隔离**：`ark.platform.store_*` 必须按闭包词法绑定的 `ModIdentityUserdata`（`mod_id`）限定命名空间（`ark.mod_manager` 除外）；`extract_zip_secure` 与 `sha256_file` 必须限定路径位于导入暂存目录或 Mod 专属资产库内。
 3. **回滚同步更新沙盒**：`HotReloadManager::rollback_and_quarantine()` 卸载故障 Mod 后必须重算有效 `sandbox_mode_` 并通知所有订阅服务。
 
 ### (E) 输入、类型与数值消毒
@@ -116,6 +116,6 @@ $py = "$env:ANDROID_HOME\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_
 
 - **Tier 1 静态与 C-ABI 审计器**：[`tools/audit_sdk_static.py`](../tools/audit_sdk_static.py) 与 [`tools/check_c_abi.py`](../tools/check_c_abi.py)
 - **APK 打包与 ELF/DEX 校验器**：[`tools/patcher/ark_patcher.py`](../tools/patcher/ark_patcher.py)
-- **Tier 2 C++ 领域与不变量套件**：`tests/` 下 8 组领域可执行文件（逐用例 CTest 注册，支持 `SKIP_RETURN_CODE 77`）与独立 AArch64 执行套件 [`tests/arm64_trampoline_exec_test.cpp`](../tests/arm64_trampoline_exec_test.cpp)
+- **Tier 2 C++ 领域与不变量套件**：`tests/` 下 13 组领域可执行文件（184 项逐用例 CTest 注册，支持 `SKIP_RETURN_CODE 77`）、7 个 libFuzzer 目标与独立 AArch64 执行套件 [`tests/arm64_trampoline_exec_test.cpp`](../tests/arm64_trampoline_exec_test.cpp)
 - **Tier 3 真机自动化自检 Mod**：[`tests/fixtures/sdk_self_test_mod/main.lua`](../tests/fixtures/sdk_self_test_mod/main.lua) 与 [`tests/fixtures/sdk_self_test_mod/mod.json`](../tests/fixtures/sdk_self_test_mod/mod.json)
 - **全流程三层编排器**：[`tools/run_device_sdk_suite.py`](../tools/run_device_sdk_suite.py)

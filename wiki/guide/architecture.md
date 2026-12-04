@@ -2,16 +2,16 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `2.5.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
+> 注：本项目处于 `2.6.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配、免越狱 IPA 注入打包流程与 `CS_DEBUGGED` 自适应运行态探测（待真机全面验证）。
 
 ## 一、四层单向依赖结构
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  生态层：用户 Lua Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展 · C++ Mod  │
+│  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展   │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (45 NS / 760 API) │ C-ABI v2.0 + ark_sdk_cpp │
-│              LuaScriptHost + 内嵌 ark_stdlib (只读) │ (仅依赖 sdk/c_api/)      │
+│  双端 SDK 层：ark_lua_projection (46 NS / 764 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│              LuaScriptHost + ark_stdlib + WAMR 解释器│ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
 │  27 个内核模块（冻结上限 27） · 27 个接口 Port · CapabilityGraph · Dispatcher │
@@ -44,8 +44,8 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ### 2. 签名校验与 Hook 链 (`SignatureResolver` & `NativeHookRegistry`)
 - **序言校验**：非虚函数绑定项（`VerifiedEntry`）记录 16 字节预期序言或掩码，安装前比对目标地址字节；不匹配时跳过挂钩并降级对应功能。
 - **挂钩优先级与双端 AOT 静态桥接（VTable + ABI v2 静态桥接）**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式。核心静态桥接格式已统一至共享头文件 `core/include/ark/core/aot_static_bridge.hpp`（**ABI v2**，由 `tools/patcher/aot_bridge_emitter.py` 生成）：
-  - **Android ELF64**：`ark_patcher.py patch --aot-bridge auto|on|off` 可通过 `elf_aot_bridge.py` 为命中核验或 `--auto-adapt` 生成的 Profile 注入 16KB（`0x4000`）页对齐的 RX + RW `PT_LOAD` 段与 `PT_NOTE`（`NT_ARK_BRIDGE` / `"ARK\0"`）描述符；`AndroidElfBinaryImage` 与 `AndroidHookBackend` 在检测到有效桥接段后通过原子读写表执行内联与门控，否则自动回退至独立匿名页单向冻结跳板。
-  - **iOS Mach-O（免越狱 W^X）**：`IosHookBackend` 始终支持通过 Mach `vm_protect(VM_PROT_READ | VM_PROT_WRITE)`（回退 `VM_PROT_COPY`）修补数据页虚表槽；当主程序经 `ark_patcher.py patch-ipa` 离线注入 `__ARK_TEXT`（`r-x`）与 `__ARK_DATA`（`rw-`）段时（同时兼容旧版 ABI v1 静态桥接表），`IosHookBackend` 自动启用 `InlineCode`（`hook_inline_indirect`）与 `replace_code_words`，所有内联 Hook 链切换、4 处门控补丁与 3 处 `NativeMenuService` 动态立即数重定位均通过读写 `__ARK_DATA` 原子槽完成，全程不写入可执行代码页、不申请 RWX 内存、无需 dyld rebase 修正；`MachOBinaryImage` 同步覆写 `read_pristine_code()` 与 `read_effective_code_word()` 以还原原始序言。若未注入静态桥接段，运行时自动无痛回退至纯 VTable 模式。
+  - **Android ELF64**：`ark_patcher.py patch --aot-bridge auto|on|off` 可通过 `elf_aot_bridge.py` 为命中核验或 `--auto-adapt` 生成的 Profile 注入 16KB（`0x4000`）页对齐的 RX + RW `PT_LOAD` 段与 `PT_NOTE`（`NT_ARK_BRIDGE` / `"ARK\0"`）描述符；`AndroidElfBinaryImage` 与 `AndroidHookBackend` 在检测到有效桥接段后通过原子读写表执行内联与门控，否则自动回退至独立匿名页单向冻结跳板（全仓零 RWX，并兼容 ARM64 xOM 只读映射）；针对未内置的签名 `.amod` 原生扩展，另提供默认关闭的 `0400` 只读私有 DCL（`PrivateNativeDclStore`）。
+  - **iOS Mach-O（免越狱 W^X + `CS_DEBUGGED` 自适应）**：`IosHookBackend` 始终支持通过 Mach `vm_protect(VM_PROT_READ | VM_PROT_WRITE)`（回退 `VM_PROT_COPY`）修补数据页虚表槽；当主程序经 `ark_patcher.py patch-ipa` 离线注入 `__ARK_TEXT`（`r-x`）与 `__ARK_DATA`（`rw-`）段时（同时兼容旧版 ABI v1 静态桥接表），`IosHookBackend` 自动启用 `InlineCode`（`hook_inline_indirect`）与 `replace_code_words`，所有内联 Hook 链切换、4 处门控补丁与 3 处 `NativeMenuService` 动态立即数重定位均通过读写 `__ARK_DATA` 原子槽完成，全程不写入可执行代码页、不申请 RWX 内存、无需 dyld rebase 修正；`MachOBinaryImage` 同步覆写 `read_pristine_code()` 与 `read_effective_code_word()` 以还原原始序言。若未注入静态桥接段，常规免越狱环境自动回退至 `wx-vtable-only`；当通过 `csops` 探测到 `CS_DEBUGGED`（如 SideStore JIT / StikDebug / LiveContainer）时切入 `cs-debugged-hybrid` / `cs-debugged-dynamic`，以严格两阶段 W^X（`RW` → `sys_icache_invalidate` → 单向 `RX`，全仓零 RWX）解锁未覆盖位点回退，WAMR 始终保持纯解释态。
   - **运行时状态查询**：C-ABI 原生扩展可通过 `ark:binding_meta`（`ArkHostBindingMetaAPI`）或 `ark:hook` v1.1 的 `get_aot_bridge_status()` 查询当前生效的桥接类型（`NONE` / `MACHO` / `ELF`）、ABI 版本与位点计数。
 - **AArch64 内联跳板 (`Arm64TrampolineBuilder`)**：Android 平台需要内联 Hook 时生成 16 字节跳转与间接分派桩，对原始序言中常见的 `ADRP`、`ADR`、`B`、`BL`、`CBZ`/`CBNZ`、`TBZ`/`TBNZ` 指令做重定位。
 - **多 Hook 串联**：支持多个模块按优先级挂载到同一 Hook 点，并在卸载时摘除。
@@ -59,7 +59,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 - **iOS**：提供 Mach-O `IBinaryImage`、`IosHookBackend`、滚动文件日志（`Documents/ArkModLoader/logs/arkloader.log`）、`NSURLSession` 传输（手动重定向校验与官方域名隔离）、UIKit/CoreGraphics 平台桥接（`UIAlertController` / 悬浮 Toast / `UIDocumentPickerViewController` / 图片缩放与占位封面）、`NSBundle` 资源枚举以及 `@rpath/lib*.dylib` 扩展加载。
 - **Apple ARM64 `libc++` ABI 兼容**：`GameStdString` 自动按平台切换 Android 默认布局与 Apple 交替布局（`_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT`）；UI 闭包桩自动适配 Apple 32 字节 `std::function`（`__f_` 位于 `+0x18`），iOS Profile 精确反映 `Node`/`Widget`/`Text`/`Button` 子类偏移前移与 `GLViewImpl` 虚表 `+1` 偏移。
 
-### 4. 崩溃记录 (`CrashBreadcrumb`)
+### 5. 崩溃记录 (`CrashBreadcrumb`)
 - 使用固定大小原子槽位记录当前执行阶段（避免在信号处理器内分配堆内存或加锁），在发生 `SIGSEGV`/`SIGABRT` 时写入 `ARKCRASH1` 记录，供下次启动时由 `CrashGuard` 识别和隔离故障 Mod。
 
 ---
@@ -78,7 +78,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ## 四、模块化运行时宿主 (`runtime/`)
 
 ### 1. `module.yaml` 拓扑与接口端口
-`runtime/` 下共有 **35 个构建目标**（5 个基础设施库、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（27 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.generated.cmake` 与依赖注入代码。
+`runtime/` 下共有 **36 个构建目标**（6 个基础设施库 [含 `wasm_host`]、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（27 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.generated.cmake` 与依赖注入代码。
 
 ### 2. Boot-0 / Boot-1 / Boot-2 启动流程
 - **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。
@@ -93,13 +93,16 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ## 五、双端 SDK 与 IDL (`sdk/`)
 
-公开接口集中在 `sdk/idl/*.yaml`（27 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
+公开接口集中在 `sdk/idl/*.yaml`（28 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（27 个文件，含 29 张接口表与 `ark_abi_assertions.h`） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
-| 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码与 ModBus 适配器 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（26 个公开头文件 + `ark_abi_assertions.h`，含 29 张接口表 / 487 C 函数 / 132 结构体） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码、Wasm Host Imports 与 ModBus 适配器 |
+| Wasm Guest SDK | `sdk/wasm/c/ark_wasm.h`、`sdk/wasm/cpp/ark_wasm_sdk.hpp` | 供 Freestanding C/C++20 与 Rust Wasm Mod 调用的宿主导入声明与二进制交换封装 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |
 | 参考文档 | `docs/API_REFERENCE.md`、`docs/SDK_PARITY_REPORT.md` | 本 Wiki API 页面同样从该 IDL 同步生成 |
 
-脚本宿主 `runtime/script_host/` 内嵌纯 ANSI C 实现的 **Lua 5.4.7** 解释器（无 JIT），为每个 Mod 创建独立 `_ENV`、只读 `ark.*` 代理表与 50 万指令执行上限。
+脚本与字节码宿主包含两套纯解释态运行时：
+- **`runtime/script_host/`**：内嵌纯 ANSI C 实现的 **Lua 5.4.7** 解释器（无 JIT），为每个 Mod 创建独立 `_ENV`、沙盒 `require()`、只读 `ark.*` 代理表、内置只读 `ark_stdlib`（6 模块）与 50 万指令执行上限。
+- **`runtime/wasm_host/`**：内嵌纯解释态 **WebAssembly Micro Runtime (WAMR) 2.4.6**（严格关闭 JIT/AOT/WASI，零可执行内存页），为每个 Wasm Mod 提供燃料计量看门狗（默认 200 万指令）、按 Mod 线性内存硬顶（默认 16 MiB、进程上限 64 MiB）、Trap 隔离以及与同一 Mod Lua 脚本共享的 `ark.wasm.call` 二进制交换通道。

@@ -47,22 +47,26 @@ std::string external_files_dir(JNIEnv* env, jobject app, jclass cls) {
     return (jni_ok(env) && file) ? absolute_path(env, file) : std::string{};
 }
 
-std::string resolve_files_dir(JNIEnv* env) {
+std::string internal_files_dir(JNIEnv* env, jobject app, jclass cls) {
+    const auto method = env->GetMethodID(cls, "getFilesDir", "()Ljava/io/File;");
+    if (!jni_ok(env) || !method) return {};
+    const auto file = env->CallObjectMethod(app, method);
+    if (!jni_ok(env) || !file) return {};
+    return absolute_path(env, file);
+}
+
+std::pair<std::string, std::string> resolve_files_dirs(JNIEnv* env) {
     const auto app = current_application(env);
     if (!app) return {};
     const auto cls = env->GetObjectClass(app);
     if (!jni_ok(env) || !cls) return {};
 
-    auto path = external_files_dir(env, app, cls);
-    if (!path.empty()) return path;
-
-    const auto method = env->GetMethodID(cls, "getFilesDir", "()Ljava/io/File;");
-    if (!jni_ok(env) || !method) return {};
-    const auto file = env->CallObjectMethod(app, method);
-    if (!jni_ok(env) || !file) return {};
-    path = absolute_path(env, file);
-    if (!path.empty()) path.append("/").append(kDataDirName);
-    return path;
+    auto priv = internal_files_dir(env, app, cls);
+    auto base = external_files_dir(env, app, cls);
+    if (base.empty() && !priv.empty()) {
+        base = priv + "/" + kDataDirName;
+    }
+    return {std::move(base), std::move(priv)};
 }
 
 class JniEntrypoint final : public AndroidEntrypoint {
@@ -72,13 +76,13 @@ public:
     AndroidStartupOptions resolve() const override {
         JNIEnv* env = nullptr;
         if (!vm_ || vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
-            return {vm_, {}};
+            return {vm_, {}, {}};
         }
         const auto pushed = env->PushLocalFrame(16);
-        if (!jni_ok(env) || pushed != JNI_OK) return {vm_, {}};
-        auto path = resolve_files_dir(env);
+        if (!jni_ok(env) || pushed != JNI_OK) return {vm_, {}, {}};
+        auto [base, priv] = resolve_files_dirs(env);
         env->PopLocalFrame(nullptr);
-        return {vm_, std::move(path)};
+        return {vm_, std::move(base), std::move(priv)};
     }
 
 private:

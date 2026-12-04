@@ -6,6 +6,15 @@
 
 ---
 
+## [2.6.0-alpha] — 2026-12-03
+
+- **Android `0400` 只读私有 DCL（`WP-3.0.0-A`，顺延 `2.6.0-alpha` 发布）**：
+  - 新增 `PrivateNativeDclStore`（`runtime/data/private_native_dcl.{hpp,cpp}`）与 Android `getFilesDir()` 私有目录解析（`/data/user/0/<pkg>/files`）：对通过 Ed25519 签名校验（含 `allow_native_code == true` 与本地吊销清单 `amod_revocations.json`）、`loader_api`、`native_abi`、ELF64 AArch64 头校验及 SHA-256 核验的 `.amod` 原生扩展，按 `open(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC, 0600)` → `fsync` → `close` → `chmod(0400)` → 原子 `rename` → `lstat` 严苛校验落盘至 `native_cache/<sha256>.so`，并由 `AndroidNativePlugins::load_private_dcl` 在 `dlopen` 前复验只读 `0400` 权限、UID 与 SHA-256 完整性，严守 Android 14+ Safer DCL 约束。
+  - 新增默认关闭的高风险授权开关 `allow_unbundled_native_extensions`（持久化于 `mods_state.dat`，无签名备份导出自动排除原生二进制载荷、备份恢复严禁静默提权并清理过期证明），同步开放受 `ark.mod_manager` 专属门控的 `ark.manager.{allow_unbundled_native_extensions,set_allow_unbundled_native_extensions,platform_security_status}`（Lua SDK 扩充至 46 命名空间 / 764 函数）与内置工具箱二次确认入口。
+- **非越狱 iOS `CS_DEBUGGED` 自适应运行态探测（`WP-3.0.0-A`）**：
+  - 新增跨平台策略头 `core/include/ark/core/ios_debug_mode.hpp` 并在 `platforms/ios/ios_hal.mm` 中通过 `dlsym(RTLD_DEFAULT, "csops")` 探测进程 `CS_DEBUGGED` 标志（零私有 `.tbd` 链接依赖、探针失败默认 fail-closed）：常规免越狱环境保持 `wx-static-bridge` / `wx-vtable-only`（零运行时改码 + 纯解释态 Wasm）；探测到 `CS_DEBUGGED`（如 SideStore JIT / StikDebug / LiveContainer）时切入 `cs-debugged-hybrid` / `cs-debugged-dynamic`，AOT 静态桥接继续优先处理已覆盖位点，未覆盖位点以严格两阶段 W^X（`RW` → `sys_icache_invalidate` → 单向 `RX`，全仓 0 RWX）解锁动态回退，WAMR 始终保持纯解释态。
+  - 诊断 ZIP v2 新增导出 `platform_security.json`，记录 Android 私有 DCL 开关/缓存计数与 iOS `CS_DEBUGGED` 模式及标志位。
+
 ## [2.5.0-alpha] — 2026-12-03
 
 - Wasm Mod 使用 WAMR 纯解释器运行，支持燃料、线性内存与 Trap 隔离。通过同一 Mod 的 `ark.wasm.call` 可在 Lua 和 Wasm 之间传递二进制。

@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.5.0-alpha`。Wasm 解释器、IDL 导入、混合 Mod 与 CLI 已接入。
+> **当前工作区**：`2.6.0-alpha`。`WP-2.5.0-A/B/C`（纯解释态 Wasm + CLI + Fuzz）与 `WP-3.0.0-A`（Android `0400` 只读私有 DCL + iOS `CS_DEBUGGED` 自适应，按版本顺延约定发布为 `2.6.0-alpha`）均已完成并全平台验收通过。
 
 ---
 
@@ -73,7 +73,7 @@ flowchart LR
     V220 --> V230["v2.3.0-alpha ✓<br/>玩法事务 · 2.5×保调 · 搭档桥接<br/>纹理/帧预算 · Lua内核破坏性瘦身"]
     V230 --> V240["v2.4.0-alpha ✓<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
     V240 --> V250["v2.5.0-alpha ✓<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
-    V250 --> V300["v2.6.0-alpha<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
+    V250 --> V300["v2.6.0-alpha ✓<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
 ```
 
 ---
@@ -96,7 +96,7 @@ flowchart LR
 | WP-1.5.0-A（已并入 `1.4.0-alpha`） | 已完成并合入 `1.4.0-alpha`。`ark_patcher.py` / `macho_ipa.py` `--auto-adapt` 自动重定位与 iOS AOT 静态桥接同步注入 + C++ 运行时 `BindingProfileLoader` 捆绑 `ark_profiles/auto-*.profile.json` 加载。 |
 | WP-1.5.0-B（已并入 `1.4.0-alpha`） | 已完成并合入 `1.4.0-alpha`。新增统一 `ark` CLI (`tools/ark_cli.py`)、纯 Python `.plist + .png` 图集打包器 (`tools/sprite_atlas.py`)、`mod.manifest.schema.json` `spritesheets` 契约、`<mod_id>/...` VFS 私有前缀与 `CocosBridge` 精灵帧自动预注册。 |
 
-工作区审查第 12 项的搭档世界步数倍率尚无对应工作包，待确认该字段的公开契约后排期。
+工作区审查第 12 项的搭档世界步数倍率在该阶段暂缓（注：后续已于 `2.3.0-alpha` / `WP-2.3.0-B` 交付完成）。
 
 #### `WP-1.3.2-A`：供应链换行符锁定
 - **涉及文件**：新增根目录 `.gitattributes`；验证脚本 [validate_schemas.py](../tools/validate_schemas.py)。
@@ -568,22 +568,34 @@ Windows 验收中复现了旧版 120Hz 性能用例的偶发失败。该用例�
 
 ---
 
-### Milestone `v3.0.0`：Android `0400` 只读私有 DCL、iOS `CS_DEBUGGED` 自适应与全平台收口
-- **定位与目标**：在 `v2.5.0` 完成全套双端免重签底座后，按平台真实能力边界分层解锁进阶原生直通，并完成全平台正式版收口。
+### Milestone `v3.0.0`（顺延以 `v2.6.0-alpha` 发布）：Android `0400` 只读私有 DCL、iOS `CS_DEBUGGED` 自适应与全平台收口
+- **定位与目标**：在 `v2.5.0` 完成全套双端免重签底座后，按平台真实能力边界分层解锁进阶原生直通，并完成全平台集成验收（按当前内测版本顺延约定以 **`2.6.0-alpha`** 发布，不跳升 `3.0.0`）。
 - **前置依赖**：`v2.5.0` 全量验收通过。
+
+#### 2026-12-03 工作区记录（`2.6.0-alpha`）
+
+| 工作包 | 实现与验收证据 |
+| --- | --- |
+| `WP-3.0.0-A`（Android `0400` 私有 DCL） | 新增 `PrivateNativeDclStore`（`runtime/data/private_native_dcl.{hpp,cpp}`）与 Android `getFilesDir()` 私有目录解析（`android_jni_entrypoint.cpp` / `android_runtime_config.cpp` / `android_native_plugins.cpp`）：对通过 Ed25519 签名（`allow_native_code == true` 且未在 `amod_revocations.json` 吊销）、`loader_api`、`native_abi`、ELF64 AArch64 魔数与 SHA-256 核验的 `.amod` 原生扩展，按 `open(O_WRONLY\|O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC, 0600)` → `fsync` → `close` → `chmod(0400)` → 原子 `rename` → `lstat` 锁定 `native_cache/<sha256>.so` 严格只读位，`dlopen` 前再次复验 `0400` 权限、UID 与 SHA-256。新增默认关闭的高风险开关 `allow_unbundled_native_extensions`（持久化于 `mods_state.dat`，无签名备份排除原生二进制且恢复严禁静默提权并清理过期证明），同步开放受 `ark.mod_manager` 专属门控的 `ark.manager.{allow_unbundled_native_extensions,set_allow_unbundled_native_extensions,platform_security_status}`（Lua SDK 46 命名空间 / 764 函数）与工具箱二次确认入口。 |
+| `WP-3.0.0-A`（iOS `CS_DEBUGGED` 自适应） | 新增纯跨平台策略头 `core/include/ark/core/ios_debug_mode.hpp`，在 `platforms/ios/ios_hal.mm` 中通过 `dlsym(RTLD_DEFAULT, "csops")` 运行时探测 `CS_DEBUGGED`（零私有 `.tbd` 链接依赖，探针失败默认 fail-closed）：常规免越狱环境保持 `wx-static-bridge` / `wx-vtable-only`（零运行时改码 + 纯解释态 Wasm）；探测到 `CS_DEBUGGED` 时切入 `cs-debugged-hybrid` / `cs-debugged-dynamic`，AOT 静态桥接仍优先覆盖既有位点，未覆盖位点通过严格两阶段 W^X（`RW` → `sys_icache_invalidate` → 单向 `RX`，全仓 0 RWX）解锁动态回退，WAMR 始终保持纯解释态。诊断 ZIP v2 同步导出 `platform_security.json`。 |
+
+全平台自动化验收记录（`2.6.0-alpha`，2026-12-03）：
+- **静态与生成门禁**：`audit_sdk_static.py` 5/5 域 **0 失败**（`platforms/` 0 RWX、27 内核模块冻结、184/184 CTest 注册）、`check_generated_artifacts.py` **11/11 PASS**、`test_tools_suite.py` **31/31 OK**、`ark_cli.py --self-test` PASS、VitePress Wiki (`2.6.0-alpha`) 构建通过。
+- **宿主机与安全回归**：Windows MSVC `host-win64` **184/184 PASS**、`host-win64-kernel` **8/8 PASS**；WSL Clang `host-clang-asan`（ASan+LSan+UBSan，含真 POSIX `chmod(0400)` + `lstat` 校验）**184/184 PASS**；WSL `host-clang-fuzz` 冒烟（`ark_fuzz_wasm_module` 98,215 次 / 11s / 156 MB RSS、`ark_fuzz_amod_zip` 8,874 次 / 13s / 232 MB RSS，0 崩溃 / 0 OOM）。
+- **双端交叉构建与校验**：`android-arm64`（`libarkloader.so`，16KB 页对齐 + 导出表干净）与 `ios-arm64-cross`（`libarkloader.dylib`，`@rpath/libarkloader.dylib` + 仅导出 `_ark_get_host_api`）构建及 `verify-loader` 全部通过（Android 14+ 真机 Safer DCL 与 iOS SideStore/StikDebug 真机 `CS_DEBUGGED` 实测标为待验证）。
 
 #### `WP-3.0.0-A`：Android `0400` 只读私有 DCL 与 iOS `CS_DEBUGGED` 自适应
 - **涉及文件**：[android_native_plugins.cpp](../platforms/android/android_native_plugins.cpp)、[ios_hal.mm](../platforms/ios/ios_hal.mm)、[hot_reload_manager.cpp](../runtime/mod_discovery/hot_reload_manager.cpp)。
 - **实现要求**：
   - **非 Root Android 免重签原生加载**：在用户显式开启“允许未内置签名原生扩展（高风险）”授权且通过 `.amod` Ed25519 签名与 SHA-256 完整性校验后，将包内 `lib*.so` 写入应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，完成 `fsync` 与 `close` 后立即调用 `chmod(path, 0400)` 锁定严格只读权限（严守 Android 14+ Safer DCL 不变量），再调用 `dlopen` 加载。
   - **非越狱 iOS 运行时探测**：通过 `csops` 探测进程是否处于 `CS_DEBUGGED` 调试态（如 SideStore JIT / StikDebug / LiveContainer 环境），默认无 JIT 时保持全静态桥接 + Shadow VTable + 纯解释 Wasm 模式；处于调试态时可选择性解锁扩展动态能力。
-  - 完成全平台（Host MSVC / Host Clang ASan+UBSan / Host Fuzz / Android arm64 / iOS arm64）集成验收并发布 `v3.0.0`。
+  - 完成全平台（Host MSVC / Host Clang ASan+UBSan / Host Fuzz / Android arm64 / iOS arm64）集成验收并以 `2.6.0-alpha` 发布（暂不跳升 `3.0.0`）。
 
 ---
 
 ## 2.6 开发启动指引
 
-当前开发版为 `2.5.0-alpha`。Wasm Mod 的构建、签名包与热重载入口见 [Wasm Mod 开发指南](WASM_MODS.md)。
+当前开发版为 `2.6.0-alpha`。Wasm Mod 的构建、签名包与热重载入口见 [Wasm Mod 开发指南](WASM_MODS.md)。
 
 ### `v2.0.0` 历史落地顺序
 

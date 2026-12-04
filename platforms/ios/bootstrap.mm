@@ -11,6 +11,7 @@
 #include "host/runtime_host.hpp"
 #include "ios_platform_bridge.hpp"
 #include "ios_runtime_config.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
 
 namespace ark::ios {
 namespace {
@@ -52,13 +53,21 @@ static void ark_ios_dylib_init(void) {
         ark::ios::install_ios_startup_escape_hatch_and_handoff(base_dir);
         ark::ios::g_ios_host = std::make_unique<ark::runtime::RuntimeHost>();
         const auto s = ark::ios::g_ios_host->start(ark::ios::make_ios_runtime_config(base_dir));
+        const auto sec = ark::ios::g_ios_host->hot_reload()
+                             ? ark::ios::g_ios_host->hot_reload()->platform_security_status()
+                             : ark::runtime::PlatformSecurityStatus{};
         os_log(OS_LOG_DEFAULT,
-               "[ArkModLoader/iOS] Ready v%{public}s: dir=%{public}s safe_mode=%d mods=%zu/%zu "
-               "quarantined=%zu modules=%zu/%zu cov=%.0f%% degraded=%zu boot_ms=%.1f "
+               "[ArkModLoader/iOS] Ready v%{public}s: dir=%{public}s safe_mode=%d "
+               "mode=%{public}s cs_debugged=%d cs_flags=0x%x aot=%d "
+               "mods=%zu/%zu quarantined=%zu modules=%zu/%zu cov=%.0f%% degraded=%zu boot_ms=%.1f "
                "vfs=%d touch=%d dtick=%d scenes=%zu song_sel=%d telemetry=%d",
                ARK_LOADER_VERSION,
                base_dir.c_str(),
                s.safe_mode ? 1 : 0,
+               sec.ios_execution_mode.c_str(),
+               sec.ios_cs_debugged ? 1 : 0,
+               sec.ios_cs_flags,
+               sec.aot_static_bridge ? 1 : 0,
                s.reload.loaded,
                s.reload.discovered,
                s.reload.quarantined,

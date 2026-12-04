@@ -1,6 +1,6 @@
 # Lua SDK：平台、网络、更新诊断、IPC 与管理器
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 103 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 106 个 Lua 函数**。
 
 涵盖 Android/iOS 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、可选第一方诊断日志与崩溃上报（`ark.diagnostics`）、可选第一方 Ed25519 签名社区自更新（`ark.updater`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
 
@@ -13,7 +13,7 @@
 | [`ark.diagnostics`](#arkdiagnostics) | 6 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
-| [`ark.manager`](#arkmanager) | 29 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+| [`ark.manager`](#arkmanager) | 32 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 
 ## 常用代码示例
 
@@ -156,7 +156,7 @@ Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge *（引入版本：
 
 ## `ark.manager`
 
-Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版本：`0.1`，所属契约域：`core`，共 29 个函数）*
+Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版本：`0.1`，所属契约域：`core`，共 32 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -189,4 +189,7 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版�
 | `ark.manager.export_logs` | `(dest_zip_path?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
 | `ark.manager.disable_recent_mod` | `() -> boolean, string, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
 | `ark.manager.schedule_safe_mode` | `(reason?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
+| `ark.manager.allow_unbundled_native_extensions` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Query whether high-risk unbundled signed native extensions (Android 0400 read-only private DCL) are explicitly authorized (ark.mod_manager only) |
+| `ark.manager.set_allow_unbundled_native_extensions` | `(allowed: boolean) -> boolean, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Persist explicit user opt-in for high-risk unbundled Ed25519-signed native extensions via Android 0400 private DCL (restart required, ark.mod_manager only) |
+| `ark.manager.platform_security_status` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Inspect platform runtime security boundaries: Android 0400 private DCL opt-in/cache count and iOS CS_DEBUGGED adaptive execution mode (ark.mod_manager only) |
 

@@ -433,7 +433,7 @@ def _semantic_blocks(code: bytes, address: int) -> list[tuple[tuple[int, ...], i
     starts = sorted(leaders)
     ordinals = {start: index for index, start in enumerate(starts)}
     blocks = []
-    for begin, end in zip(starts, starts[1:] + [len(words)]):
+    for begin, end in zip(starts, starts[1:] + [len(words)], strict=True):
         ops = tuple(_semantic_opcode(word) for word in words[begin:end] if word != 0xD503201F)
         blocks.append((ops, ordinals.get(targets.get(end - 1), -1), _can_fall_through(words[end - 1])))
     return blocks

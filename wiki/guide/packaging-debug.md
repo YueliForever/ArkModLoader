@@ -31,15 +31,15 @@ my.mod-1.0.0.amod
 python tools/amod_packager.py keygen \
   --key-id my-pub-v1 --publisher my.org --out-dir build/keys
 
-# 2. 打包为签名 .amod
+# 2. 打包为签名 .amod（亦可使用统一 CLI：ark pack / ark keygen / ark verify）
 python tools/amod_packager.py pack \
   --mod-dir examples/judgement_bar_mod \
   --key build/keys/my-pub-v1.priv.json \
-  --out build/dist/demo.judgement_bar-1.1.0.amod
+  --out build/dist/demo.judgement_bar-2.0.0.amod
 
-# 3. 校验签名与完整性
+# 3. 校验签名与完整性（支持多公钥轮换与 --revocations amod_revocations.json 吊销列表）
 python tools/amod_packager.py verify \
-  build/dist/demo.judgement_bar-1.1.0.amod \
+  build/dist/demo.judgement_bar-2.0.0.amod \
   --pubkey build/keys/my-pub-v1.pub.json
 
 # 4. 生成签名仓库索引 index.json
@@ -87,8 +87,8 @@ ArkModLoader 内置仅监听 `127.0.0.1` 的 JSON-RPC 2.0 调试服务（`ark-ip
 # 转发本地回环端口（默认 24680）
 adb forward tcp:24680 tcp:24680
 
-# 读取当前会话令牌
-adb shell run-as moe.low.arc cat files/ipc_pairing_token.txt > ipc_pairing_token.txt
+# 读取当前会话令牌（默认改包后包名为 gem.arc.aml / 国服 gem.arc.aml.cn；如保留原包名则为 moe.low.arc）
+adb shell run-as gem.arc.aml cat files/ipc_pairing_token.txt > ipc_pairing_token.txt
 ```
 
 ### 2. CLI 工具 (`tools/ipc_client/ark_dev_cli.py`)

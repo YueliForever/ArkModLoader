@@ -64,6 +64,8 @@ struct RuntimeHostConfig {
     std::string platform = "unknown"; /* "android-arm64", "ios-arm64", "host-test" */
     std::string arch;                 /* Target image architecture, e.g. "arm64-v8a" */
     std::string base_files_dir;
+    std::string private_files_dir;    /* App-private internal storage dir for Android 0400 DCL (/data/user/0/<pkg>/files) */
+    bool supports_private_native_dcl = false;
     std::string profiles_dir;         /* Optional external BindingProfile override dir */
     std::string bundled_profiles_dir; /* Optional patch-time bundled BindingProfile dir (e.g. iOS Frameworks/ark_profiles) */
     std::function<std::vector<std::pair<std::string, std::string>>()> read_bundled_profiles; /* Optional patch-time bundled BindingProfile reader (e.g. Android APK assets) */
@@ -93,6 +95,10 @@ struct RuntimeHostConfig {
     std::function<void()> on_gl_ready_platform;
     std::function<std::function<bool(const core::ModManifest&, std::string&)>(core::ArkLoader&)>
         create_native_plugin_loader;
+    std::function<std::function<bool(const core::ModManifest&, std::string_view staged_dcl_path,
+                                     std::string_view sha256_hex, std::string&)>(core::ArkLoader&)>
+        create_private_dcl_loader;
+    std::function<PlatformSecurityStatus()> query_platform_security;
     std::function<std::unique_ptr<INodeOps>(const core::IBinaryImage&,
                                             core::ILogger*,
                                             const core::RttiResolver*)> create_node_ops;
@@ -177,6 +183,9 @@ private:
     core::IBinaryImage* image_raw_ = nullptr;
     core::ILogger* logger_raw_ = nullptr;
 
+    std::string arch_;
+    std::string private_files_dir_;
+    bool supports_private_native_dcl_ = false;
     std::string mods_root_;
     std::string import_dir_;
     std::string profiles_dir_;
@@ -184,6 +193,9 @@ private:
 
     std::function<void()> on_gl_ready_platform_cb_;
     std::function<bool(const core::ModManifest&, std::string&)> load_native_mod_cb_;
+    std::function<bool(const core::ModManifest&, std::string_view, std::string_view, std::string&)>
+        load_private_dcl_mod_cb_;
+    std::function<PlatformSecurityStatus()> query_platform_security_cb_;
     std::vector<core::ModManifest> first_party_extensions_;
     std::function<bool(const core::ModManifest&, LoadedFirstPartyExtension&, std::string&)>
         open_first_party_extension_cb_;

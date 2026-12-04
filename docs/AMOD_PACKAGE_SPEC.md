@@ -57,10 +57,10 @@ ark.replay-1.0.0.amod
 ## 2. Fail-Closed 安全与信任边界
 
 1. **零容忍篡改校验**：归档内除 `AMOD-META/{package,signature}.json` 外的所有文件必须与 `files` 表 **1:1 完全一致**（文件大小与 SHA-256 精确匹配；额外未登记文件、缺失文件或任意单比特篡改立即拒绝并销毁暂存目录）。
-2. **Manifest v2 一致性**：`mod.json` 必须为 Manifest v2，且 `id`、`version`、`loader_api`、`permissions` 必须与已签名的 `AMOD-META/package.json` 严格一致，且 `loader_api` 必须匹配当前宿主 API 版本（`1.0.0`）。
+2. **Manifest v2/v3 一致性**：`mod.json` 必须为 Manifest v2/v3（`manifest_version >= 2`），且 `id`、`version`、`loader_api`、`permissions` 必须与已签名的 `AMOD-META/package.json` 严格一致，且 `loader_api` 必须匹配当前宿主 Lua API 版本（`1.2.0`）。
 3. **原生二进制特权隔离**：
    - 普通未签名 `.zip` 导入继续通过 `SecureZipExtractor` **硬拒绝** `.so`/`.dll`/`.dylib`/ELF/DEX。
-   - `.amod` 中若包含原生动态库（`.so`/`.dll`/`.dylib`），**必须**由已登记在 `AmodTrustStore` 且 `allow_native_code == true` 的受信发布者公钥签名；自签名或未受信密钥签名的原生 `.amod` 一律 fail-closed 拒绝。
+   - `.amod` 中若包含原生动态库（`.so`/`.dll`/`.dylib`），**必须**由已登记在 `AmodTrustStore` 且 `allow_native_code == true`（且未在 `amod_revocations.json` 吊销）的受信发布者公钥签名；自签名或未受信密钥签名的原生 `.amod` 一律 fail-closed 拒绝。Android 端默认要求原生 `.so` 随 APK 打包；自 `2.6.0-alpha` 起，仅在用户在内置管理器显式开启 `allow_unbundled_native_extensions`（默认 `false`）后，才允许通过 `PrivateNativeDclStore` 以 `0400` 只读权限落盘至应用私有 `native_cache/<sha256>.so` 并经 SHA-256 复验后加载。
    - DEX/APK/JAR/SH/EXE 载荷在任何情况下均禁止解包。
 4. **官方服务器红线隔离**：仓库索引的 `base_url` 与每个包的 `download_url` 均经过 `AmodRepositoryIndex::is_allowed_repository_url()` 严格校验，**硬拒绝任何 `*.lowiro.com` 主机**。
 

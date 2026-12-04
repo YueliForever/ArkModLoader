@@ -14,11 +14,11 @@ from __future__ import annotations
 import argparse
 import io
 import json
-from pathlib import Path
 import socket
 import sys
 import tempfile
 import threading
+from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional
 
 from ark_dev_cli import ArkJsonRpcClient, resolve_pairing_token

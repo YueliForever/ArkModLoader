@@ -4,6 +4,10 @@
 
 #include <Foundation/Foundation.h>
 #include <dlfcn.h>
+#if __has_include(<libkern/OSCacheControl.h>)
+#include <libkern/OSCacheControl.h>
+#define ARK_IOS_HAS_OSCACHECONTROL 1
+#endif
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
@@ -14,6 +18,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -27,8 +32,42 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/arm64_trampoline.hpp"
+
 namespace ark::ios {
 namespace {
+
+void invalidate_ios_icache(void* addr, size_t len) noexcept {
+    if (!addr || len == 0) return;
+#if defined(ARK_IOS_HAS_OSCACHECONTROL)
+    sys_icache_invalidate(addr, len);
+#else
+    auto* p = static_cast<char*>(addr);
+    __builtin___clear_cache(p, p + len);
+#endif
+}
+
+using CsOpsFn = int (*)(pid_t, unsigned int, void*, size_t);
+
+CsOpsFn resolve_csops_fn() noexcept {
+    static std::atomic<void*> cached{nullptr};
+    static std::atomic<bool> resolved{false};
+    if (!resolved.load(std::memory_order_acquire)) {
+        void* sym = dlsym(RTLD_DEFAULT, "csops");
+        cached.store(sym, std::memory_order_release);
+        resolved.store(true, std::memory_order_release);
+    }
+    return reinterpret_cast<CsOpsFn>(cached.load(std::memory_order_acquire));
+}
+
+bool overlaps_static_bridge(const core::StaticBridgeTable& bridge, uintptr_t target_addr) noexcept {
+    for (size_t off = 0; off < core::Arm64TrampolineBuilder::kPatchBytes; off += 4u) {
+        if (bridge.read_effective_code_word(target_addr + off).has_value()) {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::string uuid_to_hex(const uint8_t uuid[16]) {
     static constexpr char kHex[] = "0123456789abcdef";
@@ -248,24 +287,38 @@ private:
 };
 
 /**
- * Stock non-jailbreak iOS W^X-safe hook backend.
+ * Stock non-jailbreak iOS W^X-safe hook backend with adaptive `CS_DEBUGGED` support.
  *
  * - Always supports VTableSlot (remaps __DATA_CONST/__DATA data pages RW via Mach vm_protect,
  *   never RWX), ShadowVTable (heap vptr swap), and GotPlt.
  * - When `ark_patcher.py patch-ipa` has pre-instrumented the executable with an AOT Static Bridge
- *   (`__ARK_TEXT` RX + `__ARK_DATA` RW), also enables InlineCode (`hook_inline_indirect` /
- *   `hook_inline`) and `replace_code_words` purely via atomic RW writes into `__ARK_DATA`
- *   (zero runtime executable code writes, 100% Apple W^X compliant).
- * - Falls back cleanly to VTable-only mode when `__ARK_DATA` is absent.
+ *   (`__ARK_TEXT` RX + `__ARK_DATA` RW), handles InlineCode (`hook_inline_indirect` / `hook_inline`)
+ *   and `replace_code_words` purely via atomic RW writes into `__ARK_DATA` (zero runtime code
+ *   writes, 100% stock Apple W^X compliant).
+ * - Probes `csops(getpid(), CS_OPS_STATUS, ...)` to detect `CS_DEBUGGED` (SideStore JIT /
+ *   StikDebug / LiveContainer). When `!CS_DEBUGGED`, strictly fails closed to AOT/VTable-only.
+ *   When `CS_DEBUGGED` is active, AOT Static Bridge remains primary for covered sites while
+ *   uncovered sites unlock strict two-phase W^X dynamic ARM64 fallback (RW -> icache flush ->
+ *   one-way RX; never simultaneous W+X).
  */
 class IosHookBackend final : public core::IHookBackend {
 public:
     explicit IosHookBackend(std::shared_ptr<core::StaticBridgeTable> static_bridge)
-        : static_bridge_(std::move(static_bridge)) {}
+        : static_bridge_(std::move(static_bridge)),
+          page_size_(resolve_page_size()) {}
+
+    ~IosHookBackend() override {
+        for (vm_address_t page : dynamic_trampoline_pages_) {
+            if (page != 0) {
+                (void)vm_deallocate(mach_task_self(), page, page_size_);
+            }
+        }
+    }
 
     bool supports_strategy(core::HookStrategy strategy) const noexcept override {
         if (strategy == core::HookStrategy::InlineCode) {
-            return static_bridge_ != nullptr && static_bridge_->valid();
+            return (static_bridge_ != nullptr && static_bridge_->valid()) ||
+                   is_cs_debugged_dynamic_unlocked();
         }
         return strategy == core::HookStrategy::ShadowVTable ||
                strategy == core::HookStrategy::VTableSlot ||
@@ -287,31 +340,86 @@ public:
     }
 
     core::HookHandle hook_inline_indirect(void* target_fn, std::atomic<void*>* head_slot) override {
-        if (!static_bridge_ || !static_bridge_->valid() || !target_fn || !head_slot) return {};
+        if (!target_fn || !head_slot) return {};
+        const uintptr_t target_addr = reinterpret_cast<uintptr_t>(target_fn);
+        if ((target_addr & 3u) != 0) return {};
+
         std::lock_guard lock(mutex_);
-        const auto tramp = static_bridge_->install_inline_indirect(target_fn, head_slot);
-        if (!tramp) return {};
-        const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
-        inline_records_.emplace(id, InlineHookRecord{target_fn, nullptr});
-        return core::HookHandle{id, core::HookStrategy::InlineCode, *tramp};
+        if (static_bridge_ && static_bridge_->valid()) {
+            if (static_bridge_->covers_inline(target_addr)) {
+                const auto tramp = static_bridge_->install_inline_indirect(target_fn, head_slot);
+                if (!tramp) return {};
+                const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
+                InlineHookRecord rec;
+                rec.target_fn = target_fn;
+                inline_records_.emplace(id, std::move(rec));
+                return core::HookHandle{id, core::HookStrategy::InlineCode, *tramp};
+            }
+            if (overlaps_static_bridge(*static_bridge_, target_addr)) {
+                return {};
+            }
+        }
+
+        if (!is_cs_debugged_dynamic_unlocked()) {
+            return {};
+        }
+        return install_dynamic_inline_indirect_locked(target_fn, head_slot, nullptr);
     }
 
     core::HookHandle hook_inline(void* target_fn, void* replacement_fn) override {
-        if (!static_bridge_ || !static_bridge_->valid() || !target_fn || !replacement_fn) return {};
+        if (!target_fn || !replacement_fn) return {};
+        const uintptr_t target_addr = reinterpret_cast<uintptr_t>(target_fn);
+        if ((target_addr & 3u) != 0) return {};
+
         std::lock_guard lock(mutex_);
+        if (static_bridge_ && static_bridge_->valid()) {
+            if (static_bridge_->covers_inline(target_addr)) {
+                auto owned_slot = std::make_unique<std::atomic<void*>>(nullptr);
+                const auto tramp = static_bridge_->install_inline_indirect(target_fn, owned_slot.get());
+                if (!tramp) return {};
+                owned_slot->store(replacement_fn, std::memory_order_release);
+                const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
+                InlineHookRecord rec;
+                rec.target_fn = target_fn;
+                rec.owned_slot = std::move(owned_slot);
+                inline_records_.emplace(id, std::move(rec));
+                return core::HookHandle{id, core::HookStrategy::InlineCode, *tramp};
+            }
+            if (overlaps_static_bridge(*static_bridge_, target_addr)) {
+                return {};
+            }
+        }
+
+        if (!is_cs_debugged_dynamic_unlocked()) {
+            return {};
+        }
         auto owned_slot = std::make_unique<std::atomic<void*>>(nullptr);
-        const auto tramp = static_bridge_->install_inline_indirect(target_fn, owned_slot.get());
-        if (!tramp) return {};
-        owned_slot->store(replacement_fn, std::memory_order_release);
-        const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
-        inline_records_.emplace(id, InlineHookRecord{target_fn, std::move(owned_slot)});
-        return core::HookHandle{id, core::HookStrategy::InlineCode, *tramp};
+        auto* raw_slot = owned_slot.get();
+        auto handle = install_dynamic_inline_indirect_locked(target_fn, raw_slot, std::move(owned_slot));
+        if (handle.valid()) {
+            raw_slot->store(replacement_fn, std::memory_order_release);
+        }
+        return handle;
     }
 
     bool replace_code_words(std::span<const core::CodeWordChange> changes) override {
-        if (!static_bridge_ || !static_bridge_->valid()) return false;
+        if (changes.empty()) return false;
         std::lock_guard lock(mutex_);
-        return static_bridge_->replace_code_words(changes);
+        if (static_bridge_ && static_bridge_->valid()) {
+            size_t covered = 0;
+            for (const auto& change : changes) {
+                if (static_bridge_->read_effective_code_word(change.address).has_value()) {
+                    ++covered;
+                }
+            }
+            if (covered != 0) {
+                return covered == changes.size() && static_bridge_->replace_code_words(changes);
+            }
+        }
+        if (!is_cs_debugged_dynamic_unlocked()) {
+            return false;
+        }
+        return replace_code_words_dynamic_wx_locked(changes);
     }
 
     bool patch_vtable_slot_value(void** vtable_slot_addr, void* new_fn) override {
@@ -330,7 +438,12 @@ public:
         if (handle.strategy == core::HookStrategy::InlineCode) {
             const auto it = inline_records_.find(handle.id);
             if (it == inline_records_.end()) return false;
-            if (static_bridge_ && static_bridge_->valid()) {
+            bool ok = true;
+            if (it->second.is_dynamic) {
+                ok = patch_code_bytes_wx(it->second.target_fn,
+                                         it->second.saved_bytes.data(),
+                                         it->second.saved_bytes.size());
+            } else if (static_bridge_ && static_bridge_->valid()) {
                 (void)static_bridge_->clear_inline_slot(it->second.target_fn);
             }
             if (it->second.owned_slot) {
@@ -338,7 +451,7 @@ public:
                 retired_inline_slots_.push_back(std::move(it->second.owned_slot));
             }
             inline_records_.erase(it);
-            return true;
+            return ok;
         }
         if (handle.strategy != core::HookStrategy::VTableSlot) {
             return false;
@@ -363,14 +476,182 @@ private:
     struct InlineHookRecord {
         void* target_fn = nullptr;
         std::unique_ptr<std::atomic<void*>> owned_slot;
+        bool is_dynamic = false;
+        std::array<uint8_t, core::Arm64TrampolineBuilder::kPatchBytes> saved_bytes{};
     };
 
-    static bool make_data_page_writable(void* addr) noexcept {
+    static void replace_code_words_self_anchor() noexcept {}
+
+    static size_t resolve_page_size() noexcept {
         const long raw_ps = sysconf(_SC_PAGESIZE);
-        const size_t page_size = (raw_ps > 0) ? static_cast<size_t>(raw_ps) : 16384u;
+        return (raw_ps > 0) ? static_cast<size_t>(raw_ps) : 16384u;
+    }
+
+    static bool is_cs_debugged_dynamic_unlocked() noexcept {
+        return evaluate_ios_adaptive_policy(nullptr, true).allow_dynamic_wx_inline_fallback;
+    }
+
+    bool freeze_trampoline_page_wx(vm_address_t page_addr, size_t used_bytes) const noexcept {
+        if (page_addr == 0 || used_bytes == 0 || used_bytes > page_size_) return false;
+        void* page_ptr = reinterpret_cast<void*>(page_addr);
+        invalidate_ios_icache(page_ptr, used_bytes);
+        // One-way W^X transition: RW -> RX (never simultaneous W+X).
+        const kern_return_t kr = vm_protect(
+            mach_task_self(), page_addr, page_size_, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+        if (kr != KERN_SUCCESS) return false;
+        invalidate_ios_icache(page_ptr, used_bytes);
+        return true;
+    }
+
+    bool make_code_pages_writable_wx(vm_address_t page_begin, vm_size_t span) const noexcept {
+        kern_return_t kr = vm_protect(
+            mach_task_self(), page_begin, span, FALSE,
+            VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+        if (kr == KERN_SUCCESS) return true;
+        kr = vm_protect(mach_task_self(), page_begin, span, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+        return kr == KERN_SUCCESS;
+    }
+
+    bool patch_code_bytes_wx(void* target, const uint8_t* bytes, size_t len) const noexcept {
+        if (!target || !bytes || len == 0 || page_size_ == 0) return false;
+        const uintptr_t start = reinterpret_cast<uintptr_t>(target);
+        const uintptr_t page_begin = start & ~(static_cast<uintptr_t>(page_size_) - 1u);
+        const uintptr_t page_end =
+            (start + len + page_size_ - 1u) & ~(static_cast<uintptr_t>(page_size_) - 1u);
+        const vm_size_t span = static_cast<vm_size_t>(page_end - page_begin);
+        const uintptr_t self_page =
+            reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) &
+            ~(static_cast<uintptr_t>(page_size_) - 1u);
+        if (self_page >= page_begin && self_page < page_end) {
+            return false;
+        }
+        // Phase 1 (W^X): remap target code page(s) RW (never X).
+        if (!make_code_pages_writable_wx(static_cast<vm_address_t>(page_begin), span)) {
+            return false;
+        }
+        std::memcpy(target, bytes, len);
+        invalidate_ios_icache(target, len);
+        // Phase 2 (W^X): restore target code page(s) to RX (never W).
+        const kern_return_t kr = vm_protect(
+            mach_task_self(), static_cast<vm_address_t>(page_begin), span,
+            FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
+        invalidate_ios_icache(target, len);
+        return kr == KERN_SUCCESS;
+    }
+
+    core::HookHandle install_dynamic_inline_indirect_locked(
+        void* target_fn,
+        std::atomic<void*>* head_slot,
+        std::unique_ptr<std::atomic<void*>> owned_slot) {
+        constexpr size_t kSlotSize = core::Arm64TrampolineBuilder::kMaxTrampolineBytes;
+        constexpr size_t kPairBytes = kSlotSize + core::Arm64TrampolineBuilder::kIndirectDispatchBytes;
+        if (kPairBytes > page_size_) return {};
+
+        uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
+        std::memcpy(orig_bytes, target_fn, sizeof(orig_bytes));
+
+        // Phase 1 (W^X): vm_allocate yields RW-only anonymous memory (never RWX).
+        vm_address_t page_addr = 0;
+        if (vm_allocate(mach_task_self(), &page_addr, page_size_, VM_FLAGS_ANYWHERE) != KERN_SUCCESS ||
+            page_addr == 0) {
+            return {};
+        }
+
+        auto* page_bytes = reinterpret_cast<uint8_t*>(page_addr);
+        void* tramp_mem = page_bytes;
+        void* stub_mem = page_bytes + kSlotSize;
+
+        const auto built = core::Arm64TrampolineBuilder::build(
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(target_fn)),
+            orig_bytes,
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tramp_mem)));
+        if (!built.ok || built.trampoline_code.empty() || built.trampoline_code.size() > kSlotSize) {
+            (void)vm_deallocate(mach_task_self(), page_addr, page_size_);
+            return {};
+        }
+
+        std::memcpy(tramp_mem, built.trampoline_code.data(), built.trampoline_code.size());
+        uint8_t stub[core::Arm64TrampolineBuilder::kIndirectDispatchBytes]{};
+        core::Arm64TrampolineBuilder::encode_indirect_dispatch(
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(head_slot)), stub);
+        std::memcpy(stub_mem, stub, sizeof(stub));
+
+        // Phase 2 (W^X): freeze trampoline+dispatch page permanently to RX.
+        if (!freeze_trampoline_page_wx(page_addr, kPairBytes)) {
+            (void)vm_deallocate(mach_task_self(), page_addr, page_size_);
+            return {};
+        }
+
+        head_slot->store(tramp_mem, std::memory_order_release);
+
+        uint8_t patch[core::Arm64TrampolineBuilder::kPatchBytes]{};
+        core::Arm64TrampolineBuilder::encode_abs_jump(
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stub_mem)), patch);
+        if (!patch_code_bytes_wx(target_fn, patch, sizeof(patch))) {
+            (void)vm_deallocate(mach_task_self(), page_addr, page_size_);
+            return {};
+        }
+
+        dynamic_trampoline_pages_.push_back(page_addr);
+        const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
+        InlineHookRecord rec;
+        rec.target_fn = target_fn;
+        rec.owned_slot = std::move(owned_slot);
+        rec.is_dynamic = true;
+        std::memcpy(rec.saved_bytes.data(), orig_bytes, sizeof(orig_bytes));
+        inline_records_.emplace(id, std::move(rec));
+        return core::HookHandle{id, core::HookStrategy::InlineCode, tramp_mem};
+    }
+
+    bool replace_code_words_dynamic_wx_locked(std::span<const core::CodeWordChange> changes) const noexcept {
+        if (changes.empty() || page_size_ == 0) return false;
+        const uintptr_t self_page =
+            reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) &
+            ~(static_cast<uintptr_t>(page_size_) - 1u);
+        std::vector<uintptr_t> pages;
+        pages.reserve(changes.size());
+        for (const auto& change : changes) {
+            if ((change.address & 3u) != 0) return false;
+            const uintptr_t page = change.address & ~(static_cast<uintptr_t>(page_size_) - 1u);
+            if (page == self_page) return false;
+            if (std::find(pages.begin(), pages.end(), page) == pages.end()) {
+                pages.push_back(page);
+            }
+        }
+
+        size_t writable = 0;
+        for (const uintptr_t page : pages) {
+            if (!make_code_pages_writable_wx(static_cast<vm_address_t>(page), page_size_)) {
+                break;
+            }
+            ++writable;
+        }
+        const bool ready = (writable == pages.size());
+        if (ready) {
+            for (const auto& change : changes) {
+                *reinterpret_cast<volatile uint32_t*>(change.address) = change.replacement;
+                invalidate_ios_icache(reinterpret_cast<void*>(change.address), sizeof(uint32_t));
+            }
+        }
+        bool restored = true;
+        for (size_t i = 0; i < writable; ++i) {
+            if (vm_protect(mach_task_self(), static_cast<vm_address_t>(pages[i]), page_size_,
+                           FALSE, VM_PROT_READ | VM_PROT_EXECUTE) != KERN_SUCCESS) {
+                restored = false;
+            }
+        }
+        if (ready) {
+            for (const auto& change : changes) {
+                invalidate_ios_icache(reinterpret_cast<void*>(change.address), sizeof(uint32_t));
+            }
+        }
+        return ready && restored;
+    }
+
+    bool make_data_page_writable(void* addr) const noexcept {
         const vm_address_t page =
-            static_cast<vm_address_t>(reinterpret_cast<uintptr_t>(addr) & ~(page_size - 1u));
-        const vm_size_t len = page_size;
+            static_cast<vm_address_t>(reinterpret_cast<uintptr_t>(addr) & ~(page_size_ - 1u));
+        const vm_size_t len = page_size_;
         kern_return_t kr = vm_protect(mach_task_self(), page, len, FALSE, VM_PROT_READ | VM_PROT_WRITE);
         if (kr == KERN_SUCCESS) return true;
         // Fallback for strict __DATA_CONST mappings: copy-on-write data remap (still W^X: never X).
@@ -380,10 +661,12 @@ private:
     }
 
     std::shared_ptr<core::StaticBridgeTable> static_bridge_;
+    size_t page_size_ = 16384u;
     std::mutex mutex_;
     std::atomic<uint64_t> next_id_{1};
     std::unordered_map<uint64_t, HookRecord> records_;
     std::unordered_map<uint64_t, InlineHookRecord> inline_records_;
+    std::vector<vm_address_t> dynamic_trampoline_pages_;
     std::vector<std::unique_ptr<std::atomic<void*>>> retired_inline_slots_;
 };
 
@@ -465,6 +748,28 @@ private:
 };
 
 } // namespace
+
+core::IosCodeSignProbeResult probe_ios_codesign_status() noexcept {
+    core::IosCodeSignProbeResult res{};
+    const auto fn = resolve_csops_fn();
+    if (!fn) {
+        return res;
+    }
+    uint32_t flags = 0u;
+    if (fn(getpid(), core::kCsOpsStatus, &flags, sizeof(flags)) == 0) {
+        res.probe_succeeded = true;
+        res.cs_flags = flags;
+    }
+    return res;
+}
+
+core::IosAdaptivePolicy evaluate_ios_adaptive_policy(
+    const core::StaticBridgeTable* static_bridge,
+    bool allow_adaptive_dynamic) noexcept {
+    const auto probe = probe_ios_codesign_status();
+    const bool aot_bound = (static_bridge != nullptr && static_bridge->valid());
+    return core::IosAdaptivePolicy::evaluate(probe, aot_bound, allow_adaptive_dynamic);
+}
 
 std::shared_ptr<core::StaticBridgeTable> discover_ios_static_bridge() {
     const auto* header = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(0));

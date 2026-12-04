@@ -21,6 +21,7 @@
 #include "ark/core/crash_breadcrumb.hpp"
 #include "ark/core/crc32.hpp"
 #include "ark/core/crypto.hpp"
+#include "ark/core/ios_debug_mode.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/native_hook_registry.hpp"
@@ -49,6 +50,7 @@
 #include "cocos312/node_abi.hpp"
 #include "data/amod_package.hpp"
 #include "data/atomic_document_store.hpp"
+#include "data/private_native_dcl.hpp"
 #include "data/zip_archive.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "game/platform_bindings.hpp"
@@ -108,11 +110,72 @@
 #include "ui_service/ui_bridge_port.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifdef far
+#undef far
+#endif
+#ifdef near
+#undef near
+#endif
+#else
+#include <sys/stat.h>
+#endif
+
 namespace ark::tests {
 
 namespace {
 
 namespace fs = std::filesystem;
+
+bool write_stored_zip_archive(const fs::path& out_path,
+                              const std::vector<std::pair<std::string, std::string>>& entries) {
+    auto push_u16 = [](std::string& b, uint16_t v) {
+        b.push_back(static_cast<char>(v & 0xFFu));
+        b.push_back(static_cast<char>((v >> 8) & 0xFFu));
+    };
+    auto push_u32 = [](std::string& b, uint32_t v) {
+        b.push_back(static_cast<char>(v & 0xFFu));
+        b.push_back(static_cast<char>((v >> 8) & 0xFFu));
+        b.push_back(static_cast<char>((v >> 16) & 0xFFu));
+        b.push_back(static_cast<char>((v >> 24) & 0xFFu));
+    };
+    std::string body;
+    std::string cd;
+    for (const auto& [name, content] : entries) {
+        const uint32_t off = static_cast<uint32_t>(body.size());
+        const uint32_t crc = core::crc32_compute(
+            reinterpret_cast<const uint8_t*>(content.data()), content.size());
+        const uint32_t sz = static_cast<uint32_t>(content.size());
+        const uint16_t nlen = static_cast<uint16_t>(name.size());
+        push_u32(body, 0x04034b50u); push_u16(body, 20u); push_u16(body, 0u); push_u16(body, 0u);
+        push_u16(body, 0u); push_u16(body, 0u); push_u32(body, crc); push_u32(body, sz);
+        push_u32(body, sz); push_u16(body, nlen); push_u16(body, 0u);
+        body.append(name); body.append(content);
+        push_u32(cd, 0x02014b50u); push_u16(cd, 20u); push_u16(cd, 20u); push_u16(cd, 0u);
+        push_u16(cd, 0u); push_u16(cd, 0u); push_u16(cd, 0u); push_u32(cd, crc);
+        push_u32(cd, sz); push_u32(cd, sz); push_u16(cd, nlen); push_u16(cd, 0u);
+        push_u16(cd, 0u); push_u16(cd, 0u); push_u16(cd, 0u); push_u32(cd, 0u); push_u32(cd, off);
+        cd.append(name);
+    }
+    const uint32_t cd_off = static_cast<uint32_t>(body.size());
+    const uint32_t cd_sz = static_cast<uint32_t>(cd.size());
+    body.append(cd);
+    push_u32(body, 0x06054b50u); push_u16(body, 0u); push_u16(body, 0u);
+    push_u16(body, static_cast<uint16_t>(entries.size()));
+    push_u16(body, static_cast<uint16_t>(entries.size()));
+    push_u32(body, cd_sz); push_u32(body, cd_off); push_u16(body, 0u);
+    std::ofstream ofs(out_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    ofs.write(body.data(), static_cast<std::streamsize>(body.size()));
+    return ofs.good();
+}
 
 } // namespace
 
@@ -1441,10 +1504,466 @@ void test_untrusted_input_parser_hardening_and_fuzz_corpora() {
     ARK_CHECK(replayed_files >= 10u);
 }
 
+void test_android_readonly_0400_private_dcl_pipeline() {
+    namespace fs = std::filesystem;
+    using namespace ark::core;
+    using namespace ark::core::crypto;
+    using namespace ark::runtime;
+    using namespace ark::runtime::data;
+
+    auto make_synth_elf64_aarch64_dso = [](uint8_t salt) {
+        std::string buf(256, '\0');
+        buf[0] = 0x7f;
+        buf[1] = 'E';
+        buf[2] = 'L';
+        buf[3] = 'F';
+        buf[4] = 2; // ELFCLASS64
+        buf[5] = 1; // ELFDATA2LSB
+        buf[6] = 1; // EV_CURRENT
+        const uint16_t e_type = 3;      // ET_DYN
+        const uint16_t e_machine = 183; // EM_AARCH64
+        std::memcpy(buf.data() + 16, &e_type, sizeof(e_type));
+        std::memcpy(buf.data() + 18, &e_machine, sizeof(e_machine));
+        buf[128] = static_cast<char>(salt);
+        return buf;
+    };
+
+    auto build_signed_native_amod = [&](const fs::path& out_path,
+                                        const std::string& mod_id,
+                                        const std::string& version,
+                                        const std::string& native_abi,
+                                        const std::string& key_id,
+                                        const std::string& publisher,
+                                        const uint8_t seed[32],
+                                        const std::string& so_name,
+                                        const std::string& so_bytes) -> bool {
+        uint8_t pk[32]{};
+        ed25519_public_key(pk, seed);
+        const std::string pub_hex = hex_encode(pk, sizeof(pk));
+
+        const std::string mod_json =
+            "{\"manifest_version\":2,\"id\":\"" + mod_id + "\",\"name\":\"Signed Native DCL\","
+            "\"version\":\"" + version + "\",\"loader_api\":\"^1.2.0\","
+            "\"native_entry\":\"" + so_name + "\",\"permissions\":[]}";
+        const std::vector<std::pair<std::string, std::string>> payload{
+            {"mod.json", mod_json},
+            {so_name, so_bytes},
+        };
+
+        json::JsonObject files_obj;
+        for (const auto& [rel, content] : payload) {
+            json::JsonObject fi;
+            fi.emplace_back("size", json::JsonVal{static_cast<double>(content.size())});
+            fi.emplace_back("sha256", json::JsonVal{sha256_hex(content.data(), content.size())});
+            files_obj.emplace_back(rel, json::JsonVal{std::move(fi)});
+        }
+
+        json::JsonObject pkg_obj;
+        pkg_obj.emplace_back("amod_schema", json::JsonVal{1.0});
+        pkg_obj.emplace_back("package_type", json::JsonVal{std::string("mod")});
+        pkg_obj.emplace_back("id", json::JsonVal{mod_id});
+        pkg_obj.emplace_back("name", json::JsonVal{std::string("Signed Native DCL")});
+        pkg_obj.emplace_back("version", json::JsonVal{version});
+        pkg_obj.emplace_back("loader_api", json::JsonVal{std::string("^1.2.0")});
+        pkg_obj.emplace_back("publisher", json::JsonVal{publisher});
+        pkg_obj.emplace_back("key_id", json::JsonVal{key_id});
+        pkg_obj.emplace_back("native_abi", json::JsonVal{native_abi});
+        pkg_obj.emplace_back("permissions", json::JsonVal{json::JsonArray{}});
+        pkg_obj.emplace_back("dependencies", json::JsonVal{json::JsonArray{}});
+        pkg_obj.emplace_back("files", json::JsonVal{std::move(files_obj)});
+        const std::string pkg_raw = json::serialize(json::JsonVal{std::move(pkg_obj)});
+
+        std::string sign_msg;
+        sign_msg.append(AmodPackageVerifier::kSignatureDomainPrefix);
+        sign_msg.append(pkg_raw);
+        uint8_t sig[64]{};
+        ed25519_sign(sig, reinterpret_cast<const uint8_t*>(sign_msg.data()), sign_msg.size(), seed);
+
+        json::JsonObject sig_obj;
+        sig_obj.emplace_back("algorithm", json::JsonVal{std::string("ed25519")});
+        sig_obj.emplace_back("key_id", json::JsonVal{key_id});
+        sig_obj.emplace_back("public_key", json::JsonVal{pub_hex});
+        sig_obj.emplace_back("package_sha256", json::JsonVal{sha256_hex(pkg_raw.data(), pkg_raw.size())});
+        sig_obj.emplace_back("signature", json::JsonVal{hex_encode(sig, sizeof(sig))});
+        const std::string sig_raw = json::serialize(json::JsonVal{std::move(sig_obj)});
+
+        auto entries = payload;
+        entries.emplace_back("AMOD-META/package.json", pkg_raw);
+        entries.emplace_back("AMOD-META/signature.json", sig_raw);
+        return write_stored_zip_archive(out_path, entries);
+    };
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path tmp = fs::temp_directory_path() / ("ark_wp300_private_dcl_" + std::to_string(stamp));
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code ec;
+#if defined(_WIN32)
+            for (const auto& entry : fs::recursive_directory_iterator(root, ec)) {
+                (void)SetFileAttributesW(entry.path().c_str(), FILE_ATTRIBUTE_NORMAL);
+            }
+#else
+            for (const auto& entry : fs::recursive_directory_iterator(root, ec)) {
+                (void)::chmod(entry.path().c_str(), 0700);
+            }
+#endif
+            fs::remove_all(root, ec);
+        }
+    } cleanup{tmp};
+
+    const fs::path base_dir = tmp / "external";
+    const fs::path priv_dir = tmp / "internal_files";
+    const fs::path mods_dir = base_dir / "mods";
+    const fs::path state_file = base_dir / "mods_state.dat";
+    fs::create_directories(mods_dir);
+    fs::create_directories(priv_dir);
+
+    uint8_t native_seed[32]{};
+    for (size_t i = 0; i < 32; ++i) native_seed[i] = static_cast<uint8_t>(0x41u + i);
+    uint8_t native_pk[32]{};
+    ed25519_public_key(native_pk, native_seed);
+    const std::string native_pub_hex = hex_encode(native_pk, sizeof(native_pk));
+    const AmodTrustedPublisher trusted_pub{"ark-dcl-v1", "ark.verified", native_pub_hex, true, false};
+
+    const std::string so_bytes = make_synth_elf64_aarch64_dso(0x5au);
+    const std::string so_sha = sha256_hex(so_bytes.data(), so_bytes.size());
+    const fs::path signed_amod = tmp / "demo.dcl_native-1.0.0.amod";
+    ARK_CHECK(build_signed_native_amod(
+        signed_amod, "demo.dcl_native", "1.0.0", "arm64-v8a",
+        trusted_pub.key_id, trusted_pub.publisher, native_seed, "libdemo_dcl.so", so_bytes));
+
+    auto make_cfg = [&](int& dcl_calls, std::string& last_staged_path, std::string& last_sha) {
+        HotReloadConfig cfg;
+        cfg.platform = "android-arm64";
+        cfg.base_files_dir = base_dir.generic_string();
+        cfg.private_files_dir = priv_dir.generic_string();
+        cfg.native_abi = "arm64-v8a";
+        cfg.supports_private_native_dcl = true;
+        cfg.mods_root_dir = mods_dir.generic_string();
+        cfg.import_dir = (base_dir / "import").generic_string();
+        cfg.state_file_path = state_file.generic_string();
+        cfg.trusted_publishers.push_back(trusted_pub);
+        cfg.load_native_mod = [](const ModManifest&, std::string& err) {
+            err = "Not packaged inside APK lib/arm64-v8a/";
+            return false;
+        };
+        cfg.load_private_dcl_native_mod = [&](const ModManifest&, std::string_view staged,
+                                              std::string_view sha, std::string& err) {
+            ++dcl_calls;
+            last_staged_path = std::string(staged);
+            last_sha = std::string(sha);
+            return PrivateNativeDclStore::verify_readonly_dcl_file(
+                fs::path(staged), PrivateNativeDclStore::native_cache_dir(priv_dir), sha, &err);
+        };
+        return cfg;
+    };
+
+    // 1. Import signed native .amod & verify fail-closed default (allow_unbundled_native_extensions == false)
+    {
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        mgr.load_initial_mods();
+        ARK_CHECK(!mgr.allow_unbundled_native_extensions());
+
+        const auto imp = mgr.import_mod_archive(signed_amod.generic_string());
+        ARK_CHECK(imp.imported_count == 1 && imp.requires_restart && imp.error.empty());
+        ARK_CHECK(PrivateNativeDclStore::has_attestation(priv_dir, "demo.dcl_native"));
+    }
+
+    // 2. Cold boot while opt-in is still disabled -> DCL MUST NOT run, mod awaits opt-in without permanent quarantine
+    {
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        mgr.load_initial_mods();
+        ARK_CHECK(dcl_calls == 0);
+        bool found = false;
+        for (const auto& m : mgr.list_mods()) {
+            if (m.id == "demo.dcl_native") {
+                found = true;
+                ARK_CHECK(!m.loaded && !m.quarantined && m.requires_restart);
+                ARK_CHECK(m.last_error.find("Allow unbundled signed native extensions") != std::string::npos);
+            }
+        }
+        ARK_CHECK(found);
+
+        // User explicitly enables high-risk opt-in -> persisted atomically in mods_state.dat
+        std::string err;
+        ARK_CHECK(mgr.set_allow_unbundled_native_extensions(true, &err));
+        ARK_CHECK(mgr.allow_unbundled_native_extensions());
+    }
+
+    // 3. Cold boot after explicit opt-in -> verifies Ed25519 + SHA-256, stages 0400 in native_cache/<sha256>.so & loads
+    std::string cached_so_path;
+    {
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        mgr.load_initial_mods();
+        ARK_CHECK(mgr.allow_unbundled_native_extensions());
+        ARK_CHECK(dcl_calls == 1);
+        ARK_CHECK(staged_sha == so_sha);
+        cached_so_path = staged_path;
+
+        const fs::path expected_path =
+            PrivateNativeDclStore::native_cache_dir(priv_dir) / (so_sha + ".so");
+        ARK_CHECK(fs::weakly_canonical(fs::path(staged_path)) == fs::weakly_canonical(expected_path));
+
+#if defined(_WIN32)
+        const DWORD attrs = GetFileAttributesW(expected_path.c_str());
+        ARK_CHECK(attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_READONLY) != 0);
+#else
+        struct stat st{};
+        ARK_CHECK(::lstat(expected_path.c_str(), &st) == 0);
+        ARK_CHECK(S_ISREG(st.st_mode));
+        ARK_CHECK((st.st_mode & 0777u) == 0400u);
+#endif
+
+        const auto sec = mgr.platform_security_status();
+        ARK_CHECK(sec.private_dcl_available && sec.allow_unbundled_native_extensions &&
+                  sec.staged_dcl_count == 1u);
+
+        // Diagnostic ZIP v2 exports platform_security.json
+        const fs::path diag_zip = tmp / "diag_dcl.zip";
+        const auto diag = mgr.export_boot_and_crash_logs(diag_zip.generic_string());
+        ARK_CHECK(diag.ok);
+        const auto sec_entries = SecureZipExtractor::read_matching_entries(
+            diag_zip.generic_string(), "", "platform_security.json");
+        ARK_CHECK(sec_entries.size() == 1u &&
+                  sec_entries.front().second.find("\"allow_unbundled_native_extensions\":true") != std::string::npos);
+
+        // Export backup while opt-in is enabled (used for non-escalation test below)
+        const fs::path backup_zip = tmp / "backup_with_dcl_on.zip";
+        ARK_CHECK(mgr.export_full_backup(backup_zip.generic_string()).ok);
+    }
+
+    // 4. Negative security test: writable permissions on cached <sha256>.so MUST fail verify_readonly_dcl_file
+    {
+        const fs::path cached(cached_so_path);
+#if defined(_WIN32)
+        ARK_CHECK(SetFileAttributesW(cached.c_str(), FILE_ATTRIBUTE_NORMAL) != 0);
+#else
+        ARK_CHECK(::chmod(cached.c_str(), 0600) == 0);
+#endif
+        std::string v_err;
+        ARK_CHECK(!PrivateNativeDclStore::verify_readonly_dcl_file(
+            cached, PrivateNativeDclStore::native_cache_dir(priv_dir), so_sha, &v_err));
+        ARK_CHECK(!v_err.empty());
+        // Remove tampered-mode cache entry so staging re-reads source for subsequent tests
+        std::error_code rm_ec;
+        fs::remove(cached, rm_ec);
+    }
+
+    // 5. Negative security test: revoked signing key in amod_revocations.json MUST block private DCL
+    {
+        const fs::path rev_path = base_dir / "amod_revocations.json";
+        std::ofstream(rev_path) << R"({"revoked_key_ids":["ark-dcl-v1"]})";
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        mgr.load_initial_mods();
+        ARK_CHECK(dcl_calls == 0);
+        std::error_code rm_ec;
+        fs::remove(rev_path, rm_ec);
+    }
+
+    // 6. Negative security test: tampered lib*.so on external mods/ MUST fail SHA-256 verification
+    {
+        const fs::path installed_so = mods_dir / "demo.dcl_native" / "libdemo_dcl.so";
+        std::string tampered = so_bytes;
+        tampered[200] ^= 0x7fu;
+        std::ofstream(installed_so, std::ios::binary | std::ios::trunc)
+            .write(tampered.data(), static_cast<std::streamsize>(tampered.size()));
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        mgr.load_initial_mods();
+        ARK_CHECK(dcl_calls == 0);
+    }
+
+    // 7. Negative security test: unsigned .zip native mod has no attestation -> rejected;
+    //    and non-ELF64 AArch64 signed payload rejected when targeting arm64-v8a
+    {
+        const fs::path bad_elf_amod = tmp / "demo.bad_elf-1.0.0.amod";
+        ARK_CHECK(build_signed_native_amod(
+            bad_elf_amod, "demo.bad_elf", "1.0.0", "arm64-v8a",
+            trusted_pub.key_id, trusted_pub.publisher, native_seed, "libbad_elf.so",
+            "NOT_AN_ELF_BINARY_PAYLOAD_0123456789012345678901234567890123456789"));
+        int dcl_calls = 0;
+        std::string staged_path, staged_sha;
+        HotReloadManager mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        ARK_CHECK(mgr.import_mod_archive(bad_elf_amod.generic_string()).imported_count == 1);
+
+        HotReloadManager boot_mgr(make_cfg(dcl_calls, staged_path, staged_sha));
+        boot_mgr.load_initial_mods();
+        ARK_CHECK(dcl_calls == 0);
+
+        // Backup restore must NOT silently escalate allow_unbundled_native_extensions from false -> true
+        // and must clear stale native DCL attestations for restored mods.
+        ARK_CHECK(boot_mgr.set_allow_unbundled_native_extensions(false));
+        ARK_CHECK(!boot_mgr.allow_unbundled_native_extensions());
+        const auto restored = boot_mgr.restore_full_backup((tmp / "backup_with_dcl_on.zip").generic_string());
+        ARK_CHECK(restored.ok);
+        ARK_CHECK(!boot_mgr.allow_unbundled_native_extensions());
+        ARK_CHECK(!PrivateNativeDclStore::has_attestation(priv_dir, "demo.dcl_native"));
+    }
+}
+
+void test_ios_cs_debugged_adaptive_policy() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    // 1. Stock non-JB iOS without AOT bridge -> WxVTableOnly (strictly fail-closed, zero dynamic code writes)
+    {
+        const IosCodeSignProbeResult stock{true, kCsFlagValid | kCsFlagHard | kCsFlagKill};
+        ARK_CHECK(stock.cs_valid());
+        ARK_CHECK(!stock.cs_debugged());
+        const auto pol = IosAdaptivePolicy::evaluate(stock, /*aot_static_bridge_bound=*/false);
+        ARK_CHECK(pol.mode == IosExecutionMode::WxVTableOnly);
+        ARK_CHECK(ios_execution_mode_name(pol.mode) == "wx-vtable-only");
+        ARK_CHECK(!pol.cs_debugged);
+        ARK_CHECK(!pol.aot_static_bridge);
+        ARK_CHECK(!pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(!pol.allow_dynamic_wx_code_words);
+        ARK_CHECK(pol.wasm_pure_interpreter_only);
+    }
+
+    // 2. Stock non-JB iOS with AOT Static Bridge -> WxStaticBridge (AOT-only, zero runtime code writes)
+    {
+        const IosCodeSignProbeResult stock{true, kCsFlagValid | kCsFlagHard | kCsFlagKill};
+        const auto pol = IosAdaptivePolicy::evaluate(stock, /*aot_static_bridge_bound=*/true);
+        ARK_CHECK(pol.mode == IosExecutionMode::WxStaticBridge);
+        ARK_CHECK(ios_execution_mode_name(pol.mode) == "wx-static-bridge");
+        ARK_CHECK(!pol.cs_debugged);
+        ARK_CHECK(pol.aot_static_bridge);
+        ARK_CHECK(!pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(!pol.allow_dynamic_wx_code_words);
+        ARK_CHECK(pol.wasm_pure_interpreter_only);
+    }
+
+    // 3. SideStore JIT / StikDebug / LiveContainer (CS_DEBUGGED) + AOT Static Bridge -> CsDebuggedHybrid
+    {
+        const IosCodeSignProbeResult dbg{true, kCsFlagValid | kCsFlagDynamicValid | kCsFlagDebugged};
+        ARK_CHECK(dbg.cs_valid());
+        ARK_CHECK(dbg.cs_debugged());
+        const auto pol = IosAdaptivePolicy::evaluate(dbg, /*aot_static_bridge_bound=*/true);
+        ARK_CHECK(pol.mode == IosExecutionMode::CsDebuggedHybrid);
+        ARK_CHECK(ios_execution_mode_name(pol.mode) == "cs-debugged-hybrid");
+        ARK_CHECK(pol.cs_debugged);
+        ARK_CHECK(pol.cs_flags == dbg.cs_flags);
+        ARK_CHECK(pol.aot_static_bridge);
+        ARK_CHECK(pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(pol.allow_dynamic_wx_code_words);
+        ARK_CHECK(pol.wasm_pure_interpreter_only);
+    }
+
+    // 4. CS_DEBUGGED without AOT Static Bridge -> CsDebuggedDynamic
+    {
+        const IosCodeSignProbeResult dbg{true, kCsFlagDebugged};
+        const auto pol = IosAdaptivePolicy::evaluate(dbg, /*aot_static_bridge_bound=*/false);
+        ARK_CHECK(pol.mode == IosExecutionMode::CsDebuggedDynamic);
+        ARK_CHECK(ios_execution_mode_name(pol.mode) == "cs-debugged-dynamic");
+        ARK_CHECK(pol.cs_debugged);
+        ARK_CHECK(!pol.aot_static_bridge);
+        ARK_CHECK(pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(pol.allow_dynamic_wx_code_words);
+        ARK_CHECK(pol.wasm_pure_interpreter_only);
+    }
+
+    // 5. Failed csops probe MUST strictly fail-closed even if cs_flags held stale bits
+    {
+        const IosCodeSignProbeResult failed{false, kCsFlagDebugged | kCsFlagValid};
+        ARK_CHECK(!failed.cs_debugged());
+        ARK_CHECK(!failed.cs_valid());
+        const auto pol = IosAdaptivePolicy::evaluate(failed, /*aot_static_bridge_bound=*/true);
+        ARK_CHECK(pol.mode == IosExecutionMode::WxStaticBridge);
+        ARK_CHECK(!pol.probe_succeeded);
+        ARK_CHECK(!pol.cs_debugged);
+        ARK_CHECK(pol.cs_flags == 0u);
+        ARK_CHECK(!pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(!pol.allow_dynamic_wx_code_words);
+    }
+
+    // 6. Explicit adaptive-dynamic disable override keeps WxStaticBridge even under CS_DEBUGGED
+    {
+        const IosCodeSignProbeResult dbg{true, kCsFlagValid | kCsFlagDebugged};
+        const auto pol = IosAdaptivePolicy::evaluate(dbg, /*aot_static_bridge_bound=*/true,
+                                                     /*allow_adaptive_dynamic=*/false);
+        ARK_CHECK(pol.mode == IosExecutionMode::WxStaticBridge);
+        ARK_CHECK(pol.cs_debugged);
+        ARK_CHECK(!pol.allow_dynamic_wx_inline_fallback);
+        ARK_CHECK(!pol.allow_dynamic_wx_code_words);
+    }
+
+    // 7. End-to-end HotReloadManager security status & diagnostic ZIP v2 export for iOS modes
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path tmp = fs::temp_directory_path() / ("ark_wp300_ios_csdbg_" + std::to_string(stamp));
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(root, ec);
+        }
+    } cleanup{tmp};
+    fs::create_directories(tmp / "mods");
+
+    auto run_ios_diag = [&](const IosCodeSignProbeResult& probe, bool aot_bound,
+                            std::string_view expected_mode, bool expected_dbg) {
+        const auto pol = IosAdaptivePolicy::evaluate(probe, aot_bound);
+        HotReloadConfig cfg;
+        cfg.platform = "ios-arm64";
+        cfg.native_abi = "arm64";
+        cfg.supports_private_native_dcl = false;
+        cfg.base_files_dir = tmp.generic_string();
+        cfg.mods_root_dir = (tmp / "mods").generic_string();
+        cfg.state_file_path = (tmp / "mods_state.dat").generic_string();
+        cfg.query_platform_security = [pol]() {
+            PlatformSecurityStatus st{};
+            st.platform = "ios-arm64";
+            st.native_abi = "arm64";
+            st.private_dcl_available = false;
+            st.aot_static_bridge = pol.aot_static_bridge;
+            st.ios_cs_debugged = pol.cs_debugged;
+            st.ios_cs_flags = pol.cs_flags;
+            st.ios_execution_mode = std::string(ios_execution_mode_name(pol.mode));
+            return st;
+        };
+        HotReloadManager mgr(std::move(cfg));
+        const auto sec = mgr.platform_security_status();
+        ARK_CHECK(sec.platform == "ios-arm64");
+        ARK_CHECK(!sec.private_dcl_available);
+        ARK_CHECK(sec.aot_static_bridge == aot_bound);
+        ARK_CHECK(sec.ios_cs_debugged == expected_dbg);
+        ARK_CHECK(sec.ios_execution_mode == expected_mode);
+
+        const fs::path diag_zip = tmp / (std::string("diag_") + std::string(expected_mode) + ".zip");
+        const auto diag = mgr.export_boot_and_crash_logs(diag_zip.generic_string());
+        ARK_CHECK(diag.ok);
+        const auto entries = SecureZipExtractor::read_matching_entries(
+            diag_zip.generic_string(), "", "platform_security.json");
+        ARK_CHECK(entries.size() == 1u);
+        const auto parsed = json::parse(entries.front().second);
+        ARK_CHECK(parsed && parsed->is_obj());
+        ARK_CHECK(parsed->find("ios_execution_mode") &&
+                  parsed->find("ios_execution_mode")->as_str() == expected_mode);
+        ARK_CHECK(parsed->find("ios_cs_debugged") &&
+                  parsed->find("ios_cs_debugged")->as_bool() == expected_dbg);
+        ARK_CHECK(parsed->find("private_dcl_available") &&
+                  !parsed->find("private_dcl_available")->as_bool());
+    };
+
+    run_ios_diag({true, kCsFlagValid | kCsFlagHard}, true, "wx-static-bridge", false);
+    run_ios_diag({true, kCsFlagValid | kCsFlagDebugged}, true, "cs-debugged-hybrid", true);
+}
+
 ARK_REGISTER_TEST(package_trust, test_unified_json_and_hardened_zip);
 ARK_REGISTER_TEST(package_trust, test_signed_amod_package_and_repository_index);
 ARK_REGISTER_TEST(package_trust, test_signed_profile_distribution_via_amod);
 ARK_REGISTER_TEST(package_trust, test_monocypher_and_miniz_trust_chain);
 ARK_REGISTER_TEST(package_trust, test_untrusted_input_parser_hardening_and_fuzz_corpora);
+ARK_REGISTER_TEST(package_trust, test_android_readonly_0400_private_dcl_pipeline);
+ARK_REGISTER_TEST(package_trust, test_ios_cs_debugged_adaptive_policy);
 
 } // namespace ark::tests

@@ -11,7 +11,7 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#7c5cff' }],
     ['meta', { name: 'og:type', content: 'website' }],
     ['meta', { name: 'og:title', content: 'ArkModLoader Wiki' }],
-    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / C++20 双端 SDK 文档（2.3.0-alpha 内部测试版）' }]
+    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / Wasm / C++20 双端 SDK 文档（2.6.0-alpha 内部测试版）' }]
   ],
 
   markdown: {
@@ -30,7 +30,7 @@ export default defineConfig({
         items: [
           { text: '双端 SDK 总览', link: '/api/' },
           {
-            text: 'Lua 5.4 SDK (45 命名空间 / 760 API)',
+            text: 'Lua 5.4 SDK (46 命名空间 / 764 API)',
             items: [
               { text: '核心、事件与场景', link: '/api/lua-core-events' },
               { text: '玩法、时间轴与输入', link: '/api/lua-gameplay' },
@@ -45,7 +45,7 @@ export default defineConfig({
             text: '原生 C-ABI v2.0 & C++20 SDK',
             items: [
               { text: 'C-ABI v2.0 与 C++20 概览', link: '/api/c-abi-overview' },
-              { text: '宿主内核接口表 (8 表)', link: '/api/c-abi-host' },
+              { text: '宿主内核接口表 (11 表)', link: '/api/c-abi-host' },
               { text: '运行时服务接口表 (11 表)', link: '/api/c-abi-runtime' },
               { text: '第一方扩展接口表 (7 表)', link: '/api/c-abi-extensions' },
               { text: '领域事件目录 (23 事件)', link: '/api/events-catalog' }
@@ -55,9 +55,9 @@ export default defineConfig({
       },
       { text: '示例 Mod', link: '/guide/examples' },
       {
-        text: 'v2.3.0-alpha',
+        text: 'v2.6.0-alpha',
         items: [
-          { text: '版本：2.3.0-alpha (内测)', link: '/guide/' },
+          { text: '版本：2.6.0-alpha (内测)', link: '/guide/' },
           { text: 'C-ABI：v2.0', link: '/api/c-abi-overview' },
           { text: 'Lua API：1.2.0', link: '/api/' }
         ]
@@ -123,7 +123,7 @@ export default defineConfig({
           collapsed: false,
           items: [
             { text: 'C-ABI v2.0 与 C++20 指南', link: '/api/c-abi-overview' },
-            { text: '宿主内核接口表 (8 表)', link: '/api/c-abi-host' },
+            { text: '宿主内核接口表 (11 表)', link: '/api/c-abi-host' },
             { text: '运行时服务接口表 (11 表)', link: '/api/c-abi-runtime' },
             { text: '第一方扩展接口表 (7 表)', link: '/api/c-abi-extensions' }
           ]
@@ -169,7 +169,7 @@ export default defineConfig({
     darkModeSwitchTitle: '切换深色模式',
 
     footer: {
-      message: 'ArkModLoader 2.3.0-alpha（内部测试版）· 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
+      message: 'ArkModLoader 2.6.0-alpha（内部测试版）· 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
       copyright: 'ArkModLoader Documentation'
     }
   }
