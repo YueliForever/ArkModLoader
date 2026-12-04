@@ -570,6 +570,17 @@ LoadPlan ModResolver::resolve(const std::vector<ModManifest>& manifests,
             adj[it->second].push_back(i);
             ++indegree[i];
         }
+        for (const auto& inc : manifests[i].incompatibilities) {
+            auto it = id_to_idx.find(inc.id);
+            if (it == id_to_idx.end() || it->second == i) continue;
+            const auto& target = manifests[it->second];
+            if (inc.matches_version(target.version)) {
+                std::string msg = "Mod '" + manifests[i].id + "' is incompatible with '" +
+                                  target.id + "' v" + target.version.to_string();
+                if (!inc.reason.empty()) msg += ": " + inc.reason;
+                plan.errors.push_back(std::move(msg));
+            }
+        }
     }
 
     if (!plan.errors.empty()) return plan;
@@ -667,10 +678,44 @@ PartialLoadPlan ModResolver::resolve_partial(const std::vector<ModManifest>& man
     }
 
     // Iteratively prune any mod whose declared dependency is missing, below min_version,
-    // inactive on the host, or transitively rejected.
+    // inactive on the host, incompatible with another active mod/provider, or transitively rejected.
     bool pruned_any = true;
     while (pruned_any) {
         pruned_any = false;
+        // First check incompatibilities against active provided deps and other valid candidate mods.
+        std::vector<std::pair<size_t, std::string>> newly_conflicted;
+        for (size_t i = 0; i < n; ++i) {
+            if (!valid[i]) continue;
+            for (const auto& inc : manifests[i].incompatibilities) {
+                if (const auto it = id_to_idx.find(inc.id); it != id_to_idx.end()) {
+                    const size_t other_idx = it->second;
+                    if (other_idx != i && valid[other_idx] &&
+                        inc.matches_version(manifests[other_idx].version)) {
+                        std::string msg = "Incompatible with '" + manifests[other_idx].id + "' v" +
+                                          manifests[other_idx].version.to_string();
+                        if (!inc.reason.empty()) msg += ": " + inc.reason;
+                        newly_conflicted.emplace_back(i, std::move(msg));
+                        break;
+                    }
+                } else if (const auto pit = provided_map.find(inc.id); pit != provided_map.end()) {
+                    const auto& prov = pit->second;
+                    if (prov.active && inc.matches_version(prov.version)) {
+                        std::string msg = "Incompatible with active '" + prov.id + "' v" +
+                                          prov.version.to_string();
+                        if (!inc.reason.empty()) msg += ": " + inc.reason;
+                        newly_conflicted.emplace_back(i, std::move(msg));
+                        break;
+                    }
+                }
+            }
+        }
+        for (auto& [idx, reason] : newly_conflicted) {
+            if (valid[idx]) {
+                valid[idx] = false;
+                reject_reason[idx] = std::move(reason);
+                pruned_any = true;
+            }
+        }
         for (size_t i = 0; i < n; ++i) {
             if (!valid[i]) continue;
             for (const auto& dep : manifests[i].dependencies) {

@@ -38,6 +38,70 @@ std::string CrashGuard::crash_marker_path() const {
     return join_path(cache_dir_, "last_crash.dat");
 }
 
+std::string CrashGuard::force_safe_mode_flag_path() const {
+    return join_path(cache_dir_, "force_safe_mode.flag");
+}
+
+std::string CrashGuard::disable_recent_mod_flag_path() const {
+    return join_path(cache_dir_, "disable_recent_mod.flag");
+}
+
+bool CrashGuard::schedule_one_shot_safe_mode(std::string_view reason) {
+    if (cache_dir_.empty()) return false;
+    std::lock_guard lock(mutex_);
+    core::json::JsonObject obj;
+    obj.emplace_back("reason", core::json::JsonVal{sanitize_single_line(
+                                   reason.empty() ? std::string_view("Startup escape hatch") : reason)});
+    const bool ok = data::save_versioned_document(
+        std::filesystem::path(force_safe_mode_flag_path()), "escape_safe_mode", 1,
+        core::json::JsonVal{std::move(obj)});
+    if (ok && logger_) {
+        logger_->log(ARK_LOG_WARN, "CrashGuard", "Scheduled one-shot Safe Mode for next boot");
+    }
+    return ok;
+}
+
+bool CrashGuard::schedule_disable_recent_mod(std::string_view reason) {
+    if (cache_dir_.empty()) return false;
+    std::lock_guard lock(mutex_);
+    core::json::JsonObject obj;
+    obj.emplace_back("reason", core::json::JsonVal{sanitize_single_line(
+                                   reason.empty() ? std::string_view("Startup escape hatch") : reason)});
+    const bool ok = data::save_versioned_document(
+        std::filesystem::path(disable_recent_mod_flag_path()), "escape_disable_recent", 1,
+        core::json::JsonVal{std::move(obj)});
+    if (ok && logger_) {
+        logger_->log(ARK_LOG_WARN, "CrashGuard", "Scheduled disabling most recent mod on next boot");
+    }
+    return ok;
+}
+
+bool CrashGuard::consume_disable_recent_mod_request(std::string* out_reason) {
+    if (cache_dir_.empty()) return false;
+    std::lock_guard lock(mutex_);
+    const std::filesystem::path p(disable_recent_mod_flag_path());
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
+
+    std::string reason = "Startup escape hatch";
+    const auto doc = data::load_versioned_document(p, "escape_disable_recent", 1);
+    if (doc.ok() && doc.payload.is_obj()) {
+        if (const auto* r = doc.payload.find("reason"); r && r->is_str() && !r->as_str().empty()) {
+            reason = r->as_str();
+        }
+    } else {
+        std::ifstream ifs(p);
+        std::string line;
+        if (ifs.is_open() && std::getline(ifs, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            if (!line.empty()) reason = line;
+        }
+    }
+    std::filesystem::remove(p, ec);
+    if (out_reason) *out_reason = std::move(reason);
+    return true;
+}
+
 void CrashGuard::load_quarantines_locked() {
     quarantined_.clear();
     const std::string p = join_path(cache_dir_, "quarantine.dat");
@@ -188,6 +252,32 @@ BootGuardStatus CrashGuard::begin_boot() {
     targeted_quarantine_applied_ = false;
     safe_mode_exit_scheduled_ = false;
 
+    // Check one-shot active Safe Mode flag written by native startup escape hatch
+    bool forced_one_shot_safe_mode = false;
+    std::string forced_safe_mode_reason;
+    if (!cache_dir_.empty()) {
+        const std::filesystem::path flag_path(force_safe_mode_flag_path());
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(flag_path, ec) && !ec) {
+            forced_one_shot_safe_mode = true;
+            forced_safe_mode_reason = "Requested via startup Safe Mode escape hatch";
+            const auto doc = data::load_versioned_document(flag_path, "escape_safe_mode", 1);
+            if (doc.ok() && doc.payload.is_obj()) {
+                if (const auto* r = doc.payload.find("reason"); r && r->is_str() && !r->as_str().empty()) {
+                    forced_safe_mode_reason = r->as_str();
+                }
+            } else {
+                std::ifstream ffs(flag_path);
+                std::string line;
+                if (ffs.is_open() && std::getline(ffs, line)) {
+                    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                    if (!line.empty()) forced_safe_mode_reason = line;
+                }
+            }
+            std::filesystem::remove(flag_path, ec);
+        }
+    }
+
     // Check optional POSIX signal crash marker from previous hard native crash
     bool signal_file_present = false;
     std::string signal_culprit;
@@ -295,7 +385,19 @@ BootGuardStatus CrashGuard::begin_boot() {
         (!targeted_quarantine_applied_ && consecutive_crashes_ >= kSafeModeThreshold) ||
         (consecutive_crashes_ >= kMaxAttributedCrashesBeforeSafeMode);
 
-    if (enter_safe_mode) {
+    if (forced_one_shot_safe_mode) {
+        safe_mode_ = true;
+        safe_mode_reason_ = forced_safe_mode_reason;
+        consecutive_crashes_ = 0;
+        // One-shot Safe Mode keeps the sentinel stable so the following launch resumes normal boot.
+        boot_completed_ = true;
+        active_loading_mod_.clear();
+        save_sentinel_locked();
+        if (logger_) {
+            logger_->log(ARK_LOG_WARN, "CrashGuard",
+                         "ONE-SHOT SAFE MODE ACTIVE (" + safe_mode_reason_ + "): skipping all mods & inline hooks");
+        }
+    } else if (enter_safe_mode) {
         safe_mode_ = true;
         safe_mode_reason_ = "Triggered after " + std::to_string(consecutive_crashes_) +
                             " consecutive incomplete boots";
@@ -303,15 +405,17 @@ BootGuardStatus CrashGuard::begin_boot() {
             logger_->log(ARK_LOG_ERROR, "CrashGuard",
                          "SAFE MODE ACTIVE (" + safe_mode_reason_ + "): skipping all mods & inline hooks");
         }
+        boot_completed_ = false;
+        active_loading_mod_.clear();
+        save_sentinel_locked();
     } else {
         safe_mode_ = false;
         safe_mode_reason_.clear();
+        // Mark current boot as in-progress until mark_boot_stable() runs on MainMenuScene
+        boot_completed_ = false;
+        active_loading_mod_.clear();
+        save_sentinel_locked();
     }
-
-    // Mark current boot as in-progress until mark_boot_stable() runs on MainMenuScene
-    boot_completed_ = false;
-    active_loading_mod_.clear();
-    save_sentinel_locked();
 
     return BootGuardStatus{safe_mode_,
                            safe_mode_exit_scheduled_,

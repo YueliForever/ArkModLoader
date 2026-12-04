@@ -56,6 +56,51 @@ struct ModDependency {
     SemVer min_version{};
 };
 
+struct ModIncompatibility {
+    std::string id;
+    std::string version_expr = "*";
+    std::optional<SemVerRange> version_range;
+    std::string reason;
+
+    [[nodiscard]] bool matches_version(const SemVer& v) const noexcept {
+        return !version_range.has_value() || version_range->matches(v);
+    }
+};
+
+enum class DeclarativeSettingType : uint8_t {
+    Bool = 0,
+    Int = 1,
+    Float = 2,
+    String = 3,
+    Enum = 4,
+    File = 5,
+    Header = 6,
+};
+
+struct DeclarativeSettingSpec {
+    std::string key;
+    DeclarativeSettingType type = DeclarativeSettingType::Bool;
+    std::string title;
+    std::string description;
+    std::string category = "general";
+    std::string submenu_id;
+    std::string hint;
+    std::string file_mime = "*/*";
+    std::vector<std::string> options;
+    bool default_bool = false;
+    int64_t default_int = 0;
+    double default_float = 0.0;
+    std::string default_string;
+    int32_t default_option = 0;
+    double min_value = 0.0;
+    double max_value = 1.0;
+    double step = 0.0;
+    bool has_min = false;
+    bool has_max = false;
+    bool requires_restart = false;
+    int32_t order = 100;
+};
+
 /**
  * Declared & effective Mod classification for fine-grained sandbox isolation.
  *  - Hack : 作弊 (HACK) — always forced into offline sandbox on both official and community servers.
@@ -100,10 +145,13 @@ struct ModManifest {
     SemVer version{};
     uint32_t capabilities = ARK_CAP_NONE;
     int32_t priority = 0;
+    bool default_enabled = true; /* Declared mod.json `enabled` default before user toggle overrides */
     std::string entry_script;   /* Optional Lua (or legacy native) entrypoint inside mod folder */
     std::string native_entry;   /* Optional native .so/.dll/.dylib entrypoint (enables hybrid native+Lua mods) */
     std::string asset_root;     /* Optional VFS overlay subfolder */
     std::vector<ModDependency> dependencies;
+    std::vector<ModIncompatibility> incompatibilities;
+    std::vector<DeclarativeSettingSpec> settings;
     uint32_t manifest_version = 1; /* 1 = legacy, 2 = loader_api + permissions, 3 = extension depends/bindings/caps/abi_min */
     std::string loader_api;
     std::optional<SemVerRange> loader_api_range;

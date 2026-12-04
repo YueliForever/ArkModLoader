@@ -8,6 +8,7 @@
 #import <MetricKit/MetricKit.h>
 #import <OSLog/OSLog.h>
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #include <arpa/inet.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -33,6 +34,7 @@
 #include "ark/core/crypto.hpp"
 #include "ark/core/json.hpp"
 #include "data/package_repackager.hpp"
+#include "host/runtime_host.hpp"
 
 @interface ArkIosDocumentPickerDelegate : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic, assign) uint64_t requestId;
@@ -57,12 +59,17 @@ namespace {
 struct IosBridgeState {
     runtime::PlatformBridgeService* bridge = nullptr;
     std::string staging_root;
+    std::string base_dir;
     core::ILogger* logger = nullptr;
     std::mutex mutex;
     UIView* input_blocker = nil;
     ArkIosDocumentPickerDelegate* active_picker_delegate = nil;
     ArkIosMetricSubscriber* metric_subscriber = nil;
     NSDate* last_unified_date = nil;
+    runtime::SafeAreaInsets cached_safe_area_norm{};
+    bool escape_hatch_installed = false;
+    bool escape_hatch_triggered = false;
+    bool open_url_swizzled = false;
 };
 
 std::shared_ptr<IosBridgeState>& shared_bridge_state() {
@@ -983,6 +990,36 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
                 NSMutableDictionary* mutPlist = [origPlist mutableCopy];
                 mutPlist[@"UIFileSharingEnabled"] = @YES;
                 mutPlist[@"UISupportsDocumentBrowser"] = @YES;
+                mutPlist[@"LSSupportsOpeningDocumentsInPlace"] = @NO;
+                if (!mutPlist[@"CFBundleDocumentTypes"]) {
+                    mutPlist[@"CFBundleDocumentTypes"] = @[
+                        @{
+                            @"CFBundleTypeName": @"ArkModLoader Mod Package",
+                            @"CFBundleTypeRole": @"Viewer",
+                            @"LSHandlerRank": @"Owner",
+                            @"LSItemContentTypes": @[@"com.arkmodloader.amod"],
+                        },
+                        @{
+                            @"CFBundleTypeName": @"ZIP Archive",
+                            @"CFBundleTypeRole": @"Viewer",
+                            @"LSHandlerRank": @"Alternate",
+                            @"LSItemContentTypes": @[@"public.zip-archive"],
+                        },
+                    ];
+                }
+                if (!mutPlist[@"UTImportedTypeDeclarations"]) {
+                    mutPlist[@"UTImportedTypeDeclarations"] = @[
+                        @{
+                            @"UTTypeIdentifier": @"com.arkmodloader.amod",
+                            @"UTTypeDescription": @"ArkModLoader Mod Package",
+                            @"UTTypeConformsTo": @[@"public.data", @"public.zip-archive"],
+                            @"UTTypeTagSpecification": @{
+                                @"public.filename-extension": @[@"amod"],
+                                @"public.mime-type": @[@"application/vnd.arkmodloader.amod"],
+                            },
+                        },
+                    ];
+                }
                 if (restore_orig_bid && [mutPlist[@"ALTBundleIdentifier"] isKindOfClass:[NSString class]]) {
                     NSString* altBid = mutPlist[@"ALTBundleIdentifier"];
                     if (altBid.length > 0) {
@@ -1167,10 +1204,51 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
         });
     };
 
+    dispatch.get_safe_area_insets_normalized = [st](runtime::SafeAreaInsets& out_norm) -> bool {
+        auto read_on_main = [&]() -> runtime::SafeAreaInsets {
+            UIWindow* win = find_key_window();
+            if (!win) return {};
+            const CGSize sz = win.bounds.size;
+            if (sz.width <= 1.0 || sz.height <= 1.0) return {};
+            const UIEdgeInsets ins = win.safeAreaInsets;
+            return runtime::SafeAreaInsets{
+                static_cast<float>(std::max<CGFloat>(0.0, ins.top) / sz.height),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.bottom) / sz.height),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.left) / sz.width),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.right) / sz.width),
+            };
+        };
+        if ([NSThread isMainThread]) {
+            const auto cur = read_on_main();
+            std::lock_guard lock(st->mutex);
+            st->cached_safe_area_norm = cur;
+            out_norm = cur;
+            return true;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow* win = find_key_window();
+            if (!win) return;
+            const CGSize sz = win.bounds.size;
+            if (sz.width <= 1.0 || sz.height <= 1.0) return;
+            const UIEdgeInsets ins = win.safeAreaInsets;
+            runtime::SafeAreaInsets fresh{
+                static_cast<float>(std::max<CGFloat>(0.0, ins.top) / sz.height),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.bottom) / sz.height),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.left) / sz.width),
+                static_cast<float>(std::max<CGFloat>(0.0, ins.right) / sz.width),
+            };
+            std::lock_guard lock(st->mutex);
+            st->cached_safe_area_norm = fresh;
+        });
+        std::lock_guard lock(st->mutex);
+        out_norm = st->cached_safe_area_norm;
+        return true;
+    };
+
     bridge.bind_jni_dispatch(std::move(dispatch));
     if (logger) {
         logger->log(ARK_LOG_INFO, "PlatformBridge",
-                    "Bound iOS UIKit/CoreGraphics/MetricKit PlatformBridge (alerts, forms, toast, picker, image, diagnostics, IPA updater)");
+                    "Bound iOS UIKit/CoreGraphics/MetricKit PlatformBridge (alerts, forms, toast, picker, image, diagnostics, IPA updater, safe-area)");
     }
 }
 
@@ -1216,6 +1294,421 @@ core::VfsApkAssetLister make_ios_bundle_asset_lister() {
             }
         }
     };
+}
+
+namespace {
+
+bool is_supported_mod_archive_name(std::string_view name) {
+    std::string lower(name);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.ends_with(".amod") || lower.ends_with(".zip");
+}
+
+void write_plain_recovery_flag(const std::string& base_dir, const char* filename, const char* reason) {
+    if (base_dir.empty()) return;
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path cache_dir = fs::path(base_dir) / "cache";
+    fs::create_directories(cache_dir, ec);
+    const fs::path flag_path = cache_dir / filename;
+    std::ofstream ofs(flag_path, std::ios::binary | std::ios::trunc);
+    if (ofs) {
+        ofs << (reason ? reason : "escape_hatch") << "\n";
+        ofs.flush();
+    }
+}
+
+void stage_ios_incoming_url(NSURL* url, bool remove_source_after_copy) {
+    if (!url || !url.isFileURL) return;
+    auto st = shared_bridge_state();
+    std::string base_dir;
+    {
+        std::lock_guard lock(st->mutex);
+        base_dir = st->base_dir;
+    }
+    if (base_dir.empty()) return;
+
+    const bool accessed = [url startAccessingSecurityScopedResource];
+    std::string staged_path;
+    @autoreleasepool {
+        const std::string src_str = from_ns(url.path);
+        const std::filesystem::path src(src_str);
+        const std::string fname = src.filename().string();
+        if (!fname.empty() && is_supported_mod_archive_name(fname)) {
+            std::error_code ec;
+            const std::filesystem::path import_dir = std::filesystem::path(base_dir) / "import";
+            std::filesystem::create_directories(import_dir, ec);
+            if (!ec) {
+                std::filesystem::path dst = import_dir / fname;
+                if (std::filesystem::exists(dst, ec)) {
+                    const std::string stem = src.stem().string();
+                    const std::string ext = src.extension().string();
+                    dst = import_dir / (stem + "_" + std::to_string(static_cast<long long>(time(nullptr))) + ext);
+                }
+                std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+                if (!ec) {
+                    staged_path = dst.generic_string();
+                    if (remove_source_after_copy) {
+                        std::error_code rm_ec;
+                        std::filesystem::remove(src, rm_ec);
+                    }
+                }
+            }
+        }
+    }
+    if (accessed) {
+        [url stopAccessingSecurityScopedResource];
+    }
+    if (!staged_path.empty()) {
+        if (auto* host = runtime::RuntimeHost::active_instance()) {
+            host->notify_external_archive_dropped(staged_path);
+        }
+    }
+}
+
+void scan_ios_documents_inbox() {
+    @autoreleasepool {
+        NSArray<NSString*>* docPaths =
+            NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+        if (!docPaths.firstObject || !docPaths.firstObject.UTF8String) return;
+        const std::filesystem::path inbox = std::filesystem::path(docPaths.firstObject.UTF8String) / "Inbox";
+        std::error_code ec;
+        if (!std::filesystem::is_directory(inbox, ec)) return;
+        for (const auto& entry : std::filesystem::directory_iterator(inbox, ec)) {
+            if (ec) break;
+            std::error_code f_ec;
+            if (!entry.is_regular_file(f_ec)) continue;
+            NSURL* fileUrl = [NSURL fileURLWithPath:to_ns(entry.path().string())];
+            stage_ios_incoming_url(fileUrl, /*remove_source_after_copy=*/true);
+        }
+    }
+}
+
+void refresh_ios_safe_area_cache() {
+    auto st = shared_bridge_state();
+    UIWindow* win = find_key_window();
+    if (!win) return;
+    const CGSize sz = win.bounds.size;
+    if (sz.width <= 1.0 || sz.height <= 1.0) return;
+    const UIEdgeInsets ins = win.safeAreaInsets;
+    runtime::SafeAreaInsets fresh{
+        static_cast<float>(std::max<CGFloat>(0.0, ins.top) / sz.height),
+        static_cast<float>(std::max<CGFloat>(0.0, ins.bottom) / sz.height),
+        static_cast<float>(std::max<CGFloat>(0.0, ins.left) / sz.width),
+        static_cast<float>(std::max<CGFloat>(0.0, ins.right) / sz.width),
+    };
+    std::lock_guard lock(st->mutex);
+    st->cached_safe_area_norm = fresh;
+}
+
+typedef BOOL (*ArkIosOpenUrlImp)(id, SEL, UIApplication*, NSURL*, NSDictionary*);
+ArkIosOpenUrlImp g_orig_open_url_imp = nullptr;
+
+BOOL ark_swizzled_app_open_url(id self, SEL _cmd, UIApplication* app, NSURL* url, NSDictionary* options) {
+    if (url && url.isFileURL) {
+        const std::string fname = std::filesystem::path(from_ns(url.path)).filename().string();
+        if (is_supported_mod_archive_name(fname)) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                stage_ios_incoming_url(url, /*remove_source_after_copy=*/false);
+            });
+            return YES;
+        }
+    }
+    if (g_orig_open_url_imp) {
+        return g_orig_open_url_imp(self, _cmd, app, url, options);
+    }
+    return NO;
+}
+
+void install_ios_open_url_swizzle() {
+    auto st = shared_bridge_state();
+    {
+        std::lock_guard lock(st->mutex);
+        if (st->open_url_swizzled) return;
+    }
+    id<UIApplicationDelegate> del = [UIApplication sharedApplication].delegate;
+    if (!del) return;
+    Class cls = object_getClass(del);
+    if (!cls) return;
+    SEL sel = @selector(application:openURL:options:);
+    Method orig = class_getInstanceMethod(cls, sel);
+    if (orig) {
+        g_orig_open_url_imp = reinterpret_cast<ArkIosOpenUrlImp>(method_getImplementation(orig));
+        method_setImplementation(orig, reinterpret_cast<IMP>(&ark_swizzled_app_open_url));
+    } else {
+        class_addMethod(cls, sel, reinterpret_cast<IMP>(&ark_swizzled_app_open_url), "B@:@@@");
+    }
+    std::lock_guard lock(st->mutex);
+    st->open_url_swizzled = true;
+}
+
+} // namespace
+} // namespace ark::ios
+
+@interface ArkIosEscapeHatchCoordinator : NSObject <UIGestureRecognizerDelegate>
+@property (nonatomic, weak) UIWindow* attachedWindow;
+@property (nonatomic, strong) UILongPressGestureRecognizer* threeFingerPress;
+@property (nonatomic, strong) UITapGestureRecognizer* cornerTap;
+@property (nonatomic, assign) NSInteger cornerTapCount;
+@property (nonatomic, assign) NSTimeInterval lastCornerTapTime;
+@property (nonatomic, assign) BOOL armed;
+@end
+
+@implementation ArkIosEscapeHatchCoordinator
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer*)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)otherGestureRecognizer {
+    (void)gestureRecognizer;
+    (void)otherGestureRecognizer;
+    return YES;
+}
+
+- (void)armOnKeyWindowWithRetry:(NSInteger)attemptsLeft {
+    UIWindow* win = ark::ios::find_key_window();
+    if (!win) {
+        if (attemptsLeft > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.15 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               [self armOnKeyWindowWithRetry:attemptsLeft - 1];
+                           });
+        }
+        return;
+    }
+
+    ark::ios::refresh_ios_safe_area_cache();
+    ark::ios::install_ios_open_url_swizzle();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        ark::ios::scan_ios_documents_inbox();
+    });
+
+    if (self.attachedWindow == win && self.armed) return;
+    self.attachedWindow = win;
+    self.armed = YES;
+    self.cornerTapCount = 0;
+    self.lastCornerTapTime = 0;
+
+    UILongPressGestureRecognizer* lp =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleThreeFingerPress:)];
+    lp.numberOfTouchesRequired = 3;
+    lp.minimumPressDuration = 1.2;
+    lp.cancelsTouchesInView = NO;
+    lp.delaysTouchesBegan = NO;
+    lp.delegate = self;
+    [win addGestureRecognizer:lp];
+    self.threeFingerPress = lp;
+
+    UITapGestureRecognizer* tap =
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleCornerTap:)];
+    tap.numberOfTapsRequired = 1;
+    tap.cancelsTouchesInView = NO;
+    tap.delaysTouchesBegan = NO;
+    tap.delegate = self;
+    [win addGestureRecognizer:tap];
+    self.cornerTap = tap;
+
+    // Auto-disarm after the 3-second startup window so gameplay touches are completely untouched.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                       [self disarm];
+                   });
+}
+
+- (void)disarm {
+    self.armed = NO;
+    if (self.threeFingerPress && self.threeFingerPress.view) {
+        [self.threeFingerPress.view removeGestureRecognizer:self.threeFingerPress];
+    }
+    if (self.cornerTap && self.cornerTap.view) {
+        [self.cornerTap.view removeGestureRecognizer:self.cornerTap];
+    }
+    self.threeFingerPress = nil;
+    self.cornerTap = nil;
+}
+
+- (void)handleThreeFingerPress:(UILongPressGestureRecognizer*)gr {
+    if (!self.armed || gr.state != UIGestureRecognizerStateBegan) return;
+    [self triggerEscapeHatch];
+}
+
+- (void)handleCornerTap:(UITapGestureRecognizer*)gr {
+    if (!self.armed || gr.state != UIGestureRecognizerStateEnded) return;
+    UIWindow* win = self.attachedWindow;
+    if (!win) return;
+    const CGPoint pt = [gr locationInView:win];
+    const UIEdgeInsets ins = win.safeAreaInsets;
+    const CGFloat x0 = ins.left;
+    const CGFloat y0 = ins.top;
+    if (pt.x < x0 || pt.x > x0 + 120.0 || pt.y < y0 || pt.y > y0 + 120.0) {
+        self.cornerTapCount = 0;
+        return;
+    }
+    const NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (self.lastCornerTapTime > 0 && (now - self.lastCornerTapTime) > 1.8) {
+        self.cornerTapCount = 0;
+    }
+    self.lastCornerTapTime = now;
+    self.cornerTapCount += 1;
+    if (self.cornerTapCount >= 5) {
+        self.cornerTapCount = 0;
+        [self triggerEscapeHatch];
+    }
+}
+
+- (void)triggerEscapeHatch {
+    auto st = ark::ios::shared_bridge_state();
+    std::string base_dir;
+    {
+        std::lock_guard lock(st->mutex);
+        if (st->escape_hatch_triggered) return;
+        st->escape_hatch_triggered = true;
+        base_dir = st->base_dir;
+    }
+    [self disarm];
+
+    UIViewController* vc = ark::ios::top_view_controller();
+    if (!vc) return;
+
+    UIAlertController* ac = [UIAlertController
+        alertControllerWithTitle:@"ArkModLoader 安全恢复面板"
+                         message:@"已触发启动期主动恢复（不依赖游戏引擎与 Lua）。请选择恢复操作："
+                  preferredStyle:UIAlertControllerStyleAlert];
+
+    auto schedule_exit = ^(NSString* msg) {
+        UIAlertController* done = [UIAlertController alertControllerWithTitle:@"恢复操作已就绪"
+                                                                      message:msg
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:@"立即关闭应用"
+                                                 style:UIAlertActionStyleDestructive
+                                               handler:^(UIAlertAction*) {
+                                                   _exit(0);
+                                               }]];
+        [vc presentViewController:done animated:YES completion:nil];
+    };
+
+    [ac addAction:[UIAlertAction
+                      actionWithTitle:@"本次以安全模式重启"
+                                style:UIAlertActionStyleDefault
+                              handler:^(UIAlertAction*) {
+                                  bool ok = false;
+                                  if (auto* host = ark::runtime::RuntimeHost::active_instance()) {
+                                      ok = host->execute_escape_hatch_action(
+                                                   ark::runtime::EscapeHatchAction::SafeModeRestart)
+                                               .ok;
+                                  }
+                                  if (!ok) {
+                                      ark::ios::write_plain_recovery_flag(
+                                          base_dir, "force_safe_mode.flag", "iOS UIKit escape hatch");
+                                  }
+                                  schedule_exit(@"已写入一次性安全模式标志。关闭后请重新打开游戏，本次将跳过全部用户 Mod。");
+                              }]];
+
+    [ac addAction:[UIAlertAction
+                      actionWithTitle:@"禁用最近安装/修改的 Mod 并重启"
+                                style:UIAlertActionStyleDefault
+                              handler:^(UIAlertAction*) {
+                                  std::string detail = "已预约禁用最近修改的 Mod";
+                                  bool ok = false;
+                                  if (auto* host = ark::runtime::RuntimeHost::active_instance()) {
+                                      auto res = host->execute_escape_hatch_action(
+                                          ark::runtime::EscapeHatchAction::DisableRecentModAndRestart);
+                                      ok = res.ok;
+                                      if (!res.detail.empty()) detail = res.detail;
+                                  }
+                                  if (!ok) {
+                                      ark::ios::write_plain_recovery_flag(
+                                          base_dir, "disable_recent_mod.flag", "iOS UIKit escape hatch");
+                                  }
+                                  schedule_exit([NSString stringWithFormat:@"%s。关闭后请重新打开游戏。", detail.c_str()]);
+                              }]];
+
+    [ac addAction:[UIAlertAction
+                      actionWithTitle:@"导出崩溃与启动日志"
+                                style:UIAlertActionStyleDefault
+                              handler:^(UIAlertAction*) {
+                                  std::string zip_path;
+                                  std::string detail = "无法导出日志（运行时未就绪）";
+                                  if (auto* host = ark::runtime::RuntimeHost::active_instance()) {
+                                      auto res = host->execute_escape_hatch_action(
+                                          ark::runtime::EscapeHatchAction::ExportLogs);
+                                      if (res.ok) {
+                                          zip_path = res.artifact_path;
+                                          detail = res.detail;
+                                      } else if (!res.detail.empty()) {
+                                          detail = res.detail;
+                                      }
+                                  }
+                                  if (!zip_path.empty()) {
+                                      NSURL* fileUrl = [NSURL fileURLWithPath:ark::ios::to_ns(zip_path)];
+                                      UIActivityViewController* avc = [[UIActivityViewController alloc]
+                                          initWithActivityItems:@[fileUrl]
+                                          applicationActivities:nil];
+                                      if (avc.popoverPresentationController) {
+                                          avc.popoverPresentationController.sourceView = vc.view;
+                                          avc.popoverPresentationController.sourceRect = CGRectMake(
+                                              vc.view.bounds.size.width * 0.5,
+                                              vc.view.bounds.size.height * 0.5, 1, 1);
+                                      }
+                                      [vc presentViewController:avc animated:YES completion:nil];
+                                  } else {
+                                      UIAlertController* err = [UIAlertController
+                                          alertControllerWithTitle:@"日志导出"
+                                                           message:ark::ios::to_ns(detail)
+                                                    preferredStyle:UIAlertControllerStyleAlert];
+                                      [err addAction:[UIAlertAction actionWithTitle:@"好"
+                                                                              style:UIAlertActionStyleCancel
+                                                                            handler:nil]];
+                                      [vc presentViewController:err animated:YES completion:nil];
+                                  }
+                              }]];
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消"
+                                           style:UIAlertActionStyleCancel
+                                         handler:^(UIAlertAction*) {
+                                             std::lock_guard lock(st->mutex);
+                                             st->escape_hatch_triggered = false;
+                                         }]];
+
+    [vc presentViewController:ac animated:YES completion:nil];
+}
+
+@end
+
+namespace ark::ios {
+
+void install_ios_startup_escape_hatch_and_handoff(const std::string& base_dir) {
+    auto st = shared_bridge_state();
+    {
+        std::lock_guard lock(st->mutex);
+        st->base_dir = base_dir;
+        if (st->escape_hatch_installed) return;
+        st->escape_hatch_installed = true;
+    }
+    static ArkIosEscapeHatchCoordinator* s_coordinator = nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!s_coordinator) {
+            s_coordinator = [[ArkIosEscapeHatchCoordinator alloc] init];
+        }
+        [s_coordinator armOnKeyWindowWithRetry:40];
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification*) {
+                        refresh_ios_safe_area_cache();
+                        install_ios_open_url_swizzle();
+                        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                            scan_ios_documents_inbox();
+                        });
+                    }];
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIDeviceOrientationDidChangeNotification
+                        object:nil
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(NSNotification*) {
+                        refresh_ios_safe_area_cache();
+                    }];
+    });
 }
 
 } // namespace ark::ios

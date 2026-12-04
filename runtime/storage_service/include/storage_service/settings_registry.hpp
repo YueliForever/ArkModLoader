@@ -81,6 +81,9 @@ public:
     void set_persistence_path(std::string path);
     bool save_to_file(std::string_view path) const;
     bool load_from_file(std::string_view path);
+    bool reload_from_disk() override;
+    size_t sync_declarative_mod_settings(const core::ModManifest& manifest) override;
+    void clear_declarative_mod_settings(std::string_view mod_id) override;
 
     [[nodiscard]] SettingsSignatureStatus verify_host_signatures(const core::IBinaryImage& image) const;
     bool install_inline_hooks(const core::IBinaryImage& image,
@@ -107,23 +110,36 @@ private:
         SettingChangeListener cb;
     };
 
+    /* Unified storage backing both global NativeSettings and per-mod ModConfig domains. */
+    struct DomainStore {
+        bool scoped_by_mod = false;
+        std::vector<SettingCategorySpec> categories;
+        std::vector<StoredItem> items;
+        std::unordered_map<std::string, int32_t> persisted_options;
+        std::unordered_map<std::string, float> persisted_floats;
+        std::unordered_map<std::string, std::string> persisted_texts;
+        std::vector<ChangeSub> change_subs;
+
+        [[nodiscard]] std::string persist_key(std::string_view mod_id, std::string_view item_id) const;
+        [[nodiscard]] std::vector<StoredItem>::iterator find_item(std::string_view mod_id, std::string_view item_id);
+        [[nodiscard]] std::vector<StoredItem>::const_iterator find_item(std::string_view mod_id, std::string_view item_id) const;
+        bool register_category(SettingCategorySpec category);
+        bool register_item(SettingItemSpec spec);
+        bool update_item(SettingItemSpec spec);
+        void apply_persisted_option(const std::string& pkey, int32_t val);
+        void apply_persisted_float(const std::string& pkey, float val);
+        void apply_persisted_text(const std::string& pkey, const std::string& val);
+    };
+
+    static float normalize_slider_value(const SettingItemSpec& spec, float raw) noexcept;
+
     core::NativeHookRegistry* registry_ = nullptr;
     uint64_t registry_hook_handle_ = 0;
     bool inline_installed_ = false;
     mutable std::mutex mutex_;
     std::string persistence_path_;
-    std::vector<SettingCategorySpec> categories_;
-    std::vector<StoredItem> items_;
-    std::unordered_map<std::string, int32_t> persisted_options_;
-    std::unordered_map<std::string, float> persisted_floats_;
-    std::unordered_map<std::string, std::string> persisted_texts_;
-    std::vector<ChangeSub> change_subs_;
-    std::vector<SettingCategorySpec> mod_categories_;
-    std::vector<StoredItem> mod_items_;
-    std::unordered_map<std::string, int32_t> persisted_mod_options_;
-    std::unordered_map<std::string, float> persisted_mod_floats_;
-    std::unordered_map<std::string, std::string> persisted_mod_texts_;
-    std::vector<ChangeSub> mod_change_subs_;
+    DomainStore global_store_{false};
+    DomainStore mod_store_{true};
     uint64_t next_change_sub_id_ = 1;
     SettingsTabCreatedListener tab_listener_;
 };

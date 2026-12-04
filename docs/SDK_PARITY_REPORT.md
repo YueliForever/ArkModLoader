@@ -6,14 +6,14 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `451` (`201` mapped to Lua = **44.6%**; `250` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `770` (`171` mapped directly to C-ABI = **22.2%**; `599` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `460` (`210` mapped to Lua = **45.7%**; `250` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `786` (`180` mapped directly to C-ABI = **22.9%**; `606` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
 | Domain | C-ABI Table | C Methods | C→Lua Mapped | Lua Functions | Lua→C Mapped |
 |---|---|---:|---:|---:|---:|
-| [`core`](../sdk/idl/core.yaml) | `ArkHostAPI` | 18 | 5 | 77 | 18 |
+| [`core`](../sdk/idl/core.yaml) | `ArkHostAPI` | 18 | 5 | 82 | 18 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
 | [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 15 | 0 | 0 | 0 |
@@ -25,9 +25,9 @@
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 21 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 19 | 11 | 34 | 11 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 18 | 6 | 14 | 6 |
-| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 55 | 30 | 167 | 20 |
+| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 63 | 38 | 177 | 28 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
-| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 24 | 14 | 38 | 14 |
+| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 25 | 15 | 39 | 15 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 20 | 6 |
 | [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 55 | 8 | 0 | 0 |
 | [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 30 | 3 |
@@ -46,7 +46,7 @@
 
 - **C-ABI Table**: `ArkHostAPI` (5/18 methods mapped to Lua)
   - Native/C-only (13): `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `import_mod_api`, `unexport_mod_api`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`
-- **Lua Functions**: 18/77 mapped directly to C-ABI methods
+- **Lua Functions**: 18/82 mapped directly to C-ABI methods
 
 ### Domain: `host_vfs` — Layered Host Virtual File System Overlay Service (ark:vfs)
 
@@ -109,9 +109,9 @@
 
 ### Domain: `ui_tree` — Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 
-- **C-ABI Table**: `ArkUiTreeAPI` (30/55 methods mapped to Lua)
+- **C-ABI Table**: `ArkUiTreeAPI` (38/63 methods mapped to Lua)
   - Native/C-only (25): `is_csb_hook_installed`, `get_running_scene`, `inspect_node`, `find_by_path`, `find_by_tag`, `find_by_rtti`, `reparent_node`, `create_node`, `unregister_csb_callback`, `unregister_mod`, `set_handle_position`, `create_container_handle`, `is_handle_visible`, `set_handle_skew`, `set_handle_transform_3d`, `get_handle_children`, `raw_node_of`, `owner_scene_of`, `wrap_mod_node`, `wrap_borrowed_node`, `add_child_raw`, `start_tween`, `cancel_tween`, `fx_fade`, `fx_move`
-- **Lua Functions**: 20/167 mapped directly to C-ABI methods
+- **Lua Functions**: 28/177 mapped directly to C-ABI methods
 
 ### Domain: `graphics_media` — GLSL Shaders, Framebuffer Passes, Video & SpecialScene Timeline
 
@@ -121,9 +121,9 @@
 
 ### Domain: `platform_bridge` — Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 
-- **C-ABI Table**: `ArkPlatformBridgeAPI` (14/24 methods mapped to Lua)
+- **C-ABI Table**: `ArkPlatformBridgeAPI` (15/25 methods mapped to Lua)
   - Native/C-only (10): `get_status`, `show_text_input`, `unregister_mod`, `ed25519_verify_hex`, `get_host_app_info`, `copy_text_to_clipboard`, `share_file`, `open_url`, `collect_platform_diagnostics`, `repackage_and_install_update`
-- **Lua Functions**: 14/38 mapped directly to C-ABI methods
+- **Lua Functions**: 15/39 mapped directly to C-ABI methods
 
 ### Domain: `i18n_theme` — .mo Localization, Translation Overrides, Fonts & Themes
 

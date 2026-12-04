@@ -93,6 +93,13 @@ struct ImageProcessResult {
     std::string error;
 };
 
+struct SafeAreaInsets {
+    float top = 0.0f;
+    float bottom = 0.0f;
+    float left = 0.0f;
+    float right = 0.0f;
+};
+
 /**
  * PlatformBridgeService — Capability-Gated Android SAF/Dialog JNI Bridge,
  * Secure Streaming ZIP Extractor & SHA-256 Revisioned Private Asset Store.
@@ -137,6 +144,8 @@ public:
         std::function<bool(const std::string&, std::string&)> open_url;
         std::function<bool(const std::string&, int64_t, int64_t, int64_t, bool&, std::string&)> collect_platform_diagnostics;
         std::function<void(uint64_t, const std::string&)> repackage_and_install_update;
+        /* Returns normalized display cutout / safe area inset ratios [0..0.45] relative to OS window size. */
+        std::function<bool(SafeAreaInsets& out_normalized)> get_safe_area_insets_normalized;
     };
 
     PlatformBridgeService(std::string store_root,
@@ -182,6 +191,12 @@ public:
                                           const std::string& spec_json,
                                           UpdateProgressCallback on_progress,
                                           UpdateResultCallback on_complete);
+
+    /* Safe Area Insets (notch / cutout / Dynamic Island mapped to Cocos2d-x design space) */
+    using VisibleSizeProvider = std::function<std::pair<float, float>()>;
+    void set_visible_size_provider(VisibleSizeProvider provider);
+    void set_safe_area_insets_override(std::optional<SafeAreaInsets> override_insets);
+    [[nodiscard]] SafeAreaInsets get_safe_area_insets() const;
 
     /* Non-blocking OS Toast notification */
     bool show_toast(const std::string& message, bool long_duration = false);
@@ -325,6 +340,8 @@ private:
     bool window_block_touch_ = false;
     bool window_block_back_ = false;
     bool window_block_keyboard_ = false;
+    VisibleSizeProvider visible_size_provider_;
+    std::optional<SafeAreaInsets> safe_area_override_;
 
     ArkPlatformBridgeAPI c_api_{};
     core::ServiceInstanceSlot<PlatformBridgeService>::Guard active_guard_;

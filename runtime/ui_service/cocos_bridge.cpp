@@ -178,15 +178,22 @@ ArkNodeHandle CocosBridge::wrap_mod_node(std::string_view mod_id,
                                          void* owner_scene,
                                          ArkNodeHandle parent_handle) {
     if (!native_ptr) return kInvalidNodeHandle;
-    std::lock_guard lock(mutex_);
-    bool parent_persistent = false;
-    if (parent_handle != kInvalidNodeHandle) {
-        if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
-            parent_persistent = true;
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        bool parent_persistent = false;
+        if (parent_handle != kInvalidNodeHandle) {
+            if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
+                parent_persistent = true;
+            }
         }
+        if (!owner_scene && !parent_persistent) return kInvalidNodeHandle;
+        h = alloc_handle_locked(native_ptr, owner_scene, true, mod_id, parent_handle, parent_persistent);
     }
-    if (!owner_scene && !parent_persistent) return kInvalidNodeHandle;
-    return alloc_handle_locked(native_ptr, owner_scene, true, mod_id, parent_handle, parent_persistent);
+    if (parent_handle != kInvalidNodeHandle) {
+        notify_children_changed(parent_handle);
+    }
+    return h;
 }
 
 bool CocosBridge::attach_widget_click(std::string_view mod_id,
@@ -295,8 +302,13 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
         ops_->set_camera_mask(sp, pmask, true);
     }
 
-    std::lock_guard lock(mutex_);
-    return alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
+    }
+    notify_children_changed(parent);
+    return h;
 }
 
 size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::string_view asset_root) {
@@ -503,11 +515,15 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
 
     ops_->add_child(parent_ptr, btn, z_order);
 
-    std::lock_guard lock(mutex_);
-    const ArkNodeHandle h = alloc_handle_locked(btn, scene_ptr, true, mod_id, parent);
-    if (auto* s = resolve_slot_locked(h)) {
-        s->native_click_id = cb_id;
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(btn, scene_ptr, true, mod_id, parent);
+        if (auto* s = resolve_slot_locked(h)) {
+            s->native_click_id = cb_id;
+        }
     }
+    notify_children_changed(parent);
     return h;
 }
 
@@ -530,8 +546,13 @@ ArkNodeHandle CocosBridge::load_csb(std::string_view mod_id,
     if (!root) return kInvalidNodeHandle;
     ops_->add_child(parent_ptr, root, z_order);
 
-    std::lock_guard lock(mutex_);
-    return alloc_handle_locked(root, scene_ptr, true, mod_id, parent);
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(root, scene_ptr, true, mod_id, parent);
+    }
+    notify_children_changed(parent);
+    return h;
 }
 
 ArkNodeHandle CocosBridge::create_custom_bar(std::string_view mod_id,
@@ -611,11 +632,13 @@ bool CocosBridge::invalidate_node_tree(ArkNodeHandle h) {
 bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
     if (!ops_) return false;
     void* ptr = nullptr;
+    ArkNodeHandle former_parent = kInvalidNodeHandle;
     {
         std::lock_guard lock(mutex_);
         auto* s = resolve_slot_locked(h);
         if (!s) return false;
         ptr = s->native_ptr;
+        former_parent = s->parent_handle;
     }
 
     // Collect EVERY native descendant BEFORE Cocos removeFromParent() releases the subtree!
@@ -636,8 +659,11 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
 
     std::vector<uint64_t> click_ids;
     std::vector<void*> to_release;
+    std::vector<std::pair<ArkNodeHandle, void*>> invalidated_pairs;
+    NodeInvalidatedCallback inv_cb;
     {
         std::lock_guard lock(mutex_);
+        inv_cb = on_node_invalidated_;
         // Transitive closure of managed child handles via parent_handle (even if mock get_children is empty)
         std::unordered_set<ArkNodeHandle> dead_handles;
         dead_handles.insert(h);
@@ -675,6 +701,7 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
                     s.native_click_id = 0;
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                invalidated_pairs.emplace_back(sh, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -695,6 +722,14 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
         ops_->remove_from_parent(ptr);
     }
     for (void* retained : to_release) ops_->release_ref(retained);
+    if (inv_cb) {
+        for (const auto& [dead_h, dead_raw] : invalidated_pairs) {
+            inv_cb(dead_h, dead_raw);
+        }
+    }
+    if (detach_native && former_parent != kInvalidNodeHandle) {
+        notify_children_changed(former_parent);
+    }
     return true;
 }
 
@@ -744,13 +779,52 @@ void CocosBridge::invalidate_raw_node(void* raw_node) {
 }
 
 bool CocosBridge::update_parent_handle(ArkNodeHandle node, ArkNodeHandle new_parent) {
-    std::lock_guard lock(mutex_);
-    auto* n = resolve_slot_locked(node);
-    auto* p = resolve_slot_locked(new_parent);
-    if (!n || !p) return false;
-    n->parent_handle = new_parent;
-    if (p->owner_scene) n->owner_scene = p->owner_scene;
+    ArkNodeHandle old_parent = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        auto* n = resolve_slot_locked(node);
+        auto* p = resolve_slot_locked(new_parent);
+        if (!n || !p) return false;
+        old_parent = n->parent_handle;
+        n->parent_handle = new_parent;
+        if (p->owner_scene) n->owner_scene = p->owner_scene;
+    }
+    if (old_parent != kInvalidNodeHandle && old_parent != new_parent) {
+        notify_children_changed(old_parent);
+    }
+    notify_children_changed(new_parent);
     return true;
+}
+
+void CocosBridge::set_children_changed_callback(ChildrenChangedCallback cb) {
+    std::lock_guard lock(mutex_);
+    on_children_changed_ = std::move(cb);
+}
+
+void CocosBridge::set_node_invalidated_callback(NodeInvalidatedCallback cb) {
+    std::lock_guard lock(mutex_);
+    on_node_invalidated_ = std::move(cb);
+}
+
+void CocosBridge::notify_children_changed(ArkNodeHandle parent) {
+    if (parent == kInvalidNodeHandle) return;
+    ChildrenChangedCallback cb;
+    {
+        std::lock_guard lock(mutex_);
+        cb = on_children_changed_;
+    }
+    if (cb) cb(parent);
+}
+
+std::string CocosBridge::get_node_name(ArkNodeHandle h) const {
+    if (!ops_) return {};
+    void* ptr = raw_node_of(h);
+    return ptr ? ops_->get_name(ptr) : std::string{};
+}
+
+std::string CocosBridge::active_scene_name() const {
+    std::lock_guard lock(mutex_);
+    return active_scene_name_;
 }
 
 bool CocosBridge::set_position(ArkNodeHandle h, float x, float y) {
@@ -1127,8 +1201,13 @@ ArkNodeHandle CocosBridge::create_label(std::string_view mod_id,
         ops_->set_scale(lbl, font_scale, font_scale);
     }
 
-    std::lock_guard lock(mutex_);
-    return alloc_handle_locked(lbl, scene_ptr, true, mod_id, parent);
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(lbl, scene_ptr, true, mod_id, parent);
+    }
+    notify_children_changed(parent);
+    return h;
 }
 
 bool CocosBridge::set_text(ArkNodeHandle h, std::string_view text) {
@@ -1470,10 +1549,14 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
     std::vector<void*> to_detach;
     std::vector<void*> to_release;
     std::vector<uint64_t> click_ids;
+    std::vector<std::pair<ArkNodeHandle, void*>> invalidated_pairs;
+    std::unordered_set<ArkNodeHandle> affected_parents;
+    NodeInvalidatedCallback inv_cb;
     size_t removed = 0;
 
     {
         std::lock_guard lock(mutex_);
+        inv_cb = on_node_invalidated_;
         bool expanded = true;
         while (expanded) {
             expanded = false;
@@ -1504,8 +1587,12 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                 }
                 if (s.owned_by_mod && s.native_ptr && dead_handles.count(s.parent_handle) == 0) {
                     to_detach.push_back(s.native_ptr);
+                    if (s.parent_handle != kInvalidNodeHandle) {
+                        affected_parents.insert(s.parent_handle);
+                    }
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                invalidated_pairs.emplace_back(h, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -1536,6 +1623,14 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
         }
     }
     for (void* retained : to_release) ops_->release_ref(retained);
+    if (inv_cb) {
+        for (const auto& [dead_h, dead_raw] : invalidated_pairs) {
+            inv_cb(dead_h, dead_raw);
+        }
+    }
+    for (ArkNodeHandle ph : affected_parents) {
+        notify_children_changed(ph);
+    }
     return removed;
 }
 

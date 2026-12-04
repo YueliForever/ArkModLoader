@@ -830,14 +830,77 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
         if (inj.node) all_btns.push_back(inj.node);
     }
 
-    /* Re-center all N buttons evenly around the original middle button X */
-    const size_t total = all_btns.size();
-    const float start_x = pause_base_center_x_ - pause_base_spacing_ * 0.5f * static_cast<float>(total - 1);
-    for (size_t i = 0; i < total; ++i) {
+    const float vis_w = ui_ ? ui_->get_visible_size().x : 1280.0f;
+    const float max_row_w = std::max(360.0f, vis_w - 96.0f);
+    const float base_btn_w =
+        (retry_custom_w > 10.0f && retry_scale > 0.05f) ? (retry_custom_w * retry_scale) : pause_base_button_width_;
+    const float base_scale = (retry_scale > 0.05f && retry_scale < 4.0f) ? retry_scale : pause_base_scale_;
+    const auto placements = compute_pause_button_row_layout(
+        all_btns.size(), pause_base_center_x_, pause_base_y_,
+        base_btn_w, pause_base_spacing_, base_scale, max_row_w);
+
+    for (size_t i = 0; i < all_btns.size() && i < placements.size(); ++i) {
         const bindings::CocosNodeView btn_view(all_btns[i], b);
-        btn_view.set_position_x(start_x + pause_base_spacing_ * static_cast<float>(i));
-        btn_view.set_position_y(pause_base_y_);
+        btn_view.set_position_x(placements[i].x);
+        btn_view.set_position_y(placements[i].y);
+        if (placements[i].scale > 0.05f) {
+            btn_view.set_scale(placements[i].scale);
+        }
     }
+}
+
+void NativeMenuService::set_node_id_tagger(NodeIdTagger tagger) {
+    std::lock_guard lock(mutex_);
+    node_id_tagger_ = std::move(tagger);
+}
+
+std::vector<PauseButtonPlacement> NativeMenuService::compute_pause_button_row_layout(
+    size_t count,
+    float center_x,
+    float y,
+    float base_button_width,
+    float base_spacing,
+    float base_scale,
+    float max_row_width) {
+    std::vector<PauseButtonPlacement> out;
+    if (count == 0) return out;
+    const float w0 = std::max(32.0f, base_button_width);
+    const float sc0 = (base_scale > 0.05f && base_scale < 8.0f) ? base_scale : 1.0f;
+    const float gap0 = std::max(12.0f, base_spacing - w0);
+    const float max_w = std::max(120.0f, max_row_width);
+
+    const float natural_total =
+        static_cast<float>(count) * w0 + static_cast<float>(count - 1) * gap0;
+    float shrink = 1.0f;
+    float eff_gap = gap0;
+    if (natural_total > max_w + 0.01f) {
+        const float min_gap = std::max(8.0f, std::min(gap0, max_w * 0.015f));
+        const float avail_for_btns = max_w - static_cast<float>(count - 1) * min_gap;
+        if (avail_for_btns > 32.0f) {
+            shrink = std::clamp(avail_for_btns / (static_cast<float>(count) * w0), 0.35f, 1.0f);
+            eff_gap = std::max(min_gap, (max_w - static_cast<float>(count) * w0 * shrink) /
+                                            static_cast<float>(std::max<size_t>(1, count - 1)));
+        } else {
+            shrink = std::clamp(max_w / natural_total, 0.35f, 1.0f);
+            eff_gap = std::max(6.0f, gap0 * shrink);
+        }
+    }
+
+    const float eff_w = w0 * shrink;
+    const float eff_scale = sc0 * shrink;
+    const float step = eff_w + eff_gap;
+    const float start_x = center_x - step * 0.5f * static_cast<float>(count - 1);
+
+    out.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        out.push_back(PauseButtonPlacement{
+            start_x + step * static_cast<float>(i),
+            y,
+            eff_scale,
+            eff_w,
+        });
+    }
+    return out;
 }
 
 void NativeMenuService::set_blank_sandbox_mode(bool active) noexcept {
@@ -859,30 +922,46 @@ void NativeMenuService::handle_pause_overlay_post(void* overlay) {
         const float rx1 = retry_view.get_position_x();
         const float ry  = retry_view.get_position_y();
         const float spacing = std::abs(rx1 - rx0) > 10.0f ? std::abs(rx1 - rx0) : 260.0f;
+        const float r_scale = retry_view.scale_x();
+        const float r_w = retry_view.content_size_field().x;
 
-        std::lock_guard lock(mutex_);
-        active_pause_overlay_ = overlay;
-        pause_base_center_x_ = rx1;
-        pause_base_y_ = ry;
-        pause_base_spacing_ = spacing;
-        injected_pause_btns_.clear();
+        NodeIdTagger tagger;
+        {
+            std::lock_guard lock(mutex_);
+            active_pause_overlay_ = overlay;
+            pause_base_center_x_ = rx1;
+            pause_base_y_ = ry;
+            pause_base_spacing_ = spacing;
+            if (r_scale > 0.05f && r_scale < 4.0f) pause_base_scale_ = r_scale;
+            if (r_w > 10.0f) pause_base_button_width_ = r_w * pause_base_scale_;
+            injected_pause_btns_.clear();
+            tagger = node_id_tagger_;
 
-        if (blank_sandbox_mode_.load(std::memory_order_acquire)) {
-            // Blank sandbox: hide Resume & Retry and keep ONLY the centered Quit button immediately interactive!
-            resume_view.set_visible(false);
-            resume_view.set_enabled(false);
-            retry_view.set_visible(false);
-            retry_view.set_enabled(false);
-            quit_view.set_visible(true);
-            quit_view.set_enabled(true);
-            quit_view.set_position_x(rx1);
-            quit_view.set_position_y(ry);
-            po.set_interactive(true);
-            return;
+            if (blank_sandbox_mode_.load(std::memory_order_acquire)) {
+                // Blank sandbox: hide Resume & Retry and keep ONLY the centered Quit button immediately interactive!
+                resume_view.set_visible(false);
+                resume_view.set_enabled(false);
+                retry_view.set_visible(false);
+                retry_view.set_enabled(false);
+                quit_view.set_visible(true);
+                quit_view.set_enabled(true);
+                quit_view.set_position_x(rx1);
+                quit_view.set_position_y(ry);
+                po.set_interactive(true);
+                return;
+            }
+
+            if (!pause_buttons_.empty()) {
+                sync_pause_overlay_buttons_locked(overlay);
+            }
         }
-
-        if (!pause_buttons_.empty()) {
-            sync_pause_overlay_buttons_locked(overlay);
+        if (tagger) {
+            void* btn_parent = retry_view.parent() ? retry_view.parent() : overlay_root;
+            tagger(overlay_root, overlay, "ark:pause/root");
+            tagger(btn_parent, overlay, "ark:pause/button-column");
+            tagger(resume_view.raw(), overlay, "ark:pause/resume-button");
+            tagger(retry_view.raw(), overlay, "ark:pause/retry-button");
+            tagger(quit_view.raw(), overlay, "ark:pause/quit-button");
         }
     }
 

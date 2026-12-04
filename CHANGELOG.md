@@ -6,6 +6,29 @@
 
 ---
 
+## [1.5.0-alpha] — 2026-12-02
+
+交付原定 `WP-1.4.0` 全部触屏可用性、语义节点层、自动布局与声明式设置工作包（按需求保留当前内置双 CJK 字体以维持高版本统一字体风格，不做字体瘦身），并新增每 Mod 沙盒化 `require()` 及 `ark.mod_manager` 模块化拆分：
+
+- **原生视图层主动 Safe Mode 逃生门、系统文件接力与整机备份恢复（WP-1.4.0-A）**。
+  - Android (`ArkPlatformBridge.java`) 与 iOS (`ios_platform_bridge.mm`) 在原生窗口层（独立于 Cocos2d-x `Director` 与 Lua 引擎）注入启动前 3 秒逃生手势（三指长按 1.2 秒或左上角安全区快速 5 连击），弹出原生 `AlertDialog` / `UIAlertController` 提供三项急救动作：**本次以安全模式重启**（消费一次性 `force_safe_mode.flag`）、**禁用最近安装的 Mod 并重启**（消费 `disable_recent_mod.flag`）以及**导出崩溃与启动诊断日志**；当 C++ 层已挂死时支持直接落盘标志文件与纯平台日志打包。
+  - `macho_ipa.py` 注入 `CFBundleDocumentTypes` 与 `UTImportedTypeDeclarations`（`.amod` / `.zip`，`LSSupportsOpeningDocumentsInPlace = false`）并在 iOS 运行期接管 `application:openURL:options:` 与 `Documents/Inbox/` 扫描直投 `import/`；`android_manifest.py` 为主 `Activity` 注入 `ACTION_SEND` / `ACTION_VIEW`（`application/zip` / `application/octet-stream`）并由 `ArkPlatformBridge.java` 流式拷入 `import/`。
+  - `SecureZipWriter`（基于内嵌 `miniz 3.1.2`，原子临时文件替换）驱动 `HotReloadManager::export_full_backup` / `restore_full_backup` / `export_boot_and_crash_logs`，一键打包与校验还原 `mods/`（保留受保护 `ark.mod_manager`）、`mods_state.dat`、`settings.cfg`、`mod_data/` 与 `profiles/`，便于 iOS 7 天续签或覆盖重装迁移；相应接口仅限 `ark.mod_manager` 调用。
+- **`ark.node-ids` 标准语义节点标识层与可视化节点树 Inspector（WP-1.4.0-B）**。
+  - `UiTreeService` 新增语义 ID 注册表（不覆写既有 Cocos `_name`），在 `MainMenuScene`、`TopBar`、`SongSelectScene`、`PauseLayer`、`SettingsLayerV2`、`NormalGameResultScene` 初始化与 `.csb` 加载时自动注入标准语义 ID（含共享布局槽 `ark:main-menu/bottom-actions`、`ark:top-bar/right-actions`、`ark:pause/button-column` 等），并暴露 `ark.ui.get_by_id` / `set_node_id` / `get_node_id` / `list_node_ids` / `hit_test_node` 及 `ArkUiTreeAPI` v1.3。
+  - 内置管理器工具箱新增跨场景持久浮窗「节点树 Inspector」（自动排除 `ark:inspector/*`），点击屏幕任意界面元素即高亮包围盒并实时显示 `node_id`、RTTI 类名、层级与坐标。
+- **Cocos2d-x `AxisLayout` / `AnchorLayout` 自动布局与异形屏 `Safe Area`（WP-1.4.0-C）**。
+  - 新增 `LayoutEngine`（`AxisLayout` 支持 Row/Column、主副轴对齐、间距 `gap`、内边距、换行、自适应撑大与基于基线缩放缓存的幂等 `auto_scale`；`AnchorLayout` 支持 9 宫格锚点、边距、子项偏移与安全区避让），子项增删/改父时自动刷新布局。
+  - `PlatformBridgeService` 升级 `ArkPlatformBridgeAPI` 至 v1.4，新增 `ark.platform.get_safe_area_insets()`（Android 读取 `DisplayCutout`，iOS 读取 `UIWindow.safeAreaInsets`，宿主机支持覆盖注入）。
+  - `ark.mod_manager` 主菜单入口按钮优先挂载至 `ark:main-menu/bottom-actions` 共享容器，暂停界面扩展按钮接入 `NativeMenuService::compute_pause_button_row_layout()` 弹性防重叠排布，并由 CTest 回归验证多 Mod 并发插钮零重叠。
+- **声明式 `mod.json` Settings（对标 `SettingV3`）与 `incompatibilities` 互斥校验（WP-1.4.0-D）**。
+  - 扩展 `schemas/mod.manifest.schema.json`、`ModManifest`、`ModResolver` 与 `ModScanner`：新增 `incompatibilities`（SemVer 范围冲突拦截与明确报错）及 `settings`（支持 `bool`/`toggle`、`int`/`float` 步进滑块、`string`、`enum`/`choice`、`file` 文件选择、`title`/`header` 分组与 `requires_restart` 标记）。
+  - 重构 `SettingsRegistry` 为统一 `DomainStore` 存储并支持扫描期自动注册声明式设置（已禁用 Mod 亦可在管理器中提前预配置，卸载仅清理运行时回调），完全兼容既有 `ark.settings.*` / `ark.mod_settings.*` 命令式接口；`SettingsUiInjector` 新增分组标题、文件选择器、整数/步进格式化与 `[需重启]` 徽标渲染。
+  - 按需求保留 `mods_builtin/ark.mod_manager/assets/Fonts/` 下现用字体文件以保障高版本游戏字体风格统一。
+- **每 Mod 沙盒化 `require()` 与内置管理器模块化拆分（`ark.mod_manager` v1.2.0）**。
+  - `LuaSandboxEnv` 为每个 Mod 的独立 `_ENV` 注入严格目录隔离、仅限纯文本（拒绝预编译字节码、拒绝路径穿越与循环依赖）的私有 `require()`；`os`/`io`/`dofile`/`loadfile`/`load`/`package` 仍保持禁用。
+  - 将原先 2700 行的单文件 `mods_builtin/ark.mod_manager/main.lua` 拆分为 `main.lua` 与 `ui/{common,panel,mod_detail,toolbox,inspector}.lua` 共 6 个高内聚模块，并接入 Safe Area 面板缩放与一键备份/恢复/诊断/Inspector 工具箱视图。
+
 ## [1.4.0-alpha] — 2026-12-02
 
 合并交付原定 `WP-1.3.2`（可靠性加固、Android 去 RWX/xOM 防护与单二进制静态聚合）与 `WP-1.5.0`（打包即自适应 `--auto-adapt`、统一离线 `ark` CLI 与 `.plist` 精灵图集合批）全部工作包（原 `WP-1.4.0` 顺延至 `1.5.0`）：

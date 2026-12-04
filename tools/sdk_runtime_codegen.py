@@ -1052,13 +1052,23 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         lines.append("    }")
     if caller_guard:
         expected_caller, err_msg = caller_guard[0], caller_guard[1]
-        lines.extend([
-            f"    if (lua_bind::caller_mod_id(L) != {cpp_literal(expected_caller)}) {{",
-            "        lua_pushboolean(L, false);",
-            f"        lua_pushliteral(L, {cpp_string(err_msg)});",
-            "        return 2;",
-            "    }",
-        ])
+        lines.append(f"    if (lua_bind::caller_mod_id(L) != {cpp_literal(expected_caller)}) {{")
+        if kind == "record":
+            lines.extend([
+                "        lua_createtable(L, 0, 2);",
+                "        lua_pushboolean(L, false);",
+                "        lua_setfield(L, -2, \"ok\");",
+                f"        lua_pushliteral(L, {cpp_string(err_msg)});",
+                "        lua_setfield(L, -2, \"error\");",
+                "        return 1;",
+            ])
+        else:
+            lines.extend([
+                "        lua_pushboolean(L, false);",
+                f"        lua_pushliteral(L, {cpp_string(err_msg)});",
+                "        return 2;",
+            ])
+        lines.append("    }")
     for block in read_blocks[before:]:
         lines.extend(f"    {line}" for line in block)
     if checked:

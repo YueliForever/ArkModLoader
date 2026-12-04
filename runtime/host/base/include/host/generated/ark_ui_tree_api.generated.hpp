@@ -61,7 +61,15 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
     decltype(ArkUiTreeAPI::start_tween) start_tween,
     decltype(ArkUiTreeAPI::cancel_tween) cancel_tween,
     decltype(ArkUiTreeAPI::fx_fade) fx_fade,
-    decltype(ArkUiTreeAPI::fx_move) fx_move) noexcept {
+    decltype(ArkUiTreeAPI::fx_move) fx_move,
+    decltype(ArkUiTreeAPI::get_by_id) get_by_id,
+    decltype(ArkUiTreeAPI::set_node_id) set_node_id,
+    decltype(ArkUiTreeAPI::get_node_id) get_node_id,
+    decltype(ArkUiTreeAPI::set_axis_layout) set_axis_layout,
+    decltype(ArkUiTreeAPI::set_anchor_layout) set_anchor_layout,
+    decltype(ArkUiTreeAPI::set_anchor_layout_child) set_anchor_layout_child,
+    decltype(ArkUiTreeAPI::clear_layout) clear_layout,
+    decltype(ArkUiTreeAPI::update_layout) update_layout) noexcept {
     return {
         .api_version = ARK_UI_TREE_API_VERSION,
         .struct_size = sizeof(ArkUiTreeAPI),
@@ -120,6 +128,14 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
         .cancel_tween = cancel_tween,
         .fx_fade = fx_fade,
         .fx_move = fx_move,
+        .get_by_id = get_by_id,
+        .set_node_id = set_node_id,
+        .get_node_id = get_node_id,
+        .set_axis_layout = set_axis_layout,
+        .set_anchor_layout = set_anchor_layout,
+        .set_anchor_layout_child = set_anchor_layout_child,
+        .clear_layout = clear_layout,
+        .update_layout = update_layout,
     };
 }
 

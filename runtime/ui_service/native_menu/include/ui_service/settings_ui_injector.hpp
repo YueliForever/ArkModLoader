@@ -77,6 +77,11 @@ public:
     void set_text_input_handler(TextInputHandler handler) { text_input_handler_ = std::move(handler); }
     [[nodiscard]] bool has_text_input_handler() const noexcept { return static_cast<bool>(text_input_handler_); }
 
+    using FilePickHandler = std::function<void(const std::string& mime_type,
+                                               std::function<void(bool ok, const std::string& staged_path)> done)>;
+    void set_file_pick_handler(FilePickHandler handler) { file_pick_handler_ = std::move(handler); }
+    [[nodiscard]] bool has_file_pick_handler() const noexcept { return static_cast<bool>(file_pick_handler_); }
+
 private:
     static constexpr const char* kOwnerId = "__ark.settings_ui";
     static constexpr const char* kModalId = "__ark.settings_modal";
@@ -158,6 +163,7 @@ private:
     std::string active_category_; /* empty = All */
     std::vector<SubmenuFrame> submenu_stack_;
     TextInputHandler text_input_handler_;
+    FilePickHandler file_pick_handler_;
 
     std::vector<ArkNodeHandle> modal_nodes_;
     std::vector<ArkNodeHandle> tab_nodes_;

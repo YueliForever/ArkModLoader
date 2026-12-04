@@ -1799,6 +1799,37 @@ function ark.manager.verify_amod(path, require_trusted) end
 ---@return table
 function ark.manager.install_profile(path, expected_platform, expected_arch, expected_build_id) end
 
+---Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
+---@param dest_zip_path? string
+---@return table
+function ark.manager.export_backup(dest_zip_path) end
+
+---Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
+---@param src_zip_path string
+---@return table
+function ark.manager.restore_backup(src_zip_path) end
+
+---Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
+---@param dest_zip_path? string
+---@return table
+function ark.manager.export_logs(dest_zip_path) end
+
+---Disable the most recently installed or modified enabled user mod (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
+---@return boolean
+---@return string
+---@return string?
+function ark.manager.disable_recent_mod() end
+
+---Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)
+---[stability=stable, tier=privileged, thread=main_gl, since=1.5]
+---@param reason? string
+---@return boolean
+function ark.manager.schedule_safe_mode(reason) end
+
 ---Per-mod private two-level configuration UI (since 0.6)
 ---@class ark.mod_settings
 ark.mod_settings = {}
@@ -2502,6 +2533,11 @@ function ark.platform.process_image(src_path, dst_path, opts, callback) end
 ---@return integer?
 ---@return string?
 function ark.platform.render_placeholder_cover(dst_path, spec, callback) end
+
+---Query display cutout / notch / Dynamic Island safe area insets (top, bottom, left, right) mapped to Cocos2d-x design coordinates
+---[stability=stable, tier=standard, thread=main_gl, since=1.5]
+---@return table
+function ark.platform.get_safe_area_insets() end
 
 ---Programmatic play launch, intro cutscene hooks, and result listeners (since 0.1)
 ---@class ark.play
@@ -3842,6 +3878,76 @@ function ark.ui.set_slider_value(slider_handle, value) end
 ---@param slider_handle integer
 ---@return number?
 function ark.ui.get_slider_value(slider_handle) end
+
+---Find a Cocos2d-x node by its semantic ark.node-ids identifier (e.g. 'ark:main-menu/bottom-actions')
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param node_id string
+---@param root? integer
+---@return integer
+function ark.ui.get_by_id(node_id, root) end
+
+---Assign a semantic node ID to a managed or borrowed Cocos2d-x node
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param node integer
+---@param node_id string
+---@return boolean
+function ark.ui.set_node_id(node, node_id) end
+
+---Query the semantic node ID assigned to a Cocos2d-x node
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param node integer
+---@return string
+function ark.ui.get_node_id(node) end
+
+---List all semantic node IDs registered in the active scene or under an optional root handle
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param root? integer
+---@return table[]
+function ark.ui.list_node_ids(root) end
+
+---Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param design_x number
+---@param design_y number
+---@param root? integer
+---@return table?
+function ark.ui.hit_test_node(design_x, design_y, root) end
+
+---Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param container integer
+---@param opts? table
+---@return boolean
+function ark.ui.set_axis_layout(container, opts) end
+
+---Attach a 9-point Safe-Area-aware AnchorLayout to a container node
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param container integer
+---@param opts? table
+---@return boolean
+function ark.ui.set_anchor_layout(container, opts) end
+
+---Set a per-child 9-point anchor and offset constraint within an AnchorLayout container
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param container integer
+---@param child integer
+---@param anchor string
+---@param offset_x? number
+---@param offset_y? number
+---@return boolean
+function ark.ui.set_anchor_layout_child(container, child, anchor, offset_x, offset_y) end
+
+---Detach any AxisLayout or AnchorLayout managed on a container node
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param container integer
+---@return boolean
+function ark.ui.clear_layout(container) end
+
+---Recompute child layout positions and scales for a layout-managed container
+---[stability=stable, tier=standard, thread=main_gl, since=1.5, cap=ARK_CAP_HUD_OVERLAY]
+---@param container integer
+---@return boolean
+function ark.ui.update_layout(container) end
 
 ---CSB load interception and declarative node patching (since 0.6)
 ---@class ark.ui.csb

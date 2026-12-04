@@ -39,6 +39,7 @@ ATTR_RES_NAME = 0x01010003
 ATTR_RES_AUTHORITIES = 0x01010018
 ATTR_RES_TASK_AFFINITY = 0x01010012
 ATTR_RES_TARGET_PACKAGE = 0x01010021
+ATTR_RES_MIME_TYPE = 0x01010026
 ATTR_RES_HOST = 0x01010028
 
 REQUEST_INSTALL_PACKAGES = "android.permission.REQUEST_INSTALL_PACKAGES"
@@ -438,6 +439,141 @@ class AxmlDocument:
         self.chunks.insert(insert_at + 1, (RES_XML_END_ELEMENT_TYPE, end_chunk))
         return True
 
+    def _ensure_resmap_attr(self, attr_name: str, res_id: int) -> int:
+        existing = self._find_attr_name_idx(attr_name, res_id)
+        if existing is not None:
+            return existing
+        while len(self.resource_ids) < len(self.pool.strings):
+            self.resource_ids.append(0)
+        idx = self.pool.append_string(attr_name)
+        self.resource_ids.append(res_id)
+        self.has_resource_map = True
+        return idx
+
+    def _make_element_chunks(
+        self,
+        tag_idx: int,
+        attrs: List[Tuple[int, int, int]],
+    ) -> Tuple[bytearray, bytearray]:
+        attr_count = len(attrs)
+        start_size = 16 + 20 + attr_count * 20
+        start = bytearray(
+            struct.pack(
+                "<HHIIIIIHHHHHH",
+                RES_XML_START_ELEMENT_TYPE,
+                16,
+                start_size,
+                0,
+                NO_INDEX,
+                NO_INDEX,
+                tag_idx,
+                20,
+                20,
+                attr_count,
+                0,
+                0,
+                0,
+            )
+        )
+        for ns_idx, attr_idx, val_idx in attrs:
+            start.extend(struct.pack("<IIIHBBI", ns_idx, attr_idx, val_idx, 8, 0, TYPE_STRING, val_idx))
+        end = bytearray(
+            struct.pack(
+                "<HHIIIII",
+                RES_XML_END_ELEMENT_TYPE,
+                16,
+                24,
+                0,
+                NO_INDEX,
+                NO_INDEX,
+                tag_idx,
+            )
+        )
+        return start, end
+
+    def inject_mod_intent_filters(self) -> bool:
+        """Inject ACTION_SEND + ACTION_VIEW (.amod/.zip) intent-filters into the launcher <activity>."""
+        activity_depth = 0
+        in_launcher_activity = False
+        cur_activity_has_main = False
+        cur_activity_has_send = False
+        insert_at: Optional[int] = None
+
+        for idx, (ctype, chunk) in enumerate(self.chunks):
+            hdr_size = struct.unpack_from("<H", chunk, 2)[0]
+            if ctype == RES_XML_START_ELEMENT_TYPE:
+                _ns, tag_idx = struct.unpack_from("<II", chunk, hdr_size)
+                tag = self._str(tag_idx) or ""
+                if tag == "activity":
+                    activity_depth += 1
+                    if activity_depth == 1:
+                        cur_activity_has_main = False
+                        cur_activity_has_send = False
+                elif activity_depth >= 1 and tag == "action":
+                    for _i, _off, ans, aname, araw, dtype, dval, _ens, _ename in self._iter_start_element_attrs(chunk):
+                        if self._str(ans) == ANDROID_NS and (self._str(aname) == "name" or self._res_id(aname) == ATTR_RES_NAME):
+                            v_idx = araw if araw != NO_INDEX else (dval if dtype == TYPE_STRING else NO_INDEX)
+                            v_str = self._str(v_idx) if v_idx != NO_INDEX else None
+                            if v_str == "android.intent.action.MAIN":
+                                cur_activity_has_main = True
+                            elif v_str == "android.intent.action.SEND":
+                                cur_activity_has_send = True
+            elif ctype == RES_XML_END_ELEMENT_TYPE:
+                _ns, tag_idx = struct.unpack_from("<II", chunk, hdr_size)
+                tag = self._str(tag_idx) or ""
+                if tag == "activity" and activity_depth > 0:
+                    if activity_depth == 1 and cur_activity_has_main:
+                        if cur_activity_has_send:
+                            return False
+                        insert_at = idx
+                        in_launcher_activity = True
+                        break
+                    activity_depth -= 1
+
+        if not in_launcher_activity or insert_at is None:
+            return False
+
+        android_ns_idx = self._ensure_string_outside_resmap(ANDROID_NS)
+        name_attr_idx = self._ensure_resmap_attr("name", ATTR_RES_NAME)
+        mime_attr_idx = self._ensure_resmap_attr("mimeType", ATTR_RES_MIME_TYPE)
+
+        t_if = self._ensure_string_outside_resmap("intent-filter")
+        t_act = self._ensure_string_outside_resmap("action")
+        t_cat = self._ensure_string_outside_resmap("category")
+        t_data = self._ensure_string_outside_resmap("data")
+
+        s_send = self._ensure_string_outside_resmap("android.intent.action.SEND")
+        s_view = self._ensure_string_outside_resmap("android.intent.action.VIEW")
+        s_def = self._ensure_string_outside_resmap("android.intent.category.DEFAULT")
+        s_brows = self._ensure_string_outside_resmap("android.intent.category.BROWSABLE")
+        s_zip = self._ensure_string_outside_resmap("application/zip")
+        s_oct = self._ensure_string_outside_resmap("application/octet-stream")
+
+        new_chunks: List[Tuple[int, bytearray]] = []
+
+        def _append_filter(action_idx: int, cat_indices: List[int]) -> None:
+            if_s, if_e = self._make_element_chunks(t_if, [])
+            new_chunks.append((RES_XML_START_ELEMENT_TYPE, if_s))
+            act_s, act_e = self._make_element_chunks(t_act, [(android_ns_idx, name_attr_idx, action_idx)])
+            new_chunks.append((RES_XML_START_ELEMENT_TYPE, act_s))
+            new_chunks.append((RES_XML_END_ELEMENT_TYPE, act_e))
+            for ci in cat_indices:
+                c_s, c_e = self._make_element_chunks(t_cat, [(android_ns_idx, name_attr_idx, ci)])
+                new_chunks.append((RES_XML_START_ELEMENT_TYPE, c_s))
+                new_chunks.append((RES_XML_END_ELEMENT_TYPE, c_e))
+            for mi in (s_zip, s_oct):
+                d_s, d_e = self._make_element_chunks(t_data, [(android_ns_idx, mime_attr_idx, mi)])
+                new_chunks.append((RES_XML_START_ELEMENT_TYPE, d_s))
+                new_chunks.append((RES_XML_END_ELEMENT_TYPE, d_e))
+            new_chunks.append((RES_XML_END_ELEMENT_TYPE, if_e))
+
+        _append_filter(s_send, [s_def])
+        _append_filter(s_view, [s_def, s_brows])
+
+        for offset, item in enumerate(new_chunks):
+            self.chunks.insert(insert_at + offset, item)
+        return True
+
     def rewrite_package(self, new_pkg: str) -> Tuple[str, int]:
         """Rewrite package references in AndroidManifest.xml and return (old_pkg, change_count)."""
         info = self.get_manifest_info()
@@ -601,12 +737,13 @@ def patch_manifest_bytes(
     target_package: Optional[str] = None,
     keep_package: bool = False,
     ensure_install_permission: bool = False,
+    ensure_mod_intent_filters: bool = False,
 ) -> Tuple[bytes, str, str, int, bool]:
     """Patch binary AndroidManifest.xml.
 
     Returns (new_bytes, old_pkg, final_pkg, rename_changes, permission_injected).
-    If neither package rename nor permission injection is needed, returns the original
-    `manifest_bytes` untouched.
+    If neither package rename, permission injection, nor intent-filter injection is needed,
+    returns the original `manifest_bytes` untouched.
     """
     doc = AxmlDocument.parse(manifest_bytes)
     old_pkg = str(doc.get_manifest_info()["package"])
@@ -619,11 +756,12 @@ def patch_manifest_bytes(
         final_pkg = target_package.strip() if target_package else derive_aml_package_name(old_pkg)
         validate_target_package(final_pkg, allow_official=False)
 
-    if final_pkg == old_pkg and not ensure_install_permission:
+    if final_pkg == old_pkg and not ensure_install_permission and not ensure_mod_intent_filters:
         return manifest_bytes, old_pkg, final_pkg, 0, False
 
     _, rename_changes = doc.rewrite_package(final_pkg)
     perm_injected = doc.inject_uses_permission(REQUEST_INSTALL_PACKAGES) if ensure_install_permission else False
-    if rename_changes == 0 and not perm_injected:
+    intents_injected = doc.inject_mod_intent_filters() if ensure_mod_intent_filters else False
+    if rename_changes == 0 and not perm_injected and not intents_injected:
         return manifest_bytes, old_pkg, final_pkg, 0, False
     return doc.serialize(), old_pkg, final_pkg, rename_changes, perm_injected

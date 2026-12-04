@@ -67,6 +67,8 @@ public:
     [[nodiscard]] const LuaHookPayloadSpec* find_hook_payload_locked(std::string_view type_tag) const;
 
     /* Capability & ADR-003/ADR-004 stability & capability policy (caller holds VM mutex) */
+    void set_mod_script_root_locked(std::string_view mod_id, std::string root_dir);
+    [[nodiscard]] std::string mod_script_root_locked(std::string_view mod_id) const;
     void set_mod_capabilities_locked(std::string_view mod_id, uint32_t capabilities);
     void set_mod_capability_ids_locked(std::string_view mod_id,
                                        const std::vector<std::string>& capability_ids);
@@ -114,6 +116,7 @@ private:
     PerModAttachHook per_mod_scenes_hook_;
     std::vector<std::pair<std::string, LuaHookPayloadSpec>> hook_payloads_;
     std::unordered_map<std::string, ModEnvRecord> mod_envs_;
+    std::unordered_map<std::string, std::string> mod_script_roots_;
     std::unordered_map<std::string, uint32_t> mod_capabilities_;
     std::unordered_map<std::string, std::unordered_set<std::string>> mod_capability_ids_;
     std::unordered_map<std::string, bool> mod_experimental_apis_;

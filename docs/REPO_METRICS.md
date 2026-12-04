@@ -15,7 +15,7 @@
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **23** / **108** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **46** / **770** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **46** / **786** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **15** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -40,12 +40,13 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **155** across **16** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **27**
+- **Per-test CTest registrations**: **161** across **17** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **28**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
+| `UxLayoutSettings` | 6 |
 | `api_extensions` | 7 |
 | `audio_catalog` | 7 |
 | `binding_profiles` | 13 |

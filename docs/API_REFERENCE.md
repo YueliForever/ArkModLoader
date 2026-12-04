@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `25` versioned tables, `451` C functions
-- **Lua SDK**: `46` namespaces (including root `ark`), `770` functions (`670` stable / `85` experimental / `15` deprecated), `16` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `25` versioned tables, `460` C functions
+- **Lua SDK**: `46` namespaces (including root `ark`), `786` functions (`686` stable / `85` experimental / `15` deprecated), `16` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -23,9 +23,9 @@
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.2` | 18 |
-| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.2` | 55 |
+| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.3` | 63 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
-| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.3` | 24 |
+| `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.4` | 25 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
 | `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.6` | 55 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
@@ -89,14 +89,14 @@
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
-| [`ark.manager`](#arkmanager) | 24 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+| [`ark.manager`](#arkmanager) | 29 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.mod_settings`](#arkmod_settings) | 28 | `0.6` | Per-mod private two-level configuration UI |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
 | [`ark.mods`](#arkmods) | 9 | `0.5` | Cross-mod Lua API export/require and ModBus pub/sub events |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
 | [`ark.partners`](#arkpartners) | 15 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
-| [`ark.platform`](#arkplatform) | 23 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 24 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
@@ -108,7 +108,7 @@
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 9 | `0.6` | Multi-mod UI theme tokens and asset overrides |
-| [`ark.ui`](#arkui) | 74 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 84 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
@@ -601,6 +601,11 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 | `ark.manager.server_info` | `stable` | `standard` | - | `any` | `1.2` | - | `() -> table` — Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
 | `ark.manager.verify_amod` | `stable` | `standard` | - | `main_gl` | `1.0` | - | `(path: string, require_trusted?: boolean) -> table` — Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
 | `ark.manager.install_profile` | `stable` | `standard` | - | `main_gl` | `1.0` | - | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` — Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
+| `ark.manager.export_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> table` — Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only) |
+| `ark.manager.restore_backup` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(src_zip_path: string) -> table` — Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only) |
+| `ark.manager.export_logs` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(dest_zip_path?: string) -> table` — Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
+| `ark.manager.disable_recent_mod` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `() -> boolean, string, string?` — Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
+| `ark.manager.schedule_safe_mode` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(reason?: string) -> boolean` — Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
 
 ## `ark.mod_settings`
 
@@ -782,6 +787,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.show_toast` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.show_toast` | `(message: string, duration?: 'short' \| 'long') -> boolean` — Display a non-blocking OS Toast message (Android native Toast) |
 | `ark.platform.process_image` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.process_image` | `(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?` — Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories |
 | `ark.platform.render_placeholder_cover` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `2.2` | `ArkPlatformBridgeAPI.render_placeholder_cover` | `(dst_path: string, spec: table, callback?: function) -> integer?, string?` — Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title |
+| `ark.platform.get_safe_area_insets` | `stable` | `standard` | - | `main_gl` | `1.5` | `ArkPlatformBridgeAPI.get_safe_area_insets` | `() -> table` — Query display cutout / notch / Dynamic Island safe area insets (top, bottom, left, right) mapped to Cocos2d-x design coordinates |
 
 ## `ark.play`
 
@@ -1118,6 +1124,16 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.create_slider` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?` — Create an interactive DrawNode + TouchRouter slider widget |
 | `ark.ui.set_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer, value: number) -> boolean` — Set the current value of a slider widget and redraw its thumb/fill |
 | `ark.ui.get_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer) -> number?` — Query the current value of a slider widget |
+| `ark.ui.get_by_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.get_by_id` | `(node_id: string, root?: integer) -> integer` — Find a Cocos2d-x node by its semantic ark.node-ids identifier (e.g. 'ark:main-menu/bottom-actions') |
+| `ark.ui.set_node_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_node_id` | `(node: integer, node_id: string) -> boolean` — Assign a semantic node ID to a managed or borrowed Cocos2d-x node |
+| `ark.ui.get_node_id` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.get_node_id` | `(node: integer) -> string` — Query the semantic node ID assigned to a Cocos2d-x node |
+| `ark.ui.list_node_ids` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(root?: integer) -> table[]` — List all semantic node IDs registered in the active scene or under an optional root handle |
+| `ark.ui.hit_test_node` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | - | `(design_x: number, design_y: number, root?: integer) -> table?` — Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector |
+| `ark.ui.set_axis_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_axis_layout` | `(container: integer, opts?: table) -> boolean` — Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale |
+| `ark.ui.set_anchor_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_anchor_layout` | `(container: integer, opts?: table) -> boolean` — Attach a 9-point Safe-Area-aware AnchorLayout to a container node |
+| `ark.ui.set_anchor_layout_child` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.set_anchor_layout_child` | `(container: integer, child: integer, anchor: string, offset_x?: number, offset_y?: number) -> boolean` — Set a per-child 9-point anchor and offset constraint within an AnchorLayout container |
+| `ark.ui.clear_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.clear_layout` | `(container: integer) -> boolean` — Detach any AxisLayout or AnchorLayout managed on a container node |
+| `ark.ui.update_layout` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.5` | `ArkUiTreeAPI.update_layout` | `(container: integer) -> boolean` — Recompute child layout positions and scales for a layout-managed container |
 
 ## `ark.ui.csb`
 

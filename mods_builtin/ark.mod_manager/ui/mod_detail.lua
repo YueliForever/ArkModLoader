@@ -1,0 +1,338 @@
+-- =============================================================================
+-- ArkModLoader Built-in Mod Manager — VIEW A: In-Panel Mod Detail View
+-- =============================================================================
+
+local common = require("ui.common")
+
+local M = {}
+
+function M.render(ctx, m)
+    local state          = common.state
+    local base           = ctx.base
+    local bw             = ctx.bw
+    local bh             = ctx.bh
+    local vp_h           = ctx.vp_h
+    local footer_y       = ctx.footer_y
+    local footer_h       = ctx.footer_h
+    local initial_scroll = ctx.initial_scroll
+
+    local mod_id   = m.id
+    local mod_name = m.name or m.id
+    local disp_code, disp_zh, _, state_tag, badge_col = common.classify_mod(m)
+    local has_cfg = common.has_mod_config(m)
+
+    local header_title = "Mod 详情  ·  " .. mod_name
+    local title_lbl = ark.ui.create_label(base, header_title, 0.76, 15)
+    if title_lbl ~= 0 then
+        ark.ui.set_anchor(title_lbl, 0.5, 0.5)
+        ark.ui.set_pos(title_lbl, bw * 0.5, bh + 35.0)
+        common.set_rgb(title_lbl, common.COL_WHITE)
+        common.fit_label_text(title_lbl, header_title, 0.76, bw - 84.0, 34)
+    end
+
+    local sb_label = m.sandbox_enforced and "离线沙盒" or "标准模式"
+    local summary_text = string.format("[%s]  v%s  |  %s (%s)  |  %s",
+        state_tag, m.version or "0.0.0", disp_zh, disp_code, sb_label)
+    local summary_lbl = ark.ui.create_label(base, summary_text, 0.62, 12)
+    if summary_lbl ~= 0 then
+        ark.ui.set_anchor(summary_lbl, 0.5, 0.5)
+        ark.ui.set_pos(summary_lbl, bw * 0.5, bh - 34.0)
+        common.set_rgb(summary_lbl, badge_col)
+        common.fit_label_text(summary_lbl, summary_text, 0.62, bw - 64.0, 48)
+    end
+
+    local detail_hint = (state.status_text ~= "" and state.status_text)
+        or "上下滑动浏览完整详情  |  点击下方按钮切换状态或管理此 Mod"
+    local status_lbl = ark.ui.create_label(base, detail_hint, 0.54, 12)
+    if status_lbl ~= 0 then
+        ark.ui.set_anchor(status_lbl, 0.5, 0.5)
+        ark.ui.set_pos(status_lbl, bw * 0.5, bh - 64.0)
+        common.set_rgb(status_lbl, common.COL_INK_MUTED)
+        common.fit_label_text(status_lbl, detail_hint, 0.54, bw - 64.0, 56)
+        state.status_label = status_lbl
+    end
+
+    state.row_widgets = {}
+    state.detail_scroll_items = {}
+
+    local probe_lbl = ark.ui.create_label(base, "探针", 1.0, 1)
+    if probe_lbl ~= 0 then
+        ark.ui.set_visible(probe_lbl, false)
+    end
+
+    local content_left = 48.0
+    local content_w    = bw - 96.0
+    local cursor_y     = state.list_top - 22.0
+
+    local function add_section_header(title, accent_col)
+        if cursor_y < state.list_top - 26.0 then
+            cursor_y = cursor_y - 8.0
+            local sep = ark.ui.create_sprite(base, common.WHITE_TEX, 12)
+            if sep ~= 0 then
+                ark.ui.set_anchor(sep, 0.5, 0.5)
+                ark.ui.size_sprite(sep, content_w, 1.5)
+                ark.ui.set_color(sep, 168, 156, 192)
+                ark.ui.set_opacity(sep, 110)
+                table.insert(state.detail_scroll_items, {
+                    node = sep, x = bw * 0.5, base_y = cursor_y, half_h = 2.0,
+                })
+            end
+            cursor_y = cursor_y - 16.0
+        end
+        local bar = ark.ui.create_sprite(base, common.STATUS_GEM_TEX, 14)
+        if bar ~= 0 then
+            ark.ui.set_anchor(bar, 0.5, 0.5)
+            ark.ui.size_sprite(bar, 5.0, 18.0)
+            common.set_rgb(bar, accent_col or common.COL_BADGE_CORE)
+            table.insert(state.detail_scroll_items, {
+                node = bar, x = content_left - 8.0, base_y = cursor_y, half_h = 10.0,
+            })
+        end
+        local h_lbl = ark.ui.create_label(base, title, 0.62, 16)
+        if h_lbl ~= 0 then
+            ark.ui.set_anchor(h_lbl, 0.0, 0.5)
+            common.set_rgb(h_lbl, accent_col or common.COL_BADGE_CORE)
+            table.insert(state.detail_scroll_items, {
+                node = h_lbl, x = content_left + 4.0, base_y = cursor_y, half_h = 12.0,
+            })
+        end
+        cursor_y = cursor_y - 26.0
+    end
+
+    local function add_wrapped_paragraph(text, scale, col, indent_x)
+        if not text or text == "" then return end
+        local sc        = scale or 0.55
+        local ix        = indent_x or 0.0
+        local max_w     = content_w - ix
+        local line_step = math.floor(sc * 44.0 + 4.0)
+        local lines     = common.wrap_text_lines(probe_lbl, text, sc, max_w, math.floor(max_w / 12.0))
+        for _, ln in ipairs(lines) do
+            if ln ~= "" then
+                local l = ark.ui.create_label(base, ln, sc, 16)
+                if l ~= 0 then
+                    ark.ui.set_anchor(l, 0.0, 0.5)
+                    common.set_rgb(l, col or common.COL_INK_PRIMARY)
+                    table.insert(state.detail_scroll_items, {
+                        node = l, x = content_left + ix, base_y = cursor_y, half_h = line_step * 0.45,
+                    })
+                end
+            end
+            cursor_y = cursor_y - line_step
+        end
+    end
+
+    -- Section 1: Basic Metadata
+    add_section_header("基本信息", common.COL_BADGE_CORE)
+    add_wrapped_paragraph("名称：" .. mod_name, 0.58, common.COL_INK_PRIMARY, 4.0)
+    add_wrapped_paragraph("Mod ID：" .. mod_id, 0.54, common.COL_INK_MUTED, 4.0)
+    local runtime_kind = m.is_native and "原生 + Lua / 原生二进制" or "Lua 脚本"
+    if m.native_active then
+        runtime_kind = runtime_kind .. "（原生实例运行中）"
+    end
+    local api_str = (type(m.loader_api) == "string" and m.loader_api ~= "") and m.loader_api or "默认兼容 (v1)"
+    add_wrapped_paragraph(string.format(
+        "版本：v%s   |   清单：v%s   |   API：%s   |   优先级：%s",
+        m.version or "0.0.0", tostring(m.manifest_version or 1),
+        api_str, tostring(m.priority or 0)), 0.52, common.COL_INK_MUTED, 4.0)
+    add_wrapped_paragraph(
+        "运行形态：" .. runtime_kind .. "   |   配置项：" .. (has_cfg and "支持（可点击下方配置）" or "无"),
+        0.52, common.COL_INK_MUTED, 4.0)
+
+    -- Section 2: Classification & Sandbox Policy
+    add_section_header("分类与沙盒策略", badge_col)
+    local decl_code = (type(m.declared_type) == "string" and m.declared_type ~= "") and m.declared_type or disp_code
+    local type_line = string.format("功能分类：%s (%s)", disp_zh, disp_code)
+    if decl_code ~= disp_code then
+        type_line = type_line .. string.format("  ← 清单声明为 %s (%s)，因高危修改已自动升级",
+            common.TYPE_LABELS[decl_code] or decl_code, decl_code)
+    end
+    add_wrapped_paragraph(type_line, 0.54, common.COL_INK_PRIMARY, 4.0)
+    local sb_line = m.sandbox_enforced
+        and "沙盒策略：强制离线沙盒（禁止向官方服上传成绩与游玩记录）"
+        or "沙盒策略：标准模式（不干扰官方服游玩记录）"
+    if m.sandbox_declared ~= nil then
+        sb_line = sb_line .. (m.sandbox_declared and "  [清单声明：沙盒]" or "  [清单声明：标准]")
+    end
+    add_wrapped_paragraph(sb_line, 0.53, m.sandbox_enforced and common.COL_BADGE_WARN or common.COL_INK_MUTED, 4.0)
+    add_wrapped_paragraph(
+        "当前服务器：" .. (m.server_is_official and "官方服（严格零污染隔离）" or "社区服 / 离线环境"),
+        0.52, common.COL_INK_MUTED, 4.0)
+
+    -- Section 3: Risk Warning
+    if m.risk_warning or (type(m.risk_reason) == "string" and m.risk_reason ~= "") then
+        add_section_header("风险提醒", common.COL_BADGE_WARN)
+        local r_msg = (type(m.risk_reason) == "string" and m.risk_reason ~= "")
+            and m.risk_reason
+            or "该 Mod 声明了敏感分类或高危能力，请注意账号与数据安全。"
+        add_wrapped_paragraph(r_msg, 0.54, common.COL_BADGE_WARN, 4.0)
+    end
+
+    -- Section 4: Permissions & Consent
+    local pending_perms = (type(m.pending_permissions) == "table") and m.pending_permissions or {}
+    if #pending_perms > 0 or (tonumber(m.high_risk_capabilities or 0) > 0) then
+        add_section_header("高危权限与授权", (#pending_perms > 0) and common.COL_BADGE_WARN or common.COL_BADGE_ENABLED)
+        if #pending_perms > 0 then
+            add_wrapped_paragraph("以下高危权限尚未授权，启用前需确认：", 0.53, common.COL_BADGE_WARN, 4.0)
+            for _, p in ipairs(pending_perms) do
+                add_wrapped_paragraph("• " .. (common.PERM_DESCRIPTIONS[p] or tostring(p)), 0.52, common.COL_INK_PRIMARY, 10.0)
+            end
+        else
+            add_wrapped_paragraph("已通过所有请求的高危权限授权检查。", 0.53, common.COL_BADGE_ENABLED, 4.0)
+        end
+    end
+
+    -- Section 5: Errors / Quarantine / Restart Diagnostics
+    if (type(m.last_error) == "string" and m.last_error ~= "") or m.quarantined or m.incompatible_api or m.requires_restart then
+        add_section_header("异常与诊断信息", (m.quarantined or m.incompatible_api) and common.COL_BADGE_ERROR or common.COL_BADGE_WARN)
+        if m.requires_restart then
+            add_wrapped_paragraph("状态变更需要重启游戏进程后完全生效（原生模块在进程退出前保持隔离）。", 0.53, common.COL_BADGE_WARN, 4.0)
+        end
+        if type(m.last_error) == "string" and m.last_error ~= "" then
+            add_wrapped_paragraph("详细信息：" .. m.last_error, 0.53, common.COL_BADGE_ERROR, 4.0)
+        elseif m.quarantined then
+            add_wrapped_paragraph("该 Mod 因启动或运行崩溃已被安全隔离；可点击下方「重试」重新尝试加载。", 0.53, common.COL_BADGE_ERROR, 4.0)
+        end
+    end
+
+    -- Section 6: Protected Built-in Core / First-Party Extension Info
+    if m.is_first_party_extension then
+        add_section_header("第一方独立扩展 (C-ABI v2.0)", common.COL_BADGE_CORE)
+        add_wrapped_paragraph(
+            "该扩展以独立动态库形式随加载器启动，点击下方「配置」即可管理扩展设置；如不需要可在打包阶段省略对应动态库。",
+            0.53, common.COL_INK_MUTED, 4.0)
+        if type(m.capabilities) == "table" and #m.capabilities > 0 then
+            add_wrapped_paragraph("已激活能力：" .. table.concat(m.capabilities, ", "), 0.52, common.COL_INK_PRIMARY, 4.0)
+        end
+    elseif m.protected then
+        add_section_header("受保护核心与 IPC 调试", common.COL_BADGE_CORE)
+        add_wrapped_paragraph("内置 Mod 管理核心在安全模式与热重载期间始终保持活跃，不可禁用或删除。", 0.53, common.COL_INK_MUTED, 4.0)
+        local pair = (ark.ipc and ark.ipc.pairing_info) and ark.ipc.pairing_info() or nil
+        if pair and pair.running then
+            add_wrapped_paragraph(string.format("IPC 本地端口：127.0.0.1:%d   |   开发模式：%s",
+                pair.port or 0, pair.developer_mode and "已开启" or "已关闭"), 0.53, common.COL_INK_PRIMARY, 4.0)
+            if type(pair.token) == "string" and pair.token ~= "" then
+                add_wrapped_paragraph("完整配对令牌：" .. pair.token, 0.51, common.COL_BADGE_CORE, 4.0)
+            end
+        else
+            add_wrapped_paragraph("IPC 调试服务当前未启动。", 0.52, common.COL_INK_MUTED, 4.0)
+        end
+    end
+
+    if probe_lbl ~= 0 and ark.ui.is_valid(probe_lbl) then
+        ark.ui.remove(probe_lbl)
+    end
+
+    local total_content_h = (state.list_top - cursor_y) + 12.0
+    state.max_scroll = math.max(0.0, total_content_h - vp_h)
+    state.scroll_offset = common.clamp(initial_scroll or 0.0, 0.0, state.max_scroll)
+
+    if state.scroll_viewport ~= 0 then
+        state.scroll_area_id = ark.ui.register_scroll_area(state.scroll_viewport, true, function(dy)
+            if state.max_scroll <= 0.5 then return end
+            local local_dy = dy / math.max(0.1, state.panel_scale)
+            state.scroll_offset = common.clamp(state.scroll_offset + local_dy, 0.0, state.max_scroll)
+            common.layout_detail_scroll_items()
+        end)
+    end
+    common.layout_detail_scroll_items()
+
+    -- Detail View Footer Action Bar
+    local detail_actions = {}
+    table.insert(detail_actions, {
+        style = "footer_secondary",
+        text  = "< 返回列表",
+        font_scale = 0.60,
+        on_click = function()
+            local restore_s = state.saved_list_scroll or 0.0
+            state.detail_mod_id      = nil
+            state.pending_delete_id  = nil
+            state.pending_consent_id = nil
+            state.status_text        = ""
+            local host_root_cur = state.panel_host_root ~= 0 and state.panel_host_root or state.scene_root
+            ctx.close_panel()
+            ctx.open_panel(true, restore_s, host_root_cur)
+        end,
+    })
+
+    if has_cfg then
+        table.insert(detail_actions, {
+            style = "footer_primary",
+            text  = "配置",
+            font_scale = 0.62,
+            on_click = function()
+                state.pending_delete_id = nil
+                state.pending_consent_id = nil
+                ctx.open_mod_config_ui(m)
+            end,
+        })
+    end
+
+    if m.protected then
+        table.insert(detail_actions, {
+            style = "footer_secondary",
+            text  = "关闭",
+            font_scale = 0.62,
+            on_click = ctx.close_panel,
+        })
+    else
+        local toggle_txt, tog_style, tog_font, on_toggle = ctx.build_toggle_spec(m)
+        local footer_tog_style = (tog_style == "primary") and "footer_primary"
+            or ((tog_style == "secondary") and "footer_secondary" or tog_style)
+        table.insert(detail_actions, {
+            style = footer_tog_style,
+            text  = toggle_txt,
+            font_scale = math.min(0.62, tog_font + 0.04),
+            on_click = on_toggle,
+        })
+
+        local confirming = (state.pending_delete_id == mod_id)
+        table.insert(detail_actions, {
+            style = confirming and "danger_solid" or "danger",
+            text  = confirming and "确认删除" or "删除 Mod",
+            font_scale = confirming and 0.54 or 0.58,
+            on_click = function()
+                if state.pending_delete_id ~= mod_id then
+                    state.pending_delete_id = mod_id
+                    state.status_text = "再次点击「确认删除」以永久移除 " .. mod_name
+                    ctx.rebuild_panel(true)
+                    return
+                end
+                state.pending_delete_id = nil
+                local ok, err = ark.manager.delete_mod(mod_id)
+                if ok then
+                    local restore_s = state.saved_list_scroll or 0.0
+                    state.detail_mod_id = nil
+                    state.status_text   = "已删除 Mod: " .. mod_name
+                    common.update_entry_badge()
+                    local host_root_cur = state.panel_host_root ~= 0 and state.panel_host_root or state.scene_root
+                    ctx.close_panel()
+                    state.status_text = "已删除 Mod: " .. mod_name
+                    ctx.open_panel(true, restore_s, host_root_cur)
+                else
+                    state.status_text = "删除失败: " .. (err or "未知错误")
+                    common.update_entry_badge()
+                    ctx.rebuild_panel(true)
+                end
+            end,
+        })
+    end
+
+    local n_act   = #detail_actions
+    local act_w   = (n_act <= 2) and 250.0 or ((n_act == 3) and 216.0 or 168.0)
+    local gap     = (n_act <= 2) and 36.0 or ((n_act == 3) and 24.0 or 14.0)
+    local total_w = n_act * act_w + (n_act - 1) * gap
+    local start_x = (bw - total_w) * 0.5 + act_w * 0.5
+    for idx, act in ipairs(detail_actions) do
+        common.create_panel_button({
+            parent = base,
+            x = start_x + (idx - 1) * (act_w + gap),
+            y = footer_y, w = act_w, h = footer_h, z = 25,
+            style = act.style,
+            text = act.text,
+            font_scale = act.font_scale,
+            on_click = act.on_click,
+        })
+    end
+end
+
+return M

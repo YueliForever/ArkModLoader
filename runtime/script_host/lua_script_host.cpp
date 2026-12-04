@@ -1,6 +1,7 @@
 #include "script_host/lua_script_host.hpp"
 
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -513,6 +514,10 @@ bool LuaScriptHost::execute_file(std::string_view mod_id,
         std::string err = "Failed to open Lua script: " + std::string(file_path);
         if (out_error) *out_error = err;
         return false;
+    }
+    const std::filesystem::path parent_dir = std::filesystem::path(std::string(file_path)).parent_path();
+    if (!parent_dir.empty()) {
+        set_mod_script_root(mod_id, parent_dir.string());
     }
     std::ostringstream ss;
     ss << ifs.rdbuf();

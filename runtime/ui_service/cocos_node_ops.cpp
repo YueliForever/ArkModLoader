@@ -93,6 +93,8 @@ void* const kNativeClickVtable[9] = {
 
 class NativeCocosNodeOps final : public INodeOps {
 public:
+    [[nodiscard]] bool is_native_cocos_node_ops() const noexcept override { return true; }
+
     NativeCocosNodeOps(const core::IBinaryImage& image, core::ILogger* logger,
                        const core::RttiResolver* rtti, const core::VirtualFileSystem* vfs)
         : logger_(logger), vfs_(vfs), image_base_(image.base_address()),

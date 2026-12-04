@@ -18,9 +18,16 @@
 #include "host/vfs_cache_port.hpp"
 #include "lua_projection/lua_projection.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
+#include "platform_bridge/platform_bridge_service.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "script_host/lua_script_host.hpp"
+#include "storage_service/mod_storage_port.hpp"
+#include "storage_service/settings_port.hpp"
+#include "ui_service/layout_engine.hpp"
+#include "ui_service/native_menu_service.hpp"
+#include "ui_service/settings_ui_injector.hpp"
 #include "ui_service/ui_bridge_port.hpp"
+#include "ui_service/ui_tree_service.hpp"
 
 namespace ark::runtime {
 
@@ -408,6 +415,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
     modules_.register_lua_bindings(*lua_host_);
 
     HotReloadConfig hrc;
+    hrc.base_files_dir = runtime_ctx_.base_files_dir;
     hrc.mods_root_dir = mods_root_;
     hrc.import_dir = import_dir_;
     hrc.profiles_dir = profiles_dir_;
@@ -471,6 +479,66 @@ void RuntimeHost::wire_script_and_hot_reload() {
             (void)ui_bridge->register_mod_spritesheets(mod_id, asset_root);
         };
     }
+    if (auto* pb = modules_.service<PlatformBridgeService>()) {
+        if (auto* ui_bridge = modules_.service<IUiBridgePort>()) {
+            pb->set_visible_size_provider([ui_bridge]() -> std::pair<float, float> {
+                const auto sz = ui_bridge->get_visible_size();
+                return {sz.x, sz.y};
+            });
+        }
+        if (auto* layout = modules_.service<LayoutEngine>()) {
+            layout->set_safe_area_provider([pb]() -> LayoutSafeAreaInsets {
+                const auto ins = pb->get_safe_area_insets();
+                return LayoutSafeAreaInsets{ins.top, ins.bottom, ins.left, ins.right};
+            });
+        }
+        if (auto* inj = modules_.service<SettingsUiInjector>()) {
+            if (!inj->has_text_input_handler()) {
+                inj->set_text_input_handler([pb](const std::string& title, const std::string& hint,
+                                                 const std::string& current,
+                                                 std::function<void(bool, const std::string&)> done) {
+                    (void)pb->show_text_input("__ark.settings_ui", title, hint, current, "OK", "Cancel",
+                        [cb = std::move(done)](uint64_t, bool accepted, const std::string& text) {
+                            if (cb) cb(accepted, text);
+                        });
+                });
+            }
+            if (!inj->has_file_pick_handler()) {
+                inj->set_file_pick_handler([pb](const std::string& mime,
+                                                std::function<void(bool, const std::string&)> done) {
+                    (void)pb->pick_file("__ark.settings_ui", mime.empty() ? std::string("*/*") : mime,
+                        [cb = std::move(done)](uint64_t, bool ok, const std::string& staged_path, const std::string&) {
+                            if (cb) cb(ok, staged_path);
+                        });
+                });
+            }
+        }
+    }
+    if (auto* nm = modules_.service<NativeMenuService>()) {
+        if (auto* ui_tree = modules_.service<UiTreeService>()) {
+            nm->set_node_id_tagger([ui_tree](void* raw, void* scene, std::string_view id) {
+                (void)ui_tree->set_node_id_raw(raw, scene, id);
+            });
+        }
+    }
+    hrc.on_mod_discovered = [this](const core::ModManifest& manifest) {
+        if (auto* settings = modules_.service<ISettingsPort>()) {
+            (void)settings->sync_declarative_mod_settings(manifest);
+        }
+    };
+    hrc.on_mod_deleted = [this](std::string_view mod_id) {
+        if (auto* settings = modules_.service<ISettingsPort>()) {
+            settings->clear_declarative_mod_settings(mod_id);
+        }
+    };
+    hrc.on_backup_restored = [this]() {
+        if (auto* settings = modules_.service<ISettingsPort>()) {
+            (void)settings->reload_from_disk();
+        }
+        if (auto* mod_storage = modules_.service<IModStoragePort>()) {
+            mod_storage->invalidate_cache();
+        }
+    };
     hrc.on_capability_graph_changed = [this]() { sync_capability_graph_to_host(); };
     hrc.vfs = &loader_->vfs();
     hrc.module_registry = &modules_;
@@ -619,6 +687,96 @@ void RuntimeHost::wire_script_and_hot_reload() {
         if (!crash_guard_ || !hot_reload_) return;
         if (crash_guard_->record_mod_error(mod_id, err, fatal)) {
             hot_reload_->rollback_and_quarantine(mod_id, err);
+        }
+    });
+}
+
+EscapeHatchResult RuntimeHost::execute_escape_hatch_action(EscapeHatchAction action,
+                                                           std::string_view export_dest_path) {
+    EscapeHatchResult res;
+    switch (action) {
+        case EscapeHatchAction::SafeModeRestart: {
+            if (!crash_guard_) {
+                res.detail = "CrashGuard is not initialized";
+                return res;
+            }
+            res.ok = crash_guard_->schedule_one_shot_safe_mode("User triggered startup Escape Hatch");
+            res.requires_restart = res.ok;
+            res.detail = res.ok ? "One-shot Safe Mode scheduled for next launch"
+                                : "Failed to persist one-shot Safe Mode flag";
+            if (logger_raw_) {
+                logger_raw_->log(res.ok ? ARK_LOG_WARN : ARK_LOG_ERROR, "EscapeHatch", res.detail);
+            }
+            return res;
+        }
+        case EscapeHatchAction::DisableRecentModAndRestart: {
+            if (hot_reload_) {
+                std::string disabled_id;
+                std::string err;
+                if (hot_reload_->disable_most_recent_mod(&disabled_id, &err)) {
+                    res.ok = true;
+                    res.requires_restart = true;
+                    res.detail = "Disabled most recently modified mod: " + disabled_id;
+                    if (logger_raw_) {
+                        logger_raw_->log(ARK_LOG_WARN, "EscapeHatch", res.detail);
+                    }
+                    return res;
+                }
+            }
+            if (crash_guard_ && crash_guard_->schedule_disable_recent_mod("User triggered startup Escape Hatch")) {
+                res.ok = true;
+                res.requires_restart = true;
+                res.detail = "Scheduled disabling most recently modified mod on next launch";
+                if (logger_raw_) {
+                    logger_raw_->log(ARK_LOG_WARN, "EscapeHatch", res.detail);
+                }
+                return res;
+            }
+            res.detail = "No enabled user mods to disable";
+            return res;
+        }
+        case EscapeHatchAction::ExportLogs: {
+            if (!hot_reload_) {
+                res.detail = "HotReloadManager is not initialized";
+                return res;
+            }
+            const auto bres = hot_reload_->export_boot_and_crash_logs(export_dest_path);
+            res.ok = bres.ok;
+            res.artifact_path = bres.archive_path;
+            res.detail = bres.ok
+                             ? ("Exported " + std::to_string(bres.file_count) + " diagnostic file(s) to " +
+                                bres.archive_path)
+                             : bres.error;
+            if (logger_raw_) {
+                logger_raw_->log(res.ok ? ARK_LOG_INFO : ARK_LOG_ERROR, "EscapeHatch", res.detail);
+            }
+            return res;
+        }
+    }
+    res.detail = "Unknown Escape Hatch action";
+    return res;
+}
+
+void RuntimeHost::notify_external_archive_dropped(std::string staged_path) {
+    if (staged_path.empty()) return;
+    if (logger_raw_) {
+        logger_raw_->log(ARK_LOG_INFO, "FileHandoff",
+                         "External archive staged into import/: " + staged_path);
+    }
+    if (!main_thread_ || !hot_reload_) return;
+    main_thread_->post([this, path = std::move(staged_path)]() {
+        if (!hot_reload_) return;
+        std::string err;
+        const size_t imported = hot_reload_->import_pending_mods(&err);
+        if (logger_raw_) {
+            if (imported > 0) {
+                logger_raw_->log(ARK_LOG_INFO, "FileHandoff",
+                                 "Auto-imported " + std::to_string(imported) +
+                                     " mod(s) from OS handoff: " + path);
+            } else {
+                logger_raw_->log(ARK_LOG_WARN, "FileHandoff",
+                                 "External archive queued in import/ (" + path + "): " + err);
+            }
         }
     });
 }

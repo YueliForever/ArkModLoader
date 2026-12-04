@@ -32,6 +32,21 @@ std::string format_float_short(float v) {
     return std::string(buf);
 }
 
+std::string format_slider_value(float v, bool is_integer) {
+    if (is_integer) {
+        char buf[32]{};
+        std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(std::llround(static_cast<double>(v))));
+        return std::string(buf);
+    }
+    return format_float_short(v);
+}
+
+std::string basename_display(std::string_view path) {
+    const size_t pos = path.find_last_of("/\\");
+    if (pos == std::string_view::npos || pos + 1 >= path.size()) return std::string(path);
+    return std::string(path.substr(pos + 1));
+}
+
 /* UTF-8 safe display truncation counting wide CJK glyphs as 2 columns. */
 std::string truncate_display(std::string_view s, size_t max_cols) {
     size_t cols = 0;
@@ -791,22 +806,35 @@ void SettingsUiInjector::rebuild_rows() {
         rv.desc_x = text_x;
         rv.has_desc = !snap.spec.description.empty();
 
-        // 1. Row frosted card background
-        ArkNodeHandle card = bridge_.create_sprite(kOwnerId, panel_base_,
-                                                   "img/1080/ark_mod_manager/mod_row_card.png", 12);
-        if (card == kInvalidNodeHandle) {
-            card = bridge_.create_draw_node(kOwnerId, panel_base_, 12);
-            if (card != kInvalidNodeHandle) {
-                bridge_.draw_solid_rect(card, -kRowW * 0.5f, -kRowH * 0.5f, kRowW, kRowH,
-                                        Color4u8{246, 244, 252, 240});
+        // 1. Row frosted card background (Header renders a sleek section banner without card chrome)
+        const bool is_header = (snap.spec.type == SettingControlType::Header);
+        if (is_header) {
+            ArkNodeHandle bar = bridge_.create_sprite(kOwnerId, panel_base_, "img/white.png", 12);
+            if (bar != kInvalidNodeHandle) {
+                bridge_.set_anchor(bar, 0.5f, 0.5f);
+                bridge_.size_sprite(bar, kRowW, 44.0f);
+                bridge_.set_color(bar, kColDivider);
+                bridge_.set_opacity(bar, 42);
+                rv.card = bar;
+                row_nodes_.push_back(bar);
             }
         } else {
-            bridge_.set_anchor(card, 0.5f, 0.5f);
-            bridge_.size_sprite(card, kRowW, kRowH);
-        }
-        if (card != kInvalidNodeHandle) {
-            rv.card = card;
-            row_nodes_.push_back(card);
+            ArkNodeHandle card = bridge_.create_sprite(kOwnerId, panel_base_,
+                                                       "img/1080/ark_mod_manager/mod_row_card.png", 12);
+            if (card == kInvalidNodeHandle) {
+                card = bridge_.create_draw_node(kOwnerId, panel_base_, 12);
+                if (card != kInvalidNodeHandle) {
+                    bridge_.draw_solid_rect(card, -kRowW * 0.5f, -kRowH * 0.5f, kRowW, kRowH,
+                                            Color4u8{246, 244, 252, 240});
+                }
+            } else {
+                bridge_.set_anchor(card, 0.5f, 0.5f);
+                bridge_.size_sprite(card, kRowW, kRowH);
+            }
+            if (card != kInvalidNodeHandle) {
+                rv.card = card;
+                row_nodes_.push_back(card);
+            }
         }
 
         // 2. Left status accent gem
@@ -814,16 +842,19 @@ void SettingsUiInjector::rebuild_rows() {
         if (snap.spec.type == SettingControlType::Toggle) {
             accent_col = (snap.cur_option != 0) ? kColAccentOn : kColAccentOff;
         } else if (snap.spec.type == SettingControlType::Slider ||
-                   snap.spec.type == SettingControlType::TextInput) {
+                   snap.spec.type == SettingControlType::TextInput ||
+                   snap.spec.type == SettingControlType::FilePicker) {
             accent_col = kColAccentSlider;
         } else if (snap.spec.type == SettingControlType::TextDisplay) {
             accent_col = kColInkMuted;
+        } else if (is_header) {
+            accent_col = kColAccentAction;
         }
         ArkNodeHandle accent = bridge_.create_sprite(kOwnerId, panel_base_,
                                                      "img/1080/ark_mod_manager/mod_status_gem.png", 14);
         if (accent != kInvalidNodeHandle) {
             bridge_.set_anchor(accent, 0.5f, 0.5f);
-            bridge_.size_sprite(accent, 6.0f, 44.0f);
+            bridge_.size_sprite(accent, 6.0f, is_header ? 28.0f : 44.0f);
             bridge_.set_color(accent, accent_col);
             rv.accent = accent;
             row_nodes_.push_back(accent);
@@ -831,18 +862,23 @@ void SettingsUiInjector::rebuild_rows() {
 
         // 3. Title + optional description (left-aligned, pixel-accurate width fitting)
         const float ctrl_reserved_w =
-            (snap.spec.type == SettingControlType::Slider)      ? 192.0f
+            is_header                                             ? 12.0f
+            : (snap.spec.type == SettingControlType::Slider)      ? 192.0f
             : (snap.spec.type == SettingControlType::TextDisplay) ? 204.0f
-            : (snap.spec.type == SettingControlType::TextInput)   ? 182.0f
+            : (snap.spec.type == SettingControlType::TextInput ||
+               snap.spec.type == SettingControlType::FilePicker)  ? 182.0f
                                                                   : 150.0f;
         const float text_max_px = std::max(220.0f, (right_edge - ctrl_reserved_w) - text_x - 12.0f);
-        const size_t max_text_cols = (snap.spec.type == SettingControlType::Slider) ? 28u : 34u;
+        const size_t max_text_cols = is_header ? 44u : ((snap.spec.type == SettingControlType::Slider) ? 28u : 34u);
+        const std::string display_title =
+            (!is_header && snap.spec.requires_restart) ? (snap.spec.title + " [需重启]") : snap.spec.title;
+        const float title_scale = is_header ? 0.68f : 0.66f;
         ArkNodeHandle title_lbl = bridge_.create_label(
-            kOwnerId, panel_base_, snap.spec.title, 0.66f, 16);
+            kOwnerId, panel_base_, display_title, title_scale, 16);
         if (title_lbl != kInvalidNodeHandle) {
             bridge_.set_anchor(title_lbl, 0.0f, 0.5f);
-            bridge_.set_color(title_lbl, kColInkPrimary);
-            fit_label_width(bridge_, title_lbl, snap.spec.title, 0.66f, text_max_px, max_text_cols);
+            bridge_.set_color(title_lbl, is_header ? kColAccentAction : kColInkPrimary);
+            fit_label_width(bridge_, title_lbl, display_title, title_scale, text_max_px, max_text_cols);
             rv.title_lbl = title_lbl;
             row_nodes_.push_back(title_lbl);
         }
@@ -860,7 +896,9 @@ void SettingsUiInjector::rebuild_rows() {
 
         // 4. Right-aligned interactive controls
         const std::string item_id = snap.spec.id;
-        if (snap.spec.type == SettingControlType::Toggle) {
+        if (is_header) {
+            // Non-interactive section divider; no right control.
+        } else if (snap.spec.type == SettingControlType::Toggle) {
             const float bw = 136.0f;
             const float bh = 40.0f;
             const float bx = right_edge - bw * 0.5f;
@@ -921,7 +959,11 @@ void SettingsUiInjector::rebuild_rows() {
             const float plus_x = right_edge - step_bw * 0.5f;
             const float val_x = plus_x - 66.0f;
             const float minus_x = val_x - 66.0f;
-            const float step = std::max(0.01f, (snap.spec.max_value - snap.spec.min_value) * 0.1f);
+            const float step = (snap.spec.step > 0.0f)
+                                   ? snap.spec.step
+                                   : (snap.spec.is_integer
+                                          ? 1.0f
+                                          : std::max(0.01f, (snap.spec.max_value - snap.spec.min_value) * 0.1f));
             const float cur_v = snap.cur_float;
 
             ArkNodeHandle minus_bg = bridge_.create_sprite(kOwnerId, panel_base_,
@@ -945,7 +987,8 @@ void SettingsUiInjector::rebuild_rows() {
             }
             rv.controls.push_back(ControlVisual{minus_bg, minus_lbl, minus_x});
 
-            ArkNodeHandle val_lbl = bridge_.create_label(kOwnerId, panel_base_, format_float_short(cur_v), 0.58f, 20);
+            ArkNodeHandle val_lbl = bridge_.create_label(
+                kOwnerId, panel_base_, format_slider_value(cur_v, snap.spec.is_integer), 0.58f, 20);
             if (val_lbl != kInvalidNodeHandle) {
                 bridge_.set_anchor(val_lbl, 0.5f, 0.5f);
                 bridge_.set_color(val_lbl, kColInkPrimary);
@@ -1070,6 +1113,71 @@ void SettingsUiInjector::rebuild_rows() {
                                     }
                                     if (modal_open_) rebuild_rows();
                                 });
+                        }
+                    },
+                    make_press_feedback(&bridge_, btn, lbl, sx, sy, lbl_scale));
+                if (bid != 0) row_touch_ids_.push_back(bid);
+            }
+        } else if (snap.spec.type == SettingControlType::FilePicker) {
+            const float bw = 168.0f;
+            const float bh = 40.0f;
+            const float bx = right_edge - bw * 0.5f;
+            const std::string display = !snap.cur_text.empty()
+                                            ? basename_display(snap.cur_text)
+                                            : (!snap.spec.hint.empty() ? snap.spec.hint : std::string("选择文件"));
+            ArkNodeHandle btn = bridge_.create_sprite(
+                kOwnerId, panel_base_, "img/1080/ark_mod_manager/btn_secondary.png", 18);
+            float sx = 1.0f, sy = 1.0f;
+            if (btn != kInvalidNodeHandle) {
+                bridge_.set_anchor(btn, 0.5f, 0.5f);
+                bridge_.size_sprite(btn, bw, bh);
+                if (auto sc = bridge_.get_scale(btn)) {
+                    sx = sc->x;
+                    sy = sc->y;
+                }
+                row_nodes_.push_back(btn);
+            }
+            const float lbl_scale = 0.54f;
+            ArkNodeHandle lbl = bridge_.create_label(
+                kOwnerId, panel_base_, truncate_display(display, 14), lbl_scale, 20);
+            if (lbl != kInvalidNodeHandle) {
+                bridge_.set_anchor(lbl, 0.5f, 0.5f);
+                bridge_.set_color(lbl, !snap.cur_text.empty() ? kColInkPrimary : kColInkMuted);
+                row_nodes_.push_back(lbl);
+            }
+            rv.controls.push_back(ControlVisual{btn, lbl, bx});
+
+            if (touch_) {
+                const bool has_custom_action = static_cast<bool>(snap.spec.on_action);
+                const std::string field_title = snap.spec.title;
+                const std::string field_hint = snap.spec.hint;
+                const std::string field_cur = snap.cur_text;
+                const std::string mime = snap.spec.file_mime.empty() ? std::string("*/*") : snap.spec.file_mime;
+                const uint64_t bid = touch_->register_button(
+                    kOwnerId, modal_scene_ptr_, btn, base_rect_to_design(bx, ry, bw, bh), true,
+                    [this, is_mod_cfg, mod_id, item_id, has_custom_action, field_title, field_hint, field_cur, mime]() {
+                        bridge_.play_ui_sfx(bindings::AudioConstants::kDefaultClickSfxId);
+                        if (has_custom_action) {
+                            if (is_mod_cfg) {
+                                registry_.trigger_mod_action(mod_id, item_id);
+                            } else {
+                                registry_.trigger_action(item_id);
+                            }
+                            return;
+                        }
+                        auto apply_path = [this, is_mod_cfg, mod_id, item_id](bool ok, const std::string& val) {
+                            if (!ok) return;
+                            if (is_mod_cfg) {
+                                registry_.set_mod_text(mod_id, item_id, val);
+                            } else {
+                                registry_.set_text(item_id, val);
+                            }
+                            if (modal_open_) rebuild_rows();
+                        };
+                        if (file_pick_handler_) {
+                            file_pick_handler_(mime, std::move(apply_path));
+                        } else if (text_input_handler_) {
+                            text_input_handler_(field_title, field_hint, field_cur, std::move(apply_path));
                         }
                     },
                     make_press_feedback(&bridge_, btn, lbl, sx, sy, lbl_scale));

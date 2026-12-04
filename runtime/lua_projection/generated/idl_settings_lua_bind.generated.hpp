@@ -274,7 +274,7 @@ static int lua_settings_list_items(lua_State* L) {
     const auto value = service->all_item_snapshots(arg1);
     lua_createtable(L, static_cast<int>(value.size()), 0);
     for (size_t i = 0; i < value.size(); ++i) {
-        lua_createtable(L, 0, 13);
+        lua_createtable(L, 0, 18);
         lua_pushstring(L, value[i].spec.id.c_str());
         lua_setfield(L, -2, "id");
         lua_pushstring(L, value[i].spec.owner_mod_id.c_str());
@@ -285,7 +285,7 @@ static int lua_settings_list_items(lua_State* L) {
         lua_setfield(L, -2, "title");
         lua_pushstring(L, value[i].spec.description.c_str());
         lua_setfield(L, -2, "description");
-        lua_pushstring(L, (value[i].spec.type == SettingControlType::Toggle ? "toggle" : (value[i].spec.type == SettingControlType::Slider ? "slider" : (value[i].spec.type == SettingControlType::TextDisplay ? "text" : (value[i].spec.type == SettingControlType::TextInput ? "text_input" : (value[i].spec.type == SettingControlType::Submenu ? "submenu" : "action"))))));
+        lua_pushstring(L, (value[i].spec.type == SettingControlType::Toggle ? "toggle" : (value[i].spec.type == SettingControlType::Slider ? "slider" : (value[i].spec.type == SettingControlType::TextDisplay ? "text" : (value[i].spec.type == SettingControlType::TextInput ? "text_input" : (value[i].spec.type == SettingControlType::Submenu ? "submenu" : (value[i].spec.type == SettingControlType::FilePicker ? "file" : (value[i].spec.type == SettingControlType::Header ? "header" : "action"))))))));
         lua_setfield(L, -2, "type");
         lua_pushinteger(L, static_cast<lua_Integer>(value[i].cur_option));
         lua_setfield(L, -2, "option");
@@ -301,6 +301,16 @@ static int lua_settings_list_items(lua_State* L) {
         lua_setfield(L, -2, "submenu_id");
         lua_pushstring(L, value[i].spec.target_submenu_id.c_str());
         lua_setfield(L, -2, "target_submenu_id");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.is_integer));
+        lua_setfield(L, -2, "is_integer");
+        lua_pushnumber(L, static_cast<lua_Number>(value[i].spec.step));
+        lua_setfield(L, -2, "step");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.requires_restart));
+        lua_setfield(L, -2, "requires_restart");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.declarative));
+        lua_setfield(L, -2, "declarative");
+        lua_pushstring(L, value[i].spec.file_mime.c_str());
+        lua_setfield(L, -2, "file_mime");
         lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
     }
     return 1;
@@ -671,7 +681,7 @@ static int lua_mod_settings_list_items(lua_State* L) {
     const auto value = service->mod_item_snapshots(arg1, arg2);
     lua_createtable(L, static_cast<int>(value.size()), 0);
     for (size_t i = 0; i < value.size(); ++i) {
-        lua_createtable(L, 0, 14);
+        lua_createtable(L, 0, 19);
         lua_pushstring(L, value[i].spec.id.c_str());
         lua_setfield(L, -2, "id");
         lua_pushstring(L, value[i].spec.owner_mod_id.c_str());
@@ -682,7 +692,7 @@ static int lua_mod_settings_list_items(lua_State* L) {
         lua_setfield(L, -2, "title");
         lua_pushstring(L, value[i].spec.description.c_str());
         lua_setfield(L, -2, "description");
-        lua_pushstring(L, (value[i].spec.type == SettingControlType::Toggle ? "toggle" : (value[i].spec.type == SettingControlType::Slider ? "slider" : (value[i].spec.type == SettingControlType::TextDisplay ? "text" : (value[i].spec.type == SettingControlType::TextInput ? "text_input" : (value[i].spec.type == SettingControlType::Submenu ? "submenu" : "action"))))));
+        lua_pushstring(L, (value[i].spec.type == SettingControlType::Toggle ? "toggle" : (value[i].spec.type == SettingControlType::Slider ? "slider" : (value[i].spec.type == SettingControlType::TextDisplay ? "text" : (value[i].spec.type == SettingControlType::TextInput ? "text_input" : (value[i].spec.type == SettingControlType::Submenu ? "submenu" : (value[i].spec.type == SettingControlType::FilePicker ? "file" : (value[i].spec.type == SettingControlType::Header ? "header" : "action"))))))));
         lua_setfield(L, -2, "type");
         lua_pushinteger(L, static_cast<lua_Integer>(value[i].cur_option));
         lua_setfield(L, -2, "option");
@@ -698,6 +708,16 @@ static int lua_mod_settings_list_items(lua_State* L) {
         lua_setfield(L, -2, "submenu_id");
         lua_pushstring(L, value[i].spec.target_submenu_id.c_str());
         lua_setfield(L, -2, "target_submenu_id");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.is_integer));
+        lua_setfield(L, -2, "is_integer");
+        lua_pushnumber(L, static_cast<lua_Number>(value[i].spec.step));
+        lua_setfield(L, -2, "step");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.requires_restart));
+        lua_setfield(L, -2, "requires_restart");
+        lua_pushboolean(L, static_cast<bool>(value[i].spec.declarative));
+        lua_setfield(L, -2, "declarative");
+        lua_pushstring(L, value[i].spec.file_mime.c_str());
+        lua_setfield(L, -2, "file_mime");
         lua_createtable(L, static_cast<int>(value[i].spec.options.size()), 0);
         for (size_t si_0 = 0; si_0 < value[i].spec.options.size(); ++si_0) {
             lua_pushlstring(L, value[i].spec.options[si_0].data(), value[i].spec.options[si_0].size());

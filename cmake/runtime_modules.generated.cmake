@@ -172,6 +172,7 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/ui_service/cocos_bridge.cpp
             runtime/ui_service/cocos_node_ops.cpp
+            runtime/ui_service/layout_engine.cpp
             runtime/ui_service/ui_tree_service.cpp
             runtime/ui_service/tween_engine.cpp
             runtime/ui_service/ui_bridge_module.cpp

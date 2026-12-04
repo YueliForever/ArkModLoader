@@ -656,8 +656,9 @@ def repackage_apk_zip(
                 target_package=package_name,
                 keep_package=keep_package_name,
                 ensure_install_permission=effective_install_perm,
+                ensure_mod_intent_filters=(bridge_dex is not None),
             )
-            if rename_changes > 0 or perm_injected:
+            if rename_changes > 0 or perm_injected or new_manifest != raw_manifest:
                 patched_manifest = new_manifest
             if old_pkg != final_pkg:
                 print(f"[PKG] Renamed Android package: {old_pkg} -> {final_pkg} ({rename_changes} manifest updates)")

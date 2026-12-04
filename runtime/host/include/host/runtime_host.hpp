@@ -37,6 +37,19 @@ struct LoadedFirstPartyExtension {
     std::function<void()> close_library;   /* Invoked AFTER ArkLoader::shutdown_native_mods() */
 };
 
+enum class EscapeHatchAction : uint8_t {
+    SafeModeRestart = 0,
+    DisableRecentModAndRestart = 1,
+    ExportLogs = 2,
+};
+
+struct EscapeHatchResult {
+    bool ok = false;
+    bool requires_restart = false;
+    std::string detail;
+    std::string artifact_path;
+};
+
 /**
  * Platform-provided HAL handles and optional OS adapters passed into RuntimeHost::start().
  *
@@ -115,6 +128,13 @@ public:
     [[nodiscard]] MainThreadDispatcher* main_thread() noexcept { return main_thread_.get(); }
     [[nodiscard]] LuaScriptHost* lua_host() noexcept { return lua_host_.get(); }
     [[nodiscard]] HotReloadManager* hot_reload() noexcept { return hot_reload_.get(); }
+    [[nodiscard]] CrashGuard* crash_guard() noexcept { return crash_guard_.get(); }
+
+    /* Executes a native view-layer Escape Hatch recovery action (thread-safe). */
+    EscapeHatchResult execute_escape_hatch_action(EscapeHatchAction action,
+                                                  std::string_view export_dest_path = {});
+    /* Notifies runtime that OS openURL/Intent dropped a .amod/.zip file into import/. */
+    void notify_external_archive_dropped(std::string staged_path);
 
     template <typename T>
     [[nodiscard]] T* service() const noexcept {

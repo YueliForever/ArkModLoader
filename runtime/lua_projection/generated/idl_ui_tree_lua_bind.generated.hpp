@@ -175,13 +175,15 @@ static int lua_ui_tree_inspect(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    lua_createtable(L, 0, 28);
+    lua_createtable(L, 0, 29);
     lua_pushinteger(L, static_cast<lua_Integer>((*value).handle));
     lua_setfield(L, -2, "handle");
     lua_pushlstring(L, (*value).rtti_class.data(), (*value).rtti_class.size());
     lua_setfield(L, -2, "rtti");
     lua_pushlstring(L, (*value).name.data(), (*value).name.size());
     lua_setfield(L, -2, "name");
+    lua_pushlstring(L, (*value).node_id.data(), (*value).node_id.size());
+    lua_setfield(L, -2, "node_id");
     lua_pushinteger(L, static_cast<lua_Integer>((*value).tag));
     lua_setfield(L, -2, "tag");
     lua_pushinteger(L, static_cast<lua_Integer>((*value).local_z));
@@ -263,7 +265,7 @@ static int lua_ui_tree_dump(lua_State* L) {
     const auto value = service->dump_tree(arg1, arg2);
     lua_createtable(L, static_cast<int>(value.size()), 0);
     for (size_t i = 0; i < value.size(); ++i) {
-        lua_createtable(L, 0, 11);
+        lua_createtable(L, 0, 12);
         lua_pushinteger(L, static_cast<lua_Integer>(value[i].handle));
         lua_setfield(L, -2, "handle");
         lua_pushinteger(L, static_cast<lua_Integer>(value[i].depth));
@@ -272,6 +274,8 @@ static int lua_ui_tree_dump(lua_State* L) {
         lua_setfield(L, -2, "path");
         lua_pushlstring(L, value[i].name.data(), value[i].name.size());
         lua_setfield(L, -2, "name");
+        lua_pushlstring(L, value[i].node_id.data(), value[i].node_id.size());
+        lua_setfield(L, -2, "node_id");
         lua_pushlstring(L, value[i].rtti_class.data(), value[i].rtti_class.size());
         lua_setfield(L, -2, "rtti");
         lua_pushinteger(L, static_cast<lua_Integer>(value[i].tag));

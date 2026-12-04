@@ -5,6 +5,7 @@ int lua_manager_import_archive(lua_State* L);
 int lua_manager_import_pending(lua_State* L);
 int lua_manager_mod_metrics(lua_State* L);
 int lua_manager_crash_status(lua_State* L);
+int lua_manager_disable_recent_mod(lua_State* L);
 
 [[maybe_unused]] inline void push_reload_summary_table(lua_State* L, const ReloadSummary& value) {
     lua_createtable(L, 0, 7);
@@ -523,6 +524,138 @@ static int lua_manager_install_profile(lua_State* L) {
     return 1;
 }
 
+static int lua_manager_export_backup(lua_State* L) {
+    const auto arg1 = luaL_optstring(L, 1, "");
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "ok");
+        lua_pushstring(L, "Manager unavailable");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "Full backup export is restricted to ark.mod_manager");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    const auto value = service->export_full_backup(arg1);
+    lua_createtable(L, 0, 6);
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushlstring(L, value.archive_path.data(), value.archive_path.size());
+    lua_setfield(L, -2, "archive_path");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.file_count));
+    lua_setfield(L, -2, "file_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
+    lua_setfield(L, -2, "total_bytes");
+    lua_createtable(L, static_cast<int>(value.included_mods.size()), 0);
+    for (size_t si_0 = 0; si_0 < value.included_mods.size(); ++si_0) {
+        lua_pushlstring(L, value.included_mods[si_0].data(), value.included_mods[si_0].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(si_0 + 1));
+    }
+    lua_setfield(L, -2, "included_mods");
+    lua_pushlstring(L, value.error.data(), value.error.size());
+    lua_setfield(L, -2, "error");
+    return 1;
+}
+
+static int lua_manager_restore_backup(lua_State* L) {
+    const auto arg1 = luaL_checkstring(L, 1);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "ok");
+        lua_pushstring(L, "Manager unavailable");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "Full backup restore is restricted to ark.mod_manager");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    const auto value = service->restore_full_backup(arg1);
+    lua_createtable(L, 0, 5);
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.restored_files));
+    lua_setfield(L, -2, "restored_files");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.restored_mods));
+    lua_setfield(L, -2, "restored_mods");
+    lua_createtable(L, static_cast<int>(value.restored_mod_ids.size()), 0);
+    for (size_t si_0 = 0; si_0 < value.restored_mod_ids.size(); ++si_0) {
+        lua_pushlstring(L, value.restored_mod_ids[si_0].data(), value.restored_mod_ids[si_0].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(si_0 + 1));
+    }
+    lua_setfield(L, -2, "restored_mod_ids");
+    lua_pushlstring(L, value.error.data(), value.error.size());
+    lua_setfield(L, -2, "error");
+    return 1;
+}
+
+static int lua_manager_export_logs(lua_State* L) {
+    const auto arg1 = luaL_optstring(L, 1, "");
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    if (!service) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, static_cast<bool>(false));
+        lua_setfield(L, -2, "ok");
+        lua_pushstring(L, "Manager unavailable");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_createtable(L, 0, 2);
+        lua_pushboolean(L, false);
+        lua_setfield(L, -2, "ok");
+        lua_pushliteral(L, "Diagnostic log export is restricted to ark.mod_manager");
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+    const auto value = service->export_boot_and_crash_logs(arg1);
+    lua_createtable(L, 0, 5);
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushlstring(L, value.archive_path.data(), value.archive_path.size());
+    lua_setfield(L, -2, "archive_path");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.file_count));
+    lua_setfield(L, -2, "file_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.total_bytes));
+    lua_setfield(L, -2, "total_bytes");
+    lua_pushlstring(L, value.error.data(), value.error.size());
+    lua_setfield(L, -2, "error");
+    return 1;
+}
+
+static int lua_manager_schedule_safe_mode(lua_State* L) {
+    const auto arg1 = luaL_optstring(L, 1, "Scheduled via ark.mod_manager");
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<CrashGuard>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+        lua_pushboolean(L, false);
+        lua_pushliteral(L, "schedule_safe_mode is restricted to ark.mod_manager");
+        return 2;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->schedule_one_shot_safe_mode(arg1)));
+    return 1;
+}
+
 static void idl_register_manager(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_manager_functions[] = {
         {"list_mods", lua_manager_list_mods, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -549,6 +682,11 @@ static void idl_register_manager(ILuaBindingRegistrar& reg) {
         {"server_info", lua_manager_server_info, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "() -> table", "1.2", "Query detected official vs. community server environment used for fine-grained sandbox & risk policy", false, LuaApiStability::Stable},
         {"verify_amod", lua_manager_verify_amod, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, require_trusted?: boolean) -> table", "1.0", "Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility)", false, LuaApiStability::Stable},
         {"install_profile", lua_manager_install_profile, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table", "1.0", "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader", false, LuaApiStability::Stable},
+        {"export_backup", lua_manager_export_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> table", "1.5", "Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"restore_backup", lua_manager_restore_backup, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_zip_path: string) -> table", "1.5", "Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"export_logs", lua_manager_export_logs, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dest_zip_path?: string) -> table", "1.5", "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"disable_recent_mod", lua_manager_disable_recent_mod, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "() -> boolean, string, string?", "1.5", "Disable the most recently installed or modified enabled user mod (ark.mod_manager only)", false, LuaApiStability::Stable},
+        {"schedule_safe_mode", lua_manager_schedule_safe_mode, ARK_CAP_NONE, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(reason?: string) -> boolean", "1.5", "Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"manager", k_manager_functions, std::size(k_manager_functions), "0.1", "Built-in Mod Manager control, single-mod reload, and diagnostics", LuaApiStability::Stable});
 }

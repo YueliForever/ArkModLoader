@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前基线**：`1.4.0-alpha`（已完成合并交付原 `WP-1.3.2` + `WP-1.5.0`；原 `WP-1.4.0` 顺延作为 `v1.5.0` 交付）。
+> **当前基线**：`1.5.0-alpha`（已完成交付 `WP-1.3.2`、`WP-1.4.0` 与 `WP-1.5.0` 全量工作包；按需求保留 `ark.mod_manager` 现用字体不做字体瘦身）。
 
 ---
 
@@ -148,9 +148,18 @@ flowchart LR
 
 ---
 
-### Milestone `v1.5.0`（原规划 `v1.4.0`，顺延交付）：触屏可用性升级、`ark.node-ids` + 自动布局与声明式 Settings
+### Milestone `v1.5.0`（原规划 `v1.4.0`，已于 `1.5.0-alpha` 交付）：触屏可用性升级、`ark.node-ids` + 自动布局与声明式 Settings
 - **目标**：补齐非 Root/非越狱手机端自救逃生、流式 UI 防重叠、异形屏适配与声明式配置体验。
 - **兼容性**：100% 兼容既有 6 个 `examples/` Lua Mod。
+
+#### 2026-12-02 交付状态（已作为 `1.5.0-alpha` 发布）
+
+| 工作包 | 进度 |
+| --- | --- |
+| WP-1.4.0-A | 已完成并合入 `1.5.0-alpha`。Android/iOS 原生视图层 3 秒逃生手势与三操作急救弹层、`CrashGuard` 一次性 `force_safe_mode.flag` / `disable_recent_mod.flag`、iOS `CFBundleDocumentTypes` + `Inbox/` 与 Android `ACTION_SEND`/`ACTION_VIEW` 文件流转、`SecureZipWriter` 整机备份/恢复与诊断日志导出全部就绪。 |
+| WP-1.4.0-B | 已完成并合入 `1.5.0-alpha`。`UiTreeService` 语义 ID 注入（覆盖 6 大核心场景与 `.csb`）、`ArkUiTreeAPI` v1.3、`ark.ui.{get_by_id,set_node_id,get_node_id,list_node_ids,hit_test_node}` 与内置管理器跨场景实时 Node Inspector 浮窗全部就绪。 |
+| WP-1.4.0-C | 已完成并合入 `1.5.0-alpha`。新增 `LayoutEngine`（`AxisLayout` 含幂等 `auto_scale` + `AnchorLayout`）、`ArkPlatformBridgeAPI` v1.4 `get_safe_area_insets`（Android `DisplayCutout` / iOS `UIWindow.safeAreaInsets`）、`ark:main-menu/bottom-actions` 共享容器与暂停按钮弹性排布，并补充多 Mod 零重叠 CTest 回归。 |
+| WP-1.4.0-D | 已完成并合入 `1.5.0-alpha`（**字体瘦身项按决策跳过**）。完成 `mod.manifest.schema.json` 声明式 `settings`（7 类控件 + `requires_restart`）与 SemVer `incompatibilities` 互斥拦截、统一 `SettingsRegistry` 支持禁用态 Mod 提前预配置，以及每 Mod 沙盒化 `require()` 与 `ark.mod_manager` 6 模块拆分；因高版本游戏字体不全且需维持统一字体风格，保留现用 `L2-Regular.ttf` / `L2-Semibold.ttf`。 |
 
 #### `WP-1.4.0-A`：原生视图层主动 Safe Mode 逃生门与本地流转/备份
 - **涉及文件**：[ios_platform_bridge.mm](../platforms/ios/ios_platform_bridge.mm)、[ArkPlatformBridge.java](../platforms/android/java/org/arkmodloader/bridge/ArkPlatformBridge.java)、[runtime_host.cpp](../runtime/host/runtime_host.cpp)、[ark.mod_manager/main.lua](../mods_builtin/ark.mod_manager/main.lua)。
