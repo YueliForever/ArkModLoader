@@ -13,6 +13,7 @@ modules:
   - host_lifecycle.yaml
   - host_hook.yaml
   - host_binding.yaml
+  - host_binding_meta.yaml
   - host_lua_bridge.yaml
   - capabilities.yaml
   - gameplay.yaml

@@ -135,7 +135,7 @@ python tools/amod_packager.py index \
 
 ```text
 ark.profile.android-arm64-831159a0-1.0.0.amod
-├── profiles/android-arm64-831159a0.profile.json   # 唯一且必填的 Schema v2 BindingProfile
+├── profiles/android-arm64-831159a0.profile.json   # 唯一且必填的 Schema v2/v3 BindingProfile
 ├── profiles/android-arm64-831159a0.facts.json     # 可选：零专有字节事实快照
 └── AMOD-META/
     ├── package.json                               # package_type: "profile" + profile_target
@@ -153,7 +153,7 @@ ark.profile.android-arm64-831159a0-1.0.0.amod
 # 生成专门授权 Profile 分发的 Ed25519 密钥对
 python tools/amod_packager.py keygen --key-id ark-profile-v1 --publisher ark.official --out-dir build/keys --allow-profiles
 
-# 将核验完成的 Schema v2 BindingProfile 打包为签名 .amod
+# 将核验完成的 Schema v3 BindingProfile 打包为签名 .amod
 python tools/amod_packager.py pack-profile \
   --profile bindings/profiles/android-arm64-831159a0.profile.json \
   --facts bindings/profiles/android-arm64-831159a0.facts.json \

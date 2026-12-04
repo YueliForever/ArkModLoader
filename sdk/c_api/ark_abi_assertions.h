@@ -21,6 +21,7 @@
 #include "ark_geometry_api.h"
 #include "ark_graphics_media_api.h"
 #include "ark_host_binding_api.h"
+#include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
@@ -166,6 +167,7 @@ ARK_ASSERT_API_TABLE_HEADER(ArkHostVfsAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostLifecycleAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostHookAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostBindingAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkHostBindingMetaAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostLuaBridgeAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkCapabilitiesAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGameplayAPI);
@@ -277,11 +279,16 @@ ARK_STATIC_ASSERT(offsetof(ArkHostVfsAPI, list_assets) == 88, "ArkHostVfsAPI v1.
 ARK_STATIC_ASSERT(sizeof(ArkHostLifecycleAPI) == 64, "ArkHostLifecycleAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostLifecycleAPI, unsubscribe_frame_tick) == 56, "ArkHostLifecycleAPI v1.0 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkHostHookAPI) == 128, "ArkHostHookAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkHostHookAPI) == 136, "ArkHostHookAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostHookAPI, is_code_patching_available) == 120, "ArkHostHookAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostHookAPI, get_aot_bridge_status) == 128, "ArkHostHookAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkHostBindingAPI) == 64, "ArkHostBindingAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkHostBindingAPI) == 72, "ArkHostBindingAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostBindingAPI, restore_code_patch) == 56, "ArkHostBindingAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostBindingAPI, query_class_metadata) == 64, "ArkHostBindingAPI v1.1 tail offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkHostBindingMetaAPI) == 24, "ArkHostBindingMetaAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkBindingClassMetadata) == 32, "ArkBindingClassMetadata size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAotBridgeStatus) == 20, "ArkAotBridgeStatus size lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkHostLuaBridgeAPI) == 160, "ArkHostLuaBridgeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostLuaBridgeAPI, unregister_lua_hook_payload) == 152, "ArkHostLuaBridgeAPI v1.0 tail offset lock");

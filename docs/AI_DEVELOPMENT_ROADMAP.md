@@ -2,14 +2,15 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前基线**：`1.5.0-alpha`（已完成交付 `WP-1.3.2`、`WP-1.4.0` 与 `WP-1.5.0` 全量工作包；按需求保留 `ark.mod_manager` 现用字体不做字体瘦身）。
+> **当前基线**：`2.0.0-alpha`。上一基线 `1.5.0-alpha` 已交付 `WP-1.3.2`、`WP-1.4.0` 与 `WP-1.5.0`，并保留 `ark.mod_manager` 的现用字体。
 
 ---
 
 ## 0. AI Agent 执行总则与不可妥协红线（修改代码前必读）
 
 任何自动化修改均必须严格遵守以下四条硬红线（Hard Invariants）：
-
+### 0. 破坏性更新原则（任何涉及破坏性更新以此为准）
+- 现在还处于**早期开发**阶段 对于任何需要**破坏性更新**的内容 只要保证功能能代替原来并且更优更高效即可进行 同时应该对因破坏性更新而失效的代码和文档进行重构和修改。当前开发阶段，兼容性不是首要考虑目标。对于过时的代码和文件类型支持要果断抛弃。
 ### 1. 非 Root / 非越狱手游系统边界
 - **禁止**假设目标设备拥有 Root 权限、越狱环境或常驻 JIT。
 - **禁止**在非越狱 iOS 上设计从可写目录（如 `Documents/`）通过 `dlopen` 加载外部 `.dylib` 的方案（参见 [ios_native_plugins.mm](../platforms/ios/ios_native_plugins.mm#L81-L97)）。
@@ -54,9 +55,10 @@ AI 代理在各版本迭代中必须遵守下表定义的兼容契约：
 
 | 目标版本阶段 | 6 个 `examples/` Lua Mod 兼容性 | `BindingProfile` 逆向资产 | C-ABI 与内部扩展 |
 | :--- | :--- | :--- | :--- |
-| **`v1.3.2` → `v1.5.0`** | **100% 零改动向后兼容**。新增的声明式 `mod.json` `settings` 与原有 `ark.settings` / `ark.mod_settings` 命令式注册双轨共存；`ark.ui.add_pause_button` 等入口在底层透明接入 `AxisLayout` | 100% 兼容 Schema v2 | 严格遵循 C-ABI v2.0 append-only（仅表尾追加） |
-| **`v2.0.0` → `v2.1.0`** | **100% 兼容**。外部 `ark.*` Lua 命名空间接口保持不变 | 提供无损转换脚本自动迁移至 Schema v3（全部现有符号/虚槽/偏移 100% 保留） | 允许在 `v2.0.0` 执行一次受控 C-ABI 收敛（v3.0），同仓同步更新 8 个 `extensions/*` |
-| **`v2.2.0` → `v3.0.0`** | **默认保持老接口兼容（`ark_stdlib` 门面）**，同时在本仓内将 6 个 `examples/` 示范性迁移至新范式（声明式 `settings` + `AxisLayout` + `.plist` 图集），并保留 [test_legacy_mods.cpp](../tests/test_legacy_mods.cpp) 持续回归旧写法 | Schema v3 + `ArkBind` 单源驱动 | 瘦身冗余业务 C 表，保留核心机制表与 Wasm Host Imports |
+| **`v1.3.2` → `v1.5.0`（已完成）** | **100% 零改动向后兼容**。声明式 `mod.json` `settings` 与原有 `ark.settings` / `ark.mod_settings` 命令式注册双轨共存；`ark.ui.add_pause_button` 等入口透明接入 `AxisLayout`；按产品决策**永久保留 `ark.mod_manager/assets/Fonts/` 现用字体**，后续版本不得擅自删除 | 100% 兼容 Schema v2（5 份内嵌 Profile 全绿） | 严格遵循 C-ABI v2.0 append-only（仅表尾追加） |
+| **`v2.0.0` → `v2.1.0`** | **100% 零改动兼容**。外部 `ark.*` Lua 命名空间与沙盒 `require()` 契约保持不变 | 提供无损转换工具自动迁移至 Schema v3（现有 201 符号 / 169 虚槽 / 346 偏移 / 4 门控 100% 保留），运行时双读 v2/v3 | `v2.0.0` 仅按需执行一次受控 C-ABI 收敛（或保持 v2.x append-only 追加 `ArkBind`/AOT 状态表）；`v2.1.0` 新增 `ArkShadowVTableAPI` / `ArkNodeFieldsAPI` / `ArkEventV2API` / `ArkDispatchAPI`，同仓同步更新 8 个 `extensions/*` |
+| **`v2.2.0` → `v2.4.0`** | **默认保持老接口 100% 兼容（`ark_stdlib` 门面）**，同时在 `v2.2.0` 将 6 个 `examples/` 示范性升级至新范式（声明式 `settings` + `ark.node-ids` + `AxisLayout` + `.plist` 图集 + `Event v2` + `m_fields`），保留 [test_legacy_mods.cpp](../tests/test_legacy_mods.cpp) 持续回归旧写法 | Schema v3 + `ArkBind` 单源驱动 + 语义指纹自动重定位 2.0 | 冻结 `runtime/` 新增重型业务模块（内核模块上限锁定 27），补齐练习/玩法事务、搭档展示桥接、无线热调试与签名轮换能力 |
+| **`v2.5.0` → `v3.0.0`** | **100% 兼容 Lua 5.4 Mod**，同时支持纯 Wasm 与 `Lua + Wasm` 混合 Mod（双端免重签热重载） | Schema v3 + `ArkBind` 反射/重定位全链路闭环 | IDL 单源生成 Wasm Host Imports；保留核心机制 C 表，瘦身冗余胶水，并按平台能力分层解锁 Android `0400` 只读 DCL 与 iOS `CS_DEBUGGED` 自适应 |
 
 ---
 
@@ -64,12 +66,14 @@ AI 代理在各版本迭代中必须遵守下表定义的兼容契约：
 
 ```mermaid
 flowchart LR
-    V132["v1.3.2<br/>可靠性止血 · 去 RWX · 单库聚合"] --> V140["v1.4.0<br/>主动逃生门 · node-ids · AxisLayout · SettingV3"]
-    V140 --> V150["v1.5.0<br/>Patch-Time Auto-Adapt · 离线 ark CLI · 图集合批"]
-    V150 --> V200["v2.0.0<br/>双端统一 AOT 静态桥接 · ArkBind DSL"]
-    V200 --> V210["v2.1.0<br/>Shadow VTable · m_fields · Event v2"]
-    V210 --> V220["v2.2.0<br/>薄机制内核 · 受控反射 · ark_stdlib"]
-    V220 --> V250["v2.5.0–v3.0.0<br/>纯解释态 Wasm · Android 0400 DCL"]
+    V140["v1.4.0-alpha ✓<br/>WP-1.3.2 + WP-1.5.0<br/>可靠性 · 去 RWX · Auto-Adapt · ark CLI"] --> V150["v1.5.0-alpha ✓<br/>WP-1.4.0<br/>逃生门 · node-ids · 布局 · 声明式设置 · 模块化管理器"]
+    V150 --> V200["v2.0.0<br/>双端统一 AOT 静态桥接<br/>ArkBind DSL + Schema v3"]
+    V200 --> V210["v2.1.0<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
+    V210 --> V220["v2.2.0<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
+    V220 --> V230["v2.3.0<br/>玩法事务闭环 · 2.5×保调<br/>搭档桥接 · 移动端纹理/帧预算"]
+    V230 --> V240["v2.4.0<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
+    V240 --> V250["v2.5.0<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
+    V250 --> V300["v3.0.0<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
 ```
 
 ---
@@ -213,79 +217,307 @@ flowchart LR
 
 ---
 
+## 2.5 远景总览：`v2.0.0 → v2.5.0` 架构演进矩阵与执行依赖
+
+在 `1.5.0-alpha` 完成全部基础可靠性、去 RWX、单库聚合、触屏逃生门、语义节点、自动布局、声明式设置与打包期 `--auto-adapt` 之后，`v2.0.0 → v2.5.0` 的核心主线是：**“双端统一 AOT 静态底座 → 单源声明式绑定 (`ArkBind`) → 无 JIT 动态虚表与事件骨架 → 薄机制内核与受控反射 → 实际玩法/开发体验闭环 → 跨端免重签纯解释态 Wasm 算力层”**。
+
+| 里程碑 | 核心定位 | 工作包拆解 | 直接前置依赖 | 关键红线与门禁变化 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`v2.0.0`** | 双端统一 AOT 静态桥接 + `ArkBind` 声明式绑定编译链 | `WP-2.0.0-A`（Android ELF 离线 AOT 桥接）<br/>`WP-2.0.0-B`（`ArkBind` DSL 编译器与 Schema v3）<br/>`WP-2.0.0-C`（C-ABI 契约审计与 `ark:binding_meta`） | `1.5.0-alpha` 基线 | ELF 静态段强制 16KB 页对齐（`0x4000`）；`check_generated_artifacts.py` 新增第 10 项 `arkbind` 漂移门禁 |
+| **`v2.1.0`** | Shadow VTable 通用动态挂钩、节点 `m_fields` 与 `Event v2` | `WP-2.1.0-A`（签名分发式 Shadow VTable 引擎）<br/>`WP-2.1.0-B`（代次防 ABA 节点 `m_fields` 容器）<br/>`WP-2.1.0-C`（可拦截 `Event v2` 与零头文件 `Dispatch`） | `WP-2.0.0-B`（虚表长度与签名元数据） | 0 JIT / 0 RWX；`TypedEventBus` 热帧零分配且事件槽位仍满足 `<= kFastSlotCapacity(64)` |
+| **`v2.2.0`** | 薄机制内核转型、受控反射 (`ark.reflect`) 与 `ark_stdlib` 下沉 | `WP-2.2.0-A`（白名单/离线门控 `ark.reflect`）<br/>`WP-2.2.0-B`（`ark_stdlib` 内置标准库 + 内核业务冻结 + 6 示例升级） | `WP-2.0.0-B` + `WP-2.1.0-A/B/C` | DRM/IAP/成绩提交类编译期标记 `reflect(forbidden)`；任何写状态/虚表 Hook 强锁 `ARK_SANDBOX_OFFLINE` + `NOT SAVED`；内核模块数锁死 `<= 27` |
+| **`v2.3.0`** | 玩法/练习/搭档深度闭环与移动端视觉内存治理 | `WP-2.3.0-A`（资格快照、可确认预览事务、严格 A/B 与 `2.50×` 保调）<br/>`WP-2.3.0-B`（搭档世界步数倍率契约与合规原生展示桥接）<br/>`WP-2.3.0-C`（图集纹理 LRU/GC 与 120Hz 帧预算监控面板） | `WP-2.1.0-C` + `WP-2.2.0-A/B` | 官方曲库/成绩/觉醒归属零侵入；练习变更一旦发生即不可逆锁存 `NOT SAVED`；解决 [SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md](SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md) 遗留项 |
+| **`v2.4.0`** | 开发者工具链 2.0、真机无线热调试与重定位 2.0 | `WP-2.4.0-A`（`ark dev` 监听推送、远程 UI Tree/Layout Inspector 与 DAP 2.0）<br/>`WP-2.4.0-B`（`ArkBind` 语义指纹重定位 2.0 与合成变异测试库）<br/>`WP-2.4.0-C`（Ed25519 多公钥轮换/吊销与诊断包 2.0） | `WP-2.0.0-B` + `WP-2.1.0-C` | IPC 强制 256-bit 恒定时间配对令牌 + `dev` 作用域隔离；重定位歧义项零静默误判（必标 `disabled: true`） |
+| **`v2.5.0`** | 内嵌纯解释态 WebAssembly（W^X 安全）高算力扩展层 | `WP-2.5.0-A`（无 JIT/AOT Wasm 宿主与燃料/内存/Trap 隔离）<br/>`WP-2.5.0-B`（IDL 单源 Wasm Host Imports + C++20/Rust Guest SDK + Lua/Wasm 混合 Mod）<br/>`WP-2.5.0-C`（`ark` CLI Wasm 构建链、示例基准与 `fuzz_wasm_module`） | `WP-2.1.0-C` + `WP-2.2.0-A` + `WP-2.4.0-A` | 严格禁止 Wasm JIT/AOT 与任何 `PROT_EXEC` 分配；线性内存硬上限防 iOS Jetsam；`third_party/SBOM.json` + `.gitattributes` 字节锁绿 |
+
+---
+
 ### Milestone `v2.0.0`：双端统一 AOT 静态桥接 + `ArkBind` 声明式绑定编译链
-- **目标**：消灭 `bindings/` 逾 200 KB 四重手写胶水代码，实现 Android 与 iOS 一致的离线 AOT 静态桥接底座。
-- **兼容性**：提供 `BindingProfile` Schema v2 → v3 无损自动迁移工具；外部 Lua API 100% 兼容；若执行 C-ABI v3.0 收敛，同步迁移本仓 `extensions/*`。
+- **定位与目标**：彻底消除 `bindings/` 逾 200 KB 四重手写胶水（[targets.hpp](../bindings/game/targets.hpp)、[node_abi.hpp](../bindings/cocos312/node_abi.hpp)、[resolved_bindings.hpp](../bindings/game/resolved_bindings.hpp)、[resolved_bindings.cpp](../bindings/game/resolved_bindings.cpp) 及 `views/*.hpp`），并将已在 iOS 跑通的 4 字节离线 AOT 静态桥接推广至 Android ELF，实现双端一致的零运行时改码底座。
+- **前置依赖**：`1.5.0-alpha` 基线（Android 去 RWX、iOS 静态桥接 v1 与 `--auto-adapt` 已就绪）。
+- **兼容性契约**：提供 `BindingProfile` Schema v2 → v3 无损自动迁移工具，运行时兼容读取 v2 与 v3；6 个 `examples/` Lua Mod 100% 零改动兼容。
 
-#### `WP-2.0.0-A`：Android ELF 离线 AOT 静态桥接
-- **涉及文件**：重构 [ios_static_bridge.hpp](../core/include/ark/core/ios_static_bridge.hpp) 为跨平台 `core/include/ark/core/aot_static_bridge.hpp`；修改 `tools/patcher/`、[android_hal.cpp](../platforms/android/android_hal.cpp)。
-- **实现要求**：
-  - 在 `ark_patcher.py patch` 中新增对 `libcocos2dcpp.so` 的离线 ELF 静态桥接注入（追加 `PT_LOAD` RX 跳板段与 RW 控制槽段），使 Android 端默认同样走 **零运行时代码页改写、纯 `__ARK_DATA` 原子指针切换**；保留运行时 `RX` 跳板模式仅作为未静态注入 APK 的降级回退。
-  - 彻底解决 PC 模拟器（Houdini/NDK Translation）JIT 缓存失步及高版本 Android ROM 的动态改码限制。
+#### 2026-12-03 实施记录
 
-#### `WP-2.0.0-B`：`ArkBind` DSL 编译器（跨版本动态偏移版 Broma）
-- **涉及文件**：新增 `bindings/arkbind/*.arkbind`、`tools/arkbind_codegen.py`；重构或替换 [targets.hpp](../bindings/game/targets.hpp)、[node_abi.hpp](../bindings/cocos312/node_abi.hpp)、[resolved_bindings.hpp](../bindings/game/resolved_bindings.hpp)、[resolved_bindings.cpp](../bindings/game/resolved_bindings.cpp)、[cocos_views.hpp](../bindings/game/views/cocos_views.hpp)。
+| 工作包 | 实现与证据 |
+| --- | --- |
+| WP-2.0.0-A | Android 与 iOS 共用 AOT ABI v2 和 ARM64 桩生成器，保留 iOS ABI v1 读取。Android 基线 ELF 通过 `patch --aot-bridge on` 注入 68 个 inline、6 个 gate 位点（4 个 Profile 条目）和 3 个立即数位点。签名测试 APK 通过 `zipalign -c -P 16`，五个 ELF `PT_LOAD` 均为 `0x4000` 对齐。合成 IPA 及本地 iOS 6.15.0、7.3.1 Mach-O 均通过注入验证。 |
+| WP-2.0.0-B | ArkBind 输出 26 项产物，含 18 个原生视图的字段访问器。手写 C++ 绑定与视图胶水减少约 202 KB，计入新增声明源后净减少约 107 KB。以 `9da68b8` 为基准，五份 Profile 除版本号与三项新增元数据外，原有 JSON 值全部一致。 |
+| WP-2.0.0-C | C-ABI v2.0 继续采用表尾追加。`ark:hook` 和 `ark:binding` 更新到 1.1，新增只读 `ark:binding_meta` 1.0 查询桥接状态与类元数据。现有 ABI 锁兼容检查通过。 |
+
+验收通过 `host-win64`（162 项 CTest）、`host-win64-kernel`（4 项 CTest）、Android/iOS 交叉构建与双端 `verify-loader`、10 项生成门禁、30 项 Python 工具测试、Ruff 与 SDK 静态审计。Android 与 iOS 的真机启动、桥接生效和离线游玩验证仍待执行，流程见 [游戏版本升级 SOP](GAME_VERSION_UPGRADE_SOP.md#android-aot-静态桥接)。
+
+#### `WP-2.0.0-A`：跨平台 `AotStaticBridge` ABI v2 与 Android ELF 离线静态桥接
+- **涉及文件**：
+  - 重构 [ios_static_bridge.hpp](../core/include/ark/core/ios_static_bridge.hpp) → 新增 `core/include/ark/core/aot_static_bridge.hpp`（保留薄兼容转发头防外部 include 断裂）
+  - 新增 `tools/patcher/aot_bridge_emitter.py`（从 [macho_ipa.py](../tools/patcher/macho_ipa.py) 抽离双端共享的 ARM64 4B 分支、单指令重定位、间接原子头槽分发、Gate 与 MOVZ/LDR 立即数桩生成器）
+  - 新增 `tools/patcher/elf_aot_bridge.py`，修改 [ark_patcher.py](../tools/patcher/ark_patcher.py) 与 [macho_ipa.py](../tools/patcher/macho_ipa.py)
+  - 修改 [android_hal.cpp](../platforms/android/android_hal.cpp) 与 [ios_hal.mm](../platforms/ios/ios_hal.mm)
+  - 新增测试 `tests/test_aot_static_bridge.cpp` 并扩充 [test_tools_suite.py](../tools/test_tools_suite.py)
+- **关键设计与实现要求**：
+  1. **头结构升级（ABI v2，向后兼容 v1 读取）**：
+     - 现有 `ArkStaticBridgeHeader` 仅存 16 字节 `target_uuid[16]`（适配 Mach-O `LC_UUID`），而 Android ELF GNU Build-ID 为 20 字节 SHA-1。升级 `kStaticBridgeVersion = 2`（`header_size = 80`）：将身份校验字段扩展为 `uint8_t target_build_id[32]` + `uint32_t target_build_id_len` + `uint32_t bridge_flags`；`StaticBridgeTable::bind()` 同时兼容 `version == 1`（现有已打桩 iOS IPA）与 `version == 2`（新打包 Android/iOS）。
+  2. **ELF64 AArch64 离线双段注入（`elf_aot_bridge.py`）**：
+     - 在 `ark_patcher.py patch` 中新增 `--aot-bridge=auto|on|off`（默认 `auto`，与 `--auto-adapt` 串联）：向 `libcocos2dcpp.so` 追加两个 **16 KB 页对齐**（`p_align = 0x4000`，同时满足 `p_offset % 0x4000 == p_vaddr % 0x4000`）的 `PT_LOAD` 段：
+       - `.ark_text`（`PF_R | PF_X`）：存放 68+ 个内联入口间接跳板、4 处代码门控桩与 3 处立即数偏移桩；
+       - `.ark_data`（`PF_R | PF_W`）：存放 `ArkStaticBridgeHeader` + 原子 `head_slot_ptr` / `active_flag` / `delta` 表。
+     - 当 ELF 头部后空间不足以原地扩展 `Program Header Table` 时，安全将 PHT 搬迁至文件尾新页并同步更新 `e_phoff`、`e_phnum` 与 `PT_PHDR`；附加 `.note.ark.bridge`（或专用魔数标识）供运行时 `dl_iterate_phdr` 在 `O(1)` 内精确定位 `.ark_data`，禁止盲扫未知内存段。
+     - 处理超大 `.so` 超过 ARM64 `B imm26`（±128 MB）分支距离的边界：检测距离超限时自动报错或落入中继岛（veneer），绝不静默截断偏移。
+  3. **Android 运行时零改码直通（`android_hal.cpp`）**：
+     - `AndroidElfBinaryImage` 启动时探测 `.ark_data` 并绑定 `StaticBridgeTable`；`AndroidHookBackend` 对已被 AOT 桥接覆盖的符号和 `replace_code_words`，直接对 `.ark_data` 执行原子读写（**0 次 `mprotect`、0 次裸读 `.text`**，天然免疫 ARM64 xOM 与 Houdini/NDK Translation 转译缓存失步）；未被桥接覆盖的旧包则平滑回退到现有两阶段 `RW -> RX` 跳板逻辑。
+- **避坑与红线**：
+  - 严禁破坏 `libcocos2dcpp.so` 既有 `PT_DYNAMIC` / `PT_GNU_RELRO` / `.dynsym` 相对偏移；注入后的 `.so` 必须通过 `verify-loader` 级别的 ELF64 + 16KB 对齐校验。
+- **量化验收标准**：
+  - `ark_patcher.py patch` 对基线 `libcocos2dcpp.so` 注入成功且所有 `PT_LOAD` 保持 `0x4000` 对齐；
+  - `test_aot_static_bridge` 覆盖 v1/v2 头解析、Build-ID 错配拒绝、MOVZ/LDR 立即数增量与原子启停切换；
+  - `android-arm64`、`ios-arm64-cross` 与 `host-win64` 全量编译测试通过。
+
+#### `WP-2.0.0-B`：`ArkBind` 声明式绑定 DSL 编译器与 `BindingProfile` Schema v3
+- **涉及文件**：
+  - 新增 `bindings/arkbind/{cocos312,gameplay,ui_game,systems}.arkbind`
+  - 新增 `tools/arkbind_codegen.py`（纯标准库 Python，零第三方依赖，延续 `tools/mini_yaml.py` 风格）
+  - 新增 `tools/migrate_binding_profile_v3.py` 与更新 [binding_profile.schema.json](../schemas/binding_profile.schema.json)
+  - 生成目录 `bindings/generated/{resolved_bindings.generated.hpp,resolved_bindings.generated.cpp,reflection_descriptors.generated.hpp,views/*.generated.hpp}` 及 `tools/patcher/generated/aot_bridge_manifest.generated.json`
+  - 逐步精简 [targets.hpp](../bindings/game/targets.hpp)、[node_abi.hpp](../bindings/cocos312/node_abi.hpp)、[resolved_bindings.hpp](../bindings/game/resolved_bindings.hpp)、[resolved_bindings.cpp](../bindings/game/resolved_bindings.cpp) 及 `bindings/game/views/*.hpp` 为对生成产物的薄包装或直接替换
+  - 修改 [check_generated_artifacts.py](../tools/check_generated_artifacts.py) 与 [audit_sdk_static.py](../tools/audit_sdk_static.py)
+- **DSL 语法与单源生成规范**：
+  1. **`.arkbind` 声明原语**：
+     ```text
+     class cocos2d::Node [rtti("N7cocos2d4NodeE"), vtable_len(128)] {
+         vslot 12 setPosition(float x, float y) -> void;
+         vslot 18 getLocalZOrder() -> int32;
+         field std::string name @ key("NodeOffsets.Name") [ro];
+         field void* parent     @ key("NodeOffsets.Parent") [ro];
+     }
+     class UserData [rtti("UserData"), reflect(forbidden)] {
+         method isPackOwned(void* self, const GameStdString* id) -> bool
+             @ symbol("UserData::isPackOwned") [aot_inline];
+     }
+     ```
+     - 支持 `abi_delta(android_libcxx, apple_libcxx)` 表达式自动计算 `std::string`（24B 交替 SSO）与 `std::function`（32B vs 48B）跨平台布局差；
+     - 支持 `reflect(ro | rw_offline | forbidden)` 细粒度声明，编译期即封死付费/DRM/成绩提交类被 `v2.2` 反射访问的可能；
+     - 支持 `[aot_inline]`、`[code_patch_gate]`、`[imm_reloc(movz_w | ldr64)]` 标注，**彻底取代 `macho_ipa.py` 中手工维护的 68 项 `STATIC_BRIDGE_INLINE_SYMBOLS` 元组**。
+  2. **四类单源产物**：
+     - `ResolvedBindings` 与全部 `BindingProfile` 键清单；
+     - 强类型跨端 Native View 代理类（保持 `memcpy` 严格别名安全与 `verified_layout` 守卫）；
+     - 供 `v2.1` Shadow VTable 与 `v2.2` `ark.reflect` 消费的 `constexpr` 反射元数据表 `reflection_descriptors.generated.hpp`（类 ID、父类链、RTTI 名、虚槽签名枚举、字段偏移解析函数指针、访问级别）；
+     - `aot_bridge_manifest.generated.json`（供 `macho_ipa.py`、`elf_aot_bridge.py` 与 `upgrade_game_version.py` 共享）。
+  3. **Schema v2 → v3 无损迁移**：
+     - `migrate_binding_profile_v3.py` 将现有 5 份内嵌 Profile（`android-arm64-{74c3213a,831159a0,bddf7389}`、`ios-arm64-{c2e0da47,e0598f23}`）100% 无损升至 Schema v3（新增 `class_vtable_lengths`、字段类型校验签名与 AOT 桥接需求清单），`BindingProfileLoader` 在 `v2.x` 全周期兼容读取 v2 外部 Profile。
+- **量化验收标准**：
+  - `check_generated_artifacts.py` 新增第 10 项门禁 `arkbind` 且输出 `[PASS]`；
+  - `bindings/` 手写重复代码净减少 `>= 150 KB`；
+  - 5 份 Profile 迁移前后全部 201 符号 / 169 虚槽 / 346 偏移 / 4 门控字节级等价校验通过；
+  - 现有 161 项 CTest 与全部 `binding_profiles` 测试 100% 通过。
+
+#### `WP-2.0.0-C`：C-ABI 契约审计与 `ark:binding_meta` / AOT 状态导出
+- **涉及文件**：[sdk/idl/core.yaml](../sdk/idl/core.yaml)、[sdk/idl/manifest.yaml](../sdk/idl/manifest.yaml)、[sdk/c_api/](../sdk/c_api/ark_api.h)、[tools/check_c_abi.py](../tools/check_c_abi.py)、`extensions/*`。
 - **实现要求**：
-  - 设计 `.arkbind` 声明语法（支持类继承、Android/iOS `libc++` 布局规则表达式、虚表槽索引、成员字段偏移、已核验非虚函数签名与静态桥接标记）。
-  - 单源生成：① 宿主只读 `ResolvedBindings` 与 `BindingProfile` Schema v3 校验表；② 类型安全的跨端 C++ View / 代理类（统一导出至公共 SDK）；③ `STATIC_BRIDGE_INLINE_SYMBOLS` 与 `upgrade_game_version.py` 所需的声明元数据。
-  - 提供迁移脚本把现有 `bindings/profiles/*.profile.json` 自动校验转换为新格式，确保既有符号与偏移零丢失。
+  - 评审是否真的需要破坏性升级至 C-ABI v3.0：**默认优先保持 C-ABI v2.x append-only**（通过 `ARK_API_HAS_FIELD` 零破坏追加）；仅当确认存在必须清理的废弃结构时才一次性在 `v2.0.0` 执行受控 v3.0 收敛并同仓迁移全部 8 个 `extensions/*` 及生成 `abi_v3.0.lock.json`。
+  - 在 `ArkBindingAPI` / `ArkHookAPI` 追加只读查询接口：`get_aot_bridge_status()`（上报是否激活 ELF/Mach-O 静态桥接、已覆盖 inline/gate/imm 数量）与 `query_class_metadata(rtti_name)`（为 `v2.1` 扩展暴露 `ArkBind` 虚表长度与基类链）。
+- **验收标准**：`python -B tools/audit_sdk_static.py`、`python -B tools/check_c_abi.py` 与 `host-win64-kernel` 全通过。
 
 ---
 
 ### Milestone `v2.1.0`：Shadow VTable 通用动态挂钩、节点 `m_fields` 与 `Event v2`
-- **目标**：消除固定容量编译期跳板槽限制，补齐实例级扩展存储与可拦截事件系统。
+- **定位与目标**：打破 [trampoline_slot_pool.hpp](../core/include/ark/core/trampoline_slot_pool.hpp) 编译期固定槽位上限，构建双端 100% 免 JIT 的动态虚函数拦截器、实例级生命周期安全状态容器，以及统一可拦截事件/软依赖通信骨干。
+- **前置依赖**：`WP-2.0.0-B`（`ArkBind` 提供类虚表长度与虚槽调用签名元数据）。
+- **兼容性契约**：现有 `ArkHookAPI`、`TypedEventBus`、`ModBus` 与全部 Lua `ark.events.*` 接口 100% 向后兼容。
 
-#### `WP-2.1.0-A`：Shadow VTable 通用动态挂钩引擎
-- **涉及文件**：[hook_chain.hpp](../core/include/ark/core/hook_chain.hpp)、[native_hook_registry.hpp](../core/include/ark/core/native_hook_registry.hpp)、[native_hook_registry.cpp](../core/src/native_hook_registry.cpp)，逐步淘汰 [trampoline_slot_pool.hpp](../core/include/ark/core/trampoline_slot_pool.hpp) 的容量硬限制。
-- **实现要求**：
-  - 基于 `ArkBind` 虚表长度与签名元数据，实现堆上克隆虚表（Shadow VTable）与实例 `vptr` 原子切换，以及按签名分发的通用虚函数转发器（纯数据内存，双端免 JIT），支持无限槽位动态链式挂钩与卸载还原。
+#### `WP-2.1.0-A`：签名分发式 Shadow VTable 引擎与通用无 JIT 虚函数转发器
+- **涉及文件**：
+  - 升级 [hook_chain.hpp](../core/include/ark/core/hook_chain.hpp) 与实现 `core/src/shadow_vtable_manager.cpp`
+  - 新增 `core/include/ark/core/vcall_dispatcher.hpp`（按签名分桶的编译期通用跳板池 + ARM64 通用寄存器现场捕获桩 `core/src/arm64_vcall_thunk.S`）
+  - 修改 [native_hook_registry.hpp](../core/include/ark/core/native_hook_registry.hpp) 与 `core/src/native_hook_registry.cpp`
+  - 新增测试 `tests/test_shadow_vtable_and_events_v2.cpp`
+- **关键设计与实现要求**：
+  1. **共享式 Shadow VTable 池（`ShadowVTableManager`）**：
+     - 保留 Itanium ABI 负偏移前缀 `[-2] offset_to_top` 与 `[-1] typeinfo*`，确保 `dynamic_cast`、`typeid` 与 `RttiResolver` 100% 正常；
+     - 对同一原始虚表且挂载同一组钩子键的多个实例**共享同一份堆上克隆虚表**（引用计数管理），避免为大量 `Sprite`/`Node` 实例重复分配 KB 级虚表副本；
+     - 实例 `vptr` 切换采用 `std::atomic_ref<void**>` `release/acquire` 语义，支持按实例挂载（`hook_instance_vslot`）与按类全局挂钩（`hook_class_vslot`）并存且优先级可组合。
+  2. **无 JIT 通用签名分发器**：
+     - 预置高频原生签名分桶（`Void_This`、`Void_This_Float`、`Bool_This`、`Ptr_This`、`Void_This_Ptr`、`Int_This_Ptr`、`Void_This_Ptr_Int`、`Void_This_Float_Float` 等），在 ARM64 端额外提供只读静态汇编通用转发桩（保存 `x0..x7` / `d0..d7` / `x8` 构造标准 `ArkVCallFrame`，分派后按返回值写回寄存器），**彻底解除“每新增一个虚槽就需在 C++ 手写 `TrampolineSlotPool<Tag, Sig, 8>`”的硬限制**，支持同一虚槽挂载任意数量 Mod 的优先级链式回调。
+  3. **自动析构解绑与热重载归零**：
+     - 挂载虚析构槽 `[0]/[1]`（或 `cocos2d::Node::cleanup`）监控实例销毁，对象释放或所属 Mod 卸载时自动回收 `ShadowVTable` 索引与共享克隆表，防止悬垂指针与内存泄漏。
+- **避坑与红线**：严禁在非越狱 iOS 或 Android 上生成动态机器码；必须覆盖“同一实例被多个 Mod 先后 Hook 并乱序卸载后原 `vptr` 精确复原”及“虚析构触发时无 UAF”的 ASan/UBSan 回归。
 
-#### `WP-2.1.0-B`：节点与引擎对象 `m_fields` 容器
-- **涉及文件**：[scene_handle_table.hpp](../core/loader/include/ark/core/scene_handle_table.hpp)、[ui_tree_service.cpp](../runtime/ui_service/ui_tree_service.cpp)、[sdk/idl/ui_tree.yaml](../sdk/idl/ui_tree.yaml)。
-- **实现要求**：
-  - 挂载 `cocos2d::Node::cleanup` / 析构链钩子，建立与 `Node*`（配合代次句柄校验防指针复用悬垂）同生命周期的每实例字段存储表：C++ 侧提供类型化 `Fields<T>` 包装，Lua 侧提供 `ark.ui.fields(node, mod_id)`，节点销毁或 Mod 卸载时自动回收内存。
+#### `WP-2.1.0-B`：节点与引擎对象 `m_fields` 生命周期安全容器
+- **涉及文件**：
+  - 新增 `runtime/ui_service/ui_bridge/include/ui_service/node_fields_store.hpp` 与 `runtime/ui_service/node_fields_store.cpp`
+  - 修改 [scene_handle_table.hpp](../core/loader/include/ark/core/scene_handle_table.hpp)、[cocos_bridge.cpp](../runtime/ui_service/cocos_bridge.cpp)、[ui_tree_service.cpp](../runtime/ui_service/ui_tree_service.cpp)、[ui_bridge_module.cpp](../runtime/ui_service/ui_bridge_module.cpp)
+  - 修改 [sdk/idl/ui_tree.yaml](../sdk/idl/ui_tree.yaml) 与 [sdk/cpp/ark_sdk.hpp](../sdk/cpp/ark_sdk.hpp)
+- **关键设计与实现要求**：
+  1. **防 ABA 指针复用键设计**：以 `(raw_ptr, handle_generation)` 联合索引字段槽，同时接入 `cocos2d::Node::cleanup` / 析构链、`CocosBridge::on_node_invalidated`、`SceneExitPreEvent` 与 `ModUnloadEvent` 四重清理入口，杜绝 Cocos 复用同地址新节点读到旧 Mod 状态。
+  2. **双语言零冲突隔离**：
+     - **C++20 SDK**：提供 `ark::Fields<T>` 包装器（经由 `ArkUiTreeAPI` 新增 `get_or_create_field_blob` / `erase_field_blob` C-ABI，附带析构函数指针以支持非平凡 C++ 类型）；
+     - **Lua SDK**：暴露 `ark.ui.fields(node_handle)`（自动绑定 `caller_mod_id(L)` 命名空间，返回该 Mod 专属的可持久化 Lua 表，跨回调稳定返回同一张表；节点失效或 Mod 卸载时自动 `luaL_unref` 释放，杜绝内存泄漏）。
+- **验收标准**：CTest 验证节点销毁自动调用 C++ 析构器、Lua 表自动回收、多 Mod 同节点字段互不可见、同地址复用节点返回全新空表。
 
 #### `WP-2.1.0-C`：统一可拦截 `Event v2` 与零头文件跨 Mod `Dispatch`
-- **涉及文件**：[typed_event_bus.hpp](../runtime/host/base/include/host/typed_event_bus.hpp)、[mod_bus.hpp](../core/include/ark/core/mod_bus.hpp)、[lua_event_dispatcher.cpp](../runtime/script_host/lua_event_dispatcher.cpp)。
-- **实现要求**：
-  - 统一事件分发契约：支持显式整数 `priority`、返回值 `Propagate` / `Stop`（拦截后续低优先级监听者及默认行为）与轻量过滤键（如 `scene_name`、`node_id`）。
-  - 提供基于命名主题与类型标签哈希的轻量 `Dispatch` 请求/响应通道，允许 Mod 在不强依赖彼此头文件的前提下安全互调。
+- **涉及文件**：
+  - 升级 [typed_event_bus.hpp](../runtime/host/base/include/host/typed_event_bus.hpp)、[mod_bus.hpp](../core/include/ark/core/mod_bus.hpp) 与 `core/src/mod_bus.cpp`
+  - 升级 [lua_event_dispatcher.hpp](../runtime/script_host/include/script_host/lua_event_dispatcher.hpp) 与 [lua_event_dispatcher.cpp](../runtime/script_host/lua_event_dispatcher.cpp)
+  - 修改 [sdk/idl/core.yaml](../sdk/idl/core.yaml)（新增 `ark.dispatch` / `ArkDispatchAPI` 与 `Event v2` 优先级/过滤器参数）
+- **关键设计与实现要求**：
+  1. **统一传播与拦截语义（`EventResult`）**：
+     - 所有监听者统一按 `int32_t priority` 降序执行（同优先级保持注册顺序 FIFO）；
+     - 引入两维语义返回标志：`ARK_EVENT_PROPAGATE (0)`、`ARK_EVENT_STOP (1 << 0)`（中止后续低优先级监听者）、`ARK_EVENT_CANCEL_DEFAULT (1 << 1)`（否决宿主默认行为；`Stop` 亦支持与 `CancelDefault` 组合）；
+     - 兼容所有既有 `void` C++ 回调与旧 Lua 回调（旧 Lua 回调返回 `false` 自动映射为 `CANCEL_DEFAULT`，返回 `nil`/`true` 映射为 `PROPAGATE`）。
+  2. **前置 `EventFilter` 零分配过滤**：
+     - 在进入 Lua 栈封送（`lua_createtable`）前，在 C++ 侧按轻量过滤键（`scene_name`、`node_id`、`topic_prefix`、`song_id`）直接短路不匹配的订阅者；
+     - 保持 `TypedEventBus::FastChannel<E>` 热帧（`PreFrameEvent` / `FrameTickEvent` / `PostFrameEvent`）零堆分配、零锁无订阅快路径，且 `audit_sdk_static.py` 中 `<= kFastSlotCapacity(64)` 门禁维持全绿。
+  3. **零头文件跨 Mod `Dispatch` RPC**：
+     - 提供 `ark.dispatch.register(channel, handler, opts?)` 与 `ark.dispatch.call(channel, payload)`（C-ABI 对应 `ArkDispatchAPI`），支持命名主题（如 `"ark.practice:get_range"`）+ 可选 32-bit FNV-1a 类型签名哈希校验；
+     - 支持 C++↔C++、Lua↔Lua 与 C++↔Lua 透明同步请求/响应，目标未注册时返回清晰错误（`NotFound` / `nil, "handler_not_found"`），卸载提供者 Mod 时自动注销通道并防重入死锁。
+- **验收标准**：`test_shadow_vtable_and_events_v2` 覆盖优先级排序、`Stop`/`CancelDefault` 拦截、过滤短路计数、C++/Lua 跨语种 `Dispatch` 往返与重入卸载安全；运行 `ark_bench_frame_hot` 确认 120fps 热帧路径无性能回退。
 
 ---
 
-### Milestone `v2.2.0`：薄机制内核转型、受控引擎反射与 `ark_stdlib` 下沉
-- **目标**：打破“胖内核业务天花板”，让免重签脚本拥有动态扩展游戏玩法与界面的能力，同时保持老代码可平滑运行。
+### Milestone `v2.2.0`：薄机制内核转型、受控引擎反射（`ark.reflect`）与 `ark_stdlib` 下沉
+- **定位与目标**：打破“胖业务内核天花板”，将 `ArkBind` + `Shadow VTable` + `Event v2` 转化为免重签脚本可用的安全机制能力，冻结 `runtime/` 新增业务模块，把高变动 UI/玩法组合层下沉为可覆写的 `ark_stdlib`。
+- **前置依赖**：`WP-2.0.0-B` + `WP-2.1.0-A/B/C`。
+- **兼容性契约**：既有 `ark.*` Lua 接口签名 100% 保持；6 个 `examples/` 升级示范新范式，[test_legacy_mods.cpp](../tests/test_legacy_mods.cpp) 持续回归旧写法。
 
-#### `WP-2.2.0-A`：离线沙箱态通用引擎反射层（`ark.reflect`）
-- **涉及文件**：新增 `runtime/lua_projection/reflect_lua_bind.cpp` 与 `sdk/idl/reflect.yaml`。
-- **实现要求**：
-  - 将 `ArkBind` 导出的类元数据、成员字段读写与 Shadow VTable 虚函数 Hook 投影为受控反射 API（例如绑定指定对象的虚槽前置/后置钩子、读写特定视图字段）。
-  - **强制安全门控**：任何写入游戏状态或挂载游戏对象虚表 Hook 的反射操作，必须在加载期校验 `ARK_SANDBOX_OFFLINE` 权限并强制锁存 `NOT SAVED`；仅允许操作白名单内的已核验 `ArkBind` 描述符，禁止任意裸内存指针偏移读写以防止越界破坏进程。
+#### `WP-2.2.0-A`：白名单驱动的受控引擎反射层（`ark.reflect`）
+- **涉及文件**：
+  - 新增 `runtime/lua_projection/reflect_lua_bind.cpp` 与 `sdk/idl/reflect.yaml`
+  - 修改 [mod.manifest.schema.json](../schemas/mod.manifest.schema.json)、[manifest.hpp](../core/include/ark/core/manifest.hpp)、[manifest.cpp](../core/src/manifest.cpp)（新增权限 `engine_reflect` / `ARK_CAP_ENGINE_REFLECT`）
+  - 修改 [online_sync_isolator.hpp](../runtime/sandbox_service/include/sandbox_service/online_sync_isolator.hpp) 与 [audit_sdk_static.py](../tools/audit_sdk_static.py)
+  - 新增测试 `tests/test_reflect_and_stdlib.cpp`
+- **关键设计与实现要求**：
+  1. **全量基于 `ArkBind` 白名单描述符，严禁裸地址运算**：
+     - 仅允许通过受控对象句柄（`ArkNodeHandle`、`ArkSceneHandle` 或描述符返回的托管反射引用 `ReflectRef`，附带代次校验与强类型类 ID）读写 `reflection_descriptors.generated.hpp` 中声明的字段与方法；禁止暴露裸指针整数或任意偏移 `peek/poke`。
+     - 核心 API：`ark.reflect.classes()`、`ark.reflect.describe(class_name)`、`ark.reflect.wrap(handle)`、`ref:get(field)`、`ref:set(field, val)`、`ref:call(method, ...)`、`ark.reflect.hook_vmethod(target, method_name, opts, fn)`（底层直接复用 `WP-2.1.0-A` Shadow VTable 与 `WP-2.1.0-C` `Propagate/Stop`）。
+  2. **编译期 + 运行期双重安全合规门控**：
+     - `ArkBind` 中标记 `reflect(forbidden)` 的类/成员（`UserData::is*Owned*`、`ScorePolicy::*`、官方登录/付费/IAP 与 `*.lowiro.com` 凭据路径）**根本不会生成进反射元数据表**，并在 `audit_sdk_static.py` 中新增静态红线校验；
+     - 仅限白名单只读字段可在显式授权 `engine_reflect` 后于标准模式读取；**任何 `set`、非只读 `call` 或 `hook_vmethod` 均在 C++ 宿主层强制要求 `ARK_SANDBOX_OFFLINE`、立即锁存 `NOT SAVED` 并激活 `OnlineSyncIsolator` 硬阻断**，Lua 侧无法绕过。
+- **验收标准**：负面安全测试验证标准模式写入/Hook 被拒、禁止类无法枚举/访问、无效/已销毁句柄拒绝解引用、离线模式反射 Hook 可拦截并改写虚函数行为且卸载后 100% 还原。
 
-#### `WP-2.2.0-B`：业务标准库化（`ark_stdlib`）与 `examples/` 示范演进
-- **涉及文件**：新增 `runtime/lua_stdlib/`（内嵌或随宿主加载的标准 Lua 库）；`examples/*` 与 [test_legacy_mods.cpp](../tests/test_legacy_mods.cpp)。
+#### `WP-2.2.0-B`：`ark_stdlib` 业务标准库化、内核模块冻结与 6 个 `examples/` 升级
+- **涉及文件**：
+  - 新增 `runtime/lua_stdlib/`（如 `ui_components.lua`、`layout_presets.lua`、`theme_kit.lua`、`practice_kit.lua`、`event_helpers.lua`）及打包嵌入脚本
+  - 修改 [lua_sandbox_env.cpp](../runtime/script_host/lua_sandbox_env.cpp)（允许沙盒 `require("ark_stdlib.<name>")` 加载宿主签名/内嵌的只读标准库模块，独立于模组私有目录隔离边界）
+  - 修改 [audit_sdk_static.py](../tools/audit_sdk_static.py)（冻结 `runtime/` 内核模块数量上限 `<= 27`，阻止新增非底层机制类业务模块）
+  - 升级 `examples/*` 6 个示例 Mod，并保持 [test_legacy_mods.cpp](../tests/test_legacy_mods.cpp) 100% 通过
 - **实现要求**：
-  - 冻结 `runtime/` 新增游戏业务逻辑模块；将高层便捷封装（如快捷主题包装、部分 UI 组合件、非底层必须的辅助规则）逐步用建立在 `ark.node-ids`、`AxisLayout`、`Event v2` 与 `ark.reflect` 之上的 `ark_stdlib` 实现，**保持原有 `ark.*` 接口签名不变**，确保既有用户 Mod 零成本运行。
-  - 将仓库内的 6 个 `examples/` 示例迁移或补充新范式写法（声明式 `mod.json` `settings`、`AxisLayout`、`.plist` 图集），同时保留 `test_legacy_mods.cpp` 验证旧 API 门面依然通过。
+  - 将可由 `ark.node-ids`、`AxisLayout`、`AnchorLayout`、`Safe Area`、`Event v2`、`m_fields` 与 `ark.reflect` 组合完成的高层 UI/主题/辅助组件沉淀进 `ark_stdlib`，避免继续膨胀 C++ 内核；
+  - 6 个 `examples/` 示范使用 `mod.json` 声明式 `settings`、`ark.node-ids`、`AxisLayout`、`.plist` 图集、`m_fields` 与 `Event v2`，成为 v2.x 官方样板工程；
+  - `ark.mod_manager` 现用 `L2-Regular.ttf` / `L2-Semibold.ttf` 与字体自愈逻辑保持原样不受影响。
+- **验收标准**：6 个示例 Mod 在宿主沙盒回归全绿；`test_legacy_mods.cpp` 全绿；`audit_sdk_static.py` 内核冻结门禁通过。
 
 ---
 
-### Milestone `v2.5.0 → v3.0.0`：纯解释态 `Wasm` 算力层与 Android `0400` 免重签原生层
-- **目标**：为 C++20/Rust 作者提供双端免重签的高性能载体，并在技术许可的 Android 端解禁免重打包本地原生加载。
+### Milestone `v2.3.0`：玩法/练习/搭档深度闭环与移动端视觉内存治理
+- **定位与目标**：直接解决 [SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md](SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md) 中已识别的高价值实际痛点，并补齐高刷全面屏手机上的纹理内存与帧耗时治理。
+- **前置依赖**：`WP-2.1.0-C` + `WP-2.2.0-A/B`。
 
-#### `WP-2.5.0-A`：内嵌纯解释态 WebAssembly 宿主（W^X 安全）
-- **涉及文件**：新增 `third_party/wasm3/`（或无 JIT 配置的 `wamr`）、同步更新 `third_party/SBOM.json`；新增 `runtime/wasm_host/`。
+#### `WP-2.3.0-A`：玩法资格快照、可确认预览事务、严格 A/B 区间与 `2.50×` 保调管线
+- **涉及文件**：[gameplay_timing_service.cpp](../runtime/gameplay_service/gameplay_timing_service.cpp)、[gameplay_seek.cpp](../runtime/gameplay_service/gameplay_seek.cpp)、[gameplay_chart.cpp](../runtime/gameplay_service/gameplay_chart.cpp)、[fmod_audio_service.cpp](../runtime/audio_service/fmod_audio_service.cpp)、[sdk/idl/gameplay.yaml](../sdk/idl/gameplay.yaml)、[sdk/idl/lua_services.yaml](../sdk/idl/lua_services.yaml)。
 - **实现要求**：
-  - 编译选项严格禁用 JIT/AOT 与任何 `PROT_EXEC` 分配，仅使用纯解释模式执行 `mod.wasm`；
-  - 实现燃料计数（Fuel Metering）防死循环看门狗（对应 Lua 的 50 万指令上限）；
-  - 将核心 `ArkHostAPI` 与 `ArkBind` 机制表绑定为 Wasm Host Imports，让作者基于 [ark_sdk.hpp](../sdk/cpp/ark_sdk.hpp) 编译出的 `.wasm` 打入 `.amod` 后可在 Android 与非越狱 iOS 双端免重签热重载。
+  1. **只读 `GameplayEligibilitySnapshot`**：统一上报当前局模式（`normal_single` / `world` / `course` / `linkplay` / `special_scene` / `challenge` / `degraded`）及拒绝原因，消除 Mod 靠脆弱场景名猜测可练习资格的问题。
+  2. **可确认的暂停预览事务**：为热换谱、原地 `prepare_segment` 与 `seek` 引入 `(preview_id, scene_generation, chart_revision)` 事务语义：返回明确确认结果（停稳在目标毫秒且音频保持暂停），失败时原子回滚预览状态；一旦发生游玩态变更即不可逆维持 `NOT SAVED`。
+  3. **原地 A 前判定跳过与可选 B 严格边界**：让原地 `prepare_segment` 复用编译期 A 前判定截止处理（含跨 A 的 Hold/Arc 仅跳过 A 前判定点），并支持可选的严格 B 截止策略（B 之后不产生 Tap/ArcTap/Hold/Arc 结算）。
+  4. **统一 `0.25×–2.50×` 变速保调管线**：协同放开逻辑时钟、流速补偿、FMOD 双级 PitchShift DSP、预排程音效与 BGM 替换的 `2.01×–2.50×` 区间，并在双级 DSP 创建失败时自动安全回滚至 `2.00×` 并返回诊断错误码。
+- **验收标准**：新增专项 CTest 覆盖 6K、负 `AudioOffset`、跨 A/B 长条、快速拖动取消回滚、`2.50×` 音画倍率校验与 `NOT SAVED` 不可逆锁存。
+
+#### `WP-2.3.0-B`：搭档世界步数倍率与合规原生展示桥接
+- **涉及文件**：[extensions/partners/plugin.cpp](../extensions/partners/plugin.cpp)、[extensions/world/plugin.cpp](../extensions/world/plugin.cpp)、[sdk/idl/partners.yaml](../sdk/idl/partners.yaml)、`bindings/arkbind/systems.arkbind`。
+- **实现要求**：
+  - 明确并落地工作区审查第 12 项（搭档世界步数倍率契约）：仅在离线/自定义规则沙箱下生效，严禁篡改官方服世界模式结算或绕过官方搭档所有权/觉醒校验；
+  - 基于 `ArkBind` 补齐原生选曲/搭档界面元数据展示桥接（`display_name`、`flavor_quote` 与离线自定义三维数值展示），Mod 卸载时 100% 恢复原生外观与状态。
+
+#### `WP-2.3.0-C`：移动端纹理内存治理与 120Hz 帧预算监控
+- **涉及文件**：[cocos_bridge.cpp](../runtime/ui_service/cocos_bridge.cpp)、[ui_tree_service.cpp](../runtime/ui_service/ui_tree_service.cpp)、[mods_builtin/ark.mod_manager/ui/toolbox.lua](../mods_builtin/ark.mod_manager/ui/toolbox.lua)。
+- **实现要求**：
+  - 为每个 Mod 的图集/贴图加载记录估算显存占用与活跃纹理数，在场景切换与 Mod 卸载时主动释放未引用精灵帧缓存（降低 iOS Jetsam 与 Android LMK 杀后台风险）；
+  - 在内置管理器工具箱新增轻量性能监控浮窗（复用 `mod_metrics` + `TraceMarker`），按 120Hz（8.33 ms/帧）给出单 Mod 帧回调超预算（`> 2.0 ms`）实时告警。
+
+---
+
+### Milestone `v2.4.0`：开发者工具链 2.0、真机无线热调试与跨版本重定位 2.0
+- **定位与目标**：在引入 Wasm 之前将端到端开发、真机调试、自动跨版本适配与签名供应链升级到工业级成熟度，让 Lua / C++ / 未来 Wasm 作者共享同一套零摩擦工具链。
+- **前置依赖**：`WP-2.0.0-B` + `WP-2.1.0-C`。
+
+#### `WP-2.4.0-A`：`ark dev` 无线实时热重载、远程节点检查器与 DAP 2.0
+- **涉及文件**：[ark_cli.py](../tools/ark_cli.py)、[ark_dev_cli.py](../tools/ipc_client/ark_dev_cli.py)、[ark_dap_adapter.py](../tools/ipc_client/ark_dap_adapter.py)、`runtime/ipc_service/`。
+- **实现要求**：
+  - `ark dev --watch`：监听本地模组目录（`.lua`、`mod.json`、`.plist`），先在电脑端执行 `mod.json` Schema + Lua 语法预检，再通过配对令牌认证的 JSON-RPC 2.0 增量推送至真机并触发 `reload_mod`；
+  - 新增远程 UI 调试 RPC（`dev` 作用域强门控）：`ui.dump_tree`、`ui.hit_test`、`ui.highlight_node`、`events.trace_snapshot`，支持在 PC 终端或 VS Code 中实时查看手机端 `ark.node-ids`、布局包围盒与 `Event v2` 监听链；
+  - 升级 Lua DAP 支持模块化 `require()` 子文件精确断点映射与热重载后断点自动重绑。
+
+#### `WP-2.4.0-B`：基于 `ArkBind` 语义指纹的跨版本重定位 2.0
+- **涉及文件**：[upgrade_game_version.py](../tools/upgrade_game_version.py)、[ark_patcher.py](../tools/patcher/ark_patcher.py)、[test_offline_toolchain.py](../tools/test_offline_toolchain.py)。
+- **实现要求**：
+  - 将 `upgrade_game_version.py` 的匹配器从固定字节窗口升级为多信号联合评分：消费 `ArkBind` 语义元数据（RTTI 继承图 + 虚表邻域槽位指纹 + 常量字符串/浮点字面量交叉引用 + 规范化 ARM64 CFG 哈希）；
+  - 在 `test_offline_toolchain.py` 中建立**合成编译器变异测试集**（模拟寄存器重分配、结构体插入 8B/16B 填充、函数内联边界变化）：要求高置信度恢复率 `>= 95%`，且任何存在双候选歧义的项 **0% 静默误判**（强制输出 `"disabled": true` 并写明降级原因）。
+
+#### `WP-2.4.0-C`：`.amod` 签名信任链公钥轮换与诊断包 2.0
+- **涉及文件**：[amod_package.cpp](../runtime/data/amod_package.cpp)、[amod_packager.py](../tools/amod_packager.py)、[hot_reload_manager.cpp](../runtime/mod_discovery/hot_reload_manager.cpp)。
+- **实现要求**：
+  - 在 Ed25519（Monocypher 4.0.3）信任锚中支持多公钥 `key_id` 轮换与本地吊销清单（Revocation List），保证旧签名包平滑过渡且泄露密钥可即时作废；
+  - 扩充 `export_boot_and_crash_logs` 诊断 ZIP：附加只读 `CapabilityGraph` 快照、AOT 静态桥接命中率、`ArkBind` Profile 匹配报告、Top-5 高耗时 Mod 回调统计（严格脱敏，零账号/令牌/PII 信息）。
+
+---
+
+### Milestone `v2.5.0`：内嵌纯解释态 WebAssembly（W^X 安全）高算力扩展层
+- **定位与目标**：在 100% 遵守非 Root Android 与非越狱 iOS W^X 红线的前提下，为偏好 C++20 / Rust 或需要密集计算（3D 轨道几何生成、大规模 `.aff` AST 变换、音频 PCM/DSP 处理）的作者提供 **一次编译、双端免重签热重载** 的原生级工程载体。
+- **前置依赖**：`WP-2.1.0-C` + `WP-2.2.0-A` + `WP-2.4.0-A`。
+
+#### `WP-2.5.0-A`：纯解释态 Wasm 运行时集成、资源隔离与供应链锁定
+- **涉及文件**：
+  - 新增第三方源码目录 `third_party/wamr/`（或 `third_party/wasm3/`），同步更新 `third_party/SBOM.json`、`third_party/VENDOR_LEDGER.md` 与 `.gitattributes`（锁定 `-text`）
+  - 新增 `runtime/wasm_host/`（含 `module.yaml`、`include/wasm_host/wasm_host_port.hpp`、`wasm_host_service.{hpp,cpp}`、`wasm_module.cpp`）并运行 `python tools/gen_module_topology.py`
+  - 修改 [hot_reload_manager.cpp](../runtime/mod_discovery/hot_reload_manager.cpp) 与 [mod.manifest.schema.json](../schemas/mod.manifest.schema.json)（新增 `"wasm_entry"`、`"wasm_memory_limit_mb"` 字段）
+- **选型与硬安全红线**：
+  1. **选型准则**：优先采用 **WAMR 纯解释器配置**（`WAMR_BUILD_INTERP=1`、`WAMR_BUILD_FAST_INTERP=1`、`WAMR_BUILD_AOT=0`、`WAMR_BUILD_JIT=0`、`WAMR_BUILD_FAST_JIT=0`、`WAMR_BUILD_LIBC_WASI=0`；或轻量 `wasm3` 备选）——必须确保编译产物**零 `mmap(PROT_EXEC)` / 零 `mprotect(PROT_EXEC)` / 零 `RWX`**，通过 `audit_sdk_static.py` 强制门控。
+  2. **确定性资源与崩溃隔离**：
+     - **指令燃料看门狗（Fuel Metering）**：单次回调默认上限 `2,000,000` 条 Wasm 指令（可按配置在安全上限内调节），耗尽立即安全中止回调并记入错误计数；
+     - **线性内存硬顶**：每 Mod 默认上限 `16 MB`（全局硬顶 `64 MB`），防止恶意或失控分配触发 iOS Jetsam；
+     - **Trap 零进程崩溃**：越界访存、`unreachable`、除零、栈溢出全部在运行时捕获，写入 `CrashBreadcrumb`，连续触发时由 `CrashGuard` 精准隔离该 Mod，绝不拖垮游戏进程；
+     - **零宿主机直连权限**：不向 Guest 暴露宿主机文件系统或 Socket WASI，所有资源/存储/网络访问必须经由受权限与 `OnlineSyncIsolator` 门控的 Host Imports。
+
+#### `WP-2.5.0-B`：IDL 单源 Wasm Host Imports、Guest SDK 与 `Lua + Wasm` 混合 Mod
+- **涉及文件**：
+  - 扩展 [sdk_idl.py](../tools/sdk_idl.py) 与新增 `tools/sdk_wasm_codegen.py`
+  - 生成 `runtime/wasm_host/generated/idl_wasm_imports.generated.hpp`、`sdk/wasm/c/ark_wasm.h`、`sdk/wasm/cpp/ark_wasm_sdk.hpp`（可选 `sdk/wasm/rust/ark_wasm/` crate 骨架）
+  - 修改 [lua_script_host.cpp](../runtime/script_host/lua_script_host.cpp) 与 `runtime/lua_projection/`（支持同一 Mod 内 Lua 与 Wasm 通过共享二进制缓冲或 `Dispatch` 零 JSON 高速互通）
+- **关键设计与实现要求**：
+  1. **IDL 单源生成，拒绝第二套手写胶水**：从现有 `sdk/idl/*.yaml` 自动生成线性内存边界校验（`wasm_runtime_validate_app_addr`）+ Host Import 转发胶水，覆盖核心机制域：`VFS`、`UiTree`/`ark.node-ids`/`LayoutEngine`/`m_fields`、`Event v2`/`Dispatch`、`DrawNode` 批量顶点直拷（直接从 Wasm 线性内存零逐元素表解包提交 `DrawVertex[]`，较 Lua 提速 10–50×）、`ChartPipeline` 批量谱面变换、`Audio` PCM/DSP、`ModStorage` 与离线门控 `ArkBind` 反射。
+  2. **混合 Mod 模式**：支持单 Mod 同时声明 `"entry_script": "main.lua"`（负责轻量 UI 与面板编排）与 `"wasm_entry": "compute.wasm"`（负责每帧几何/谱面/DSP 热点算力），共享 `mod_id` 权限、离线沙箱状态与一键热重载生命周期。
+
+#### `WP-2.5.0-C`：`ark` CLI Wasm 工具链、示范基准与 Fuzz 安全验收
+- **涉及文件**：[ark_cli.py](../tools/ark_cli.py)、[amod_packager.py](../tools/amod_packager.py)、新增示例 `examples/ark.wasm_visualizer/`（或基准样例）、新增测试 `tests/test_wasm_host.cpp` 与模糊测试目标 `tests/fuzz/fuzz_wasm_module.cpp`。
+- **实现要求**：
+  - `ark new --wasm-cpp` / `ark new --wasm-rust`、`ark build`（封装 `clang --target=wasm32-unknown-unknown` / `cargo build --target wasm32-unknown-unknown` + 可选 `wasm-opt`）、`ark pack`（将 `mod.wasm` 纳入 `.amod` SHA-256 清单与 Ed25519 签名）、`ark dev --watch`（支持 `.wasm` 无线热替换）；
+  - 安全与性能验收：`fuzz_wasm_module` 喂入畸形字节码/越界内存/死循环/超额内存声明零崩溃；`host-win64`、`host-clang-asan`、`android-arm64`、`ios-arm64-cross` 全平台构建与 `verify-loader` 通过；给出 DrawNode 1000+ 顶点批量提交相对 Lua 表的实测加速比记录。
+
+---
+
+### Milestone `v3.0.0`：Android `0400` 只读私有 DCL、iOS `CS_DEBUGGED` 自适应与全平台收口
+- **定位与目标**：在 `v2.5.0` 完成全套双端免重签底座后，按平台真实能力边界分层解锁进阶原生直通，并完成全平台正式版收口。
+- **前置依赖**：`v2.5.0` 全量验收通过。
 
 #### `WP-3.0.0-A`：Android `0400` 只读私有 DCL 与 iOS `CS_DEBUGGED` 自适应
 - **涉及文件**：[android_native_plugins.cpp](../platforms/android/android_native_plugins.cpp)、[ios_hal.mm](../platforms/ios/ios_hal.mm)、[hot_reload_manager.cpp](../runtime/mod_discovery/hot_reload_manager.cpp)。
 - **实现要求**：
-  - **非 Root Android 免重签原生加载**：在用户显式开启“允许未内置签名原生扩展（高风险）”授权且通过 `.amod` 完整性校验后，将包内 `lib*.so` 写入应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，完成 `fsync` 与 `close` 后立即调用 `chmod(path, 0400)` 锁定严格只读权限（严守 Android 14+ Safer DCL 不变量），再调用 `dlopen` 加载。
-  - **非越狱 iOS 运行时探测**：通过 `csops` 探测进程是否处于 `CS_DEBUGGED` 调试态（如 SideStore JIT / StikDebug / LiveContainer 环境），默认无 JIT 时保持全静态桥接 + Shadow VTable 模式；处于调试态时可选择性解锁扩展动态能力。
+  - **非 Root Android 免重签原生加载**：在用户显式开启“允许未内置签名原生扩展（高风险）”授权且通过 `.amod` Ed25519 签名与 SHA-256 完整性校验后，将包内 `lib*.so` 写入应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，完成 `fsync` 与 `close` 后立即调用 `chmod(path, 0400)` 锁定严格只读权限（严守 Android 14+ Safer DCL 不变量），再调用 `dlopen` 加载。
+  - **非越狱 iOS 运行时探测**：通过 `csops` 探测进程是否处于 `CS_DEBUGGED` 调试态（如 SideStore JIT / StikDebug / LiveContainer 环境），默认无 JIT 时保持全静态桥接 + Shadow VTable + 纯解释 Wasm 模式；处于调试态时可选择性解锁扩展动态能力。
   - 完成全平台（Host MSVC / Host Clang ASan+UBSan / Host Fuzz / Android arm64 / iOS arm64）集成验收并发布 `v3.0.0`。
+
+---
+
+## 2.6 下一步开发启动指引（Start Here：`v2.0.0` 落地顺序）
+
+准备进入下一阶段开发时，建议按以下最小闭环顺序推进 `v2.0.0`，每完成一个子包即独立提交并跑通全套门禁：
+
+1. **第一步 — 启动 `WP-2.0.0-A`（低耦合、立即可验）**：
+   - 先把 [macho_ipa.py](../tools/patcher/macho_ipa.py) 中与容器格式无关的 ARM64 桩生成逻辑抽离到 `tools/patcher/aot_bridge_emitter.py`，确保现有 iOS 单测 100% 回归通过；
+   - 升级 [ios_static_bridge.hpp](../core/include/ark/core/ios_static_bridge.hpp) 为 `aot_static_bridge.hpp`（v1/v2 双兼容），随后落地 `elf_aot_bridge.py` 16KB 对齐 `PT_LOAD` 注入与 [android_hal.cpp](../platforms/android/android_hal.cpp) 运行时绑定。
+2. **第二步 — 启动 `WP-2.0.0-B`（核心杠杆，解锁 `2.1 ~ 2.5`）**：
+   - 先在 `bindings/arkbind/` 建模 `cocos312` + `ui_game` 两个最小域跑通 `arkbind_codegen.py` → `ResolvedBindings` / `View` / `reflection_descriptors` / `aot_bridge_manifest` 全链路；
+   - 再迁入 `gameplay` + `systems`，接入 `migrate_binding_profile_v3.py` 校验 5 份 Profile 零字段丢失，最后将 `arkbind` 加入 `check_generated_artifacts.py` 第 10 项门禁。
+3. **第三步 — 完成 `WP-2.0.0-C` 并冻结 `v2.0.0-alpha` 基线**：
+   - 审计 C-ABI 边界并导出 `ArkBind` 反射/虚表元数据查询接口，立即为 `WP-2.1.0-A`（Shadow VTable）铺平道路。
 
 ---
 
@@ -293,7 +525,7 @@ flowchart LR
 
 每完成一个 Milestone，AI 代理在交付前必须按序核对：
 1. [ ] 新增/修改的第三方源码已录入 `third_party/SBOM.json` 与 `third_party/VENDOR_LEDGER.md`，Windows 与 Linux 字节哈希一致。
-2. [ ] `python -B tools/check_generated_artifacts.py` 全部 9 项门禁输出 `[PASS]`。
+2. [ ] `python -B tools/check_generated_artifacts.py` 全部 10 项门禁输出 `[PASS]`。
 3. [ ] `python -B tools/audit_sdk_static.py` 返回 `0`（无越层 include、无裸偏移、无断裂文档链接）。
 4. [ ] `python -B -m unittest discover -s tools -p test_tools_suite.py` 全部通过。
 5. [ ] `ctest --preset host-win64 --parallel 8 --output-on-failure` 全部通过，且新增功能或修复缺陷均附带**可独立触发原 Bug 的回归测试用例**。

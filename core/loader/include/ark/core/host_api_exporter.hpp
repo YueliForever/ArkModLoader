@@ -4,6 +4,7 @@
 #include "ark_api.h"
 #include "ark_capabilities_api.h"
 #include "ark_host_binding_api.h"
+#include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
@@ -12,8 +13,8 @@
 namespace ark::core {
 
 /**
- * Owns and populates the C11 `ArkHostAPI` v2.0 bootstrap table and all 6 layered host
- * ModBus service tables (`ark:vfs`, `ark:lifecycle`, `ark:hook`, `ark:binding`,
+ * Owns and populates the C11 `ArkHostAPI` v2.0 bootstrap table and layered host
+ * ModBus service tables (`ark:vfs`, `ark:lifecycle`, `ark:hook`, `ark:binding`, `ark:binding_meta`,
  * `ark:lua_bridge`, `ark:capabilities`), dispatching through `ArkLoader::active_instance()`.
  */
 class HostApiExporter {
@@ -40,6 +41,7 @@ private:
     ArkHostLifecycleAPI host_lifecycle_api_{};
     ArkHostHookAPI host_hook_api_{};
     ArkHostBindingAPI host_binding_api_{};
+    ArkHostBindingMetaAPI host_binding_meta_api_{};
     ArkHostLuaBridgeAPI host_lua_bridge_api_{};
     ArkCapabilitiesAPI capabilities_api_{};
 };

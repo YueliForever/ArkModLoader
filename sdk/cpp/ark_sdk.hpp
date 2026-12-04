@@ -21,6 +21,7 @@
 #include "ark_api.h"
 #include "ark_capabilities_api.h"
 #include "ark_host_binding_api.h"
+#include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
@@ -56,14 +57,21 @@ template <>
 struct ApiTraits<ArkHostHookAPI> {
     static constexpr const char* kModId = ARK_HOST_HOOK_API_MOD_ID;
     static constexpr const char* kName = ARK_HOST_HOOK_API_NAME;
-    static constexpr uint32_t kMinVersion = ARK_HOST_HOOK_API_VERSION;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
 };
 
 template <>
 struct ApiTraits<ArkHostBindingAPI> {
     static constexpr const char* kModId = ARK_HOST_BINDING_API_MOD_ID;
     static constexpr const char* kName = ARK_HOST_BINDING_API_NAME;
-    static constexpr uint32_t kMinVersion = ARK_HOST_BINDING_API_VERSION;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
+};
+
+template <>
+struct ApiTraits<ArkHostBindingMetaAPI> {
+    static constexpr const char* kModId = ARK_HOST_BINDING_META_API_MOD_ID;
+    static constexpr const char* kName = ARK_HOST_BINDING_META_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_HOST_BINDING_META_API_VERSION;
 };
 
 template <>

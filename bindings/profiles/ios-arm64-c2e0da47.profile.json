@@ -1,5 +1,5 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "profile_id": "ios-arm64-c2e0da47",
   "platform": "ios-arm64",
   "arch": "arm64",
@@ -1299,5 +1299,37 @@
       "disabled": true,
       "sites": []
     }
+  },
+  "class_vtable_lengths": {
+    "GameScene": 169,
+    "N7cocos2d4NodeE": 161
+  },
+  "field_type_signatures": {
+    "CocosNodeOffsets.Parent": "void*",
+    "CocosNodeOffsets.RefCount": "uint32",
+    "CocosNodeOffsets.Tag": "int32"
+  },
+  "aot_bridge_requirements": {
+    "CSLoader::createNode": "inline",
+    "ChartCompile::aff_parse": "inline",
+    "ChartCompile::arc_mesh_init": "inline",
+    "ChartCompile::chart_destroy": "inline",
+    "ChartCompile::logic_factory": "inline",
+    "ChartCompile::parse_ast": "inline",
+    "ChartCompile::parse_group": "inline",
+    "ChartCompile::parse_note": "inline",
+    "ChartCompile::parse_statement": "inline",
+    "ChartCompile::render_arctap_ctor": "inline",
+    "ChartCompile::render_factory": "inline",
+    "GameScene::relaunch": "inline",
+    "InputPipeline::continuous_update": "inline",
+    "LogicChart::create": "inline",
+    "PauseLayer::createOverlay": "inline",
+    "SettingsLayerV2::appendPage": "inline",
+    "Song::getAudioPath": "inline",
+    "Song::getJacketPath": "inline",
+    "SongListLayer::updateSongList": "inline",
+    "SongListLayer::~SongListLayer": "inline",
+    "SongSelectionCell::setSong": "inline"
   }
 }

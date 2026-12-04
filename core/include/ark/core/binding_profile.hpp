@@ -45,7 +45,7 @@ struct BindingCodePatchEntry {
 };
 
 /**
- * Runtime Binding Profile (Schema v2).
+ * Runtime Binding Profile (Schemas v2 and v3).
  *
  * Symbol RVAs, 16-byte prologues, and key-addressed code-patch descriptors are selected
  * by platform, architecture and Build-ID. Layouts and platform names are recorded for
@@ -67,6 +67,9 @@ struct BindingProfile {
     std::unordered_map<std::string, uintptr_t> data_rvas;
     std::unordered_map<std::string, std::string> rtti_aliases;
     std::unordered_map<std::string, std::string> platform_symbols;
+    std::unordered_map<std::string, size_t> class_vtable_lengths;
+    std::unordered_map<std::string, std::string> field_type_signatures;
+    std::unordered_map<std::string, std::string> aot_bridge_requirements;
 
     [[nodiscard]] bool matches_target(std::string_view target_platform,
                                       std::string_view target_arch,
@@ -104,6 +107,10 @@ public:
     virtual ~IProfileSource() = default;
     [[nodiscard]] virtual const std::vector<BindingProfile>& embedded_profiles() const = 0;
     [[nodiscard]] virtual const BindingProfile* baseline_profile() const = 0;
+    [[nodiscard]] virtual bool query_class_metadata(const BindingProfile&, std::string_view,
+                                                    ArkBindingClassMetadata&) const {
+        return false;
+    }
 };
 
 using BundledProfileReader = std::function<std::vector<std::pair<std::string, std::string>>()>;

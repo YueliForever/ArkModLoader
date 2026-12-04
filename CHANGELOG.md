@@ -6,6 +6,12 @@
 
 ---
 
+## [2.0.0-alpha] — 2026-12-03
+
+- 双端 AOT 静态桥接采用 ABI v2。Android APK 打包可使用核验过的 Profile 生成独立的 16 KB 对齐 RX/RW 段，iOS 继续读取旧版静态桥接表。
+- ArkBind 统一生成布局、类型化视图字段、反射元数据和打包位点清单。五份内嵌 BindingProfile 迁移到 Schema v3，外部 Schema v2 Profile 继续可用。
+- C-ABI v2.0 新增只读 `ark:binding_meta` 服务，可查询桥接 ABI、位点计数及 ArkBind 类元数据。`ark:hook` 与 `ark:binding` 服务表追加等效查询。
+
 ## [1.5.0-alpha] — 2026-12-02
 
 交付原定 `WP-1.4.0` 全部触屏可用性、语义节点层、自动布局与声明式设置工作包（按需求保留当前内置双 CJK 字体以维持高版本统一字体风格，不做字体瘦身），并新增每 Mod 沙盒化 `require()` 及 `ark.mod_manager` 模块化拆分：

@@ -776,7 +776,7 @@ def main(argv: List[str]) -> int:
     p_pack.add_argument("--keep-source-sprites", action="store_true", help="Keep original loose source PNGs alongside packed atlases")
 
     p_pprof = sub.add_parser("pack-profile")
-    p_pprof.add_argument("--profile", type=Path, required=True, help="Path to Schema v2 *.profile.json")
+    p_pprof.add_argument("--profile", type=Path, required=True, help="Path to Schema v2/v3 *.profile.json")
     p_pprof.add_argument("--facts", type=Path, default=None, help="Optional non-proprietary *.facts.json snapshot")
     p_pprof.add_argument("--out", type=Path, required=True)
     p_pprof.add_argument("--key", type=Path, required=True)

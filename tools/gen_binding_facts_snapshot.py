@@ -86,7 +86,7 @@ def collect_inline_hooked_members() -> set[str]:
 
 
 def collect_declared_rtti_targets() -> Tuple[List[Tuple[str, str]], List[str]]:
-    targets_txt = (ROOT / "bindings" / "game" / "targets.hpp").read_text(encoding="utf-8")
+    targets_txt = (ROOT / "bindings/generated/targets.generated.hpp").read_text(encoding="utf-8")
     m_core = re.search(r"struct CoreTargetNames\s*\{(.*?)\};", targets_txt, re.S)
     core_names: List[Tuple[str, str]] = []
     if m_core:

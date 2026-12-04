@@ -250,6 +250,41 @@ c_api:
         - name: vfunc_count
           type: size_t
     - kind: enum
+      name: ArkAotBridgeKind
+      values:
+        - name: ARK_AOT_BRIDGE_NONE
+          value: "0"
+        - name: ARK_AOT_BRIDGE_MACHO
+          value: "1"
+        - name: ARK_AOT_BRIDGE_ELF
+          value: "2"
+    - kind: struct
+      name: ArkAotBridgeStatus
+      fields:
+        - name: kind
+          type: ArkAotBridgeKind
+        - name: bridge_abi_version
+          type: uint32_t
+        - name: inline_count
+          type: uint32_t
+        - name: gate_count
+          type: uint32_t
+        - name: immediate_count
+          type: uint32_t
+    - kind: struct
+      name: ArkBindingClassMetadata
+      fields:
+        - name: class_id
+          type: uint32_t
+        - name: vtable_length
+          type: uint32_t
+        - name: rtti_name
+          type: "const char*"
+        - name: base_rtti_names
+          type: "const char* const*"
+        - name: base_count
+          type: size_t
+    - kind: enum
       name: ArkHookKind
       values:
         - name: ARK_HOOK_VTABLE_SLOT

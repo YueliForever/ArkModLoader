@@ -1,8 +1,8 @@
-# C-ABI v2.0：宿主内核接口表 (7 表)
+# C-ABI v2.0：宿主内核接口表 (8 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 85 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **8 张接口表 / 89 个 C 方法**。
 
-ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、原生-Lua 桥接与字符串能力表。
+ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。
 
 ## 接口表索引
 
@@ -11,8 +11,9 @@ ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `A
 | [`ArkHostAPI`](#arkhostapi) | `ark_api.h` | core (`ark_get_host_api`) | `2.0` | 18 |
 | [`ArkHostVfsAPI`](#arkhostvfsapi) | `ark_host_vfs_api.h` | `ark:vfs` | `1.2` | 11 |
 | [`ArkHostLifecycleAPI`](#arkhostlifecycleapi) | `ark_host_lifecycle_api.h` | `ark:lifecycle` | `1.0` | 7 |
-| [`ArkHostHookAPI`](#arkhosthookapi) | `ark_host_hook_api.h` | `ark:hook` | `1.0` | 15 |
-| [`ArkHostBindingAPI`](#arkhostbindingapi) | `ark_host_binding_api.h` | `ark:binding` | `1.0` | 7 |
+| [`ArkHostHookAPI`](#arkhosthookapi) | `ark_host_hook_api.h` | `ark:hook` | `1.1` | 16 |
+| [`ArkHostBindingAPI`](#arkhostbindingapi) | `ark_host_binding_api.h` | `ark:binding` | `1.1` | 8 |
+| [`ArkHostBindingMetaAPI`](#arkhostbindingmetaapi) | `ark_host_binding_meta_api.h` | `ark:binding_meta` | `1.0` | 2 |
 | [`ArkHostLuaBridgeAPI`](#arkhostluabridgeapi) | `ark_host_lua_bridge_api.h` | `ark:lua_bridge` | `1.0` | 19 |
 | [`ArkCapabilitiesAPI`](#arkcapabilitiesapi) | `ark_capabilities_api.h` | `ark:capabilities` | `1.0` | 8 |
 
@@ -48,7 +49,7 @@ ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `A
 | `subscribe_binary_event` | `uint64_t` | `const ArkModContext* ctx, const char* topic, ArkModBinaryEventCallback cb, void* user_data` | - |
 | `unsubscribe_binary_event` | `void` | `const ArkModContext* ctx, uint64_t sub_handle` | - |
 
-### `ark_api.h` 枚举定义（9 项）
+### `ark_api.h` 枚举定义（10 项）
 
 #### `enum ArkLogLevel`
 
@@ -104,6 +105,16 @@ typedef enum ArkNetworkMode {
 } ArkNetworkMode;
 ```
 
+#### `enum ArkAotBridgeKind`
+
+```c
+typedef enum ArkAotBridgeKind {
+    ARK_AOT_BRIDGE_NONE = 0,
+    ARK_AOT_BRIDGE_MACHO = 1,
+    ARK_AOT_BRIDGE_ELF = 2,
+} ArkAotBridgeKind;
+```
+
 #### `enum ArkHookKind`
 
 ```c
@@ -156,7 +167,7 @@ typedef enum ArkLuaStability {
 } ArkLuaStability;
 ```
 
-### `ark_api.h` 结构体定义（15 项）
+### `ark_api.h` 结构体定义（17 项）
 
 #### `struct ArkStringView`
 
@@ -197,6 +208,30 @@ typedef struct ArkRttiClassInfo {
     uintptr_t vtable_addr;
     size_t vfunc_count;
 } ArkRttiClassInfo;
+```
+
+#### `struct ArkAotBridgeStatus`
+
+```c
+typedef struct ArkAotBridgeStatus {
+    ArkAotBridgeKind kind;
+    uint32_t bridge_abi_version;
+    uint32_t inline_count;
+    uint32_t gate_count;
+    uint32_t immediate_count;
+} ArkAotBridgeStatus;
+```
+
+#### `struct ArkBindingClassMetadata`
+
+```c
+typedef struct ArkBindingClassMetadata {
+    uint32_t class_id;
+    uint32_t vtable_length;
+    const char* rtti_name;
+    const char* const* base_rtti_names;
+    size_t base_count;
+} ArkBindingClassMetadata;
 ```
 
 #### `struct ArkHookResult`
@@ -447,11 +482,11 @@ typedef struct ArkVfsRewriteRuleSpec {
 ## `ArkHostHookAPI`
 
 - **头文件**：`sdk/c_api/ark_host_hook_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Layered Host Native Hooking, RTTI Discovery & Module Introspection Service (ark:hook)
 - **ModBus 发现**：`host->import_mod_api("ark", "hook", min_ver, &exp)`
 
-### 方法列表（15 项）
+### 方法列表（16 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -470,6 +505,7 @@ typedef struct ArkVfsRewriteRuleSpec {
 | `is_vtable_hooking_available` | `bool` | `void` | - |
 | `is_inline_hooking_available` | `bool` | `void` | - |
 | `is_code_patching_available` | `bool` | `void` | - |
+| `get_aot_bridge_status` | `bool` | `ArkAotBridgeStatus* out_status` | - |
 
 ### `ark_host_hook_api.h` 关键常量宏
 
@@ -477,18 +513,18 @@ typedef struct ArkVfsRewriteRuleSpec {
 | :--- | :--- |
 | `ARK_HOST_HOOK_API_MOD_ID` | `"ark"` |
 | `ARK_HOST_HOOK_API_NAME` | `"hook"` |
-| `ARK_HOST_HOOK_API_VERSION` | `0x00010000u` |
+| `ARK_HOST_HOOK_API_VERSION` | `0x00010001u` |
 
 ---
 
 ## `ArkHostBindingAPI`
 
 - **头文件**：`sdk/c_api/ark_host_binding_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Layered Host Binding Profile Queries & Key-Addressed Code Patches Service (ark:binding)
 - **ModBus 发现**：`host->import_mod_api("ark", "binding", min_ver, &exp)`
 
-### 方法列表（7 项）
+### 方法列表（8 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -499,6 +535,7 @@ typedef struct ArkVfsRewriteRuleSpec {
 | `has_code_patch` | `bool` | `const ArkModContext* ctx, const char* patch_key` | - |
 | `apply_code_patch` | `bool` | `const ArkModContext* ctx, const char* patch_key` | - |
 | `restore_code_patch` | `bool` | `const ArkModContext* ctx, const char* patch_key` | - |
+| `query_class_metadata` | `bool` | `const ArkModContext* ctx, const char* rtti_name, ArkBindingClassMetadata* out_metadata` | - |
 
 ### `ark_host_binding_api.h` 关键常量宏
 
@@ -506,7 +543,31 @@ typedef struct ArkVfsRewriteRuleSpec {
 | :--- | :--- |
 | `ARK_HOST_BINDING_API_MOD_ID` | `"ark"` |
 | `ARK_HOST_BINDING_API_NAME` | `"binding"` |
-| `ARK_HOST_BINDING_API_VERSION` | `0x00010000u` |
+| `ARK_HOST_BINDING_API_VERSION` | `0x00010001u` |
+
+---
+
+## `ArkHostBindingMetaAPI`
+
+- **头文件**：`sdk/c_api/ark_host_binding_meta_api.h`
+- **版本**：`v1.0`
+- **说明**：Read-only binding class and static bridge metadata (ark:binding_meta)
+- **ModBus 发现**：`host->import_mod_api("ark", "binding_meta", min_ver, &exp)`
+
+### 方法列表（2 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `get_aot_bridge_status` | `bool` | `ArkAotBridgeStatus* out_status` | - |
+| `query_class_metadata` | `bool` | `const ArkModContext* ctx, const char* rtti_name, ArkBindingClassMetadata* out_metadata` | - |
+
+### `ark_host_binding_meta_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_HOST_BINDING_META_API_MOD_ID` | `"ark"` |
+| `ARK_HOST_BINDING_META_API_NAME` | `"binding_meta"` |
+| `ARK_HOST_BINDING_META_API_VERSION` | `0x00010000u` |
 
 ---
 

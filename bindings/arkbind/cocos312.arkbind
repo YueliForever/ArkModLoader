@@ -1,0 +1,488 @@
+layout CocosNodeLayout cocos_node {
+    size_t ref_count_offset offset CocosNodeOffsets.RefCount;
+    size_t rotation_3d_offset offset CocosNodeOffsets.Rotation3D;
+    size_t scale_x_offset offset CocosNodeOffsets.ScaleX;
+    size_t scale_y_offset offset CocosNodeOffsets.ScaleY;
+    size_t scale_z_offset offset CocosNodeOffsets.ScaleZ;
+    size_t position_offset offset CocosNodeOffsets.Position;
+    size_t position_z_offset offset CocosNodeOffsets.PositionZ;
+    size_t skew_x_offset offset CocosNodeOffsets.SkewX;
+    size_t skew_y_offset offset CocosNodeOffsets.SkewY;
+    size_t anchor_in_points_offset offset CocosNodeOffsets.AnchorInPoints;
+    size_t anchor_point_offset offset CocosNodeOffsets.AnchorPoint;
+    size_t content_size_offset offset CocosNodeOffsets.ContentSize;
+    size_t children_ptr_offset offset CocosNodeOffsets.ChildrenPtr;
+    size_t parent_offset offset CocosNodeOffsets.Parent;
+    size_t tag_offset offset CocosNodeOffsets.Tag;
+    size_t name_offset offset CocosNodeOffsets.Name;
+    size_t gl_program_state_offset offset CocosNodeOffsets.GLProgramState;
+    size_t visible_offset offset CocosNodeOffsets.Visible;
+    size_t ignore_anchor_point_offset offset CocosNodeOffsets.IgnoreAnchorPoint;
+    size_t displayed_opacity_offset offset CocosNodeOffsets.DisplayedOpacity;
+    size_t real_opacity_offset offset CocosNodeOffsets.RealOpacity;
+    size_t displayed_color_offset offset CocosNodeOffsets.DisplayedColor;
+    size_t real_color_offset offset CocosNodeOffsets.RealColor;
+    size_t cascade_color_offset offset CocosNodeOffsets.CascadeColor;
+    size_t cascade_opacity_offset offset CocosNodeOffsets.CascadeOpacity;
+    size_t camera_mask_offset offset CocosNodeOffsets.CameraMask;
+    size_t expected_slot_count slot CocosNodeSlots.ExpectedSlotCount;
+    size_t set_local_z_order_slot slot CocosNodeSlots.SetLocalZOrder;
+    size_t get_local_z_order_slot slot CocosNodeSlots.GetLocalZOrder;
+    size_t set_global_z_order_slot slot CocosNodeSlots.SetGlobalZOrder;
+    size_t set_scale_x_slot slot CocosNodeSlots.SetScaleX;
+    size_t get_scale_x_slot slot CocosNodeSlots.GetScaleX;
+    size_t set_scale_y_slot slot CocosNodeSlots.SetScaleY;
+    size_t get_scale_y_slot slot CocosNodeSlots.GetScaleY;
+    size_t set_scale_z_slot slot CocosNodeSlots.SetScaleZ;
+    size_t get_scale_z_slot slot CocosNodeSlots.GetScaleZ;
+    size_t set_scale_slot slot CocosNodeSlots.SetScale;
+    size_t set_scale_xy_slot slot CocosNodeSlots.SetScaleXY;
+    size_t set_position_slot slot CocosNodeSlots.SetPosition;
+    size_t set_position_x_slot slot CocosNodeSlots.SetPositionX;
+    size_t get_position_x_slot slot CocosNodeSlots.GetPositionX;
+    size_t set_position_y_slot slot CocosNodeSlots.SetPositionY;
+    size_t get_position_y_slot slot CocosNodeSlots.GetPositionY;
+    size_t set_position_3d_slot slot CocosNodeSlots.SetPosition3D;
+    size_t set_skew_x_slot slot CocosNodeSlots.SetSkewX;
+    size_t get_skew_x_slot slot CocosNodeSlots.GetSkewX;
+    size_t set_skew_y_slot slot CocosNodeSlots.SetSkewY;
+    size_t get_skew_y_slot slot CocosNodeSlots.GetSkewY;
+    size_t set_anchor_point_slot slot CocosNodeSlots.SetAnchorPoint;
+    size_t set_content_size_slot slot CocosNodeSlots.SetContentSize;
+    size_t set_visible_slot slot CocosNodeSlots.SetVisible;
+    size_t is_visible_slot slot CocosNodeSlots.IsVisible;
+    size_t set_rotation_slot slot CocosNodeSlots.SetRotation;
+    size_t get_rotation_slot slot CocosNodeSlots.GetRotation;
+    size_t set_rotation_3d_slot slot CocosNodeSlots.SetRotation3D;
+    size_t get_rotation_3d_slot slot CocosNodeSlots.GetRotation3D;
+    size_t set_ignore_anchor_slot slot CocosNodeSlots.SetIgnoreAnchor;
+    size_t is_ignore_anchor_slot slot CocosNodeSlots.IsIgnoreAnchor;
+    size_t add_child_slot slot CocosNodeSlots.AddChild;
+    size_t add_child_z_order_slot slot CocosNodeSlots.AddChildZOrder;
+    size_t get_child_by_tag_slot slot CocosNodeSlots.GetChildByTag;
+    size_t get_child_by_name_slot slot CocosNodeSlots.GetChildByName;
+    size_t get_children_slot slot CocosNodeSlots.GetChildren;
+    size_t get_children_count_slot slot CocosNodeSlots.GetChildrenCount;
+    size_t get_parent_slot slot CocosNodeSlots.GetParent;
+    size_t remove_from_parent_slot slot CocosNodeSlots.RemoveFromParent;
+    size_t remove_with_cleanup_slot slot CocosNodeSlots.RemoveWithCleanup;
+    size_t remove_child_slot slot CocosNodeSlots.RemoveChild;
+    size_t remove_all_children_slot slot CocosNodeSlots.RemoveAllChildren;
+    size_t remove_all_cleanup_slot slot CocosNodeSlots.RemoveAllCleanup;
+    size_t get_tag_slot slot CocosNodeSlots.GetTag;
+    size_t set_tag_slot slot CocosNodeSlots.SetTag;
+    size_t get_name_slot slot CocosNodeSlots.GetName;
+    size_t set_name_slot slot CocosNodeSlots.SetName;
+    size_t set_gl_program_slot slot GraphicsMediaSignatures.NodeSetGLProgramSlot;
+    size_t on_enter_slot slot CocosNodeSlots.OnEnter;
+    size_t on_enter_trans_finish_slot slot CocosNodeSlots.OnEnterTransFinish;
+    size_t on_exit_slot slot CocosNodeSlots.OnExit;
+    size_t on_exit_trans_start_slot slot CocosNodeSlots.OnExitTransStart;
+    size_t cleanup_slot slot CocosNodeSlots.Cleanup;
+    size_t visit_slot slot CocosNodeSlots.Visit;
+    size_t update_slot slot CocosNodeSlots.Update;
+    size_t set_node_to_parent_transform_slot slot CocosNodeSlots.SetNodeToParentTransform;
+    size_t get_node_to_world_transform_slot slot CocosNodeSlots.GetNodeToWorldTransform;
+    size_t get_opacity_slot slot CocosNodeSlots.GetOpacity;
+    size_t get_displayed_opacity_slot slot CocosNodeSlots.GetDisplayedOpacity;
+    size_t set_opacity_slot slot CocosNodeSlots.SetOpacity;
+    size_t is_cascade_opacity_slot slot CocosNodeSlots.IsCascadeOpacity;
+    size_t set_cascade_opacity_slot slot CocosNodeSlots.SetCascadeOpacity;
+    size_t get_color_slot slot CocosNodeSlots.GetColor;
+    size_t get_displayed_color_slot slot CocosNodeSlots.GetDisplayedColor;
+    size_t set_color_slot slot CocosNodeSlots.SetColor;
+    size_t is_cascade_color_slot slot CocosNodeSlots.IsCascadeColor;
+    size_t set_cascade_color_slot slot CocosNodeSlots.SetCascadeColor;
+    size_t set_camera_mask_slot slot CocosNodeSlots.SetCameraMask;
+    size_t init_slot slot CocosNodeSlots.Init;
+}
+
+layout CocosWidgetLayout cocos_widget {
+    size_t set_enabled_slot slot CocosWidgetSlots.SetEnabled;
+    size_t set_touch_enabled_slot slot CocosWidgetSlots.SetTouchEnabled;
+    size_t is_touch_enabled_slot slot CocosWidgetSlots.IsTouchEnabled;
+    size_t set_swallow_touches_slot slot CocosWidgetSlots.SetSwallowTouches;
+    size_t is_swallow_touches_slot slot CocosWidgetSlots.IsSwallowTouches;
+    size_t create_clone_instance_slot slot CocosWidgetSlots.CreateCloneInstance;
+    size_t copy_special_properties_slot slot CocosWidgetSlots.CopySpecialProperties;
+    size_t enabled_offset offset CocosWidgetSlots.EnabledOffset;
+    size_t ignore_content_adapt_offset offset CocosWidgetSlots.IgnoreContentAdaptOffset;
+    size_t custom_size_width_offset offset CocosWidgetSlots.CustomSizeWidthOffset;
+    size_t custom_size_height_offset offset CocosWidgetSlots.CustomSizeHeightOffset;
+    size_t touch_enabled_offset offset CocosWidgetSlots.TouchEnabledOffset;
+    size_t swallow_touches_offset offset CocosWidgetSlots.SwallowTouchesOffset;
+    size_t text_font_name_offset offset CocosWidgetSlots.TextFontNameOffset;
+    size_t text_font_size_offset offset CocosWidgetSlots.TextFontSizeOffset;
+    size_t text_label_renderer_offset offset CocosWidgetSlots.TextLabelRendererOffset;
+    size_t text_type_offset offset CocosWidgetSlots.TextTypeOffset;
+    size_t button_title_renderer_offset offset CocosWidgetSlots.ButtonTitleRendererOffset;
+    size_t label_current_type_offset offset CocosWidgetSlots.LabelCurrentTypeOffset;
+    size_t label_set_system_font_size_slot slot CocosWidgetSlots.LabelSetSystemFontSizeSlot;
+    size_t label_request_system_font_refresh_slot slot CocosWidgetSlots.LabelRequestSystemFontRefreshSlot;
+    size_t set_clipping_enabled_slot slot CocosLayoutSlots.SetClippingEnabled;
+    size_t is_clipping_enabled_slot slot CocosLayoutSlots.IsClippingEnabled;
+    size_t set_layout_type_slot slot CocosLayoutSlots.SetLayoutType;
+    size_t get_layout_type_slot slot CocosLayoutSlots.GetLayoutType;
+    size_t force_do_layout_slot slot CocosLayoutSlots.ForceDoLayout;
+}
+
+layout DirectorLayout director {
+    size_t open_gl_view_offset offset DirectorOffsets.OpenGLView;
+    size_t running_scene_offset offset DirectorOffsets.RunningScene;
+    size_t next_scene_offset offset DirectorOffsets.NextScene;
+    size_t send_cleanup_to_scene_offset offset DirectorOffsets.SendCleanupToScene;
+    size_t scenes_stack_begin_offset offset DirectorOffsets.ScenesStackBegin;
+    size_t scenes_stack_end_offset offset DirectorOffsets.ScenesStackEnd;
+    size_t expected_slot_count slot DirectorSlots.ExpectedSlotCount;
+    size_t main_loop_slot slot DirectorSlots.MainLoop;
+    size_t scene_alloc_size offset CustomSceneFactorySignatures.SceneAllocSize;
+    size_t start_scene_alloc_size offset CustomSceneFactorySignatures.StartSceneAllocSize;
+    size_t scene_init_slot slot CustomSceneFactorySignatures.SceneInitSlot;
+}
+
+layout GLViewLayout gl_view {
+    size_t expected_slot_count slot GLViewImplSlots.ExpectedSlotCount;
+    size_t get_design_resolution_size_slot slot GLViewImplSlots.GetDesignResolutionSize;
+    size_t handle_touches_begin_slot slot GLViewImplSlots.HandleTouchesBegin;
+    size_t handle_touches_move_slot slot GLViewImplSlots.HandleTouchesMove;
+    size_t handle_touches_end_slot slot GLViewImplSlots.HandleTouchesEnd;
+    size_t handle_touches_cancel_slot slot GLViewImplSlots.HandleTouchesCancel = 0 when profile;
+    size_t surface_width_offset offset GLViewOffsets.SurfaceWidth;
+    size_t surface_height_offset offset GLViewOffsets.SurfaceHeight;
+    size_t design_width_offset offset GLViewOffsets.DesignWidth;
+    size_t design_height_offset offset GLViewOffsets.DesignHeight;
+    size_t viewport_x_offset offset GLViewOffsets.ViewportX;
+    size_t viewport_y_offset offset GLViewOffsets.ViewportY;
+    size_t viewport_width_offset offset GLViewOffsets.ViewportWidth;
+    size_t viewport_height_offset offset GLViewOffsets.ViewportHeight;
+    size_t scale_x_offset offset GLViewOffsets.ScaleX;
+    size_t scale_y_offset offset GLViewOffsets.ScaleY;
+    size_t resolution_policy_offset offset GLViewOffsets.ResolutionPolicy;
+}
+
+layout DrawNodeLayout draw_node {
+    size_t buffer_capacity_offset offset CocosDrawNodeOffsets.BufferCapacity;
+    size_t buffer_count_offset offset CocosDrawNodeOffsets.BufferCount;
+    size_t buffer_ptr_offset offset CocosDrawNodeOffsets.BufferPtr;
+    size_t dirty_offset offset CocosDrawNodeOffsets.Dirty;
+}
+
+layout CameraLayout camera {
+    size_t camera_controller_camera_ptr_offset offset CocosCameraOffsets.CameraControllerCameraPtr;
+    size_t projection_mat4_offset offset CocosCameraOffsets.ProjectionMat4;
+    size_t view_mat4_offset offset CocosCameraOffsets.ViewMat4;
+    size_t view_projection_mat4_offset offset CocosCameraOffsets.ViewProjectionMat4;
+    size_t view_projection_dirty_offset offset CocosCameraOffsets.ViewProjectionDirty;
+    size_t camera_flag_offset offset CocosCameraOffsets.CameraFlag;
+}
+
+class cocos2d::Ref [rtti("N7cocos2d3RefE"), reflect(ro)] {
+    field uint32 refCount @ key("CocosNodeOffsets.RefCount") [ro];
+}
+
+class cocos2d::Node [rtti("N7cocos2d4NodeE"), reflect(ro), vtable_len("CocosNodeSlots.ExpectedSlotCount"), base("N7cocos2d3RefE")] {
+    vslot 6 getLocalZOrder() -> int32 @ key("CocosNodeSlots.GetLocalZOrder");
+    vslot 19 setPosition(const Vec2& position) -> void @ key("CocosNodeSlots.SetPosition");
+    field int32 tag @ key("CocosNodeOffsets.Tag") [ro];
+    field void* parent @ key("CocosNodeOffsets.Parent") [ro];
+}
+
+constants node_abi CocosNodeOffsets guarded {
+    size_t kRefCount = 0x08;
+    size_t kRotation3D = 0x0C;
+    size_t kScaleX = 0x2C;
+    size_t kScaleY = 0x30;
+    size_t kScaleZ = 0x34;
+    size_t kPosition = 0x38;
+    size_t kPositionZ = 0x40;
+    size_t kSkewX = 0x44;
+    size_t kSkewY = 0x48;
+    size_t kAnchorInPoints = 0x4C;
+    size_t kAnchorPoint = 0x54;
+    size_t kContentSize = 0x5C;
+    size_t kChildrenPtr = 0x140;
+    size_t kParent = 0x148;
+    size_t kTag = 0x158;
+    size_t kName = 0x160;
+    size_t kGLProgramState = 0x190;
+    size_t kVisible = 0x1C1;
+    size_t kIgnoreAnchorPoint = 0x1C2;
+    size_t kDisplayedOpacity = 0x1D0;
+    size_t kRealOpacity = 0x1D1;
+    size_t kDisplayedColor = 0x1D2;
+    size_t kRealColor = 0x1D5;
+    size_t kCascadeColor = 0x1D8;
+    size_t kCascadeOpacity = 0x1D9;
+    size_t kCameraMask = 0x1DA;
+}
+
+constants node_abi CocosNodeSlots guarded {
+    size_t kExpectedSlotCount = 161;
+    size_t kSetLocalZOrder = 3;
+    size_t kGetLocalZOrder = 6;
+    size_t kSetGlobalZOrder = 8;
+    size_t kSetScaleX = 10;
+    size_t kGetScaleX = 11;
+    size_t kSetScaleY = 12;
+    size_t kGetScaleY = 13;
+    size_t kSetScaleZ = 14;
+    size_t kGetScaleZ = 15;
+    size_t kSetScale = 16;
+    size_t kSetScaleXY = 18;
+    size_t kSetPosition = 19;
+    size_t kSetPositionX = 23;
+    size_t kGetPositionX = 24;
+    size_t kSetPositionY = 25;
+    size_t kGetPositionY = 26;
+    size_t kSetPosition3D = 27;
+    size_t kSetSkewX = 33;
+    size_t kGetSkewX = 34;
+    size_t kSetSkewY = 35;
+    size_t kGetSkewY = 36;
+    size_t kSetAnchorPoint = 37;
+    size_t kSetContentSize = 40;
+    size_t kSetVisible = 42;
+    size_t kIsVisible = 43;
+    size_t kSetRotation = 44;
+    size_t kGetRotation = 45;
+    size_t kSetRotation3D = 46;
+    size_t kGetRotation3D = 47;
+    size_t kSetIgnoreAnchor = 58;
+    size_t kIsIgnoreAnchor = 60;
+    size_t kAddChild = 61;
+    size_t kAddChildZOrder = 62;
+    size_t kGetChildByTag = 65;
+    size_t kGetChildByName = 66;
+    size_t kGetChildren = 68;
+    size_t kGetChildrenCount = 70;
+    size_t kGetParent = 72;
+    size_t kRemoveFromParent = 74;
+    size_t kRemoveWithCleanup = 75;
+    size_t kRemoveChild = 76;
+    size_t kRemoveAllChildren = 79;
+    size_t kRemoveAllCleanup = 80;
+    size_t kGetTag = 83;
+    size_t kSetTag = 84;
+    size_t kGetName = 85;
+    size_t kSetName = 86;
+    size_t kOnEnter = 96;
+    size_t kOnEnterTransFinish = 97;
+    size_t kOnExit = 98;
+    size_t kOnExitTransStart = 99;
+    size_t kCleanup = 100;
+    size_t kVisit = 103;
+    size_t kUpdate = 119;
+    size_t kSetNodeToParentTransform = 125;
+    size_t kGetNodeToWorldTransform = 130;
+    size_t kGetOpacity = 140;
+    size_t kGetDisplayedOpacity = 141;
+    size_t kSetOpacity = 142;
+    size_t kIsCascadeOpacity = 144;
+    size_t kSetCascadeOpacity = 145;
+    size_t kGetColor = 146;
+    size_t kGetDisplayedColor = 147;
+    size_t kSetColor = 148;
+    size_t kIsCascadeColor = 150;
+    size_t kSetCascadeColor = 151;
+    size_t kSetCameraMask = 154;
+    size_t kInit = 155;
+}
+
+constants node_abi CocosWidgetSlots guarded {
+    size_t kSetEnabled = 171;
+    size_t kSetTouchEnabled = 174;
+    size_t kIsTouchEnabled = 175;
+    size_t kSetSwallowTouches = 176;
+    size_t kIsSwallowTouches = 177;
+    size_t kCreateCloneInstance = 201;
+    size_t kCopySpecialProperties = 202;
+    size_t kEnabledOffset = 0x312;
+    size_t kIgnoreContentAdaptOffset = 0x317;
+    size_t kCustomSizeWidthOffset = 0x32C;
+    size_t kCustomSizeHeightOffset = 0x330;
+    size_t kTouchEnabledOffset = 0x370;
+    size_t kSwallowTouchesOffset = 0x371;
+    size_t kTextFontNameOffset = 0x498;
+    size_t kTextFontSizeOffset = 0x4B0;
+    size_t kTextLabelRendererOffset = 0x4B8;
+    size_t kTextTypeOffset = 0x4C4;
+    size_t kButtonTitleRendererOffset = 0x4A8;
+    size_t kLabelCurrentTypeOffset = 0x2B0;
+    size_t kLabelSetSystemFontSizeSlot = 169;
+    size_t kLabelRequestSystemFontRefreshSlot = 171;
+}
+
+constants node_abi CocosLayoutSlots guarded {
+    size_t kSetClippingEnabled = 204;
+    size_t kIsClippingEnabled = 205;
+    size_t kSetLayoutType = 206;
+    size_t kGetLayoutType = 207;
+    size_t kForceDoLayout = 210;
+}
+
+constants node_abi DirectorOffsets guarded {
+    size_t kOpenGLView = 0xF0;
+    size_t kRunningScene = 0x140;
+    size_t kNextScene = 0x148;
+    size_t kSendCleanupToScene = 0x150;
+    size_t kScenesStackBegin = 0x158;
+    size_t kScenesStackEnd = 0x160;
+}
+
+constants node_abi DirectorSlots guarded {
+    size_t kExpectedSlotCount = 9;
+    size_t kMainLoop = 7;
+}
+
+constants node_abi GLViewImplSlots guarded {
+    size_t kExpectedSlotCount = 33;
+    size_t kGetDesignResolutionSize = 22;
+    size_t kHandleTouchesBegin = 28;
+    size_t kHandleTouchesMove = 29;
+    size_t kHandleTouchesEnd = 30;
+    size_t kHandleTouchesCancel = 31;
+}
+
+constants node_abi GLViewOffsets guarded {
+    size_t kSurfaceWidth = 0x0C;
+    size_t kSurfaceHeight = 0x10;
+    size_t kDesignWidth = 0x14;
+    size_t kDesignHeight = 0x18;
+    size_t kViewportX = 0x1C;
+    size_t kViewportY = 0x20;
+    size_t kViewportWidth = 0x24;
+    size_t kViewportHeight = 0x28;
+    size_t kScaleX = 0x48;
+    size_t kScaleY = 0x4C;
+    size_t kResolutionPolicy = 0x50;
+}
+
+constants node_abi CocosDrawNodeOffsets guarded {
+    size_t kBufferCapacity = 0x2B8;
+    size_t kBufferCount = 0x2BC;
+    size_t kBufferPtr = 0x2C0;
+    size_t kDirty = 0x400;
+}
+
+constants node_abi CocosCameraOffsets guarded {
+    size_t kCameraControllerCameraPtr = 0x2A8;
+    size_t kProjectionMat4 = 0x2A8;
+    size_t kViewMat4 = 0x2E8;
+    size_t kViewProjectionMat4 = 0x368;
+    size_t kViewProjectionDirty = 0x410;
+    size_t kCameraFlag = 0x412;
+}
+
+constants node_abi AudioManagerOffsets guarded {
+    uintptr_t kGameManagerGlobalRva = 0x19EB9A8;
+    size_t    kAudioManagerFieldOffset = 0x10;
+    size_t    kAudioProviderFieldOffset = 0x2C0;
+    size_t    kAudioProviderChannelGroupOff = 0x18;
+    int       kDefaultClickSfxId = 13;
+}
+
+constants node_abi FmodProviderBgmAbi guarded {
+    size_t kChannelVector = 0x38;
+    size_t kChannelRecordSize = 0x10;
+    size_t kChannelInRecord = 0x08;
+    size_t kGetPositionCodeOff = 0x20;
+    size_t kScheduledVoiceVector = 0x20;
+    size_t kScheduledVoiceRecordSize = 0x28;
+    size_t kScheduledVoiceSound = 0x18;
+    size_t kScheduledVoiceChannel = 0x20;
+    uint8_t kGetPositionCode[] = { 0x08,0xa8,0xc3,0xa9,0xff,0x07,0x00,0xb9,0x4a,0x01,0x08,0xcb, 0x3f,0x11,0x8a,0xeb,0xe2,0x01,0x00,0x54,0x08,0x11,0x09,0x8b, 0x00,0x05,0x40,0xf9};
+}
+
+constants node_abi CocosFactorySignatures {
+    symbol kDirectorGetInstance "Director::getInstance";
+    symbol kFileUtilsGetInstance "FileUtils::getInstance";
+    symbol kRefRetain "Ref::retain";
+    symbol kRefRelease "Ref::release";
+    symbol kCSLoaderCreateNode "CSLoader::createNode";
+    symbol kSpriteCreate "Sprite::create";
+    symbol kSpriteSetTexture "Sprite::setTexture(file)";
+    symbol kImageViewLoadTexture "ui::ImageView::loadTexture(file,type)";
+    symbol kShaderCreate "GLProgram::create";
+    symbol kShaderSetFloat "GLProgramState::setUniformFloat";
+    symbol kShaderSetVec2 "GLProgramState::setUniformVec2";
+    symbol kShaderSetVec4 "GLProgramState::setUniformVec4";
+    symbol kVisibleSize "Director::getVisibleSize";
+    symbol kCurrentTimeMs "Game::currentTimeMs";
+    symbol kSettingsRowFactory "SettingsLayerV2::createRow";
+    symbol kSettingsTabContent "SettingsLayerTabContent::create";
+    symbol kTextGetString "ui::Text::getString";
+    symbol kTextSetString "ui::Text::setString";
+    symbol kTextSetFontName "ui::Text::setFontName";
+    symbol kSpriteCreateFile "DeformableSprite::create(file,isFrame)";
+    symbol kWidgetAddTouchListener "ui::Widget::addTouchEventListener";
+    symbol kUiButtonCreate "ui::Button::create";
+    symbol kWidgetAddClickListener "ui::Widget::addClickEventListener";
+    symbol kAudioPlaySfx "AudioManager::playSfx";
+    symbol kDrawNodeCreate "DrawNode::create";
+    symbol kMat4Invert "Mat4::invert";
+    symbol kNodeCreate "Node::create";
+    symbol kCSLoaderGetInstance "CSLoader::getInstance";
+    symbol kClippingNodeCreate "ClippingNode::create";
+    symbol kClippingNodeCreateStencil "ClippingNode::create(stencil)";
+    symbol kUiLayoutCreate "ui::Layout::create";
+    symbol kUiScale9SpriteCreate "ui::Scale9Sprite::create";
+    symbol kUiWidgetClone "ui::Widget::clone";
+    symbol kSprite3DCreate "Sprite3D::create()";
+    symbol kSprite3DCreateFile "Sprite3D::create(modelPath)";
+    symbol kAccelerometerOnSensorChanged "Cocos2dxAccelerometer::onSensorChanged";
+}
+
+view CocosNodeView {
+    uint32_t ref_count = layout().ref_count_offset;
+    RawVec3 rotation_3d = layout().rotation_3d_offset;
+    float scale_x_field = layout().scale_x_offset;
+    float scale_y_field = layout().scale_y_offset;
+    float scale_z_field = layout().scale_z_offset;
+    RawVec2 position_field = layout().position_offset;
+    float position_z_field = layout().position_z_offset;
+    float skew_x_field = layout().skew_x_offset;
+    float skew_y_field = layout().skew_y_offset;
+    RawVec2 anchor_in_points_field = layout().anchor_in_points_offset;
+    RawVec2 anchor_point_field = layout().anchor_point_offset;
+    RawVec2 content_size_field = layout().content_size_offset;
+    void* children_ptr_field = layout().children_ptr_offset;
+    void* parent_field = layout().parent_offset;
+    int32_t tag_field = layout().tag_offset;
+    void* gl_program_state = layout().gl_program_state_offset;
+    uint8_t displayed_opacity_field = layout().displayed_opacity_offset;
+    uint8_t real_opacity_field = layout().real_opacity_offset;
+    RawColor3B displayed_color_field = layout().displayed_color_offset;
+    RawColor3B real_color_field = layout().real_color_offset;
+    uint16_t camera_mask_field = layout().camera_mask_offset;
+}
+
+view GLViewView {
+    float surface_width = layout().surface_width_offset;
+    float surface_height = layout().surface_height_offset;
+    float design_width = layout().design_width_offset;
+    float design_height = layout().design_height_offset;
+    float viewport_x = layout().viewport_x_offset;
+    float viewport_y = layout().viewport_y_offset;
+    float viewport_width = layout().viewport_width_offset;
+    float viewport_height = layout().viewport_height_offset;
+    float scale_x = layout().scale_x_offset;
+    float scale_y = layout().scale_y_offset;
+    int32_t resolution_policy = layout().resolution_policy_offset;
+}
+
+view DirectorView {
+    void* running_scene = layout().running_scene_offset;
+    void* next_scene = layout().next_scene_offset;
+    uint8_t send_cleanup_to_scene = layout().send_cleanup_to_scene_offset;
+    void** scenes_stack_begin = layout().scenes_stack_begin_offset;
+    void** scenes_stack_end = layout().scenes_stack_end_offset;
+}
+
+view CocosTouchView {
+    int32_t id = bindings().gameplay.cocos_touch_id_offset;
+    float point_x = bindings().gameplay.cocos_touch_point_x_offset;
+    float point_y = bindings().gameplay.cocos_touch_point_y_offset;
+}
+
+abi std::string abi_delta(android_libcxx, apple_libcxx) 24 24;
+abi std::function abi_delta(android_libcxx, apple_libcxx) 32 48;

@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: hook
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Layered Host Native Hooking & RTTI ModBus service (`"ark"`, `"hook"`, ADR-004).
     Discovered via `host->import_mod_api("ark", "hook", ARK_HOST_HOOK_API_VERSION, &exp)`.
@@ -28,7 +28,7 @@ c_api:
       value: "\"hook\""
     - kind: macro
       name: ARK_HOST_HOOK_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: api_table
       name: ArkHostHookAPI
       methods:
@@ -77,5 +77,8 @@ c_api:
         - name: is_code_patching_available
           return_type: bool
           params: void
+        - name: get_aot_bridge_status
+          return_type: bool
+          params: "ArkAotBridgeStatus* out_status"
 lua:
   namespaces: []

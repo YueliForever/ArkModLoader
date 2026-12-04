@@ -26,7 +26,21 @@ import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+if __package__:
+    from . import aot_bridge_emitter as emitter
+else:
+    import aot_bridge_emitter as emitter
+
+ARM64_PAGE_SIZE = emitter.ARM64_PAGE_SIZE
+StaticBridgePlan = emitter.StaticBridgePlan
+StaticGateSpec = emitter.StaticGateSpec
+StaticImmSpec = emitter.StaticImmSpec
+StaticInlineSpec = emitter.StaticInlineSpec
+load_static_bridge_plan_from_profile = emitter.load_static_bridge_plan_from_profile
+load_static_bridge_plan_from_profile_dict = emitter.load_static_bridge_plan_from_profile_dict
+relocate_arm64_insn = emitter.relocate_arm64_insn
 
 DEFAULT_AML_BUNDLE_ID = "gem.arc.aml"
 IPA_BUNDLED_PROFILES_SUBDIR = "Frameworks/ark_profiles"
@@ -110,118 +124,16 @@ N_EXT = 0x01
 N_TYPE = 0x0E
 N_SECT = 0x0E
 
-ARM64_PAGE_SIZE = 0x4000  # 16 KB (Apple iOS kernel page size)
 
 # Section flags (Mach-O <mach-o/loader.h>)
 S_REGULAR = 0x0
 S_ATTR_PURE_INSTRUCTIONS = 0x80000000
 S_ATTR_SOME_INSTRUCTIONS = 0x00000400
 
-# AOT Static Bridge ABI constants (must match core/include/ark/core/ios_static_bridge.hpp)
-ARK_STATIC_BRIDGE_MAGIC = 0x424B5241  # "ARKB" little-endian
-ARK_STATIC_BRIDGE_VERSION = 1
-ARK_STATIC_BRIDGE_HEADER_SIZE = 64
-ARK_STATIC_INLINE_ENTRY_SIZE = 24
-ARK_STATIC_GATE_ENTRY_SIZE = 16
-ARK_STATIC_IMM_ENTRY_SIZE = 16
-ARK_STATIC_IMM_MOVZ_W = 1
-ARK_STATIC_IMM_LDR_64 = 2
-
 ARK_TEXT_SEGNAME = "__ARK_TEXT"
 ARK_TEXT_SECTNAME = "__ark_stubs"
 ARK_DATA_SEGNAME = "__ARK_DATA"
 ARK_DATA_SECTNAME = "__ark_bridge"
-
-# Exhaustive set of profile symbols hooked inline by ArkModLoader kernel modules
-# and first-party extensions (keeps hot helper/allocator symbols uninstrumented).
-STATIC_BRIDGE_INLINE_SYMBOLS: Tuple[str, ...] = (
-    # Chart Pipeline (15)
-    "ChartCompile::parse_ast",
-    "ChartCompile::aff_parse",
-    "ChartCompile::ast_destroy",
-    "ChartCompile::chart_destroy",
-    "ChartCompile::parse_statement",
-    "ChartCompile::parse_note",
-    "ChartCompile::parse_group",
-    "ChartCompile::string_split",
-    "ChartCompile::logic_factory",
-    "ChartCompile::get_or_create_arc_group",
-    "ChartCompile::render_factory",
-    "ChartCompile::render_arctap_ctor",
-    "ChartCompile::arc_mesh_init",
-    "ChartCompile::arc_material",
-    "ChartCompile::arctap_position",
-    # Live Catalog (16)
-    "Song::getAffPath",
-    "Song::getJacketPath",
-    "Song::getAudioPath",
-    "Song::getDifficulty",
-    "SongDifficulty::isUnlocked",
-    "Song::isUnlocked",
-    "UserData::isPackOwned",
-    "UserData::isPackOwnedByPtr",
-    "UserData::isSongOwned",
-    "SongSelectionCell::onFavoriteClick",
-    "SongSelectionCell::setSong",
-    "SongListLayer::updateSongList",
-    "SongListLayer::~SongListLayer",
-    "Pack::imagePath",
-    "SongDatabase::packSongs",
-    "SongSelectScene::onPackClick",
-    # Gameplay Module (6)
-    "ScoreState::registerJudge",
-    "ScoreState::registerMiss",
-    "NoteBurstRenderer::emitJudgement",
-    "NoteBurstRenderer::emitSustain",
-    "AudioManager::playSfx",
-    "RenderArcNote::clipMesh",
-    # Gameplay Timing (3)
-    "GameTimeline::updateClock",
-    "GameScene::relaunch",
-    "LogicChart::create",
-    # Input Pipeline (4)
-    "InputPipeline::touch_start",
-    "InputPipeline::touch_move_active",
-    "InputPipeline::continuous_update",
-    "InputPipeline::arctap_hit_check",
-    # Net Service (2)
-    "cocos2d::network::HttpClient::processResponse",
-    "cocos2d::network::HttpClient::send",
-    # Online Sync Isolation (15; HttpClient::send shared above)
-    "ScorePolicy::online_eligible",
-    "ScorePolicy::normal_submit",
-    "ScorePolicy::world_submit",
-    "ScorePolicy::beyond_submit",
-    "ScorePolicy::breached_submit",
-    "ScorePolicy::parallel_submit",
-    "ScorePolicy::linkplay_submit",
-    "ScorePolicy::parallel_linkplay_submit",
-    "ScorePolicy::cloud_scores",
-    "ScorePolicy::cloud_clears",
-    "ResultPanel::build_normal",
-    "ResultPanel::build_alt1",
-    "ResultPanel::build_alt2",
-    "ResultPanel::build_alt3",
-    "ResultPanel::build_alt4",
-    # Storage / Settings Registry (1)
-    "SettingsLayerTabContent::create",
-    # Native Menu (4)
-    "SettingsLayerV2::create",
-    "SettingsLayerV2::addTabTitle",
-    "SettingsLayerV2::appendPage",
-    "PauseLayer::createOverlay",
-    # UI Tree (1)
-    "CSLoader::createNode",
-    # Live Art Extension (1)
-    "Cocos2dxAccelerometer::onSensorChanged",
-)
-
-STATIC_BRIDGE_IMM_DATA_RVAS: Tuple[Tuple[str, int], ...] = (
-    ("NativeMenuOffsets.AutoCalAudioIdxWordRva", ARK_STATIC_IMM_MOVZ_W),
-    ("NativeMenuOffsets.PerfVisualIdxWordRva", ARK_STATIC_IMM_MOVZ_W),
-    ("NativeMenuOffsets.PerfVisualPagePtrWordRva", ARK_STATIC_IMM_LDR_64),
-)
-
 
 @dataclass
 class StaticBridgeInfo:
@@ -398,34 +310,14 @@ def inspect_macho(data: bytes) -> MachOInfo:
     if ARK_DATA_SEGNAME in info.segments and ARK_TEXT_SEGNAME in info.segments:
         t_vm, t_vmsz, _t_fo, _t_fsz = info.segments[ARK_TEXT_SEGNAME]
         d_vm, d_vmsz, d_fo, d_fsz = info.segments[ARK_DATA_SEGNAME]
-        if d_fsz >= ARK_STATIC_BRIDGE_HEADER_SIZE and d_fo + ARK_STATIC_BRIDGE_HEADER_SIZE <= len(data):
-            (
-                magic_b,
-                ver_b,
-                hdr_sz,
-                _flags_b,
-                _in_off,
-                in_cnt,
-                _g_off,
-                g_cnt,
-                _im_off,
-                im_cnt,
-                _text_rva,
-                _text_sz,
-            ) = struct.unpack_from("<12I", data, d_fo)
-            if magic_b == ARK_STATIC_BRIDGE_MAGIC and hdr_sz >= ARK_STATIC_BRIDGE_HEADER_SIZE:
-                info.static_bridge = StaticBridgeInfo(
-                    present=True,
-                    version=ver_b,
-                    inline_count=in_cnt,
-                    gate_count=g_cnt,
-                    imm_count=im_cnt,
-                    text_vmaddr=t_vm,
-                    text_vmsize=t_vmsz,
-                    data_vmaddr=d_vm,
-                    data_vmsize=d_vmsz,
-                    target_uuid=data[d_fo + 48 : d_fo + 64].hex(),
-                )
+        header = emitter.read_bridge_header(data[d_fo : d_fo + d_fsz])
+        if header is not None:
+            version, in_cnt, g_cnt, im_cnt, identity = header
+            info.static_bridge = StaticBridgeInfo(
+                present=True, version=version, inline_count=in_cnt, gate_count=g_cnt,
+                imm_count=im_cnt, text_vmaddr=t_vm, text_vmsize=t_vmsz,
+                data_vmaddr=d_vm, data_vmsize=d_vmsz, target_uuid=identity.hex(),
+            )
 
     return info
 
@@ -554,295 +446,6 @@ def _build_lc_segment_64_single_sect(
 # ARM64 instruction encoder & single-instruction relocator for AOT Static Bridge
 # ---------------------------------------------------------------------------
 
-_ARM64_NOP = 0xD503201F
-_ARM64_STP_X16_X17_PRE = 0xA9BF47F0   # stp x16, x17, [sp, #-16]!
-_ARM64_LDP_X16_X17_POST = 0xA8C147F0  # ldp x16, x17, [sp], #16
-
-
-def _sext(val: int, bits: int) -> int:
-    sign = 1 << (bits - 1)
-    return (val & (sign - 1)) - (val & sign)
-
-
-def _arm64_b(pc: int, target: int) -> int:
-    diff = target - pc
-    if (diff & 3) != 0 or diff < -(1 << 27) or diff >= (1 << 27):
-        raise ValueError(f"ARM64 B target out of +-128MiB range: pc=0x{pc:x} target=0x{target:x}")
-    return 0x14000000 | ((diff >> 2) & 0x03FFFFFF)
-
-
-def _arm64_bl(pc: int, target: int) -> int:
-    diff = target - pc
-    if (diff & 3) != 0 or diff < -(1 << 27) or diff >= (1 << 27):
-        raise ValueError(f"ARM64 BL target out of +-128MiB range: pc=0x{pc:x} target=0x{target:x}")
-    return 0x94000000 | ((diff >> 2) & 0x03FFFFFF)
-
-
-def _arm64_adrp(pc: int, target: int, rd: int) -> int:
-    page_diff = ((target & ~0xFFF) - (pc & ~0xFFF)) >> 12
-    if page_diff < -(1 << 20) or page_diff >= (1 << 20):
-        raise ValueError(f"ARM64 ADRP target out of +-4GiB range: pc=0x{pc:x} target=0x{target:x}")
-    imm21 = page_diff & 0x1FFFFF
-    immlo = imm21 & 0x3
-    immhi = (imm21 >> 2) & 0x7FFFF
-    return 0x90000000 | (immlo << 29) | (immhi << 5) | (rd & 0x1F)
-
-
-def _arm64_add_imm64(rd: int, rn: int, imm12: int) -> int:
-    if not (0 <= imm12 <= 0xFFF):
-        raise ValueError(f"ARM64 ADD imm12 out of range: {imm12}")
-    return 0x91000000 | (imm12 << 10) | ((rn & 0x1F) << 5) | (rd & 0x1F)
-
-
-def _arm64_add_reg32(rd: int, rn: int, rm: int) -> int:
-    return 0x0B000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
-
-
-def _arm64_add_reg64(rd: int, rn: int, rm: int) -> int:
-    return 0x8B000000 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rd & 0x1F)
-
-
-def _arm64_movz_w(rd: int, imm16: int) -> int:
-    return 0x52800000 | ((imm16 & 0xFFFF) << 5) | (rd & 0x1F)
-
-
-def _arm64_movz_x(rd: int, imm16: int) -> int:
-    return 0xD2800000 | ((imm16 & 0xFFFF) << 5) | (rd & 0x1F)
-
-
-def _arm64_ldr_uimm64(rt: int, rn: int, byte_off: int) -> int:
-    if (byte_off & 7) != 0 or not (0 <= byte_off < 32768):
-        raise ValueError(f"ARM64 LDR64 unsigned offset invalid: {byte_off}")
-    return 0xF9400000 | ((byte_off >> 3) << 10) | ((rn & 0x1F) << 5) | (rt & 0x1F)
-
-
-def _arm64_ldr_uimm32(rt: int, rn: int, byte_off: int) -> int:
-    if (byte_off & 3) != 0 or not (0 <= byte_off < 16384):
-        raise ValueError(f"ARM64 LDR32 unsigned offset invalid: {byte_off}")
-    return 0xB9400000 | ((byte_off >> 2) << 10) | ((rn & 0x1F) << 5) | (rt & 0x1F)
-
-
-def _arm64_ldrsw_uimm(rt: int, rn: int, byte_off: int) -> int:
-    if (byte_off & 3) != 0 or not (0 <= byte_off < 16384):
-        raise ValueError(f"ARM64 LDRSW unsigned offset invalid: {byte_off}")
-    return 0xB9800000 | ((byte_off >> 2) << 10) | ((rn & 0x1F) << 5) | (rt & 0x1F)
-
-
-def _arm64_ldr_reg64_lsl3(rt: int, rn: int, rm: int) -> int:
-    return 0xF8607800 | ((rm & 0x1F) << 16) | ((rn & 0x1F) << 5) | (rt & 0x1F)
-
-
-def _arm64_cbz(rt: int, *, is64: bool, is_nz: bool, rel_bytes: int) -> int:
-    if (rel_bytes & 3) != 0 or rel_bytes < -(1 << 20) or rel_bytes >= (1 << 20):
-        raise ValueError(f"ARM64 CBZ/CBNZ offset out of range: {rel_bytes}")
-    op = (0xB4000000 if is64 else 0x34000000) | (0x01000000 if is_nz else 0)
-    return op | (((rel_bytes >> 2) & 0x7FFFF) << 5) | (rt & 0x1F)
-
-
-def _arm64_br(rn: int) -> int:
-    return 0xD61F0000 | ((rn & 0x1F) << 5)
-
-
-def relocate_arm64_insn(orig_word: int, orig_pc: int, stub_pc: int) -> List[int]:
-    """
-    Relocates a single 32-bit ARM64 instruction originally located at `orig_pc` so that it
-    executes equivalently from `stub_pc`, followed by `B (orig_pc + 4)` whenever execution
-    can fall through. Preserves all GP registers and NZCV condition flags.
-    """
-    if orig_word == _ARM64_NOP:
-        return [_arm64_b(stub_pc, orig_pc + 4)]
-
-    # Unconditional B
-    if (orig_word & 0xFC000000) == 0x14000000:
-        target = orig_pc + (_sext(orig_word & 0x03FFFFFF, 26) << 2)
-        return [_arm64_b(stub_pc, target)]
-
-    # Call BL
-    if (orig_word & 0xFC000000) == 0x94000000:
-        target = orig_pc + (_sext(orig_word & 0x03FFFFFF, 26) << 2)
-        return [_arm64_bl(stub_pc, target), _arm64_b(stub_pc + 4, orig_pc + 4)]
-
-    # ADRP Xd, #page
-    if (orig_word & 0x9F000000) == 0x90000000:
-        rd = orig_word & 0x1F
-        imm21 = _sext((((orig_word >> 5) & 0x7FFFF) << 2) | ((orig_word >> 29) & 0x3), 21)
-        target_page = (orig_pc & ~0xFFF) + (imm21 << 12)
-        return [_arm64_adrp(stub_pc, target_page, rd), _arm64_b(stub_pc + 4, orig_pc + 4)]
-
-    # ADR Xd, #offset -> ADRP + ADD
-    if (orig_word & 0x9F000000) == 0x10000000:
-        rd = orig_word & 0x1F
-        imm21 = _sext((((orig_word >> 5) & 0x7FFFF) << 2) | ((orig_word >> 29) & 0x3), 21)
-        target = orig_pc + imm21
-        return [
-            _arm64_adrp(stub_pc, target, rd),
-            _arm64_add_imm64(rd, rd, target & 0xFFF),
-            _arm64_b(stub_pc + 8, orig_pc + 4),
-        ]
-
-    # CBZ / CBNZ
-    if (orig_word & 0x7E000000) == 0x34000000:
-        target = orig_pc + (_sext((orig_word >> 5) & 0x7FFFF, 19) << 2)
-        inv = ((orig_word ^ 0x01000000) & ~(0x7FFFF << 5)) | (2 << 5)
-        return [inv, _arm64_b(stub_pc + 4, target), _arm64_b(stub_pc + 8, orig_pc + 4)]
-
-    # TBZ / TBNZ
-    if (orig_word & 0x7E000000) == 0x36000000:
-        target = orig_pc + (_sext((orig_word >> 5) & 0x3FFF, 14) << 2)
-        inv = ((orig_word ^ 0x01000000) & ~(0x3FFF << 5)) | (2 << 5)
-        return [inv, _arm64_b(stub_pc + 4, target), _arm64_b(stub_pc + 8, orig_pc + 4)]
-
-    # B.cond
-    if (orig_word & 0xFF000010) == 0x54000000:
-        cond = orig_word & 0xF
-        target = orig_pc + (_sext((orig_word >> 5) & 0x7FFFF, 19) << 2)
-        if cond in (0xE, 0xF):
-            return [_arm64_b(stub_pc, target)]
-        inv = (orig_word & ~((0x7FFFF << 5) | 0xF)) | (2 << 5) | (cond ^ 1)
-        return [inv, _arm64_b(stub_pc + 4, target), _arm64_b(stub_pc + 8, orig_pc + 4)]
-
-    # LDR (literal) - GPR only
-    if (orig_word & 0x3B000000) == 0x18000000:
-        is_fp = bool((orig_word >> 26) & 1)
-        opc = (orig_word >> 30) & 3
-        if is_fp or opc == 3:
-            raise ValueError(f"Unsupported FP/PRFM literal load at 0x{orig_pc:x}: 0x{orig_word:08x}")
-        rt = orig_word & 0x1F
-        target = orig_pc + (_sext((orig_word >> 5) & 0x7FFFF, 19) << 2)
-        ldr0 = (
-            _arm64_ldr_uimm32(rt, rt, 0)
-            if opc == 0
-            else (_arm64_ldr_uimm64(rt, rt, 0) if opc == 1 else _arm64_ldrsw_uimm(rt, rt, 0))
-        )
-        return [
-            _arm64_adrp(stub_pc, target, rt),
-            _arm64_add_imm64(rt, rt, target & 0xFFF),
-            ldr0,
-            _arm64_b(stub_pc + 12, orig_pc + 4),
-        ]
-
-    # Non-PC-relative instruction: copy verbatim + branch back to orig_pc + 4
-    return [orig_word, _arm64_b(stub_pc + 4, orig_pc + 4)]
-
-
-@dataclass
-class StaticInlineSpec:
-    name: str
-    target_rva: int
-    expected_bytes: Optional[bytes] = None
-
-
-@dataclass
-class StaticGateSpec:
-    name: str
-    target_rva: int
-    expected_word: int
-    replacement_word: int
-
-
-@dataclass
-class StaticImmSpec:
-    name: str
-    target_rva: int
-    kind: int  # ARK_STATIC_IMM_MOVZ_W or ARK_STATIC_IMM_LDR_64
-
-
-@dataclass
-class StaticBridgePlan:
-    profile_id: str
-    expected_uuid: str
-    inline_targets: List[StaticInlineSpec] = field(default_factory=list)
-    gate_targets: List[StaticGateSpec] = field(default_factory=list)
-    imm_targets: List[StaticImmSpec] = field(default_factory=list)
-
-
-def load_static_bridge_plan_from_profile_dict(
-    prof: Dict[str, Any],
-    *,
-    label: str = "<memory>",
-    inline_symbols: Sequence[str] = STATIC_BRIDGE_INLINE_SYMBOLS,
-) -> StaticBridgePlan:
-    if not str(prof.get("platform", "")).startswith("ios"):
-        raise ValueError(f"Profile {label} is not an iOS profile (platform={prof.get('platform')!r})")
-
-    symbols = prof.get("symbols", {})
-    code_patches = prof.get("code_patches", {})
-    data_rvas = prof.get("data_rvas", {})
-
-    plan = StaticBridgePlan(
-        profile_id=str(prof.get("profile_id", label)),
-        expected_uuid=str(prof.get("build_id", "")).lower(),
-    )
-
-    seen_rvas: Dict[int, str] = {}
-
-    # 1. Code-patch gates (added first so we guarantee zero overlap with inline entries)
-    for patch_name, patch_cfg in sorted(code_patches.items()):
-        if not isinstance(patch_cfg, dict) or patch_cfg.get("disabled"):
-            continue
-        for idx, site in enumerate(patch_cfg.get("sites", [])):
-            sym_name = site.get("symbol", "")
-            sym_cfg = symbols.get(sym_name)
-            if not sym_cfg or sym_cfg.get("disabled"):
-                continue
-            rva = int(sym_cfg["rva"], 16) + int(site.get("word_offset", 0))
-            exp_word = int(site["expected_word"], 16)
-            rep_word = int(site["replacement_word"], 16)
-            if rva in seen_rvas:
-                raise ValueError(f"Static bridge RVA collision at 0x{rva:x}: {patch_name} vs {seen_rvas[rva]}")
-            seen_rvas[rva] = f"gate:{patch_name}[{idx}]"
-            plan.gate_targets.append(StaticGateSpec(f"{patch_name}[{idx}]", rva, exp_word, rep_word))
-
-    # 2. Dynamic immediate relocation words (NativeMenuService)
-    for key, imm_kind in STATIC_BRIDGE_IMM_DATA_RVAS:
-        raw_rva = data_rvas.get(key)
-        if not raw_rva:
-            continue
-        rva = int(raw_rva, 16) if isinstance(raw_rva, str) else int(raw_rva)
-        if rva == 0:
-            continue
-        if rva in seen_rvas:
-            raise ValueError(f"Static bridge RVA collision at 0x{rva:x}: {key} vs {seen_rvas[rva]}")
-        seen_rvas[rva] = f"imm:{key}"
-        plan.imm_targets.append(StaticImmSpec(key, rva, imm_kind))
-
-    # 3. Inline-hookable functions
-    for sym_name in inline_symbols:
-        sym_cfg = symbols.get(sym_name)
-        if not sym_cfg or sym_cfg.get("disabled"):
-            continue
-        rva = int(sym_cfg["rva"], 16)
-        if rva == 0:
-            continue
-        if rva in seen_rvas:
-            # Duplicate alias pointing to the same function RVA is safely deduplicated
-            if seen_rvas[rva].startswith("inline:"):
-                continue
-            raise ValueError(f"Static bridge RVA collision at 0x{rva:x}: {sym_name} vs {seen_rvas[rva]}")
-        exp_hex = sym_cfg.get("bytes", "")
-        exp_bytes = bytes.fromhex(exp_hex) if exp_hex else None
-        seen_rvas[rva] = f"inline:{sym_name}"
-        plan.inline_targets.append(StaticInlineSpec(sym_name, rva, exp_bytes))
-
-    # Sort deterministically by RVA so binary search tables are canonical
-    plan.inline_targets.sort(key=lambda s: s.target_rva)
-    plan.gate_targets.sort(key=lambda s: s.target_rva)
-    plan.imm_targets.sort(key=lambda s: s.target_rva)
-    return plan
-
-
-def load_static_bridge_plan_from_profile(
-    profile_path: Path,
-    inline_symbols: Sequence[str] = STATIC_BRIDGE_INLINE_SYMBOLS,
-) -> StaticBridgePlan:
-    prof = json.loads(profile_path.read_text(encoding="utf-8"))
-    return load_static_bridge_plan_from_profile_dict(
-        prof,
-        label=profile_path.stem,
-        inline_symbols=inline_symbols,
-    )
-
-
 def _auto_adapt_ios_macho(
     macho_bytes: bytes,
     *,
@@ -888,104 +491,6 @@ def find_ios_profile_for_uuid(uuid_hex: str, profiles_dir: Optional[Path] = None
         if str(prof.get("platform", "")).startswith("ios") and str(prof.get("build_id", "")).lower() == target:
             return p
     return None
-
-
-def _emit_inline_dispatch_stub(
-    stub_vm: int,
-    slot_vm: int,
-    orig_word: int,
-    target_vm: int,
-) -> Tuple[List[int], int]:
-    """
-    Emits a zero-clobber race-free indirect inline dispatch stub + orig_trampoline.
-    Returns (instruction_words, trampoline_vmaddr).
-    """
-    words = [
-        _arm64_adrp(stub_vm + 0, slot_vm, 16),
-        _arm64_ldr_uimm64(16, 16, slot_vm & 0xFFF),
-        _arm64_cbz(16, is64=True, is_nz=False, rel_bytes=16),
-        _arm64_ldr_uimm64(16, 16, 0),
-        _arm64_cbz(16, is64=True, is_nz=False, rel_bytes=8),
-        _arm64_br(16),
-    ]
-    tramp_vm = stub_vm + len(words) * 4
-    words.extend(relocate_arm64_insn(orig_word, target_vm, tramp_vm))
-    return words, tramp_vm
-
-
-def _emit_gate_stub(
-    stub_vm: int,
-    flag_vm: int,
-    orig_word: int,
-    repl_word: int,
-    target_vm: int,
-) -> List[int]:
-    """
-    Emits a register- & NZCV-preserving gate stub toggling between relocated orig_word
-    and relocated repl_word based on uint32_t flag at `flag_vm`.
-    """
-    orig_reloc = relocate_arm64_insn(orig_word, target_vm, stub_vm + 20)
-    active_pc = stub_vm + 20 + len(orig_reloc) * 4
-    repl_reloc = relocate_arm64_insn(repl_word, target_vm, active_pc + 4)
-    words = [
-        _ARM64_STP_X16_X17_PRE,
-        _arm64_adrp(stub_vm + 4, flag_vm, 16),
-        _arm64_ldr_uimm32(17, 16, flag_vm & 0xFFF),
-        _arm64_cbz(17, is64=False, is_nz=True, rel_bytes=active_pc - (stub_vm + 12)),
-        _ARM64_LDP_X16_X17_POST,
-        *orig_reloc,
-        _ARM64_LDP_X16_X17_POST,
-        *repl_reloc,
-    ]
-    return words
-
-
-def _emit_imm_stub(
-    stub_vm: int,
-    delta_vm: int,
-    base_word: int,
-    kind: int,
-    target_vm: int,
-) -> List[int]:
-    """
-    Emits a register- & NZCV-preserving dynamic immediate stub computing base_imm + delta
-    from int32_t delta at `delta_vm`.
-    """
-    if kind == ARK_STATIC_IMM_MOVZ_W:
-        if (base_word & 0xFFE00000) != 0x52800000:
-            raise ValueError(f"Expected MOVZ Wd, #imm16 at 0x{target_vm:x}, got 0x{base_word:08x}")
-        rd = base_word & 0x1F
-        base_imm = (base_word >> 5) & 0xFFFF
-        if rd in (16, 17, 31):
-            raise ValueError(f"Unsupported MOVZ destination register w{rd} at 0x{target_vm:x}")
-        return [
-            _ARM64_STP_X16_X17_PRE,
-            _arm64_adrp(stub_vm + 4, delta_vm, 16),
-            _arm64_ldr_uimm32(17, 16, delta_vm & 0xFFF),
-            _arm64_movz_w(16, base_imm),
-            _arm64_add_reg32(rd, 16, 17),
-            _ARM64_LDP_X16_X17_POST,
-            _arm64_b(stub_vm + 24, target_vm + 4),
-        ]
-    if kind == ARK_STATIC_IMM_LDR_64:
-        if (base_word & 0xFFC00000) != 0xF9400000:
-            raise ValueError(f"Expected LDR Xd, [Xn, #imm12*8] at 0x{target_vm:x}, got 0x{base_word:08x}")
-        rd = base_word & 0x1F
-        rn = (base_word >> 5) & 0x1F
-        base_imm = (base_word >> 10) & 0xFFF
-        if rd in (16, 17, 31) or rn in (16, 17, 31):
-            raise ValueError(f"Unsupported LDR64 registers rd=x{rd}, rn=x{rn} at 0x{target_vm:x}")
-        return [
-            _ARM64_STP_X16_X17_PRE,
-            _arm64_adrp(stub_vm + 4, delta_vm, 16),
-            _arm64_ldrsw_uimm(17, 16, delta_vm & 0xFFF),
-            _arm64_movz_x(16, base_imm),
-            _arm64_add_reg64(16, 16, 17),
-            _arm64_ldr_reg64_lsl3(rd, rn, 16),
-            _ARM64_LDP_X16_X17_POST,
-            _arm64_b(stub_vm + 28, target_vm + 4),
-        ]
-    raise ValueError(f"Unknown StaticImmKind={kind} at 0x{target_vm:x}")
 
 
 def _shift_linkedit_load_command(cmd: int, blob: bytes, old_le_fo: int, delta: int) -> bytes:
@@ -1105,154 +610,21 @@ def inject_static_bridge_into_macho(
                 )
         return struct.unpack_from("<I", buf, fo)[0]
 
-    inline_orig_words: List[int] = []
-    for sp in plan.inline_targets:
-        inline_orig_words.append(_read_text_word(sp.target_rva, sp.name, sp.expected_bytes))
-
-    gate_orig_words: List[int] = []
-    for gp in plan.gate_targets:
-        w = _read_text_word(gp.target_rva, gp.name)
-        if w != gp.expected_word:
-            raise ValueError(
-                f"Gate word mismatch at 0x{gp.target_rva:x} ({gp.name}): "
-                f"expected 0x{gp.expected_word:08x}, found 0x{w:08x}"
-            )
-        gate_orig_words.append(w)
-
-    imm_base_words: List[int] = []
-    for ip in plan.imm_targets:
-        w = _read_text_word(ip.target_rva, ip.name)
-        imm_base_words.append(w)
-
-    # Compute deterministic __ARK_DATA internal table offsets (all 8-byte aligned)
-    inline_off = ARK_STATIC_BRIDGE_HEADER_SIZE
-    gate_off = inline_off + len(plan.inline_targets) * ARK_STATIC_INLINE_ENTRY_SIZE
-    imm_off = gate_off + len(plan.gate_targets) * ARK_STATIC_GATE_ENTRY_SIZE
-    data_used_size = imm_off + len(plan.imm_targets) * ARK_STATIC_IMM_ENTRY_SIZE
-    ark_data_seg_size = _align_up(max(data_used_size, 1), ARM64_PAGE_SIZE)
-
+    try:
+        uuid = bytes.fromhex(info.uuid)
+    except ValueError as exc:
+        raise ValueError("Mach-O has an invalid UUID") from exc
+    if len(uuid) != 16:
+        raise ValueError("Mach-O requires a 16-byte UUID for static bridging")
     ark_text_vmaddr = le_vmaddr
     ark_text_fileoff = le_fileoff
-
-    def _emit_all_stubs(ark_data_vmaddr: int) -> Tuple[bytes, List[int], List[int], List[int], List[int]]:
-        """
-        Emits all __ARK_TEXT stubs targeting `ark_data_vmaddr`.
-        Returns (stub_bytes, inline_stub_vms, inline_tramp_vms, gate_stub_vms, imm_stub_vms).
-        """
-        out_words: List[int] = []
-        inline_stub_vms: List[int] = []
-        inline_tramp_vms: List[int] = []
-        gate_stub_vms: List[int] = []
-        imm_stub_vms: List[int] = []
-
-        for idx, sp in enumerate(plan.inline_targets):
-            stub_vm = ark_text_vmaddr + len(out_words) * 4
-            slot_vm = ark_data_vmaddr + inline_off + idx * ARK_STATIC_INLINE_ENTRY_SIZE
-            words, tramp_vm = _emit_inline_dispatch_stub(
-                stub_vm, slot_vm, inline_orig_words[idx], text_vmaddr + sp.target_rva
-            )
-            inline_stub_vms.append(stub_vm)
-            inline_tramp_vms.append(tramp_vm)
-            out_words.extend(words)
-
-        for idx, gp in enumerate(plan.gate_targets):
-            stub_vm = ark_text_vmaddr + len(out_words) * 4
-            flag_vm = ark_data_vmaddr + gate_off + idx * ARK_STATIC_GATE_ENTRY_SIZE
-            words = _emit_gate_stub(
-                stub_vm, flag_vm, gate_orig_words[idx], gp.replacement_word, text_vmaddr + gp.target_rva
-            )
-            gate_stub_vms.append(stub_vm)
-            out_words.extend(words)
-
-        for idx, ip in enumerate(plan.imm_targets):
-            stub_vm = ark_text_vmaddr + len(out_words) * 4
-            delta_vm = ark_data_vmaddr + imm_off + idx * ARK_STATIC_IMM_ENTRY_SIZE
-            words = _emit_imm_stub(
-                stub_vm, delta_vm, imm_base_words[idx], ip.kind, text_vmaddr + ip.target_rva
-            )
-            imm_stub_vms.append(stub_vm)
-            out_words.extend(words)
-
-        return struct.pack(f"<{len(out_words)}I", *out_words), inline_stub_vms, inline_tramp_vms, gate_stub_vms, imm_stub_vms
-
-    # Two-pass emission: pass 1 computes exact __ARK_TEXT size; pass 2 binds true __ARK_DATA vmaddr.
-    stub_pass1, *_ = _emit_all_stubs(ark_text_vmaddr + ARM64_PAGE_SIZE)
-    ark_text_seg_size = _align_up(max(len(stub_pass1), 1), ARM64_PAGE_SIZE)
+    payload = emitter.emit_bridge(plan, _read_text_word, text_vmaddr, ark_text_vmaddr, uuid, emitter.ARK_STATIC_BRIDGE_MACHO)
+    ark_text_padded, ark_data_padded = payload.text, payload.data
+    ark_text_seg_size, ark_data_seg_size = len(payload.text), len(payload.data)
     ark_data_vmaddr = ark_text_vmaddr + ark_text_seg_size
     ark_data_fileoff = ark_text_fileoff + ark_text_seg_size
-
-    stub_bytes, inline_stub_vms, inline_tramp_vms, gate_stub_vms, imm_stub_vms = _emit_all_stubs(ark_data_vmaddr)
-    if len(stub_bytes) != len(stub_pass1):
-        raise RuntimeError("Internal static bridge layout mismatch between pass 1 and pass 2")
-
-    # Build __ARK_DATA payload (header + inline + gate + imm tables)
-    uuid_raw = bytes.fromhex(info.uuid) if len(info.uuid) == 32 else (b"\x00" * 16)
-    data_blob = bytearray()
-    data_blob.extend(
-        struct.pack(
-            "<12I16s",
-            ARK_STATIC_BRIDGE_MAGIC,
-            ARK_STATIC_BRIDGE_VERSION,
-            ARK_STATIC_BRIDGE_HEADER_SIZE,
-            0,  # flags
-            inline_off,
-            len(plan.inline_targets),
-            gate_off,
-            len(plan.gate_targets),
-            imm_off,
-            len(plan.imm_targets),
-            ark_text_vmaddr - text_vmaddr,
-            ark_text_seg_size,
-            uuid_raw,
-        )
-    )
-    for idx, sp in enumerate(plan.inline_targets):
-        data_blob.extend(
-            struct.pack(
-                "<QIIII",
-                0,  # head_slot_ptr = NULL (transparent passthrough until hooked)
-                sp.target_rva,
-                inline_tramp_vms[idx] - text_vmaddr,
-                inline_orig_words[idx],
-                0,
-            )
-        )
-    for idx, gp in enumerate(plan.gate_targets):
-        data_blob.extend(
-            struct.pack(
-                "<IIII",
-                0,  # active_flag = 0 (stock behavior until enabled)
-                gp.target_rva,
-                gate_orig_words[idx],
-                gp.replacement_word,
-            )
-        )
-    for idx, ip in enumerate(plan.imm_targets):
-        data_blob.extend(
-            struct.pack(
-                "<iIII",
-                0,  # delta = 0 (stock immediate until relocated)
-                ip.target_rva,
-                imm_base_words[idx],
-                ip.kind,
-            )
-        )
-    if len(data_blob) != data_used_size:
-        raise RuntimeError("Internal __ARK_DATA size accounting mismatch")
-
-    ark_text_padded = stub_bytes + b"\x00" * (ark_text_seg_size - len(stub_bytes))
-    ark_data_padded = bytes(data_blob) + b"\x00" * (ark_data_seg_size - len(data_blob))
-
-    # Patch the first 4 bytes at every target RVA in __TEXT to `B stub`
-    for idx, sp in enumerate(plan.inline_targets):
-        b_insn = _arm64_b(text_vmaddr + sp.target_rva, inline_stub_vms[idx])
-        struct.pack_into("<I", buf, text_fileoff + sp.target_rva, b_insn)
-    for idx, gp in enumerate(plan.gate_targets):
-        b_insn = _arm64_b(text_vmaddr + gp.target_rva, gate_stub_vms[idx])
-        struct.pack_into("<I", buf, text_fileoff + gp.target_rva, b_insn)
-    for idx, ip in enumerate(plan.imm_targets):
-        b_insn = _arm64_b(text_vmaddr + ip.target_rva, imm_stub_vms[idx])
-        struct.pack_into("<I", buf, text_fileoff + ip.target_rva, b_insn)
+    for rva, branch in payload.branches.items():
+        struct.pack_into("<I", buf, text_fileoff + rva, branch)
 
     # Shift __LINKEDIT and all load commands referencing file offsets inside __LINKEDIT
     delta = ark_text_seg_size + ark_data_seg_size
@@ -1264,7 +636,7 @@ def inject_static_bridge_into_macho(
         vmsize=ark_text_seg_size,
         fileoff=ark_text_fileoff,
         filesize=ark_text_seg_size,
-        sect_size=len(stub_bytes),
+        sect_size=payload.text_used,
         maxprot=5,   # VM_PROT_READ | VM_PROT_EXECUTE
         initprot=5,  # VM_PROT_READ | VM_PROT_EXECUTE
         sect_align_log2=4,
@@ -1277,7 +649,7 @@ def inject_static_bridge_into_macho(
         vmsize=ark_data_seg_size,
         fileoff=ark_data_fileoff,
         filesize=ark_data_seg_size,
-        sect_size=data_used_size,
+        sect_size=payload.data_used,
         maxprot=3,   # VM_PROT_READ | VM_PROT_WRITE
         initprot=3,  # VM_PROT_READ | VM_PROT_WRITE
         sect_align_log2=3,

@@ -41,9 +41,7 @@ class AudioProviderView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] void* channel_group() const noexcept {
-        return read<void*>(bindings().audio.audio_provider_channel_group_offset);
-    }
+#include "generated/views/AudioProviderView.generated.hpp"
     [[nodiscard]] void* bgm_channel_vector_ptr() const noexcept {
         return at<uint8_t>(bindings().audio.fmod_channel_vector_offset);
     }
@@ -117,7 +115,7 @@ class PackView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] uint32_t ordinal() const noexcept { return read<uint32_t>(bindings().live_catalog.pack_ordinal_offset); }
+#include "generated/views/PackView.generated.hpp"
     void set_ordinal(uint32_t v) const noexcept { write<uint32_t>(bindings().live_catalog.pack_ordinal_offset, v); }
     [[nodiscard]] GameStdString* id_ptr() const noexcept {
         return at<GameStdString>(bindings().live_catalog.pack_id_offset);
@@ -131,16 +129,13 @@ class SongDifficultyView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] void* unlock_ptr() const noexcept { return read<void*>(bindings().live_catalog.diff_unlock_ptr_offset); }
+#include "generated/views/SongDifficultyView.generated.hpp"
     void set_unlock_ptr(void* p) const noexcept { write<void*>(bindings().live_catalog.diff_unlock_ptr_offset, p); }
     [[nodiscard]] GameStdString* bg_ptr() const noexcept {
         return at<GameStdString>(bindings().live_catalog.diff_bg_offset);
     }
     [[nodiscard]] GameStdString* bg_inverse_ptr() const noexcept {
         return at<GameStdString>(bindings().live_catalog.diff_bg_inverse_offset);
-    }
-    [[nodiscard]] int32_t rating_class() const noexcept {
-        return read<int32_t>(bindings().live_catalog.diff_rating_class_offset);
     }
     void set_rating_class(int32_t v) const noexcept {
         write<int32_t>(bindings().live_catalog.diff_rating_class_offset, v);
@@ -160,7 +155,7 @@ public:
     [[nodiscard]] std::optional<std::string_view> song_select_id_view() const noexcept {
         return detail::read_game_string_view(ptr_, bindings().song_select.song_id_string_offset, 256);
     }
-    [[nodiscard]] int32_t idx() const noexcept { return read<int32_t>(bindings().live_catalog.song_idx_offset); }
+#include "generated/views/SongView.generated.hpp"
     void set_idx(int32_t v) const noexcept { write<int32_t>(bindings().live_catalog.song_idx_offset, v); }
     [[nodiscard]] GameStdString* bg_ptr() const noexcept {
         return at<GameStdString>(bindings().live_catalog.song_bg_offset);
@@ -215,9 +210,7 @@ class SongListLayerView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
-    [[nodiscard]] void* state_handle() const noexcept {
-        return read<void*>(bindings().live_catalog.song_list_state_handle_offset);
-    }
+#include "generated/views/SongListLayerView.generated.hpp"
     [[nodiscard]] PackView selected_pack() const noexcept {
         const void* handle = state_handle();
         if (!handle) return PackView(nullptr, bindings());
@@ -232,14 +225,9 @@ class SongSelectionCellView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
-    [[nodiscard]] int32_t rating_class() const noexcept {
-        return read<int32_t>(bindings().live_catalog.cell_rating_class_offset);
-    }
+#include "generated/views/SongSelectionCellView.generated.hpp"
     [[nodiscard]] SongView song() const noexcept {
         return SongView(read<void*>(bindings().live_catalog.cell_song_ptr_offset), bindings());
-    }
-    [[nodiscard]] uint8_t flag_locked() const noexcept {
-        return read<uint8_t>(bindings().live_catalog.cell_flag_locked_offset);
     }
     void set_flag_locked(uint8_t v) const noexcept {
         write<uint8_t>(bindings().live_catalog.cell_flag_locked_offset, v);
@@ -262,9 +250,7 @@ public:
     [[nodiscard]] SongView selected_song() const noexcept {
         return SongView(read<void*>(bindings().song_select.selected_song_ptr_offset), bindings());
     }
-    [[nodiscard]] int32_t selected_difficulty() const noexcept {
-        return read<int32_t>(bindings().song_select.selected_difficulty_offset);
-    }
+#include "generated/views/SongSelectSceneView.generated.hpp"
 
     void select_song_vcall(void* song, int32_t diff, bool preview) const {
         if (auto fn = vslot<void (*)(void*, void*, int32_t, bool)>(bindings().song_select.select_song_slot)) {
@@ -283,7 +269,7 @@ class ScoreManagerView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] void* db() const noexcept { return read<void*>(bindings().online_isolation.score_manager_db_offset); }
+#include "generated/views/ScoreManagerView.generated.hpp"
     [[nodiscard]] void* scores_vec_ptr() const noexcept {
         return at<uint8_t>(bindings().online_isolation.score_manager_scores_vec_offset);
     }
@@ -418,9 +404,7 @@ public:
     [[nodiscard]] std::optional<std::string_view> song_id_view() const noexcept {
         return detail::read_game_string_view(ptr_, bindings().online_isolation.result_data_song_id_offset, 256);
     }
-    [[nodiscard]] uint8_t not_saved() const noexcept {
-        return read<uint8_t>(bindings().online_isolation.result_data_not_saved_offset);
-    }
+#include "generated/views/ResultDataView.generated.hpp"
     void set_not_saved(uint8_t v) const noexcept {
         write<uint8_t>(bindings().online_isolation.result_data_not_saved_offset, v);
     }
@@ -448,9 +432,7 @@ class HttpRequestView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] int32_t request_type() const noexcept {
-        return read<int32_t>(bindings().http_client.request_type_offset);
-    }
+#include "generated/views/HttpRequestView.generated.hpp"
     [[nodiscard]] GameStdString* url_ptr() const noexcept {
         return at<GameStdString>(bindings().http_client.request_url_offset);
     }
@@ -469,9 +451,7 @@ public:
     [[nodiscard]] bool succeed() const noexcept {
         return read<uint8_t>(bindings().http_client.response_succeed_offset) != 0;
     }
-    [[nodiscard]] int64_t response_code() const noexcept {
-        return read<int64_t>(bindings().http_client.response_code_offset);
-    }
+#include "generated/views/HttpResponseView.generated.hpp"
 };
 
 class StoryEntryView : public NativeViewBase {
@@ -490,7 +470,7 @@ class VNSceneView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
-    [[nodiscard]] void* script_ptr() const noexcept { return read<void*>(bindings().story.vn_scene_script_ptr_offset); }
+#include "generated/views/VNSceneView.generated.hpp"
     [[nodiscard]] StoryEntryView entry() const noexcept {
         return StoryEntryView(read<void*>(bindings().story.vn_scene_entry_ptr_offset), bindings());
     }

@@ -226,7 +226,7 @@ def _check_binary_abi(so_path: pathlib.Path, require_so: bool, errors: List[str]
 
     # 1b. RTTI targets
     data = so_path.read_bytes()
-    targets_txt = (ROOT / "bindings/game/targets.hpp").read_text(encoding="utf-8")
+    targets_txt = (ROOT / "bindings/generated/targets.generated.hpp").read_text(encoding="utf-8")
     m_core = re.search(r"struct CoreTargetNames\s*\{(.*?)\};", targets_txt, re.S)
     core_names = [
         (k, v)
@@ -322,6 +322,7 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
         "ark_host_lifecycle_api.h",
         "ark_host_hook_api.h",
         "ark_host_binding_api.h",
+        "ark_host_binding_meta_api.h",
         "ark_host_lua_bridge_api.h",
         "ark_capabilities_api.h",
     )
@@ -347,7 +348,8 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
         ("HostApiExporter / ArkLoader missing layered host ModBus exports",
          all(tok in exporter_cpp for tok in (
              "ARK_HOST_VFS_API_NAME", "ARK_HOST_LIFECYCLE_API_NAME", "ARK_HOST_HOOK_API_NAME",
-             "ARK_HOST_BINDING_API_NAME", "ARK_HOST_LUA_BRIDGE_API_NAME", "ARK_CAPABILITIES_API_NAME",
+             "ARK_HOST_BINDING_API_NAME", "ARK_HOST_BINDING_META_API_NAME",
+             "ARK_HOST_LUA_BRIDGE_API_NAME", "ARK_CAPABILITIES_API_NAME",
          )) and "export_layered_tables(" in loader_cpp),
         ("ModManifest missing extensible capability_ids & version helpers",
          all(tok in manifest_hpp for tok in (
@@ -360,7 +362,7 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
         if not cond:
             fail(errors, label)
     if len(errors) == before:
-        ok("C-ABI v2.0 convergence & ark_sdk_cpp (ADR-005): 18-method ArkHostAPI, 6 layered ModBus tables & C++20 SDK verified")
+        ok("C-ABI v2.0 convergence & ark_sdk_cpp (ADR-005): 18-method ArkHostAPI, 7 layered ModBus tables & C++20 SDK verified")
 
     # 4. First-party C-ABI dogfooding & Manifest v3 unified loader
     before = len(errors)
@@ -997,9 +999,9 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
     # 1. Typed Native Views & 100% profile layout consumption
     before = len(errors)
     mod_cmake = (ROOT / "cmake/runtime_modules.cmake").read_text(encoding="utf-8")
-    targets_txt = (ROOT / "bindings/game/targets.hpp").read_text(encoding="utf-8")
-    node_abi_txt = (ROOT / "bindings/cocos312/node_abi.hpp").read_text(encoding="utf-8")
-    resolved_cpp = (ROOT / "bindings/game/resolved_bindings.cpp").read_text(encoding="utf-8")
+    targets_txt = (ROOT / "bindings/generated/targets.generated.hpp").read_text(encoding="utf-8")
+    node_abi_txt = (ROOT / "bindings/generated/node_abi.generated.hpp").read_text(encoding="utf-8")
+    resolved_cpp = (ROOT / "bindings/generated/resolved_bindings.generated.cpp").read_text(encoding="utf-8")
 
     guard_macro = "ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS"
     if f"{guard_macro}=1" not in mod_cmake or f"#ifndef {guard_macro}" not in targets_txt or f"#ifndef {guard_macro}" not in node_abi_txt:
@@ -1389,7 +1391,7 @@ def audit_domain_generated_artifacts_and_hygiene(so_path: pathlib.Path, errors: 
     if "check_generated_artifacts.py" not in ci_yml:
         fail(errors, ".github/workflows/ci.yml missing tools/check_generated_artifacts.py step")
     if len(errors) == before:
-        ok("Schemas, SBOM & generated artifacts: 5 Draft 2020-12 schemas, SBOM SHA-256, REPO_METRICS & 9-gate drift checker verified")
+        ok("Schemas, SBOM & generated artifacts: 5 Draft 2020-12 schemas, SBOM SHA-256, REPO_METRICS & 10-gate drift checker verified")
 
     # 2. Vendor hygiene (third_party/{lua54,monocypher,miniz})
     before = len(errors)

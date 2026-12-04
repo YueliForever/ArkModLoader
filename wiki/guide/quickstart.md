@@ -39,6 +39,7 @@ python tools/test_tools_suite.py
 
 ::: tip 修改单源文件后的同步命令
 - 修改 `runtime/**/module.yaml` 后：`python tools/gen_module_topology.py`
+- 修改 `bindings/arkbind/*.arkbind` 后：`python tools/arkbind_codegen.py`（若需同步更新 Schema v3 Profile 元数据，运行 `python tools/migrate_binding_profile_v3.py --in-place`）
 - 修改 `sdk/idl/*.yaml` 后：`python tools/sdk_idl.py`（并运行 `python wiki/scripts/sync_api_docs.py` 同步 Wiki）
 - 增删测试、清单或 Schema 后：`python tools/gen_repo_stats.py` 与 `python tools/gen_api_binding_cost_graph.py`
 :::
@@ -122,17 +123,19 @@ python tools/patcher/ark_patcher.py verify-extension build/android-arm64/libark_
 python tools/patcher/ark_patcher.py inspect <input.apk>
 
 # 注入 libarkloader.so（默认将包名改为 gem.arc.aml / 国服 gem.arc.aml.cn 以免覆盖官方原包；
+# 默认 --aot-bridge auto：当匹配已核验或 --auto-adapt 生成的 Profile 时注入 16KB 对齐 RX/RW 静态桥接段，可选 on / off；
 # 仅在 --mod-so 包含 libark_updater_ext.so 时才会自动注入 REQUEST_INSTALL_PACKAGES 与 ArkApkUpdater DEX）
 python tools/patcher/ark_patcher.py patch `
   --apk <input.apk> `
   --loader build/android-arm64/libarkloader.so `
+  --aot-bridge auto `
   --out build/out-patched.apk `
   --keystore <debug.keystore> --alias androiddebugkey --pass android
 ```
 
 > 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`1.5.0-alpha`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`2.0.0-alpha`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -217,7 +220,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --mod-dylib build/ios-arm64-cross/libark_replay_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_diagnostics_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_updater_ext.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-1.5.0-alpha-full-unsigned.ipa
+  --out build/Arcaea-7.3.1-ArkModLoader-2.0.0-alpha-full-unsigned.ipa
 ```
 
 3. **重签与真机安装**：

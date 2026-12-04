@@ -2,8 +2,8 @@
 """
 ArkModLoader Runtime Binding Profile Generator & C++ Embedded Bundle Packer (M7.10).
 
-Checks the baseline Schema v2 JSON against the binding IDs and layout metadata in
-`bindings/game/targets.hpp` and `bindings/cocos312/node_abi.hpp`. Packs all
+Checks the baseline Schema v3 JSON against the ArkBind-generated binding IDs
+and layout metadata in `bindings/generated/`. Packs all
 `bindings/profiles/*.profile.json` files into a C++ header at build time so
 `BindingProfileLoader` ships with embedded defaults while accepting external
 hot-update JSON overrides at runtime.
@@ -24,9 +24,11 @@ import struct
 import sys
 from typing import Dict, List, Tuple
 
+from migrate_binding_profile_v3 import migrate_profile
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TARGETS_HPP = ROOT / "bindings" / "game" / "targets.hpp"
-NODE_ABI_HPP = ROOT / "bindings" / "cocos312" / "node_abi.hpp"
+TARGETS_HPP = ROOT / "bindings/generated/targets.generated.hpp"
+NODE_ABI_HPP = ROOT / "bindings/generated/node_abi.generated.hpp"
 PROFILES_DIR = ROOT / "bindings" / "profiles"
 DEFAULT_PROFILE_JSON = PROFILES_DIR / "android-arm64-74c3213a.profile.json"
 
@@ -248,7 +250,7 @@ def build_baseline_profile() -> dict:
         "fmod_lib": "libfmod.so",
     }
 
-    return {
+    return migrate_profile({
         "schema_version": 2,
         "profile_id": "android-arm64-74c3213a",
         "platform": "android-arm64",
@@ -262,7 +264,7 @@ def build_baseline_profile() -> dict:
         "data_rvas": dict(sorted(data_rvas.items())),
         "symbols": dict(sorted(symbols.items())),
         "code_patches": dict(sorted(code_patches.items())),
-    }
+    })
 
 
 def render_profile_json(profile: dict) -> str:
@@ -352,8 +354,8 @@ def validate_secondary_profiles(baseline: dict) -> List[str]:
         except Exception as exc:
             errors.append(f"{rel}: invalid JSON ({exc})")
             continue
-        if obj.get("schema_version") != 2:
-            errors.append(f"{rel}: unsupported schema_version {obj.get('schema_version')!r}")
+        if obj.get("schema_version") != 3 or migrate_profile(obj) != obj:
+            errors.append(f"{rel}: stale Schema v3 metadata")
         expected_pid = pf.name[: -len(".profile.json")]
         if obj.get("profile_id") != expected_pid:
             errors.append(f"{rel}: profile_id={obj.get('profile_id')!r} != filename stem {expected_pid!r}")

@@ -6,7 +6,7 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `460` (`210` mapped to Lua = **45.7%**; `250` native-only ABI/hook/binary-event primitives)
+- **Total C-ABI Table Methods**: `464` (`210` mapped to Lua = **45.3%**; `254` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `786` (`180` mapped directly to C-ABI = **22.9%**; `606` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
@@ -16,8 +16,9 @@
 | [`core`](../sdk/idl/core.yaml) | `ArkHostAPI` | 18 | 5 | 82 | 18 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
-| [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 15 | 0 | 0 | 0 |
-| [`host_binding`](../sdk/idl/host_binding.yaml) | `ArkHostBindingAPI` | 7 | 0 | 0 | 0 |
+| [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 16 | 0 | 0 | 0 |
+| [`host_binding`](../sdk/idl/host_binding.yaml) | `ArkHostBindingAPI` | 8 | 0 | 0 | 0 |
+| [`host_binding_meta`](../sdk/idl/host_binding_meta.yaml) | `ArkHostBindingMetaAPI` | 2 | 0 | 0 | 0 |
 | [`host_lua_bridge`](../sdk/idl/host_lua_bridge.yaml) | `ArkHostLuaBridgeAPI` | 19 | 0 | 0 | 0 |
 | [`capabilities`](../sdk/idl/capabilities.yaml) | `ArkCapabilitiesAPI` | 8 | 0 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 28 | 19 | 80 | 16 |
@@ -60,13 +61,18 @@
 
 ### Domain: `host_hook` — Layered Host Native Hooking, RTTI Discovery & Module Introspection Service (ark:hook)
 
-- **C-ABI Table**: `ArkHostHookAPI` (0/15 methods mapped to Lua)
-  - Native/C-only (15): `get_host_image_base`, `get_module_base`, `find_module_symbol`, `resolve_rtti_class`, `get_rtti_class_count`, `find_rtti_classes_with_prefix`, `is_rtti_derived_from`, `read_pristine_bytes`, `hook_vtable_slot`, `hook_inline_verified`, `unhook_native`, `unhook_mod_all`, `is_vtable_hooking_available`, `is_inline_hooking_available`, `is_code_patching_available`
+- **C-ABI Table**: `ArkHostHookAPI` (0/16 methods mapped to Lua)
+  - Native/C-only (16): `get_host_image_base`, `get_module_base`, `find_module_symbol`, `resolve_rtti_class`, `get_rtti_class_count`, `find_rtti_classes_with_prefix`, `is_rtti_derived_from`, `read_pristine_bytes`, `hook_vtable_slot`, `hook_inline_verified`, `unhook_native`, `unhook_mod_all`, `is_vtable_hooking_available`, `is_inline_hooking_available`, `is_code_patching_available`, `get_aot_bridge_status`
 
 ### Domain: `host_binding` — Layered Host Binding Profile Queries & Key-Addressed Code Patches Service (ark:binding)
 
-- **C-ABI Table**: `ArkHostBindingAPI` (0/7 methods mapped to Lua)
-  - Native/C-only (7): `has_verified_binding_profile`, `query_symbol`, `query_vtable_slot`, `query_struct_offset`, `has_code_patch`, `apply_code_patch`, `restore_code_patch`
+- **C-ABI Table**: `ArkHostBindingAPI` (0/8 methods mapped to Lua)
+  - Native/C-only (8): `has_verified_binding_profile`, `query_symbol`, `query_vtable_slot`, `query_struct_offset`, `has_code_patch`, `apply_code_patch`, `restore_code_patch`, `query_class_metadata`
+
+### Domain: `host_binding_meta` — Read-only binding class and static bridge metadata (ark:binding_meta)
+
+- **C-ABI Table**: `ArkHostBindingMetaAPI` (0/2 methods mapped to Lua)
+  - Native/C-only (2): `get_aot_bridge_status`, `query_class_metadata`
 
 ### Domain: `host_lua_bridge` — Layered Host Native-to-Lua Marshalling Bridge Service (ark:lua_bridge)
 

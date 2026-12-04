@@ -1,0 +1,223 @@
+layout NativeMenuLayout native_menu {
+    uintptr_t gameplay_title_return_rva rva NativeMenuOffsets.GameplayTitleReturnRva;
+    uintptr_t gameplay_page_return_rva rva NativeMenuOffsets.GameplayPageReturnRva;
+    uintptr_t auto_cal_audio_idx_word_rva rva NativeMenuOffsets.AutoCalAudioIdxWordRva;
+    uint32_t auto_cal_audio_idx_orig_word constant NativeMenuOffsets::kAutoCalAudioIdxOrigWord;
+    uintptr_t perf_visual_idx_word_rva rva NativeMenuOffsets.PerfVisualIdxWordRva;
+    uint32_t perf_visual_idx_orig_word constant NativeMenuOffsets::kPerfVisualIdxOrigWord;
+    uintptr_t perf_visual_page_ptr_word_rva rva NativeMenuOffsets.PerfVisualPagePtrWordRva;
+    uint32_t perf_visual_page_ptr_orig_word constant NativeMenuOffsets::kPerfVisualPagePtrOrigWord;
+    size_t pause_overlay_interactive_offset offset NativeMenuOffsets.PauseOverlayInteractiveOffset;
+    size_t pause_overlay_root_offset offset NativeMenuOffsets.PauseOverlayRootOffset;
+    size_t pause_overlay_resume_btn_offset offset NativeMenuOffsets.PauseOverlayResumeBtnOffset;
+    size_t pause_overlay_retry_btn_offset offset NativeMenuOffsets.PauseOverlayRetryBtnOffset;
+    size_t pause_overlay_quit_btn_offset offset NativeMenuOffsets.PauseOverlayQuitBtnOffset;
+}
+
+layout StoryLayout story {
+    size_t story_scene_expected_slots slot StorySeams.StorySceneExpectedSlots;
+    size_t story_scene_open_entry_slot slot StorySeams.StorySceneOpenEntrySlot;
+    size_t story_entry_id_offset offset StorySeams.StoryEntryIdOffset;
+    size_t vn_scene_expected_slots slot StorySeams.VNSceneExpectedSlots;
+    size_t vn_scene_init_with_script_slot slot StorySeams.VNSceneInitWithScriptSlot;
+    size_t vn_scene_script_ptr_offset offset StorySeams.VNSceneScriptPtrOffset;
+    size_t vn_scene_entry_ptr_offset offset StorySeams.VNSceneEntryPtrOffset;
+    size_t vn_script_expected_slots slot StorySeams.VNScriptExpectedSlots;
+    size_t vn_script_load_slot slot StorySeams.VNScriptLoadSlot;
+    size_t vn_command_expected_slots slot StoryVnCommandSeams.VnCommandExpectedSlots;
+    size_t vn_command_execute_slot slot StoryVnCommandSeams.VnCommandExecuteSlot;
+    size_t vn_say_text_offset offset StoryVnCommandSeams.VnSayTextOffset;
+    size_t vn_play_game_song_id_offset offset StoryVnCommandSeams.VnPlayGameSongIdOffset;
+}
+
+layout PartnerLayout partner {
+    size_t background_char_expected_slots slot PartnerAbilitySeams.BackgroundCharExpectedSlots;
+    size_t background_char_set_char_slot slot PartnerAbilitySeams.BackgroundCharSetCharSlot;
+    size_t character_ability_expected_slots slot PartnerAbilitySeams.CharacterAbilityExpectedSlots;
+    size_t ability_get_gauge_type_slot slot PartnerAbilitySeams.AbilityGetGaugeTypeSlot;
+    size_t ability_get_gauge_visual_slot slot PartnerAbilitySeams.AbilityGetGaugeVisualSlot;
+    size_t ability_get_extra_lost_damage_slot slot PartnerAbilitySeams.AbilityGetExtraLostDamageSlot;
+    size_t ability_get_drain_interval_slot slot PartnerAbilitySeams.AbilityGetDrainIntervalSlot;
+}
+
+class SettingsLayerV2 [rtti("SettingsLayerV2"), reflect(ro)] {
+}
+
+imm_reloc(movz_w) "NativeMenuOffsets.AutoCalAudioIdxWordRva";
+imm_reloc(movz_w) "NativeMenuOffsets.PerfVisualIdxWordRva";
+imm_reloc(ldr64) "NativeMenuOffsets.PerfVisualPagePtrWordRva";
+
+constants targets SongSelectSeams {
+    symbol kSongDbGetById "SongDatabase::getSongById";
+    guard
+    size_t kSongSelectExpectedSlots = 193;
+    size_t kSongSelectOnDiffChangedSlot = 172;
+    size_t kSongSelectSongSelectedSlot = 188;
+    size_t kSongSelectSelectSongSlot = 189;
+    size_t kSelectedSongPtrOffset = 0x408;
+    size_t kSelectedDifficultyOffset = 0x410;
+    size_t kSongIdStringOffset = 0x00;
+    size_t kGameManagerSongDbOffset = 0x20;
+    endguard
+}
+
+constants targets StorySeams guarded {
+    size_t kStorySceneExpectedSlots = 170;
+    size_t kStorySceneOpenEntrySlot = 162;
+    size_t kStoryEntryIdOffset = 0x08;
+    size_t kVNSceneExpectedSlots = 163;
+    size_t kVNSceneInitWithScriptSlot = 162;
+    size_t kVNSceneScriptPtrOffset = 0x360;
+    size_t kVNSceneEntryPtrOffset = 0x3c8;
+    size_t kVNScriptExpectedSlots = 3;
+    size_t kVNScriptLoadSlot = 2;
+}
+
+constants targets GraphicsMediaSignatures {
+    symbol kGLProgramCreate "Gfx::shader_create";
+    symbol kShaderRegister "Gfx::shader_register";
+    symbol kShaderCacheInstance "Gfx::shader_cache_instance";
+    symbol kShaderCacheFind "Gfx::shader_cache_find";
+    symbol kNodeShaderState "Gfx::node_shader_state";
+    symbol kShaderSetFloat "Gfx::shader_set_float";
+    symbol kShaderSetVec2 "Gfx::shader_set_vec2";
+    symbol kShaderSetVec4 "Gfx::shader_set_vec4";
+    symbol kShaderSetTexture "Gfx::shader_set_texture";
+    symbol kShaderRefresh "Gfx::shader_refresh";
+    symbol kTextureCacheGet "Gfx::texture_cache_get";
+    symbol kTextureCacheLoad "Gfx::texture_cache_load";
+    symbol kScreenFxHostCreate "Gfx::screen_fx_host_create";
+    symbol kVideoFactory "Gfx::video_factory";
+    symbol kTrackDisplayHide "Gfx::track_display_hide";
+    symbol kTrackDisplayShow "Gfx::track_display_show";
+    symbol kTrackInfoMask "Gfx::track_info_mask";
+    symbol kUiGroupOpacity "Gfx::ui_group_opacity";
+    symbol kGameplayEffectRoot "Gfx::gameplay_effect_root";
+    guard
+    size_t kNodeSetGLProgramSlot = 93;
+    size_t kSpriteQuadOffset = 0x3DC;
+    size_t kGameSceneScreenFxHostOffset = 0x3D8;
+    endguard
+}
+
+constants targets StoryProgressSignatures {
+    symbol kActSelectionProgressGate "StoryProgress::act_selection_gate";
+    symbol kActOverviewProgressGate "StoryProgress::act_overview_gate";
+    symbol kStoryPartProgressGate "StoryProgress::part_progress_gate";
+}
+
+constants targets CustomSceneFactorySignatures {
+    guard
+    size_t kSceneAllocSize = 0x2E8;
+    size_t kStartSceneAllocSize = 0x400;
+    size_t kSceneInitSlot = 155;
+    endguard
+    symbol kSceneCtor "cocos2d::Scene::Scene";
+    symbol kStartSceneCtor "StartScene::StartScene";
+    symbol kDirectorPushScene "cocos2d::Director::pushScene";
+    symbol kTextureCacheGet "Gfx::texture_cache_get";
+    symbol kTextureCacheRemoveUnused "cocos2d::TextureCache::removeUnusedTextures";
+}
+
+constants targets NativeMenuOffsets guarded {
+    uintptr_t kGameplayTitleReturnRva = 0x0185B330;
+    uintptr_t kGameplayPageReturnRva = 0x0185C718;
+    uintptr_t kAutoCalAudioIdxWordRva = 0x007E3160;
+    uint32_t  kAutoCalAudioIdxOrigWord = 0x52800021u;
+    uintptr_t kPerfVisualIdxWordRva = 0x012DEB10;
+    uint32_t  kPerfVisualIdxOrigWord = 0x52800041u;
+    uintptr_t kPerfVisualPagePtrWordRva = 0x012DEB68;
+    uint32_t  kPerfVisualPagePtrOrigWord = 0xF9400A60u;
+    size_t kPauseOverlayInteractiveOffset = 0x2D8;
+    size_t kPauseOverlayRootOffset = 752;
+    size_t kPauseOverlayResumeBtnOffset = 760;
+    size_t kPauseOverlayRetryBtnOffset = 768;
+    size_t kPauseOverlayQuitBtnOffset = 776;
+}
+
+constants targets NativeMenuSignatures {
+    symbol kSettingsTabTitle "SettingsLayerV2::addTabTitle";
+    symbol kSettingsTabContent "SettingsLayerTabContent::create";
+    symbol kSettingsPageAppend "SettingsLayerV2::appendPage";
+    symbol kSettingsRowFactory "SettingsLayerV2TextToggle::create";
+    symbol kSettingsCreate "SettingsLayerV2::create";
+    symbol kSettingsVecPushBack "cocos2d::Vector<SettingsWidget>::pushBack";
+    symbol kPauseOverlayCtor "PauseLayer::createOverlay";
+    symbol kWidgetAddTouchListener "cocos2d::ui::Widget::addTouchEventListener";
+    symbol kWidgetUpdateSizeAndPosition "cocos2d::ui::Widget::updateSizeAndPosition";
+    symbol kButtonCreate "cocos2d::ui::Button::create";
+    symbol kButtonSetTitleText "cocos2d::ui::Button::setTitleText";
+    symbol kButtonSetTitleFontName "cocos2d::ui::Button::setTitleFontName";
+    symbol kButtonSetTitleFontSize "cocos2d::ui::Button::setTitleFontSize";
+}
+
+constants targets PartnerAbilitySeams guarded {
+    size_t kBackgroundCharExpectedSlots = 198;
+    size_t kBackgroundCharSetCharSlot = 197;
+    size_t kCharacterAbilityExpectedSlots = 34;
+    size_t kAbilityGetGaugeTypeSlot = 11;
+    size_t kAbilityGetGaugeVisualSlot = 12;
+    size_t kAbilityGetExtraLostDamageSlot = 18;
+    size_t kAbilityGetDrainIntervalSlot = 31;
+}
+
+constants targets StoryVnCommandSeams {
+    std::string_view kBuildId = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
+    guard
+    size_t kVnCommandExpectedSlots = 3;
+    size_t kVnCommandExecuteSlot = 2;
+    size_t kVnSayTextOffset = 0x10;
+    size_t kVnPlayGameSongIdOffset = 0x10;
+    endguard
+    std::array<std::string_view, 17> kVnCommandClasses = { "VNScriptAuto", "VNScriptAutoLegacy", "VNScriptHide", "VNScriptHideTextBox", "VNScriptMove", "VNScriptPlay", "VNScriptPlayGame", "VNScriptSay", "VNScriptSayLegacy", "VNScriptScale", "VNScriptShow", "VNScriptStop", "VNScriptStopGame", "VNScriptUnloadTextures", "VNScriptVolume", "VNScriptVolumeGame", "VNScriptWait", };
+}
+
+view AudioProviderView {
+    void* channel_group = bindings().audio.audio_provider_channel_group_offset;
+}
+
+view PackView {
+    uint32_t ordinal = bindings().live_catalog.pack_ordinal_offset;
+}
+
+view SongDifficultyView {
+    void* unlock_ptr = bindings().live_catalog.diff_unlock_ptr_offset;
+    int32_t rating_class = bindings().live_catalog.diff_rating_class_offset;
+}
+
+view SongView {
+    int32_t idx = bindings().live_catalog.song_idx_offset;
+}
+
+view SongListLayerView {
+    void* state_handle = bindings().live_catalog.song_list_state_handle_offset;
+}
+
+view SongSelectionCellView {
+    int32_t rating_class = bindings().live_catalog.cell_rating_class_offset;
+    uint8_t flag_locked = bindings().live_catalog.cell_flag_locked_offset;
+}
+
+view SongSelectSceneView {
+    int32_t selected_difficulty = bindings().song_select.selected_difficulty_offset;
+}
+
+view ScoreManagerView {
+    void* db = bindings().online_isolation.score_manager_db_offset;
+}
+
+view ResultDataView {
+    uint8_t not_saved = bindings().online_isolation.result_data_not_saved_offset;
+}
+
+view HttpRequestView {
+    int32_t request_type = bindings().http_client.request_type_offset;
+}
+
+view HttpResponseView {
+    int64_t response_code = bindings().http_client.response_code_offset;
+}
+
+view VNSceneView {
+    void* script_ptr = bindings().story.vn_scene_script_ptr_offset;
+}

@@ -49,6 +49,8 @@ from android_manifest import (  # noqa: E402
     patch_manifest_bytes,
     rewrite_arsc_package_name,
 )
+from aot_bridge_emitter import load_static_bridge_plan_from_profile_dict  # noqa: E402
+from elf_aot_bridge import inject_static_bridge_into_elf  # noqa: E402
 from macho_ipa import (  # noqa: E402
     cmd_inspect_ipa,
     cmd_patch_ipa,
@@ -767,6 +769,7 @@ def cmd_patch(
     base_profile_path: Optional[Path] = None,
     base_binary_path: Optional[Path] = None,
     profiles_dir: Optional[Path] = None,
+    aot_bridge: str = "auto",
 ) -> int:
     zipalign = find_build_tool("zipalign")
     apksigner = find_build_tool("apksigner")
@@ -810,7 +813,7 @@ def cmd_patch(
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
 
     extra_bytes_map: Dict[str, bytes] = {}
-    prof_arc, prof_bytes, _ = prepare_apk_auto_adapt(
+    prof_arc, prof_bytes, profile_info = prepare_apk_auto_adapt(
         apk_path,
         auto_adapt=auto_adapt,
         base_profile_path=base_profile_path,
@@ -827,6 +830,27 @@ def cmd_patch(
         tmp = Path(tmp_str)
         unsigned_apk = tmp / "unsigned.apk"
         aligned_apk = tmp / "aligned.apk"
+        if aot_bridge != "off":
+            try:
+                if prof_bytes is not None:
+                    profile = json.loads(prof_bytes)
+                elif profile_info.get("profile"):
+                    profile = json.loads(Path(profile_info["profile"]).read_text(encoding="utf-8"))
+                else:
+                    raise ValueError("No matched or auto-adapted Android profile")
+                plan = load_static_bridge_plan_from_profile_dict(profile, platform="android")
+                with zipfile.ZipFile(apk_path) as source:
+                    payload = inject_static_bridge_into_elf(source.read(GAME_SO_ARCNAME), plan)
+                game_so = tmp / "libcocos2dcpp.so"
+                game_so.write_bytes(payload)
+                inject_map[GAME_SO_ARCNAME] = game_so
+                print(f"[AOT] Android static bridge: {len(plan.inline_targets)} inline, "
+                      f"{len(plan.gate_targets)} gates, {len(plan.imm_targets)} immediates")
+            except (ValueError, OSError, KeyError) as exc:
+                if aot_bridge == "on":
+                    print(f"[ERROR] Android static bridge: {exc}", file=sys.stderr)
+                    return 1
+                print(f"[AOT] Keeping original Android game library: {exc}")
 
         repackage_apk_zip(
             apk_path,
@@ -933,6 +957,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="Never inject android.permission.REQUEST_INSTALL_PACKAGES even when libark_updater_ext.so is bundled")
     p_pat.add_argument("--auto-adapt", action="store_true",
                        help="Automatically relocate bindings & bundle assets/ark_profiles/auto-<short_id>.profile.json when game Build-ID is unknown")
+    p_pat.add_argument("--aot-bridge", choices=("auto", "on", "off"), default="auto",
+                       help="Emit Android static bridge when a verified profile is available, or require/disable it")
     p_pat.add_argument("--base-profile", type=Path, default=None, help="Optional baseline profile JSON for --auto-adapt")
     p_pat.add_argument("--base-binary", type=Path, default=None, help="Optional baseline libcocos2dcpp.so for --auto-adapt")
     p_pat.add_argument("--profiles-dir", type=Path, default=None, help="Optional custom directory of reviewed *.profile.json")
@@ -1034,6 +1060,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             base_profile_path=args.base_profile,
             base_binary_path=args.base_binary,
             profiles_dir=args.profiles_dir,
+            aot_bridge=args.aot_bridge,
         )
     return 1
 
