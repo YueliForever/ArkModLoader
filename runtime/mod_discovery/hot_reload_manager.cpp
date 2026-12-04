@@ -1,6 +1,9 @@
 #include "mod_discovery/hot_reload_manager.hpp"
 
+#include "wasm_host/wasm_host_port.hpp"
+
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -674,6 +677,7 @@ bool HotReloadManager::is_safe_mod_folder_name(std::string_view id) noexcept {
 }
 
 std::string HotReloadManager::derive_mod_dir(const core::ModManifest& m) {
+    if (!m.mod_directory.empty()) return m.mod_directory;
     if (!m.entry_script.empty()) {
         return fs::path(m.entry_script).parent_path().generic_string();
     }
@@ -910,6 +914,23 @@ PersistenceResult HotReloadManager::enable_installed_mods(const std::vector<std:
     return PersistenceResult::success({});
 }
 
+bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::string& error) {
+    if (!mod.wasm_entry.empty()) {
+        if (!b_.wasm_host) {
+            error = "WebAssembly host is unavailable";
+            return false;
+        }
+        if (!b_.wasm_host->load(mod.id, derive_mod_dir(mod), mod.wasm_entry,
+                               mod.wasm_memory_limit_mib, mod.capabilities, error)) return false;
+    }
+    if (!b_.script_engine || !mod.has_lua_entry()) return true;
+
+    b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
+    b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
+    b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());
+    return b_.script_engine->execute_file(mod.id, mod.priority, mod.entry_script, &error);
+}
+
 void HotReloadManager::teardown_mod_resources(std::string_view mod_id) {
     if (mod_id.empty()) return;
     if (b_.main_thread) b_.main_thread->end_mod_generation(mod_id);
@@ -918,6 +939,7 @@ void HotReloadManager::teardown_mod_resources(std::string_view mod_id) {
         high_risk_edit_mods_.erase(std::string(mod_id));
     }
     if (b_.script_engine)   b_.script_engine->remove_callbacks_for_mod(mod_id);
+    if (b_.wasm_host) b_.wasm_host->unload(mod_id);
     if (b_.module_registry) b_.module_registry->notify_mod_unload(mod_id);
     if (b_.on_mod_unload)   b_.on_mod_unload(mod_id);
     if (b_.vfs)             b_.vfs->unmount_mod(mod_id);
@@ -1140,12 +1162,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             std::string err;
             if (b_.main_thread) b_.main_thread->begin_mod_generation(m.id);
             mount_mod_assets(m);
-            if (b_.script_engine && !m.entry_script.empty()) {
-                b_.script_engine->set_mod_capabilities(m.id, m.capabilities);
-                b_.script_engine->set_mod_capability_ids(m.id, m.effective_capability_ids());
-                b_.script_engine->set_mod_experimental_apis(m.id, m.allows_experimental_apis());
-                ok = b_.script_engine->execute_file(m.id, m.priority, m.entry_script, &err);
-            }
+            ok = load_script_entries(m, err);
             st.loaded = ok;
             if (!ok) {
                 teardown_mod_resources(m.id);
@@ -1341,8 +1358,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
 
             if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
             const bool native_mod = native_candidates.contains(mod.id) && !native_already_active;
-            const bool lua_part = mod.has_lua_entry();
-            core::CrashBreadcrumb::Scope load_bc(mod.id, native_mod ? "boot.load_native" : "boot.load_lua");
+            core::CrashBreadcrumb::Scope load_bc(mod.id, native_mod ? "boot.load_native" : "boot.load_script");
 
             std::string failed_dep_id;
             std::string failed_dep_reason;
@@ -1395,12 +1411,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     mod_ok = b_.load_native_mod(mod, mod_err);
                     native_started_this_pass = mod_ok;
                 }
-                if (mod_ok && lua_part && b_.script_engine) {
-                    b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
-                    b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
-                    b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());
-                    mod_ok = b_.script_engine->execute_file(mod.id, mod.priority, mod.entry_script, &mod_err);
-                }
+                if (mod_ok) mod_ok = load_script_entries(mod, mod_err);
             } else if (mod_err.empty()) {
                 mod_err = failed_dep_reason.empty()
                     ? ("Required dependency '" + failed_dep_id + "' did not start")
@@ -1467,7 +1478,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     }
                     cap_graph_dirty = true;
                 }
-                if (lua_part || !native_mod) {
+                if (mod.has_lua_entry() || !native_mod) {
                     newly_user_mounted.push_back(mod.id);
                 }
                 if (!native_already_active) {
@@ -1533,7 +1544,8 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
                 (stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
                  stem.back() >= '0' && stem.back() <= '9')) return false;
         }
-        return text == "mod.json" || path.extension() == ".lua" || path.extension() == ".plist";
+        return text == "mod.json" || path.extension() == ".lua" ||
+               path.extension() == ".plist" || path.extension() == ".wasm";
     };
     std::unique_lock install_lock(install_mutex_);
     if (!recover_interrupted_installs_locked()) {
@@ -1552,7 +1564,7 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
         const auto found = std::ranges::find(mods_, mod_id, &ModRuntimeState::id);
         if (found == mods_.end() || found->protected_mod || found->is_native_binary ||
             mod_id == kBuiltinModManagerId || active_native_mods_.contains(std::string(mod_id))) {
-            result.error = "Mod sync requires an installed user Lua Mod";
+            result.error = "Mod sync requires an installed user Lua or WebAssembly Mod";
             return result;
         }
         target = fs::canonical(found->mod_dir, ec);
@@ -1610,12 +1622,24 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
         std::string document;
         if (!data::read_file_bytes(stage / "mod.json", document)) return "Cannot read staged mod.json";
         const auto candidate = ModScanner::parse_manifest_json(document, stage.generic_string());
-        if (!candidate || candidate->manifest.id != mod_id || candidate->manifest.is_native_entry()) {
-            return "Staged manifest must describe the same Lua Mod";
+        if (!candidate || candidate->manifest.id != mod_id || candidate->manifest.is_native_entry() ||
+            (!candidate->manifest.has_lua_entry() && candidate->manifest.wasm_entry.empty())) {
+            return "Staged manifest must describe the same Lua or WebAssembly Mod";
         }
         const auto entry = fs::path(candidate->manifest.entry_script);
-        if (!valid_path(entry.lexically_relative(stage).generic_string()) || entry.extension() != ".lua" ||
-            !contained_path(entry, stage) || !fs::is_regular_file(entry, ec)) return "Invalid Lua entry script";
+        if (candidate->manifest.has_lua_entry() &&
+            (!valid_path(entry.lexically_relative(stage).generic_string()) || entry.extension() != ".lua" ||
+             !contained_path(entry, stage) || !fs::is_regular_file(entry, ec))) return "Invalid Lua entry script";
+        if (const auto& wasm_entry = candidate->manifest.wasm_entry; !wasm_entry.empty()) {
+            const auto file = stage / wasm_entry;
+            std::array<char, 8> header{};
+            constexpr std::array<char, 8> expected{0, 'a', 's', 'm', 1, 0, 0, 0};
+            if (!valid_path(wasm_entry) || !contained_path(file, stage) ||
+                !fs::is_regular_file(file, ec) || fs::file_size(file, ec) > IWasmHostPort::kMaxBinaryBytes ||
+                !std::ifstream(file, std::ios::binary).read(header.data(), header.size()) || header != expected) {
+                return "Invalid WebAssembly entry binary";
+            }
+        }
         const auto assets = fs::weakly_canonical(candidate->manifest.asset_root, ec);
         if (ec || (!assets.empty() && assets != stage && !is_strictly_inside_root(assets, stage))) {
             return "Asset root must stay inside the Mod directory";
@@ -1943,17 +1967,12 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
             }
 
             if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
-            core::CrashBreadcrumb::Scope reload_bc(mod.id, "reload.load_lua");
+            core::CrashBreadcrumb::Scope reload_bc(mod.id, "reload.load_script");
             bool mod_ok = true;
             std::string mod_err;
             if (b_.main_thread) b_.main_thread->begin_mod_generation(mod.id);
             mount_mod_assets(mod);
-            if (b_.script_engine && !mod.entry_script.empty()) {
-                b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
-                b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
-                b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());
-                mod_ok = b_.script_engine->execute_file(mod.id, mod.priority, mod.entry_script, &mod_err);
-            }
+            mod_ok = load_script_entries(mod, mod_err);
             if (b_.crash_guard) b_.crash_guard->clear_active_loading_mod();
 
             if (!mod_ok) {

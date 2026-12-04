@@ -8,13 +8,14 @@ packing, signed `.amod` packaging & verification, Android APK / iOS IPA patching
 developer tooling into a single entry point.
 
 Subcommands:
-  ark new <mod_id> [--lua | --cpp]    Scaffold a Lua (v2) or C++20 (v3) Mod project
+  ark new <mod_id> [--lua | --cpp | --wasm-cpp | --wasm-rust]
+  ark build [--mod-dir PATH]          Build a freestanding Wasm guest
   ark pack [...]                      Pack & sign a Mod `.amod` with sprite atlas batching
   ark verify <path>                   Verify a `.amod` package (signature + atlases) or Mod dir
   ark patch-apk [...]                 Patch, auto-adapt & sign an Android APK (ark_patcher patch)
   ark patch-ipa [...]                 Patch, auto-adapt & emit AOT static bridge for an iOS IPA
   ark upgrade-profile [...]           Run cross-version profile analyze / auto-adapt / finalize
-  ark dev [--watch MOD_DIR | dap | <rpc-cmd>] [...]   Sync Lua files, inspect a device, or attach VS Code DAP
+  ark dev [--watch MOD_DIR | dap | <rpc-cmd>] [...]   Sync Lua and Wasm files, inspect a device, or attach VS Code DAP
   ark keygen [...]                    Generate Ed25519 `.amod` signing keypair
   ark atlas [pack | inspect] [...]    Standalone Cocos2d-x `.plist + .png` sprite atlas tool
 """
@@ -43,6 +44,7 @@ for _extra_dir in (
 import amod_packager  # noqa: E402
 import sprite_atlas  # noqa: E402
 import validate_schemas  # noqa: E402
+import wasm_project  # noqa: E402
 
 MOD_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{1,95}$")
 
@@ -52,7 +54,8 @@ usage: ark [-h] [--self-test] <command> [args...]
 ArkModLoader Unified Offline Developer CLI
 
 commands:
-  new               Scaffold a new Lua (--lua) or C++20 (--cpp) Mod project
+  new               Scaffold a Lua, native C++, Wasm C++, or Wasm Rust Mod
+  build             Compile a Wasm Mod
   pack              Pack & sign a Mod .amod with Cocos2d-x .plist+.png sprite atlas batching
   verify            Verify a signed .amod package (including atlases) or Mod directory
   patch-apk         Patch & sign an Android APK (supports --auto-adapt)
@@ -102,8 +105,8 @@ def scaffold_mod(
         raise ValueError(
             f"Invalid mod id {mod_id!r}: must match {MOD_ID_RE.pattern} (2-96 chars, alnum/._-)"
         )
-    if kind not in ("lua", "cpp"):
-        raise ValueError(f"Unsupported project kind {kind!r}; expected 'lua' or 'cpp'")
+    if kind not in ("lua", "cpp", "wasm-cpp", "wasm-rust"):
+        raise ValueError(f"Unsupported project kind {kind!r}")
 
     target_dir = (out_dir or Path.cwd()) / mod_id
     if target_dir.exists() and any(target_dir.iterdir()) and not force:
@@ -111,6 +114,10 @@ def scaffold_mod(
 
     display_name = name.strip() or mod_id
     target_dir.mkdir(parents=True, exist_ok=True)
+
+    if kind in ("wasm-cpp", "wasm-rust"):
+        wasm_project.scaffold(target_dir, kind, mod_id, display_name, author, _slug_from_mod_id(mod_id))
+        return target_dir
 
     if kind == "lua":
         manifest: Dict[str, Any] = {
@@ -298,6 +305,12 @@ def verify_mod_directory(mod_dir: Path) -> Dict[str, Any]:
         elif not (base_dir / entry).is_file():
             raise ValueError(f"entry_script '{entry}' does not exist in {base_dir}")
 
+    if wasm_entry := manifest.get("wasm_entry"):
+        binary = (base_dir / wasm_project.entry_path(wasm_entry)).resolve(strict=True)
+        if not binary.is_relative_to(base_dir.resolve()):
+            raise ValueError("wasm_entry resolves outside the mod directory")
+        wasm_project.read_binary(binary)
+
     return {
         "kind": "mod_directory",
         "path": str(base_dir),
@@ -314,6 +327,8 @@ def _cmd_new(argv: Sequence[str]) -> int:
     lang = ap.add_mutually_exclusive_group()
     lang.add_argument("--lua", action="store_true", help="Scaffold a Lua Mod (Manifest v2, default)")
     lang.add_argument("--cpp", action="store_true", help="Scaffold a C++20 C-ABI Extension (Manifest v3)")
+    lang.add_argument("--wasm-cpp", action="store_true", help="Scaffold freestanding C++20 WebAssembly")
+    lang.add_argument("--wasm-rust", action="store_true", help="Scaffold a Rust no_std WebAssembly cdylib")
     ap.add_argument("--name", default="", help="Human-readable Mod display name")
     ap.add_argument("--author", default="ArkModAuthor", help="Author name")
     ap.add_argument("--out-dir", type=Path, default=None, help="Parent directory (default: current directory)")
@@ -321,7 +336,9 @@ def _cmd_new(argv: Sequence[str]) -> int:
     ap.add_argument("--force", action="store_true", help="Overwrite existing non-empty directory")
     args = ap.parse_args(argv)
 
-    kind = "cpp" if args.cpp else "lua"
+    kind = next((name for name, selected in (
+        ("cpp", args.cpp), ("wasm-cpp", args.wasm_cpp), ("wasm-rust", args.wasm_rust),
+    ) if selected), "lua")
     created = scaffold_mod(
         args.mod_id,
         kind=kind,
@@ -332,6 +349,18 @@ def _cmd_new(argv: Sequence[str]) -> int:
         force=args.force,
     )
     print(f"[OK] Scaffolded {kind.upper()} mod '{args.mod_id}' in {created}")
+    return 0
+
+
+def _cmd_build(argv: Sequence[str]) -> int:
+    ap = argparse.ArgumentParser(prog="ark build", description="Build a freestanding WebAssembly Mod")
+    ap.add_argument("--mod-dir", type=Path, default=Path("."))
+    ap.add_argument("--clang", help="Clang or clang++ executable with wasm32 support")
+    ap.add_argument("--cargo", help="Cargo executable with the wasm32-unknown-unknown target")
+    ap.add_argument("--wasm-opt", help="Optional wasm-opt executable for size optimization")
+    args = ap.parse_args(argv)
+    binary = wasm_project.build(args.mod_dir, args.clang, args.cargo, args.wasm_opt)
+    print(f"[OK] Built {binary}")
     return 0
 
 
@@ -502,6 +531,18 @@ def run_self_test() -> int:
         )
         assert main(["verify", str(out_amod), "--pubkey", str(keys_dir / "ark-cli-test.pub.json")]) == 0
 
+        for opt, source in (("--wasm-cpp", "src/mod.cpp"), ("--wasm-rust", "src/lib.rs")):
+            project_id = "demo." + opt.removeprefix("--")
+            assert main(["new", project_id, opt, "--out-dir", str(tmp)]) == 0
+            root = tmp / project_id
+            assert (root / source).is_file()
+            assert main(["pack", "--mod-dir", str(root), "--dev-key"]) == 1
+            (root / "mod.wasm").write_bytes(wasm_project.MAGIC)
+            assert main(["verify", str(root)]) == 0
+            package = tmp / (project_id + ".amod")
+            assert main(["pack", "--mod-dir", str(root), "--dev-key", "--out", str(package)]) == 0
+            assert main(["verify", str(package)]) == 0
+
         # 4. `ark dev` & `ark dev dap` loopback self-tests
         assert main(["dev", "--self-test"]) == 0
         assert main(["dev", "dap", "--self-test"]) == 0
@@ -540,6 +581,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     cmd, rest = args_list[0], args_list[1:]
     dispatch = {
         "new": _cmd_new,
+        "build": _cmd_build,
         "pack": _cmd_pack,
         "verify": _cmd_verify,
         "patch-apk": _cmd_patch_apk,

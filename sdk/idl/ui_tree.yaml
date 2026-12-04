@@ -3396,3 +3396,42 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+
+wasm_imports:
+  - name: ui_get_by_id
+    capability: platform_ui
+    thread: main_gl
+    result: u64
+    args:
+      - name: node_id
+        type: in
+        max_bytes: 256
+  - name: layout_update
+    capability: platform_ui
+    thread: main_gl
+    args:
+      - name: node
+        type: u64
+  - name: node_field_set_i32
+    capability: platform_ui
+    thread: main_gl
+    args:
+      - name: node
+        type: u64
+      - name: key
+        type: in
+        max_bytes: 96
+      - name: value
+        type: u32
+  - name: node_field_get_i32
+    capability: platform_ui
+    thread: main_gl
+    args:
+      - name: node
+        type: u64
+      - name: key
+        type: in
+        max_bytes: 96
+      - name: value
+        type: out
+        max_bytes: 4

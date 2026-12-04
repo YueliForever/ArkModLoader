@@ -24,6 +24,7 @@
 namespace ark::runtime {
 
 class IRegistryPort;
+class IWasmHostPort;
 
 struct ModRuntimeState {
     std::string id;
@@ -166,6 +167,7 @@ struct HotReloadConfig {
     IRegistryPort* registry_port = nullptr;
     MainThreadDispatcher* main_thread = nullptr;
     IScriptEngine* script_engine = nullptr;
+    IWasmHostPort* wasm_host = nullptr;
     CrashGuard* crash_guard = nullptr;
     core::ILogger* logger = nullptr;
 };
@@ -298,6 +300,7 @@ private:
     bool install_mod_batch(const std::vector<InstallSource>& sources,
                            std::string_view group, std::string& error);
     void teardown_mod_resources(std::string_view mod_id);
+    bool load_script_entries(const core::ModManifest& mod, std::string& error);
     void mount_mod_assets(const core::ModManifest& mod);
     void recover_interrupted_installs();
     [[nodiscard]] bool recover_interrupted_installs_locked();

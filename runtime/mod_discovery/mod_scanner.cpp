@@ -9,6 +9,8 @@
 #include <sstream>
 
 #include "data/json.hpp"
+#include "data/zip_archive.hpp"
+#include "wasm_host/wasm_host_port.hpp"
 
 namespace ark::runtime {
 
@@ -57,6 +59,7 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
 
     DiscoveredMod mod;
     mod.mod_dir = std::string(mod_dir);
+    mod.manifest.mod_directory = mod.mod_dir;
     mod.manifest.id = id_val->as_str();
 
     if (const auto* name_val = root.find("name"); name_val && name_val->is_str()) {
@@ -93,6 +96,23 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
         mod.manifest.entry_script = join_path(mod_dir, script->as_str());
     }
 
+    if (const auto* wasm = root.find("wasm_entry")) {
+        if (!wasm->is_str() || wasm->as_str().size() > 512 || !wasm->as_str().ends_with(".wasm") ||
+            !SecureZipExtractor::is_safe_relative_entry_path(wasm->as_str())) {
+            if (out_error) *out_error = "Field 'wasm_entry' must be a mod-relative .wasm path";
+            return std::nullopt;
+        }
+        mod.manifest.wasm_entry = wasm->as_str();
+    }
+    if (const auto* limit = root.find("wasm_memory_limit_mb")) {
+        if (mod.manifest.wasm_entry.empty() || !limit->is_int() || limit->as_int() < 1 ||
+            limit->as_int() > IWasmHostPort::kMaxMemoryMiB) {
+            if (out_error) *out_error = "'wasm_memory_limit_mb' requires wasm_entry and a value from 1 to 64";
+            return std::nullopt;
+        }
+        mod.manifest.wasm_memory_limit_mib = static_cast<uint32_t>(limit->as_int());
+    }
+
     if (const auto* nat_val = root.find("native_entry")) {
         if (!nat_val->is_str() || nat_val->as_str().empty() ||
             !core::ModManifest::is_native_binary_path(nat_val->as_str())) {
@@ -100,6 +120,11 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
             return std::nullopt;
         }
         mod.manifest.native_entry = join_path(mod_dir, nat_val->as_str());
+    }
+
+    if (!mod.manifest.wasm_entry.empty() && mod.manifest.is_native_entry()) {
+        if (out_error) *out_error = "wasm_entry and a native binary entry are mutually exclusive";
+        return std::nullopt;
     }
 
     const auto* type_val = root.find("type");

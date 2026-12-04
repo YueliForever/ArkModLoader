@@ -1194,6 +1194,12 @@ bool CocosBridge::is_owned_by_mod(ArkNodeHandle h) const {
     return s ? s->owned_by_mod : false;
 }
 
+bool CocosBridge::is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const {
+    std::lock_guard lock(mutex_);
+    const auto* slot = resolve_slot_locked(h);
+    return slot && slot->owned_by_mod && !mod_id.empty() && slot->owner_mod_id == mod_id;
+}
+
 size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
     if (!scene_ptr) return 0;
     std::vector<void*> to_detach;

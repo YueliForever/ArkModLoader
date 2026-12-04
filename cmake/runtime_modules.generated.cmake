@@ -45,18 +45,6 @@ function(ark_define_infra_libraries)
     )
 
     ark_add_runtime_library(
-        ID mod_discovery
-        CMAKE_TARGET ark_mod_discovery
-        LAYER INFRA
-        INCLUDES runtime/mod_discovery/include
-        SOURCES
-            runtime/mod_discovery/mod_scanner.cpp
-            runtime/mod_discovery/hot_reload_manager.cpp
-        PUBLIC_DEPENDS host_base safety
-        DEPENDS data
-    )
-
-    ark_add_runtime_library(
         ID script_host
         CMAKE_TARGET ark_script_host
         LAYER INFRA
@@ -79,6 +67,31 @@ function(ark_define_infra_libraries)
         PUBLIC_DEPENDS host_base
         DEPENDS data
         PUBLIC_LINKS lua54
+    )
+
+    ark_add_runtime_library(
+        ID wasm_host
+        CMAKE_TARGET ark_wasm_host
+        LAYER INFRA
+        INCLUDES runtime/wasm_host/include
+        SOURCES
+            runtime/wasm_host/wasm_host_service.cpp
+            runtime/wasm_host/wasm_module.cpp
+            runtime/wasm_host/wasm_import_context.cpp
+        DEPENDS host_base
+        EXTRA_LINKS ark_wamr
+    )
+
+    ark_add_runtime_library(
+        ID mod_discovery
+        CMAKE_TARGET ark_mod_discovery
+        LAYER INFRA
+        INCLUDES runtime/mod_discovery/include
+        SOURCES
+            runtime/mod_discovery/mod_scanner.cpp
+            runtime/mod_discovery/hot_reload_manager.cpp
+        PUBLIC_DEPENDS host_base safety
+        DEPENDS data wasm_host
     )
 endfunction()
 
@@ -462,8 +475,9 @@ function(ark_define_composition_libraries)
             runtime/lua_projection/ui_fx_lua_bind.cpp
             runtime/lua_projection/ui_tree_lua_bind.cpp
             runtime/lua_projection/vfs_lua_bind.cpp
+            runtime/lua_projection/wasm_lua_bind.cpp
         PUBLIC_DEPENDS host_base script_host
-        DEPENDS data safety mod_discovery
+        DEPENDS data safety mod_discovery wasm_host
         LINK_ALL_KERNEL_MODULES
         EXTRA_LINKS ark_arcaea_bindings
     )
@@ -477,10 +491,12 @@ function(ark_define_composition_libraries)
         SOURCES
             runtime/host/first_party_extension_loader.cpp
             runtime/host/runtime_host.cpp
+            runtime/host/wasm_host_imports.cpp
             runtime/kernel_modules.cpp
         GENERATED_SOURCES ARK_BUILTIN_BUNDLE_CPP
         CODEGEN_DEPENDENCIES ark_builtin_mods_bundle
-        PUBLIC_DEPENDS host_base script_host safety mod_discovery lua_projection
+        PUBLIC_DEPENDS host_base script_host wasm_host safety mod_discovery lua_projection
+        DEPENDS data
         LINK_ALL_KERNEL_MODULES
         EXTRA_LINKS ark_arcaea_bindings ark_miniz
     )

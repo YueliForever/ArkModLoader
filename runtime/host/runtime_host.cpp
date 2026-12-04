@@ -11,6 +11,7 @@
 #include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/binding_profile.hpp"
 #include "ark/core/trace_marker.hpp"
+#include "audio_service/audio_port.hpp"
 #include "builtin_mod_bundle.hpp"
 #include "game/embedded_profile_source.hpp"
 #include "generated/reflection_descriptors.generated.hpp"
@@ -22,6 +23,7 @@
 #include "host/runtime_services_port.hpp"
 #include "host/script_debug_port.hpp"
 #include "host/vfs_cache_port.hpp"
+#include "host/wasm_host_imports.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
 #include "lua_projection/lua_projection.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
@@ -35,6 +37,7 @@
 #include "ui_service/native_menu_service.hpp"
 #include "ui_service/settings_ui_injector.hpp"
 #include "ui_service/ui_bridge_port.hpp"
+#include "wasm_host/wasm_host_service.hpp"
 #include "ui_service/ui_tree_service.hpp"
 
 namespace ark::runtime {
@@ -444,6 +447,8 @@ void RuntimeHost::shutdown() {
         rs_port->register_manager_ops({});
     }
     hot_reload_.reset();
+    modules_.provide_service<WasmHostService>(nullptr);
+    wasm_host_.reset();
     if (loader_) loader_->shutdown_native_mods();
     if (loader_) loader_->set_native_event_bridge(nullptr);
     c_abi_events_.unbind();
@@ -771,6 +776,9 @@ void RuntimeHost::wire_script_and_hot_reload() {
     hrc.registry_port = modules_.service<IRegistryPort>();
     hrc.main_thread = main_thread_.get();
     hrc.script_engine = lua_host_.get();
+    wasm_host_ = std::make_unique<WasmHostService>(WasmHostService::kDefaultFuel, make_wasm_imports());
+    modules_.provide_service(wasm_host_.get());
+    hrc.wasm_host = wasm_host_.get();
     hrc.crash_guard = crash_guard_.get();
     hrc.logger = logger_raw_;
     hot_reload_ = std::make_unique<HotReloadManager>(std::move(hrc));
@@ -960,7 +968,12 @@ void RuntimeHost::wire_script_and_hot_reload() {
         modules_.events(),
         [](void* ctx, const FrameTickEvent& ev) {
             auto* self = static_cast<RuntimeHost*>(ctx);
-            if (self && self->lua_host_) self->lua_host_->dispatch_frame(ev.dt);
+            if (!self) return;
+            if (self->lua_host_) self->lua_host_->dispatch_frame(ev.dt);
+            if (self->wasm_host_ && std::isfinite(ev.dt) && ev.dt >= 0.0f) {
+                const auto delta_us = static_cast<uint32_t>(std::min(ev.dt, 1.0f) * 1'000'000.0f);
+                self->wasm_host_->dispatch_frame(delta_us);
+            }
         },
         this,
         event_priority::kFrameLuaProjection);
@@ -1031,6 +1044,32 @@ void RuntimeHost::wire_script_and_hot_reload() {
             hot_reload_->rollback_and_quarantine(mod_id, err);
         }
     });
+}
+
+WasmImportBindings RuntimeHost::make_wasm_imports() {
+    WasmImportBindings imports;
+    imports.handle = make_wasm_domain_handler({
+        modules_.service<core::VirtualFileSystem>(),
+        modules_.service<CocosBridge>(),
+        modules_.service<UiTreeService>(),
+        modules_.service<LayoutEngine>(),
+        modules_.service<IAudioPort>(),
+        modules_.service<IModStoragePort>(),
+    });
+    imports.on_main_thread = [this] { return main_thread_ && main_thread_->is_main_thread(); };
+    imports.allow_offline = [this](std::string_view owner) {
+        auto* isolation = modules_.service<ISandboxIsolationPort>();
+        return isolation && isolation->enforce_offline_reflect_guard(
+            owner, "wasm.reflect", image_raw_ && image_raw_->supports_native_game_abi());
+    };
+    imports.on_trap = [this](std::string_view owner, std::string_view message) {
+        if (!crash_guard_ || !hot_reload_) return;
+        if (crash_guard_->record_mod_error(owner, message, false)) {
+            const std::string mod_id(owner);
+            hot_reload_->rollback_and_quarantine(mod_id, message);
+        }
+    };
+    return imports;
 }
 
 EscapeHatchResult RuntimeHost::execute_escape_hatch_action(EscapeHatchAction action,

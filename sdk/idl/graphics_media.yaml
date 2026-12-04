@@ -447,3 +447,32 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkGraphicsMediaAPI.set_ui_group_opacity
+
+wasm_imports:
+  - name: draw_create
+    capability: platform_ui
+    thread: main_gl
+    result: u64
+    args:
+      - name: parent
+        type: u64
+  - name: draw_replace_triangles
+    capability: platform_ui
+    thread: main_gl
+    args:
+      - name: node
+        type: u64
+      - name: vertices
+        type: in
+        max_bytes: 600000
+  - name: audio_ready
+    capability: audio_control
+    thread: main_gl
+  - name: audio_pcm_gain
+    capability: audio_control
+    args:
+      - name: pcm_f32
+        type: out
+        max_bytes: 262144
+      - name: gain_f32_bits
+        type: u32

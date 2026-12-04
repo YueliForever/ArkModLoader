@@ -2,3 +2,4 @@
 third_party/miniz/** -text
 third_party/monocypher/** -text
 third_party/lua54/** -text
+third_party/wamr/** -text

@@ -47,6 +47,7 @@ import check_c_abi  # noqa: E402
 import gen_lua_api_docs  # noqa: E402
 import mini_yaml  # noqa: E402
 import sdk_runtime_codegen  # noqa: E402
+import sdk_wasm_codegen  # noqa: E402
 
 VALID_TIERS = {"standard", "offline", "privileged"}
 VALID_THREADS = {"any", "main_gl"}
@@ -1565,6 +1566,11 @@ def run_generate_or_check(check_only: bool) -> int:
 
     # Build all expected generated outputs
     expected_files = [(ROOT / path, contents) for path, contents in sorted(runtime_outputs.items())]
+    try:
+        expected_files.extend((ROOT / path, contents) for path, contents in sdk_wasm_codegen.render(modules).items())
+    except (ValueError, KeyError, TypeError) as exc:
+        print(f"[FAIL] Wasm IDL: {exc}", file=sys.stderr)
+        return 1
     c_header_count = 0
     for mod in modules:
         if mod.get("c_api"):

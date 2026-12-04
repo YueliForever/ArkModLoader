@@ -172,7 +172,7 @@ def load_schema(schema_rel: str) -> dict[str, Any]:
 
 
 def verify_vendor_sbom_integrity(sbom_data: dict[str, Any]) -> list[str]:
-    """Verify every vendored file under third_party/{lua54,miniz,monocypher} matches SBOM.json digests."""
+    """Verify every vendored file under third_party/ matches SBOM.json digests."""
     errors: list[str] = []
     recorded: dict[str, tuple[int, str]] = {}
     for comp in sbom_data.get("components", []):
@@ -345,7 +345,7 @@ def run_self_test() -> int:
 
     counts, errs = check_all_repo_contracts()
     assert not errs, f"Live repository schema validation failed: {errs[:5]}"
-    assert counts["mod_manifests"] >= 12 and counts["runtime_modules"] == 35
+    assert counts["mod_manifests"] >= 12 and counts["runtime_modules"] == 36
     print("JSON Schema validator & SBOM integrity self-test: PASS")
     return 0
 

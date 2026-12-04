@@ -1587,3 +1587,21 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+
+wasm_imports:
+  - name: storage_get
+    args:
+      - name: key
+        type: in
+        max_bytes: 128
+      - name: data
+        type: out
+        max_bytes: 262144
+  - name: storage_set
+    args:
+      - name: key
+        type: in
+        max_bytes: 128
+      - name: data
+        type: in
+        max_bytes: 262144

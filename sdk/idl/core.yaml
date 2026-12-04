@@ -1094,6 +1094,23 @@ lua:
           stability: stable
           signature: "(channel: string, payload: any, opts?: table) -> any, string?"
           c_equiv: ArkDispatchAPI.call
+    - path: wasm
+      since: "2.5"
+      doc: "Call a metered export in this Mod's WebAssembly instance with an optional binary payload"
+      source_files:
+        - runtime/lua_projection/wasm_lua_bind.cpp
+      registrations:
+        - id: wasm
+          source: runtime/lua_projection/wasm_lua_bind.cpp
+      functions:
+        - name: call
+          c_fn: lua_wasm_call
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.5"
+          stability: stable
+          signature: "(export: string, payload?: string, ...: integer) -> integer?, string"
     - path: json
       since: "0.6"
       doc: "Safe bounded JSON encoder and decoder"
@@ -2212,3 +2229,15 @@ lua:
           since: "0.2"
           stability: stable
           auto_gate: false
+
+wasm_imports:
+  - name: dispatch_read
+    args:
+      - name: payload
+        type: out
+        max_bytes: 1048576
+  - name: dispatch_write
+    args:
+      - name: payload
+        type: in
+        max_bytes: 1048576

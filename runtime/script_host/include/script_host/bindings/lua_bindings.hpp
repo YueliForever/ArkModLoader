@@ -21,6 +21,7 @@ namespace lua_bind {
 // Declarative modular registrars — each runtime module calls its own registrar
 // inside `IRuntimeModule::register_lua(ILuaBindingRegistrar&)`.
 void register_root(ILuaBindingRegistrar& reg);
+void register_wasm(ILuaBindingRegistrar& reg);
 void register_vfs(ILuaBindingRegistrar& reg);
 void register_charts(ILuaBindingRegistrar& reg);
 void register_anomaly(ILuaBindingRegistrar& reg);

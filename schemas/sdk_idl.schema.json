@@ -42,6 +42,38 @@
         "domain": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
         "summary": { "type": "string", "minLength": 1 },
         "stability": { "type": "string", "enum": ["stable", "experimental", "deprecated"] },
+        "wasm_imports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "result": { "type": "string", "enum": ["i32", "u64"] },
+              "capability": {
+                "type": "string",
+                "enum": ["vfs_overlay", "platform_ui", "custom_chart", "audio_control", "engine_reflect"]
+              },
+              "tier": { "type": "string", "enum": ["standard", "offline"] },
+              "thread": { "type": "string", "enum": ["any", "main_gl"] },
+              "args": {
+                "type": "array",
+                "maxItems": 9,
+                "items": {
+                  "type": "object",
+                  "required": ["name", "type"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+                    "type": { "type": "string", "enum": ["u32", "u64", "in", "out"] },
+                    "max_bytes": { "type": "integer", "minimum": 1, "maximum": 4194304 }
+                  }
+                }
+              }
+            }
+          }
+        },
         "c_api": {
           "type": "object",
           "required": ["header", "guard", "declarations"],

@@ -61,6 +61,7 @@
 ---@field unlocks ark.unlocks
 ---@field updater ark.updater
 ---@field vfs ark.vfs
+---@field wasm ark.wasm
 ---@field world ark.world
 ark = {}
 
@@ -4141,6 +4142,18 @@ function ark.vfs.clear_rewrite_scope(scope) end
 ---@param opts? table
 ---@return string[]
 function ark.vfs.list_assets(virtual_prefix, opts) end
+
+---Call a metered export in this Mod's WebAssembly instance with an optional binary payload (since 2.5)
+---@class ark.wasm
+ark.wasm = {}
+
+---[stability=stable, tier=standard, thread=main_gl, since=2.5]
+---@param export string
+---@param payload? string
+---@param ... integer
+---@return integer?
+---@return string
+function ark.wasm.call(export, payload, ...) end
 
 ---Offline custom World Mode chapters, maps, step formulas, and rewards (since 0.3)
 ---@class ark.world

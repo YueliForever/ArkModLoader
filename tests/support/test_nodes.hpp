@@ -38,6 +38,9 @@ struct MockNode {
     std::array<float, 16> draw_world{};
     std::string texture;
     std::optional<ark::runtime::SpriteAtlasFrame> atlas_frame;
+    // Trailing zeroed padding so NativeView reads (e.g. GameBackgroundView::hp_bar at 0x2c8)
+    // against synthetic MockNode fixtures stay strictly in-bounds under AddressSanitizer.
+    std::array<uint8_t, 0x400> native_layout_pad{};
 };
 
 class MockNodeOps final : public ark::runtime::INodeOps {

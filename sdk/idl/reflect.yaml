@@ -65,3 +65,13 @@ lua:
           stability: stable
           signature: "(handle: integer) -> boolean"
           doc: "Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain"
+
+wasm_imports:
+  - name: reflect_has_class
+    capability: engine_reflect
+    tier: offline
+    thread: main_gl
+    args:
+      - name: class_name
+        type: in
+        max_bytes: 128

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "id": "ark.wasm_visualizer",
+  "name": "Wasm Visualizer",
+  "version": "0.1.0",
+  "author": "ArkModLoader",
+  "loader_api": "^1.2.0",
+  "type": "VIS",
+  "wasm_entry": "mod.wasm",
+  "wasm_memory_limit_mb": 4,
+  "permissions": [
+    "platform_ui"
+  ]
+}

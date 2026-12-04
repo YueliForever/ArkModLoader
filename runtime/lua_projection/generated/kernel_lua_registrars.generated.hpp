@@ -19,12 +19,13 @@ struct ModuleLuaRegistrarEntry {
     std::span<const LuaRegistrarFn> registrars;
 };
 
-inline constexpr std::array<LuaRegistrarFn, 5> kBaseLuaRegistrars = {
+inline constexpr std::array<LuaRegistrarFn, 6> kBaseLuaRegistrars = {
     &lua_bind::register_root,
     &lua_bind::register_events,
     &lua_bind::register_manager,
     &lua_bind::register_json,
     &lua_bind::register_reflect,
+    &lua_bind::register_wasm,
 };
 
 namespace detail {

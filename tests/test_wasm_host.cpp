@@ -1,0 +1,218 @@
+#include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <utility>
+#include <string>
+#include <vector>
+
+#include "ark/core/crypto.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
+#include "mod_discovery/mod_scanner.hpp"
+#include "script_host/bindings/lua_bindings.hpp"
+#include "script_host/lua_script_host.hpp"
+#include "support/test_assert.hpp"
+#include "wasm_host/wasm_host_service.hpp"
+
+namespace {
+
+using ark::runtime::IWasmHostPort;
+using ark::runtime::ModScanner;
+using ark::runtime::WasmHostService;
+
+const std::vector<uint8_t> wasm_header{0, 'a', 's', 'm', 1, 0, 0, 0};
+
+std::vector<uint8_t> export_function(bool init, std::initializer_list<uint8_t> body) {
+    auto bytes = wasm_header;
+    bytes.insert(bytes.end(), {1, 5, 1, 0x60, 0, 1, 0x7f, 3, 2, 1, 0});
+    if (init) {
+        bytes[9] = 4;
+        bytes[13] = 0;
+        bytes.erase(bytes.begin() + 14);
+        bytes.insert(bytes.end(), {7, 12, 1, 8, 'a', 'r', 'k', '_', 'i', 'n', 'i', 't', 0, 0});
+    } else {
+        bytes.insert(bytes.end(), {7, 7, 1, 3, 'r', 'u', 'n', 0, 0});
+    }
+    bytes.insert(bytes.end(), {10, static_cast<uint8_t>(body.size() + 3),
+                              1, static_cast<uint8_t>(body.size() + 1), 0});
+    bytes.insert(bytes.end(), body);
+    return bytes;
+}
+
+void test_wasm_fuel_and_traps() {
+    WasmHostService host(1000);
+    std::string error;
+    uint32_t value = 0;
+    bool trapped = false;
+    ARK_CHECK(host.load_bytes("good", export_function(false, {0x41, 42, 0x0b}), 1, error));
+    ARK_CHECK(host.call_i32("good", "run", {}, value, trapped, error));
+    ARK_EXPECT(value == 42);
+    ARK_CHECK(host.load_bytes("trap", export_function(false, {0x00, 0x0b}), 1, error));
+    ARK_EXPECT(!host.call_i32("trap", "run", {}, value, trapped, error) && trapped);
+    ARK_EXPECT(error.find("unreachable") != std::string::npos);
+
+    // loop { br 0 }; unreachable
+    ARK_CHECK(host.load_bytes("loop", export_function(false, {0x03, 0x40, 0x0c, 0, 0x0b, 0, 0x0b}),
+                              1, error));
+    ARK_EXPECT(!host.call_i32("loop", "run", {}, value, trapped, error) && trapped);
+    ARK_EXPECT(error.find("instruction limit") != std::string::npos);
+    ARK_EXPECT(!host.load_bytes("init", export_function(true, {0x03, 0x40, 0x0c, 0, 0x0b, 0x0b}),
+                                1, error));
+    ARK_EXPECT(error.find("instruction limit") != std::string::npos);
+    ARK_EXPECT(host.call_i32("good", "run", {}, value, trapped, error));
+}
+
+std::vector<uint8_t> import_module(std::string_view import_name, bool out_of_bounds = false) {
+    auto bytes = wasm_header;
+    // (i32, i32) -> i32 import and () -> i32 export.
+    bytes.insert(bytes.end(), {1, 11, 2, 0x60, 2, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 1, 0x7f});
+    bytes.insert(bytes.end(), {2, static_cast<uint8_t>(8 + import_name.size()), 1, 3, 'a', 'r', 'k',
+                               static_cast<uint8_t>(import_name.size())});
+    bytes.insert(bytes.end(), import_name.begin(), import_name.end());
+    bytes.insert(bytes.end(), {0, 0, 3, 2, 1, 1, 5, 4, 1, 1, 1, 1, 7, 7, 1, 3, 'r', 'u', 'n', 0, 1});
+    if (out_of_bounds) {
+        bytes.insert(bytes.end(), {10, 12, 1, 10, 0, 0x41, 0xff, 0xff, 0x03, 0x41, 3, 0x10, 0, 0x0b});
+    } else {
+        bytes.insert(bytes.end(), {10, 10, 1, 8, 0, 0x41, 0, 0x41, 3, 0x10, 0, 0x0b});
+    }
+    bytes.insert(bytes.end(), {11, 9, 1, 0, 0x41, 0, 0x0b, 3, 'a', 0, 'b'});
+    return bytes;
+}
+
+void test_generated_wasm_imports() {
+    ark::runtime::WasmImportBindings bindings;
+    bool dispatched = false;
+    bindings.handle = [&](auto operation, auto owner, const auto& args) -> uint64_t {
+        dispatched = operation == ark::runtime::WasmImport::VfsExists && owner == "authorized" &&
+            args.buffer[0].size() == 3;
+        return dispatched;
+    };
+    WasmHostService host(IWasmHostPort::kDefaultFuel, std::move(bindings));
+    std::string error;
+    std::string output;
+    uint32_t result = 0;
+    bool trapped = false;
+
+    ARK_CHECK(host.load_bytes("binary", import_module("dispatch_write"), 1, error));
+    ARK_CHECK(host.exchange("binary", "run", {}, {}, result, output, trapped, error));
+    ARK_EXPECT(result == 3 && output == std::string("a\0b", 3));
+
+    ARK_CHECK(host.load_bytes("oob", import_module("dispatch_write", true), 1, error));
+    const bool oob_ran = host.exchange("oob", "run", {}, {}, result, output, trapped, error);
+    ARK_EXPECT(output.empty());
+    ARK_EXPECT((!oob_ran && trapped) || (oob_ran && static_cast<int32_t>(result) == -2));
+
+    ARK_CHECK(host.load_bytes("denied", import_module("vfs_exists"), 1, error));
+    ARK_CHECK(host.call_i32("denied", "run", {}, result, trapped, error));
+    ARK_EXPECT(static_cast<int32_t>(result) == -1 && !dispatched);
+    ARK_CHECK(host.load_bytes("authorized", import_module("vfs_exists"), 1, error, ARK_CAP_VFS_OVERLAY));
+    ARK_CHECK(host.call_i32("authorized", "run", {}, result, trapped, error));
+    ARK_EXPECT(result == 1 && dispatched);
+    ARK_EXPECT(!host.load_bytes("unlinked", import_module("unknown"), 1, error));
+
+    ark::runtime::LuaScriptHost lua;
+    lua.services().provide(&host);
+    ark::runtime::lua_bind::register_wasm(lua);
+    ARK_CHECK(lua.execute_script("binary", 0, R"(
+        local count, payload = ark.wasm.call("run")
+        assert(count == 3 and #payload == 3 and payload:byte(2) == 0)
+    )", &error));
+    ARK_CHECK(lua.execute_script("other", 0, R"(
+        local count, err = ark.wasm.call("run")
+        assert(count == nil and type(err) == "string")
+    )", &error));
+    host.unload("binary");
+    ARK_CHECK(lua.execute_script("binary", 0, R"(
+        local count = ark.wasm.call("run")
+        assert(count == nil)
+    )", &error));
+
+}
+
+void test_wasm_memory_budget_and_manifest() {
+    WasmHostService host;
+    std::string error;
+    auto oversized = wasm_header;
+    oversized.insert(oversized.end(), {5, 3, 1, 0, 17});
+    ARK_EXPECT(!host.load_bytes("oversized", oversized, 1, error));
+    ARK_EXPECT(error.find("linear memory limit") != std::string::npos);
+
+    // Crafted 31-byte Type-section OOM bomb declaring ~245M types inside a 5-byte section.
+    const std::vector<uint8_t> oom_bomb{
+        0, 'a', 's', 'm', 1, 0, 0, 0, 1, 5, 0xff, 0x9f, 0xfd, 0xf4, 0,
+        7, 7, 1, 3, 'r', 'u', 'n', 0, 0, 10, 5, 1, 3, 0, 0, 0x0b};
+    ARK_EXPECT(!host.load_bytes("oom_bomb", oom_bomb, 1, error));
+    ARK_EXPECT(!error.empty());
+
+    ARK_CHECK(host.load_bytes("exclusive", wasm_header, IWasmHostPort::kMaxMemoryMiB, error));
+    ARK_EXPECT(!host.load_bytes("overflow", wasm_header, 1, error));
+    host.unload("exclusive");
+    ARK_CHECK(host.load_bytes("overflow", wasm_header, 1, error));
+
+    auto good = ModScanner::parse_manifest_json(
+        R"({"id":"wasm.test","wasm_entry":"bin/calc.wasm","wasm_memory_limit_mb":2})", "fixture", &error);
+    ARK_CHECK(good.has_value());
+    ARK_EXPECT(good->manifest.wasm_memory_limit_mib == 2);
+    for (const auto* path : {"../calc.wasm", "/calc.wasm", "a/../calc.wasm", "calc.bin"}) {
+        const std::string manifest = std::string(R"({"id":"wasm.test","wasm_entry":")") + path + R"("})";
+        ARK_EXPECT(!ModScanner::parse_manifest_json(manifest, "fixture", &error));
+    }
+}
+
+
+void test_wasm_dev_transaction() {
+    namespace fs = std::filesystem;
+    using ark::runtime::HotReloadConfig;
+    using ark::runtime::HotReloadManager;
+    using namespace ark::core;
+
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("ark_wasm_sync_" + std::to_string(nonce));
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() {
+            std::error_code error;
+            fs::remove_all(path, error);
+        }
+    } cleanup{root};
+    const auto dir = root / "mods" / "sync.wasm";
+    fs::create_directories(dir);
+    std::ofstream(dir / "mod.json") << R"({"id":"sync.wasm","version":"0.1.0","wasm_entry":"mod.wasm"})";
+    const auto original = export_function(false, {0x41, 42, 0x0b});
+    std::ofstream(dir / "mod.wasm", std::ios::binary)
+        .write(reinterpret_cast<const char*>(original.data()), static_cast<std::streamsize>(original.size()));
+
+    WasmHostService wasm;
+    HotReloadConfig config;
+    config.base_files_dir = root.string();
+    config.mods_root_dir = (root / "mods").string();
+    config.wasm_host = &wasm;
+    HotReloadManager manager(std::move(config));
+    manager.load_initial_mods();
+    uint32_t value = 0;
+    bool trapped = false;
+    std::string error;
+    ARK_CHECK(wasm.call_i32("sync.wasm", "run", {}, value, trapped, error) && value == 42);
+
+    const auto replacement = export_function(false, {0x41, 43, 0x0b});
+    const auto delta = json::parse("[{\"path\":\"mod.wasm\",\"hex\":\"" +
+                                   crypto::hex_encode(replacement.data(), replacement.size()) +
+                                   "\"}]");
+    ARK_CHECK(delta && delta->as_arr());
+    const auto synced = manager.sync_dev_files("sync.wasm", *delta->as_arr());
+    ARK_CHECK(synced.ok && synced.files_committed);
+    ARK_EXPECT(wasm.call_i32("sync.wasm", "run", {}, value, trapped, error) && value == 43);
+
+    const auto malformed = json::parse(R"([{"path":"mod.wasm","hex":"00010203"}])");
+    ARK_CHECK(malformed && malformed->as_arr());
+    const auto rejected = manager.sync_dev_files("sync.wasm", *malformed->as_arr());
+    ARK_EXPECT(!rejected.ok && !rejected.files_committed);
+    ARK_EXPECT(wasm.call_i32("sync.wasm", "run", {}, value, trapped, error) && value == 43);
+}
+
+} // namespace
+
+ARK_REGISTER_TEST(wasm_host, test_wasm_fuel_and_traps);
+ARK_REGISTER_TEST(wasm_host, test_generated_wasm_imports);
+ARK_REGISTER_TEST(wasm_host, test_wasm_memory_budget_and_manifest);
+ARK_REGISTER_TEST(wasm_host, test_wasm_dev_transaction);

@@ -106,3 +106,11 @@ c_api:
           lua_equiv: ark.vfs.list_assets
 lua:
   namespaces: []
+
+wasm_imports:
+  - name: vfs_exists
+    capability: vfs_overlay
+    args:
+      - name: path
+        type: in
+        max_bytes: 1024
