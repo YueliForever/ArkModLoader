@@ -16,8 +16,14 @@ using namespace ark::core::json;
 
 constexpr std::string_view kProtectedSystemModId = "ark.mod_manager";
 
+bool is_developer_tool(std::string_view method) noexcept {
+    return method == "dev.sync" || method == "ui.dump_tree" || method == "ui.hit_test" ||
+           method == "ui.highlight_node" || method == "events.trace_snapshot";
+}
+
 bool is_reserved_builtin_namespace(std::string_view method) noexcept {
-    return method.starts_with("ark.") || method.starts_with("dap.") || method.starts_with("rpc.");
+    return method.starts_with("ark.") || method.starts_with("dap.") || method.starts_with("rpc.") ||
+           is_developer_tool(method);
 }
 
 bool constant_time_equals(std::string_view a, std::string_view b) noexcept {
@@ -52,27 +58,24 @@ bool has_parent_traversal(std::string_view norm) noexcept {
     return false;
 }
 
-bool source_matches_mod_scope(std::string_view source,
-                              const std::unordered_set<std::string>& scopes) {
+std::string canonical_scoped_source(std::string_view source,
+                                    const std::unordered_set<std::string>& scopes) {
     const std::string norm = normalize_scope_source(source);
-    if (norm.empty() || has_parent_traversal(norm)) return false;
+    if (norm.empty() || has_parent_traversal(norm)) return {};
     for (const auto& mod_id : scopes) {
         if (mod_id.empty() || mod_id == kProtectedSystemModId) continue;
-        if (norm == mod_id) return true;
-        if (norm.size() > mod_id.size() &&
-            norm.compare(0, mod_id.size(), mod_id) == 0 &&
-            norm[mod_id.size()] == '/') {
-            return true;
-        }
-        const std::string needle = "/" + mod_id + "/";
-        if (norm.find(needle) != std::string::npos) return true;
-        const std::string suffix = "/" + mod_id;
-        if (norm.size() > suffix.size() &&
-            norm.compare(norm.size() - suffix.size(), suffix.size(), suffix) == 0) {
-            return true;
-        }
+        if (norm == mod_id || norm.starts_with(mod_id + "/")) return norm;
     }
-    return false;
+    std::string canonical;
+    for (const auto& mod_id : scopes) {
+        if (mod_id.empty() || mod_id == kProtectedSystemModId) continue;
+        const std::string needle = "/" + mod_id + "/";
+        const auto position = norm.find(needle);
+        if (position == std::string::npos && !norm.ends_with("/" + mod_id)) continue;
+        if (!canonical.empty()) return {};
+        canonical = position == std::string::npos ? mod_id : norm.substr(position + 1);
+    }
+    return canonical;
 }
 
 bool stop_event_in_scope(const ScriptDebugStopEvent& ev,
@@ -80,7 +83,7 @@ bool stop_event_in_scope(const ScriptDebugStopEvent& ev,
     if (!ev.mod_id.empty()) {
         return ev.mod_id != kProtectedSystemModId && scopes.count(ev.mod_id) > 0;
     }
-    return source_matches_mod_scope(ev.source, scopes);
+    return !canonical_scoped_source(ev.source, scopes).empty();
 }
 
 bool is_valid_method_name(std::string_view method) noexcept {
@@ -370,7 +373,7 @@ std::string IpcJsonRpcRouter::process_request_json(uint64_t client_id,
         call_res.error_code = kErrUnauthorized;
         call_res.error_message =
             "Unauthorized: call ark.handshake with the session pairing token first";
-    } else if (method.starts_with("ark.") || method.starts_with("dap.")) {
+    } else if (method.starts_with("ark.") || method.starts_with("dap.") || is_developer_tool(method)) {
         call_res = dispatch_builtin(client_id, method, params, bridge);
     } else {
         CustomRpcHandler handler;
@@ -397,6 +400,11 @@ std::string IpcJsonRpcRouter::process_request_json(uint64_t client_id,
         return serialize_result_response(id_val, std::move(call_res.result));
     }
     return serialize_error_response(id_val, call_res.error_code, std::move(call_res.error_message));
+}
+
+void IpcJsonRpcRouter::bind_developer_tools(DeveloperRpcHandler handler) {
+    std::lock_guard lock(mutex_);
+    developer_tools_ = std::move(handler);
 }
 
 IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t client_id,
@@ -534,6 +542,22 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
         return res;
     }
 
+    if (is_developer_tool(method)) {
+        const auto* value = params.find("mod_id");
+        const std::string mod_id = value ? value->as_str() : std::string{};
+        if (!dev_mode || mod_id == kProtectedSystemModId || mod_id == "ark.repl" ||
+            !session_scopes.contains(mod_id)) {
+            return {false, JsonVal{nullptr}, kErrForbidden, "Developer tool requires a paired Mod scope"};
+        }
+        DeveloperRpcHandler handler;
+        {
+            std::lock_guard lock(mutex_);
+            handler = developer_tools_;
+        }
+        if (!handler) return {false, JsonVal{nullptr}, kErrInternalError, "Developer tools unavailable"};
+        return handler(method, mod_id, params);
+    }
+
     if (method == "ark.metrics") {
         if (!host) {
             res.ok = false;
@@ -664,7 +688,8 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
             res.error_message = "dap.setBreakpoints requires 'source'";
             return res;
         }
-        if (!source_matches_mod_scope(source, session_scopes)) {
+        const auto canonical = canonical_scoped_source(source, session_scopes);
+        if (canonical.empty()) {
             res.ok = false;
             res.error_code = kErrForbidden;
             res.error_message =
@@ -685,14 +710,14 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
                 }
             }
         }
-        const auto verified = host->set_debug_breakpoints(source, lines);
+        const auto verified = host->set_debug_breakpoints(canonical, lines);
         JsonArray bp_arr;
         bp_arr.reserve(verified.size());
         for (int ln : verified) {
             JsonObject b;
             b.emplace_back("verified", JsonVal{true});
             b.emplace_back("line", JsonVal{static_cast<double>(ln)});
-            b.emplace_back("source", JsonVal{source});
+            b.emplace_back("source", JsonVal{canonical});
             bp_arr.emplace_back(JsonVal{std::move(b)});
         }
         JsonObject out;
@@ -712,14 +737,21 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
         if (const auto* s = params.find("source"); s && s->is_str()) {
             source = s->as_str();
         }
-        if (!source.empty() && !source_matches_mod_scope(source, session_scopes)) {
+        const auto canonical = canonical_scoped_source(source, session_scopes);
+        if (!source.empty() && canonical.empty()) {
             res.ok = false;
             res.error_code = kErrForbidden;
             res.error_message =
                 "Forbidden: breakpoint source '" + source + "' is outside the paired IPC mod scope";
             return res;
         }
-        host->clear_debug_breakpoints(source);
+        if (!canonical.empty()) {
+            host->clear_debug_breakpoints(canonical);
+        } else {
+            for (const auto& [key, _] : host->list_debug_breakpoints()) {
+                if (canonical_scoped_source(key, session_scopes) == key) host->clear_debug_breakpoints(key);
+            }
+        }
         JsonObject out;
         out.emplace_back("cleared", JsonVal{true});
         res.result = JsonVal{std::move(out)};
@@ -891,8 +923,12 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
 
     if (method == "dap.disconnect") {
         if (host) {
-            host->clear_debug_breakpoints();
-            host->clear_debug_stop();
+            for (const auto& [key, _] : host->list_debug_breakpoints()) {
+                if (canonical_scoped_source(key, session_scopes) == key) host->clear_debug_breakpoints(key);
+            }
+            if (const auto stop = host->last_debug_stop(); stop && stop_event_in_scope(*stop, session_scopes)) {
+                host->clear_debug_stop();
+            }
         }
         JsonObject out;
         out.emplace_back("disconnected", JsonVal{true});

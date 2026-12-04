@@ -14,8 +14,10 @@ from __future__ import annotations
 import argparse
 import io
 import json
+from pathlib import Path
 import socket
 import sys
+import tempfile
 import threading
 from typing import Any, BinaryIO, Dict, List, Optional
 
@@ -69,6 +71,11 @@ class ArkDapAdapter:
         self._default_mod_scope = list(default_mod_scope) if default_mod_scope else None
         self._seq = 1
         self._client: Optional[ArkJsonRpcClient] = None
+        self._mod_root: Path | None = None
+        self._mod_id = ""
+        self._entry = ""
+        self._lock = threading.RLock()
+        self._closed = threading.Event()
 
     def _send(self, msg: Dict[str, Any]) -> None:
         msg["seq"] = self._seq
@@ -120,7 +127,38 @@ class ArkDapAdapter:
         if "error" in reply:
             self._reply(req, False, message=str(reply["error"].get("message", "RPC error")))
         else:
-            self._reply(req, True, body=reply.get("result", {}))
+            body = reply.get("result", {})
+            if not isinstance(body, dict):
+                body = {"result": body}
+            for frame in body.get("stackFrames", []):
+                frame["source"] = self._local_source(frame["source"].get("path", ""))
+            if rpc_method == "dap.setBreakpoints":
+                for breakpoint in body.get("breakpoints", []):
+                    if isinstance(breakpoint.get("source"), str):
+                        breakpoint["source"] = self._local_source(breakpoint["source"])
+            self._reply(req, True, body=body)
+
+    def _local_source(self, source: str) -> Dict[str, Any]:
+        if self._mod_root:
+            relative = self._entry if source == self._mod_id else source.removeprefix(self._mod_id + "/")
+            if source == self._mod_id or relative != source:
+                candidate = (self._mod_root / relative).resolve()
+                if candidate.is_relative_to(self._mod_root):
+                    return {"name": candidate.name, "path": str(candidate)}
+        return {"name": source.rsplit("/", 1)[-1], **({"path": source} if not self._mod_root else {})}
+
+    def _poll_notifications(self) -> None:
+        while not self._closed.wait(0.25):
+            with self._lock:
+                if not self._client:
+                    continue
+                try:
+                    self._client.poll_notifications()
+                    self._flush_rpc_notifications()
+                except (OSError, RuntimeError, ValueError):
+                    self._client.close()
+                    self._client = None
+                    self._event("terminated")
 
     def handle_request(self, req: Dict[str, Any]) -> bool:
         cmd = req.get("command", "")
@@ -140,6 +178,9 @@ class ArkDapAdapter:
             return True
 
         if cmd in ("attach", "launch"):
+            self._mod_root = None
+            self._mod_id = ""
+            self._entry = ""
             host = str(args.get("host", "127.0.0.1"))
             port = int(args.get("port", self._default_port))
             token = resolve_pairing_token(
@@ -153,6 +194,24 @@ class ArkDapAdapter:
                 mod_scope = [str(x) for x in raw_scope if x]
             else:
                 mod_scope = None
+            if args.get("modRoot"):
+                try:
+                    root = Path(args["modRoot"]).resolve(strict=True)
+                    manifest = json.loads((root / "mod.json").read_text(encoding="utf-8"))
+                    self._mod_id = manifest["id"]
+                    self._entry = manifest["entry_script"]
+                    if not isinstance(self._mod_id, str) or not isinstance(self._entry, str):
+                        raise ValueError("id and entry_script must be strings")
+                    self._entry = (root / self._entry).resolve().relative_to(root).as_posix()
+                    self._mod_root = root
+                    mod_scope = mod_scope or [self._mod_id]
+                    if self._mod_id not in mod_scope:
+                        raise ValueError("modRoot Mod ID is outside modScope")
+                except (OSError, KeyError, ValueError, TypeError) as exc:
+                    self._reply(req, False, message=f"Invalid modRoot: {exc}")
+                    return True
+            if self._client:
+                self._client.close()
             self._client = ArkJsonRpcClient(host, port, token=token, mod_scope=mod_scope)
             hs = self._client.handshake("vscode-ark-dap", token=token, mod_scope=mod_scope)
             self._flush_rpc_notifications()
@@ -169,7 +228,23 @@ class ArkDapAdapter:
             return True
 
         if cmd == "setBreakpoints":
+            if self._mod_root:
+                try:
+                    path = Path(args["source"]["path"]).resolve()
+                    relative = path.relative_to(self._mod_root).as_posix()
+                    if path.suffix != ".lua":
+                        raise ValueError("Expected a Lua source file")
+                    key = self._mod_id if relative == self._entry else f"{self._mod_id}/{relative}"
+                    args = {**args, "source": key}
+                except (KeyError, ValueError, TypeError) as exc:
+                    self._reply(req, False, message=f"Source is outside modRoot or invalid: {exc}")
+                    return True
             self._forward(req, "dap.setBreakpoints", args)
+            return True
+
+        if cmd in ("ui.dump_tree", "ui.hit_test", "ui.highlight_node", "events.trace_snapshot"):
+            args = {"mod_id": self._mod_id, **args}
+            self._forward(req, cmd, args)
             return True
 
         if cmd == "threads":
@@ -214,15 +289,22 @@ class ArkDapAdapter:
         return True
 
     def run(self) -> int:
-        while True:
-            msg = read_dap_message(self._in)
-            if msg is None:
-                break
-            if msg.get("type") == "request":
-                if not self.handle_request(msg):
+        worker = threading.Thread(target=self._poll_notifications, daemon=True)
+        worker.start()
+        try:
+            while True:
+                msg = read_dap_message(self._in)
+                if msg is None:
                     break
-        if self._client:
-            self._client.close()
+                if msg.get("type") == "request":
+                    with self._lock:
+                        if not self.handle_request(msg):
+                            break
+        finally:
+            self._closed.set()
+            worker.join()
+            if self._client:
+                self._client.close()
         return 0
 
 
@@ -256,7 +338,9 @@ def run_self_test() -> int:
                             "developer_mode": True,
                         }
                     elif m == "dap.setBreakpoints":
-                        res = {"breakpoints": [{"verified": True, "line": 10}]}
+                        res = {"breakpoints": [{"verified": True, "line": 10, "source": params["source"]}]}
+                    elif m == "dap.stackTrace":
+                        res = {"stackFrames": [{"source": {"path": "mod.demo/ui/view.lua"}, "line": 10}]}
                     elif m == "dap.threads":
                         res = {"threads": [{"id": 1, "name": "Lua Main/GL VM"}]}
                     elif m == "dap.evaluate":
@@ -273,24 +357,26 @@ def run_self_test() -> int:
     t.start()
 
     in_buf = io.BytesIO()
-    for seq, (cmd, args) in enumerate(
-        [
+    out_buf = io.BytesIO()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        (root / "mod.json").write_text('{"id":"mod.demo","entry_script":"main.lua"}', encoding="utf-8")
+        source = str(root / "ui" / "view.lua")
+        requests = [
             ("initialize", {}),
             ("attach", {"host": "127.0.0.1", "port": port, "token": "wrong"}),
-            ("attach", {"host": "127.0.0.1", "port": port, "token": expected_token, "modScope": ["mod.demo"]}),
-            ("setBreakpoints", {"source": {"name": "mod.demo"}, "lines": [10]}),
+            ("attach", {"host": "127.0.0.1", "port": port, "token": expected_token, "modRoot": str(root)}),
+            ("setBreakpoints", {"source": {"path": source}, "lines": [10]}),
             ("threads", {}),
+            ("stackTrace", {}),
             ("evaluate", {"expression": "90 + 9"}),
             ("disconnect", {}),
-        ],
-        start=1,
-    ):
-        write_dap_message(in_buf, {"seq": seq, "type": "request", "command": cmd, "arguments": args})
-    in_buf.seek(0)
-    out_buf = io.BytesIO()
-
-    adapter = ArkDapAdapter(in_buf, out_buf, default_port=port)
-    assert adapter.run() == 0
+        ]
+        for seq, (cmd, args) in enumerate(requests, start=1):
+            write_dap_message(in_buf, {"seq": seq, "type": "request", "command": cmd, "arguments": args})
+        in_buf.seek(0)
+        adapter = ArkDapAdapter(in_buf, out_buf, default_port=port)
+        assert adapter.run() == 0
     t.join(timeout=2.0)
 
     out_buf.seek(0)
@@ -307,6 +393,8 @@ def run_self_test() -> int:
     assert ("response", "attach", False) in cmds, cmds
     assert ("response", "attach", True) in cmds, cmds
     assert ("response", "setBreakpoints", True) in cmds, cmds
+    assert next(msg for msg in msgs if msg.get("command") == "setBreakpoints")["body"]["breakpoints"][0]["source"]["path"] == source
+    assert next(msg for msg in msgs if msg.get("command") == "stackTrace")["body"]["stackFrames"][0]["source"]["path"] == source
     assert ("response", "evaluate", True) in cmds, cmds
     assert ("response", "disconnect", True) in cmds, cmds
     print(

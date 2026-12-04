@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import struct
 from bisect import bisect_right
 from collections import defaultdict, deque
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -378,6 +380,65 @@ def layout_invariant_digest(code: bytes, address: int) -> bytes:
     return hashlib.sha256(struct.pack(f"<{len(words)}I", *words)).digest()
 
 
+@dataclass
+class SemanticFunction:
+    cfg: bytes
+    literals: frozenset[bytes]
+
+
+def _semantic_opcode(word: int) -> int:
+    if word & 0x7C000000 == 0x14000000:  # B/BL
+        return word & 0xFC000000
+    if word & 0xFF000010 == 0x54000000:  # B.cond
+        return word & 0xFF00001F
+    if word & 0x7E000000 == 0x34000000:  # CBZ/CBNZ
+        return word & 0xFF000000
+    if word & 0x7E000000 == 0x36000000:  # TBZ/TBNZ, keep the tested bit
+        return word & 0xFFF80000
+    if word & 0x1F000000 == 0x10000000:  # ADR/ADRP
+        return word & 0x9F000000
+    if word & 0x3B000000 == 0x18000000:  # literal load
+        return word & 0xFF000000
+    if word & 0x3B000000 == 0x39000000 or word & 0x3B200000 == 0x38000000:
+        return (word & (0xFFC00000 if word & 0x01000000 else 0xFFE00C00)) | ((word >> 5 & 31) == 31)
+    if word & 0x3A000000 == 0x28000000:  # LDP/STP
+        return (word & 0xFFC00000) | ((word >> 5 & 31) == 31)
+    if word & 0x1F000000 == 0x11000000:  # ADD/SUB immediate, including adjusted field addresses
+        return (word & 0xFFC00000) | ((word >> 5 & 31) == 31)
+    if word & 0x1F800000 == 0x12800000 or word & 0xFF201FE0 == 0x1E201000:  # MOV wide / FMOV immediate
+        return word & ~31
+    if word & 0x1F000000 in (0x0A000000, 0x0B000000):  # logical / arithmetic register
+        return word & ~0x001F03FF
+    if word & 0xFFFFFC1F in (0xD61F0000, 0xD63F0000, 0xD65F0000):
+        return word & 0xFFFFFC1F
+    return word
+
+
+def _semantic_blocks(code: bytes, address: int) -> list[tuple[tuple[int, ...], int, bool]]:
+    words = [word for word, in struct.iter_unpack("<I", code)]
+    targets = {}
+    leaders = {0}
+    for i, word in enumerate(words):
+        # BL names a callee. A call does not add an intraprocedural CFG edge.
+        target = None if word & 0xFC000000 == 0x94000000 else _branch_target(word, address + i * 4)
+        if target is not None or not _can_fall_through(word):
+            if i + 1 < len(words):
+                leaders.add(i + 1)
+        if target is not None:
+            if address <= target < address + len(code):
+                targets[i] = (target - address) // 4
+                leaders.add(targets[i])
+            else:
+                targets[i] = -1
+    starts = sorted(leaders)
+    ordinals = {start: index for index, start in enumerate(starts)}
+    blocks = []
+    for begin, end in zip(starts, starts[1:] + [len(words)]):
+        ops = tuple(_semantic_opcode(word) for word in words[begin:end] if word != 0xD503201F)
+        blocks.append((ops, ordinals.get(targets.get(end - 1), -1), _can_fall_through(words[end - 1])))
+    return blocks
+
+
 class FunctionIndex:
     def __init__(self, elf: Elf64AArch64Analyzer) -> None:
         self.elf = elf
@@ -386,10 +447,10 @@ class FunctionIndex:
         self.by_layout_digest = defaultdict(list)
         self.layout_digests: dict[int, bytes] = {}
         self.rodata_addr, self.rodata = _section(elf, ".rodata")
-        classes = elf.extract_rtti_vtables()
-        self.slots = _vtable_slots(classes)
+        self.classes = elf.extract_rtti_vtables()
+        self.slots = _vtable_slots(self.classes)
         identities = defaultdict(set)
-        for name, table in classes.items():
+        for name, table in self.classes.items():
             for address, label in (
                 (table.typeinfo_vaddr, "typeinfo"),
                 (table.vtable_vaddr - 16, "vtable_header"),
@@ -406,12 +467,12 @@ class FunctionIndex:
         for name, addresses in self.exports.items():
             for address in addresses:
                 self.export_names[address].add(name)
-        text_addr, text = _section(elf, ".text")
+        self.text_addr, self.text = _section(elf, ".text")
         for address, size in function_ranges(elf).items():
             if size < 4:
                 continue
-            off = address - text_addr
-            chunk = text[off:off + size]
+            off = address - self.text_addr
+            chunk = self.text[off:off + size]
             fingerprint = _fingerprint(chunk, address)
             self.functions[address] = fingerprint
             self.by_digest[fingerprint.digest].append(address)
@@ -441,11 +502,61 @@ class FunctionIndex:
             return None
         return value
 
+    def inheritance(self, name: str) -> set[tuple[str, str]]:
+        edges = set()
+        pending = [name]
+        visited = set()
+        while pending:
+            node = pending.pop()
+            if node in visited or node not in self.classes:
+                continue
+            visited.add(node)
+            for base, _ in self.classes[node].bases:
+                edges.add((node, base))
+                pending.append(base)
+        return edges
+
+    @cached_property
+    def semantics(self) -> tuple[dict[int, SemanticFunction], dict[bytes, list[int]]]:
+        fingerprints = {}
+        index = defaultdict(list)
+        for address, function in self.functions.items():
+            if function.size < 16:
+                continue
+            offset = address - self.text_addr
+            code = self.text[offset:offset + function.size]
+            literals = set()
+            for instruction_offset, ref in function.data_refs.items():
+                word, = struct.unpack_from("<I", code, instruction_offset)
+                relative = ref - self.rodata_addr
+                if word & 0x04000000 and word & 0x3B000000 in (0x18000000, 0x39000000):
+                    width = 8 if word & 0x40000000 else 4
+                    if 0 <= relative <= len(self.rodata) - width:
+                        raw = self.rodata[relative:relative + width]
+                        value, = struct.unpack("<d" if width == 8 else "<f", raw)
+                        if math.isfinite(value) and 1e-6 <= abs(value) <= 1e9:
+                            literals.add(b"fp:" + raw)
+                elif value := self.string_at(ref):
+                    literals.add(b"str:" + value)
+            cfg = hashlib.sha256(repr(_semantic_blocks(code, address)).encode("ascii")).digest()
+            fingerprint = SemanticFunction(cfg, frozenset(literals))
+            fingerprints[address] = fingerprint
+            for literal in literals:
+                index[literal].append(address)
+        return fingerprints, index
+
+    def instruction_windows(self, address: int) -> set[tuple[int, ...]]:
+        offset = address - self.text_addr
+        code = self.text[offset:offset + self.functions[address].size]
+        return {ops[i:i + 3] for ops, _, _ in _semantic_blocks(code, address) for i in range(len(ops) - 2)}
+
 
 class FunctionRelocator:
-    def __init__(self, source: FunctionIndex, target: FunctionIndex) -> None:
+    def __init__(self, source: FunctionIndex, target: FunctionIndex,
+                 arkbind_bases: dict[str, str] | None = None) -> None:
         self.source = source
         self.target = target
+        self.arkbind_bases = arkbind_bases or {}
         self.unique = {}
         for digest, sources in source.by_digest.items():
             targets = target.by_digest.get(digest, [])
@@ -559,6 +670,90 @@ class FunctionRelocator:
         callers, caller_role = self._anchored_callers(start, candidate)
         return candidate if callers >= 2 or caller_role else None
 
+    def _vtable_role(self, source: int, target: int) -> tuple[bool, bool]:
+        same_role = False
+        for name, slot in self.source.slots.get(source, ()):
+            if name not in self.arkbind_bases:
+                continue
+            old_table = self.source.classes[name]
+            new_table = self.target.classes.get(name)
+            if not new_table:
+                continue
+            old_graph, new_graph = self.source.inheritance(name), self.target.inheritance(name)
+            declared = self.arkbind_bases[name]
+            if old_graph != new_graph or (declared and all(base != declared for _, base in old_graph)):
+                continue
+            for new_name, new_slot in self.target.slots.get(target, ()):
+                if new_name != name:
+                    continue
+                same_role = True
+                neighbors = 0
+                for delta in (-2, -1, 1, 2):
+                    if not (0 <= slot + delta < len(old_table.vfuncs) and 0 <= new_slot + delta < len(new_table.vfuncs)):
+                        continue
+                    before = self.source.functions.get(old_table.vfuncs[slot + delta])
+                    after = self.target.functions.get(new_table.vfuncs[new_slot + delta])
+                    if before and after and before.digest == after.digest:
+                        neighbors += 1
+                if neighbors:
+                    return True, True
+        return same_role, False
+
+    def _resolve_semantic(self, start: int, required_target: int | None) -> tuple[str, int | None]:
+        if not isinstance(self.source, FunctionIndex) or not isinstance(self.target, FunctionIndex):
+            return "function_semantic_unmatched", None
+        source = self.source.semantics[0].get(start)
+        if not source:
+            return "function_semantic_unmatched", None
+        targets, index = self.target.semantics
+        candidates = set()
+        for literal in source.literals:
+            addresses = index.get(literal, ())
+            if len(addresses) <= 64:
+                candidates.update(addresses)
+            else:
+                candidates.update(address for address in addresses if targets[address].cfg == source.cfg)
+        for name, _ in self.source.slots.get(start, ()):
+            table = self.target.classes.get(name)
+            if name in self.arkbind_bases and table:
+                candidates.update(table.vfuncs)
+        if len(candidates) > 256:
+            return "function_semantic_ambiguous", None
+        qualified = []
+        source_windows = None
+        for address in sorted(candidates):
+            target = targets.get(address)
+            if not target:
+                continue
+            exact_cfg = target.cfg == source.cfg
+            literal_matches = source.literals & target.literals
+            if any(
+                any(value.startswith(kind) for value in source.literals)
+                and any(value.startswith(kind) for value in target.literals)
+                and not any(value.startswith(kind) for value in literal_matches)
+                for kind in (b"str:", b"fp:")
+            ):
+                continue
+            rtti, neighbors = self._vtable_role(start, address)
+            evidence_score = min(len(literal_matches), 2) * 4 + rtti * 2 + neighbors * 3
+            if exact_cfg and evidence_score >= 4:
+                qualified.append((address, "function_semantic_cfg"))
+            elif not exact_cfg and evidence_score >= 7:
+                if source_windows is None:
+                    source_windows = self.source.instruction_windows(start)
+                target_windows = self.target.instruction_windows(address)
+                common = len(source_windows & target_windows)
+                if common >= 4 and common * 3 >= len(source_windows | target_windows) * 2:
+                    qualified.append((address, "function_semantic_inlining"))
+        if len(qualified) > 1:
+            return "function_semantic_ambiguous", None
+        if qualified:
+            address, evidence = qualified[0]
+            if required_target is not None and address != required_target:
+                return "function_structural_conflict", None
+            return evidence, address
+        return "function_semantic_unmatched", None
+
     def resolve(self, address: int, *, required_target: int | None = None) -> tuple[str, int | None]:
         exports = self.source.export_names.get(address, set())
         named_targets = {rva for name in exports for rva in self.target.exports.get(name, ())}
@@ -581,6 +776,10 @@ class FunctionRelocator:
         old = self.source.functions[start]
         candidates = self.target.by_digest.get(old.digest, [])
         if not candidates:
+            if address == start:
+                evidence, candidate = self._resolve_semantic(start, required_target)
+                if candidate is not None or evidence != "function_semantic_unmatched":
+                    return evidence, candidate
             li_cand = self.layout_unique.get(start)
             if li_cand is not None and old.size >= 24:
                 if required_target is not None and required_target != li_cand:

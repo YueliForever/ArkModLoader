@@ -791,6 +791,8 @@ void test_ipc_session_pairing_auth_and_dev_scope() {
         ARK_CHECK(eval_blocked.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);
         const auto dap_blocked = rpc_call(sock1, rx1, 18, "dap.threads", "{}");
         ARK_CHECK(dap_blocked.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);
+        const auto inspector_blocked = rpc_call(sock1, rx1, 19, "ui.dump_tree", R"({"mod_id":"mod.dev_a"})");
+        ARK_CHECK(inspector_blocked.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);
     }
 
     // 5. Enable developer mode -> in-scope eval & DAP succeed; cross-mod sandbox escape blocked!
@@ -809,6 +811,10 @@ void test_ipc_session_pairing_auth_and_dev_scope() {
 
         const auto eval_mgr = rpc_call(sock1, rx1, 22, "ark.eval", R"({"code":"1","mod_id":"ark.mod_manager"})");
         ARK_CHECK(eval_mgr.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);
+        const auto trace = rpc_call(sock1, rx1, 40, "events.trace_snapshot", R"({"mod_id":"mod.dev_a"})");
+        ARK_CHECK(trace.find("result") && trace.find("result")->find("listeners"));
+        const auto sync_blocked = rpc_call(sock1, rx1, 41, "dev.sync", R"({"mod_id":"mod.victim_b","changes":[]})");
+        ARK_CHECK(sync_blocked.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);
 
         const auto bp_victim = rpc_call(sock1, rx1, 23, "dap.setBreakpoints", R"({"source":{"name":"mod.victim_b"},"lines":[3]})");
         ARK_CHECK(bp_victim.find("error")->find("code")->as_int() == IpcJsonRpcRouter::kErrForbidden);

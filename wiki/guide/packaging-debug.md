@@ -75,6 +75,8 @@ python tools/amod_packager.py index \
 
 ## 三、本地回环 IPC CLI 与 VSCode DAP 调试
 
+在内置 Mod 管理器中打开目标 Lua Mod 的详情页，点击「开始调试」。Android 完成 USB 或无线 ADB 连接后，可通过 `adb forward tcp:24680 tcp:24680` 配对。使用 `ark dev --watch` 同步经过 Lua 5.4 语法预检的变更，在 VS Code 配置 `modRoot` 可调试 `require()` 子模块。远程 Inspector 和配对参数详见 [真机 Lua 调试指南](https://github.com/YueliForever/ArkModLoaderDev/blob/main/docs/VSCODE_DEBUGGING.md)。
+
 ArkModLoader 内置仅监听 `127.0.0.1` 的 JSON-RPC 2.0 调试服务（`ark-ipc/1.0`），要求 256-bit 随机配对令牌鉴权、显式开启开发模式以及 Mod 作用域限制。
 
 ### 1. 端口转发与获取令牌

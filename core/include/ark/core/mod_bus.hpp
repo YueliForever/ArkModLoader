@@ -86,6 +86,14 @@ public:
     uint64_t subscribe_v2(std::string_view owner, std::string_view topic, int32_t priority,
                           EventFilter filter, EventV2Callback callback);
     EventDelivery publish_v2(std::string_view sender, std::string_view topic, std::string_view json) const;
+    struct EventListenerInfo {
+        uint64_t handle;
+        std::string topic;
+        int32_t priority;
+        std::string topic_prefix;
+    };
+    [[nodiscard]] std::vector<EventListenerInfo> event_listeners(std::string_view owner,
+                                                                 std::string_view topic = {}) const;
 
     void set_dispatch_thread_check(std::function<bool()> can_call);
     uint64_t register_dispatch(std::string_view owner, std::string_view channel,

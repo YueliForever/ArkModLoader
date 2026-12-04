@@ -14,7 +14,7 @@ Subcommands:
   ark patch-apk [...]                 Patch, auto-adapt & sign an Android APK (ark_patcher patch)
   ark patch-ipa [...]                 Patch, auto-adapt & emit AOT static bridge for an iOS IPA
   ark upgrade-profile [...]           Run cross-version profile analyze / auto-adapt / finalize
-  ark dev [dap | <rpc-cmd>] [...]     Connect to ArkModLoader loopback IPC CLI or VS Code DAP
+  ark dev [--watch MOD_DIR | dap | <rpc-cmd>] [...]   Sync Lua files, inspect a device, or attach VS Code DAP
   ark keygen [...]                    Generate Ed25519 `.amod` signing keypair
   ark atlas [pack | inspect] [...]    Standalone Cocos2d-x `.plist + .png` sprite atlas tool
 """
@@ -402,7 +402,8 @@ def _cmd_verify(argv: Sequence[str]) -> int:
         description="Verify a signed .amod package (signature, SHA-256 inventory & bundled atlases) or a Mod directory",
     )
     ap.add_argument("target", type=Path, help="Path to a .amod archive, mod directory, or mod.json")
-    ap.add_argument("--pubkey", type=Path, default=None, help="Optional trusted publisher public key JSON (.amod only)")
+    ap.add_argument("--pubkey", type=Path, action="append", help="Trusted publisher public key JSON (repeatable)")
+    ap.add_argument("--revocations", type=Path, help="Local AMOD revocations JSON")
     args = ap.parse_args(argv)
 
     target = args.target
@@ -411,10 +412,8 @@ def _cmd_verify(argv: Sequence[str]) -> int:
         print(json.dumps(info, indent=2, ensure_ascii=False))
         return 0
 
-    pub_hex = ""
-    if args.pubkey:
-        pub_hex = str(json.loads(args.pubkey.read_text(encoding="utf-8"))["public_key"])
-    pkg = amod_packager.verify_amod(target, expected_pubkey_hex=pub_hex)
+    keys = amod_packager.read_public_keyring(args.pubkey) if args.pubkey else None
+    pkg = amod_packager.verify_amod(target, trusted_keys=keys, revocations=args.revocations)
     print(json.dumps(pkg, indent=2, ensure_ascii=False))
     return 0
 
@@ -440,7 +439,8 @@ def _cmd_upgrade_profile(argv: Sequence[str]) -> int:
 def _cmd_dev(argv: Sequence[str]) -> int:
     if not argv or argv[0] in ("-h", "--help"):
         print(
-            "usage: ark dev <dap | handshake | ping | metrics | eval | repl | stack | vars | bp-set | bp-clear | rpc> [args...]\n\n"
+            "usage: ark dev [--watch MOD_DIR | dap | handshake | ping | metrics | eval | repl | stack | vars | bp-set | bp-clear | rpc] [args...]\n\n"
+            "  ark dev --watch MOD_DIR   Preflight and sync Lua, mod.json and .plist file changes\n"
             "Sub-modes:\n"
             "  ark dev dap [args...]   Start VS Code stdio DAP adapter (tools/ipc_client/ark_dap_adapter.py)\n"
             "  ark dev <cmd> [args...] Run loopback JSON-RPC 2.0 developer CLI / Lua REPL (tools/ipc_client/ark_dev_cli.py)"

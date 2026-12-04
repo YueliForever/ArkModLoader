@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`2.3.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`2.4.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -78,7 +78,7 @@
 | **音频与虚拟文件系统** | 按优先级与作用域挂载的 VFS 路径覆写、FMOD 音效路径解析回调（可用于修复部分特殊天键音频路径） |
 | **脚本隔离与故障保护** | 每 Mod 独立 Lua `_ENV`、50 万指令执行上限、启动崩溃面包屑（`CrashBreadcrumb` + `CrashGuard`）、安全模式与事务化安装回滚机制 |
 | **受控反射与标准库** | `ark.reflect` 白名单驱动受控引擎反射与 Shadow VTable 虚函数钩子（`engine_reflect` 权限，写/Hook 强锁离线沙箱 + 不可逆 `NOT SAVED` + `*.lowiro.com` 阻断）；内置只读 `ark_stdlib`（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`） |
-| **内置工具与调试** | 内置基础游戏内 Mod 管理面板（`ark.mod_manager`）、本地回环 JSON-RPC 2.0 IPC 与实验性 VSCode Lua DAP 调试适配脚本、Ed25519 签名 `.amod` 打包脚本 |
+| **内置工具与调试** | Mod 管理器（`ark.mod_manager`）、配对回环 `ark dev --watch`、远程 UI Inspector、VS Code 模块化 Lua 断点、支持密钥轮换的 Ed25519 `.amod` 和脱敏诊断 ZIP |
 
 ---
 
@@ -252,7 +252,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：2.3.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：2.4.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

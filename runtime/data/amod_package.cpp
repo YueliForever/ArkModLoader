@@ -240,6 +240,101 @@ std::optional<AmodTrustedKey> AmodTrustStore::find(std::string_view key_id) cons
     return it->second;
 }
 
+bool AmodTrustStore::load_keyring(const fs::path& path, std::string& error) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (status.type() == fs::file_type::not_found) return true;
+    std::string raw;
+    if (ec || !fs::is_regular_file(status) || !read_file_bytes(path, raw, 256 * 1024)) {
+        error = "Cannot read local AMOD keyring";
+        return false;
+    }
+    const auto doc = core::json::parse(raw);
+    const auto* version = doc ? doc->find("schema_version") : nullptr;
+    const auto* value = doc ? doc->find("keys") : nullptr;
+    const auto* list = value ? value->as_arr() : nullptr;
+    error = "Invalid local AMOD keyring (expected schema version 1)";
+    if (!version || !version->is_num() || version->as_num() != 1 || !list) return false;
+    AmodTrustStore updated = *this;
+    for (const auto& item : *list) {
+        const auto string_field = [&](std::string_view name) {
+            const auto* field = item.find(name);
+            return field ? field->as_str() : std::string{};
+        };
+        AmodTrustedKey key{string_field("key_id"), string_field("publisher"),
+                          to_lower_ascii(string_field("public_key"))};
+        uint8_t bytes[32];
+        if (key.key_id.empty() || key.key_id.size() > 128 || key.publisher.empty() ||
+            !core::crypto::hex_decode(key.public_key_hex, bytes, sizeof(bytes))) return false;
+        if (const auto* allow = item.find("allow_native_code")) {
+            if (!allow->is_bool()) return false;
+            key.allow_native_code = allow->as_bool();
+        }
+        if (const auto* allow = item.find("allow_binding_profiles")) {
+            if (!allow->is_bool()) return false;
+            key.allow_binding_profiles = allow->as_bool();
+        }
+        if (const auto existing = updated.find(key.key_id); existing &&
+            (existing->public_key_hex != key.public_key_hex || existing->publisher != key.publisher ||
+             existing->allow_native_code != key.allow_native_code ||
+             existing->allow_binding_profiles != key.allow_binding_profiles)) {
+            error = "Conflicting local AMOD key_id; use a new ID when rotating keys";
+            return false;
+        }
+        updated.add_key(std::move(key));
+    }
+    *this = std::move(updated);
+    error.clear();
+    return true;
+}
+
+bool AmodTrustStore::load_revocations(const fs::path& path, std::string& error) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(path, ec);
+    if (status.type() == fs::file_type::not_found) return true;
+    std::string raw;
+    if (ec || !fs::is_regular_file(status) || !read_file_bytes(path, raw, 256 * 1024)) {
+        error = "Cannot read local AMOD revocations";
+        return false;
+    }
+    const auto doc = core::json::parse(raw);
+    const auto* version = doc ? doc->find("schema_version") : nullptr;
+    auto ids = revoked_ids_;
+    auto keys = revoked_public_keys_;
+    const auto read = [&](std::string_view field, auto& output, bool public_key) {
+        const auto* value = doc->find(field);
+        const auto* list = value ? value->as_arr() : nullptr;
+        if (!list) return false;
+        for (const auto& item : *list) {
+            const std::string text = item.as_str();
+            if (text.empty() || text.size() > 128 ||
+                (public_key && (text.size() != 64 || text.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos))) {
+                return false;
+            }
+            output.insert(public_key ? to_lower_ascii(text) : text);
+        }
+        return true;
+    };
+    if (!version || !version->is_num() || version->as_num() != 1 ||
+        !read("key_ids", ids, false) || !read("public_keys", keys, true)) {
+        error = "Invalid local AMOD revocations (expected schema version 1)";
+        return false;
+    }
+    revoked_ids_ = std::move(ids);
+    revoked_public_keys_ = std::move(keys);
+    return true;
+}
+
+bool AmodTrustStore::is_revoked(std::string_view key_id, std::string_view public_key_hex) const {
+    const auto normalized = to_lower_ascii(public_key_hex);
+    if (revoked_ids_.contains(std::string(key_id)) || revoked_public_keys_.contains(normalized)) return true;
+    for (const auto& id : revoked_ids_) {
+        const auto it = keys_.find(id);
+        if (it != keys_.end() && it->second.public_key_hex == normalized) return true;
+    }
+    return false;
+}
+
 bool AmodPackageVerifier::has_amod_extension(const fs::path& path) noexcept {
     return to_lower_ascii(path.extension().string()) == ".amod";
 }
@@ -340,6 +435,11 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
     bool native_allowed_by_key = false;
     bool profiles_allowed_by_key = false;
     if (trust_store) {
+        if (trust_store->is_revoked(key_id, pub_hex)) {
+            cleanup_staging();
+            res.error = "AMOD signing key is locally revoked";
+            return res;
+        }
         if (const auto tk = trust_store->find(key_id); tk.has_value()) {
             if (tk->public_key_hex != pub_hex) {
                 cleanup_staging();
@@ -764,6 +864,10 @@ RepoIndexParseResult AmodRepositoryIndex::parse_and_verify(std::string_view inde
             return res;
         }
         if (trust_store) {
+            if (trust_store->is_revoked(key_id, pub_hex)) {
+                res.error = "Repository signing key is locally revoked";
+                return res;
+            }
             if (const auto tk = trust_store->find(key_id); tk.has_value() && tk->public_key_hex == pub_hex) {
                 res.signature_verified = true;
             }

@@ -244,7 +244,7 @@ public:
                             bool try_expression = true) override;
     std::vector<int> set_debug_breakpoints(std::string_view source, const std::vector<int>& lines) override;
     void clear_debug_breakpoints(std::string_view source = {}) override;
-    [[nodiscard]] std::unordered_map<std::string, std::vector<int>> list_debug_breakpoints() const;
+    [[nodiscard]] std::unordered_map<std::string, std::vector<int>> list_debug_breakpoints() const override;
     void request_debug_step(bool enable = true) override;
     void set_debug_stop_callback(DebugStopCallback cb) override;
     [[nodiscard]] std::optional<LuaDebugStopEvent> last_debug_stop() const override;

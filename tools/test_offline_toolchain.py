@@ -8,6 +8,7 @@ Runnable under both `pytest` (`python_files = ["test_*.py"]`) and `python -m uni
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 import plistlib
@@ -17,6 +18,7 @@ import tempfile
 import unittest
 import zipfile
 import zlib
+from unittest.mock import patch
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent
@@ -26,6 +28,7 @@ for _p in (str(TOOLS_DIR), str(TOOLS_DIR / "patcher"), str(TOOLS_DIR / "ipc_clie
 
 import amod_packager  # noqa: E402
 import ark_cli  # noqa: E402
+import ark_dev_cli  # noqa: E402
 import ark_patcher  # noqa: E402
 import macho_ipa  # noqa: E402
 import sprite_atlas  # noqa: E402
@@ -52,6 +55,7 @@ def _build_synthetic_elf_with_node_getters(
     touch_offset: int,
     fn_shift: int = 0,
     gate_word: int = 0x34000088,
+    semantic_variant: bool | None = None,
 ) -> tuple[bytes, dict[str, int]]:
     """Construct an AArch64 ELF64 with Node/Widget direct getters, seeded symbol, and code patch."""
     build_id = bytes.fromhex(build_id_hex)
@@ -125,6 +129,49 @@ def _build_synthetic_elf_with_node_getters(
     stub_rva = text_addr + len(text)
     text += struct.pack("<II", 0x52800020, 0xD65F03C0)
 
+    frame_off, header_off = 0x3000, 0x3800
+    cie = b"\0\0\0\0\x01zR\0\x01\x7c\x1e\x01\x1b"
+    frame = bytearray(struct.pack("<I", len(cie)) + cie)
+    table = bytearray()
+
+    def add_function_range(addr: int, size: int) -> None:
+        fde = len(frame)
+        frame.extend(struct.pack("<IIii", 12, fde + 4, addr - frame_off - fde - 8, size))
+        table.extend(struct.pack("<ii", addr - header_off, frame_off + fde - header_off))
+
+    if semantic_variant is not None:
+        add_function_range(gs_rva, len(gs_prologue) + len(gs_body))
+        for i in range(30):
+            string_rva = rodata_off + len(rodata)
+            rodata += f"synthetic/layout/{i:02d}\0".encode("ascii")
+            rodata += bytes(-len(rodata) % 8)
+            float_rva = rodata_off + len(rodata)
+            rodata += struct.pack("<d", 1.25 + i / 8)
+            for clone in range(2 if semantic_variant and i >= 24 else 1):
+                name = f"Synthetic::{i:02d}" + ("_clone" if clone else "")
+                addr = text_addr + len(text)
+                fn_rvas[name] = addr
+                reg = 9 if semantic_variant and i % 4 != 1 else 3
+                field = 0x38 + (8 if i % 2 else 16) if semantic_variant else 0x38
+                if i == 0:
+                    # No literal references for this candidate: require the ArkBind virtual role.
+                    code = bytearray(struct.pack("<III", 0x52800280 | reg, 0x52800340 | reg, 0x1E6E1000 | reg))
+                else:
+                    code = bytearray(_encode_adrp_add(addr, string_rva, reg))
+                    code += struct.pack("<I", 0x5C000000 | (((float_rva - addr - 8) // 4 & 0x7FFFF) << 5) | reg)
+                # Conditional edge into the common tail; inserted code shifts the edge target.
+                inserted = semantic_variant and i % 4 >= 2
+                code += struct.pack("<I", 0xB4000000 | ((4 + int(inserted)) << 5) | reg)
+                code += struct.pack("<III", 0xF9400000 | ((field // 8) << 10) | (reg << 5) | reg,
+                                    0x52800280 | reg, 0x11000C00 | (reg << 5) | reg)
+                if inserted:
+                    code += struct.pack("<I", 0x5280CAA0 | reg)
+                code += struct.pack("<IIIIIII", 0x52802100 | reg, 0xD2805540 | reg, 0xA9007BFD,
+                                    0x5280F0C0 | reg, 0xA9407BFD, 0xAA0003E0 | (reg << 16), 0xD65F03C0)
+                text += code
+                add_function_range(addr, len(code))
+    frame_header = struct.pack("<BBBBiI", 1, 0x1B, 3, 0x3B, frame_off - header_off - 4, len(table) // 8) + table
+
     relro = bytearray()
     relas: list[tuple[int, int, int]] = []
 
@@ -147,6 +194,10 @@ def _build_synthetic_elf_with_node_getters(
         "N7cocos2d4NodeE": [stub_rva, get_tag_rva, is_vis_rva, stub_rva],
         "N7cocos2d2ui6WidgetE": [stub_rva, is_touch_rva],
     }
+    if semantic_variant is not None:
+        relas.append((ti_rvas["GameScene"] + 16, Elf64AArch64Analyzer.R_AARCH64_RELATIVE,
+                      ti_rvas["N7cocos2d4NodeE"]))
+        vtable_targets["GameScene"] = [fn_rvas["Synthetic::00"], gs_rva]
     for cname, _ in classes:
         add_qword(0)  # offset_to_top == 0
         add_qword(0, ti_rvas[cname])
@@ -169,6 +220,11 @@ def _build_synthetic_elf_with_node_getters(
         (".dynstr", 3, 2, dynstr_off, dynstr_off, len(dynstr_bytes), 0, 0),
         (".dynamic", 6, 3, dynamic_off, dynamic_off, len(dynamic_bytes), 7, 16),
     ]
+    if semantic_variant is not None:
+        sec_defs.extend((
+            (".eh_frame", 1, 2, frame_off, frame_off, len(frame), 0, 0),
+            (".eh_frame_hdr", 1, 2, header_off, header_off, len(frame_header), 0, 0),
+        ))
     shstr = bytearray(b"\x00")
     sh_name_offs: list[int] = []
     for name, *_ in sec_defs:
@@ -203,6 +259,9 @@ def _build_synthetic_elf_with_node_getters(
         struct.pack_into(
             "<IIQQQQIIQQ", buf, shdr_off + idx * 64, sh_name_offs[idx], stype, flags, addr, off, size, link, 0, 8, entsize
         )
+    if semantic_variant is not None:
+        buf[frame_off:frame_off + len(frame)] = frame
+        buf[header_off:header_off + len(frame_header)] = frame_header
     return bytes(buf), fn_rvas
 
 
@@ -360,6 +419,97 @@ def _build_synthetic_ios_loader_dylib() -> bytes:
 
 
 class OfflineToolchainTests(unittest.TestCase):
+    def test_dev_watch_preflights_and_sends_only_incremental_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            (root / "mod.json").write_text(json.dumps({
+                "manifest_version": 2, "id": "demo.watch", "name": "Watch Test", "version": "1.0.0",
+                "loader_api": "^1.0.0", "entry_script": "main.lua",
+            }), encoding="utf-8")
+            entry, atlas = root / "main.lua", root / "frame.plist"
+            entry.write_bytes(b"return 1")
+            atlas.write_bytes(b"binary plist data")
+            args = argparse.Namespace(watch=root, interval=0.5, luac="test-luac", host="127.0.0.1", port=24680,
+                                      token="fake-test-token", token_file=None)
+            with patch.object(ark_dev_cli, "ArkJsonRpcClient") as client_class, \
+                 patch.object(ark_dev_cli.subprocess, "run") as compiler, \
+                 patch.object(ark_dev_cli.time, "sleep") as wait:
+                client = client_class.return_value
+                client.connected = False
+
+                def handshake(_name, *, mod_scope):
+                    self.assertEqual(mod_scope, ["demo.watch"])
+                    client.connected = True
+                    return {"result": {"developer_mode": True}}
+
+                def compile_lua(command, **kwargs):
+                    if command[-1] == "-v":
+                        return ark_dev_cli.subprocess.CompletedProcess(command, 0, b"Lua 5.4", b"")
+                    bad = kwargs["input"] == b"invalid Lua"
+                    return ark_dev_cli.subprocess.CompletedProcess(command, int(bad), b"", b"syntax error" if bad else b"")
+
+                def edit(_interval):
+                    if wait.call_count == 1:
+                        entry.write_bytes(b"invalid Lua")
+                    elif wait.call_count == 2:
+                        entry.write_bytes(b"return 2")
+                        atlas.unlink()
+                    else:
+                        raise KeyboardInterrupt
+
+                client.handshake.side_effect = handshake
+                client.call.return_value = {"result": {"reloaded": ["demo.watch"]}}
+                compiler.side_effect = compile_lua
+                wait.side_effect = edit
+                self.assertEqual(ark_dev_cli.run_watch(args, args.token), 0)
+                self.assertEqual(client.call.call_count, 2)
+                first, second = (call.args for call in client.call.call_args_list)
+                self.assertEqual(first[0], "dev.sync")
+                self.assertEqual({item["path"] for item in first[1]["changes"]}, {"mod.json", "main.lua", "frame.plist"})
+                self.assertEqual(second[1]["changes"], [
+                    {"path": "main.lua", "hex": b"return 2".hex()}, {"path": "frame.plist", "hex": None},
+                ])
+
+    def test_semantic_relocation_compiler_variants_and_ambiguity(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            folder = pathlib.Path(td)
+            old = folder / "before.so"
+            new = folder / "after.so"
+            baseline_id = "1234567890abcdef" * 2
+            stock, before = _build_synthetic_elf_with_node_getters(
+                baseline_id, tag_offset=344, visible_offset=200, touch_offset=412, semantic_variant=False,
+            )
+            modified, after = _build_synthetic_elf_with_node_getters(
+                "fedcba0987654321" * 2, tag_offset=360, visible_offset=216, touch_offset=420,
+                fn_shift=96, semantic_variant=True,
+            )
+            old.write_bytes(stock)
+            new.write_bytes(modified)
+            analyzer = Elf64AArch64Analyzer(old)
+            profile = folder / "base.profile.json"
+            profile.write_text(json.dumps({
+                "schema_version": 2, "profile_id": "synthetic", "platform": "android-arm64",
+                "arch": "arm64-v8a", "build_id": baseline_id, "game_version": "1.0.0",
+                "symbols": {name: {"rva": hex(rva), "bytes": analyzer.read_code_at(rva, 16).hex(" ")}
+                            for name, rva in before.items() if name.startswith("Synthetic::")},
+            }), encoding="utf-8")
+            adapted = upgrade_game_version.auto_adapt_binary(new, base_profile_path=profile, old_binary=old)
+            results = adapted.report["symbol_relocation"]["symbols"]
+            recovered = 0
+            for i in range(30):
+                name = f"Synthetic::{i:02d}"
+                entry = adapted.profile["symbols"][name]
+                if i >= 24:
+                    self.assertEqual(entry, {"disabled": True})
+                    self.assertEqual(results[name]["disabled_reason"], "function_semantic_ambiguous")
+                elif not entry.get("disabled"):
+                    self.assertEqual(int(entry["rva"], 0), after[name])
+                    self.assertIn(results[name]["evidence"], {"function_semantic_cfg", "function_semantic_inlining"})
+                    recovered += 1
+            self.assertGreaterEqual(recovered / 24, 0.95, results)
+            self.assertEqual(results["Synthetic::00"]["evidence"], "function_semantic_cfg")
+            self.assertTrue(any(result["evidence"] == "function_semantic_inlining" for result in results.values()))
+
     def test_android_auto_adapt_standalone_node_widget_and_apk_bundling(self) -> None:
         profile_schema = validate_schemas.load_schema("schemas/binding_profile.schema.json")
         with tempfile.TemporaryDirectory(prefix="ark_android_adapt_") as td:

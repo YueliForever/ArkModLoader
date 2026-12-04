@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 4 | **4** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **172/760** functions (22.6%) referenced across `mods_builtin/` + `examples/`; **13/45** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **177/760** functions (23.3%) referenced across `mods_builtin/` + `examples/`; **13/45** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -101,7 +101,7 @@
 | `ark.modes` | `modes` | 33 | 0/33 (0%) | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark.manager` | `core` | 29 | 19/29 (66%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `mod_discovery`, `safety` |
 | `ark.replay` | `replay` | 27 | 0/27 (0%) | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
-| `ark.ipc` | `lua_services` | 18 | 1/18 (6%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ipc` |
+| `ark.ipc` | `lua_services` | 18 | 6/18 (33%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ipc` |
 | `ark.world` | `story_vn` | 18 | 0/18 (0%) | **0** | 1987 | 0 | 0 | 0 | 0 | 0 | `ark.world` |
 | `ark.hooks` | `core` | 10 | 0/10 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
 | `ark.registry` | `core` | 9 | 1/9 (11%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |

@@ -290,7 +290,41 @@ void test_full_backup_and_restore_roundtrip() {
     const auto log_res = mgr.export_boot_and_crash_logs();
     ARK_CHECK(log_res.ok);
     ARK_CHECK(fs::is_regular_file(log_res.archive_path));
-    ARK_CHECK(log_res.file_count >= 2);
+    ARK_CHECK(log_res.file_count == 5);
+    const auto report = ark::runtime::SecureZipExtractor::read_matching_entries(log_res.archive_path, "", ".json");
+    ARK_CHECK(report.size() == 5);
+    for (const auto& [name, body] : report) {
+        ARK_CHECK(body.find("demo.alpha") == std::string::npos);
+        ARK_CHECK(body.find("aurora") == std::string::npos);
+        ARK_CHECK(body.find("boot log line") == std::string::npos);
+    }
+
+    using core::json::JsonObject;
+    using core::json::JsonVal;
+    const auto delta = [](std::string path, std::string data) {
+        return JsonVal{JsonObject{{"path", JsonVal{std::move(path)}}, {"hex", JsonVal{std::move(data)}}}};
+    };
+    const auto outside = mgr.sync_dev_files("demo.alpha", {delta("../other.lua", "")});
+    ARK_CHECK(!outside.ok && !fs::exists(mods_dir / "other.lua"));
+    const auto bad_manifest = mgr.sync_dev_files("demo.alpha", {delta("mod.json", "7b7d")});
+    ARK_CHECK(!bad_manifest.ok);
+    const auto entry_path = mods_dir / "demo.alpha" / "main.lua";
+    const auto original_entry = read_text_file(entry_path);
+    ARK_CHECK(lua.set_debug_breakpoints("demo.alpha/nested/watch.lua", {1}).size() == 1);
+    const auto synced = mgr.sync_dev_files("demo.alpha", {
+        delta("nested/watch.lua", "72657475726e2031"),
+        delta("main.lua", "7265717569726528276e65737465642e776174636827290a"),
+    });
+    ARK_CHECK(synced.ok && fs::is_regular_file(mods_dir / "demo.alpha" / "nested" / "watch.lua"));
+    const auto first_stop = lua.last_debug_stop();
+    ARK_CHECK(first_stop && first_stop->source == "demo.alpha/nested/watch.lua" && first_stop->line == 1);
+    ARK_CHECK(mgr.sync_dev_files("demo.alpha", {delta("nested/watch.lua", "72657475726e2032")}).ok);
+    ARK_CHECK(lua.last_debug_stop() && lua.last_debug_stop()->stop_seq > first_stop->stop_seq);
+    write_text_file(entry_path, original_entry);
+    const auto deleted = mgr.sync_dev_files("demo.alpha", {JsonVal{JsonObject{
+        {"path", JsonVal{std::string("nested/watch.lua")}}, {"hex", JsonVal{nullptr}},
+    }}});
+    ARK_CHECK(deleted.ok && !fs::exists(mods_dir / "demo.alpha" / "nested" / "watch.lua"));
 
     // 3. Lua caller guard check: third-party mod MUST be rejected; ark.mod_manager succeeds!
     std::string err;

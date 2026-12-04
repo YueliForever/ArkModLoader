@@ -268,6 +268,20 @@ function M.render(ctx, m)
     end
 
     if m.protected then
+        local pair = ark.ipc and ark.ipc.pairing_info and ark.ipc.pairing_info()
+        if pair and pair.running and pair.owner_mod_id == "ark.mod_manager" then
+            table.insert(detail_actions, {
+                style = "footer_secondary",
+                text = "停止调试",
+                font_scale = 0.58,
+                on_click = function()
+                    ark.ipc.set_developer_mode(false)
+                    ark.ipc.set_dev_mod_scope({})
+                    state.status_text = ark.ipc.stop_server() and "调试服务已停止" or "无法停止调试服务"
+                    ctx.rebuild_panel(true)
+                end,
+            })
+        end
         table.insert(detail_actions, {
             style = "footer_secondary",
             text  = "关闭",
@@ -275,6 +289,25 @@ function M.render(ctx, m)
             on_click = ctx.close_panel,
         })
     else
+        if not m.is_native and not m.is_first_party_extension and ark.ipc and ark.ipc.start_server then
+            table.insert(detail_actions, {
+                style = "footer_secondary",
+                text = "开始调试",
+                font_scale = 0.58,
+                on_click = function()
+                    local started, port = ark.ipc.start_server(24680)
+                    if started then
+                        ark.ipc.set_dev_mod_scope(mod_id)
+                        ark.ipc.rotate_token()
+                        ark.ipc.set_developer_mode(true)
+                        state.status_text = string.format("调试已开启 · 端口 %d · 到管理器详情查看配对令牌", port)
+                    else
+                        state.status_text = "无法开启调试：" .. tostring(port)
+                    end
+                    ctx.rebuild_panel(true)
+                end,
+            })
+        end
         local toggle_txt, tog_style, tog_font, on_toggle = ctx.build_toggle_spec(m)
         local footer_tog_style = (tog_style == "primary") and "footer_primary"
             or ((tog_style == "secondary") and "footer_secondary" or tog_style)
@@ -320,6 +353,7 @@ function M.render(ctx, m)
     local n_act   = #detail_actions
     local act_w   = (n_act <= 2) and 250.0 or ((n_act == 3) and 216.0 or 168.0)
     local gap     = (n_act <= 2) and 36.0 or ((n_act == 3) and 24.0 or 14.0)
+    act_w = math.min(act_w, (bw - (n_act - 1) * gap - 24.0) / n_act)
     local total_w = n_act * act_w + (n_act - 1) * gap
     local start_x = (bw - total_w) * 0.5 + act_w * 0.5
     for idx, act in ipairs(detail_actions) do

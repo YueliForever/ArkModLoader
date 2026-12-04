@@ -42,6 +42,7 @@ import struct
 import sys
 import tempfile
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent
@@ -50,6 +51,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 from amod_packager import cmd_keygen, pack_profile_amod, verify_amod  # noqa: E402
+from arkbind_codegen import read_sources as read_arkbind  # noqa: E402
 from binding_coverage import binding_coverage, unknown_runtime_symbols  # noqa: E402
 from gen_binding_facts_snapshot import (  # noqa: E402
     _is_inline_prologue_safe,
@@ -106,6 +108,11 @@ def _write_json(path: pathlib.Path, obj: Any) -> None:
 
 def _sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+@lru_cache(maxsize=1)
+def _arkbind_bases() -> dict[str, str]:
+    return {name: cls.base for name, cls in read_arkbind().classes.items() if cls.access != "forbidden"}
 
 
 def _inline_hooked_symbols() -> set[str]:
@@ -247,7 +254,7 @@ def select_reference(
             if source_index is None:
                 source_index = FunctionIndex(reference)
             indexes = source_index, target_index
-            matcher = FunctionRelocator(*indexes)
+            matcher = FunctionRelocator(*indexes, arkbind_bases=_arkbind_bases())
             for name, entry in json.loads(profile.read_bytes())["symbols"].items():
                 if entry.get("disabled") or "relocation" in entry or name in GAME_MODEL_DELEGATE_SLOTS:
                     continue
@@ -573,7 +580,8 @@ def analyze_binary_in_memory(
     reloc_image = RelocationImage(new_elf)
     matcher = None
     if old_elf is not None and function_relocation:
-        matcher = FunctionRelocator(*(function_indexes or (FunctionIndex(old_elf), FunctionIndex(new_elf))))
+        matcher = FunctionRelocator(*(function_indexes or (FunctionIndex(old_elf), FunctionIndex(new_elf))),
+                                    arkbind_bases=_arkbind_bases())
     inline_syms = _inline_hooked_symbols()
     symbol_results: Dict[str, Dict[str, Any]] = {}
     new_rva_owners: Dict[int, List[Tuple[str, Optional[int]]]] = {}
@@ -625,12 +633,16 @@ def analyze_binary_in_memory(
                 raise ValueError(f"Source ELF prologue mismatch for '{sym_name}' @ 0x{old_rva:x}")
             required_target = delegate_targets.get(sym_name)
             body_evidence, body_rva = matcher.resolve(old_rva, required_target=required_target)
-            if sym_name in GAME_MODEL_DELEGATE_SLOTS:
+            if body_evidence.endswith("_ambiguous") or body_evidence == "function_structural_conflict":
+                evidence, found_rva = body_evidence, None
+            elif sym_name in GAME_MODEL_DELEGATE_SLOTS:
                 if body_evidence == "function_body_and_secondary_vtable":
                     evidence, found_rva = body_evidence, body_rva
             elif "relocation" in entry:
                 if found_rva is not None and body_rva is not None and found_rva != body_rva:
                     evidence, found_rva = "conflicting_relocation_evidence", None
+                elif body_evidence.startswith("function_semantic_") and body_rva is not None:
+                    evidence, found_rva = body_evidence, body_rva
             elif body_rva is not None:
                 if (body_evidence.endswith("_review_required") and found_rva is not None
                         and found_rva != body_rva and matcher.target.containing(found_rva) == found_rva):
@@ -646,7 +658,8 @@ def analyze_binary_in_memory(
                 evidence = body_evidence
 
         votes = (reference_votes or {}).get(sym_name, {})
-        if votes and "relocation" not in entry and sym_name not in GAME_MODEL_DELEGATE_SLOTS:
+        if (votes and not evidence.endswith("ambiguous") and "relocation" not in entry
+                and sym_name not in GAME_MODEL_DELEGATE_SLOTS):
             evidence, found_rva = reconcile_reference_votes(evidence, found_rva, votes)
 
         inline_safe: Optional[bool] = None
@@ -714,6 +727,7 @@ def analyze_binary_in_memory(
             draft_symbols[sym_name] = sym_out
         else:
             draft_symbols[sym_name] = {"disabled": True}
+            info["disabled_reason"] = info["evidence"] if info["status"] == "needs_manual_disasm" else info["status"]
 
     # 3. Step 3: Verify `code_patches` descriptors against relocated symbols
     code_patch_audit: Dict[str, Dict[str, Any]] = {}

@@ -1,11 +1,14 @@
 #include "host/runtime_host.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <unordered_set>
 #include <utility>
 
+#include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/binding_profile.hpp"
 #include "ark/core/trace_marker.hpp"
 #include "builtin_mod_bundle.hpp"
@@ -19,6 +22,7 @@
 #include "host/runtime_services_port.hpp"
 #include "host/script_debug_port.hpp"
 #include "host/vfs_cache_port.hpp"
+#include "ipc_service/ipc_bridge_service.hpp"
 #include "lua_projection/lua_projection.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
@@ -435,6 +439,7 @@ void RuntimeHost::shutdown() {
     post_frame_ch_ = {};
     host_subs_.clear();
     if (main_thread_) main_thread_->clear();
+    if (auto* ipc = modules_.service<IpcBridgeService>()) ipc->rpc_router().bind_developer_tools({});
     if (auto* rs_port = modules_.service<IRuntimeServicesRegistryPort>()) {
         rs_port->register_manager_ops({});
     }
@@ -718,8 +723,51 @@ void RuntimeHost::wire_script_and_hot_reload() {
         }
     };
     hrc.on_capability_graph_changed = [this]() { sync_capability_graph_to_host(); };
+    hrc.binding_diagnostics = [this]() {
+        using core::json::JsonObject;
+        using core::json::JsonVal;
+        const auto profile = image_raw_ ? image_raw_->binding_profile() : nullptr;
+        const auto* bridge = image_raw_ ? image_raw_->aot_bridge() : nullptr;
+        const bool bound = bridge && bridge->valid();
+        size_t required = 0;
+        size_t covered = 0;
+        size_t disabled = 0;
+        if (profile) {
+            for (const auto& [_, symbol] : profile->symbols) disabled += symbol.disabled;
+            for (const auto& [key, kind] : profile->aot_bridge_requirements) {
+                if (kind != "inline") continue;
+                ++required;
+                const auto* symbol = profile->find_symbol(key);
+                if (bound && symbol && !symbol->disabled &&
+                    bridge->covers_inline(image_raw_->base_address() + symbol->rva)) ++covered;
+            }
+        }
+        const auto source = profile ? std::string_view(profile->source) : std::string_view{};
+        const bool known_source = source == "embedded" || source == "external" || source == "bundled" ||
+                                  source == "relocated" || source == "unmatched";
+        return JsonObject{
+            {"aot_bridge", JsonVal{JsonObject{
+                {"bound", JsonVal{bound}},
+                {"abi_version", JsonVal{static_cast<double>(bound ? bridge->version() : 0)}},
+                {"inline_required", JsonVal{static_cast<double>(required)}},
+                {"inline_covered", JsonVal{static_cast<double>(covered)}},
+                {"inline_hit_rate", required ? JsonVal{static_cast<double>(covered) / required} : JsonVal{nullptr}},
+                {"gate_slots", JsonVal{static_cast<double>(bound ? bridge->gate_count() : 0)}},
+                {"immediate_slots", JsonVal{static_cast<double>(bound ? bridge->imm_count() : 0)}},
+            }}},
+            {"arkbind_profile", JsonVal{JsonObject{
+                {"source", JsonVal{std::string(known_source ? source : "unavailable")}},
+                {"schema_version", JsonVal{static_cast<double>(profile ? profile->schema_version : 0)}},
+                {"build_id_matches", JsonVal{profile && source != "unmatched" &&
+                    !profile->build_id.empty() && profile->build_id == image_raw_->build_id()}},
+                {"symbol_count", JsonVal{static_cast<double>(profile ? profile->symbols.size() : 0)}},
+                {"disabled_symbol_count", JsonVal{static_cast<double>(disabled)}},
+            }}},
+        };
+    };
     hrc.vfs = &loader_->vfs();
     hrc.module_registry = &modules_;
+    hrc.published_capabilities = capability_snapshot_.get();
     hrc.registry_port = modules_.service<IRegistryPort>();
     hrc.main_thread = main_thread_.get();
     hrc.script_engine = lua_host_.get();
@@ -727,6 +775,110 @@ void RuntimeHost::wire_script_and_hot_reload() {
     hrc.logger = logger_raw_;
     hot_reload_ = std::make_unique<HotReloadManager>(std::move(hrc));
     modules_.provide_service(hot_reload_.get());
+
+    if (auto* ipc = modules_.service<IpcBridgeService>()) {
+        ipc->rpc_router().bind_developer_tools([this, ipc, outline = std::make_shared<ArkNodeHandle>(0)](
+            std::string_view method, std::string_view mod_id, const core::json::JsonVal& params) {
+            using Router = IpcJsonRpcRouter;
+            using core::json::JsonArray;
+            using core::json::JsonObject;
+            using core::json::JsonVal;
+            const auto fail = [](std::string message, int code = Router::kErrInvalidParams) {
+                return Router::RpcCallResult{false, JsonVal{nullptr}, code, std::move(message)};
+            };
+            const auto ok = [](JsonVal result) { return Router::RpcCallResult{true, std::move(result), 0, {}}; };
+            if (!main_thread_->is_main_thread()) return fail("GL thread unavailable", Router::kErrInternalError);
+            if (method == "dev.sync") {
+                if (ipc->owner_mod_id() == mod_id) {
+                    return fail("Start IPC from the protected Mod Manager before syncing its target");
+                }
+                const auto* value = params.find("changes");
+                const auto* changes = value ? value->as_arr() : nullptr;
+                if (!changes) return fail("Expected a changes array");
+                const auto result = hot_reload_->sync_dev_files(mod_id, *changes);
+                if (!result.files_committed) return fail(result.error);
+                JsonArray reloaded;
+                for (const auto& id : result.reloaded_ids) reloaded.emplace_back(JsonVal{id});
+                return ok(JsonVal{JsonObject{{"reloaded", JsonVal{std::move(reloaded)}},
+                    {"reload_error", JsonVal{result.ok ? std::string{} : result.error}}}});
+            }
+            if (method == "events.trace_snapshot") {
+                const auto* value = params.find("topic");
+                JsonArray listeners;
+                for (const auto& listener : loader_->mod_bus().event_listeners(mod_id, value ? value->as_str() : "")) {
+                    listeners.emplace_back(JsonVal{JsonObject{
+                        {"handle", JsonVal{std::to_string(listener.handle)}}, {"topic", JsonVal{listener.topic}},
+                        {"priority", JsonVal{static_cast<double>(listener.priority)}},
+                        {"topic_prefix", JsonVal{listener.topic_prefix}},
+                    }});
+                }
+                return ok(JsonVal{JsonObject{{"listeners", JsonVal{std::move(listeners)}}}});
+            }
+            auto* tree = modules_.service<UiTreeService>();
+            auto* ui = modules_.service<IUiBridgePort>();
+            if (!tree || !ui) return fail("UI inspector unavailable", Router::kErrInternalError);
+            auto root = ui->active_scene_root_handle();
+            if (!root) root = tree->get_running_scene_handle();
+            if (!root || !ui->is_valid(root)) return fail("No active scene", Router::kErrInternalError);
+            const auto bounds_json = [](const NodeBounds& bounds) {
+                return JsonVal{JsonObject{{"cx", JsonVal{static_cast<double>(bounds.cx)}},
+                    {"cy", JsonVal{static_cast<double>(bounds.cy)}}, {"width", JsonVal{static_cast<double>(bounds.width)}},
+                    {"height", JsonVal{static_cast<double>(bounds.height)}}}};
+            };
+            if (method == "ui.dump_tree") {
+                const auto* value = params.find("depth");
+                const auto depth = value ? std::clamp(value->as_int(8), int64_t{0}, int64_t{24}) : 8;
+                JsonArray nodes;
+                for (const auto& node : tree->dump_tree(root, static_cast<int>(depth))) {
+                    if (node.handle == *outline) continue;
+                    JsonObject item{{"handle", JsonVal{std::to_string(node.handle)}},
+                        {"depth", JsonVal{static_cast<double>(node.depth)}}, {"name", JsonVal{node.name.substr(0, 128)}},
+                        {"node_id", JsonVal{node.node_id.substr(0, 128)}}, {"rtti", JsonVal{node.rtti_class}},
+                        {"visible", JsonVal{node.visible}}};
+                    if (const auto bounds = ui->get_design_bounds(node.handle)) item.emplace_back("bounds", bounds_json(*bounds));
+                    nodes.emplace_back(JsonVal{std::move(item)});
+                }
+                return ok(JsonVal{JsonObject{{"nodes", JsonVal{std::move(nodes)}}}});
+            }
+            if (method == "ui.hit_test") {
+                const auto* x = params.find("x");
+                const auto* y = params.find("y");
+                if (!x || !y || !x->is_num() || !y->is_num() ||
+                    std::abs(x->as_num()) > 1e6 || std::abs(y->as_num()) > 1e6) return fail("Expected design coordinates x and y");
+                const auto hit = tree->hit_test_node(static_cast<float>(x->as_num()), static_cast<float>(y->as_num()), root);
+                if (!hit) return ok(JsonVal{nullptr});
+                return ok(JsonVal{JsonObject{{"handle", JsonVal{std::to_string(hit->handle)}},
+                    {"name", JsonVal{hit->name}}, {"node_id", JsonVal{hit->node_id}}, {"rtti", JsonVal{hit->rtti_class}},
+                    {"bounds", bounds_json({hit->cx, hit->cy, hit->width, hit->height})}}});
+            }
+            if (*outline && ui->is_valid(*outline)) (void)ui->remove_node(*outline);
+            *outline = 0;
+            const auto* id = params.find("node_id");
+            const auto* handle = params.find("handle");
+            if (!id && !handle) return ok(JsonVal{true});
+            ArkNodeHandle selected = id ? tree->get_by_id(id->as_str(), root) : kInvalidNodeHandle;
+            if (handle && handle->is_str()) {
+                const auto text = handle->as_str();
+                const auto parsed = std::from_chars(text.data(), text.data() + text.size(), selected);
+                if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) return fail("Invalid node handle");
+            }
+            if (!selected || !ui->is_valid(selected) || ui->owner_scene_of(selected) != ui->owner_scene_of(root)) {
+                return fail("Node is absent from the active scene");
+            }
+            const auto bounds = ui->get_design_bounds(selected);
+            if (!bounds || bounds->width <= 0 || bounds->height <= 0) return fail("Node has no design bounds");
+            const auto draw = ui->create_draw_node("ark.mod_manager", root, 32767);
+            if (!draw) return fail("DrawNode unavailable", Router::kErrInternalError);
+            if (!ui->draw_rect(draw, bounds->cx - bounds->width / 2, bounds->cy - bounds->height / 2,
+                               bounds->width, bounds->height, 2.5f, {56, 224, 255, 255})) {
+                (void)ui->remove_node(draw);
+                return fail("Could not draw highlight", Router::kErrInternalError);
+            }
+            *outline = draw;
+            (void)tree->set_node_id(draw, "ark:inspector/remote-highlight");
+            return ok(bounds_json(*bounds));
+        });
+    }
 
     if (auto* rs_port = modules_.service<IRuntimeServicesRegistryPort>()) {
         RuntimeServicesManagerOps mops{};
