@@ -164,7 +164,10 @@ void push_readonly_stdlib_value(lua_State* L, int val_idx, int depth = 0) {
     lua_remove(L, backing);
 }
 
-int lua_sandbox_require(lua_State* L) {
+// Helper so all C++ RAII locals (std::string, fs::path, std::ifstream) are destroyed
+// before lua_error() performs longjmp. On error, pushes the error message onto the Lua stack
+// and returns -1; on success, leaves the module result on the stack and returns 1.
+int lua_sandbox_require_impl(lua_State* L) {
     size_t name_len = 0;
     const char* raw_cstr = luaL_checklstring(L, 1, &name_len);
     const std::string_view raw_name(raw_cstr, name_len);
@@ -174,13 +177,18 @@ int lua_sandbox_require(lua_State* L) {
     const int loaded_upval = lua_upvalueindex(3);
     const int loading_upval = lua_upvalueindex(4);
 
+    auto fail = [L](const std::string& msg) -> int {
+        lua_pushlstring(L, msg.data(), msg.size());
+        return -1;
+    };
+
     if (!id || !id->host) {
-        return luaL_error(L, "require('%s'): mod sandbox host unavailable", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): mod sandbox host unavailable");
     }
 
     std::string rel;
     if (!normalize_sandbox_module_path(raw_name, rel)) {
-        return luaL_error(L, "require('%s'): invalid or unsafe module path", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): invalid or unsafe module path");
     }
 
     /* Fast path: already loaded in this mod's private module cache */
@@ -196,7 +204,7 @@ int lua_sandbox_require(lua_State* L) {
     lua_rawget(L, loading_upval);
     if (lua_toboolean(L, -1) != 0) {
         lua_pop(L, 1);
-        return luaL_error(L, "require('%s'): circular module dependency detected", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): circular module dependency detected");
     }
     lua_pop(L, 1);
 
@@ -205,7 +213,7 @@ int lua_sandbox_require(lua_State* L) {
     if (rel == "ark_stdlib" || rel.starts_with("ark_stdlib/")) {
         const auto* mod = find_lua_stdlib_module(rel);
         if (!mod || !mod->source) {
-            return luaL_error(L, "require('%s'): unknown ark_stdlib module", raw_cstr);
+            return fail("require('" + std::string(raw_name) + "'): unknown ark_stdlib module");
         }
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushboolean(L, 1);
@@ -216,7 +224,7 @@ int lua_sandbox_require(lua_State* L) {
             lua_pushlstring(L, rel.data(), rel.size());
             lua_pushnil(L);
             lua_rawset(L, loading_upval);
-            return lua_error(L);
+            return -1;
         }
         lua_pushvalue(L, env_upval);
         if (!lua_setupvalue(L, -2, 1)) {
@@ -226,7 +234,7 @@ int lua_sandbox_require(lua_State* L) {
             lua_pushlstring(L, rel.data(), rel.size());
             lua_pushnil(L);
             lua_rawset(L, loading_upval);
-            return lua_error(L);
+            return -1;
         }
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
@@ -247,14 +255,14 @@ int lua_sandbox_require(lua_State* L) {
 
     const std::string root_str = id->host->mod_script_root(id->mod_id);
     if (root_str.empty()) {
-        return luaL_error(L, "require('%s'): mod has no script root directory", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): mod has no script root directory");
     }
 
     namespace fs = std::filesystem;
     std::error_code ec;
     const fs::path root_canon = fs::weakly_canonical(fs::path(root_str), ec);
     if (ec || root_canon.empty()) {
-        return luaL_error(L, "require('%s'): invalid mod root directory", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): invalid mod root directory");
     }
 
     const fs::path cand1 = root_canon / (rel + ".lua");
@@ -269,22 +277,25 @@ int lua_sandbox_require(lua_State* L) {
         break;
     }
     if (chosen.empty()) {
-        return luaL_error(L, "require('%s'): module not found in mod directory", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): module not found in mod directory");
     }
 
     constexpr uintmax_t kMaxModuleBytes = 2u * 1024u * 1024u;
     const uintmax_t fsize = fs::file_size(chosen, ec);
     if (ec || fsize > kMaxModuleBytes) {
-        return luaL_error(L, "require('%s'): module file exceeds size limit", raw_cstr);
+        return fail("require('" + std::string(raw_name) + "'): module file exceeds size limit");
     }
 
-    std::ifstream ifs(chosen, std::ios::binary);
-    if (!ifs) {
-        return luaL_error(L, "require('%s'): failed to open module file", raw_cstr);
+    std::string code;
+    {
+        std::ifstream ifs(chosen, std::ios::binary);
+        if (!ifs) {
+            return fail("require('" + std::string(raw_name) + "'): failed to open module file");
+        }
+        std::ostringstream ss;
+        ss << ifs.rdbuf();
+        code = ss.str();
     }
-    std::ostringstream ss;
-    ss << ifs.rdbuf();
-    const std::string code = ss.str();
 
     /* Mark loading = true */
     lua_pushlstring(L, rel.data(), rel.size());
@@ -297,7 +308,7 @@ int lua_sandbox_require(lua_State* L) {
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
         lua_rawset(L, loading_upval);
-        return lua_error(L);
+        return -1;
     }
 
     lua_pushvalue(L, env_upval);
@@ -309,7 +320,7 @@ int lua_sandbox_require(lua_State* L) {
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
         lua_rawset(L, loading_upval);
-        return lua_error(L);
+        return -1;
     }
 
     /* Clear loading guard */
@@ -325,6 +336,12 @@ int lua_sandbox_require(lua_State* L) {
     lua_pushvalue(L, -2);
     lua_rawset(L, loaded_upval);
     return 1;
+}
+
+int lua_sandbox_require(lua_State* L) {
+    const int rc = lua_sandbox_require_impl(L);
+    if (rc < 0) return lua_error(L);
+    return rc;
 }
 
 void push_shallow_table_copy(lua_State* L, int src_idx) {

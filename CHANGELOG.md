@@ -6,6 +6,11 @@
 
 ---
 
+## [2.5.0-alpha] — 2026-12-03
+
+- Wasm Mod 使用 WAMR 纯解释器运行，支持燃料、线性内存与 Trap 隔离。通过同一 Mod 的 `ark.wasm.call` 可在 Lua 和 Wasm 之间传递二进制。
+- `ark new`、`ark build`、`ark pack` 和 `ark dev --watch` 支持 Wasm。新增绘制 1,020 顶点的示例和解释器模糊测试。参见 [Wasm Mod 开发指南](docs/WASM_MODS.md)。
+
 ## [2.4.0-alpha] — 2026-12-03
 
 - **WP-2.4.0-A** 新增 `ark dev --watch`，配对后可将通过 Schema 和 Lua 5.4 语法检查的文件增量提交到设备。远程 Inspector 查看节点语义 ID、设计坐标包围盒和 Event v2 监听链。VS Code 的 `modRoot` 将 `require()` 子文件及入口断点映射到本地源码，热重载保留断点。

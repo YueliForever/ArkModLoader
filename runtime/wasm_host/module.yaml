@@ -1,0 +1,15 @@
+schema_version: 1
+id: wasm_host
+kind: library
+layer: infra
+cmake_target: ark_wasm_host
+includes:
+  - runtime/wasm_host/include
+sources:
+  - runtime/wasm_host/wasm_host_service.cpp
+  - runtime/wasm_host/wasm_module.cpp
+  - runtime/wasm_host/wasm_import_context.cpp
+depends:
+  - host_base
+extra_links:
+  - ark_wamr

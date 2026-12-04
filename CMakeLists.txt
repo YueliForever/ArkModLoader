@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.4.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.5.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -298,6 +298,7 @@ add_custom_target(ark_first_party_extension_manifests DEPENDS ${ARK_FIRST_PARTY_
 # -----------------------------------------------------------------------------
 # Cross-Platform Runtime Modules (M8.2: Build-Graph Enforced Module DAG)
 # -----------------------------------------------------------------------------
+add_subdirectory(cmake/wasm)
 include(cmake/runtime_modules.cmake)
 
 # -----------------------------------------------------------------------------
@@ -611,6 +612,9 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     ark_add_test_suite(ark_test_configuration
         tests/test_runtime_configuration.cpp
     )
+    ark_add_test_suite(ark_test_wasm_host
+        tests/test_wasm_host.cpp
+    )
 endif()
 
 if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_OPS)
@@ -708,4 +712,5 @@ if (ARK_BUILD_FUZZERS AND NOT MSVC AND NOT ANDROID AND NOT IOS)
     ark_add_fuzzer_target(ark_fuzz_aff tests/fuzz/fuzz_aff.cpp ark_mod_catalog ark_fabric)
     ark_add_fuzzer_target(ark_fuzz_ipc_jsonrpc tests/fuzz/fuzz_ipc_jsonrpc.cpp ark_mod_ipc ark_fabric)
     ark_add_fuzzer_target(ark_fuzz_amod_zip tests/fuzz/fuzz_amod_zip.cpp ark_data ark_fabric)
+    ark_add_fuzzer_target(ark_fuzz_wasm_module tests/fuzz/fuzz_wasm_module.cpp ark_wasm_host ark_fabric)
 endif()

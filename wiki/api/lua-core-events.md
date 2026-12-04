@@ -1,6 +1,6 @@
 # Lua SDK：核心、事件与场景
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **8 个命名空间 / 48 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 49 个 Lua 函数**。
 
 涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。
 
@@ -16,6 +16,7 @@
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
+| [`ark.wasm`](#arkwasm) | 1 | `2.5` | Call a metered export in this Mod's WebAssembly instance with an optional binary payload |
 
 ## 常用代码示例
 
@@ -154,4 +155,14 @@ Safe bounded JSON encoder and decoder *（引入版本：`0.6`，所属契约域
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
 | `ark.json.decode` | `(json_text: string) -> any, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Parse a JSON string (up to 2 MiB) into Lua values |
 | `ark.json.encode` | `(value: any) -> string?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Serialize a JSON-compatible Lua value to a JSON string |
+
+---
+
+## `ark.wasm`
+
+Call a metered export in this Mod's WebAssembly instance with an optional binary payload *（引入版本：`2.5`，所属契约域：`core`，共 1 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.wasm.call` | `(export: string, payload?: string, ...: integer) -> integer?, string` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 

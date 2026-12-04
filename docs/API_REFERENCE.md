@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `487` C functions
-- **Lua SDK**: `45` namespaces (including root `ark`), `760` functions (`675` stable / `85` experimental / `0` deprecated), `17` root constants
+- **Lua SDK**: `46` namespaces (including root `ark`), `761` functions (`676` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -117,6 +117,7 @@
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.vfs`](#arkvfs) | 13 | `0.1` | Virtual file system asset mounting and resolution |
+| [`ark.wasm`](#arkwasm) | 1 | `2.5` | Call a metered export in this Mod's WebAssembly instance with an optional binary payload |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
 
 ## Root Constants
@@ -1195,6 +1196,14 @@ Virtual file system asset mounting and resolution *(since `0.1`)*
 | `ark.vfs.remove_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.remove_rewrite_rule` | `(rule_id: integer) -> boolean` — Remove a previously registered VFS rewrite rule owned by this mod and purge path caches |
 | `ark.vfs.clear_rewrite_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.clear_rewrite_scope` | `(scope?: string) -> integer` — Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted) |
 | `ark.vfs.list_assets` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.list_assets` | `(virtual_prefix: string, opts?: table) -> string[]` — List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
+
+## `ark.wasm`
+
+Call a metered export in this Mod's WebAssembly instance with an optional binary payload *(since `2.5`)*
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.wasm.call` | `stable` | `standard` | - | `main_gl` | `2.5` | - | `(export: string, payload?: string, ...: integer) -> integer?, string` |
 
 ## `ark.world`
 

@@ -122,14 +122,16 @@ jobs:
             ark_fuzz_binding_profile \
             ark_fuzz_aff \
             ark_fuzz_ipc_jsonrpc \
-            ark_fuzz_amod_zip
+            ark_fuzz_amod_zip \
+            ark_fuzz_wasm_module
           for pair in \
             "ark_fuzz_json:tests/fuzz/corpus/json" \
             "ark_fuzz_manifest:tests/fuzz/corpus/manifest" \
             "ark_fuzz_binding_profile:tests/fuzz/corpus/binding_profile" \
             "ark_fuzz_aff:tests/fuzz/corpus/aff" \
             "ark_fuzz_ipc_jsonrpc:tests/fuzz/corpus/ipc_jsonrpc" \
-            "ark_fuzz_amod_zip:tests/fuzz/corpus/amod_zip"; do
+            "ark_fuzz_amod_zip:tests/fuzz/corpus/amod_zip" \
+            "ark_fuzz_wasm_module:tests/fuzz/corpus/wasm_module"; do
             bin="${pair%%:*}"
             corpus="${pair#*:}"
             work="/tmp/ark_fuzz_work/${bin}"

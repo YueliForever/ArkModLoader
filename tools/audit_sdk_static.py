@@ -886,6 +886,22 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         cleaned_plat = strip_cpp_comments(p.read_text(encoding="utf-8", errors="ignore"))
         if re.search(r"\bPROT_WRITE\s*\|\s*PROT_EXEC\b|\bPROT_EXEC\s*\|\s*PROT_WRITE\b|\bVM_PROT_WRITE\s*\|\s*VM_PROT_EXECUTE\b", cleaned_plat):
             rwx_violations.append(p.relative_to(ROOT).as_posix())
+    wasm_policy = (ROOT / "cmake/wasm/CMakeLists.txt").read_text(encoding="utf-8")
+    wasm_disabled = re.search(r"foreach\(feature ([\s\S]+?)\)\s+set\(WAMR_BUILD_\$\{feature\} 0\)", wasm_policy)
+    if (not wasm_disabled or
+            not {"AOT", "JIT", "FAST_JIT", "LIBC_WASI", "LIBC_UVWASI", "LIBC_BUILTIN"} <=
+            set(wasm_disabled.group(1).split()) or
+            "set(WAMR_BUILD_INSTRUCTION_METERING 1)" not in wasm_policy or
+            "set(WAMR_DISABLE_HW_BOUND_CHECK 1)" not in wasm_policy):
+        fail(errors, "WAMR must use metered, software-bounds-checked interpretation with no WASI or JIT")
+    for rel in (
+        "third_party/wamr/core/shared/platform/common/posix/posix_memmap.c",
+        "third_party/wamr/core/shared/platform/windows/win_memmap.c",
+    ):
+        source = strip_cpp_comments((ROOT / rel).read_text(encoding="utf-8"))
+        if re.search(r"\b(PROT_EXEC|PAGE_EXECUTE(?:_\w+)?)\b", source) or "MMAP_PROT_EXEC" not in source:
+            fail(errors, f"{rel} must reject executable memory requests")
+
     if rwx_violations:
         fail(errors, f"Forbidden RWX (PROT_WRITE|PROT_EXEC) memory protection in platforms/: {', '.join(rwx_violations)}")
 
@@ -1333,6 +1349,7 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
         ("ark_fuzz_aff", "tests/fuzz/fuzz_aff.cpp", "tests/fuzz/corpus/aff"),
         ("ark_fuzz_ipc_jsonrpc", "tests/fuzz/fuzz_ipc_jsonrpc.cpp", "tests/fuzz/corpus/ipc_jsonrpc"),
         ("ark_fuzz_amod_zip", "tests/fuzz/fuzz_amod_zip.cpp", "tests/fuzz/corpus/amod_zip"),
+        ("ark_fuzz_wasm_module", "tests/fuzz/fuzz_wasm_module.cpp", "tests/fuzz/corpus/wasm_module"),
     )
     cmake_txt = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     ci_yml = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

@@ -180,9 +180,19 @@ bool atomic_write_file(const std::filesystem::path& target_path,
     }
 
 #if defined(_WIN32)
-    if (!MoveFileExW(tmp_path.c_str(),
-                     target_path.c_str(),
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    bool moved = false;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        if (MoveFileExW(tmp_path.c_str(),
+                        target_path.c_str(),
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            moved = true;
+            break;
+        }
+        const DWORD last_err = GetLastError();
+        if (last_err != ERROR_ACCESS_DENIED && last_err != ERROR_SHARING_VIOLATION) break;
+        Sleep(static_cast<DWORD>(attempt + 1));
+    }
+    if (!moved) {
         std::filesystem::remove(tmp_path, ec);
         if (out_error) *out_error = "MoveFileExW atomic replace failed";
         return false;

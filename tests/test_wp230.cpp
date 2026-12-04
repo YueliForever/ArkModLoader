@@ -269,7 +269,7 @@ struct SyntheticGameplayRig {
         timeline_buf.assign(0x100, 0);
         score_buf.assign(0x200, 0);
         chart_buf.assign(0x200, 0);
-        visual_buf.assign(0x100, 0);
+        visual_buf.assign(0x400, 0);
 
         // Configure GameTimeline in steady-clock audio mode so seek_to_ms updates time cleanly
         put_val<int32_t>(timeline_buf, G::kTimelineStartMonoMsOffset, 0);

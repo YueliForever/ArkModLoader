@@ -41,7 +41,7 @@ def watch_files(root: pathlib.Path) -> dict[str, bytes]:
         relative = path.relative_to(root)
         if any(part.startswith(".") for part in relative.parts) or not path.is_file():
             continue
-        if relative.as_posix() != "mod.json" and path.suffix not in {".lua", ".plist"}:
+        if relative.as_posix() != "mod.json" and path.suffix not in {".lua", ".plist", ".wasm"}:
             continue
         if path.is_symlink() or any((root / parent).is_symlink() for parent in relative.parents):
             raise ValueError(f"Symlink in watched Mod: {relative.as_posix()}")
@@ -56,6 +56,7 @@ def watch_files(root: pathlib.Path) -> dict[str, bytes]:
 def run_watch(args: argparse.Namespace, token: str | None) -> int:
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
     import validate_schemas
+    import wasm_project
 
     root = args.watch.resolve(strict=True)
     if not root.is_dir() or not token:
@@ -63,11 +64,7 @@ def run_watch(args: argparse.Namespace, token: str | None) -> int:
     if not 0.1 <= args.interval <= 10:
         raise ValueError("--interval must be between 0.1 and 10 seconds")
     compiler = args.luac or shutil.which("luac5.4") or shutil.which("luac")
-    if not compiler:
-        raise ValueError("Lua 5.4 compiler required (use --luac to select it)")
-    version = subprocess.run([compiler, "-v"], capture_output=True, timeout=10, check=True)
-    if b"Lua 5.4" not in version.stdout + version.stderr:
-        raise ValueError("--luac must point to Lua 5.4")
+    compiler_checked = False
 
     schema = validate_schemas.load_schema("schemas/mod.manifest.schema.json")
     synced: dict[str, bytes] = {}
@@ -87,13 +84,29 @@ def run_watch(args: argparse.Namespace, token: str | None) -> int:
                 errors = validate_schemas.validate_instance(manifest, schema)
                 if errors:
                     raise ValueError("mod.json: " + "; ".join(errors))
-                entry = manifest.get("entry_script", "")
-                if manifest.get("native_entry") or not entry.endswith(".lua") or entry not in files:
+                entry = manifest.get("entry_script", manifest.get("entry", ""))
+                wasm_entry = manifest.get("wasm_entry", "")
+                if manifest.get("native_entry") or (not entry and not wasm_entry):
+                    raise ValueError("The watched Mod must declare a Lua or WebAssembly entry")
+                if entry and (not entry.endswith(".lua") or entry not in files):
                     raise ValueError("Expected a Lua entry_script inside the watched Mod directory")
+                if wasm_entry and wasm_project.entry_path(wasm_entry) not in files:
+                    raise ValueError("Expected a wasm_entry inside the watched Mod directory")
                 if mod_id is not None and manifest["id"] != mod_id:
                     raise ValueError("Mod ID changed during watch; restart the watcher to pair with a new scope")
                 for path, contents in sorted(files.items()):
-                    if path.endswith(".lua") and synced.get(path) != contents:
+                    if synced.get(path) == contents:
+                        continue
+                    if path.endswith(".wasm"):
+                        wasm_project.validate_binary(contents)
+                    if path.endswith(".lua"):
+                        if not compiler:
+                            raise ValueError("Lua 5.4 compiler required (use --luac to select it)")
+                        if not compiler_checked:
+                            ver = subprocess.run([compiler, "-v"], capture_output=True, timeout=10, check=True)
+                            if b"Lua 5.4" not in ver.stdout + ver.stderr:
+                                raise ValueError("--luac must point to Lua 5.4")
+                            compiler_checked = True
                         checked = subprocess.run([compiler, "-p", "-"], input=contents, capture_output=True, timeout=10)
                         if checked.returncode:
                             raise ValueError(f"{path}: {checked.stderr.decode(errors='replace').strip()}")

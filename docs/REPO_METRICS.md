@@ -7,7 +7,7 @@
 
 | Metric | Value | Source of Truth |
 | :--- | :---: | :--- |
-| Runtime single-source targets | **35** (5 infra, 27 kernel, 0 in-process ext, 3 composition) | `runtime/**/module.yaml` |
+| Runtime single-source targets | **36** (6 infra, 27 kernel, 0 in-process ext, 3 composition) | `runtime/**/module.yaml` |
 | Runtime kernel modules | **27** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **27** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
@@ -15,8 +15,8 @@
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **26** / **132** / **19** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **45** / **760** | `sdk/idl/*.yaml` |
-| Validated mod & extension manifests (`mod.json`) | **15** | `examples/`, `extensions/`, `mods_builtin/` |
+| Declarative Lua SDK namespaces / functions | **46** / **761** | `sdk/idl/*.yaml` |
+| Validated mod & extension manifests (`mod.json`) | **16** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
 
@@ -37,12 +37,13 @@
 | **Lua** | `5.4.7` | `MIT` | 60 | `third_party/lua54/` |
 | **miniz** | `3.1.2` | `MIT` | 4 | `third_party/miniz/` |
 | **Monocypher** | `4.0.3` | `BSD-2-Clause OR CC0-1.0` | 6 | `third_party/monocypher/` |
+| **WebAssembly Micro Runtime** | `2.4.6` | `Apache-2.0 WITH LLVM-exception` | 110 | `third_party/wamr/` |
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **177** across **20** suites
+- **Per-test CTest registrations**: **182** across **21** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **31**
-- **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
+- **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
@@ -62,7 +63,8 @@
 | `runtime_contracts` | 22 |
 | `sdk_audit` | 4 |
 | `sdk_contracts` | 10 |
-| `ui_ipc` | 13 |
+| `ui_ipc` | 14 |
+| `wasm_host` | 4 |
 | `wp210` | 4 |
 | `wp220` | 4 |
 | `wp230` | 7 |

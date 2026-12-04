@@ -1,8 +1,8 @@
 # 示例 Mod 说明
 
-仓库 `examples/` 目录保留了 **6 个示例 Mod**，可用于测试加载器基础能力或作为编写 Lua Mod 的代码参考。
+仓库 `examples/` 目录保留了 **6 个 Lua 示例 Mod** 与 **1 个 WebAssembly 示例 Mod（`ark.wasm_visualizer`）**，可用于测试加载器基础能力或作为编写 Lua / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器同样处于 `2.4.0-alpha` 内部测试状态，已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
+> 提示：这些示例 Mod 与加载器同样处于 `2.5.0-alpha` 内部测试状态，6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -12,6 +12,7 @@
 | 4 | `ark.practice` | `ark.practice` | `FUN` | `timeline_control`, `platform_ui`, `hud_overlay`, `audio_control` | 离线模式 |
 | 5 | `ark.custom_importer` | `ark.custom_importer` | `FUN` | `custom_chart`, `platform_ui`, `file_import`, `vfs_overlay`, `hud_overlay` | 离线模式 |
 | 6 | `ark.theme.gemini_hakimi` | `ark.theme.gemini_hakimi` | `VIS` | `vfs_overlay`, `hud_overlay`, `audio_control`, `song_select` | 标准模式 |
+| 7 | `ark.wasm_visualizer` | `ark.wasm_visualizer` | `VIS` | `platform_ui` | 标准模式（Wasm） |
 
 ---
 
@@ -82,3 +83,13 @@
 - **动态搭档 Live-Art 驱动**：通过 `ark.live_art.bind_background_character(0, spec)` 为主菜单搭档容器绑定分层动态立绘（呼吸起伏、微摆、陀螺仪视差、眨眼帧切换与星芒光环），在通常/觉醒/静态立绘间实时切换，并演示 `ark.ui.tree` 纯 Lua 兜底动画。
 - **原声互动语音与音频解析**：利用 `ark.audio.add_sfx_resolver()` + `ark.audio.play_sfx_file()` 挂载自定义 WAV 语音库，配合 `mod.json` 声明式设置与统一 `ark.settings` 提供 `0.0–3.0` 超额增益音量调节与连击点击彩蛋。[音频、VFS 与存储设置](/api/lua-audio-storage)
 - **选曲实时锐评、声明式图集与场景协同**：通过 `mod.json` 声明式 `settings`（全部 7 项配置）与 `spritesheets.gemini_ui_atlas`（将 Q 版表情与星芒按钮打包为 Cocos2d-x `.plist` 图集），结合 `ark_stdlib.{event_helpers,layout_presets,theme_kit}`、`ark:main-menu/bottom-actions` 语义锚点、Safe Area 与 `ark.ui.fields` 场景状态；同时通过 `ark.song_select.on_selection_changed()` 与 `ark.song_select.get_selection()` 实时响应曲目与难度切换，并演示 `ark.ui.csb.on_load("Character", ...)`、`ark.ui.on_pause_overlay()` 与弹窗自动遮蔽。
+
+---
+
+## 7. Wasm 批量顶点可视化 (`ark.wasm_visualizer`)
+
+**功能简介**：面向标准模式（`type: VIS`）的独立 C++20 WebAssembly 示例，使用 `ark build` 编译为 `mod.wasm`，在主菜单 `ark:main-menu/bottom-actions` 下每帧一次性提交 340 个三角形（1,020 个 `ArkWasmDrawVertex` 顶点）。
+
+**主要参考点**：
+- **零逐元素表解包批量绘制**：通过 `ark_wasm_draw_replace_triangles()` 直接从 Wasm 线性内存提交顶点缓冲，较 Lua 逐多边形表提交提速 30× 以上。
+- **跨端免重签工作流**：通过 `ark build --mod-dir examples/ark.wasm_visualizer`、`ark pack` 与 `ark dev --watch` 完成编译、签名打包与无线热替换。

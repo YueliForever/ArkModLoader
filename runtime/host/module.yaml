@@ -10,6 +10,7 @@ private_generated_include: true
 sources:
   - runtime/host/first_party_extension_loader.cpp
   - runtime/host/runtime_host.cpp
+  - runtime/host/wasm_host_imports.cpp
   - runtime/kernel_modules.cpp
 generated_sources:
   - ARK_BUILTIN_BUNDLE_CPP
@@ -18,9 +19,12 @@ codegen_dependencies:
 public_depends:
   - host_base
   - script_host
+  - wasm_host
   - safety
   - mod_discovery
   - lua_projection
+depends:
+  - data
 link_all_kernel_modules: true
 extra_links:
   - ark_arcaea_bindings

@@ -14,3 +14,4 @@ public_depends:
   - safety
 depends:
   - data
+  - wasm_host

@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.4.0-alpha`。`WP-2.4.0-A/B/C` 已实现。移动设备上的无线配对和实时 Inspector 实测单独记录。
+> **当前工作区**：`2.5.0-alpha`。Wasm 解释器、IDL 导入、混合 Mod 与 CLI 已接入。
 
 ---
 
@@ -71,9 +71,9 @@ flowchart LR
     V200 --> V210["v2.1.0-alpha ✓<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
     V210 --> V220["v2.2.0-alpha ✓<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
     V220 --> V230["v2.3.0-alpha ✓<br/>玩法事务 · 2.5×保调 · 搭档桥接<br/>纹理/帧预算 · Lua内核破坏性瘦身"]
-    V230 --> V240["v2.4.0-alpha<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
-    V240 --> V250["v2.5.0<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
-    V250 --> V300["v3.0.0<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
+    V230 --> V240["v2.4.0-alpha ✓<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
+    V240 --> V250["v2.5.0-alpha ✓<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
+    V250 --> V300["v2.6.0-alpha<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
 ```
 
 ---
@@ -530,6 +530,14 @@ Windows 验收中复现了旧版 120Hz 性能用例的偶发失败。该用例�
 - **定位与目标**：在 100% 遵守非 Root Android 与非越狱 iOS W^X 红线的前提下，为偏好 C++20 / Rust 或需要密集计算（3D 轨道几何生成、大规模 `.aff` AST 变换、音频 PCM/DSP 处理）的作者提供 **一次编译、双端免重签热重载** 的原生级工程载体。
 - **前置依赖**：`WP-2.1.0-C` + `WP-2.2.0-A` + `WP-2.4.0-A`。
 
+#### 2026-12-03 工作区记录
+
+| 工作包 | 实现与验收证据 |
+| --- | --- |
+| `WP-2.5.0-A` | WAMR 2.4.6 纯解释器接入启动和热重载，支持纯 Wasm 与 Lua/Wasm 入口的联合加载和清理。默认燃料 2,000,000 条指令，按 Mod 预留 16 MiB 线性内存，进程预留总量限制为 64 MiB。实例只执行显式、受燃料限制的回调。SDK 审计、11 项生成物门禁、31 项 Python 工具测试、179 项 Windows CTest、Android arm64 与 iOS arm64 交叉构建及双端 `verify-loader` 通过。 |
+| `WP-2.5.0-B` | SDK IDL 生成 `ark` Wasm Host Imports 与 C/C++ Guest SDK。Lua 使用 `ark.wasm.call` 同步调用同一 Mod 的导出，二进制请求与响应共享缓冲协议。帧回调走既有事件总线。导入层校验 Guest 地址、权限、线程和调用预算，ArkBind 元数据查询走离线隔离门控。179 项既有测试与新增导入回归均通过，含 Lua 调用归属检查；双端构建与 `verify-loader` 通过。 |
+| `WP-2.5.0-C` | `ark new --wasm-cpp/--wasm-rust`、`ark build`（实测 Clang wasm32 构建 `examples/ark.wasm_visualizer` 生成 815B `mod.wasm` + Cargo `wasm32-unknown-unknown` 构建 Rust `no_std` 项目）、`ark pack`/`verify` 签名校验与 `ark dev --watch` 无线 `.wasm` 事务热更新全部就绪。新增加载前 Wasm v1 节表/向量计数校验 + WAMR 有界分配器（单次 68 MiB / 总量 96 MiB）拦截 31B Type-section OOM 炸弹并录入 `tests/fuzz/corpus/wasm_module/oom-type-count`。验收：`ark_fuzz_wasm_module` 跑满 **1,627,533 次（16s，峰值 RSS 277 MB）0 崩溃/0 OOM**；`host-win64` 182/182、`host-win64-kernel` 8/8、`host-clang-asan`（ASan+LSan+UBSan）**182/182** 全部通过；`android-arm64` 与 `ios-arm64-cross` 构建及双端 `verify-loader` 通过；DrawNode 1,020 顶点批量提交实测 **Wasm `6.4 μs` vs Lua 表 `215.4 μs`（`33.7×` 加速比）**。 |
+
 #### `WP-2.5.0-A`：纯解释态 Wasm 运行时集成、资源隔离与供应链锁定
 - **涉及文件**：
   - 新增第三方源码目录 `third_party/wamr/`（或 `third_party/wasm3/`），同步更新 `third_party/SBOM.json`、`third_party/VENDOR_LEDGER.md` 与 `.gitattributes`（锁定 `-text`）
@@ -575,7 +583,7 @@ Windows 验收中复现了旧版 120Hz 性能用例的偶发失败。该用例�
 
 ## 2.6 开发启动指引
 
-当前开发版为 `2.4.0-alpha`。按上述工作区记录验收 `WP-2.4.0-A/B/C`。后续里程碑 `v2.5.0` 依赖无线热重载与开发调试链路。
+当前开发版为 `2.5.0-alpha`。Wasm Mod 的构建、签名包与热重载入口见 [Wasm Mod 开发指南](WASM_MODS.md)。
 
 ### `v2.0.0` 历史落地顺序
 

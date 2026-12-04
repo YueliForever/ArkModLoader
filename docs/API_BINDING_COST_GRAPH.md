@@ -10,7 +10,7 @@
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.
-- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (45 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
+- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (46 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 4 | **4** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **177/760** functions (23.3%) referenced across `mods_builtin/` + `examples/`; **13/45** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **177/761** functions (23.3%) referenced across `mods_builtin/` + `examples/`; **14/46** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -60,7 +60,7 @@
 | `platform_bridge` | `kernel` | **0** | 54 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `vfs` | `kernel` | **0** | 54 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-> Zero-binding pure-host components (9): `ark_loader`, `c_abi_bridge`, `data`, `host_base`, `ipc`, `mod_discovery`, `registry`, `safety`, `script_host`.
+> Zero-binding pure-host components (10): `ark_loader`, `c_abi_bridge`, `data`, `host_base`, `ipc`, `mod_discovery`, `registry`, `safety`, `script_host`, `wasm_host`.
 
 ## 3. Lua SDK Namespaces Ranked by Binding Cost & Mod Coverage
 
@@ -111,6 +111,7 @@
 | `ark` | `core` | 4 | 3/4 (75%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark.dispatch` | `core` | 2 | 1/2 (50%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark.json` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
+| `ark.wasm` | `core` | 1 | 0/1 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `wasm_host` |
 
 ## 4. C-ABI Tables (v2.0) Ranked by Binding Cost
 

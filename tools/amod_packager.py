@@ -31,6 +31,7 @@ _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
+import wasm_project  # noqa: E402
 from sprite_atlas import (  # noqa: E402
     build_mod_spritesheets,
     make_solid_rgba_png,
@@ -382,6 +383,14 @@ def pack_amod(
     if extra_files:
         for rel, src_path in sorted(extra_files.items()):
             payload_map[rel] = src_path.read_bytes()
+
+    if "wasm_entry" in manifest:
+        wasm_entry = wasm_project.entry_path(manifest["wasm_entry"])
+        if manifest.get("native_entry") or str(manifest.get("entry_script", "")).endswith((".so", ".dll", ".dylib")):
+            raise ValueError("A WebAssembly Mod cannot declare a native library entry")
+        if wasm_entry not in payload_map:
+            raise ValueError(f"Missing WebAssembly payload {wasm_entry}; run ark build first")
+        wasm_project.validate_binary(payload_map[wasm_entry])
 
     spritesheets_index_rel: Optional[str] = None
     if pack_spritesheets and (manifest.get("spritesheets") or auto_spritesheets):

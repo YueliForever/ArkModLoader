@@ -7,13 +7,13 @@
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
 - **Total C-ABI Table Methods**: `487` (`217` mapped to Lua = **44.6%**; `270` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `760` (`187` mapped directly to C-ABI = **24.6%**; `573` Lua-only ergonomics & kernel services)
+- **Total Lua SDK Functions**: `761` (`187` mapped directly to C-ABI = **24.6%**; `574` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
 | Domain | C-ABI Table | C Methods | C→Lua Mapped | Lua Functions | Lua→C Mapped |
 |---|---|---:|---:|---:|---:|
-| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 3 | 75 | 18 |
+| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 3 | 76 | 18 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
 | [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 16 | 0 | 0 | 0 |
@@ -48,7 +48,7 @@
 
 - **C-ABI Table**: `ArkEventV2API` (3/27 methods mapped to Lua)
   - Native/C-only (24): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `export_mod_api`, `import_mod_api`, `unexport_mod_api`, `publish_mod_event`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
-- **Lua Functions**: 18/75 mapped directly to C-ABI methods
+- **Lua Functions**: 18/76 mapped directly to C-ABI methods
 
 ### Domain: `host_vfs` — Layered Host Virtual File System Overlay Service (ark:vfs)
 

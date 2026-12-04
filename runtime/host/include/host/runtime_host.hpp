@@ -26,6 +26,8 @@ class GameplayCAbiBridge;
 class HotReloadManager;
 class INodeOps;
 class LuaScriptHost;
+class WasmHostService;
+struct WasmImportBindings;
 class NetService;
 class OnlineSyncIsolator;
 class RegistryService;
@@ -162,6 +164,7 @@ private:
                                   void* user_data, bool whole_class);
 
     void wire_script_and_hot_reload();
+    WasmImportBindings make_wasm_imports();
     void load_first_party_extensions();
     void sync_capability_graph_to_host();
     void unload_first_party_extensions();
@@ -191,6 +194,7 @@ private:
     std::unique_ptr<MainThreadDispatcher> main_thread_;
     std::unique_ptr<IReflectHostPort> reflect_port_;
     std::unique_ptr<LuaScriptHost> lua_host_;
+    std::unique_ptr<WasmHostService> wasm_host_;
     std::unique_ptr<HotReloadManager> hot_reload_;
 
     RuntimeContext runtime_ctx_{};

@@ -128,7 +128,7 @@ MODULE_ONLY_FIELDS = {
     "optional_script_debug",
 }
 
-BASE_LUA_REGISTRARS = ("root", "events", "manager", "json", "reflect")
+BASE_LUA_REGISTRARS = ("root", "events", "manager", "json", "reflect", "wasm")
 
 OUT_CMAKE = "cmake/runtime_modules.generated.cmake"
 OUT_HPP = "runtime/host/base/include/host/module_manifests.generated.hpp"

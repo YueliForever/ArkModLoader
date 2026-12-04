@@ -35,6 +35,7 @@ sources:
   - runtime/lua_projection/ui_fx_lua_bind.cpp
   - runtime/lua_projection/ui_tree_lua_bind.cpp
   - runtime/lua_projection/vfs_lua_bind.cpp
+  - runtime/lua_projection/wasm_lua_bind.cpp
 public_depends:
   - host_base
   - script_host
@@ -42,6 +43,7 @@ depends:
   - data
   - safety
   - mod_discovery
+  - wasm_host
 link_all_kernel_modules: true
 extra_links:
   - ark_arcaea_bindings

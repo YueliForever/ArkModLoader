@@ -393,6 +393,569 @@
           "sha256": "7c7be665b407fefd48684833b7ffa99242787a1e497dfdb23d18c201ec0a0f90"
         }
       ]
+    },
+    {
+      "id": "wamr",
+      "name": "WebAssembly Micro Runtime",
+      "version": "2.4.6",
+      "spdx_license": "Apache-2.0 WITH LLVM-exception",
+      "license_file": "third_party/wamr/LICENSE",
+      "directory": "third_party/wamr",
+      "upstream_url": "https://github.com/bytecodealliance/wasm-micro-runtime",
+      "release_artifact": "WAMR-2.4.6.zip",
+      "rationale": "Fuel-metered interpreter with executable mappings and implicit guest startup disabled.",
+      "files": [
+        {
+          "path": "third_party/wamr/ATTRIBUTIONS.md",
+          "bytes": 4666,
+          "sha256": "b678717b5ed13844946754407d258727019b3731f44315886bb1c857ed18649c"
+        },
+        {
+          "path": "third_party/wamr/build-scripts/config_common.cmake",
+          "bytes": 26688,
+          "sha256": "9f994a442cb1b238d4f02a6020eea8b69afb1a5201cb47d37179249160e55207"
+        },
+        {
+          "path": "third_party/wamr/build-scripts/package.cmake",
+          "bytes": 998,
+          "sha256": "c486c51af546cec63b94fe3384023d47ddef783bf3439c4b306d6e221c042b9e"
+        },
+        {
+          "path": "third_party/wamr/build-scripts/runtime_lib.cmake",
+          "bytes": 7264,
+          "sha256": "236e1144034e0a8f21ebb0fb32264d69b6c42c314411409857fc6024b57b7423"
+        },
+        {
+          "path": "third_party/wamr/build-scripts/version.cmake",
+          "bytes": 791,
+          "sha256": "d4276dfb57621ecc06d473d5f634417165e9af1db291bd9e1d6087e53dd9d624"
+        },
+        {
+          "path": "third_party/wamr/core/config.h",
+          "bytes": 19723,
+          "sha256": "589dabe8ca01f472b744576593d7371b37c174524b2eb307e26c0296002dcc06"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/arch/invokeNative_general.c",
+          "bytes": 4753,
+          "sha256": "112160993033fbeeca8c107e90251d1dd40de32aabc65f38099813df6470aee7"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/iwasm_common.cmake",
+          "bytes": 4120,
+          "sha256": "c59d5d1e07ff6c9ca9fa227391c0fe1f9768345a134a16323768e8fcb694c095"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_blocking_op.c",
+          "bytes": 2324,
+          "sha256": "9f04390ba760ddeeb84b32542eea1edff20eb6321e9ff09d2fa6bdf137ec2b8c"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_c_api.c",
+          "bytes": 156786,
+          "sha256": "3a48959f5d42ada88f91af093a3395ad750d074090a13819a05d579f32f7fd25"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_c_api_internal.h",
+          "bytes": 5763,
+          "sha256": "100eb99ef20678dd204eebfe3bd9823264598d6f4ec89683dedd838b7fea0985"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_exec_env.c",
+          "bytes": 9679,
+          "sha256": "6e42bc3ccf2e3096e3b7e814f4e69d49db6f1c9a7994ba1c1abdd2ca4ae2ec75"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_exec_env.h",
+          "bytes": 8643,
+          "sha256": "13cba0073a968e17a3a0b5a0ec5911f788688134827bc182ad0287c2e408799a"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_loader_common.c",
+          "bytes": 7491,
+          "sha256": "e579fcaad2371effcd51ad49402172f86727f7ccb60bfcfbfc66501b7f2d351d"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_loader_common.h",
+          "bytes": 1582,
+          "sha256": "8e3c82af318f153686cdf27c6b60184edbdc901eb8ce2abb0f742eb7f6c62a96"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_memory.c",
+          "bytes": 59767,
+          "sha256": "fddc4c489fc0a2bd117b0a54f5666e89671fa94b19436a710b585ce1f0ed01af"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_memory.h",
+          "bytes": 4944,
+          "sha256": "918d55b701ce04d617ab647cad4b85c741c55d5e7d2a583bbbb226dac635260a"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_native.c",
+          "bytes": 53748,
+          "sha256": "343cbeed430801bb45fa5f079ba56d595959604eddbe2c28ee7fa6f11d92b2e2"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_native.h",
+          "bytes": 3572,
+          "sha256": "ae38abf99304810cb615e7ba25dc5072cde43b6de31826a1cd68ce5bc577c9d3"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_runtime_common.c",
+          "bytes": 259886,
+          "sha256": "ae088885d5e590e6a75b48cb8ea8cb6beeacd40df8b5c0b7f5bb9655f9fdcfd3"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_runtime_common.h",
+          "bytes": 45766,
+          "sha256": "b075f49d646e4b71e8efa4702d233dcdf417a00fd9e10e8cb311cc352bde7a83"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_shared_memory.c",
+          "bytes": 13127,
+          "sha256": "a24638ae10426b549ea9a5273fc1322eab8790cac74a5b69b8e3e64ee733b134"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_shared_memory.h",
+          "bytes": 2041,
+          "sha256": "dc0cfb3bbf506b0a5ddf0fa330796aa74ae2dc201fb8dfc2a2531b6e61427b99"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/common/wasm_suspend_flags.h",
+          "bytes": 1515,
+          "sha256": "5cbce685f3d471c077fdbf4b2405e5f07f2a5533c7cc0c4dfec55fedeb4ff168"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/aot_comp_option.h",
+          "bytes": 3066,
+          "sha256": "821a541c18488b5e9ea114f0b78173519f458048452ebd2c0380aa6383c31114"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/aot_export.h",
+          "bytes": 2394,
+          "sha256": "db81b6c5f4d3d4157472222667707d9da52326d1c5a5c0e4f8919f02803573bc"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/gc_export.h",
+          "bytes": 28317,
+          "sha256": "bec764173d7c7b8dc03e53e51160f7442d58c591c693b9ca011f564ea7a7a7f1"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/lib_export.h",
+          "bytes": 1515,
+          "sha256": "19c182c07246c971eee6c54ddf5bd552fcb5fee91be6970681815c0d19ea1264"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/wasm_c_api.h",
+          "bytes": 30021,
+          "sha256": "ddde625be452251da2efbb96b074edd2605335c86c102c9cf09947c6b3f6bcfb"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/include/wasm_export.h",
+          "bytes": 80848,
+          "sha256": "779ee0870da26f129afe26f58881d286e0bef1537d995acf9cdd27c8a50c3ee0"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/iwasm_interp.cmake",
+          "bytes": 735,
+          "sha256": "ecf3af0cc84b426d7877919a0b2aa5ac9301c4381971e7de20e303bc1f6c5a62"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm.h",
+          "bytes": 42337,
+          "sha256": "169c7c207f0595c6e736d734bdd5eff510890eff737a2c4c0eebc7d8e20be559"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_interp.h",
+          "bytes": 3203,
+          "sha256": "2a30ae85f8b52d9a10f4a222164a5e06c35e4645862955269d72367c73d79411"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_interp_fast.c",
+          "bytes": 305979,
+          "sha256": "04a37aad63dfbaa3126b95957fd9a0f81a612f2cfbc3250651ea7718cc171969"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_loader.c",
+          "bytes": 642009,
+          "sha256": "11a4742236938197907483c41fedd416a95d87d4bff51827d8a0f1f19fb3242f"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_loader.h",
+          "bytes": 2396,
+          "sha256": "ec1b800bc78c2f0180f8b0043928e93a810ee785487a14c22dbb001ed5942398"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_opcode.h",
+          "bytes": 45115,
+          "sha256": "f490e2617466f37b7dcf96f811218b0a2402196f05b3fb5d1c3ed49ca2a281e2"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_runtime.c",
+          "bytes": 180343,
+          "sha256": "b876d2ca7a971b213c900060f8d78e167ec82a31fb9485ab249b1c264fc464b3"
+        },
+        {
+          "path": "third_party/wamr/core/iwasm/interpreter/wasm_runtime.h",
+          "bytes": 27883,
+          "sha256": "6a299718da228cc27c4428dc592f78f2c0f6fb4e4514295d1b1915bd81a1be69"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_alloc.c",
+          "bytes": 33199,
+          "sha256": "f630bf416cc73f12d9385cab30ade05782d8d60792a811e550938b005fd9eba6"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_gc.c",
+          "bytes": 13549,
+          "sha256": "baa7b39fddbafe6e3676ca4a87cf120c6cbf5df3626e90845cac53387e22a6f2"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_gc.h",
+          "bytes": 8027,
+          "sha256": "63dd5dca7ef0419ed01ca24abcf0ec1d440720fb4409d3bb8e751ec52a69bd45"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_gc_internal.h",
+          "bytes": 11295,
+          "sha256": "70dadb6b881fae264ee02988f3716262024765417f12ec905076d29ca57ec421"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_hmu.c",
+          "bytes": 2886,
+          "sha256": "18dc2301cb147ee48ade1038cda510b386ee7a84cf1cd11bea3dfbc81035a89f"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/ems/ems_kfc.c",
+          "bytes": 15664,
+          "sha256": "2a6f6985b9416fff337d3ea29ba2d38dd783c364a580e0e526404151e4427a2d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/mem_alloc.c",
+          "bytes": 6181,
+          "sha256": "e6c82a1114f2a95b1d3ac1aacac8b463af3a50e79eccdf29f3641e60ff35eab9"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/mem_alloc.cmake",
+          "bytes": 1006,
+          "sha256": "a0955d4494cb038c6be7cd84be91d6ba41c50b77bcd1f24bd0cc5b9316cd402f"
+        },
+        {
+          "path": "third_party/wamr/core/shared/mem-alloc/mem_alloc.h",
+          "bytes": 2323,
+          "sha256": "cdbf6af71ebee165463a8e212202deb2b0e588b924a1a59418ab18083fb1a296"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/android/platform_init.c",
+          "bytes": 3235,
+          "sha256": "0f9d9321b240383f0a7d3332142189b9b4707de19df90b49645be09610c668b7"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/android/platform_internal.h",
+          "bytes": 3299,
+          "sha256": "3d4e6d1494723ea2614fca9820c336c2247e235ee4d8abdb590a0bcb0ab3f595"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/android/shared_platform.cmake",
+          "bytes": 632,
+          "sha256": "6958c270509e6149cfe0c7b64f10e07a1e45bd868ba10afdf482d63429f8bb6a"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/memory/mremap.c",
+          "bytes": 285,
+          "sha256": "2a4f7bbe37bb8cf379619ad8e7b2c06fc0c70a10cbd32122596353f489c3d535"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/memory/platform_api_memory.cmake",
+          "bytes": 194,
+          "sha256": "024f5aa51fa959f4313c0c2b55fbde87d7fed69ffcc20504ab7ff0e4ffb8e813"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/platform_api_posix.cmake",
+          "bytes": 1476,
+          "sha256": "7d70e64f6ca1c49803c7d042b29a71835754963573bbaa047e5532a4ec356ad4"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_blocking_op.c",
+          "bytes": 1359,
+          "sha256": "90f188f99e2f4bb7941a04e41cd3d021f6484b360f58fe45a90be3fb90d7cd9c"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_malloc.c",
+          "bytes": 1379,
+          "sha256": "94cab157fe5a8cadedddeff7e6ba913b1fd75d837260cd1aa856ec24214c5793"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_memmap.c",
+          "bytes": 9170,
+          "sha256": "8fb48e2b7d9c20e33c63144bcc15192f613dd54c6a4cee4a975e4b583a7b6c4a"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_sleep.c",
+          "bytes": 391,
+          "sha256": "8d187e7a6324f75d7d41ed618e380255dd5df83ccb9acfaaa591094646a91f77"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_thread.c",
+          "bytes": 18636,
+          "sha256": "bdf8a92c27729e06b856e96736e3b56a7085da5a70330331edf3ee9d1120f17d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/common/posix/posix_time.c",
+          "bytes": 598,
+          "sha256": "0a9e428230064fb0ec97b248b44f3be3d9ec0938f2aca9e2caf90acb960ef4e1"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/darwin/platform_init.c",
+          "bytes": 623,
+          "sha256": "648aa47378ff459debbe91f5d0985227790dae50b325c235f9627251eea29338"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/darwin/platform_internal.h",
+          "bytes": 2605,
+          "sha256": "0bdade03e3fc76a17d1ff943058df4077baaf7e944d3e872e08152eb03f947e4"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/darwin/shared_platform.cmake",
+          "bytes": 775,
+          "sha256": "2531869277f6c39b3e0ea67b7f3ad6015a59d3fb5e7b44895c94b14d540472d3"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/include/platform_api_extension.h",
+          "bytes": 46873,
+          "sha256": "5e060942fee31335df406039f87f4b829d7f97f94aebe7dceb69fd4a86d70655"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/include/platform_api_vmcore.h",
+          "bytes": 4390,
+          "sha256": "4be5dbfcd0e5aebcdb530ee7e01880eecc00ce5ecd8560da2b1a6eefdda4330b"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/include/platform_common.h",
+          "bytes": 3725,
+          "sha256": "c1804e24b09f26d934949ff4ab76bc9e56b234167ad679f84ecb8dfb908a137d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/include/platform_wasi_types.h",
+          "bytes": 22221,
+          "sha256": "d3b2978f3b38d77c50e693dc93c0cba20ec7021859878bdc58f69c0cc790ca91"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/linux/platform_init.c",
+          "bytes": 623,
+          "sha256": "648aa47378ff459debbe91f5d0985227790dae50b325c235f9627251eea29338"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/linux/platform_internal.h",
+          "bytes": 3159,
+          "sha256": "2f8b9fdb92d9cc7701203cfd5ae5d32f2bcb4ac44620610aea7e0a8724f43a76"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/linux/shared_platform.cmake",
+          "bytes": 630,
+          "sha256": "ff6b3c20aefd256a9604c246f7f98406029448222d8c13d68b7c710f1e5b503f"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/platform_init.c",
+          "bytes": 1070,
+          "sha256": "a6a8dd3c6c9b3bd4091eb2e90ccf54736a85a6dcd6f4e0891a1b57e30b2143c5"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/platform_internal.h",
+          "bytes": 4881,
+          "sha256": "6cf67988a445aff175fe94a667deeb25109cf07ea847d5e447ba3807c1869800"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/shared_platform.cmake",
+          "bytes": 1254,
+          "sha256": "b2b106f01b5153a2826351174e82001afe46fa09073f36e55b1961a86c3fb9cd"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_atomic.cpp",
+          "bytes": 518,
+          "sha256": "3184b5e0dc174958872f69c3cfc83fe3a0dbf42b181dbd826b5110f062719012"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_clock.c",
+          "bytes": 4704,
+          "sha256": "a9858de9f65533f06385d2a8f43ffa8dd333908cf48e7d14ed48da0dcd41c2b4"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_malloc.c",
+          "bytes": 425,
+          "sha256": "9d59f596e75d23eee11e944800c1686a3081c60b87de1ba016310c17061fa06f"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_memmap.c",
+          "bytes": 3831,
+          "sha256": "5307e797f6fbc99a3b2c4e4fc36b12f6b373c96c08d3b2c7f5906bdc03eaf55d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_socket.c",
+          "bytes": 13554,
+          "sha256": "bf77270383fa6f4d45d61f52d4e409e36f48f51f38c078bc7eee61e8ddec86eb"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_thread.c",
+          "bytes": 21199,
+          "sha256": "6066a1b91de8a29356b32eec737c955a1ab2f9e86f3538c31657b8d8bfc00dce"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_time.c",
+          "bytes": 615,
+          "sha256": "a59617466df837978757a82b03baa89f3c086493b89d7fc2adb4d6111a8d65b0"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_util.c",
+          "bytes": 4686,
+          "sha256": "c79600c2b9e1b254cbaf3e643af20c35f4b550bba3738b2fd1aa9ca3dead1810"
+        },
+        {
+          "path": "third_party/wamr/core/shared/platform/windows/win_util.h",
+          "bytes": 808,
+          "sha256": "c7866b30196149d2dfcad73abded41481044401c1e7fc2a8b20ad9f48f7c8e58"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_assert.c",
+          "bytes": 555,
+          "sha256": "02ed921ce838e4b28925822ebd2c7f8b56daee53a23ed715f6dda7a51cb37366"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_assert.h",
+          "bytes": 983,
+          "sha256": "37f2e291c99c5fa3696a97de236773d4a31ce36df83f6eac1e521909cd096115"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_atomic.h",
+          "bytes": 8089,
+          "sha256": "efcf825cc91ff7ed8018f84265cbff52ab71b4180cff66c1369ffd6c3d3597fe"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_bitmap.c",
+          "bytes": 758,
+          "sha256": "5f82d021f9cc3aa205b6f3f611899730fa183c5adf50c1af1123ad8214f33ec4"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_bitmap.h",
+          "bytes": 2347,
+          "sha256": "a228891c53c242fe7d7baf47f9516b0b020d6cf2fef7587727497c4692f2bf1f"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_common.c",
+          "bytes": 4492,
+          "sha256": "8b36c82618f1ca60e3a8a4eb4c186f4f07e5a578b72f61c31d5f9bc2a8e56deb"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_common.h",
+          "bytes": 2501,
+          "sha256": "6ea9810270a8317baf26f3f4e0593fed001f3ee10ea0edf6082e4025042f7287"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_hashmap.c",
+          "bytes": 7785,
+          "sha256": "2cd78f228c97bbfd4342b97426105f27fba85bc990bddf8885d65d1cf921eb82"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_hashmap.h",
+          "bytes": 4958,
+          "sha256": "cfb4d0674dbf6cdf1256354b8c7fd52b87d7702c1d3facece133e90a13440c50"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_leb128.c",
+          "bytes": 2405,
+          "sha256": "b7be57ec6bc3a6e51e4b526e667d4d1e8fbd987f38a3fdabffb1cf3925cbf47d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_leb128.h",
+          "bytes": 589,
+          "sha256": "15612fa7177406656861eedf28e63356bdf8c4d9f1ca06720667367fcebc518d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_list.c",
+          "bytes": 2123,
+          "sha256": "6ed8b6b678296b7bb80cac81c8ac17abb498f9a150d2074909cb8b5bcfd9a44c"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_list.h",
+          "bytes": 2676,
+          "sha256": "9575c27d6aa0b775c8e91d2dd6bd38a47a7b8bd693df72f5cfab8bca08ac1929"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_log.c",
+          "bytes": 2428,
+          "sha256": "c4bd4e869674e7b4067c2d74110bad2299c4c1780e4474c1e1dbdde7138f4072"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_log.h",
+          "bytes": 2388,
+          "sha256": "ccaca360ef935b23e8d0a792ca88d1a4fe42060c587da85b5171a6284b745d3b"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_platform.h",
+          "bytes": 942,
+          "sha256": "e556979ba3fe1fdc4b261233aee1867757e72103083adc5b15f4cea9049ea286"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_queue.c",
+          "bytes": 5458,
+          "sha256": "25dbc23b43ac673959e74252c69ed3f1229466c487a8645f12a124d1b59692d7"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_queue.h",
+          "bytes": 1893,
+          "sha256": "f4b29e1841799586de722fd59ef041dd5ab07a9f583437d45d92e40fe1d7cafc"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_safe_arith.h",
+          "bytes": 8768,
+          "sha256": "a1e571e262ff5c28a8df54c08c72a6b10b999f2d8c17dfc4da8a69b57962a3f4"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_vector.c",
+          "bytes": 6914,
+          "sha256": "93fb29a31e2c9e7db7853f7d7db217075123e5bf6253f30b4b59e085b4eac48a"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/bh_vector.h",
+          "bytes": 2837,
+          "sha256": "7508bd2d3277b2dfd9b1b8b43c71941c78a7747ca260a9208c46004aeea55e73"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/gnuc.h",
+          "bytes": 568,
+          "sha256": "8e22c128c020e8001de02370a4655e009dd75240166b8ffd219f2ca089540580"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/runtime_timer.c",
+          "bytes": 10417,
+          "sha256": "ebd475f34e580156f9b3c47e97d7de04f5bd5dd737f6eb38f2a514b351e66a26"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/runtime_timer.h",
+          "bytes": 1246,
+          "sha256": "7879705d2e319d94b4a786411c9020d9558c8bbf17164b66618109603fdee84d"
+        },
+        {
+          "path": "third_party/wamr/core/shared/utils/shared_utils.cmake",
+          "bytes": 378,
+          "sha256": "5f90284f2c46866590ded5eae9dd088fabeadf43ed2a0aa8ade3307455807414"
+        },
+        {
+          "path": "third_party/wamr/core/version.h.in",
+          "bytes": 650,
+          "sha256": "c83ad16405f023eb40fa6841c8f13dce4b3e1068b0a9a479326b5b7157824d04"
+        },
+        {
+          "path": "third_party/wamr/LICENSE",
+          "bytes": 12242,
+          "sha256": "0a274df3755e61b169266fba62d842489378bc9a6e9a63fe24f02ee6f5de419f"
+        },
+        {
+          "path": "third_party/wamr/README.md",
+          "bytes": 10104,
+          "sha256": "610030910be92a2d3938a296d2da115751aff572cbd17b31464440d7dcee2f31"
+        }
+      ]
     }
   ]
 }

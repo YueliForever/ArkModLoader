@@ -648,3 +648,14 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+
+wasm_imports:
+  - name: chart_normalize_aff
+    capability: custom_chart
+    args:
+      - name: aff
+        type: in
+        max_bytes: 262144
+      - name: canonical_aff
+        type: out
+        max_bytes: 524288

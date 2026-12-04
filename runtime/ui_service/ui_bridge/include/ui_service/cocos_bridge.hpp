@@ -336,6 +336,7 @@ public:
     [[nodiscard]] void* owner_scene_of(ArkNodeHandle h) const override;
     [[nodiscard]] void* raw_node_of(ArkNodeHandle h) const override;
     [[nodiscard]] bool is_owned_by_mod(ArkNodeHandle h) const;
+    [[nodiscard]] bool is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const;
 
     size_t cleanup_scene(void* scene_ptr, bool detach_from_parent = true) override;
 
