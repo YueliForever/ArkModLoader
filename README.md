@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-1.4.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-1.5.0--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Alpha)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`1.4.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`1.5.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -247,7 +247,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：1.4.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：1.5.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

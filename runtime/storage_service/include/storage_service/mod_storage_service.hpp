@@ -41,6 +41,7 @@ public:
     bool save_mod(std::string_view mod_id) override;
     bool load_mod(std::string_view mod_id) override;
     bool save_all() override;
+    void invalidate_cache() override;
 
     [[nodiscard]] std::string mod_files_root(std::string_view mod_id) const override;
     [[nodiscard]] std::optional<ModStorageDirStats> dir_stats(std::string_view mod_id,

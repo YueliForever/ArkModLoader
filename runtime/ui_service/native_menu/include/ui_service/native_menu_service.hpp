@@ -29,6 +29,13 @@ struct NativeMenuStatus {
     bool pause_overlay_hooked = false;
 };
 
+struct PauseButtonPlacement {
+    float x = 0.0f;
+    float y = 0.0f;
+    float scale = 1.0f;
+    float effective_width = 0.0f;
+};
+
 // Native SettingsLayerV2 pages and PauseLayer extensions shared by Mods.
 class NativeMenuService {
 public:
@@ -47,6 +54,16 @@ public:
     void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
         bindings_.set(std::move(bindings));
     }
+    using NodeIdTagger = std::function<void(void* raw_node, void* owner_scene, std::string_view node_id)>;
+    void set_node_id_tagger(NodeIdTagger tagger);
+    [[nodiscard]] static std::vector<PauseButtonPlacement> compute_pause_button_row_layout(
+        size_t count,
+        float center_x,
+        float y,
+        float base_button_width,
+        float base_spacing,
+        float base_scale,
+        float max_row_width);
     bool install(const core::IBinaryImage& image, core::NativeHookRegistry& registry);
     void uninstall();
 
@@ -155,6 +172,9 @@ private:
     float pause_base_center_x_ = 0.0f;
     float pause_base_y_ = 0.0f;
     float pause_base_spacing_ = 260.0f;
+    float pause_base_button_width_ = 240.0f;
+    float pause_base_scale_ = 1.0f;
+    NodeIdTagger node_id_tagger_;
     struct InjectedPauseBtn {
         uint64_t handle = 0;
         void* node = nullptr;

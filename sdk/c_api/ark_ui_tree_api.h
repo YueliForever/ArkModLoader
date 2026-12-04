@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_UI_TREE_API_MOD_ID "ark"
 #define ARK_UI_TREE_API_NAME "ui_tree"
-#define ARK_UI_TREE_API_VERSION 0x00010002u
+#define ARK_UI_TREE_API_VERSION 0x00010003u
 
 typedef struct ArkUiVisibleRect {
     float origin_x;
@@ -76,6 +76,33 @@ typedef struct ArkTweenHandleSpec {
     void* user_data;
 } ArkTweenHandleSpec;
 
+typedef struct ArkAxisLayoutSpec {
+    uint32_t struct_size;
+    uint8_t axis;
+    uint8_t main_align;
+    uint8_t cross_align;
+    uint8_t flags;
+    float gap;
+    float padding_left;
+    float padding_right;
+    float padding_top;
+    float padding_bottom;
+    float max_main_extent;
+    float default_child_w;
+    float default_child_h;
+} ArkAxisLayoutSpec;
+
+typedef struct ArkAnchorLayoutSpec {
+    uint32_t struct_size;
+    uint8_t default_anchor;
+    uint8_t flags;
+    uint8_t reserved[2];
+    float margin_top;
+    float margin_bottom;
+    float margin_left;
+    float margin_right;
+} ArkAnchorLayoutSpec;
+
 typedef struct ArkUiTreeAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -135,6 +162,14 @@ typedef struct ArkUiTreeAPI {
     bool (*cancel_tween)(uint64_t tween_handle);
     uint64_t (*fx_fade)(uint64_t node_handle, uint8_t from_alpha, uint8_t to_alpha, float duration_sec, uint32_t ease);
     uint64_t (*fx_move)(uint64_t node_handle, float target_x, float target_y, float duration_sec, uint32_t ease);
+    uint64_t (*get_by_id)(const char* node_id, uint64_t root_handle);
+    bool (*set_node_id)(uint64_t node_handle, const char* node_id);
+    size_t (*get_node_id)(uint64_t node_handle, char* out_buf, size_t out_cap);
+    bool (*set_axis_layout)(uint64_t container_handle, const ArkAxisLayoutSpec* spec);
+    bool (*set_anchor_layout)(uint64_t container_handle, const ArkAnchorLayoutSpec* spec);
+    bool (*set_anchor_layout_child)(uint64_t container_handle, uint64_t child_handle, uint8_t anchor, float offset_x, float offset_y);
+    bool (*clear_layout)(uint64_t container_handle);
+    bool (*update_layout)(uint64_t container_handle);
 } ArkUiTreeAPI;
 
 #ifdef __cplusplus

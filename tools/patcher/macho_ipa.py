@@ -1576,6 +1576,77 @@ def _write_file_entry(zout: zipfile.ZipFile, arcname: str, data: bytes, compress
     zout.writestr(zi, data)
 
 
+def ensure_ios_document_types(plist: Dict[str, Any]) -> bool:
+    """Register .amod and .zip CFBundleDocumentTypes + UTImportedTypeDeclarations for Open-In import."""
+    modified = False
+    if plist.get("LSSupportsOpeningDocumentsInPlace") is not False:
+        plist["LSSupportsOpeningDocumentsInPlace"] = False
+        modified = True
+
+    doc_types = plist.get("CFBundleDocumentTypes")
+    if not isinstance(doc_types, list):
+        doc_types = []
+        plist["CFBundleDocumentTypes"] = doc_types
+        modified = True
+
+    def _has_uti(entries: List[Any], uti: str) -> bool:
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            types = entry.get("LSItemContentTypes")
+            if isinstance(types, list) and uti in types:
+                return True
+        return False
+
+    if not _has_uti(doc_types, "com.arkmodloader.amod"):
+        doc_types.append(
+            {
+                "CFBundleTypeName": "ArkModLoader Mod Package",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Owner",
+                "LSItemContentTypes": ["com.arkmodloader.amod"],
+            }
+        )
+        modified = True
+
+    if not _has_uti(doc_types, "public.zip-archive"):
+        doc_types.append(
+            {
+                "CFBundleTypeName": "ZIP Archive",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Alternate",
+                "LSItemContentTypes": ["public.zip-archive"],
+            }
+        )
+        modified = True
+
+    utis = plist.get("UTImportedTypeDeclarations")
+    if not isinstance(utis, list):
+        utis = []
+        plist["UTImportedTypeDeclarations"] = utis
+        modified = True
+
+    has_amod_decl = any(
+        isinstance(u, dict) and u.get("UTTypeIdentifier") == "com.arkmodloader.amod"
+        for u in utis
+    )
+    if not has_amod_decl:
+        utis.append(
+            {
+                "UTTypeIdentifier": "com.arkmodloader.amod",
+                "UTTypeDescription": "ArkModLoader Mod Package",
+                "UTTypeConformsTo": ["public.data", "public.zip-archive"],
+                "UTTypeTagSpecification": {
+                    "public.filename-extension": ["amod"],
+                    "public.mime-type": ["application/vnd.arkmodloader.amod"],
+                },
+            }
+        )
+        modified = True
+
+    return modified
+
+
 def cmd_patch_ipa(
     ipa_path: Path,
     loader_dylib: Path,
@@ -1750,6 +1821,8 @@ def cmd_patch_ipa(
                 if not plist.get("UISupportsDocumentBrowser"):
                     plist["UISupportsDocumentBrowser"] = True
                     plist_modified = True
+            if ensure_ios_document_types(plist):
+                plist_modified = True
             plist_bytes = plistlib.dumps(plist, fmt=plistlib.FMT_BINARY) if plist_modified else None
 
             nested_plist_overrides: Dict[str, bytes] = {}

@@ -27,6 +27,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import android.text.InputType;
@@ -36,10 +38,13 @@ import android.text.TextPaint;
 import android.util.Base64;
 import android.util.Base64OutputStream;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -73,6 +78,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * ArkModLoader M5.7 Optional Android Platform Bridge (packaged into an extra classesN.dex
@@ -94,12 +100,23 @@ public final class ArkPlatformBridge {
     private static final AtomicBoolean PICKER_BUSY = new AtomicBoolean(false);
     private static volatile WeakReference<Activity> sActivity = new WeakReference<>(null);
     private static volatile File sStagingRoot;
+    private static volatile File sBaseFilesDir;
     private static volatile boolean sInitialized;
     private static volatile Toast sActiveToast;
     private static volatile boolean sBlockTouch;
     private static volatile boolean sBlockBackKey;
     private static volatile boolean sBlockKeyboard;
     private static volatile boolean sKeyForwarding;
+    private static volatile long sEscapeHatchArmedUntilMs;
+    private static volatile boolean sEscapeHatchShowing;
+    private static int sEscapeTapCount;
+    private static long sEscapeLastTapMs;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Runnable sThreeFingerRunnable = () -> {
+        if (SystemClock.uptimeMillis() <= sEscapeHatchArmedUntilMs && !sEscapeHatchShowing) {
+            showEscapeHatchDialog();
+        }
+    };
     // Read and written on the UI thread, with weak references to the Activity's Window.
     private static WeakReference<Window> sProxyWindow = new WeakReference<>(null);
     private static WeakReference<Window.Callback> sProxyCallback = new WeakReference<>(null);
@@ -111,6 +128,8 @@ public final class ArkPlatformBridge {
     private static native boolean nativeOnKeyEvent(int keyCode, String keyName, int action, int metaState);
     private static native void nativeOnUpdateProgress(long reqId, int percent, String stage);
     private static native void nativeOnUpdateResult(long reqId, int ok, String outputPath, String message);
+    private static native String nativeOnEscapeHatchAction(int action);
+    private static native void nativeOnExternalFileImported(String stagedPath);
 
     private ArkPlatformBridge() {}
 
@@ -118,10 +137,23 @@ public final class ArkPlatformBridge {
         sActivity = new WeakReference<>(owner);
         if (stagingDirPath != null && !stagingDirPath.isEmpty()) {
             sStagingRoot = new File(stagingDirPath);
+            File parent = sStagingRoot.getParentFile();
+            if (parent != null) {
+                sBaseFilesDir = parent;
+            }
         } else if (owner != null) {
             sStagingRoot = new File(owner.getFilesDir(), "ark_platform_staging");
         }
-        if (sKeyForwarding || sBlockTouch || sBlockBackKey || sBlockKeyboard) {
+        if (sBaseFilesDir == null && owner != null) {
+            sBaseFilesDir = new File(owner.getFilesDir(), "ArkModLoader");
+        }
+        if (owner != null) {
+            consumeIncomingIntent(owner);
+        }
+        if (!sInitialized) {
+            sEscapeHatchArmedUntilMs = SystemClock.uptimeMillis() + 3000L;
+            ensureWindowCallbackProxy();
+        } else if (sKeyForwarding || sBlockTouch || sBlockBackKey || sBlockKeyboard) {
             ensureWindowCallbackProxy();
         }
         if (sInitialized) return;
@@ -898,6 +930,277 @@ public final class ArkPlatformBridge {
         }
     }
 
+    public static float[] getSafeAreaInsetsNormalized() {
+        float[] out = new float[]{0f, 0f, 0f, 0f};
+        Activity a = owner();
+        if (a == null || Build.VERSION.SDK_INT < 28) return out;
+        try {
+            Window w = a.getWindow();
+            View decor = (w != null) ? w.getDecorView() : null;
+            if (decor == null) return out;
+            int vw = decor.getWidth();
+            int vh = decor.getHeight();
+            if (vw <= 1 || vh <= 1) {
+                vw = a.getResources().getDisplayMetrics().widthPixels;
+                vh = a.getResources().getDisplayMetrics().heightPixels;
+            }
+            if (vw <= 1 || vh <= 1) return out;
+            WindowInsets insets = decor.getRootWindowInsets();
+            if (insets == null) return out;
+            DisplayCutout cutout = insets.getDisplayCutout();
+            if (cutout == null) return out;
+            out[0] = Math.max(0f, Math.min(0.45f, cutout.getSafeInsetTop() / (float) vh));
+            out[1] = Math.max(0f, Math.min(0.45f, cutout.getSafeInsetBottom() / (float) vh));
+            out[2] = Math.max(0f, Math.min(0.45f, cutout.getSafeInsetLeft() / (float) vw));
+            out[3] = Math.max(0f, Math.min(0.45f, cutout.getSafeInsetRight() / (float) vw));
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static void observeEscapeHatchTouch(Activity a, MotionEvent ev) {
+        int action = ev.getActionMasked();
+        int ptrs = ev.getPointerCount();
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && ptrs >= 3) {
+            MAIN_HANDLER.removeCallbacks(sThreeFingerRunnable);
+            MAIN_HANDLER.postDelayed(sThreeFingerRunnable, 1200L);
+            return;
+        }
+        if (action == MotionEvent.ACTION_POINTER_UP && (ptrs - 1) < 3) {
+            MAIN_HANDLER.removeCallbacks(sThreeFingerRunnable);
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            MAIN_HANDLER.removeCallbacks(sThreeFingerRunnable);
+            return;
+        } else if (action == MotionEvent.ACTION_UP) {
+            MAIN_HANDLER.removeCallbacks(sThreeFingerRunnable);
+            if (ptrs == 1) {
+                float density = a.getResources().getDisplayMetrics().density;
+                float zone = 120f * Math.max(1f, density);
+                float leftInset = 0f;
+                float topInset = 0f;
+                if (Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        Window w = a.getWindow();
+                        View d = w != null ? w.getDecorView() : null;
+                        WindowInsets wi = d != null ? d.getRootWindowInsets() : null;
+                        DisplayCutout dc = wi != null ? wi.getDisplayCutout() : null;
+                        if (dc != null) {
+                            leftInset = dc.getSafeInsetLeft();
+                            topInset = dc.getSafeInsetTop();
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                float x = ev.getRawX();
+                float y = ev.getRawY();
+                if (x >= leftInset && x <= leftInset + zone && y >= topInset && y <= topInset + zone) {
+                    long now = SystemClock.uptimeMillis();
+                    if (sEscapeLastTapMs > 0 && (now - sEscapeLastTapMs) > 1800L) {
+                        sEscapeTapCount = 0;
+                    }
+                    sEscapeLastTapMs = now;
+                    sEscapeTapCount++;
+                    if (sEscapeTapCount >= 5) {
+                        sEscapeTapCount = 0;
+                        showEscapeHatchDialog();
+                    }
+                } else {
+                    sEscapeTapCount = 0;
+                }
+            }
+        }
+    }
+
+    private static void writeFallbackRecoveryFlag(String fileName, String reason) {
+        try {
+            File base = sBaseFilesDir;
+            if (base == null) return;
+            File cacheDir = new File(base, "cache");
+            if (!cacheDir.isDirectory()) cacheDir.mkdirs();
+            File flag = new File(cacheDir, fileName);
+            try (FileOutputStream fos = new FileOutputStream(flag, false);
+                 OutputStreamWriter w = new OutputStreamWriter(fos, "UTF-8")) {
+                w.write(reason == null ? "escape_hatch\n" : (reason + "\n"));
+                w.flush();
+                fos.getFD().sync();
+            }
+        } catch (Throwable e) {
+            Log.e(TAG, "Failed writing fallback recovery flag " + fileName, e);
+        }
+    }
+
+    private static String exportFallbackDiagnosticsZip() {
+        try {
+            File base = sBaseFilesDir;
+            if (base == null) return "";
+            File logsDir = new File(base, "logs");
+            if (!logsDir.isDirectory()) logsDir.mkdirs();
+            File outZip = new File(logsDir, "ark_diagnostics_fallback_" + System.currentTimeMillis() + ".zip");
+            try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(outZip))) {
+                byte[] buf = new byte[32768];
+                File[] candidates = new File[]{
+                    new File(logsDir, "arkloader.log"),
+                    new File(logsDir, "arkloader.prev.log"),
+                    new File(base, "cache/boot_sentinel.dat"),
+                    new File(base, "cache/quarantine.dat"),
+                    new File(base, "cache/last_crash.dat"),
+                    new File(base, "mods_state.dat"),
+                };
+                for (File f : candidates) {
+                    if (!f.isFile()) continue;
+                    String entryName = f.getParentFile() != null
+                        ? (f.getParentFile().getName() + "/" + f.getName())
+                        : f.getName();
+                    zos.putNextEntry(new ZipEntry(entryName));
+                    try (FileInputStream fis = new FileInputStream(f)) {
+                        int n;
+                        while ((n = fis.read(buf)) > 0) zos.write(buf, 0, n);
+                    }
+                    zos.closeEntry();
+                }
+            }
+            return outZip.getAbsolutePath();
+        } catch (Throwable e) {
+            Log.e(TAG, "Fallback diagnostics export failed", e);
+            return "";
+        }
+    }
+
+    private static void relaunchAndExit(Activity a) {
+        try {
+            Intent launch = a.getPackageManager().getLaunchIntentForPackage(a.getPackageName());
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                a.startActivity(launch);
+            }
+        } catch (Throwable e) {
+            Log.w(TAG, "Relaunch intent warning", e);
+        }
+        MAIN_HANDLER.postDelayed(() -> {
+            Process.killProcess(Process.myPid());
+            System.exit(0);
+        }, 120L);
+    }
+
+    private static void showEscapeHatchDialog() {
+        Activity a = owner();
+        if (a == null || sEscapeHatchShowing) return;
+        sEscapeHatchShowing = true;
+        sEscapeHatchArmedUntilMs = 0L;
+        a.runOnUiThread(() -> {
+            if (a.isFinishing() || a.isDestroyed()) {
+                sEscapeHatchShowing = false;
+                return;
+            }
+            final CharSequence[] items = new CharSequence[]{
+                "本次以安全模式重启",
+                "禁用最近安装/修改的 Mod 并重启",
+                "导出崩溃与启动日志"
+            };
+            new AlertDialog.Builder(a)
+                .setTitle("ArkModLoader 安全恢复面板")
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        String detail = "";
+                        try { detail = nativeOnEscapeHatchAction(0); } catch (Throwable ignored) {}
+                        if (detail == null || !detail.startsWith("OK:")) {
+                            writeFallbackRecoveryFlag("force_safe_mode.flag", "Android escape hatch");
+                        }
+                        showToast("已预约一次性安全模式，正在重启...", false);
+                        relaunchAndExit(a);
+                    } else if (which == 1) {
+                        String detail = "";
+                        try { detail = nativeOnEscapeHatchAction(1); } catch (Throwable ignored) {}
+                        if (detail == null || !detail.startsWith("OK:")) {
+                            writeFallbackRecoveryFlag("disable_recent_mod.flag", "Android escape hatch");
+                        }
+                        showToast("已禁用最近修改的 Mod，正在重启...", false);
+                        relaunchAndExit(a);
+                    } else if (which == 2) {
+                        sEscapeHatchShowing = false;
+                        IO.execute(() -> {
+                            String res = "";
+                            try { res = nativeOnEscapeHatchAction(2); } catch (Throwable ignored) {}
+                            String path = (res != null && res.startsWith("OK:")) ? res.substring(3) : "";
+                            if (path.isEmpty()) {
+                                path = exportFallbackDiagnosticsZip();
+                            }
+                            final String finalPath = path;
+                            a.runOnUiThread(() -> {
+                                if (!finalPath.isEmpty()) {
+                                    new AlertDialog.Builder(a)
+                                        .setTitle("诊断日志已导出")
+                                        .setMessage("日志包路径:\n" + finalPath)
+                                        .setPositiveButton("确定", null)
+                                        .show();
+                                } else {
+                                    showToast("日志导出失败", true);
+                                }
+                            });
+                        });
+                    }
+                })
+                .setNegativeButton("取消", (d, w) -> sEscapeHatchShowing = false)
+                .setOnCancelListener(d -> sEscapeHatchShowing = false)
+                .show();
+        });
+    }
+
+    public static void consumeIncomingIntent(final Activity a) {
+        if (a == null) return;
+        try {
+            Intent intent = a.getIntent();
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (!Intent.ACTION_VIEW.equals(action) && !Intent.ACTION_SEND.equals(action)) return;
+            if (intent.getBooleanExtra("ark_intent_consumed", false)) return;
+
+            Uri uri = null;
+            if (Intent.ACTION_VIEW.equals(action)) {
+                uri = intent.getData();
+            } else if (Intent.ACTION_SEND.equals(action)) {
+                uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            }
+            if (uri == null) return;
+            intent.putExtra("ark_intent_consumed", true);
+
+            final Uri finalUri = uri;
+            IO.execute(() -> {
+                try {
+                    String name = queryDisplayName(a, finalUri);
+                    if (name == null || name.isEmpty() || "picked_file.bin".equals(name)) {
+                        String last = finalUri.getLastPathSegment();
+                        if (last != null && !last.isEmpty()) name = new File(last).getName();
+                    }
+                    if (name == null) return;
+                    String lower = name.toLowerCase(Locale.ROOT);
+                    if (!lower.endsWith(".amod") && !lower.endsWith(".zip")) return;
+                    validateSegment(name);
+                    if (isBlockedExecutableName(name)) return;
+
+                    File base = sBaseFilesDir != null ? sBaseFilesDir : new File(a.getFilesDir(), "ArkModLoader");
+                    File importDir = new File(base, "import");
+                    if (!importDir.isDirectory() && !importDir.mkdirs()) return;
+
+                    File outFile = new File(importDir, name);
+                    if (outFile.exists()) {
+                        int dot = name.lastIndexOf('.');
+                        String stem = dot > 0 ? name.substring(0, dot) : name;
+                        String ext = dot > 0 ? name.substring(dot) : "";
+                        outFile = new File(importDir, stem + "_" + System.currentTimeMillis() + ext);
+                    }
+                    streamUriToFile(a, finalUri, outFile);
+                    try {
+                        nativeOnExternalFileImported(outFile.getAbsolutePath());
+                    } catch (UnsatisfiedLinkError ignored) {}
+                    showToast("已接收 Mod 包到 import/: " + outFile.getName(), true);
+                } catch (Throwable e) {
+                    Log.w(TAG, "Failed importing incoming Intent archive", e);
+                }
+            });
+        } catch (Throwable e) {
+            Log.w(TAG, "consumeIncomingIntent error", e);
+        }
+    }
+
     private static void ensureWindowCallbackProxy() {
         Activity a = owner();
         if (a == null) return;
@@ -948,9 +1251,15 @@ public final class ArkPlatformBridge {
                                 if (code != KeyEvent.KEYCODE_BACK && sBlockKeyboard) {
                                     return Boolean.TRUE;
                                 }
-                            } else if ("dispatchTouchEvent".equals(name) && sBlockTouch &&
+                            } else if ("dispatchTouchEvent".equals(name) &&
                                        args != null && args.length == 1 && args[0] instanceof MotionEvent) {
-                                return Boolean.TRUE;
+                                MotionEvent mev = (MotionEvent) args[0];
+                                if (SystemClock.uptimeMillis() <= sEscapeHatchArmedUntilMs && !sEscapeHatchShowing) {
+                                    observeEscapeHatchTouch(a, mev);
+                                }
+                                if (sBlockTouch) {
+                                    return Boolean.TRUE;
+                                }
                             }
                             return method.invoke(orig, args);
                         }

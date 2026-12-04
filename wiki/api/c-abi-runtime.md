@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 287 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 296 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -13,9 +13,9 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.2` | 18 |
-| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.2` | 55 |
+| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.3` | 63 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
-| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.3` | 24 |
+| [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.4` | 25 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
 | [`ArkRuntimeServicesAPI`](#arkruntimeservicesapi) | `ark_runtime_services_api.h` | `ark:runtime_services` | `1.6` | 55 |
 | [`ArkNetAPI`](#arknetapi) | `ark_net_api.h` | `ark:net` | `1.0` | 12 |
@@ -906,11 +906,11 @@ typedef struct ArkReplayJudgeEvent {
 ## `ArkUiTreeAPI`
 
 - **头文件**：`sdk/c_api/ark_ui_tree_api.h`
-- **版本**：`v1.2`
+- **版本**：`v1.3`
 - **说明**：Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 - **ModBus 发现**：`host->import_mod_api("ark", "ui_tree", min_ver, &exp)`
 
-### 方法列表（55 项）
+### 方法列表（63 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -969,8 +969,16 @@ typedef struct ArkReplayJudgeEvent {
 | `cancel_tween` | `bool` | `uint64_t tween_handle` | - |
 | `fx_fade` | `uint64_t` | `uint64_t node_handle, uint8_t from_alpha, uint8_t to_alpha, float duration_sec, uint32_t ease` | - |
 | `fx_move` | `uint64_t` | `uint64_t node_handle, float target_x, float target_y, float duration_sec, uint32_t ease` | - |
+| `get_by_id` | `uint64_t` | `const char* node_id, uint64_t root_handle` | `ark.ui.get_by_id` |
+| `set_node_id` | `bool` | `uint64_t node_handle, const char* node_id` | `ark.ui.set_node_id` |
+| `get_node_id` | `size_t` | `uint64_t node_handle, char* out_buf, size_t out_cap` | `ark.ui.get_node_id` |
+| `set_axis_layout` | `bool` | `uint64_t container_handle, const ArkAxisLayoutSpec* spec` | `ark.ui.set_axis_layout` |
+| `set_anchor_layout` | `bool` | `uint64_t container_handle, const ArkAnchorLayoutSpec* spec` | `ark.ui.set_anchor_layout` |
+| `set_anchor_layout_child` | `bool` | `uint64_t container_handle, uint64_t child_handle, uint8_t anchor, float offset_x, float offset_y` | `ark.ui.set_anchor_layout_child` |
+| `clear_layout` | `bool` | `uint64_t container_handle` | `ark.ui.clear_layout` |
+| `update_layout` | `bool` | `uint64_t container_handle` | `ark.ui.update_layout` |
 
-### `ark_ui_tree_api.h` 结构体定义（3 项）
+### `ark_ui_tree_api.h` 结构体定义（5 项）
 
 #### `struct ArkUiVisibleRect`
 
@@ -1040,6 +1048,41 @@ typedef struct ArkTweenHandleSpec {
 } ArkTweenHandleSpec;
 ```
 
+#### `struct ArkAxisLayoutSpec`
+
+```c
+typedef struct ArkAxisLayoutSpec {
+    uint32_t struct_size;
+    uint8_t axis;
+    uint8_t main_align;
+    uint8_t cross_align;
+    uint8_t flags;
+    float gap;
+    float padding_left;
+    float padding_right;
+    float padding_top;
+    float padding_bottom;
+    float max_main_extent;
+    float default_child_w;
+    float default_child_h;
+} ArkAxisLayoutSpec;
+```
+
+#### `struct ArkAnchorLayoutSpec`
+
+```c
+typedef struct ArkAnchorLayoutSpec {
+    uint32_t struct_size;
+    uint8_t default_anchor;
+    uint8_t flags;
+    uint8_t reserved[2];
+    float margin_top;
+    float margin_bottom;
+    float margin_left;
+    float margin_right;
+} ArkAnchorLayoutSpec;
+```
+
 ### `ark_ui_tree_api.h` 回调与类型定义
 
 ```c
@@ -1051,7 +1094,7 @@ typedef struct ArkTweenHandleSpec {
 | :--- | :--- |
 | `ARK_UI_TREE_API_MOD_ID` | `"ark"` |
 | `ARK_UI_TREE_API_NAME` | `"ui_tree"` |
-| `ARK_UI_TREE_API_VERSION` | `0x00010002u` |
+| `ARK_UI_TREE_API_VERSION` | `0x00010003u` |
 
 ---
 
@@ -1139,11 +1182,11 @@ typedef struct ArkQuadVertex3D {
 ## `ArkPlatformBridgeAPI`
 
 - **头文件**：`sdk/c_api/ark_platform_bridge_api.h`
-- **版本**：`v1.3`
+- **版本**：`v1.4`
 - **说明**：Native OS Dialogs, SAF Pickers, Asset Import & Key-Value Storage
 - **ModBus 发现**：`host->import_mod_api("ark", "platform_bridge", min_ver, &exp)`
 
-### 方法列表（24 项）
+### 方法列表（25 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -1171,8 +1214,9 @@ typedef struct ArkQuadVertex3D {
 | `open_url` | `int32_t` | `const char* url, char* out_err, size_t out_err_cap` | - |
 | `collect_platform_diagnostics` | `int32_t` | `const char* session_dir, int64_t prev_pid, int64_t prev_start_ms, int64_t cur_start_ms, int32_t* out_prev_crash, char* out_err, size_t out_err_cap` | - |
 | `repackage_and_install_update` | `uint64_t` | `const char* owner_mod_id, const char* spec_json, ArkPackageUpdateProgressFn on_progress, ArkPackageUpdateResultFn on_complete, void* user_data` | - |
+| `get_safe_area_insets` | `int32_t` | `ArkSafeAreaInsets* out_insets` | `ark.platform.get_safe_area_insets` |
 
-### `ark_platform_bridge_api.h` 结构体定义（6 项）
+### `ark_platform_bridge_api.h` 结构体定义（7 项）
 
 #### `struct ArkFormFieldSpec`
 
@@ -1272,6 +1316,17 @@ typedef struct ArkPlaceholderCoverSpec {
 } ArkPlaceholderCoverSpec;
 ```
 
+#### `struct ArkSafeAreaInsets`
+
+```c
+typedef struct ArkSafeAreaInsets {
+    float top;
+    float bottom;
+    float left;
+    float right;
+} ArkSafeAreaInsets;
+```
+
 ### `ark_platform_bridge_api.h` 回调与类型定义
 
 ```c
@@ -1283,7 +1338,7 @@ typedef struct ArkPlaceholderCoverSpec {
 | :--- | :--- |
 | `ARK_PLATFORM_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_PLATFORM_BRIDGE_API_NAME` | `"platform_bridge"` |
-| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010003u` |
+| `ARK_PLATFORM_BRIDGE_API_VERSION` | `0x00010004u` |
 
 ---
 

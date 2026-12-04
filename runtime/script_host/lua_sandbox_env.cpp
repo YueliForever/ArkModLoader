@@ -6,7 +6,11 @@
 #include "script_host/native_lua_bridge_adapter.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <new>
+#include <sstream>
 
 extern "C" {
 #include "lauxlib.h"
@@ -98,6 +102,160 @@ int lua_sandbox_rawset(lua_State* L) {
     }
     lua_settop(L, 3);
     lua_rawset(L, 1);
+    return 1;
+}
+
+bool normalize_sandbox_module_path(std::string_view raw, std::string& out_rel) {
+    if (raw.empty() || raw.size() > 128u) return false;
+    if (raw.ends_with(".lua")) raw.remove_suffix(4);
+    if (raw.empty()) return false;
+    if (raw.front() == '/' || raw.front() == '.' || raw.back() == '/' || raw.back() == '.') return false;
+
+    std::string rel;
+    rel.reserve(raw.size());
+    bool prev_sep = false;
+    for (char ch : raw) {
+        if (ch == '.' || ch == '/') {
+            if (prev_sep) return false; // rejects ".." and "//"
+            rel.push_back('/');
+            prev_sep = true;
+            continue;
+        }
+        const unsigned char uc = static_cast<unsigned char>(ch);
+        if (!std::isalnum(uc) && ch != '_' && ch != '-') return false;
+        rel.push_back(ch);
+        prev_sep = false;
+    }
+    if (rel.empty() || prev_sep) return false;
+    out_rel = std::move(rel);
+    return true;
+}
+
+bool is_path_strictly_inside_root(const std::filesystem::path& root_canon,
+                                  const std::filesystem::path& target_canon) {
+    auto r_it = root_canon.begin();
+    auto t_it = target_canon.begin();
+    for (; r_it != root_canon.end(); ++r_it, ++t_it) {
+        if (t_it == target_canon.end() || *t_it != *r_it) return false;
+    }
+    return t_it != target_canon.end();
+}
+
+int lua_sandbox_require(lua_State* L) {
+    size_t name_len = 0;
+    const char* raw_cstr = luaL_checklstring(L, 1, &name_len);
+    const std::string_view raw_name(raw_cstr, name_len);
+
+    const auto* id = lua_bind::get_mod_identity(L, 1);
+    const int env_upval = lua_upvalueindex(2);
+    const int loaded_upval = lua_upvalueindex(3);
+    const int loading_upval = lua_upvalueindex(4);
+
+    if (!id || !id->host) {
+        return luaL_error(L, "require('%s'): mod sandbox host unavailable", raw_cstr);
+    }
+
+    std::string rel;
+    if (!normalize_sandbox_module_path(raw_name, rel)) {
+        return luaL_error(L, "require('%s'): invalid or unsafe module path", raw_cstr);
+    }
+
+    /* Fast path: already loaded in this mod's private module cache */
+    lua_pushlstring(L, rel.data(), rel.size());
+    lua_rawget(L, loaded_upval);
+    if (!lua_isnil(L, -1)) {
+        return 1;
+    }
+    lua_pop(L, 1);
+
+    /* Cycle detection */
+    lua_pushlstring(L, rel.data(), rel.size());
+    lua_rawget(L, loading_upval);
+    if (lua_toboolean(L, -1) != 0) {
+        lua_pop(L, 1);
+        return luaL_error(L, "require('%s'): circular module dependency detected", raw_cstr);
+    }
+    lua_pop(L, 1);
+
+    const std::string root_str = id->host->mod_script_root(id->mod_id);
+    if (root_str.empty()) {
+        return luaL_error(L, "require('%s'): mod has no script root directory", raw_cstr);
+    }
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root_canon = fs::weakly_canonical(fs::path(root_str), ec);
+    if (ec || root_canon.empty()) {
+        return luaL_error(L, "require('%s'): invalid mod root directory", raw_cstr);
+    }
+
+    const fs::path cand1 = root_canon / (rel + ".lua");
+    const fs::path cand2 = root_canon / rel / "init.lua";
+    fs::path chosen;
+    for (const fs::path& cand : {cand1, cand2}) {
+        std::error_code cec;
+        if (!fs::is_regular_file(cand, cec) || cec) continue;
+        const fs::path canon = fs::weakly_canonical(cand, cec);
+        if (cec || !is_path_strictly_inside_root(root_canon, canon)) continue;
+        chosen = canon;
+        break;
+    }
+    if (chosen.empty()) {
+        return luaL_error(L, "require('%s'): module not found in mod directory", raw_cstr);
+    }
+
+    constexpr uintmax_t kMaxModuleBytes = 2u * 1024u * 1024u;
+    const uintmax_t fsize = fs::file_size(chosen, ec);
+    if (ec || fsize > kMaxModuleBytes) {
+        return luaL_error(L, "require('%s'): module file exceeds size limit", raw_cstr);
+    }
+
+    std::ifstream ifs(chosen, std::ios::binary);
+    if (!ifs) {
+        return luaL_error(L, "require('%s'): failed to open module file", raw_cstr);
+    }
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    const std::string code = ss.str();
+
+    /* Mark loading = true */
+    lua_pushlstring(L, rel.data(), rel.size());
+    lua_pushboolean(L, 1);
+    lua_rawset(L, loading_upval);
+
+    const std::string chunk_name = "@" + id->mod_id + "/" + rel + ".lua";
+    /* Strictly text-only ("t") — blocks precompiled Lua bytecode inside sandbox! */
+    if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
+        lua_pushlstring(L, rel.data(), rel.size());
+        lua_pushnil(L);
+        lua_rawset(L, loading_upval);
+        return lua_error(L);
+    }
+
+    lua_pushvalue(L, env_upval);
+    if (!lua_setupvalue(L, -2, 1)) {
+        lua_pop(L, 1);
+    }
+
+    if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        lua_pushlstring(L, rel.data(), rel.size());
+        lua_pushnil(L);
+        lua_rawset(L, loading_upval);
+        return lua_error(L);
+    }
+
+    /* Clear loading guard */
+    lua_pushlstring(L, rel.data(), rel.size());
+    lua_pushnil(L);
+    lua_rawset(L, loading_upval);
+
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_pushboolean(L, 1);
+    }
+    lua_pushlstring(L, rel.data(), rel.size());
+    lua_pushvalue(L, -2);
+    lua_rawset(L, loaded_upval);
     return 1;
 }
 
@@ -335,6 +493,7 @@ void LuaSandboxEnv::init_template_locked(lua_State* L,
 
 void LuaSandboxEnv::reset_for_vm_close_locked() {
     mod_envs_.clear();
+    mod_script_roots_.clear();
     deprecated_warned_.clear();
     ark_template_ref_ = LUA_NOREF;
 }
@@ -443,6 +602,14 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
     lua_pushcfunction(L, lua_sandbox_rawset);
     lua_setfield(L, env_idx, "rawset");
 
+    /* Strictly confined, text-only, per-mod sandboxed `require(modname)` */
+    lua_pushvalue(L, identity_ud_idx);
+    lua_pushvalue(L, env_idx);
+    lua_newtable(L); /* per-mod loaded module cache */
+    lua_newtable(L); /* per-mod active loading guard for cycle detection */
+    lua_pushcclosure(L, lua_sandbox_require, 4);
+    lua_setfield(L, env_idx, "require");
+
     int ark_cache_ref = LUA_NOREF;
     if (ark_template_ref_ != LUA_NOREF) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, ark_template_ref_);
@@ -463,6 +630,7 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
 
 void LuaSandboxEnv::remove_mod_locked(lua_State* L, std::string_view mod_id) {
     const std::string key(mod_id);
+    mod_script_roots_.erase(key);
     mod_capabilities_.erase(key);
     mod_experimental_apis_.erase(key);
 
@@ -621,6 +789,20 @@ void LuaSandboxEnv::unregister_hook_payload_locked(std::string_view type_tag) {
 const LuaHookPayloadSpec* LuaSandboxEnv::find_hook_payload_locked(std::string_view type_tag) const {
     const auto it = std::ranges::find(hook_payloads_, type_tag, &decltype(hook_payloads_)::value_type::first);
     return it == hook_payloads_.end() ? nullptr : &it->second;
+}
+
+void LuaSandboxEnv::set_mod_script_root_locked(std::string_view mod_id, std::string root_dir) {
+    const std::string key(mod_id);
+    if (root_dir.empty()) {
+        mod_script_roots_.erase(key);
+    } else {
+        mod_script_roots_[key] = std::move(root_dir);
+    }
+}
+
+std::string LuaSandboxEnv::mod_script_root_locked(std::string_view mod_id) const {
+    const auto it = mod_script_roots_.find(std::string(mod_id));
+    return (it != mod_script_roots_.end()) ? it->second : std::string{};
 }
 
 void LuaSandboxEnv::set_mod_capabilities_locked(std::string_view mod_id, uint32_t capabilities) {

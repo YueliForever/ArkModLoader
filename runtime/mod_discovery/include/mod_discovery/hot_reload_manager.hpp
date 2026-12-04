@@ -122,6 +122,7 @@ struct ProfileInstallSummary {
 };
 
 struct HotReloadConfig {
+    std::string base_files_dir;       /* Root ArkModLoader data dir (mods/, mod_data/, logs/, cache/, backups/, settings.cfg) */
     std::string mods_root_dir;
     std::string system_mods_root_dir; /* Optional legacy override dir; default places ark.mod_manager in mods_root_dir */
     std::string import_dir;
@@ -146,6 +147,10 @@ struct HotReloadConfig {
     /* Optional per-mod teardown hook for lightweight standalone tests without a full ModuleRegistry. */
     std::function<void(std::string_view mod_id)> on_mod_unload;
     std::function<void(std::string_view mod_id, std::string_view asset_root)> on_mod_assets_mounted;
+    /* Scan-time declarative settings sync & backup-restore reload hooks (layer-clean DI from RuntimeHost). */
+    std::function<void(const core::ModManifest&)> on_mod_discovered;
+    std::function<void(std::string_view mod_id)> on_mod_deleted;
+    std::function<void()> on_backup_restored;
     /* Optional filesystem hooks for transactional install fault-injection tests (null = std::filesystem defaults). */
     std::function<bool(std::string_view mod_id, const std::string& src_dir,
                        const std::string& staged_dst_dir, std::string& out_error)> stage_mod_dir;
@@ -178,6 +183,23 @@ struct ArchiveImportResult {
     std::string installed_profile_id;
     std::string installed_profile_path;
     std::vector<std::string> imported_ids;
+    std::string error;
+};
+
+struct BackupArchiveResult {
+    bool ok = false;
+    std::string archive_path;
+    uint32_t file_count = 0;
+    uint64_t total_bytes = 0;
+    std::vector<std::string> included_mods;
+    std::string error;
+};
+
+struct RestoreBackupResult {
+    bool ok = false;
+    uint32_t restored_files = 0;
+    uint32_t restored_mods = 0;
+    std::vector<std::string> restored_mod_ids;
     std::string error;
 };
 
@@ -220,6 +242,13 @@ public:
                                                   std::string_view expected_build_id = {});
     size_t import_pending_mods(std::string* out_error = nullptr);
     bool delete_mod(std::string_view mod_id, std::string* out_error = nullptr);
+
+    /* Escape hatch & local migration helpers (one-click backup/restore, recent-mod disable, log export) */
+    bool disable_most_recent_mod(std::string* out_disabled_id = nullptr, std::string* out_error = nullptr);
+    [[nodiscard]] BackupArchiveResult export_full_backup(std::string_view dest_zip_path = {}) const;
+    RestoreBackupResult restore_full_backup(std::string_view src_zip_path);
+    [[nodiscard]] BackupArchiveResult export_boot_and_crash_logs(std::string_view dest_zip_path = {}) const;
+    [[nodiscard]] std::string effective_base_files_dir() const;
 
     bool rollback_and_quarantine(std::string_view mod_id, std::string_view reason);
     ReloadSummary reset_safe_mode_and_reload();

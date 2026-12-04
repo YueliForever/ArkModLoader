@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -77,6 +78,7 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
 
     if (const auto* en_val = root.find("enabled"); en_val && en_val->is_bool()) {
         mod.enabled = en_val->as_bool();
+        mod.manifest.default_enabled = mod.enabled;
     }
 
     if (const auto* pri_val = root.find("priority"); pri_val && pri_val->is_int()) {
@@ -358,12 +360,286 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
         mod.manifest.extension_group = grp_val->as_str();
     }
 
+    // Optional `incompatibilities`: object {mod_id: semver_range | {version, reason}} or array [mod_id | {id, version, reason}]
+    if (const auto* inc_val = root.find("incompatibilities")) {
+        auto add_incompat = [&](std::string target_id, std::string ver_expr, std::string reason) -> bool {
+            if (target_id.empty() || target_id == mod.manifest.id) {
+                if (out_error) *out_error = "Invalid mod id in 'incompatibilities'";
+                return false;
+            }
+            if (ver_expr.empty()) ver_expr = "*";
+            auto parsed_r = core::SemVerRange::parse(ver_expr);
+            if (!parsed_r) {
+                if (out_error) *out_error = "Invalid SemVer range in 'incompatibilities." + target_id + "': " + ver_expr;
+                return false;
+            }
+            for (auto& existing : mod.manifest.incompatibilities) {
+                if (existing.id == target_id) {
+                    existing.version_expr = std::move(ver_expr);
+                    existing.version_range = std::move(*parsed_r);
+                    existing.reason = std::move(reason);
+                    return true;
+                }
+            }
+            mod.manifest.incompatibilities.push_back(core::ModIncompatibility{
+                std::move(target_id), std::move(ver_expr), std::move(*parsed_r), std::move(reason)});
+            return true;
+        };
+
+        if (inc_val->is_obj()) {
+            for (const auto& [target_id, entry] : *inc_val->as_obj()) {
+                if (entry.is_str()) {
+                    if (!add_incompat(target_id, entry.as_str(), {})) return std::nullopt;
+                } else if (entry.is_obj()) {
+                    std::string ver = "*";
+                    std::string reason;
+                    if (const auto* v = entry.find("version")) {
+                        if (!v->is_str()) {
+                            if (out_error) *out_error = "Field 'incompatibilities." + target_id + ".version' must be a string";
+                            return std::nullopt;
+                        }
+                        ver = v->as_str();
+                    }
+                    if (const auto* r = entry.find("reason"); r && r->is_str()) {
+                        reason = r->as_str();
+                    }
+                    if (!add_incompat(target_id, std::move(ver), std::move(reason))) return std::nullopt;
+                } else {
+                    if (out_error) *out_error = "Entry 'incompatibilities." + target_id + "' must be a string or object";
+                    return std::nullopt;
+                }
+            }
+        } else if (inc_val->is_arr()) {
+            for (const auto& elem : *inc_val->as_arr()) {
+                if (elem.is_str()) {
+                    if (!add_incompat(elem.as_str(), "*", {})) return std::nullopt;
+                } else if (elem.is_obj()) {
+                    const auto* id_f = elem.find("id");
+                    if (!id_f || !id_f->is_str() || id_f->as_str().empty()) {
+                        if (out_error) *out_error = "Object entry in 'incompatibilities' requires string 'id'";
+                        return std::nullopt;
+                    }
+                    std::string ver = "*";
+                    std::string reason;
+                    if (const auto* v = elem.find("version")) {
+                        if (!v->is_str()) {
+                            if (out_error) *out_error = "Field 'incompatibilities[].version' must be a string";
+                            return std::nullopt;
+                        }
+                        ver = v->as_str();
+                    }
+                    if (const auto* r = elem.find("reason"); r && r->is_str()) {
+                        reason = r->as_str();
+                    }
+                    if (!add_incompat(id_f->as_str(), std::move(ver), std::move(reason))) return std::nullopt;
+                } else {
+                    if (out_error) *out_error = "Array entry in 'incompatibilities' must be a string or object";
+                    return std::nullopt;
+                }
+            }
+        } else {
+            if (out_error) *out_error = "Field 'incompatibilities' must be an object or array";
+            return std::nullopt;
+        }
+    }
+
+    // Optional declarative `settings` schema (SettingV3-style): parsed at scan time for zero-code config UI
+    if (const auto* settings_val = root.find("settings")) {
+        if (!settings_val->is_obj()) {
+            if (out_error) *out_error = "Field 'settings' must be an object";
+            return std::nullopt;
+        }
+        int32_t seq_order = 10;
+        for (const auto& [skey, sval] : *settings_val->as_obj()) {
+            if (skey.empty() || !sval.is_obj()) {
+                if (out_error) *out_error = "Each entry in 'settings' must be a keyed object";
+                return std::nullopt;
+            }
+            const auto* type_f = sval.find("type");
+            if (!type_f || !type_f->is_str()) {
+                if (out_error) *out_error = "Setting '" + skey + "' requires string field 'type'";
+                return std::nullopt;
+            }
+            std::string tlow = type_f->as_str();
+            std::transform(tlow.begin(), tlow.end(), tlow.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            core::DeclarativeSettingSpec spec{};
+            spec.key = skey;
+            spec.order = seq_order;
+            seq_order += 10;
+
+            if (tlow == "bool" || tlow == "toggle") {
+                spec.type = core::DeclarativeSettingType::Bool;
+            } else if (tlow == "int") {
+                spec.type = core::DeclarativeSettingType::Int;
+            } else if (tlow == "float") {
+                spec.type = core::DeclarativeSettingType::Float;
+            } else if (tlow == "string") {
+                spec.type = core::DeclarativeSettingType::String;
+            } else if (tlow == "enum" || tlow == "choice") {
+                spec.type = core::DeclarativeSettingType::Enum;
+            } else if (tlow == "file") {
+                spec.type = core::DeclarativeSettingType::File;
+            } else if (tlow == "title" || tlow == "header") {
+                spec.type = core::DeclarativeSettingType::Header;
+            } else {
+                if (out_error) *out_error = "Unsupported setting type '" + type_f->as_str() + "' for '" + skey + "'";
+                return std::nullopt;
+            }
+
+            if (const auto* tf = sval.find("title"); tf && tf->is_str() && !tf->as_str().empty()) {
+                spec.title = tf->as_str();
+            } else if (const auto* nf = sval.find("name"); nf && nf->is_str() && !nf->as_str().empty()) {
+                spec.title = nf->as_str();
+            } else {
+                spec.title = skey;
+            }
+            if (const auto* df = sval.find("description"); df && df->is_str()) {
+                spec.description = df->as_str();
+            }
+            if (const auto* cf = sval.find("category"); cf && cf->is_str() && !cf->as_str().empty()) {
+                spec.category = cf->as_str();
+            }
+            if (const auto* sf = sval.find("submenu"); sf && sf->is_str()) {
+                spec.submenu_id = sf->as_str();
+            }
+            if (const auto* hf = sval.find("hint"); hf && hf->is_str()) {
+                spec.hint = hf->as_str();
+            }
+            if (const auto* mf = sval.find("mime"); mf && mf->is_str() && !mf->as_str().empty()) {
+                spec.file_mime = mf->as_str();
+            }
+            if (const auto* rrf = sval.find("requires_restart"); rrf && rrf->is_bool()) {
+                spec.requires_restart = rrf->as_bool();
+            }
+            if (const auto* of = sval.find("order"); of && of->is_int()) {
+                spec.order = static_cast<int32_t>(of->as_int());
+            }
+
+            if (const auto* min_f = sval.find("min")) {
+                if (!min_f->is_num() || !std::isfinite(min_f->as_num())) {
+                    if (out_error) *out_error = "Setting '" + skey + "' field 'min' must be a finite number";
+                    return std::nullopt;
+                }
+                spec.min_value = min_f->as_num();
+                spec.has_min = true;
+            }
+            if (const auto* max_f = sval.find("max")) {
+                if (!max_f->is_num() || !std::isfinite(max_f->as_num())) {
+                    if (out_error) *out_error = "Setting '" + skey + "' field 'max' must be a finite number";
+                    return std::nullopt;
+                }
+                spec.max_value = max_f->as_num();
+                spec.has_max = true;
+            }
+            if (spec.has_min && spec.has_max && spec.min_value > spec.max_value) {
+                if (out_error) *out_error = "Setting '" + skey + "' has min > max";
+                return std::nullopt;
+            }
+            if (const auto* st_f = sval.find("step")) {
+                if (!st_f->is_num() || !std::isfinite(st_f->as_num()) || st_f->as_num() < 0.0) {
+                    if (out_error) *out_error = "Setting '" + skey + "' field 'step' must be >= 0";
+                    return std::nullopt;
+                }
+                spec.step = st_f->as_num();
+            }
+
+            const auto* opts_f = sval.find("options");
+            if (!opts_f) opts_f = sval.find("choices");
+            if (opts_f) {
+                if (!opts_f->is_arr()) {
+                    if (out_error) *out_error = "Setting '" + skey + "' options/choices must be an array";
+                    return std::nullopt;
+                }
+                for (const auto& opt : *opts_f->as_arr()) {
+                    if (opt.is_str() && !opt.as_str().empty()) {
+                        spec.options.push_back(opt.as_str());
+                    }
+                }
+            }
+
+            const auto* def_f = sval.find("default");
+            switch (spec.type) {
+                case core::DeclarativeSettingType::Bool: {
+                    if (spec.options.empty()) spec.options = {"Off", "On"};
+                    if (def_f) {
+                        if (def_f->is_bool()) spec.default_bool = def_f->as_bool();
+                        else if (def_f->is_num()) spec.default_bool = (def_f->as_int() != 0);
+                        else {
+                            if (out_error) *out_error = "Setting '" + skey + "' bool default must be boolean";
+                            return std::nullopt;
+                        }
+                    }
+                    spec.default_option = spec.default_bool ? 1 : 0;
+                    break;
+                }
+                case core::DeclarativeSettingType::Enum: {
+                    if (spec.options.empty()) {
+                        if (out_error) *out_error = "Enum setting '" + skey + "' requires non-empty 'options' or 'choices'";
+                        return std::nullopt;
+                    }
+                    if (def_f) {
+                        if (def_f->is_str()) {
+                            auto it = std::find(spec.options.begin(), spec.options.end(), def_f->as_str());
+                            if (it != spec.options.end()) {
+                                spec.default_option = static_cast<int32_t>(std::distance(spec.options.begin(), it));
+                            }
+                        } else if (def_f->is_num()) {
+                            const int32_t max_i = static_cast<int32_t>(spec.options.size()) - 1;
+                            spec.default_option = std::clamp(static_cast<int32_t>(def_f->as_int()), 0, max_i);
+                        }
+                    }
+                    break;
+                }
+                case core::DeclarativeSettingType::Int: {
+                    if (def_f && def_f->is_num()) {
+                        spec.default_int = static_cast<int64_t>(std::llround(def_f->as_num()));
+                    }
+                    if (!spec.has_min) spec.min_value = std::min<double>(0.0, static_cast<double>(spec.default_int));
+                    if (!spec.has_max) spec.max_value = std::max<double>(100.0, static_cast<double>(spec.default_int));
+                    if (spec.min_value > spec.max_value) std::swap(spec.min_value, spec.max_value);
+                    spec.default_int = static_cast<int64_t>(std::llround(
+                        std::clamp(static_cast<double>(spec.default_int), spec.min_value, spec.max_value)));
+                    spec.default_float = static_cast<double>(spec.default_int);
+                    if (spec.step < 1.0) spec.step = 1.0;
+                    break;
+                }
+                case core::DeclarativeSettingType::Float: {
+                    if (def_f && def_f->is_num() && std::isfinite(def_f->as_num())) {
+                        spec.default_float = def_f->as_num();
+                    }
+                    if (!spec.has_min) spec.min_value = std::min<double>(0.0, spec.default_float);
+                    if (!spec.has_max) spec.max_value = std::max<double>(1.0, spec.default_float);
+                    if (spec.min_value > spec.max_value) std::swap(spec.min_value, spec.max_value);
+                    spec.default_float = std::clamp(spec.default_float, spec.min_value, spec.max_value);
+                    break;
+                }
+                case core::DeclarativeSettingType::String:
+                case core::DeclarativeSettingType::File: {
+                    if (def_f && def_f->is_str()) {
+                        spec.default_string = def_f->as_str();
+                    }
+                    break;
+                }
+                case core::DeclarativeSettingType::Header:
+                    break;
+            }
+            mod.manifest.settings.push_back(std::move(spec));
+        }
+        std::stable_sort(mod.manifest.settings.begin(), mod.manifest.settings.end(),
+                         [](const core::DeclarativeSettingSpec& a, const core::DeclarativeSettingSpec& b) {
+                             return a.order < b.order;
+                         });
+    }
+
     return mod;
 }
 
 std::vector<core::ModManifest> ModScanner::scan_directory(
     std::string_view mods_root_dir,
-    std::vector<std::string>* out_warnings) {
+    std::vector<std::string>* out_warnings,
+    bool include_disabled) {
     std::vector<core::ModManifest> out;
     namespace fs = std::filesystem;
 
@@ -415,7 +691,7 @@ std::vector<core::ModManifest> ModScanner::scan_directory(
                     }
                     continue;
                 }
-                if (!parsed->enabled) {
+                if (!include_disabled && !parsed->enabled) {
                     continue;
                 }
 

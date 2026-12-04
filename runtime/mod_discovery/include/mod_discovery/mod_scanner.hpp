@@ -37,11 +37,14 @@ public:
         std::string* out_error = nullptr);
 
     /**
-     * Scans immediate subdirectories of `mods_root_dir` for valid, enabled `mod.json` files.
+     * Scans immediate subdirectories of `mods_root_dir` for valid `mod.json` files.
+     * When `include_disabled` is true, manifests declaring `"enabled": false` are still returned
+     * (with `ModManifest::default_enabled == false`) so callers can pre-configure or toggle them.
      */
     [[nodiscard]] static std::vector<core::ModManifest> scan_directory(
         std::string_view mods_root_dir,
-        std::vector<std::string>* out_warnings = nullptr);
+        std::vector<std::string>* out_warnings = nullptr,
+        bool include_disabled = false);
 };
 
 } // namespace ark::runtime

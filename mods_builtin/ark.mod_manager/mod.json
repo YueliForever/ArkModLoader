@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "ark.mod_manager",
   "name": "ArkModLoader Mod Manager",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "loader_api": "^1.0.0",
   "priority": -1000,
   "enabled": true,

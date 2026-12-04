@@ -5,6 +5,7 @@
 
 #include "generated/ui_bridge_deps.generated.hpp"
 #include "ui_service/cocos_bridge.hpp"
+#include "ui_service/layout_engine.hpp"
 #include "ui_service/tween_engine.hpp"
 #include "ui_service/ui_tree_service.hpp"
 
@@ -29,13 +30,23 @@ public:
             (void)ui_tree_->bind_host(*ctx.image, *rtti, bus);
         }
         tween_engine_ = std::make_unique<TweenEngine>(*cocos_bridge_);
+        layout_engine_ = std::make_unique<LayoutEngine>(*cocos_bridge_, ctx.logger);
         ui_tree_->set_tween_engine(tween_engine_.get());
+        ui_tree_->set_layout_engine(layout_engine_.get());
+        cocos_bridge_->set_children_changed_callback([this](ArkNodeHandle parent) {
+            if (layout_engine_) layout_engine_->on_children_changed(parent);
+        });
+        cocos_bridge_->set_node_invalidated_callback([this](ArkNodeHandle h, void* raw) {
+            if (layout_engine_) layout_engine_->on_node_invalidated(h);
+            if (ui_tree_) ui_tree_->on_raw_node_invalidated(raw);
+        });
         ctx.publish->provide_service(cocos_bridge_.get());
         ctx.publish->provide_port<IUiBridgePort>(cocos_bridge_.get());
         ctx.publish->provide_service(ui_tree_.get());
         ctx.publish->provide_port<IUiTreePort>(ui_tree_.get());
         ctx.publish->provide_service(tween_engine_.get());
         ctx.publish->provide_port<ITweenPort>(tween_engine_.get());
+        ctx.publish->provide_service(layout_engine_.get());
         if (ctx.events) {
             subs_.subscribe_raw<FrameTickEvent>(
                 *ctx.events,
@@ -45,11 +56,17 @@ public:
                 },
                 this,
                 event_priority::kFrameModule);
+            subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
+                if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);
+            }, event_priority::kSceneInitModule);
             subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
+                if (layout_engine_) layout_engine_->on_scene_will_exit(ev.scene.scene);
+                if (ui_tree_) ui_tree_->on_scene_will_exit(ev.scene.scene);
                 if (cocos_bridge_) cocos_bridge_->on_scene_will_exit(ev.scene.scene);
             }, event_priority::kSceneExitPreModule);
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (cocos_bridge_) cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
+                if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);
             }, event_priority::kSceneEnterModule);
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
                 if (tween_engine_) tween_engine_->unregister_mod(ev.mod_id);
@@ -70,11 +87,16 @@ public:
 
     void shutdown() override {
         subs_.clear();
+        if (cocos_bridge_) {
+            cocos_bridge_->set_children_changed_callback({});
+            cocos_bridge_->set_node_invalidated_callback({});
+        }
+        if (layout_engine_) layout_engine_->clear_all();
     }
 
     std::vector<std::string> provided_capabilities() const override {
         if (!ui_tree_ || !ui_tree_->is_ready()) return {};
-        std::vector<std::string> out{"ui_tree"};
+        std::vector<std::string> out{"ui_tree", "node_ids", "ui_layout"};
         if (ui_tree_->is_csb_hook_installed()) out.emplace_back("csb_patcher");
         return out;
     }
@@ -84,6 +106,7 @@ private:
     std::unique_ptr<CocosBridge> cocos_bridge_;
     std::unique_ptr<UiTreeService> ui_tree_;
     std::unique_ptr<TweenEngine> tween_engine_;
+    std::unique_ptr<LayoutEngine> layout_engine_;
 };
 
 } // namespace

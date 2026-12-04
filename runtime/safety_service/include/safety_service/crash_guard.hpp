@@ -82,6 +82,13 @@ public:
     /* Async-signal-safe path for platform POSIX crash signal handlers (Android/iOS) */
     [[nodiscard]] std::string crash_marker_path() const;
 
+    /* Native view-layer startup escape hatch one-shot recovery flags */
+    [[nodiscard]] std::string force_safe_mode_flag_path() const;
+    [[nodiscard]] std::string disable_recent_mod_flag_path() const;
+    bool schedule_one_shot_safe_mode(std::string_view reason = "Startup escape hatch");
+    bool schedule_disable_recent_mod(std::string_view reason = "Startup escape hatch");
+    bool consume_disable_recent_mod_request(std::string* out_reason = nullptr);
+
 private:
     void load_quarantines_locked();
     void save_quarantines_locked() const;

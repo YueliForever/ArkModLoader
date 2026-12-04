@@ -323,12 +323,16 @@ ARK_STATIC_ASSERT(sizeof(ArkGraphicsMediaAPI) == 208, "ArkGraphicsMediaAPI v1.1 
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, unregister_mod) == 176, "ArkGraphicsMediaAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, get_capabilities_status) == 200, "ArkGraphicsMediaAPI v1.1 tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 448, "ArkUiTreeAPI v1.2 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAxisLayoutSpec) == 40, "ArkAxisLayoutSpec size lock");
+ARK_STATIC_ASSERT(sizeof(ArkAnchorLayoutSpec) == 24, "ArkAnchorLayoutSpec size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 512, "ArkUiTreeAPI v1.3 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, unregister_mod) == 176, "ArkUiTreeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_visible_rect) == 184, "ArkUiTreeAPI v1.1 get_visible_rect offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, remove_handle_node) == 248, "ArkUiTreeAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, create_container_handle) == 256, "ArkUiTreeAPI v1.2 create_container_handle offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, fx_move) == 440, "ArkUiTreeAPI v1.2 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_by_id) == 448, "ArkUiTreeAPI v1.3 get_by_id offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, update_layout) == 504, "ArkUiTreeAPI v1.3 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
@@ -357,13 +361,15 @@ ARK_STATIC_ASSERT(offsetof(ArkLiveCatalogAPI, set_pack_cover) == 152, "ArkLiveCa
 ARK_STATIC_ASSERT(sizeof(ArkFormFieldSpec) == 40, "ArkFormFieldSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkImageProcessSpec) == 64, "ArkImageProcessSpec 64-bit size lock");
 ARK_STATIC_ASSERT(sizeof(ArkPlaceholderCoverSpec) == 72, "ArkPlaceholderCoverSpec 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 200, "ArkPlatformBridgeAPI v1.3 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkSafeAreaInsets) == 16, "ArkSafeAreaInsets size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPlatformBridgeAPI) == 208, "ArkPlatformBridgeAPI v1.4 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, unregister_mod) == 104, "ArkPlatformBridgeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_form) == 112, "ArkPlatformBridgeAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, show_toast) == 120, "ArkPlatformBridgeAPI v1.2 show_toast offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, render_placeholder_cover) == 136, "ArkPlatformBridgeAPI v1.2 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, ed25519_verify_hex) == 144, "ArkPlatformBridgeAPI v1.3 ed25519_verify_hex offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, repackage_and_install_update) == 192, "ArkPlatformBridgeAPI v1.3 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_safe_area_insets) == 200, "ArkPlatformBridgeAPI v1.4 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");

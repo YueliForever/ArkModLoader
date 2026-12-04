@@ -24,6 +24,7 @@
 
 namespace ark::runtime {
 
+class LayoutEngine;
 class TweenEngine;
 
 struct UiNodeSnapshot {
@@ -32,6 +33,7 @@ struct UiNodeSnapshot {
     void* parent_ptr = nullptr;
     std::string rtti_class;
     std::string name;
+    std::string node_id;
     int32_t tag = -1;
     int32_t local_z = 0;
     uint32_t child_count = 0;
@@ -63,6 +65,7 @@ struct UiTreeDumpEntry {
     int depth = 0;
     std::string path;
     std::string name;
+    std::string node_id;
     std::string rtti_class;
     int32_t tag = -1;
     bool visible = true;
@@ -70,6 +73,27 @@ struct UiTreeDumpEntry {
     float y = 0.0f;
     float width = 0.0f;
     float height = 0.0f;
+};
+
+struct UiNodeIdEntry {
+    ArkNodeHandle handle = kInvalidNodeHandle;
+    std::string node_id;
+    std::string name;
+    std::string rtti_class;
+};
+
+struct UiHitTestResult {
+    ArkNodeHandle handle = kInvalidNodeHandle;
+    std::string node_id;
+    std::string name;
+    std::string rtti_class;
+    int32_t z_order = 0;
+    int depth = 0;
+    float cx = 0.0f;
+    float cy = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    bool visible = true;
 };
 
 struct UiTreeQuery {
@@ -128,6 +152,7 @@ public:
         bindings_.set(std::move(bindings));
     }
     void set_tween_engine(TweenEngine* tween) noexcept { tween_ = tween; }
+    void set_layout_engine(LayoutEngine* layout) noexcept { layout_ = layout; }
     bool bind_host(const core::IBinaryImage& image,
                    const core::RttiResolver& rtti,
                    core::ModBus* mod_bus = nullptr);
@@ -158,6 +183,22 @@ public:
     [[nodiscard]] void* find_by_tag_raw(void* root, int32_t tag, int max_depth = 16) const;
     [[nodiscard]] void* find_by_rtti_raw(void* root, std::string_view rtti_substr, int max_depth = 16) const;
     [[nodiscard]] std::vector<ArkNodeHandle> find_all(ArkNodeHandle root, const UiTreeQuery& query) const;
+
+    /* Semantic Node-ID layer (`ark.node-ids`) & Visual Node Tree Inspector backend */
+    bool set_node_id_raw(void* cocos_node, void* owner_scene, std::string_view node_id);
+    bool set_node_id(ArkNodeHandle handle, std::string_view node_id);
+    [[nodiscard]] std::string get_node_id_raw(void* cocos_node) const;
+    [[nodiscard]] std::string get_node_id(ArkNodeHandle handle) const;
+    [[nodiscard]] ArkNodeHandle get_by_id(std::string_view node_id,
+                                          ArkNodeHandle root = kInvalidNodeHandle) const;
+    [[nodiscard]] std::vector<UiNodeIdEntry> list_node_ids(ArkNodeHandle root = kInvalidNodeHandle) const;
+    [[nodiscard]] std::optional<UiHitTestResult> hit_test_node(float design_x,
+                                                               float design_y,
+                                                               ArkNodeHandle root = kInvalidNodeHandle) const;
+    void inject_scene_node_ids(std::string_view scene_name, ArkNodeHandle root_handle);
+    void inject_csb_node_ids(std::string_view csb_path, void* root_node, void* owner_scene);
+    void on_scene_will_exit(void* scene_ptr);
+    void on_raw_node_invalidated(void* raw_node);
 
     /* Safe scene-graph surgery & widget control */
     bool reparent_raw(void* cocos_node, void* new_parent, int32_t z_order) const;
@@ -254,12 +295,14 @@ private:
     void apply_declarative_ops(void* root_node, void* owner_scene, const std::vector<CsbPatchOp>& ops) const;
     std::vector<void*> get_raw_children(void* cocos_node) const;
     std::string get_raw_name(void* cocos_node) const;
+    [[nodiscard]] bool can_read_native_node_layout() const noexcept;
     [[nodiscard]] bool is_raw_node_live_in_tree(void* raw, void* owner_scene) const;
     [[nodiscard]] void* resolve_live_raw(ArkNodeHandle h) const;
     void log(ArkLogLevel level, std::string_view msg) const;
 
     CocosBridge* ui_ = nullptr;
     TweenEngine* tween_ = nullptr;
+    LayoutEngine* layout_ = nullptr;
     core::ILogger* logger_ = nullptr;
     core::ModBus* mod_bus_ = nullptr;
     core::NativeHookRegistry* hooks_ = nullptr;
@@ -293,6 +336,8 @@ private:
     std::deque<std::string> recent_csb_loads_;
     uint64_t next_patch_handle_ = 1;
     size_t total_csb_loads_ = 0;
+    std::unordered_map<void*, std::string> raw_to_node_id_;
+    std::unordered_map<void*, std::unordered_map<std::string, void*>> scene_node_ids_;
     core::ServiceInstanceSlot<UiTreeService>::Guard active_guard_;
 };
 

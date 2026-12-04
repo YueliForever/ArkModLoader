@@ -8,6 +8,10 @@
 #include <string_view>
 #include <vector>
 
+namespace ark::core {
+struct ModManifest;
+}
+
 namespace ark::runtime {
 
 struct SettingsSignatureStatus {
@@ -20,11 +24,13 @@ using SettingsTabCreatedListener = std::function<void(void* tab_content_node, in
 
 enum class SettingControlType : uint8_t {
     Toggle = 0,       /* Multi-option selector (maps directly to SettingsLayerV2TextToggle) */
-    Slider = 1,       /* Continuous float slider [min_value, max_value] */
+    Slider = 1,       /* Continuous or integer slider [min_value, max_value] */
     ActionButton = 2, /* One-shot action row */
     TextDisplay = 3,  /* Read-only text/status display row */
     TextInput = 4,    /* Editable text field row */
-    Submenu = 5       /* Navigates into a child submenu page (target_submenu_id) */
+    Submenu = 5,      /* Navigates into a child submenu page (target_submenu_id) */
+    FilePicker = 6,   /* File path selector (backed by OS picker / string persistence) */
+    Header = 7        /* Non-interactive section title divider */
 };
 
 enum class SettingTarget : uint8_t {
@@ -55,9 +61,17 @@ struct SettingItemSpec {
 
     std::string submenu_id;        /* Empty = root page; non-empty = displayed inside this submenu */
     std::string target_submenu_id; /* For SettingControlType::Submenu */
-    std::string default_text;      /* Initial/display text for TextDisplay / TextInput */
-    std::string hint;              /* Input placeholder for TextInput */
+    std::string default_text;      /* Initial/display text for TextDisplay / TextInput / FilePicker */
+    std::string hint;              /* Input placeholder for TextInput / FilePicker */
     std::function<void(const std::string& value)> on_text_changed;
+
+    /* Declarative mod.json setting metadata */
+    bool is_integer = false;       /* Rounds slider values to whole integers */
+    float step = 0.0f;             /* Optional step increment (>0 snaps slider steps) */
+    bool requires_restart = false; /* Displays restart-required badge in config UI */
+    bool declarative = false;      /* True when registered from mod.json settings (survives mod disable) */
+    std::string file_mime = "*/*"; /* MIME filter for FilePicker */
+    int32_t order = 100;           /* Display order hint */
 };
 
 struct SettingCategorySpec {
@@ -147,6 +161,10 @@ public:
     virtual bool trigger_mod_action(std::string_view mod_id, std::string_view item_id) = 0;
     [[nodiscard]] virtual size_t mod_item_count(std::string_view mod_id) const = 0;
     [[nodiscard]] virtual size_t item_count() const = 0;
+
+    virtual bool reload_from_disk() { return false; }
+    virtual size_t sync_declarative_mod_settings(const core::ModManifest&) { return 0; }
+    virtual void clear_declarative_mod_settings(std::string_view) {}
 };
 
 } // namespace ark::runtime

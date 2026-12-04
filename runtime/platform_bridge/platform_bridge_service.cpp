@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -472,6 +473,19 @@ uint64_t capi_repackage_and_install_update(const char* owner_mod_id,
         });
 }
 
+int32_t capi_get_safe_area_insets(ArkSafeAreaInsets* out_insets) {
+    if (!out_insets) return 0;
+    std::memset(out_insets, 0, sizeof(*out_insets));
+    auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
+    if (!svc) return 0;
+    const auto insets = svc->get_safe_area_insets();
+    out_insets->top = insets.top;
+    out_insets->bottom = insets.bottom;
+    out_insets->left = insets.left;
+    out_insets->right = insets.right;
+    return 1;
+}
+
 struct RgbaColor {
     uint8_t r = 0, g = 0, b = 0, a = 255;
 };
@@ -694,7 +708,8 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
         &capi_share_file,
         &capi_open_url,
         &capi_collect_platform_diagnostics,
-        &capi_repackage_and_install_update);
+        &capi_repackage_and_install_update,
+        &capi_get_safe_area_insets);
 }
 
 PlatformBridgeService::~PlatformBridgeService() {
@@ -1701,6 +1716,51 @@ void PlatformBridgeService::drain_on_main_thread() {
     if (auto* d = active_dispatcher()) {
         (void)d->drain(0);
     }
+}
+
+void PlatformBridgeService::set_visible_size_provider(VisibleSizeProvider provider) {
+    std::lock_guard lock(mutex_);
+    visible_size_provider_ = std::move(provider);
+}
+
+void PlatformBridgeService::set_safe_area_insets_override(std::optional<SafeAreaInsets> override_insets) {
+    std::lock_guard lock(mutex_);
+    safe_area_override_ = override_insets;
+}
+
+SafeAreaInsets PlatformBridgeService::get_safe_area_insets() const {
+    std::function<bool(SafeAreaInsets&)> query_fn;
+    VisibleSizeProvider vis_fn;
+    {
+        std::lock_guard lock(mutex_);
+        if (safe_area_override_.has_value()) {
+            return *safe_area_override_;
+        }
+        query_fn = jni_.get_safe_area_insets_normalized;
+        vis_fn = visible_size_provider_;
+    }
+    if (!query_fn) return {};
+    SafeAreaInsets norm{};
+    if (!query_fn(norm)) return {};
+    auto clamp_ratio = [](float v) -> float {
+        if (!std::isfinite(v) || v < 0.0f) return 0.0f;
+        return std::min(v, 0.45f);
+    };
+    float vis_w = 1280.0f;
+    float vis_h = 720.0f;
+    if (vis_fn) {
+        const auto [w, h] = vis_fn();
+        if (std::isfinite(w) && w > 1.0f && std::isfinite(h) && h > 1.0f) {
+            vis_w = w;
+            vis_h = h;
+        }
+    }
+    return SafeAreaInsets{
+        clamp_ratio(norm.top) * vis_h,
+        clamp_ratio(norm.bottom) * vis_h,
+        clamp_ratio(norm.left) * vis_w,
+        clamp_ratio(norm.right) * vis_w,
+    };
 }
 
 void PlatformBridgeService::unregister_mod(std::string_view mod_id) {

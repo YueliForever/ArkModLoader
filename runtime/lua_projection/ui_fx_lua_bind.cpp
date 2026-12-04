@@ -1,9 +1,11 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
+#include "ui_service/layout_engine.hpp"
 #include "ui_service/touch_port.hpp"
 #include "ui_service/tween_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
+#include "ui_service/ui_tree_service.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -67,10 +69,7 @@ static uint64_t register_scroll_common(lua_State* L, ArkNodeHandle owner_h, ArkN
     const std::string mod_id = caller_mod_id(L);
     auto g = retain_lua_ref(L, host, fn_idx);
     return tr->register_scroll_area(mod_id, resolve_touch_owner_scene(ui, owner_h), bounds_h, rect, modal_only,
-        [host, g, mod_id](float dy) {
-            invoke_lua_callback(host, g, mod_id, "Scroll callback error", 1,
-                                [dy](lua_State* st) { lua_pushnumber(st, static_cast<lua_Number>(dy)); });
-        });
+        [host, g, mod_id](float dy) { invoke_lua_callback(host, g, mod_id, "Scroll callback error", 1, [dy](lua_State* st) { lua_pushnumber(st, dy); }); });
 }
 
 int lua_ui_register_scroll_area(lua_State* L) {
@@ -80,8 +79,7 @@ int lua_ui_register_scroll_area(lua_State* L) {
     luaL_checktype(L, 3, LUA_TFUNCTION);
     auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
     if (!ui || bh == kInvalidNodeHandle) { lua_pushinteger(L, 0); return 1; }
-    DesignRect fb{};
-    if (auto b = ui->get_design_bounds(bh)) fb = {b->cx, b->cy, b->width, b->height};
+    DesignRect fb{}; if (auto b = ui->get_design_bounds(bh)) fb = {b->cx, b->cy, b->width, b->height};
     lua_pushinteger(L, static_cast<lua_Integer>(register_scroll_common(L, bh, bh, fb, modal_only, 3)));
     return 1;
 }
@@ -106,15 +104,11 @@ int lua_ui_register_drag_rect(lua_State* L) {
     if (!ui || !tr) { lua_pushinteger(L, 0); return 1; }
     const std::string mod_id = caller_mod_id(L);
     auto g = retain_lua_ref(L, host, 7);
-    const uint64_t sid = tr->register_drag_area_filter(
-        mod_id, resolve_touch_owner_scene(ui, oh), kInvalidNodeHandle, rect, lua_toboolean(L, 6) != 0,
+    const uint64_t sid = tr->register_drag_area_filter(mod_id, resolve_touch_owner_scene(ui, oh), kInvalidNodeHandle, rect, lua_toboolean(L, 6) != 0,
         [host, g, mod_id](int ph, float x, float y, float dx, float dy) {
             bool ok = true;
             invoke_lua_callback_ret(host, g, mod_id, "Drag callback error", 5, 1,
-                [&](lua_State* st) {
-                    lua_pushinteger(st, ph); lua_pushnumber(st, x); lua_pushnumber(st, y);
-                    lua_pushnumber(st, dx); lua_pushnumber(st, dy);
-                },
+                [&](lua_State* st) { lua_pushinteger(st, ph); lua_pushnumber(st, x); lua_pushnumber(st, y); lua_pushnumber(st, dx); lua_pushnumber(st, dy); },
                 [&](lua_State* st) { if (lua_isboolean(st, -1) && lua_toboolean(st, -1) == 0) ok = false; });
             return ok;
         });
@@ -322,20 +316,13 @@ static std::vector<Vec2f> read_point_list(lua_State* L, int idx) {
     for (lua_Integer i = 1; i <= n; ++i) {
         lua_geti(L, idx, i);
         if (lua_istable(L, -1)) {
-            lua_geti(L, -1, 1);
-            lua_geti(L, -2, 2);
+            lua_geti(L, -1, 1); lua_geti(L, -2, 2);
             if (lua_isnumber(L, -2) && lua_isnumber(L, -1)) {
-                pts.push_back(Vec2f{static_cast<float>(lua_tonumber(L, -2)),
-                                    static_cast<float>(lua_tonumber(L, -1))});
+                pts.push_back(Vec2f{static_cast<float>(lua_tonumber(L, -2)), static_cast<float>(lua_tonumber(L, -1))});
                 lua_pop(L, 2);
             } else {
-                lua_pop(L, 2);
-                lua_getfield(L, -1, "x");
-                lua_getfield(L, -2, "y");
-                if (lua_isnumber(L, -2) && lua_isnumber(L, -1)) {
-                    pts.push_back(Vec2f{static_cast<float>(lua_tonumber(L, -2)),
-                                        static_cast<float>(lua_tonumber(L, -1))});
-                }
+                lua_pop(L, 2); lua_getfield(L, -1, "x"); lua_getfield(L, -2, "y");
+                if (lua_isnumber(L, -2) && lua_isnumber(L, -1)) pts.push_back(Vec2f{static_cast<float>(lua_tonumber(L, -2)), static_cast<float>(lua_tonumber(L, -1))});
                 lua_pop(L, 2);
             }
         }
@@ -350,23 +337,62 @@ static ArkTweenHandle tag_lua_tween(ITweenPort* fx, const std::string& owner, Ar
 }
 
 template <typename Method, typename... Args>
-static ArkTweenHandle start_owned_tween(ITweenPort& engine, Method method,
-                                        const std::string& owner, Args... args) {
+static ArkTweenHandle start_owned_tween(ITweenPort& engine, Method method, const std::string& owner, Args... args) {
     return tag_lua_tween(&engine, owner, (engine.*method)(args...));
+}
+
+static bool read_opt_bool_field(lua_State* L, int idx, const char* key, bool fb) {
+    lua_getfield(L, idx, key); const bool out = lua_isnil(L, -1) ? fb : (lua_toboolean(L, -1) != 0); lua_pop(L, 1); return out;
+}
+
+static bool set_axis_layout_lua(LayoutEngine& layout, ArkNodeHandle container, lua_State* L) {
+    if (container == kInvalidNodeHandle) return false;
+    AxisLayoutSpec s{};
+    if (lua_istable(L, 2)) {
+        auto str = [&](const char* k) { return lua_bind::string_field(L, 2, k); };
+        auto flt = [&](const char* k, float d) { return lua_bind::float_field(L, 2, k, d); };
+        auto bl = [&](const char* k, bool d) { return read_opt_bool_field(L, 2, k, d); };
+        if (auto v = str("axis"); !v.empty()) s.axis = LayoutEngine::parse_axis(v, s.axis);
+        if (auto v = str("direction"); !v.empty()) s.axis = LayoutEngine::parse_axis(v, s.axis);
+        if (auto v = str("align"); !v.empty()) s.main_align = LayoutEngine::parse_alignment(v, s.main_align);
+        if (auto v = str("main_align"); !v.empty()) s.main_align = LayoutEngine::parse_alignment(v, s.main_align);
+        if (auto v = str("cross_align"); !v.empty()) s.cross_align = LayoutEngine::parse_alignment(v, s.cross_align);
+        const float p = flt("padding", 0.0f);
+        s.gap = flt("gap", s.gap); s.padding_left = flt("padding_left", p); s.padding_right = flt("padding_right", p);
+        s.padding_top = flt("padding_top", p); s.padding_bottom = flt("padding_bottom", p);
+        s.auto_scale = bl("auto_scale", s.auto_scale); s.auto_grow = bl("auto_grow", s.auto_grow); s.wrap = bl("wrap", s.wrap);
+        s.reverse = bl("reverse", s.reverse); s.ignore_invisible = bl("ignore_invisible", s.ignore_invisible);
+        s.respect_safe_area = bl("respect_safe_area", s.respect_safe_area);
+        s.max_main_extent = flt("max_extent", s.max_main_extent);
+        s.default_child_w = flt("default_child_w", s.default_child_w); s.default_child_h = flt("default_child_h", s.default_child_h);
+    }
+    return layout.set_axis_layout(container, s, true);
+}
+
+static bool set_anchor_layout_lua(LayoutEngine& layout, ArkNodeHandle container, lua_State* L) {
+    if (container == kInvalidNodeHandle) return false;
+    AnchorLayoutSpec s{};
+    if (lua_istable(L, 2)) {
+        if (auto v = lua_bind::string_field(L, 2, "anchor"); !v.empty()) s.default_anchor = LayoutEngine::parse_anchor(v, s.default_anchor);
+        if (auto v = lua_bind::string_field(L, 2, "default_anchor"); !v.empty()) s.default_anchor = LayoutEngine::parse_anchor(v, s.default_anchor);
+        const float m = lua_bind::float_field(L, 2, "margin", 0.0f);
+        s.margin_top = lua_bind::float_field(L, 2, "margin_top", m); s.margin_bottom = lua_bind::float_field(L, 2, "margin_bottom", m);
+        s.margin_left = lua_bind::float_field(L, 2, "margin_left", m); s.margin_right = lua_bind::float_field(L, 2, "margin_right", m);
+        s.respect_safe_area = read_opt_bool_field(L, 2, "respect_safe_area", s.respect_safe_area);
+        s.ignore_invisible = read_opt_bool_field(L, 2, "ignore_invisible", s.ignore_invisible);
+    }
+    return layout.set_anchor_layout(container, s, true);
+}
+
+static bool set_anchor_layout_child_lua(LayoutEngine& layout, ArkNodeHandle container, ArkNodeHandle child, const char* anchor_s, float ox, float oy) {
+    return (container != kInvalidNodeHandle && child != kInvalidNodeHandle) &&
+           layout.set_anchor_child_constraint(container, child, {LayoutEngine::parse_anchor(anchor_s ? anchor_s : "center", LayoutAnchor::Center), ox, oy}, true);
 }
 
 #include "generated/idl_ui_fx_lua_bind.generated.hpp"
 
 namespace lua_bind {
-
-void register_ui(ILuaBindingRegistrar& reg) {
-    idl_register_ui(reg);
-}
-
-void register_fx(ILuaBindingRegistrar& reg) {
-    idl_register_fx(reg);
-}
-
+void register_ui(ILuaBindingRegistrar& reg) { idl_register_ui(reg); }
+void register_fx(ILuaBindingRegistrar& reg) { idl_register_fx(reg); }
 } // namespace lua_bind
-
 } // namespace ark::runtime

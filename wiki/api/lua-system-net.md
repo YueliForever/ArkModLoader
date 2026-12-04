@@ -1,6 +1,6 @@
 # Lua SDK：平台、网络、更新诊断、IPC 与管理器
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 97 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 103 个 Lua 函数**。
 
 涵盖 Android/iOS 原生弹窗/多字段表单/SAF 文件选择与安全 ZIP（`ark.platform`）、沙箱 HTTP/流式下载/社区服路由与官方服实时检测（`ark.net`）、可选第一方诊断日志与崩溃上报（`ark.diagnostics`）、可选第一方 Ed25519 签名社区自更新（`ark.updater`）、回环 JSON-RPC 2.0 IPC 调试服务（`ark.ipc`）以及内置 Mod 管理器控制与崩溃诊断接口（`ark.manager`）。
 
@@ -8,12 +8,12 @@
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.platform`](#arkplatform) | 23 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 24 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.diagnostics`](#arkdiagnostics) | 6 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
-| [`ark.manager`](#arkmanager) | 24 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+| [`ark.manager`](#arkmanager) | 29 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 
 ## 常用代码示例
 
@@ -37,7 +37,7 @@ end)
 
 ## `ark.platform`
 
-Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 23 个函数）*
+Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引入版本：`0.5`，所属契约域：`platform_bridge`，共 24 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -64,6 +64,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *（引�
 | `ark.platform.show_toast` | `(message: string, duration?: 'short' \| 'long') -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `platform_ui` | `main_gl` | `ArkPlatformBridgeAPI.show_toast` | Display a non-blocking OS Toast message (Android native Toast) |
 | `ark.platform.process_image` | `(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | `ArkPlatformBridgeAPI.process_image` | Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories |
 | `ark.platform.render_placeholder_cover` | `(dst_path: string, spec: table, callback?: function) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | `file_import` | `main_gl` | `ArkPlatformBridgeAPI.render_placeholder_cover` | Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title |
+| `ark.platform.get_safe_area_insets` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkPlatformBridgeAPI.get_safe_area_insets` | Query display cutout / notch / Dynamic Island safe area insets (top, bottom, left, right) mapped to Cocos2d-x design coordinates |
 
 ---
 
@@ -155,7 +156,7 @@ Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge *（引入版本：
 
 ## `ark.manager`
 
-Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版本：`0.1`，所属契约域：`core`，共 24 个函数）*
+Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版本：`0.1`，所属契约域：`core`，共 29 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -183,4 +184,9 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *（引入版�
 | `ark.manager.server_info` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `any` | - | Query detected official vs. community server environment used for fine-grained sandbox & risk policy |
 | `ark.manager.verify_amod` | `(path: string, require_trusted?: boolean) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | Verify a signed .amod package archive (mod or profile: Ed25519 signature, SHA-256 inventory, Manifest v2 / BindingProfile & loader_api compatibility) |
 | `ark.manager.install_profile` | `(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkRuntimeServicesAPI.manager_install_profile_package` | Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader |
+| `ark.manager.export_backup` | `(dest_zip_path?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only) |
+| `ark.manager.restore_backup` | `(src_zip_path: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only) |
+| `ark.manager.export_logs` | `(dest_zip_path?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only) |
+| `ark.manager.disable_recent_mod` | `() -> boolean, string, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
+| `ark.manager.schedule_safe_mode` | `(reason?: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-privileged">privileged</span> | - | `main_gl` | - | Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
 

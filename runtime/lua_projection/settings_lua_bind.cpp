@@ -221,15 +221,19 @@ void register_mod_settings(ILuaBindingRegistrar& reg) {
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         auto* inj = host->service<SettingsUiInjector>();
         auto* pb = host->service<PlatformBridgeService>();
-        if (inj && pb && !inj->has_text_input_handler()) {
-            inj->set_text_input_handler([pb](const std::string& title, const std::string& hint,
-                                             const std::string& current,
-                                             std::function<void(bool, const std::string&)> done) {
-                (void)pb->show_text_input("__ark.settings_ui", title, hint, current, "OK", "Cancel",
-                    [cb = std::move(done)](uint64_t, bool accepted, const std::string& text) {
-                        if (cb) cb(accepted, text);
-                    });
-            });
+        if (inj && pb) {
+            if (!inj->has_text_input_handler()) {
+                inj->set_text_input_handler([pb](const std::string& t, const std::string& h, const std::string& cur, auto done) {
+                    (void)pb->show_text_input("__ark.settings_ui", t, h, cur, "OK", "Cancel",
+                        [cb = std::move(done)](uint64_t, bool ok, const std::string& v) { if (cb) cb(ok, v); });
+                });
+            }
+            if (!inj->has_file_pick_handler()) {
+                inj->set_file_pick_handler([pb](const std::string& m, auto done) {
+                    (void)pb->pick_file("__ark.settings_ui", m.empty() ? "*/*" : m,
+                        [cb = std::move(done)](uint64_t, bool ok, const std::string& p, const std::string&) { if (cb) cb(ok, p); });
+                });
+            }
         }
     }
 }

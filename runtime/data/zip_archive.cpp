@@ -7,6 +7,7 @@
 #include "miniz.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
@@ -422,6 +423,238 @@ std::vector<std::pair<std::string, std::string>> SecureZipExtractor::read_matchi
     std::sort(out.begin(), out.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     return out;
+}
+
+namespace {
+
+struct StreamWriteContext {
+    std::ofstream* stream = nullptr;
+    uint64_t written = 0;
+    bool failed = false;
+};
+
+size_t mz_ofstream_write(void* opaque, mz_uint64 file_ofs, const void* buf, size_t n) {
+    auto* ctx = static_cast<StreamWriteContext*>(opaque);
+    if (!ctx || !ctx->stream || ctx->failed) return 0;
+    if (n == 0) return 0;
+    ctx->stream->seekp(static_cast<std::streamoff>(file_ofs), std::ios::beg);
+    if (!ctx->stream->good()) {
+        ctx->failed = true;
+        return 0;
+    }
+    ctx->stream->write(static_cast<const char*>(buf), static_cast<std::streamsize>(n));
+    if (!ctx->stream->good()) {
+        ctx->failed = true;
+        return 0;
+    }
+    const uint64_t end_pos = static_cast<uint64_t>(file_ofs) + static_cast<uint64_t>(n);
+    if (end_pos > ctx->written) ctx->written = end_pos;
+    return n;
+}
+
+struct MzWriterGuard {
+    mz_zip_archive* zip = nullptr;
+    ~MzWriterGuard() {
+        if (zip) mz_zip_writer_end(zip);
+    }
+};
+
+struct StreamFileInputContext {
+    std::ifstream* stream = nullptr;
+    uint64_t file_size = 0;
+};
+
+size_t mz_entry_read_callback(void* opaque, mz_uint64 file_ofs, void* buf, size_t n) {
+    auto* ctx = static_cast<StreamFileInputContext*>(opaque);
+    if (!ctx || !ctx->stream || !buf || n == 0) return 0;
+    if (file_ofs >= ctx->file_size) return 0;
+    const size_t avail = static_cast<size_t>(std::min<uint64_t>(n, ctx->file_size - file_ofs));
+    ctx->stream->clear();
+    ctx->stream->seekg(static_cast<std::streamoff>(file_ofs), std::ios::beg);
+    if (!ctx->stream->good()) return 0;
+    ctx->stream->read(static_cast<char*>(buf), static_cast<std::streamsize>(avail));
+    const std::streamsize got = ctx->stream->gcount();
+    return got > 0 ? static_cast<size_t>(got) : 0u;
+}
+
+uint64_t next_zip_writer_seq() noexcept {
+    static std::atomic<uint64_t> seq{1};
+    return seq.fetch_add(1, std::memory_order_relaxed);
+}
+
+} // namespace
+
+ZipArchiveResult SecureZipWriter::create_from_entries(
+    const std::string& zip_path,
+    const std::vector<ZipWriteEntry>& entries) {
+    ZipArchiveResult res{};
+    if (zip_path.empty()) {
+        res.error = "Output ZIP path is empty";
+        return res;
+    }
+
+    const fs::path dst(zip_path);
+    std::error_code ec;
+    if (dst.has_parent_path()) {
+        fs::create_directories(dst.parent_path(), ec);
+        if (ec) {
+            res.error = "Failed to create output directory: " + ec.message();
+            return res;
+        }
+    }
+
+    const fs::path tmp_path = dst.parent_path() /
+                              (dst.filename().string() + ".tmp." + std::to_string(next_zip_writer_seq()));
+    auto cleanup_tmp = [&]() {
+        std::error_code rm_ec;
+        fs::remove(tmp_path, rm_ec);
+    };
+
+    {
+        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            res.error = "Failed to open temporary ZIP output: " + tmp_path.string();
+            return res;
+        }
+
+        StreamWriteContext wctx{&ofs, 0, false};
+        mz_zip_archive zip{};
+        zip.m_pWrite = &mz_ofstream_write;
+        zip.m_pIO_opaque = &wctx;
+        if (!mz_zip_writer_init(&zip, 0)) {
+            ofs.close();
+            cleanup_tmp();
+            res.error = "Failed to initialize ZIP writer";
+            return res;
+        }
+        MzWriterGuard guard{&zip};
+
+        std::set<std::string> seen;
+        for (const auto& entry : entries) {
+            if (entry.archive_path.empty() || !SecureZipExtractor::is_safe_relative_entry_path(entry.archive_path)) {
+                res.error = "Unsafe archive entry path: " + entry.archive_path;
+                return res;
+            }
+            if (!seen.insert(entry.archive_path).second) {
+                continue;
+            }
+
+            if (entry.is_inline) {
+                if (!mz_zip_writer_add_mem(&zip,
+                                           entry.archive_path.c_str(),
+                                           entry.inline_bytes.data(),
+                                           entry.inline_bytes.size(),
+                                           static_cast<mz_uint>(MZ_DEFAULT_LEVEL))) {
+                    res.error = "Failed to write inline ZIP entry: " + entry.archive_path;
+                    return res;
+                }
+                ++res.file_count;
+                res.total_bytes += entry.inline_bytes.size();
+            } else {
+                std::error_code f_ec;
+                if (!fs::is_regular_file(entry.source_file, f_ec) || f_ec) {
+                    continue;
+                }
+                const uint64_t fsz = fs::file_size(entry.source_file, f_ec);
+                if (f_ec) {
+                    res.error = "Failed to stat input file: " + entry.source_file.string();
+                    return res;
+                }
+                std::ifstream ifs(entry.source_file, std::ios::binary);
+                if (!ifs.is_open()) {
+                    res.error = "Failed to open input file: " + entry.source_file.string();
+                    return res;
+                }
+                StreamFileInputContext rctx{&ifs, fsz};
+                if (!mz_zip_writer_add_read_buf_callback(&zip,
+                                                         entry.archive_path.c_str(),
+                                                         &mz_entry_read_callback,
+                                                         &rctx,
+                                                         fsz,
+                                                         nullptr,
+                                                         nullptr,
+                                                         0,
+                                                         static_cast<mz_uint>(MZ_DEFAULT_LEVEL),
+                                                         nullptr,
+                                                         0,
+                                                         nullptr,
+                                                         0)) {
+                    res.error = "Failed to stream file into ZIP: " + entry.archive_path;
+                    return res;
+                }
+                ++res.file_count;
+                res.total_bytes += fsz;
+            }
+        }
+
+        if (!mz_zip_writer_finalize_archive(&zip) || wctx.failed) {
+            res.error = "Failed to finalize ZIP archive";
+            return res;
+        }
+        guard.zip = nullptr;
+        mz_zip_writer_end(&zip);
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            cleanup_tmp();
+            res.error = "Failed to flush ZIP archive to disk";
+            return res;
+        }
+    }
+
+    fs::rename(tmp_path, dst, ec);
+    if (ec) {
+        // Windows rename fails if destination already exists: remove + rename fallback
+        std::error_code rm_ec;
+        fs::remove(dst, rm_ec);
+        ec.clear();
+        fs::rename(tmp_path, dst, ec);
+        if (ec) {
+            cleanup_tmp();
+            res.error = "Failed to commit ZIP archive: " + ec.message();
+            return res;
+        }
+    }
+
+    res.ok = true;
+    return res;
+}
+
+void SecureZipWriter::collect_directory_entries(
+    const fs::path& root_dir,
+    std::string_view archive_prefix,
+    std::vector<ZipWriteEntry>& out_entries,
+    const std::function<bool(std::string_view rel_posix)>& include_filter) {
+    std::error_code ec;
+    if (!fs::is_directory(root_dir, ec) || ec) return;
+
+    std::string prefix(archive_prefix);
+    while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::recursive_directory_iterator(
+             root_dir, fs::directory_options::skip_permission_denied, ec)) {
+        if (ec) break;
+        std::error_code st_ec;
+        if (entry.is_symlink(st_ec) || st_ec) continue;
+        if (!entry.is_regular_file(st_ec) || st_ec) continue;
+        files.push_back(entry.path());
+    }
+    std::sort(files.begin(), files.end());
+
+    for (const auto& f : files) {
+        std::error_code rel_ec;
+        const std::string rel = fs::relative(f, root_dir, rel_ec).generic_string();
+        if (rel_ec || rel.empty()) continue;
+        if (include_filter && !include_filter(rel)) continue;
+        const std::string arc = prefix.empty() ? rel : (prefix + "/" + rel);
+        if (!SecureZipExtractor::is_safe_relative_entry_path(arc)) continue;
+        ZipWriteEntry e{};
+        e.archive_path = arc;
+        e.source_file = f;
+        e.is_inline = false;
+        out_entries.push_back(std::move(e));
+    }
 }
 
 } // namespace ark::runtime

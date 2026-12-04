@@ -251,6 +251,11 @@ bool ModStorageService::save_mod(std::string_view mod_id) {
     return flush_bucket_locked(id, it->second);
 }
 
+void ModStorageService::invalidate_cache() {
+    std::lock_guard lock(mutex_);
+    buckets_.clear();
+}
+
 bool ModStorageService::load_mod(std::string_view mod_id) {
     if (!is_valid_mod_id(mod_id)) return false;
     std::lock_guard lock(mutex_);

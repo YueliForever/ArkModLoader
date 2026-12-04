@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -924,6 +926,19 @@ void HotReloadManager::mount_mod_assets(const core::ModManifest& mod) {
 }
 
 ReloadSummary HotReloadManager::load_initial_mods() {
+    if (b_.crash_guard && b_.crash_guard->consume_disable_recent_mod_request()) {
+        std::string disabled_id;
+        std::string err;
+        if (disable_most_recent_mod(&disabled_id, &err)) {
+            if (b_.logger) {
+                b_.logger->log(ARK_LOG_WARN, "HotReload",
+                               "Startup escape hatch disabled most recently modified mod: " + disabled_id);
+            }
+        } else if (b_.logger) {
+            b_.logger->log(ARK_LOG_WARN, "HotReload",
+                           "Startup escape hatch requested disabling recent mod, but none disabled: " + err);
+        }
+    }
     return reload_internal(true, true);
 }
 
@@ -997,10 +1012,10 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     std::vector<std::string> warnings;
     auto scanned_extra_sys = b_.system_mods_root_dir.empty()
                                  ? std::vector<core::ModManifest>{}
-                                 : ModScanner::scan_directory(b_.system_mods_root_dir, &warnings);
+                                 : ModScanner::scan_directory(b_.system_mods_root_dir, &warnings, /*include_disabled=*/true);
     auto scanned_mods_dir = b_.mods_root_dir.empty()
                                 ? std::vector<core::ModManifest>{}
-                                : ModScanner::scan_directory(b_.mods_root_dir, &warnings);
+                                : ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
 
     auto has_manager_mod = [&](const std::vector<core::ModManifest>& list) {
         return std::any_of(list.begin(), list.end(), [](const core::ModManifest& m) {
@@ -1016,7 +1031,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         }
         if (b_.provision_builtin_manager(b_.mods_root_dir)) {
             warnings.clear();
-            scanned_mods_dir = ModScanner::scan_directory(b_.mods_root_dir, &warnings);
+            scanned_mods_dir = ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
         }
     } else if (b_.repair_builtin_manager_fonts) {
         auto repair_fonts_if_missing = [&](const std::vector<core::ModManifest>& list) {
@@ -1067,6 +1082,17 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             [&](const core::ModManifest& x) { return x.id == m.id; });
         if (!already_present) {
             scanned_sys.push_back(std::move(m));
+        }
+    }
+
+    // Notify scan-time declarative settings listeners for ALL discovered mods (including disabled ones)
+    // so users can pre-configure declarative settings before enabling a mod.
+    if (b_.on_mod_discovered) {
+        for (const auto& m : scanned_sys) {
+            b_.on_mod_discovered(m);
+        }
+        for (const auto& m : scanned_user) {
+            b_.on_mod_discovered(m);
         }
     }
 
@@ -1170,7 +1196,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         evaluate_manifest_gate(m, granted_mask, false, st);
 
         auto ov_it = overrides_copy.find(m.id);
-        st.enabled = (ov_it != overrides_copy.end()) ? ov_it->second : true;
+        st.enabled = (ov_it != overrides_copy.end()) ? ov_it->second : m.default_enabled;
 
         if (b_.crash_guard) {
             if (auto q = b_.crash_guard->quarantine_info(m.id)) {
@@ -1538,7 +1564,7 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
     std::vector<std::string> warnings;
     auto scanned = b_.mods_root_dir.empty()
                        ? std::vector<core::ModManifest>{}
-                       : ModScanner::scan_directory(b_.mods_root_dir, &warnings);
+                       : ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
     if (b_.logger) {
         for (const auto& w : warnings) {
             b_.logger->log(ARK_LOG_WARN, "HotReload", w);
@@ -1570,7 +1596,9 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
 
     auto is_enabled = [&](const std::string& id) -> bool {
         auto it = overrides_copy.find(id);
-        return (it != overrides_copy.end()) ? it->second : true;
+        if (it != overrides_copy.end()) return it->second;
+        auto dit = disk_manifests.find(id);
+        return (dit != disk_manifests.end()) ? dit->second.default_enabled : true;
     };
     auto is_quarantined = [&](const std::string& id) -> bool {
         return b_.crash_guard && b_.crash_guard->is_quarantined(id);
@@ -1584,6 +1612,7 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
     std::vector<std::string> bfs_queue{target_id};
     for (size_t qi = 0; qi < bfs_queue.size(); ++qi) {
         const std::string cur = bfs_queue[qi];
+        const auto cur_it = disk_manifests.find(cur);
         for (const auto& [cand_id, m] : disk_manifests) {
             if (affected_set.contains(cand_id) || m.is_native_entry() || active_native.contains(cand_id)) {
                 continue;
@@ -1591,11 +1620,26 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
             const bool depends_on_cur = std::any_of(
                 m.dependencies.begin(), m.dependencies.end(),
                 [&](const core::ModDependency& dep) { return dep.id == cur; });
-            if (!depends_on_cur) continue;
-            if (prev_mounted_set.contains(cand_id) ||
-                (target_will_run && is_enabled(cand_id) && !is_quarantined(cand_id))) {
-                affected_set.insert(cand_id);
-                bfs_queue.push_back(cand_id);
+            if (depends_on_cur) {
+                if (prev_mounted_set.contains(cand_id) ||
+                    (target_will_run && is_enabled(cand_id) && !is_quarantined(cand_id))) {
+                    affected_set.insert(cand_id);
+                    bfs_queue.push_back(cand_id);
+                }
+                continue;
+            }
+            const bool cand_incompat_cur = std::any_of(
+                m.incompatibilities.begin(), m.incompatibilities.end(),
+                [&](const core::ModIncompatibility& inc) { return inc.id == cur; });
+            const bool cur_incompat_cand = cur_it != disk_manifests.end() && std::any_of(
+                cur_it->second.incompatibilities.begin(), cur_it->second.incompatibilities.end(),
+                [&](const core::ModIncompatibility& inc) { return inc.id == cand_id; });
+            if (cand_incompat_cur || cur_incompat_cand) {
+                if (prev_mounted_set.contains(cand_id) ||
+                    (is_enabled(cand_id) && !is_quarantined(cand_id))) {
+                    affected_set.insert(cand_id);
+                    bfs_queue.push_back(cand_id);
+                }
             }
         }
     }
@@ -2444,6 +2488,9 @@ bool HotReloadManager::delete_mod(std::string_view mod_id, std::string* out_erro
     if (b_.crash_guard) {
         b_.crash_guard->clear_quarantine(mod_id);
     }
+    if (b_.on_mod_deleted) {
+        b_.on_mod_deleted(mod_id);
+    }
 
     reload_all_mods();
     if (b_.logger) {
@@ -2639,6 +2686,633 @@ ArkSandboxMode HotReloadManager::effective_sandbox_mode() const {
 
 bool HotReloadManager::in_safe_mode() const {
     return b_.crash_guard && b_.crash_guard->in_safe_mode();
+}
+
+namespace {
+
+std::string format_utc_stamp_compact() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_utc{};
+#ifdef _WIN32
+    gmtime_s(&tm_utc, &t);
+#else
+    gmtime_r(&t, &tm_utc);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_utc, "%Y%m%d_%H%M%S");
+    return oss.str();
+}
+
+std::string format_utc_iso8601() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_utc{};
+#ifdef _WIN32
+    gmtime_s(&tm_utc, &t);
+#else
+    gmtime_r(&t, &tm_utc);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_utc, "%Y-%m-%dT%H:%M:%SZ");
+    return oss.str();
+}
+
+bool copy_file_atomic(const fs::path& src, const fs::path& dst, std::string& out_error) {
+    std::error_code ec;
+    if (dst.has_parent_path()) {
+        fs::create_directories(dst.parent_path(), ec);
+        if (ec) {
+            out_error = "Failed to create parent dir for '" + dst.generic_string() + "': " + ec.message();
+            return false;
+        }
+    }
+    const fs::path tmp = dst.parent_path() / (".ark_copy_" + std::to_string(next_archive_stage_seq()) + ".tmp");
+    fs::copy_file(src, tmp, fs::copy_options::overwrite_existing, ec);
+    if (ec) {
+        out_error = "Failed to stage file '" + dst.generic_string() + "': " + ec.message();
+        return false;
+    }
+    fs::rename(tmp, dst, ec);
+    if (ec) {
+        std::error_code rm_ec;
+        fs::remove(dst, rm_ec);
+        ec.clear();
+        fs::rename(tmp, dst, ec);
+        if (ec) {
+            fs::remove(tmp, rm_ec);
+            out_error = "Failed to commit file '" + dst.generic_string() + "': " + ec.message();
+            return false;
+        }
+    }
+    return true;
+}
+
+bool path_contains_protected_manager(const fs::path& dir) {
+    std::error_code ec;
+    const fs::path manifest = dir / "mod.json";
+    if (fs::is_regular_file(manifest, ec)) {
+        std::ifstream ifs(manifest, std::ios::binary);
+        if (ifs) {
+            std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            auto parsed = ModScanner::parse_manifest_json(json, dir.generic_string(), nullptr);
+            if (parsed && parsed->manifest.id == HotReloadManager::kBuiltinModManagerId) {
+                return true;
+            }
+        }
+    }
+    return dir.filename().string() == HotReloadManager::kBuiltinModManagerId;
+}
+
+fs::file_time_type newest_mod_mtime(const fs::path& mod_dir) {
+    std::error_code ec;
+    fs::file_time_type best = fs::file_time_type::min();
+    auto consider = [&](const fs::path& p) {
+        std::error_code tec;
+        const auto t = fs::last_write_time(p, tec);
+        if (!tec && t > best) best = t;
+    };
+    consider(mod_dir);
+    consider(mod_dir / "mod.json");
+    size_t visited = 0;
+    for (auto it = fs::recursive_directory_iterator(
+             mod_dir, fs::directory_options::skip_permission_denied, ec);
+         !ec && it != fs::recursive_directory_iterator() && visited < 256u;
+         it.increment(ec)) {
+        std::error_code e_ec;
+        if (it->is_symlink(e_ec)) continue;
+        consider(it->path());
+        ++visited;
+    }
+    return best;
+}
+
+bool is_backup_excluded_mods_entry(std::string_view rel_posix) {
+    if (rel_posix.empty()) return true;
+    const size_t slash = rel_posix.find('/');
+    const std::string_view top = (slash == std::string_view::npos) ? rel_posix : rel_posix.substr(0, slash);
+    if (top.empty() || top[0] == '.' || top == HotReloadManager::kBuiltinModManagerId) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::string HotReloadManager::effective_base_files_dir() const {
+    if (!b_.base_files_dir.empty()) {
+        return b_.base_files_dir;
+    }
+    if (!b_.mods_root_dir.empty()) {
+        const fs::path parent = fs::path(b_.mods_root_dir).parent_path();
+        if (!parent.empty()) return parent.generic_string();
+    }
+    if (!b_.state_file_path.empty()) {
+        const fs::path parent = fs::path(b_.state_file_path).parent_path();
+        if (!parent.empty()) return parent.generic_string();
+    }
+    if (!b_.import_dir.empty()) {
+        const fs::path parent = fs::path(b_.import_dir).parent_path();
+        if (!parent.empty()) return parent.generic_string();
+    }
+    return {};
+}
+
+bool HotReloadManager::disable_most_recent_mod(std::string* out_disabled_id, std::string* out_error) {
+    struct Candidate {
+        std::string id;
+        fs::file_time_type mtime = fs::file_time_type::min();
+        bool is_native = false;
+    };
+
+    std::unordered_map<std::string, bool> overrides_copy;
+    bool had_live_mods = false;
+    {
+        std::lock_guard lock(mutex_);
+        overrides_copy = toggle_overrides_;
+        had_live_mods = !mods_.empty();
+    }
+
+    auto is_enabled = [&](const std::string& id, bool default_en) -> bool {
+        auto it = overrides_copy.find(id);
+        return (it != overrides_copy.end()) ? it->second : default_en;
+    };
+
+    std::vector<Candidate> candidates;
+    if (!b_.mods_root_dir.empty()) {
+        auto scanned = ModScanner::scan_directory(b_.mods_root_dir, nullptr, /*include_disabled=*/true);
+        for (const auto& m : scanned) {
+            if (m.id.empty() || m.id == kBuiltinModManagerId) continue;
+            if (!is_enabled(m.id, m.default_enabled)) continue;
+            const std::string dir = derive_mod_dir(m);
+            const fs::file_time_type mtime =
+                dir.empty() ? fs::file_time_type::min() : newest_mod_mtime(fs::path(dir));
+            candidates.push_back(Candidate{m.id, mtime, m.is_native_entry()});
+        }
+    }
+    if (candidates.empty()) {
+        std::lock_guard lock(mutex_);
+        for (const auto& m : mods_) {
+            if (m.protected_mod || !m.enabled) continue;
+            const fs::file_time_type mtime =
+                m.mod_dir.empty() ? fs::file_time_type::min() : newest_mod_mtime(fs::path(m.mod_dir));
+            candidates.push_back(Candidate{m.id, mtime, m.is_native_binary});
+        }
+    }
+
+    if (candidates.empty()) {
+        if (out_error) *out_error = "No enabled user mods available to disable";
+        return false;
+    }
+
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (a.mtime != b.mtime) return a.mtime > b.mtime;
+        return a.id < b.id;
+    });
+    const Candidate winner = candidates.front();
+
+    {
+        std::lock_guard install_lock(install_mutex_);
+        std::lock_guard lock(mutex_);
+        const auto before = toggle_overrides_.find(winner.id);
+        const auto previous = before == toggle_overrides_.end()
+                                  ? std::nullopt
+                                  : std::optional<bool>(before->second);
+        toggle_overrides_[winner.id] = false;
+        const auto saved = save_toggle_overrides_locked();
+        if (!saved.ok()) {
+            if (previous) toggle_overrides_[winner.id] = *previous;
+            else toggle_overrides_.erase(winner.id);
+            return report_state_write_error_locked(winner.id, saved.error().context, out_error);
+        }
+        state_write_errors_.erase(winner.id);
+        for (auto& m : mods_) {
+            if (m.id == winner.id) {
+                m.enabled = false;
+                if (m.is_native_binary) m.requires_restart = true;
+                break;
+            }
+        }
+    }
+
+    if (had_live_mods && !winner.is_native) {
+        (void)reload_mod(winner.id);
+    }
+    if (out_disabled_id) *out_disabled_id = winner.id;
+    return true;
+}
+
+BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_zip_path) const {
+    BackupArchiveResult out;
+    const std::string base_dir_str = effective_base_files_dir();
+    if (base_dir_str.empty() && b_.mods_root_dir.empty()) {
+        out.error = "Base directory is not configured";
+        return out;
+    }
+
+    const fs::path base_dir(base_dir_str);
+    fs::path out_zip = dest_zip_path.empty()
+                           ? (base_dir / "backups" / ("ark_backup_" + format_utc_stamp_compact() + ".zip"))
+                           : fs::path(dest_zip_path);
+
+    std::vector<ZipWriteEntry> entries;
+    std::vector<std::string> included_mods;
+
+    if (!b_.mods_root_dir.empty()) {
+        const fs::path mods_root(b_.mods_root_dir);
+        std::error_code ec;
+        if (fs::is_directory(mods_root, ec)) {
+            auto scanned = ModScanner::scan_directory(b_.mods_root_dir, nullptr, /*include_disabled=*/true);
+            for (const auto& m : scanned) {
+                if (!m.id.empty() && m.id != kBuiltinModManagerId) {
+                    included_mods.push_back(m.id);
+                }
+            }
+            std::sort(included_mods.begin(), included_mods.end());
+            included_mods.erase(std::unique(included_mods.begin(), included_mods.end()), included_mods.end());
+
+            SecureZipWriter::collect_directory_entries(
+                mods_root, "mods", entries,
+                [](std::string_view rel_posix) { return !is_backup_excluded_mods_entry(rel_posix); });
+        }
+    }
+
+    bool has_mods_state = false;
+    if (!b_.state_file_path.empty()) {
+        std::error_code ec;
+        const fs::path st_path(b_.state_file_path);
+        if (fs::is_regular_file(st_path, ec)) {
+            ZipWriteEntry e;
+            e.archive_path = "state/mods_state.dat";
+            e.source_file = st_path;
+            entries.push_back(std::move(e));
+            has_mods_state = true;
+        }
+    }
+
+    bool has_settings = false;
+    if (!base_dir.empty()) {
+        std::error_code ec;
+        const fs::path cfg_path = base_dir / "settings.cfg";
+        if (fs::is_regular_file(cfg_path, ec)) {
+            ZipWriteEntry e;
+            e.archive_path = "config/settings.cfg";
+            e.source_file = cfg_path;
+            entries.push_back(std::move(e));
+            has_settings = true;
+        }
+    }
+
+    bool has_mod_data = false;
+    if (!base_dir.empty()) {
+        std::error_code ec;
+        const fs::path mod_data_dir = base_dir / "mod_data";
+        if (fs::is_directory(mod_data_dir, ec)) {
+            const size_t before = entries.size();
+            SecureZipWriter::collect_directory_entries(mod_data_dir, "mod_data", entries);
+            has_mod_data = entries.size() > before;
+        }
+    }
+
+    bool has_profiles = false;
+    const fs::path profiles_dir = !b_.profiles_dir.empty()
+                                      ? fs::path(b_.profiles_dir)
+                                      : (!base_dir.empty() ? (base_dir / "profiles") : fs::path{});
+    if (!profiles_dir.empty()) {
+        std::error_code ec;
+        if (fs::is_directory(profiles_dir, ec)) {
+            const size_t before = entries.size();
+            SecureZipWriter::collect_directory_entries(profiles_dir, "profiles", entries);
+            has_profiles = entries.size() > before;
+        }
+    }
+
+    core::json::JsonArray mods_arr;
+    for (const auto& id : included_mods) {
+        mods_arr.emplace_back(core::json::JsonVal{id});
+    }
+    core::json::JsonObject manifest;
+    manifest.emplace_back("format", core::json::JsonVal{std::string("ark_full_backup")});
+    manifest.emplace_back("schema_version", core::json::JsonVal{1.0});
+    manifest.emplace_back("created_at_utc", core::json::JsonVal{format_utc_iso8601()});
+    manifest.emplace_back("loader_api", core::json::JsonVal{b_.loader_api_version.to_string()});
+    manifest.emplace_back("mods", core::json::JsonVal{std::move(mods_arr)});
+    manifest.emplace_back("has_mods_state", core::json::JsonVal{has_mods_state});
+    manifest.emplace_back("has_settings", core::json::JsonVal{has_settings});
+    manifest.emplace_back("has_mod_data", core::json::JsonVal{has_mod_data});
+    manifest.emplace_back("has_profiles", core::json::JsonVal{has_profiles});
+
+    ZipWriteEntry manifest_entry;
+    manifest_entry.archive_path = "ARK_BACKUP_MANIFEST.json";
+    manifest_entry.inline_bytes = core::json::serialize(core::json::JsonVal{std::move(manifest)});
+    manifest_entry.is_inline = true;
+    entries.insert(entries.begin(), std::move(manifest_entry));
+
+    const auto zres = SecureZipWriter::create_from_entries(out_zip.generic_string(), entries);
+    out.ok = zres.ok;
+    out.archive_path = out_zip.generic_string();
+    out.file_count = zres.file_count;
+    out.total_bytes = zres.total_bytes;
+    out.included_mods = std::move(included_mods);
+    out.error = zres.error;
+    if (out.ok && b_.logger) {
+        b_.logger->log(ARK_LOG_INFO, "HotReload",
+                       "Exported full backup (" + std::to_string(out.file_count) + " files, " +
+                           std::to_string(out.included_mods.size()) + " mods) to " + out.archive_path);
+    }
+    return out;
+}
+
+RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_zip_path) {
+    RestoreBackupResult out;
+    if (src_zip_path.empty()) {
+        out.error = "Empty backup archive path";
+        return out;
+    }
+    const std::string base_dir_str = effective_base_files_dir();
+    if (base_dir_str.empty() && b_.mods_root_dir.empty()) {
+        out.error = "Base directory is not configured";
+        return out;
+    }
+
+    std::error_code ec;
+    const fs::path src_zip(src_zip_path);
+    if (!fs::is_regular_file(src_zip, ec)) {
+        out.error = "Backup archive does not exist";
+        return out;
+    }
+
+    const fs::path base_dir(base_dir_str);
+    const fs::path stage_parent = !b_.import_dir.empty()
+                                      ? fs::path(b_.import_dir)
+                                      : (!base_dir.empty() ? base_dir : fs::path(b_.mods_root_dir));
+    fs::create_directories(stage_parent, ec);
+    const fs::path stage_dir = stage_parent / (".ark_restore_stage_" + std::to_string(next_archive_stage_seq()));
+    ScopedDirCleanup cleanup{stage_dir};
+
+    const auto xres = SecureZipExtractor::extract(src_zip.generic_string(), stage_dir.generic_string());
+    if (!xres.ok) {
+        out.error = xres.error.empty() ? "Failed to extract backup archive" : xres.error;
+        return out;
+    }
+
+    const fs::path manifest_path = stage_dir / "ARK_BACKUP_MANIFEST.json";
+    if (!fs::is_regular_file(manifest_path, ec)) {
+        out.error = "Not a valid ArkModLoader backup archive (missing ARK_BACKUP_MANIFEST.json)";
+        return out;
+    }
+    {
+        std::ifstream ifs(manifest_path, std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        auto parsed = core::json::parse(raw);
+        if (!parsed || !parsed->is_obj()) {
+            out.error = "Corrupt ARK_BACKUP_MANIFEST.json";
+            return out;
+        }
+        const auto* fmt = parsed->find("format");
+        const auto* sv = parsed->find("schema_version");
+        if (!fmt || !fmt->is_str() || fmt->as_str() != "ark_full_backup" ||
+            !sv || !sv->is_num() || sv->as_int() != 1) {
+            out.error = "Unsupported backup archive format or schema_version";
+            return out;
+        }
+    }
+
+    std::unique_lock install_lock(install_mutex_);
+    std::vector<std::string> live_user_mods;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_native_mods_.empty()) {
+            out.error = "Cannot restore backup while native binary mods are active (disable & restart first)";
+            return out;
+        }
+        live_user_mods = mounted_user_mod_ids_;
+    }
+
+    for (const auto& mid : live_user_mods) {
+        teardown_mod_resources(mid);
+    }
+
+    auto copy_tree = [&](const fs::path& src_root, const fs::path& dst_root,
+                         bool skip_protected_mods, std::string& err) -> bool {
+        std::error_code cec;
+        fs::create_directories(dst_root, cec);
+        if (cec) {
+            err = "Failed to create directory '" + dst_root.generic_string() + "': " + cec.message();
+            return false;
+        }
+        for (auto it = fs::recursive_directory_iterator(src_root, cec);
+             !cec && it != fs::recursive_directory_iterator();
+             it.increment(cec)) {
+            std::error_code e_ec;
+            if (it->is_symlink(e_ec) || !it->is_regular_file(e_ec)) continue;
+            const fs::path rel = it->path().lexically_relative(src_root);
+            const std::string rel_str = rel.generic_string();
+            if (!SecureZipExtractor::is_safe_relative_entry_path(rel_str)) continue;
+            if (skip_protected_mods && is_backup_excluded_mods_entry(rel_str)) continue;
+            const fs::path target = dst_root / rel;
+            if (!copy_file_atomic(it->path(), target, err)) return false;
+            ++out.restored_files;
+        }
+        return !cec;
+    };
+
+    // 1. Restore user mods directory (preserving built-in protected ark.mod_manager)
+    if (!b_.mods_root_dir.empty()) {
+        const fs::path mods_root(b_.mods_root_dir);
+        fs::create_directories(mods_root, ec);
+        const fs::path backup_mods = stage_dir / "mods";
+        // Clear existing user mods before copying restored user mods so deleted/old mods don't linger
+        for (auto it = fs::directory_iterator(mods_root, ec);
+             !ec && it != fs::directory_iterator();
+             it.increment(ec)) {
+            std::error_code e_ec;
+            const std::string fname = it->path().filename().string();
+            if (fname.empty() || fname[0] == '.') continue;
+            if (it->is_directory(e_ec) && path_contains_protected_manager(it->path())) continue;
+            fs::remove_all(it->path(), e_ec);
+        }
+        if (fs::is_directory(backup_mods, ec)) {
+            std::string err;
+            if (!copy_tree(backup_mods, mods_root, /*skip_protected_mods=*/true, err)) {
+                out.error = err;
+                return out;
+            }
+        }
+        auto restored_scan = ModScanner::scan_directory(b_.mods_root_dir, nullptr, /*include_disabled=*/true);
+        for (const auto& m : restored_scan) {
+            if (!m.id.empty() && m.id != kBuiltinModManagerId) {
+                out.restored_mod_ids.push_back(m.id);
+            }
+        }
+        std::sort(out.restored_mod_ids.begin(), out.restored_mod_ids.end());
+        out.restored_mod_ids.erase(
+            std::unique(out.restored_mod_ids.begin(), out.restored_mod_ids.end()),
+            out.restored_mod_ids.end());
+        out.restored_mods = static_cast<uint32_t>(out.restored_mod_ids.size());
+    }
+
+    // 2. Restore mods_state.dat (enabled toggles & granted consents)
+    const fs::path backup_state = stage_dir / "state" / "mods_state.dat";
+    if (!b_.state_file_path.empty() && fs::is_regular_file(backup_state, ec)) {
+        std::string err;
+        if (!copy_file_atomic(backup_state, fs::path(b_.state_file_path), err)) {
+            out.error = err;
+            return out;
+        }
+        ++out.restored_files;
+    }
+
+    // 3. Restore settings.cfg
+    const fs::path backup_cfg = stage_dir / "config" / "settings.cfg";
+    if (!base_dir.empty() && fs::is_regular_file(backup_cfg, ec)) {
+        std::string err;
+        if (!copy_file_atomic(backup_cfg, base_dir / "settings.cfg", err)) {
+            out.error = err;
+            return out;
+        }
+        ++out.restored_files;
+    }
+
+    // 4. Restore mod_data/
+    const fs::path backup_mod_data = stage_dir / "mod_data";
+    if (!base_dir.empty() && fs::is_directory(backup_mod_data, ec)) {
+        const fs::path dst_mod_data = base_dir / "mod_data";
+        std::error_code rm_ec;
+        fs::remove_all(dst_mod_data, rm_ec);
+        std::string err;
+        if (!copy_tree(backup_mod_data, dst_mod_data, /*skip_protected_mods=*/false, err)) {
+            out.error = err;
+            return out;
+        }
+    }
+
+    // 5. Restore profiles/
+    const fs::path backup_profiles = stage_dir / "profiles";
+    const fs::path dst_profiles = !b_.profiles_dir.empty()
+                                      ? fs::path(b_.profiles_dir)
+                                      : (!base_dir.empty() ? (base_dir / "profiles") : fs::path{});
+    if (!dst_profiles.empty() && fs::is_directory(backup_profiles, ec)) {
+        std::string err;
+        if (!copy_tree(backup_profiles, dst_profiles, /*skip_protected_mods=*/false, err)) {
+            out.error = err;
+            return out;
+        }
+    }
+
+    {
+        std::lock_guard lock(mutex_);
+        load_toggle_overrides_locked();
+        state_write_errors_.clear();
+    }
+    install_lock.unlock();
+
+    if (b_.on_backup_restored) {
+        b_.on_backup_restored();
+    }
+    (void)reload_all_mods();
+    out.ok = true;
+    if (b_.logger) {
+        b_.logger->log(ARK_LOG_INFO, "HotReload",
+                       "Restored full backup from '" + src_zip.generic_string() + "' (" +
+                           std::to_string(out.restored_mods) + " mods, " +
+                           std::to_string(out.restored_files) + " files)");
+    }
+    return out;
+}
+
+BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_view dest_zip_path) const {
+    BackupArchiveResult out;
+    const std::string base_dir_str = effective_base_files_dir();
+    if (base_dir_str.empty()) {
+        out.error = "Base directory is not configured";
+        return out;
+    }
+
+    const fs::path base_dir(base_dir_str);
+    fs::path out_zip = dest_zip_path.empty()
+                           ? (base_dir / "logs" / ("ark_diagnostics_" + format_utc_stamp_compact() + ".zip"))
+                           : fs::path(dest_zip_path);
+
+    std::vector<ZipWriteEntry> entries;
+    std::error_code ec;
+
+    const fs::path logs_dir = base_dir / "logs";
+    if (fs::is_directory(logs_dir, ec)) {
+        SecureZipWriter::collect_directory_entries(
+            logs_dir, "logs", entries,
+            [](std::string_view rel_posix) {
+                return !rel_posix.ends_with(".zip");
+            });
+    }
+
+    const fs::path cache_dir = base_dir / "cache";
+    if (fs::is_directory(cache_dir, ec)) {
+        for (const auto* fname : {"boot_sentinel.dat", "quarantine.dat", "last_crash.dat",
+                                  "force_safe_mode.flag", "disable_recent_mod.flag"}) {
+            const fs::path f = cache_dir / fname;
+            if (fs::is_regular_file(f, ec)) {
+                ZipWriteEntry e;
+                e.archive_path = std::string("cache/") + fname;
+                e.source_file = f;
+                entries.push_back(std::move(e));
+            }
+        }
+    }
+
+    if (!b_.state_file_path.empty() && fs::is_regular_file(fs::path(b_.state_file_path), ec)) {
+        ZipWriteEntry e;
+        e.archive_path = "state/mods_state.dat";
+        e.source_file = fs::path(b_.state_file_path);
+        entries.push_back(std::move(e));
+    }
+
+    const fs::path cfg_path = base_dir / "settings.cfg";
+    if (fs::is_regular_file(cfg_path, ec)) {
+        ZipWriteEntry e;
+        e.archive_path = "config/settings.cfg";
+        e.source_file = cfg_path;
+        entries.push_back(std::move(e));
+    }
+
+    core::json::JsonArray mods_arr;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& m : mods_) {
+            core::json::JsonObject mo;
+            mo.emplace_back("id", core::json::JsonVal{m.id});
+            mo.emplace_back("version", core::json::JsonVal{m.version});
+            mo.emplace_back("enabled", core::json::JsonVal{m.enabled});
+            mo.emplace_back("loaded", core::json::JsonVal{m.loaded});
+            mo.emplace_back("quarantined", core::json::JsonVal{m.quarantined});
+            if (!m.last_error.empty()) {
+                mo.emplace_back("last_error", core::json::JsonVal{m.last_error});
+            }
+            mods_arr.emplace_back(core::json::JsonVal{std::move(mo)});
+        }
+    }
+
+    core::json::JsonObject diag;
+    diag.emplace_back("format", core::json::JsonVal{std::string("ark_diagnostics_bundle")});
+    diag.emplace_back("schema_version", core::json::JsonVal{1.0});
+    diag.emplace_back("created_at_utc", core::json::JsonVal{format_utc_iso8601()});
+    diag.emplace_back("loader_api", core::json::JsonVal{b_.loader_api_version.to_string()});
+    diag.emplace_back("safe_mode", core::json::JsonVal{in_safe_mode()});
+    diag.emplace_back("mods", core::json::JsonVal{std::move(mods_arr)});
+
+    ZipWriteEntry diag_entry;
+    diag_entry.archive_path = "ARK_DIAGNOSTICS_MANIFEST.json";
+    diag_entry.inline_bytes = core::json::serialize(core::json::JsonVal{std::move(diag)});
+    diag_entry.is_inline = true;
+    entries.insert(entries.begin(), std::move(diag_entry));
+
+    const auto zres = SecureZipWriter::create_from_entries(out_zip.generic_string(), entries);
+    out.ok = zres.ok;
+    out.archive_path = out_zip.generic_string();
+    out.file_count = zres.file_count;
+    out.total_bytes = zres.total_bytes;
+    out.error = zres.error;
+    return out;
 }
 
 } // namespace ark::runtime

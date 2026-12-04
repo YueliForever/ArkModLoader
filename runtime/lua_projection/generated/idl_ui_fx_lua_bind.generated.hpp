@@ -995,6 +995,175 @@ static int lua_ui_get_slider_value(lua_State* L) {
     return 1;
 }
 
+static int lua_ui_get_by_id(lua_State* L) {
+    const auto arg1 = luaL_checkstring(L, 1);
+    const auto arg2 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 2, kInvalidNodeHandle));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(service->get_by_id(arg1, arg2)));
+    return 1;
+}
+
+static int lua_ui_set_node_id(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    const auto arg2 = luaL_checkstring(L, 2);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->set_node_id(arg1, arg2)));
+    return 1;
+}
+
+static int lua_ui_get_node_id(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    if (!service) {
+        lua_pushstring(L, "");
+        return 1;
+    }
+    const auto value = service->get_node_id(arg1);
+    lua_pushlstring(L, value.data(), value.size());
+    return 1;
+}
+
+static int lua_ui_list_node_ids(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 1, kInvalidNodeHandle));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    if (!service) {
+        lua_newtable(L);
+        return 1;
+    }
+    const auto value = service->list_node_ids(arg1);
+    lua_createtable(L, static_cast<int>(value.size()), 0);
+    for (size_t i = 0; i < value.size(); ++i) {
+        lua_createtable(L, 0, 4);
+        lua_pushinteger(L, static_cast<lua_Integer>(value[i].handle));
+        lua_setfield(L, -2, "handle");
+        lua_pushlstring(L, value[i].node_id.data(), value[i].node_id.size());
+        lua_setfield(L, -2, "node_id");
+        lua_pushlstring(L, value[i].name.data(), value[i].name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushlstring(L, value[i].rtti_class.data(), value[i].rtti_class.size());
+        lua_setfield(L, -2, "rtti");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+static int lua_ui_hit_test_node(lua_State* L) {
+    const auto arg1 = static_cast<float>(luaL_checknumber(L, 1));
+    const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
+    const auto arg3 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 3, kInvalidNodeHandle));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    if (!service) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const auto value = service->hit_test_node(arg1, arg2, arg3);
+    if (!value) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 11);
+    lua_pushinteger(L, static_cast<lua_Integer>((*value).handle));
+    lua_setfield(L, -2, "handle");
+    lua_pushlstring(L, (*value).node_id.data(), (*value).node_id.size());
+    lua_setfield(L, -2, "node_id");
+    lua_pushlstring(L, (*value).name.data(), (*value).name.size());
+    lua_setfield(L, -2, "name");
+    lua_pushlstring(L, (*value).rtti_class.data(), (*value).rtti_class.size());
+    lua_setfield(L, -2, "rtti");
+    lua_pushinteger(L, static_cast<lua_Integer>((*value).z_order));
+    lua_setfield(L, -2, "z_order");
+    lua_pushinteger(L, static_cast<lua_Integer>((*value).depth));
+    lua_setfield(L, -2, "depth");
+    lua_pushnumber(L, static_cast<lua_Number>((*value).cx));
+    lua_setfield(L, -2, "cx");
+    lua_pushnumber(L, static_cast<lua_Number>((*value).cy));
+    lua_setfield(L, -2, "cy");
+    lua_pushnumber(L, static_cast<lua_Number>((*value).width));
+    lua_setfield(L, -2, "width");
+    lua_pushnumber(L, static_cast<lua_Number>((*value).height));
+    lua_setfield(L, -2, "height");
+    lua_pushboolean(L, static_cast<bool>((*value).visible));
+    lua_setfield(L, -2, "visible");
+    return 1;
+}
+
+static int lua_ui_set_axis_layout(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(set_axis_layout_lua(*service, arg1, L)));
+    return 1;
+}
+
+static int lua_ui_set_anchor_layout(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(set_anchor_layout_lua(*service, arg1, L)));
+    return 1;
+}
+
+static int lua_ui_set_anchor_layout_child(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 2));
+    const auto arg3 = luaL_optstring(L, 3, "center");
+    const auto arg4 = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+    const auto arg5 = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(set_anchor_layout_child_lua(*service, arg1, arg2, arg3, arg4, arg5)));
+    return 1;
+}
+
+static int lua_ui_clear_layout(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->clear_layout(arg1)));
+    return 1;
+}
+
+static int lua_ui_update_layout(lua_State* L) {
+    const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->update_layout(arg1)));
+    return 1;
+}
+
 static int lua_fx_fade(lua_State* L) {
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg4 = static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255));
@@ -1252,6 +1421,16 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
         {"create_slider", lua_ui_create_slider, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?", "1.1", "Create an interactive DrawNode + TouchRouter slider widget", false, LuaApiStability::Stable},
         {"set_slider_value", lua_ui_set_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer, value: number) -> boolean", "1.1", "Set the current value of a slider widget and redraw its thumb/fill", false, LuaApiStability::Stable},
         {"get_slider_value", lua_ui_get_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer) -> number?", "1.1", "Query the current value of a slider widget", false, LuaApiStability::Stable},
+        {"get_by_id", lua_ui_get_by_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node_id: string, root?: integer) -> integer", "1.5", "Find a Cocos2d-x node by its semantic ark.node-ids identifier (e.g. 'ark:main-menu/bottom-actions')", false, LuaApiStability::Stable},
+        {"set_node_id", lua_ui_set_node_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer, node_id: string) -> boolean", "1.5", "Assign a semantic node ID to a managed or borrowed Cocos2d-x node", false, LuaApiStability::Stable},
+        {"get_node_id", lua_ui_get_node_id, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer) -> string", "1.5", "Query the semantic node ID assigned to a Cocos2d-x node", false, LuaApiStability::Stable},
+        {"list_node_ids", lua_ui_list_node_ids, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(root?: integer) -> table[]", "1.5", "List all semantic node IDs registered in the active scene or under an optional root handle", false, LuaApiStability::Stable},
+        {"hit_test_node", lua_ui_hit_test_node, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(design_x: number, design_y: number, root?: integer) -> table?", "1.5", "Hit-test the live scene graph at Cocos design coordinates for the interactive Node Tree Inspector", false, LuaApiStability::Stable},
+        {"set_axis_layout", lua_ui_set_axis_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, opts?: table) -> boolean", "1.5", "Attach a horizontal/vertical AxisLayout with alignment, gap, padding, wrap, auto_grow, and idempotent auto_scale", false, LuaApiStability::Stable},
+        {"set_anchor_layout", lua_ui_set_anchor_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, opts?: table) -> boolean", "1.5", "Attach a 9-point Safe-Area-aware AnchorLayout to a container node", false, LuaApiStability::Stable},
+        {"set_anchor_layout_child", lua_ui_set_anchor_layout_child, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer, child: integer, anchor: string, offset_x?: number, offset_y?: number) -> boolean", "1.5", "Set a per-child 9-point anchor and offset constraint within an AnchorLayout container", false, LuaApiStability::Stable},
+        {"clear_layout", lua_ui_clear_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Detach any AxisLayout or AnchorLayout managed on a container node", false, LuaApiStability::Stable},
+        {"update_layout", lua_ui_update_layout, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(container: integer) -> boolean", "1.5", "Recompute child layout positions and scales for a layout-managed container", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"ui", k_ui_functions, std::size(k_ui_functions), "0.1", "Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing", LuaApiStability::Stable});
 }

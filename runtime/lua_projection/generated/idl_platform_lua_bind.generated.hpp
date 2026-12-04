@@ -394,6 +394,34 @@ static int lua_platform_render_placeholder_cover(lua_State* L) {
     return 1;
 }
 
+static int lua_platform_get_safe_area_insets(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    if (!service) {
+        lua_createtable(L, 0, 4);
+        lua_pushnumber(L, static_cast<lua_Number>(0.0));
+        lua_setfield(L, -2, "top");
+        lua_pushnumber(L, static_cast<lua_Number>(0.0));
+        lua_setfield(L, -2, "bottom");
+        lua_pushnumber(L, static_cast<lua_Number>(0.0));
+        lua_setfield(L, -2, "left");
+        lua_pushnumber(L, static_cast<lua_Number>(0.0));
+        lua_setfield(L, -2, "right");
+        return 1;
+    }
+    const auto value = service->get_safe_area_insets();
+    lua_createtable(L, 0, 4);
+    lua_pushnumber(L, static_cast<lua_Number>(value.top));
+    lua_setfield(L, -2, "top");
+    lua_pushnumber(L, static_cast<lua_Number>(value.bottom));
+    lua_setfield(L, -2, "bottom");
+    lua_pushnumber(L, static_cast<lua_Number>(value.left));
+    lua_setfield(L, -2, "left");
+    lua_pushnumber(L, static_cast<lua_Number>(value.right));
+    lua_setfield(L, -2, "right");
+    return 1;
+}
+
 static void idl_register_platform(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_platform_functions[] = {
         {"status", lua_platform_status, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
@@ -413,6 +441,7 @@ static void idl_register_platform(ILuaBindingRegistrar& reg) {
         {"show_toast", lua_platform_show_toast, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(message: string, duration?: 'short' | 'long') -> boolean", "2.2", "Display a non-blocking OS Toast message (Android native Toast)", false, LuaApiStability::Stable},
         {"process_image", lua_platform_process_image, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_path: string, dst_path: string, opts: table, callback?: function) -> integer?, string?", "2.2", "Asynchronously decode, resize/crop, and encode a cover or background image inside mod-confined directories", false, LuaApiStability::Stable},
         {"render_placeholder_cover", lua_platform_render_placeholder_cover, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(dst_path: string, spec: table, callback?: function) -> integer?, string?", "2.2", "Asynchronously render a placeholder pack/song cover PNG with gradient, accent frame, and localized title", false, LuaApiStability::Stable},
+        {"get_safe_area_insets", lua_platform_get_safe_area_insets, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "1.5", "Query display cutout / notch / Dynamic Island safe area insets (top, bottom, left, right) mapped to Cocos2d-x design coordinates", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"platform", k_platform_functions, std::size(k_platform_functions), "0.5", "Capability-gated native dialogs, SAF file pickers, ZIP, and asset store", LuaApiStability::Stable});
 }

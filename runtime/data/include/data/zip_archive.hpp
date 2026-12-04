@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -54,6 +56,30 @@ public:
         std::string_view suffix,
         size_t max_entry_bytes = 4u * 1024u * 1024u,
         size_t max_entries = 64u);
+};
+
+struct ZipWriteEntry {
+    std::string archive_path;
+    std::filesystem::path source_file;
+    std::string inline_bytes;
+    bool is_inline = false;
+};
+
+/**
+ * Pure-C++ streaming ZIP archive writer backed by vendored miniz 3.1.2 (MINIZ_NO_STDIO safe).
+ * Writes atomically via a sibling temporary file and atomic rename.
+ */
+class SecureZipWriter {
+public:
+    [[nodiscard]] static ZipArchiveResult create_from_entries(
+        const std::string& zip_path,
+        const std::vector<ZipWriteEntry>& entries);
+
+    static void collect_directory_entries(
+        const std::filesystem::path& root_dir,
+        std::string_view archive_prefix,
+        std::vector<ZipWriteEntry>& out_entries,
+        const std::function<bool(std::string_view rel_posix)>& include_filter = {});
 };
 
 } // namespace ark::runtime

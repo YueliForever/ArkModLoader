@@ -1735,6 +1735,116 @@ lua:
           auto_gate: false
           signature: "(path: string, expected_platform?: string, expected_arch?: string, expected_build_id?: string) -> table"
           doc: "Verify and atomically install a signed package_type='profile' .amod binding profile into profiles_dir for next-boot activation without rebuilding the loader"
+        - name: export_backup
+          bind:
+            service: HotReloadManager
+            method: export_full_backup
+            args:
+              - [cstr, 1, ""]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Full backup export is restricted to ark.mod_manager"]
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [string, archive_path, archive_path]
+              - [integer, file_count, file_count]
+              - [integer, total_bytes, total_bytes]
+              - [string_array, included_mods, included_mods]
+              - [string, error, error]
+          c_fn: lua_manager_export_backup
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.5"
+          stability: stable
+          auto_gate: false
+          signature: "(dest_zip_path?: string) -> table"
+          doc: "Package all user mods, enable state, settings.cfg, mod_data, and binding profiles into a portable backup ZIP (ark.mod_manager only)"
+        - name: restore_backup
+          bind:
+            service: HotReloadManager
+            method: restore_full_backup
+            args:
+              - [cstr, 1]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Full backup restore is restricted to ark.mod_manager"]
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [integer, restored_files, restored_files]
+              - [integer, restored_mods, restored_mods]
+              - [string_array, restored_mod_ids, restored_mod_ids]
+              - [string, error, error]
+          c_fn: lua_manager_restore_backup
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.5"
+          stability: stable
+          auto_gate: false
+          signature: "(src_zip_path: string) -> table"
+          doc: "Validate and restore a portable ArkModLoader backup ZIP (mods, enable state, settings, mod_data, profiles) and hot-reload (ark.mod_manager only)"
+        - name: export_logs
+          bind:
+            service: HotReloadManager
+            method: export_boot_and_crash_logs
+            args:
+              - [cstr, 1, ""]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Diagnostic log export is restricted to ark.mod_manager"]
+            missing_record_fields:
+              - [bool, ok, false]
+              - [cstr, error, "Manager unavailable"]
+            result: record
+            fields:
+              - [bool, ok, ok]
+              - [string, archive_path, archive_path]
+              - [integer, file_count, file_count]
+              - [integer, total_bytes, total_bytes]
+              - [string, error, error]
+          c_fn: lua_manager_export_logs
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.5"
+          stability: stable
+          auto_gate: false
+          signature: "(dest_zip_path?: string) -> table"
+          doc: "Export loader logs, CrashGuard sentinels, and active mod status into a diagnostic ZIP archive (ark.mod_manager only)"
+        - name: disable_recent_mod
+          c_fn: lua_manager_disable_recent_mod
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.5"
+          stability: stable
+          auto_gate: false
+          signature: "() -> boolean, string, string?"
+          doc: "Disable the most recently installed or modified enabled user mod (ark.mod_manager only)"
+        - name: schedule_safe_mode
+          bind:
+            service: CrashGuard
+            method: schedule_one_shot_safe_mode
+            args:
+              - [cstr, 1, "Scheduled via ark.mod_manager"]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "schedule_safe_mode is restricted to ark.mod_manager"]
+            result: bool
+          c_fn: lua_manager_schedule_safe_mode
+          capability: ARK_CAP_NONE
+          tier: privileged
+          thread: main_gl
+          since: "1.5"
+          stability: stable
+          auto_gate: false
+          signature: "(reason?: string) -> boolean"
+          doc: "Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only)"
     - path: registry
       since: "0.2"
       doc: "Typed descriptor registry, HostProfile, and API metadata introspection"

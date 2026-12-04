@@ -14,6 +14,7 @@
 
 #include "ark/core/hal.hpp"
 #include "ark/core/json.hpp"
+#include "host/runtime_host.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 
 namespace ark::android {
@@ -131,6 +132,34 @@ static void JNICALL ark_jni_on_update_result(JNIEnv* env, jclass /*cls*/, jlong 
     }
     bridge->post_update_result(static_cast<uint64_t>(req_id), ok != 0,
                                std::move(path_str), std::move(msg_str));
+}
+
+static jstring JNICALL ark_jni_on_escape_hatch_action(JNIEnv* env, jclass /*cls*/, jint action) {
+    auto* host = runtime::RuntimeHost::active_instance();
+    if (!host) {
+        return env ? env->NewStringUTF("ERR:RuntimeHost inactive") : nullptr;
+    }
+    runtime::EscapeHatchAction act = runtime::EscapeHatchAction::SafeModeRestart;
+    if (action == 1) act = runtime::EscapeHatchAction::DisableRecentModAndRestart;
+    else if (action == 2) act = runtime::EscapeHatchAction::ExportLogs;
+    const auto res = host->execute_escape_hatch_action(act);
+    const std::string out = res.ok
+        ? ("OK:" + (!res.artifact_path.empty() ? res.artifact_path : res.detail))
+        : ("ERR:" + res.detail);
+    return env ? env->NewStringUTF(out.c_str()) : nullptr;
+}
+
+static void JNICALL ark_jni_on_external_file_imported(JNIEnv* env, jclass /*cls*/, jstring staged_path) {
+    auto* host = runtime::RuntimeHost::active_instance();
+    if (!host || !staged_path || !env) return;
+    std::string path_str;
+    if (const char* utf = env->GetStringUTFChars(staged_path, nullptr)) {
+        path_str = utf;
+        env->ReleaseStringUTFChars(staged_path, utf);
+    }
+    if (!path_str.empty()) {
+        host->notify_external_archive_dropped(std::move(path_str));
+    }
 }
 
 void copy_cstr_field(char* dst, size_t cap, const std::string& src) {
@@ -266,6 +295,10 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
                                                 reinterpret_cast<void*>(&ark_jni_on_update_progress)});
     const bool upd_res_cb = register_optional({"nativeOnUpdateResult", "(JILjava/lang/String;Ljava/lang/String;)V",
                                                reinterpret_cast<void*>(&ark_jni_on_update_result)});
+    (void)register_optional({"nativeOnEscapeHatchAction", "(I)Ljava/lang/String;",
+                             reinterpret_cast<void*>(&ark_jni_on_escape_hatch_action)});
+    (void)register_optional({"nativeOnExternalFileImported", "(Ljava/lang/String;)V",
+                             reinterpret_cast<void*>(&ark_jni_on_external_file_imported)});
     const auto show_toast = optional_method("showToast", "(Ljava/lang/String;Z)V");
     const auto process_image = image_callback ? optional_method("processImageAsync", "(JLjava/lang/String;)V") : nullptr;
     const auto render_cover = image_callback ? optional_method("renderPlaceholderCoverAsync", "(JLjava/lang/String;)V") : nullptr;
@@ -278,6 +311,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     const auto repack_apk = (upd_prog_cb && upd_res_cb)
                                 ? optional_method("repackageAndInstallApkAsync", "(JLjava/lang/String;)V")
                                 : nullptr;
+    const auto get_safe_area = optional_method("getSafeAreaInsetsNormalized", "()[F");
 
     g_platform_bridge_cls = reinterpret_cast<jclass>(env->NewGlobalRef(local_cls));
     env->DeleteLocalRef(local_cls);
@@ -534,6 +568,29 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
                 if (js) jenv->DeleteLocalRef(js);
             });
         };
+    }
+    if (get_safe_area) {
+        disp.get_safe_area_insets_normalized =
+            [with_jni, get_safe_area](runtime::SafeAreaInsets& out_norm) -> bool {
+                bool ok = false;
+                with_jni([&](JNIEnv* jenv) {
+                    auto jarr = reinterpret_cast<jfloatArray>(
+                        jenv->CallStaticObjectMethod(g_platform_bridge_cls, get_safe_area));
+                    if (jarr && !jenv->ExceptionCheck() && jenv->GetArrayLength(jarr) >= 4) {
+                        jfloat vals[4]{};
+                        jenv->GetFloatArrayRegion(jarr, 0, 4, vals);
+                        if (!jenv->ExceptionCheck()) {
+                            out_norm.top = vals[0];
+                            out_norm.bottom = vals[1];
+                            out_norm.left = vals[2];
+                            out_norm.right = vals[3];
+                            ok = true;
+                        }
+                    }
+                    if (jarr) jenv->DeleteLocalRef(jarr);
+                });
+                return ok;
+            };
     }
 
     bridge.bind_jni_dispatch(std::move(disp));

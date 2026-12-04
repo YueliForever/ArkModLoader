@@ -34,6 +34,7 @@ namespace ark::runtime {
 class INodeOps {
 public:
     virtual ~INodeOps() = default;
+    [[nodiscard]] virtual bool is_native_cocos_node_ops() const noexcept { return false; }
 
     virtual void* create_sprite(std::string_view texture_path) = 0;
     virtual void* load_csb(std::string_view csb_path) = 0;
@@ -167,6 +168,10 @@ class CocosBridge : public IUiBridgePort {
 public:
     explicit CocosBridge(std::unique_ptr<INodeOps> ops, core::ILogger* logger = nullptr);
     ~CocosBridge() override;
+
+    [[nodiscard]] bool has_native_cocos_nodes() const noexcept {
+        return ops_ && ops_->is_native_cocos_node_ops();
+    }
 
     ArkNodeHandle register_scene_root(void* scene_ptr, std::string_view scene_name) override;
 
@@ -377,6 +382,15 @@ public:
         bindings_.set(std::move(bindings));
     }
 
+    /* Lifecycle observers for LayoutEngine & semantic node-ID cache */
+    using ChildrenChangedCallback = std::function<void(ArkNodeHandle parent)>;
+    using NodeInvalidatedCallback = std::function<void(ArkNodeHandle handle, void* raw_node)>;
+    void set_children_changed_callback(ChildrenChangedCallback cb);
+    void set_node_invalidated_callback(NodeInvalidatedCallback cb);
+    void notify_children_changed(ArkNodeHandle parent);
+    [[nodiscard]] std::string get_node_name(ArkNodeHandle h) const;
+    [[nodiscard]] std::string active_scene_name() const;
+
 private:
     struct Slot {
         uint32_t generation = 1;
@@ -435,6 +449,8 @@ private:
     std::string active_scene_name_;
     bindings::BindingsHolder bindings_{};
     std::unordered_map<std::string, SpriteAtlasFrame> sprite_frames_;
+    ChildrenChangedCallback on_children_changed_;
+    NodeInvalidatedCallback on_node_invalidated_;
 };
 
 } // namespace ark::runtime

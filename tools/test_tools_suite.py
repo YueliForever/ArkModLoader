@@ -713,6 +713,139 @@ class ToolsSelfTestSuite(unittest.TestCase):
         # 4. Community Release Packager Ed25519 sign/verify & compliance self-test
         self._assert_tool_ok("tools/release_packager.py", "--self-test")
 
+    def test_ios_document_types_android_intent_filters_and_manifest_v2_schema(self) -> None:
+        import json as _json
+        import plistlib
+
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "patcher"))
+        import android_manifest
+        import macho_ipa
+        import validate_schemas
+
+        # 1. iOS Info.plist CFBundleDocumentTypes & UTImportedTypeDeclarations injection + idempotency
+        plist: dict = {"CFBundleIdentifier": "moe.low.arc", "CFBundleExecutable": "Arc-mobile"}
+        changed1 = macho_ipa.ensure_ios_document_types(plist)
+        self.assertTrue(changed1)
+        self.assertIs(plist.get("LSSupportsOpeningDocumentsInPlace"), False)
+        doc_types = plist.get("CFBundleDocumentTypes", [])
+        self.assertTrue(any("com.arkmodloader.amod" in dt.get("LSItemContentTypes", []) for dt in doc_types))
+        utis = plist.get("UTImportedTypeDeclarations", [])
+        self.assertTrue(any(u.get("UTTypeIdentifier") == "com.arkmodloader.amod" for u in utis))
+        # Must round-trip cleanly through plistlib and be idempotent
+        roundtrip = plistlib.loads(plistlib.dumps(plist, fmt=plistlib.FMT_BINARY))
+        self.assertFalse(macho_ipa.ensure_ios_document_types(roundtrip))
+
+        # 2. Android AXML launcher intent-filter injection for ACTION_SEND / ACTION_VIEW (.amod / .zip)
+        # Build minimal synthetic AXML with <manifest package="moe.low.arc"><application><activity><intent-filter><action android:name="android.intent.action.MAIN"/></intent-filter></activity></application></manifest>
+        strings = [
+            "http://schemas.android.com/apk/res/android",
+            "android",
+            "manifest",
+            "package",
+            "moe.low.arc",
+            "application",
+            "activity",
+            "intent-filter",
+            "action",
+            "name",
+            "android.intent.action.MAIN",
+        ]
+        # String pool chunk (UTF-16)
+        encoded = []
+        offsets = []
+        cur_off = 0
+        for s in strings:
+            offsets.append(cur_off)
+            raw = s.encode("utf-16-le")
+            blob = struct.pack("<H", len(s)) + raw + b"\x00\x00"
+            encoded.append(blob)
+            cur_off += len(blob)
+        str_data = b"".join(encoded)
+        while len(str_data) % 4 != 0:
+            str_data += b"\x00"
+        sp_hdr_size = 28
+        strings_start = sp_hdr_size + len(strings) * 4
+        sp_size = strings_start + len(str_data)
+        sp_chunk = (
+            struct.pack("<HHIIIIII", 0x0001, sp_hdr_size, sp_size, len(strings), 0, 0, strings_start, 0)
+            + b"".join(struct.pack("<I", o) for o in offsets)
+            + str_data
+        )
+        # Resource map chunk (matches string indices; android:name at index 9 -> 0x01010003)
+        res_ids = [0] * len(strings)
+        res_ids[9] = android_manifest.ATTR_RES_NAME
+        rm_size = 8 + len(res_ids) * 4
+        rm_chunk = struct.pack("<HHI", 0x0180, 8, rm_size) + b"".join(struct.pack("<I", r) for r in res_ids)
+
+        def start_ns() -> bytes:
+            return struct.pack("<HHIIIII", 0x0100, 16, 24, 1, 0xFFFFFFFF, 1, 0)
+
+        def end_ns() -> bytes:
+            return struct.pack("<HHIIIII", 0x0101, 16, 24, 1, 0xFFFFFFFF, 1, 0)
+
+        def start_el(name_idx: int, attrs: list[tuple[int, int, int, int, int]]) -> bytes:
+            body = struct.pack("<IIHHHHHH", 0xFFFFFFFF, name_idx, 20, 20, len(attrs), 0, 0, 0)
+            for ans, aname, araw, dtype, dval in attrs:
+                body += struct.pack("<IIIHBBI", ans, aname, araw, 8, 0, dtype, dval)
+            return struct.pack("<HHIII", 0x0102, 16, 16 + len(body), 1, 0xFFFFFFFF) + body
+
+        def end_el(name_idx: int) -> bytes:
+            return struct.pack("<HHIIIII", 0x0103, 16, 24, 1, 0xFFFFFFFF, 0xFFFFFFFF, name_idx)
+
+        body_chunks = b"".join([
+            sp_chunk,
+            rm_chunk,
+            start_ns(),
+            start_el(2, [(0xFFFFFFFF, 3, 4, android_manifest.TYPE_STRING, 4)]),
+            start_el(5, []),
+            start_el(6, []),
+            start_el(7, []),
+            start_el(8, [(0, 9, 10, android_manifest.TYPE_STRING, 10)]),
+            end_el(8),
+            end_el(7),
+            end_el(6),
+            end_el(5),
+            end_el(2),
+            end_ns(),
+        ])
+        axml = struct.pack("<HHI", 0x0003, 8, 8 + len(body_chunks)) + body_chunks
+        patched_axml, old_pkg, new_pkg, _, _ = android_manifest.patch_manifest_bytes(
+            axml,
+            keep_package=True,
+            ensure_mod_intent_filters=True,
+        )
+        self.assertEqual(old_pkg, "moe.low.arc")
+        self.assertEqual(new_pkg, "moe.low.arc")
+        doc = android_manifest.AxmlDocument.parse(patched_axml)
+        self.assertIn("android.intent.action.SEND", doc.pool.strings)
+        self.assertIn("android.intent.action.VIEW", doc.pool.strings)
+        self.assertIn("application/zip", doc.pool.strings)
+        # Re-injecting must be idempotent
+        self.assertFalse(doc.inject_mod_intent_filters())
+
+        # 3. mod.manifest.schema.json validation for declarative `settings` & `incompatibilities`
+        schema = _json.loads((REPO_ROOT / "schemas" / "mod.manifest.schema.json").read_text(encoding="utf-8"))
+        valid_manifest = {
+            "manifest_version": 2,
+            "id": "demo.setting_v3",
+            "name": "SettingV3 Mod",
+            "version": "1.0.0",
+            "loader_api": "^1.0.0",
+            "incompatibilities": {"demo.conflict": "^1.0.0"},
+            "settings": {
+                "hdr": {"type": "title", "name": "General"},
+                "flag": {"type": "bool", "name": "Enabled", "default": True},
+                "limit": {"type": "int", "name": "Limit", "min": 1, "max": 100, "step": 5, "default": 50, "requires_restart": True},
+                "mode": {"type": "enum", "name": "Mode", "choices": ["A", "B"], "default": 0},
+                "bg": {"type": "file", "name": "Background", "mime": "image/*"},
+            },
+        }
+        self.assertEqual(validate_schemas.validate_instance(valid_manifest, schema), [])
+
+        bad_manifest = dict(valid_manifest)
+        bad_manifest["settings"] = {"broken": {"type": "unknown_widget", "name": "Bad"}}
+        self.assertTrue(len(validate_schemas.validate_instance(bad_manifest, schema)) > 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -100,6 +100,14 @@ public:
 
     /* IScriptEngine */
     void set_sandbox_mode(ArkSandboxMode mode) override;
+    void set_mod_script_root(std::string_view mod_id, std::string_view root_dir) {
+        std::lock_guard lock(vm_.mutex());
+        sandbox_.set_mod_script_root_locked(mod_id, std::string(root_dir));
+    }
+    [[nodiscard]] std::string mod_script_root(std::string_view mod_id) const {
+        std::lock_guard lock(vm_.mutex());
+        return sandbox_.mod_script_root_locked(mod_id);
+    }
     void set_mod_capabilities(std::string_view mod_id, uint32_t capabilities) override;
     void set_mod_capability_ids(std::string_view mod_id,
                                 const std::vector<std::string>& capability_ids) override;

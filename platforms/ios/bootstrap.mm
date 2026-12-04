@@ -9,6 +9,7 @@
 
 #include "ark/core/loader.hpp"
 #include "host/runtime_host.hpp"
+#include "ios_platform_bridge.hpp"
 #include "ios_runtime_config.hpp"
 
 namespace ark::ios {
@@ -46,6 +47,9 @@ static void ark_ios_dylib_init(void) {
             os_log_error(OS_LOG_DEFAULT, "[ArkModLoader/iOS] Documents directory unavailable; skipping boot");
             return;
         }
+        // Arm native UIKit 3s startup escape hatch & Open-In file handoff BEFORE RuntimeHost::start()
+        // so users can recover even if a faulty mod stalls Cocos2d-x or Lua during boot.
+        ark::ios::install_ios_startup_escape_hatch_and_handoff(base_dir);
         ark::ios::g_ios_host = std::make_unique<ark::runtime::RuntimeHost>();
         const auto s = ark::ios::g_ios_host->start(ark::ios::make_ios_runtime_config(base_dir));
         os_log(OS_LOG_DEFAULT,
