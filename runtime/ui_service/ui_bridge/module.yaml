@@ -13,6 +13,7 @@ sources:
   - runtime/ui_service/cocos_node_ops.cpp
   - runtime/ui_service/layout_engine.cpp
   - runtime/ui_service/ui_tree_service.cpp
+  - runtime/ui_service/node_fields_store.cpp
   - runtime/ui_service/tween_engine.cpp
   - runtime/ui_service/ui_bridge_module.cpp
 order_depends:

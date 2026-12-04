@@ -6,6 +6,12 @@
 
 ---
 
+## [2.1.0-alpha] — 2026-12-03
+
+- WP-2.1.0-A 增加共享 Shadow VTable、静态 ARM64 虚调用转发和虚析构解绑。`ark:shadow_vtable` 在离线隔离就绪时开放 ArkBind 白名单方法。
+- WP-2.1.0-B 增加按 Mod 隔离的节点字段。Lua 使用 `ark.ui.fields(node)`，C++ 通过 `ArkUiTreeAPI` v1.4 使用 `ark::Fields<T>`。
+- WP-2.1.0-C 增加 Event v2 优先级、过滤、停止传播和否决默认操作，以及支持签名哈希校验和卸载清理的跨 Mod `ark.dispatch` 同步请求。
+
 ## [2.0.0-alpha] — 2026-12-03
 
 - 双端 AOT 静态桥接采用 ABI v2。Android APK 打包可使用核验过的 Profile 生成独立的 16 KB 对齐 RX/RW 段，iOS 继续读取旧版静态桥接表。

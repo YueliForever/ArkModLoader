@@ -44,6 +44,8 @@ private:
     ArkHostBindingMetaAPI host_binding_meta_api_{};
     ArkHostLuaBridgeAPI host_lua_bridge_api_{};
     ArkCapabilitiesAPI capabilities_api_{};
+    ArkDispatchAPI dispatch_api_{};
+    ArkEventV2API event_v2_api_{};
 };
 
 } // namespace ark::core

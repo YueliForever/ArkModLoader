@@ -1,6 +1,6 @@
 # C-ABI v2.0：宿主内核接口表 (8 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **8 张接口表 / 89 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 98 个 C 方法**。
 
 ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。
 
@@ -8,7 +8,10 @@ ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `A
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
+| [`ArkShadowVTableAPI`](#arkshadowvtableapi) | `ark_api.h` | `ark:shadow_vtable` | `1.0` | 3 |
 | [`ArkHostAPI`](#arkhostapi) | `ark_api.h` | core (`ark_get_host_api`) | `2.0` | 18 |
+| [`ArkDispatchAPI`](#arkdispatchapi) | `ark_api.h` | `ark:dispatch` | `1.0` | 3 |
+| [`ArkEventV2API`](#arkeventv2api) | `ark_api.h` | `ark:event_v2` | `1.0` | 3 |
 | [`ArkHostVfsAPI`](#arkhostvfsapi) | `ark_host_vfs_api.h` | `ark:vfs` | `1.2` | 11 |
 | [`ArkHostLifecycleAPI`](#arkhostlifecycleapi) | `ark_host_lifecycle_api.h` | `ark:lifecycle` | `1.0` | 7 |
 | [`ArkHostHookAPI`](#arkhosthookapi) | `ark_host_hook_api.h` | `ark:hook` | `1.1` | 16 |
@@ -16,6 +19,23 @@ ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `A
 | [`ArkHostBindingMetaAPI`](#arkhostbindingmetaapi) | `ark_host_binding_meta_api.h` | `ark:binding_meta` | `1.0` | 2 |
 | [`ArkHostLuaBridgeAPI`](#arkhostluabridgeapi) | `ark_host_lua_bridge_api.h` | `ark:lua_bridge` | `1.0` | 19 |
 | [`ArkCapabilitiesAPI`](#arkcapabilitiesapi) | `ark_capabilities_api.h` | `ark:capabilities` | `1.0` | 8 |
+
+---
+
+## `ArkShadowVTableAPI`
+
+- **头文件**：`sdk/c_api/ark_api.h`
+- **版本**：`v1.0`
+- **说明**：Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
+- **ModBus 发现**：`host->import_mod_api("ark", "shadow_vtable", min_ver, &exp)`
+
+### 方法列表（3 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `hook_instance_vslot` | `uint64_t` | `const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data` | - |
+| `hook_class_vslot` | `uint64_t` | `const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data` | - |
+| `unhook` | `bool` | `const ArkModContext* ctx, uint64_t handle` | - |
 
 ---
 
@@ -49,7 +69,52 @@ ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `A
 | `subscribe_binary_event` | `uint64_t` | `const ArkModContext* ctx, const char* topic, ArkModBinaryEventCallback cb, void* user_data` | - |
 | `unsubscribe_binary_event` | `void` | `const ArkModContext* ctx, uint64_t sub_handle` | - |
 
-### `ark_api.h` 枚举定义（10 项）
+---
+
+## `ArkDispatchAPI`
+
+- **头文件**：`sdk/c_api/ark_api.h`
+- **版本**：`v1.0`
+- **说明**：Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
+- **ModBus 发现**：`host->import_mod_api("ark", "dispatch", min_ver, &exp)`
+
+### 方法列表（3 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `register_handler` | `uint64_t` | `const ArkModContext* ctx, const char* channel, uint32_t signature_hash, ArkDispatchHandler handler, void* user_data` | - |
+| `unregister_handler` | `bool` | `const ArkModContext* ctx, uint64_t handle` | - |
+| `call` | `ArkDispatchStatus` | `const ArkModContext* ctx, const char* channel, uint32_t signature_hash, const char* json, size_t size, ArkDispatchReply reply, void* reply_context` | - |
+
+---
+
+## `ArkEventV2API`
+
+- **头文件**：`sdk/c_api/ark_api.h`
+- **版本**：`v1.0`
+- **说明**：Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
+- **ModBus 发现**：`host->import_mod_api("ark", "event_v2", min_ver, &exp)`
+
+### 方法列表（3 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `subscribe` | `uint64_t` | `const ArkModContext* ctx, const char* topic, int32_t priority, const char* topic_prefix, ArkModEventV2Callback callback, void* user_data` | - |
+| `unsubscribe` | `bool` | `const ArkModContext* ctx, uint64_t handle` | - |
+| `publish` | `ArkEventResult` | `const ArkModContext* ctx, const char* topic, const char* json` | - |
+
+### `ark_api.h` 枚举定义（12 项）
+
+#### `enum ArkEventResult`
+
+```c
+typedef enum ArkEventResult {
+    ARK_EVENT_PROPAGATE = 0,
+    ARK_EVENT_STOP = 1 << 0,
+    ARK_EVENT_CANCEL_DEFAULT = 1 << 1,
+    ARK_EVENT_STOP_AND_CANCEL_DEFAULT = 3,
+} ArkEventResult;
+```
 
 #### `enum ArkLogLevel`
 
@@ -167,7 +232,32 @@ typedef enum ArkLuaStability {
 } ArkLuaStability;
 ```
 
-### `ark_api.h` 结构体定义（17 项）
+#### `enum ArkDispatchStatus`
+
+```c
+typedef enum ArkDispatchStatus {
+    ARK_DISPATCH_OK = 0,
+    ARK_DISPATCH_NOT_FOUND = 1,
+    ARK_DISPATCH_SIGNATURE_MISMATCH = 2,
+    ARK_DISPATCH_INVALID_ARGUMENT = 3,
+    ARK_DISPATCH_HANDLER_ERROR = 4,
+    ARK_DISPATCH_RECURSION_LIMIT = 5,
+} ArkDispatchStatus;
+```
+
+### `ark_api.h` 结构体定义（18 项）
+
+#### `struct ArkVCallFrame`
+
+```c
+typedef struct ArkVCallFrame {
+    uint64_t gpr[8];
+    uint64_t fpr[8];
+    uint64_t indirect_result;
+    uint64_t return_gpr[2];
+    uint64_t return_fpr[4];
+} ArkVCallFrame;
+```
 
 #### `struct ArkStringView`
 
@@ -385,10 +475,13 @@ typedef struct ArkNativeLuaHookPayloadSpec {
 | `ARK_API_VERSION_MAJOR_OF` | `(((uint32_t)(packed)) >> 16)` |
 | `ARK_API_VERSION_MINOR_OF` | `((uint32_t)(packed) & 0xFFFFu)` |
 | `ARK_API_VERSION_PACKED` | `ARK_API_MAKE_VERSION(ARK_API_VERSION_MAJOR, ARK_API_VERSION_MINOR)` |
+| `ARK_SHADOW_VTABLE_API_VERSION` | `0x00010000u` |
 | `ARK_EVENT_TOPIC_SANDBOX_CHANGED` | `"ark.sandbox_changed"` |
 | `ARK_EVENT_TAG_SANDBOX_CHANGED` | `0x41534258u` |
 | `ARK_EVENT_TOPIC_MOD_UNLOADED` | `"ark.mod_unloaded"` |
 | `ARK_EVENT_TAG_MOD_UNLOADED` | `0x414D554Cu` |
+| `ARK_DISPATCH_API_VERSION` | `0x00010000u` |
+| `ARK_EVENT_V2_API_VERSION` | `0x00010000u` |
 
 ---
 

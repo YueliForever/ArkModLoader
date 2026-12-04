@@ -70,6 +70,10 @@ public:
                           std::string_view caller_owner);
     [[nodiscard]] std::vector<LocalSubTarget> matching_event_subs(std::string_view topic) const;
 
+    void track_dispatch(std::string owner, uint64_t handle) {
+        dispatch_registrations_.push_back({std::move(owner), handle});
+    }
+
     /* Lifecycle cleanup */
     void prune_mod(lua_State* L,
                    core::ModBus* mod_bus,
@@ -80,6 +84,11 @@ public:
 private:
     std::unordered_map<std::string, ExportedLuaApi> exported_lua_apis_;
     std::vector<ModBusLuaSub> mod_event_subs_;
+    struct DispatchRegistration {
+        std::string owner;
+        uint64_t handle;
+    };
+    std::vector<DispatchRegistration> dispatch_registrations_;
     uint64_t next_mod_event_handle_ = 1;
 };
 

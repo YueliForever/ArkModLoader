@@ -528,9 +528,10 @@ bool LuaScriptHost::execute_file(std::string_view mod_id,
  * Unified IDL Event Dispatch
  * -------------------------------------------------------------------------- */
 
-void LuaScriptHost::subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id) {
+void LuaScriptHost::subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
+                                        int32_t priority, core::EventFilter filter, bool intercept) {
     std::lock_guard lock(vm_.mutex());
-    events_.subscribe_locked(slot, ref, std::move(owner_mod_id));
+    events_.subscribe_locked(slot, ref, std::move(owner_mod_id), priority, std::move(filter), intercept);
 }
 
 size_t LuaScriptHost::lua_event_subscriber_count(idl::LuaEventSlot slot) const {
@@ -543,68 +544,57 @@ void LuaScriptHost::set_event_payload_pusher(idl::LuaEventSlot slot, LuaEventPay
     events_.set_payload_pusher_locked(slot, std::move(pusher));
 }
 
-bool LuaScriptHost::dispatch_event_payload(idl::LuaEventSlot slot, const void* payload) {
-    return events_.dispatch_payload(*this, slot, payload);
+bool LuaScriptHost::dispatch_event_payload(idl::LuaEventSlot slot, const void* payload,
+                                           const core::EventKeys& keys) {
+    return events_.dispatch_payload(*this, slot, payload, keys);
 }
 
 void LuaScriptHost::dispatch_gl_ready() {
     (void)events_.dispatch_slot(*this, idl::LuaEventSlot::GlReady, nullptr, nullptr);
 }
 
-void LuaScriptHost::dispatch_scene_init(std::string_view scene_name, ArkNodeHandle root_handle) {
-    struct Args {
-        std::string_view name;
-        ArkNodeHandle root;
-    } args{scene_name, root_handle};
-    (void)events_.dispatch_slot(
-        *this,
-        idl::LuaEventSlot::SceneInit,
-        [](lua_State* L, void* raw) {
-            const auto* a = static_cast<const Args*>(raw);
-            lua_pushlstring(L, a->name.data(), a->name.size());
-            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
-        },
-        &args);
+namespace {
+
+struct SceneEventArguments {
+    std::string_view name;
+    ArkNodeHandle root;
+};
+
+void push_scene_event_arguments(lua_State* L, void* raw) {
+    const auto& args = *static_cast<const SceneEventArguments*>(raw);
+    lua_pushlstring(L, args.name.data(), args.name.size());
+    lua_pushinteger(L, static_cast<lua_Integer>(args.root));
 }
 
-void LuaScriptHost::dispatch_scene_enter(std::string_view scene_name, ArkNodeHandle root_handle) {
+} // namespace
+
+void LuaScriptHost::dispatch_scene_init(std::string_view scene_name, ArkNodeHandle root_handle,
+                                        std::string_view node_id) {
+    SceneEventArguments args{scene_name, root_handle};
+    (void)events_.dispatch_slot(*this, idl::LuaEventSlot::SceneInit, &push_scene_event_arguments,
+                                &args, {.scene_name = scene_name, .node_id = node_id});
+}
+
+void LuaScriptHost::dispatch_scene_enter(std::string_view scene_name, ArkNodeHandle root_handle,
+                                         std::string_view node_id) {
     {
         std::lock_guard lock(vm_.mutex());
         scenes_.record_scene_enter(scene_name, root_handle);
     }
-    struct Args {
-        std::string_view name;
-        ArkNodeHandle root;
-    } args{scene_name, root_handle};
-    (void)events_.dispatch_slot(
-        *this,
-        idl::LuaEventSlot::SceneEnter,
-        [](lua_State* L, void* raw) {
-            const auto* a = static_cast<const Args*>(raw);
-            lua_pushlstring(L, a->name.data(), a->name.size());
-            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
-        },
-        &args);
+    SceneEventArguments args{scene_name, root_handle};
+    (void)events_.dispatch_slot(*this, idl::LuaEventSlot::SceneEnter, &push_scene_event_arguments,
+                                &args, {.scene_name = scene_name, .node_id = node_id});
 }
 
-void LuaScriptHost::dispatch_scene_exit(std::string_view scene_name, ArkNodeHandle root_handle) {
+void LuaScriptHost::dispatch_scene_exit(std::string_view scene_name, ArkNodeHandle root_handle,
+                                        std::string_view node_id) {
     {
         std::lock_guard lock(vm_.mutex());
         scenes_.record_scene_exit(scene_name, root_handle);
     }
-    struct Args {
-        std::string_view name;
-        ArkNodeHandle root;
-    } args{scene_name, root_handle};
-    (void)events_.dispatch_slot(
-        *this,
-        idl::LuaEventSlot::SceneExit,
-        [](lua_State* L, void* raw) {
-            const auto* a = static_cast<const Args*>(raw);
-            lua_pushlstring(L, a->name.data(), a->name.size());
-            lua_pushinteger(L, static_cast<lua_Integer>(a->root));
-        },
-        &args);
+    SceneEventArguments args{scene_name, root_handle};
+    (void)events_.dispatch_slot(*this, idl::LuaEventSlot::SceneExit, &push_scene_event_arguments,
+                                &args, {.scene_name = scene_name, .node_id = node_id});
 }
 
 void LuaScriptHost::dispatch_frame(float dt) {

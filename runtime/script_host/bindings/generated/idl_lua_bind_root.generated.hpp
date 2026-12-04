@@ -29,60 +29,42 @@ static int lua_ark_get_version(lua_State* L) {
 static int lua_events_on_note_judged(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::NoteJudged, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::NoteJudged);
     return 0;
 }
 
 static int lua_events_on_gl_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::GlReady, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::GlReady);
     return 0;
 }
 
 static int lua_events_on_scene_init(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::SceneInit, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::SceneInit);
     return 0;
 }
 
 static int lua_events_on_scene_enter(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::SceneEnter, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::SceneEnter);
     return 0;
 }
 
 static int lua_events_on_scene_exit(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::SceneExit, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::SceneExit);
     return 0;
 }
 
 static int lua_events_on_frame(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::FrameTick, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::FrameTick);
     return 0;
 }
 

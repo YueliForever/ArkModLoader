@@ -258,15 +258,16 @@ public:
     [[nodiscard]] int consume_debug_watchdog_budget(int step) noexcept;
 
     /* Domain-free IDL event registration & dispatch */
-    void subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id);
+    void subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
+                             int32_t priority = 0, core::EventFilter filter = {}, bool intercept = false);
     [[nodiscard]] size_t lua_event_subscriber_count(idl::LuaEventSlot slot) const;
     void set_event_payload_pusher(idl::LuaEventSlot slot, LuaEventPayloadPusher pusher);
-    bool dispatch_event_payload(idl::LuaEventSlot slot, const void* payload);
+    bool dispatch_event_payload(idl::LuaEventSlot slot, const void* payload, const core::EventKeys& keys = {});
 
     void dispatch_gl_ready();
-    void dispatch_scene_init(std::string_view scene_name, ArkNodeHandle root_handle);
-    void dispatch_scene_enter(std::string_view scene_name, ArkNodeHandle root_handle);
-    void dispatch_scene_exit(std::string_view scene_name, ArkNodeHandle root_handle);
+    void dispatch_scene_init(std::string_view scene_name, ArkNodeHandle root_handle, std::string_view node_id = {});
+    void dispatch_scene_enter(std::string_view scene_name, ArkNodeHandle root_handle, std::string_view node_id = {});
+    void dispatch_scene_exit(std::string_view scene_name, ArkNodeHandle root_handle, std::string_view node_id = {});
     void dispatch_frame(float dt);
     bool dispatch_anomaly_event(std::string_view class_name, size_t slot_index, float dt);
 

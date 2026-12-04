@@ -31,7 +31,7 @@ void bind_kernel_lua_event_projections(TypedEventBus& events,
     subs.subscribe<SpecialSceneActionBusEvent>(events, [&lua](const SpecialSceneActionBusEvent& ev) {
         if (!ev.action) return;
         const SpecialSceneActionLuaPayload payload{ev.song_id, ev.action};
-        lua.dispatch_event_payload(idl::LuaEventSlot::SpecialSceneAction, &payload);
+        lua.dispatch_event_payload(idl::LuaEventSlot::SpecialSceneAction, &payload, {.song_id = ev.song_id});
     });
 
     subs.subscribe<AnomalyCustomDispatchEvent>(events, [&lua](const AnomalyCustomDispatchEvent& ev) {

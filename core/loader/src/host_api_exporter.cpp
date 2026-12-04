@@ -896,6 +896,70 @@ HostApiExporter::HostApiExporter() {
         return bridge->unregister_native_lua_hook_payload(rec->mod_id, type_tag);
     };
 
+    dispatch_api_ = {
+        .api_version = ARK_DISPATCH_API_VERSION,
+        .struct_size = sizeof(ArkDispatchAPI),
+        .register_handler = [](const ArkModContext* ctx, const char* channel, uint32_t signature_hash,
+                               ArkDispatchHandler handler, void* user_data) -> uint64_t {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            if (!rec || !channel || !handler) return 0;
+            return self->mod_bus().register_dispatch(rec->mod_id, channel, signature_hash,
+                [handler, user_data](std::string_view request, std::string& response) {
+                    response = "null";
+                    const auto reply = [](const char* data, size_t size, void* output) {
+                        if (!data || size > 2 * 1024 * 1024) return false;
+                        static_cast<std::string*>(output)->assign(data, size);
+                        return true;
+                    };
+                    return handler(request.data(), request.size(), reply, &response, user_data);
+                });
+        },
+        .unregister_handler = [](const ArkModContext* ctx, uint64_t handle) {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            return rec && self->mod_bus().unregister_dispatch(handle, rec->mod_id);
+        },
+        .call = [](const ArkModContext* ctx, const char* channel, uint32_t signature_hash,
+                   const char* json, size_t size, ArkDispatchReply reply, void* reply_context) {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            if (!rec || !channel || !json) return ARK_DISPATCH_INVALID_ARGUMENT;
+            std::string response;
+            const auto status = self->mod_bus().call_dispatch(channel, signature_hash, {json, size}, response);
+            if (status == ARK_DISPATCH_OK && reply && !reply(response.data(), response.size(), reply_context)) {
+                return ARK_DISPATCH_HANDLER_ERROR;
+            }
+            return status;
+        },
+    };
+    event_v2_api_ = {
+        .api_version = ARK_EVENT_V2_API_VERSION,
+        .struct_size = sizeof(ArkEventV2API),
+        .subscribe = [](const ArkModContext* ctx, const char* topic, int32_t priority,
+                        const char* prefix, ArkModEventV2Callback callback, void* user_data) -> uint64_t {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            if (!rec || !topic || !callback) return 0;
+            return self->mod_bus().subscribe_v2(rec->mod_id, topic, priority, {.topic_prefix = prefix ? prefix : ""},
+                [callback, user_data](std::string_view topic, std::string_view sender, std::string_view json) {
+                    return callback(std::string(topic).c_str(), std::string(sender).c_str(),
+                                    std::string(json).c_str(), user_data);
+                });
+        },
+        .unsubscribe = [](const ArkModContext* ctx, uint64_t handle) {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            return rec && self->mod_bus().unsubscribe(handle, rec->mod_id);
+        },
+        .publish = [](const ArkModContext* ctx, const char* topic, const char* json) {
+            auto* self = ArkLoader::active_instance();
+            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            return rec && topic && json
+                ? self->mod_bus().publish_v2(rec->mod_id, topic, json).result : ARK_EVENT_PROPAGATE;
+        },
+    };
+
     /* Layered Host ModBus Service 6: ark:capabilities (ArkCapabilitiesAPI) */
     capabilities_api_ = {};
     capabilities_api_.api_version = ARK_CAPABILITIES_API_VERSION;
@@ -959,6 +1023,8 @@ HostApiExporter::HostApiExporter() {
 }
 
 void HostApiExporter::export_layered_tables(ModBus& mod_bus) const {
+    (void)mod_bus.export_native_api("ark", "dispatch", dispatch_api_.api_version, &dispatch_api_, dispatch_api_.struct_size);
+    (void)mod_bus.export_native_api("ark", "event_v2", event_v2_api_.api_version, &event_v2_api_, event_v2_api_.struct_size);
     (void)mod_bus.export_native_api(
         ARK_HOST_VFS_API_MOD_ID, ARK_HOST_VFS_API_NAME,
         host_vfs_api_.api_version, &host_vfs_api_, host_vfs_api_.struct_size);

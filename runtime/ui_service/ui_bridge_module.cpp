@@ -26,6 +26,13 @@ public:
         cocos_bridge_->set_bindings(ctx.bindings);
         ui_tree_ = std::make_unique<UiTreeService>(cocos_bridge_.get(), ctx.logger);
         ui_tree_->set_bindings(ctx.bindings);
+        if (deps().hook_facet && !ctx.safe_mode) {
+            shadow_ = &deps().hook_facet->hook_registry().shadow_vtables();
+            ui_tree_->set_shadow_vtables(shadow_);
+            cocos_bridge_->set_node_wrapped_callback([this](void* node) {
+                ui_tree_->track_class_node(node);
+            });
+        }
         if (rtti) {
             (void)ui_tree_->bind_host(*ctx.image, *rtti, bus);
         }
@@ -38,7 +45,7 @@ public:
         });
         cocos_bridge_->set_node_invalidated_callback([this](ArkNodeHandle h, void* raw) {
             if (layout_engine_) layout_engine_->on_node_invalidated(h);
-            if (ui_tree_) ui_tree_->on_raw_node_invalidated(raw);
+            if (ui_tree_) ui_tree_->on_node_invalidated(h, raw);
         });
         ctx.publish->provide_service(cocos_bridge_.get());
         ctx.publish->provide_port<IUiBridgePort>(cocos_bridge_.get());
@@ -90,8 +97,11 @@ public:
         if (cocos_bridge_) {
             cocos_bridge_->set_children_changed_callback({});
             cocos_bridge_->set_node_invalidated_callback({});
+            cocos_bridge_->set_node_wrapped_callback({});
         }
         if (layout_engine_) layout_engine_->clear_all();
+        if (shadow_) shadow_->clear();
+        if (ui_tree_) ui_tree_->clear_fields();
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -103,6 +113,7 @@ public:
 
 private:
     EventSubscriptionScope subs_;
+    core::ShadowVTableManager* shadow_ = nullptr;
     std::unique_ptr<CocosBridge> cocos_bridge_;
     std::unique_ptr<UiTreeService> ui_tree_;
     std::unique_ptr<TweenEngine> tween_engine_;

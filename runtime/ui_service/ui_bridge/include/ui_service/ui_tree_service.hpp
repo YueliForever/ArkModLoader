@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui_service/node_fields_store.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -199,6 +201,15 @@ public:
     void inject_csb_node_ids(std::string_view csb_path, void* root_node, void* owner_scene);
     void on_scene_will_exit(void* scene_ptr);
     void on_raw_node_invalidated(void* raw_node);
+    void on_node_invalidated(ArkNodeHandle handle, void* raw_node);
+    void* get_or_create_field(ArkNodeHandle handle, std::string_view owner, std::string_view key,
+                              size_t size, size_t alignment, NodeFieldsStore::Construct construct,
+                              NodeFieldsStore::Destroy destroy, void* context, bool lua = false);
+    void clear_fields() { fields_.clear(); }
+    void set_shadow_vtables(core::ShadowVTableManager* shadow) { shadow_ = shadow; }
+    bool track_node_lifetime(void* node);
+    void track_class_node(void* node);
+    void track_existing_class_nodes();
 
     /* Safe scene-graph surgery & widget control */
     bool reparent_raw(void* cocos_node, void* new_parent, int32_t z_order) const;
@@ -329,6 +340,11 @@ private:
     std::unordered_set<uintptr_t> layout_vtables_;
     std::unordered_set<uintptr_t> text_vtables_;
 
+    [[nodiscard]] uintptr_t canonical_vptr(const void* node) const;
+
+    NodeFieldsStore fields_;
+    core::ShadowVTableManager* shadow_ = nullptr;
+    const core::RttiResolver* native_rtti_ = nullptr;
     ArkUiTreeAPI exported_api_{};
 
     mutable std::mutex mutex_;

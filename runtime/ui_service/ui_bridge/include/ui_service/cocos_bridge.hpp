@@ -309,6 +309,7 @@ public:
     bool invalidate_node_tree(ArkNodeHandle h) override;
     void invalidate_children_of(ArkNodeHandle parent);
     void invalidate_raw_node(void* raw_node);
+    void on_native_node_destroyed(void* raw_node);
     bool update_parent_handle(ArkNodeHandle node, ArkNodeHandle new_parent);
     bool set_position(ArkNodeHandle h, float x, float y) override;
     std::optional<Vec2f> get_position(ArkNodeHandle h) const override;
@@ -387,6 +388,8 @@ public:
     using NodeInvalidatedCallback = std::function<void(ArkNodeHandle handle, void* raw_node)>;
     void set_children_changed_callback(ChildrenChangedCallback cb);
     void set_node_invalidated_callback(NodeInvalidatedCallback cb);
+    void set_node_wrapped_callback(std::function<void(void*)> cb);
+    [[nodiscard]] std::vector<void*> live_nodes() const;
     void notify_children_changed(ArkNodeHandle parent);
     [[nodiscard]] std::string get_node_name(ArkNodeHandle h) const;
     [[nodiscard]] std::string active_scene_name() const;
@@ -451,6 +454,7 @@ private:
     std::unordered_map<std::string, SpriteAtlasFrame> sprite_frames_;
     ChildrenChangedCallback on_children_changed_;
     NodeInvalidatedCallback on_node_invalidated_;
+    std::function<void(void*)> on_node_wrapped_;
 };
 
 } // namespace ark::runtime

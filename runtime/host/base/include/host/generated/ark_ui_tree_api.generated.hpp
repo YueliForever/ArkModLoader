@@ -69,7 +69,9 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
     decltype(ArkUiTreeAPI::set_anchor_layout) set_anchor_layout,
     decltype(ArkUiTreeAPI::set_anchor_layout_child) set_anchor_layout_child,
     decltype(ArkUiTreeAPI::clear_layout) clear_layout,
-    decltype(ArkUiTreeAPI::update_layout) update_layout) noexcept {
+    decltype(ArkUiTreeAPI::update_layout) update_layout,
+    decltype(ArkUiTreeAPI::get_or_create_field_blob) get_or_create_field_blob,
+    decltype(ArkUiTreeAPI::erase_field_blob) erase_field_blob) noexcept {
     return {
         .api_version = ARK_UI_TREE_API_VERSION,
         .struct_size = sizeof(ArkUiTreeAPI),
@@ -136,6 +138,8 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
         .set_anchor_layout_child = set_anchor_layout_child,
         .clear_layout = clear_layout,
         .update_layout = update_layout,
+        .get_or_create_field_blob = get_or_create_field_blob,
+        .erase_field_blob = erase_field_blob,
     };
 }
 

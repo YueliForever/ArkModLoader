@@ -2,8 +2,8 @@
 """Sync detailed ArkModLoader Wiki API pages from single-source SDK IDL (`sdk/idl/*.yaml`).
 
 Generates VitePress-safe Chinese/bilingual API documentation pages under `wiki/api/`:
-  - 7 grouped Lua 5.4 SDK reference pages (all 46 namespaces, 786 functions)
-  - 3 grouped C-ABI v2.0 reference pages (all 26 tables, 464 methods)
+  - 7 grouped Lua 5.4 SDK reference pages (all IDL namespaces and functions)
+  - 3 grouped C-ABI v2.0 reference pages (all IDL tables and methods)
   - 1 unified domain event catalog page (all 23 IDL events)
 
 Usage:
@@ -26,6 +26,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import mini_yaml  # noqa: E402
+from sdk_idl import c_api_table_metadata  # noqa: E402
 
 CAP_SHORT_NAMES: Dict[str, str] = {
     "ARK_CAP_NONE": "-",
@@ -446,12 +447,10 @@ def render_c_abi_page(group: Dict[str, Any], domains: Dict[str, Dict[str, Any]])
             continue
         c_api = dom["c_api"]
         header = str(c_api.get("header") or "")
-        version = str(c_api.get("version") or "1.0")
-        mod_id = c_api.get("mod_id")
-        api_name = c_api.get("api_name")
-        bus_id = "core (`ark_get_host_api`)" if c_api.get("is_core_header") else f"`{mod_id}:{api_name}`"
         for decl in c_api.get("declarations") or []:
             if decl.get("kind") == "api_table":
+                mod_id, api_name, version = c_api_table_metadata(c_api, decl)
+                bus_id = f"`{mod_id}:{api_name}`" if api_name is not None else "core (`ark_get_host_api`)"
                 tname = str(decl["name"])
                 mcount = len(decl.get("methods") or [])
                 total_methods += mcount
@@ -481,10 +480,6 @@ def render_c_abi_page(group: Dict[str, Any], domains: Dict[str, Dict[str, Any]])
             continue
         c_api = dom["c_api"]
         header = str(c_api.get("header") or "")
-        version = str(c_api.get("version") or "1.0")
-        is_core = bool(c_api.get("is_core_header"))
-        mod_id = c_api.get("mod_id")
-        api_name = c_api.get("api_name")
         decls = c_api.get("declarations") or []
 
         tables = [d for d in decls if d.get("kind") == "api_table"]
@@ -494,6 +489,7 @@ def render_c_abi_page(group: Dict[str, Any], domains: Dict[str, Dict[str, Any]])
         callbacks = [d for d in decls if d.get("kind") in ("fn_typedef", "callback", "typedef")]
 
         for tbl in tables:
+            mod_id, api_name, version = c_api_table_metadata(c_api, tbl)
             tname = str(tbl["name"])
             lines.extend(
                 [
@@ -506,7 +502,7 @@ def render_c_abi_page(group: Dict[str, Any], domains: Dict[str, Dict[str, Any]])
                     f"- **说明**：{esc_cell(dom.get('summary') or '')}",
                 ]
             )
-            if is_core:
+            if api_name is None:
                 lines.append("- **获取方式**：`ark_mod_init(const ArkHostAPI* host, ...)` 入参，或导出符号 `ark_get_host_api()`")
             else:
                 lines.append(

@@ -27,6 +27,7 @@
 ---@field chart_pipeline ark.chart_pipeline
 ---@field charts ark.charts
 ---@field diagnostics ark.diagnostics
+---@field dispatch ark.dispatch
 ---@field events ark.events
 ---@field fx ark.fx
 ---@field game ark.game
@@ -657,6 +658,25 @@ function ark.diagnostics.upload_now(...) end
 ---@param ... any
 ---@return any
 function ark.diagnostics.queue_report(...) end
+
+---Synchronous JSON request and response between Mods (since 2.1)
+---@class ark.dispatch
+ark.dispatch = {}
+
+---[stability=stable, tier=standard, thread=main_gl, since=2.1]
+---@param channel string
+---@param handler function
+---@param opts? table
+---@return boolean
+function ark.dispatch.register(channel, handler, opts) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=2.1]
+---@param channel string
+---@param payload any
+---@param opts? table
+---@return any
+---@return string?
+function ark.dispatch.call(channel, payload, opts) end
 
 ---Lifecycle, scene, note judgement, and per-frame event hooks (since 0.1)
 ---@class ark.events
@@ -3689,6 +3709,12 @@ function ark.ui.remove(...) end
 ---@param ... any
 ---@return any
 function ark.ui.is_valid(...) end
+
+---Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads.
+---[stability=stable, tier=standard, thread=main_gl, since=2.1, cap=ARK_CAP_HUD_OVERLAY]
+---@param node integer
+---@return table|nil
+function ark.ui.fields(node) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1, cap=ARK_CAP_HUD_OVERLAY]
 ---@param ... any

@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前基线**：`2.0.0-alpha`。上一基线 `1.5.0-alpha` 已交付 `WP-1.3.2`、`WP-1.4.0` 与 `WP-1.5.0`，并保留 `ark.mod_manager` 的现用字体。
+> **当前工作区**：`2.1.0-alpha`。开发与验收记录见 WP-2.1.0。
 
 ---
 
@@ -324,6 +324,21 @@ flowchart LR
 - **前置依赖**：`WP-2.0.0-B`（`ArkBind` 提供类虚表长度与虚槽调用签名元数据）。
 - **兼容性契约**：现有 `ArkHookAPI`、`TypedEventBus`、`ModBus` 与全部 Lua `ark.events.*` 接口 100% 向后兼容。
 
+#### 2026-12-03 工作区记录（`2.1.0-alpha`）
+
+| 工作包 | 实现与范围 |
+| --- | --- |
+| WP-2.1.0-A | `ShadowVTableManager` 保留 ABI 前缀，共享相同虚槽集合的克隆表，按优先级组合实例与类监听，通过静态 ARM64 汇编保存调用寄存器。类挂钩纳入宿主已跟踪的同类 Cocos 实例和新建立句柄的同类实例，静态桩覆盖 0–255 号虚槽。对外 API 要求主 GL 线程、ArkBind 白名单、精确 RTTI 类与离线隔离就绪。 |
+| WP-2.1.0-B | `ArkUiTreeAPI` v1.4 / `ark::Fields<T>` / `ark.ui.fields(node)` 使用原生指针与代次句柄，在节点失效、虚析构、场景退出或 Mod 卸载时清理。 |
+| WP-2.1.0-C | `TypedEventBus`、JSON ModBus 主题与 Lua 事件支持优先级和拦截。`ark:dispatch` 与 `ark.dispatch` 使用同步 JSON 请求与响应，支持可选签名哈希和提供方卸载清理。 |
+
+验收记录（2026-12-03）
+
+- Windows `host-win64` 构建通过，CTest 共 166 项通过，含 WP-2.1.0 的 4 项专项和既有 Lua Mod 兼容回归。SDK 静态审计、生成物 10 项门禁、Python 工具 30 项单测和 Wiki 构建通过。
+- `android-arm64` 与 `ios-arm64-cross` 的交叉构建和 `verify-loader` 通过。移动端记录覆盖构建、静态转发桩和 Loader ABI，真机运行标为待验证。
+- Windows x86 Clang 合成虚表专项通过 ASan/UBSan，覆盖克隆表共享、乱序解绑恢复与回调内销毁。
+- `ark_bench_frame_hot` 主机样本中，0/4/16 个旧式帧监听器的 p50 分别为 1/22/33 ns，基线为 1/21/30 ns。含 2 个 Lua 和 2 个 C-ABI 监听器的完整帧分发 p50 由 1.200 μs 到 1.225 μs。
+
 #### `WP-2.1.0-A`：签名分发式 Shadow VTable 引擎与通用无 JIT 虚函数转发器
 - **涉及文件**：
   - 升级 [hook_chain.hpp](../core/include/ark/core/hook_chain.hpp) 与实现 `core/src/shadow_vtable_manager.cpp`
@@ -506,7 +521,11 @@ flowchart LR
 
 ---
 
-## 2.6 下一步开发启动指引（Start Here：`v2.0.0` 落地顺序）
+## 2.6 开发启动指引
+
+当前开发版为 `2.1.0-alpha`。在完成本里程碑的平台验收后，按 `WP-2.2.0-A`、`WP-2.2.0-B` 的顺序扩展受控反射和 `ark_stdlib`。
+
+### `v2.0.0` 历史落地顺序
 
 准备进入下一阶段开发时，建议按以下最小闭环顺序推进 `v2.0.0`，每完成一个子包即独立提交并跑通全套门禁：
 

@@ -69,6 +69,7 @@ function(ark_define_infra_libraries)
             runtime/script_host/lua_mod_interop_registry.cpp
             runtime/script_host/lua_debug_session.cpp
             runtime/script_host/lua_script_host.cpp
+            runtime/script_host/lua_json_codec.cpp
             runtime/script_host/native_lua_bridge.cpp
             runtime/script_host/bindings/lua_bind_root.cpp
             runtime/script_host/bindings/lua_bind_json.cpp
@@ -174,6 +175,7 @@ function(ark_define_kernel_modules)
             runtime/ui_service/cocos_node_ops.cpp
             runtime/ui_service/layout_engine.cpp
             runtime/ui_service/ui_tree_service.cpp
+            runtime/ui_service/node_fields_store.cpp
             runtime/ui_service/tween_engine.cpp
             runtime/ui_service/ui_bridge_module.cpp
         ORDER_DEPENDS registry

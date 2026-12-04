@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <new>
 #include <vector>
 
 namespace ark::runtime {
@@ -387,6 +388,37 @@ static bool set_anchor_layout_lua(LayoutEngine& layout, ArkNodeHandle container,
 static bool set_anchor_layout_child_lua(LayoutEngine& layout, ArkNodeHandle container, ArkNodeHandle child, const char* anchor_s, float ox, float oy) {
     return (container != kInvalidNodeHandle && child != kInvalidNodeHandle) &&
            layout.set_anchor_child_constraint(container, child, {LayoutEngine::parse_anchor(anchor_s ? anchor_s : "center", LayoutAnchor::Center), ox, oy}, true);
+}
+
+int lua_ui_fields(lua_State* L) {
+    const auto handle = check_handle(L, 1);
+    auto* host = get_host(L);
+    auto* ui = host ? host->service<UiTreeService>() : nullptr;
+    if (!ui) { lua_pushnil(L); return 1; }
+
+    struct LuaFieldContext {
+        lua_State* vm;
+        LuaScriptHost* host;
+    } context{L, host};
+    using Field = lua_bind::LuaRefGuard;
+    const auto construct = [](void* storage, void* raw) {
+        auto& ctx = *static_cast<LuaFieldContext*>(raw);
+        lua_newtable(ctx.vm);
+        new (storage) Field(ctx.host, ctx.host->vm_token(), luaL_ref(ctx.vm, LUA_REGISTRYINDEX));
+        return true;
+    };
+    const auto destroy = [](void* storage) { static_cast<Field*>(storage)->~Field(); };
+    auto* field = static_cast<Field*>(ui->get_or_create_field(
+        handle, caller_mod_id(L), "fields", sizeof(Field), alignof(Field), construct, destroy, &context, true));
+    if (!field) { lua_pushnil(L); return 1; }
+    if (field->vm_token.lock() != host->vm_token()) {
+        lua_newtable(L);
+        field->ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        field->host = host;
+        field->vm_token = host->vm_token();
+    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, field->ref);
+    return 1;
 }
 
 #include "generated/idl_ui_fx_lua_bind.generated.hpp"

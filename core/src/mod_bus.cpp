@@ -120,11 +120,23 @@ std::vector<NativeModApiRecord> ModBus::list_native_apis(std::string_view owner_
 uint64_t ModBus::subscribe(std::string_view subscriber_mod_id,
                            std::string_view topic,
                            EventCallback callback) {
-    if (subscriber_mod_id.empty() || !is_valid_name(topic) || !callback) return 0;
+    if (!callback) return 0;
+    return subscribe_v2(subscriber_mod_id, topic, 0, {},
+        [fn = std::move(callback)](std::string_view t, std::string_view sender, std::string_view json) {
+            fn(t, sender, json);
+            return ARK_EVENT_PROPAGATE;
+        });
+}
+
+uint64_t ModBus::subscribe_v2(std::string_view owner, std::string_view topic, int32_t priority,
+                             EventFilter filter, EventV2Callback callback) {
+    if (owner.empty() || (topic != "*" && !is_valid_name(topic)) || !callback) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t handle = next_sub_handle_++;
-    subscriptions_.push_back(Subscription{
-        handle, std::string(subscriber_mod_id), std::string(topic), std::move(callback)});
+    const auto pos = std::upper_bound(subscriptions_.begin(), subscriptions_.end(), priority,
+                                     [](int32_t p, const Subscription& s) { return p > s.priority; });
+    subscriptions_.insert(pos, Subscription{handle, std::string(owner), std::string(topic),
+                                           priority, std::move(filter), std::move(callback)});
     return handle;
 }
 
@@ -156,27 +168,97 @@ bool ModBus::unsubscribe(uint64_t handle, std::string_view requester_mod_id) {
 size_t ModBus::publish(std::string_view sender_mod_id,
                        std::string_view topic,
                        std::string_view payload_json) const {
-    if (topic.empty()) return 0;
-    struct MatchedSub {
-        std::string subscriber_mod_id;
-        EventCallback callback;
+    return publish_v2(sender_mod_id, topic, payload_json).count;
+}
+
+EventDelivery ModBus::publish_v2(std::string_view sender, std::string_view topic, std::string_view json) const {
+    EventDelivery delivery;
+    if (topic.empty()) return delivery;
+    struct Match {
+        uint64_t handle;
+        std::string owner;
+        EventV2Callback callback;
     };
-    std::vector<MatchedSub> matched;
+    std::vector<Match> matched;
     {
         std::lock_guard lock(mutex_);
-        for (const auto& s : subscriptions_) {
-            if (s.topic == topic || s.topic == "*") {
-                matched.push_back(MatchedSub{s.subscriber_mod_id, s.callback});
+        for (const auto& sub : subscriptions_) {
+            if ((sub.topic == topic || sub.topic == "*") && sub.filter.matches({.topic = topic})) {
+                matched.push_back({sub.handle, sub.subscriber_mod_id, sub.callback});
             }
         }
     }
     for (const auto& sub : matched) {
-        if (sub.callback) {
-            CrashBreadcrumb::Scope bc(sub.subscriber_mod_id, "modbus.event");
-            sub.callback(topic, sender_mod_id, payload_json);
+        {
+            std::lock_guard lock(mutex_);
+            if (std::none_of(subscriptions_.begin(), subscriptions_.end(),
+                            [&](const Subscription& current) { return current.handle == sub.handle; })) continue;
         }
+        CrashBreadcrumb::Scope bc(sub.owner, "modbus.event");
+        if (!delivery.add(sub.callback(topic, sender, json))) break;
     }
-    return matched.size();
+    return delivery;
+}
+
+void ModBus::set_dispatch_thread_check(std::function<bool()> can_call) {
+    std::lock_guard lock(mutex_);
+    dispatch_thread_check_ = std::move(can_call);
+}
+
+uint64_t ModBus::register_dispatch(std::string_view owner, std::string_view channel,
+                                  uint32_t signature_hash, DispatchHandler handler) {
+    if (!is_valid_name(owner) || !is_valid_name(channel) || !handler ||
+        !channel.starts_with(owner) || channel.size() <= owner.size() + 1 || channel[owner.size()] != ':') return 0;
+    std::lock_guard lock(mutex_);
+    if (dispatch_.contains(std::string(channel))) return 0;
+    const uint64_t handle = next_sub_handle_++;
+    dispatch_.emplace(channel, std::make_shared<DispatchRegistration>(
+        DispatchRegistration{handle, std::string(owner), signature_hash, std::move(handler)}));
+    return handle;
+}
+
+bool ModBus::unregister_dispatch(uint64_t handle, std::string_view owner) {
+    std::shared_ptr<const DispatchRegistration> retired;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = std::find_if(dispatch_.begin(), dispatch_.end(), [&](const auto& item) {
+            return item.second->handle == handle && item.second->owner == owner;
+        });
+        if (it == dispatch_.end()) return false;
+        retired = std::move(it->second);
+        dispatch_.erase(it);
+    }
+    return true;
+}
+
+ArkDispatchStatus ModBus::call_dispatch(std::string_view channel, uint32_t signature_hash,
+                                       std::string_view payload, std::string& response) const {
+    constexpr size_t kMaxPayload = 2 * 1024 * 1024;
+    if (!is_valid_name(channel) || payload.size() > kMaxPayload) return ARK_DISPATCH_INVALID_ARGUMENT;
+    std::shared_ptr<const DispatchRegistration> target;
+    {
+        std::lock_guard lock(mutex_);
+        if (dispatch_thread_check_ && !dispatch_thread_check_()) return ARK_DISPATCH_INVALID_ARGUMENT;
+        const auto it = dispatch_.find(std::string(channel));
+        if (it == dispatch_.end()) return ARK_DISPATCH_NOT_FOUND;
+        target = it->second;
+    }
+    if (signature_hash != 0 && signature_hash != target->signature_hash) return ARK_DISPATCH_SIGNATURE_MISMATCH;
+
+    thread_local unsigned depth = 0;
+    if (depth >= 32) return ARK_DISPATCH_RECURSION_LIMIT;
+    struct CallDepth {
+        unsigned& value;
+        explicit CallDepth(unsigned& depth) : value(depth) { ++value; }
+        ~CallDepth() { --value; }
+    } call_depth(depth);
+    CrashBreadcrumb::Scope bc(target->owner, "modbus.dispatch");
+    std::string result;
+    const auto status = target->handler(payload, result);
+    if (status != ARK_DISPATCH_OK) return status;
+    if (result.size() > kMaxPayload) return ARK_DISPATCH_HANDLER_ERROR;
+    response = std::move(result);
+    return ARK_DISPATCH_OK;
 }
 
 uint64_t ModBus::subscribe_binary(std::string_view subscriber_mod_id,
@@ -270,8 +352,13 @@ size_t ModBus::publish_binary(std::string_view sender_mod_id,
 
 size_t ModBus::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
+    decltype(dispatch_) retired;
     std::lock_guard lock(mutex_);
-    size_t removed = 0;
+    for (auto it = dispatch_.begin(); it != dispatch_.end();) {
+        auto current = it++;
+        if (current->second->owner == mod_id) retired.insert(dispatch_.extract(current));
+    }
+    size_t removed = retired.size();
     for (auto it = native_apis_.begin(); it != native_apis_.end();) {
         if (it->second &&
             (it->second->registrant_mod_id == mod_id || it->second->owner_mod_id == mod_id)) {
@@ -296,7 +383,9 @@ size_t ModBus::unregister_mod(std::string_view mod_id) {
 }
 
 void ModBus::clear() {
+    decltype(dispatch_) retired;
     std::lock_guard lock(mutex_);
+    retired.swap(dispatch_);
     native_apis_.clear();
     subscriptions_.clear();
     binary_subscriptions_.clear();

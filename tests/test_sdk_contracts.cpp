@@ -728,9 +728,10 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     ARK_CHECK(api.import_mod_api(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
                                  ARK_GAMEPLAY_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010005u && exp.struct_size == sizeof(ArkGameplayAPI));
-    ARK_CHECK(api.import_mod_api(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
-                                 ARK_UI_TREE_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010003u && exp.struct_size == sizeof(ArkUiTreeAPI));
+    ARK_CHECK(api.import_mod_api(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME, 0x00010003u, &exp));
+    ARK_CHECK(exp.api_version == ARK_UI_TREE_API_VERSION && exp.struct_size == sizeof(ArkUiTreeAPI));
+    const auto* ui_tree = static_cast<const ArkUiTreeAPI*>(exp.api_table);
+    ARK_CHECK(ui_tree && ui_tree->update_layout && ui_tree->get_or_create_field_blob && ui_tree->erase_field_blob);
     ARK_CHECK(api.import_mod_api(ARK_INPUT_PIPELINE_API_MOD_ID, ARK_INPUT_PIPELINE_API_NAME,
                                  ARK_INPUT_PIPELINE_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkInputPipelineAPI));

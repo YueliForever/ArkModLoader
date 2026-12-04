@@ -10,7 +10,7 @@
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.
-- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (46 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
+- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (47 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 4 | **4** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **172/786** functions (21.9%) referenced across `mods_builtin/` + `examples/`; **13/46** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **172/789** functions (21.8%) referenced across `mods_builtin/` + `examples/`; **14/47** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -70,7 +70,7 @@
 | `ark.game` | `gameplay` | 70 | 17/70 (24%) | **1514** | 1864 | 212 | 65 | 46 | 0 | 82 | `catalog`, `gameplay`, `isolation`, `telemetry`, `timing`, `ui_bridge` |
 | `ark.catalog` | `live_catalog` | 34 | 0/34 (0%) | **601** | 750 | 79 | 56 | 40 | 0 | 18 | `catalog`, `isolation`, `live_catalog`, `ui_bridge` |
 | `ark.audio` | `lua_services` | 23 | 9/23 (39%) | **601** | 795 | 79 | 56 | 40 | 0 | 18 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
-| `ark.ui` | `ui_tree` | 84 | 53/84 (63%) | **498** | 1967 | 57 | 58 | 17 | 0 | 24 | `native_menu`, `touch`, `ui_bridge` |
+| `ark.ui` | `ui_tree` | 85 | 53/85 (62%) | **498** | 1967 | 57 | 58 | 17 | 0 | 24 | `native_menu`, `touch`, `ui_bridge` |
 | `ark.song_select` | `lua_services` | 23 | 2/23 (9%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.play` | `lua_services` | 6 | 0/6 (0%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.results` | `lua_services` | 5 | 1/5 (20%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
@@ -111,6 +111,7 @@
 | `ark.diagnostics` | `diagnostics` | 6 | 0/6 (0%) | **0** | 663 | 0 | 0 | 0 | 0 | 0 | `ark.diagnostics` |
 | `ark.events` | `core` | 6 | 6/6 (100%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark` | `core` | 4 | 3/4 (75%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
+| `ark.dispatch` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark.json` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 
 ## 4. C-ABI Tables (v2.0) Ranked by Binding Cost
@@ -119,7 +120,7 @@
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
 | `ark:geometry` | `ark_geometry_api.h` | 16 | **1379** | 1864 | 182 | 29 | 58 | 3 | 78 | `gameplay`, `chart_pipeline` |
 | `ark:gameplay` | `ark_gameplay_api.h` | 28 | **1293** | 1876 | 183 | 38 | 42 | 0 | 76 | `gameplay`, `telemetry`, `timing`, `note_pipeline`, `anomaly` |
-| `ark:ui_tree` | `ark_ui_tree_api.h` | 63 | **544** | 1967 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
+| `ark:ui_tree` | `ark_ui_tree_api.h` | 65 | **544** | 1967 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
 | `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 24 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
 | `ark:input_pipeline` | `ark_input_pipeline_api.h` | 18 | **224** | 1896 | 41 | 4 | 8 | 0 | 1 | `input_pipeline`, `touch` |
 | `ark:live_catalog` | `ark_live_catalog_api.h` | 19 | **179** | 750 | 28 | 1 | 28 | 0 | 3 | `live_catalog`, `catalog` |
@@ -131,9 +132,9 @@
 | `ark:live_art` | `ark_live_art_api.h` | 11 | **3** | 2008 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
 | `ark:platform_bridge` | `ark_platform_bridge_api.h` | 25 | **2** | 56 | 0 | 0 | 2 | 0 | 0 | `platform_bridge`, `storage` |
 | `ark:i18n_theme` | `ark_i18n_theme_api.h` | 11 | **2** | 1908 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
+| `ark_api.h` | `ark_api.h` | 27 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
 | `ark:lua_bridge` | `ark_host_lua_bridge_api.h` | 19 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `script_host` |
 | `ark:replay` | `ark_replay_api.h` | 18 | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
-| `ark_api.h` | `ark_api.h` | 18 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
 | `ark:hook` | `ark_host_hook_api.h` | 16 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `registry` |
 | `ark:modes` | `ark_modes_api.h` | 14 | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark:net` | `ark_net_api.h` | 12 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |

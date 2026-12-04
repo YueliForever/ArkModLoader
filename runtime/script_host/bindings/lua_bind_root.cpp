@@ -68,6 +68,13 @@ void register_root(ILuaBindingRegistrar& reg) {
 
 void register_events(ILuaBindingRegistrar& reg) {
     idl_register_events(reg);
+    reg.register_custom_namespace_hook("events", [](lua_State* L, int ark_idx) {
+        lua_getfield(L, ark_idx, "events");
+        lua_pushinteger(L, ARK_EVENT_PROPAGATE); lua_setfield(L, -2, "PROPAGATE");
+        lua_pushinteger(L, ARK_EVENT_STOP); lua_setfield(L, -2, "STOP");
+        lua_pushinteger(L, ARK_EVENT_CANCEL_DEFAULT); lua_setfield(L, -2, "CANCEL_DEFAULT");
+        lua_pop(L, 1);
+    });
 }
 
 std::string_view scene_api_name(std::string_view native_name) {

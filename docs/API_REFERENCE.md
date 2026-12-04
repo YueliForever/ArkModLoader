@@ -4,14 +4,17 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `26` versioned tables, `464` C functions
-- **Lua SDK**: `46` namespaces (including root `ark`), `786` functions (`686` stable / `85` experimental / `15` deprecated), `16` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `475` C functions
+- **Lua SDK**: `47` namespaces (including root `ark`), `789` functions (`689` stable / `85` experimental / `15` deprecated), `16` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
 | Table | Header | ModBus ID | Version | Methods |
 |---|---|---|---|---:|
+| `ArkShadowVTableAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:shadow_vtable` | `1.0` | 3 |
 | `ArkHostAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `core` | `2.0` | 18 |
+| `ArkDispatchAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:dispatch` | `1.0` | 3 |
+| `ArkEventV2API` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:event_v2` | `1.0` | 3 |
 | `ArkHostVfsAPI` | [`ark_host_vfs_api.h`](../sdk/c_api/ark_host_vfs_api.h) | `ark:vfs` | `1.2` | 11 |
 | `ArkHostLifecycleAPI` | [`ark_host_lifecycle_api.h`](../sdk/c_api/ark_host_lifecycle_api.h) | `ark:lifecycle` | `1.0` | 7 |
 | `ArkHostHookAPI` | [`ark_host_hook_api.h`](../sdk/c_api/ark_host_hook_api.h) | `ark:hook` | `1.1` | 16 |
@@ -24,7 +27,7 @@
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.2` | 18 |
-| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.3` | 63 |
+| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.4` | 65 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.4` | 25 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
@@ -79,6 +82,7 @@
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
 | [`ark.diagnostics`](#arkdiagnostics) | 6 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
+| [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
 | [`ark.game`](#arkgame) | 70 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
@@ -109,7 +113,7 @@
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 9 | `0.6` | Multi-mod UI theme tokens and asset overrides |
-| [`ark.ui`](#arkui) | 84 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 85 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
@@ -303,6 +307,15 @@ First-party launch diagnostics, crash log export & resumable HTTPS report upload
 | `ark.diagnostics.configure` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.configure_uploader` | `ark.diagnostics.configure(server_url: string, upload_token?: string, auto_upload?: boolean) -> boolean, string?` — Configures HTTPS crash report receiver URL, Bearer upload token, and auto-upload flag. |
 | `ark.diagnostics.upload_now` | `stable` | `standard` | `ARK_CAP_NET_ROUTE` | `any` | `1.2` | `ArkDiagnosticsAPI.trigger_upload_now` | `ark.diagnostics.upload_now() -> boolean, string?` — Triggers an immediate upload attempt for pending crash reports. |
 | `ark.diagnostics.queue_report` | `stable` | `standard` | - | `any` | `1.2` | `ArkDiagnosticsAPI.queue_crash_report` | `ark.diagnostics.queue_report(reason?: string) -> string\|nil, string?` — Snapshots current and previous launch sessions into the pending crash report queue. |
+
+## `ark.dispatch`
+
+Synchronous JSON request and response between Mods *(since `2.1`)*
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.dispatch.register` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.register_handler` | `(channel: string, handler: function, opts?: table) -> boolean` |
+| `ark.dispatch.call` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkDispatchAPI.call` | `(channel: string, payload: any, opts?: table) -> any, string?` |
 
 ## `ark.events`
 
@@ -1090,6 +1103,7 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.get_bar_progress` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.remove` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.remove_handle_node` |  |
 | `ark.ui.is_valid` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | `ArkUiTreeAPI.is_handle_valid` |  |
+| `ark.ui.fields` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.1` | - | `(node: integer) -> table\|nil` — Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads. |
 | `ark.ui.set_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.get_pos` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |
 | `ark.ui.set_scale` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.1` | - |  |

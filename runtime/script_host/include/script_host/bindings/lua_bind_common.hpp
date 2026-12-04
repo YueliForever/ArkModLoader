@@ -91,6 +91,28 @@ inline int32_t int_field(lua_State* L, int table, const char* key, int32_t fallb
     return valid && value >= INT32_MIN && value <= INT32_MAX ? static_cast<int32_t>(value) : fallback;
 }
 
+inline void subscribe_host_event(lua_State* L, LuaScriptHost& host, idl::LuaEventSlot slot) {
+    const bool intercept = !lua_isnoneornil(L, 2);
+    int32_t priority = 0;
+    core::EventFilter filter;
+    if (intercept) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        priority = int_field(L, 2, "priority", 0);
+        lua_getfield(L, 2, "filter");
+        const int filter_index = lua_gettop(L);
+        if (lua_istable(L, filter_index)) {
+            filter.scene_name = string_field(L, filter_index, "scene_name");
+            filter.node_id = string_field(L, filter_index, "node_id");
+            filter.topic_prefix = string_field(L, filter_index, "topic_prefix");
+            filter.song_id = string_field(L, filter_index, "song_id");
+        }
+        lua_pop(L, 1);
+    }
+    lua_pushvalue(L, 1);
+    host.subscribe_lua_event(slot, luaL_ref(L, LUA_REGISTRYINDEX), caller_mod_id(L),
+                             priority, std::move(filter), intercept);
+}
+
 inline float float_field(lua_State* L, int table, const char* key, float fallback) {
     lua_getfield(L, table, key);
     int valid = 0;

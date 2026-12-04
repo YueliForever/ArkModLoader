@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-2.0.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-2.1.0--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Alpha)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`2.0.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`2.1.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -129,7 +129,7 @@ flowchart TB
     subgraph DualSDK["双端 SDK 与投影层 (IDL: sdk/idl/*.yaml)"]
         LuaProj["ark_lua_projection<br/>Lua 命名空间与函数绑定"]
         ScriptHost["LuaScriptHost (Lua 5.4.7 ANSI C)<br/>独立 _ENV · 只读代理 · 500k 指令上限"]
-        CAbi["C-ABI v2.0 (sdk/c_api/) + ark_sdk_cpp<br/>18 方法核心表 + 25 张 ModBus 领域表"]
+        CAbi["C-ABI v2.0 (sdk/c_api/) + ark_sdk_cpp<br/>18 方法核心表 + 28 张 ModBus 领域表"]
     end
 
     subgraph Runtime["模块化运行时宿主 (runtime/)"]
@@ -199,7 +199,7 @@ flowchart TB
 
 - **单源 IDL（`sdk/idl/*.yaml`）**：27 个 YAML 文件定义当前公开的 Lua 函数、C-ABI 表/结构体/枚举及领域事件；运行 `python tools/sdk_idl.py` 同步生成头文件、桥接代码、`ark.meta.lua` 与文档。
 - **Lua 5.4.7 沙箱运行时**：嵌入纯 ANSI C Lua 5.4.7 解释器（无 JIT）；每个 Mod 分配独立 `_ENV`、只读 `ark.*` 代理表、裁剪高危标准库（移除 `os`/`io`/`package`/`debug` 等）并设置 50 万指令执行上限；Lua 绑定层（`ark_lua_projection`）与内核服务模块分开编译。
-- **C-ABI v2.0 与 C++20 封装**：`ArkHostAPI` 固定 18 个基础方法，其余 25 张表通过 ModBus 按需导入（总计 26 张接口表 / 464 个 C 函数 / 108 个结构体 / 16 个枚举，含新增只读 `ark:binding_meta` 及增量升级至 `1.1` 的 `ark:hook` 与 `ark:binding`）；`sdk/cpp/ark_sdk.hpp` 提供轻量 RAII 包装。
+- **C-ABI v2.0 与 C++20 封装**：`ArkHostAPI` 固定 18 个基础方法，其余 28 张表通过 ModBus 按需导入（总计 29 张接口表 / 475 个 C 函数 / 127 个结构体 / 19 个枚举，含新增只读 `ark:binding_meta` 及增量升级至 `1.1` 的 `ark:hook` 与 `ark:binding`）；`sdk/cpp/ark_sdk.hpp` 提供轻量 RAII 包装。
 - **Mod 分类与沙箱策略**：根据 `mod.json` 中的 `type`（`VIS` / `HELP` / `FIX` / `FUN` / `HACK` / `EDIT`）、权限声明与运行时域名检测决定开放的能力边界。
 
 ### 5. 第一方扩展与内置 Mod 管理器 (`extensions/` + `mods_builtin/`)
@@ -251,7 +251,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：2.0.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：2.1.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

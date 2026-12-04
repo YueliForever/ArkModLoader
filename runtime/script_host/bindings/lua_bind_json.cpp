@@ -1,50 +1,11 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
-#include "data/json.hpp"
-
-#include <charconv>
-#include <cmath>
-#include <cstdio>
+#include "ark/core/mod_bus.hpp"
+#include "script_host/lua_json_codec.hpp"
 
 namespace ark::runtime::lua_bind {
 namespace {
-
-constexpr size_t kMaxJsonBytes = 2 * 1024 * 1024;
-constexpr char kArrayTag[] = "ark.json.array";
-char null_value;
-
-void push_json(lua_State* L, const json::JsonVal& value) {
-    if (value.is_bool()) {
-        lua_pushboolean(L, std::get<bool>(value.v));
-    } else if (value.is_num()) {
-        const auto n = std::get<double>(value.v);
-        if (n >= -9007199254740991.0 && n <= 9007199254740991.0 && std::trunc(n) == n) {
-            lua_pushinteger(L, static_cast<lua_Integer>(n));
-        } else {
-            lua_pushnumber(L, n);
-        }
-    } else if (const auto* s = std::get_if<std::string>(&value.v)) {
-        lua_pushlstring(L, s->data(), s->size());
-    } else if (const auto* arr = std::get_if<json::JsonArray>(&value.v)) {
-        lua_createtable(L, static_cast<int>(arr->size()), 0);
-        luaL_getmetatable(L, kArrayTag);
-        lua_setmetatable(L, -2);
-        for (size_t i = 0; i < arr->size(); ++i) {
-            push_json(L, (*arr)[i]);
-            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-        }
-    } else if (const auto* obj = std::get_if<json::JsonObject>(&value.v)) {
-        lua_createtable(L, 0, static_cast<int>(obj->size()));
-        for (const auto& [key, field] : *obj) {
-            lua_pushlstring(L, key.data(), key.size());
-            push_json(L, field);
-            lua_rawset(L, -3);
-        }
-    } else {
-        lua_pushlightuserdata(L, &null_value);
-    }
-}
 
 int lua_json_decode(lua_State* L) {
     size_t size = 0;
@@ -58,7 +19,7 @@ int lua_json_decode(lua_State* L) {
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
     json::JsonVal value;
     std::string error;
-    if (!json::MiniJsonParser(text).parse(value, &error) || !lua_checkstack(L, 72)) {
+    if (!json::MiniJsonParser(text).parse(value, &error) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
         lua_pushnil(L);
         if (error.empty()) error = "Invalid JSON";
         lua_pushlstring(L, error.data(), error.size());
@@ -68,108 +29,97 @@ int lua_json_decode(lua_State* L) {
     return 1;
 }
 
-void encode_string(std::string_view value, std::string& out) {
-    json::serialize_string(value, out);
-}
-
-bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
-    if (depth > 32 || out.size() >= kMaxJsonBytes) return false;
-    const int index = lua_absindex(L, value);
-    switch (lua_type(L, index)) {
-        case LUA_TNIL: out += "null"; return true;
-        case LUA_TBOOLEAN: out += lua_toboolean(L, index) ? "true" : "false"; return true;
-        case LUA_TLIGHTUSERDATA:
-            if (lua_touserdata(L, index) != &null_value) return false;
-            out += "null";
-            return true;
-        case LUA_TNUMBER: {
-            char buffer[64]{};
-            const auto n = lua_tonumber(L, index);
-            if (!std::isfinite(n)) return false;
-            if (lua_isinteger(L, index)) {
-                const auto result =
-                    std::to_chars(buffer, buffer + sizeof(buffer), lua_tointeger(L, index));
-                if (result.ec != std::errc{}) return false;
-                out.append(buffer, result.ptr);
-            } else {
-                const int len =
-                    std::snprintf(buffer, sizeof(buffer), "%.17g", static_cast<double>(n));
-                if (len <= 0 || static_cast<size_t>(len) >= sizeof(buffer)) return false;
-                for (int i = 0; i < len; ++i) {
-                    if (buffer[i] == ',') buffer[i] = '.';
-                }
-                out.append(buffer, static_cast<size_t>(len));
-            }
-            return true;
-        }
-        case LUA_TSTRING: {
-            size_t size = 0;
-            const char* data = lua_tolstring(L, index, &size);
-            if (size > kMaxJsonBytes - out.size()) return false;
-            encode_string({data, size}, out);
-            return true;
-        }
-        case LUA_TTABLE: break;
-        default: return false;
-    }
-
-    const auto length = static_cast<lua_Integer>(lua_rawlen(L, index));
-    bool array = false;
-    if (lua_getmetatable(L, index)) {
-        luaL_getmetatable(L, kArrayTag);
-        array = lua_rawequal(L, -1, -2);
-        lua_pop(L, 2);
-    }
-    array = array || length > 0;
-    if (array) {
-        lua_Integer count = 0;
-        lua_pushnil(L);
-        while (lua_next(L, index)) {
-            if (!lua_isinteger(L, -2) || lua_tointeger(L, -2) < 1 || lua_tointeger(L, -2) > length) {
-                return false;
-            }
-            ++count;
-            lua_pop(L, 1);
-        }
-        if (count != length) return false;
-        out.push_back('[');
-        for (lua_Integer i = 1; i <= length; ++i) {
-            if (i > 1) out.push_back(',');
-            lua_rawgeti(L, index, i);
-            if (!encode_value(L, -1, out, depth + 1)) return false;
-            lua_pop(L, 1);
-        }
-        out.push_back(']');
-    } else {
-        out.push_back('{');
-        bool first = true;
-        lua_pushnil(L);
-        while (lua_next(L, index)) {
-            if (lua_type(L, -2) != LUA_TSTRING) return false;
-            if (!first) out.push_back(',');
-            if (!encode_value(L, -2, out, depth + 1)) return false;
-            out.push_back(':');
-            if (!encode_value(L, -1, out, depth + 1)) return false;
-            lua_pop(L, 1);
-            first = false;
-        }
-        out.push_back('}');
-    }
-    return true;
-}
-
 int lua_json_encode(lua_State* L) {
     luaL_checkany(L, 1);
-    const int top = lua_gettop(L);
     std::string text;
-    if (lua_checkstack(L, 72) && encode_value(L, 1, text, 0) && text.size() <= kMaxJsonBytes) {
+    if (encode_json(L, 1, text)) {
         lua_pushlstring(L, text.data(), text.size());
         return 1;
     }
-    lua_settop(L, top);
     lua_pushnil(L);
     lua_pushliteral(L, "Expected a JSON-compatible value within 2 MiB and 32 levels");
     return 2;
+}
+
+uint32_t signature_hash(lua_State* L, int opts_index) {
+    if (lua_isnoneornil(L, opts_index)) return 0;
+    luaL_checktype(L, opts_index, LUA_TTABLE);
+    lua_getfield(L, opts_index, "signature_hash");
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return 0; }
+    const auto hash = luaL_checkinteger(L, -1);
+    luaL_argcheck(L, hash >= 0 && hash <= UINT32_MAX, opts_index, "invalid signature_hash");
+    lua_pop(L, 1);
+    return static_cast<uint32_t>(hash);
+}
+
+int dispatch_error(lua_State* L, const char* error) {
+    lua_pushnil(L);
+    lua_pushstring(L, error);
+    return 2;
+}
+
+int lua_dispatch_register(lua_State* L) {
+    size_t channel_size = 0;
+    const char* channel = luaL_checklstring(L, 1, &channel_size);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const uint32_t hash = signature_hash(L, 3);
+    auto* host = get_host(L);
+    auto* bus = host ? host->mod_bus() : nullptr;
+    if (!bus) { lua_pushboolean(L, 0); return 1; }
+    const std::string owner = caller_mod_id(L);
+    auto guard = retain_lua_ref(L, host, 2);
+    const uint64_t handle = bus->register_dispatch(owner, {channel, channel_size}, hash,
+        [host, owner, guard](std::string_view request, std::string& response) {
+            std::lock_guard lock(host->vm_mutex());
+            auto* vm = host->vm_state();
+            if (!vm || host->vm_token() != guard->vm_token.lock()) return ARK_DISPATCH_NOT_FOUND;
+            json::JsonVal payload;
+            if (!json::MiniJsonParser(request).parse(payload) || !lua_checkstack(vm, kJsonDecodeStackSlots)) {
+                return ARK_DISPATCH_INVALID_ARGUMENT;
+            }
+            const int top = lua_gettop(vm);
+            LuaScriptHost::ScopedModExecution exec(host, owner, "lua.dispatch");
+            lua_rawgeti(vm, LUA_REGISTRYINDEX, guard->ref);
+            push_json(vm, payload);
+            host->reset_watchdog();
+            const bool called = lua_pcall(vm, 1, 1, 0) == LUA_OK;
+            const bool encoded = called && encode_json(vm, -1, response);
+            if (!encoded) exec.mark_error();
+            lua_settop(vm, top);
+            return encoded ? ARK_DISPATCH_OK : ARK_DISPATCH_HANDLER_ERROR;
+        });
+    if (handle) host->mod_interop().track_dispatch(owner, handle);
+    lua_pushboolean(L, handle != 0);
+    return 1;
+}
+
+int lua_dispatch_call(lua_State* L) {
+    size_t channel_size = 0;
+    const char* channel = luaL_checklstring(L, 1, &channel_size);
+    luaL_checkany(L, 2);
+    const uint32_t hash = signature_hash(L, 3);
+    auto* host = get_host(L);
+    auto* bus = host ? host->mod_bus() : nullptr;
+    if (!bus) return dispatch_error(L, "handler_not_found");
+
+    std::string request;
+    if (!encode_json(L, 2, request)) return dispatch_error(L, "invalid_payload");
+    std::string response;
+    switch (bus->call_dispatch({channel, channel_size}, hash, request, response)) {
+        case ARK_DISPATCH_OK: break;
+        case ARK_DISPATCH_NOT_FOUND: return dispatch_error(L, "handler_not_found");
+        case ARK_DISPATCH_SIGNATURE_MISMATCH: return dispatch_error(L, "signature_mismatch");
+        case ARK_DISPATCH_INVALID_ARGUMENT: return dispatch_error(L, "invalid_argument");
+        case ARK_DISPATCH_RECURSION_LIMIT: return dispatch_error(L, "recursion_limit");
+        default: return dispatch_error(L, "handler_error");
+    }
+    json::JsonVal value;
+    if (!json::MiniJsonParser(response).parse(value) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
+        return dispatch_error(L, "invalid_response");
+    }
+    if (value.is_null()) lua_pushnil(L);
+    else push_json(L, value);
+    return 1;
 }
 
 } // namespace
@@ -178,15 +128,12 @@ int lua_json_encode(lua_State* L) {
 
 void register_json(ILuaBindingRegistrar& reg) {
     idl_register_json(reg);
+    idl_register_dispatch(reg);
     reg.register_custom_namespace_hook("json", [](lua_State* L, int ark_idx) {
-        if (luaL_newmetatable(L, kArrayTag)) {
-            lua_pushliteral(L, "json array");
-            lua_setfield(L, -2, "__metatable");
-        }
-        lua_pop(L, 1);
+        initialize_json_array_tag(L);
         lua_getfield(L, ark_idx, "json");
         if (lua_istable(L, -1)) {
-            lua_pushlightuserdata(L, &null_value);
+            push_json(L, json::JsonVal{nullptr});
             lua_setfield(L, -2, "null");
         }
         lua_pop(L, 1);

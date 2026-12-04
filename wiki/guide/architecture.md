@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `2.0.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
+> 注：本项目处于 `2.1.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
 
 ## 一、四层单向依赖结构
 
@@ -10,7 +10,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  生态层：用户 Lua Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展 · C++ Mod  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (46 NS / 786 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (47 NS / 789 API) │ C-ABI v2.0 + ark_sdk_cpp │
 │              LuaScriptHost (Lua 5.4.7 纯 ANSI C)   │ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
@@ -97,7 +97,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（27 个文件，含 26 张接口表与 `ark_abi_assertions.h`） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（27 个文件，含 29 张接口表与 `ark_abi_assertions.h`） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
 | 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码与 ModBus 适配器 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |
 | 参考文档 | `docs/API_REFERENCE.md`、`docs/SDK_PARITY_REPORT.md` | 本 Wiki API 页面同样从该 IDL 同步生成 |

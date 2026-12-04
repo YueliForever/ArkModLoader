@@ -114,6 +114,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
             slots_[i].click_owner_mod_id.clear();
             slots_[i].native_click_id = 0;
             slots_[i].is_draw_node = false;
+            if (on_node_wrapped_) on_node_wrapped_(native_ptr);
             return make_handle(slots_[i].generation, i);
         }
     }
@@ -131,6 +132,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     s.is_draw_node = false;
     const uint32_t idx = static_cast<uint32_t>(slots_.size());
     slots_.push_back(std::move(s));
+    if (on_node_wrapped_) on_node_wrapped_(native_ptr);
     return make_handle(1, idx);
 }
 
@@ -778,6 +780,33 @@ void CocosBridge::invalidate_raw_node(void* raw_node) {
     }
 }
 
+void CocosBridge::on_native_node_destroyed(void* raw_node) {
+    std::vector<ArkNodeHandle> handles;
+    std::vector<uint64_t> click_ids;
+    NodeInvalidatedCallback callback;
+    {
+        std::lock_guard lock(mutex_);
+        callback = on_node_invalidated_;
+        for (uint32_t i = 0; i < slots_.size(); ++i) {
+            auto& slot = slots_[i];
+            if (!slot.alive || slot.native_ptr != raw_node) continue;
+            const auto handle = make_handle(slot.generation, i);
+            handles.push_back(handle);
+            if (slot.native_click_id) click_ids.push_back(slot.native_click_id);
+            bars_.erase(handle);
+            sliders_.erase(handle);
+            std::erase_if(persistent_overlays_, [handle](const auto& entry) { return entry.handle == handle; });
+            const auto next_generation = slot.generation + 1;
+            slot = {};
+            slot.generation = next_generation;
+        }
+    }
+    for (const auto id : click_ids) NativeClickRegistry::instance().remove(id);
+    if (callback) {
+        for (auto handle : handles) callback(handle, raw_node);
+    }
+}
+
 bool CocosBridge::update_parent_handle(ArkNodeHandle node, ArkNodeHandle new_parent) {
     ArkNodeHandle old_parent = kInvalidNodeHandle;
     {
@@ -799,6 +828,20 @@ bool CocosBridge::update_parent_handle(ArkNodeHandle node, ArkNodeHandle new_par
 void CocosBridge::set_children_changed_callback(ChildrenChangedCallback cb) {
     std::lock_guard lock(mutex_);
     on_children_changed_ = std::move(cb);
+}
+
+std::vector<void*> CocosBridge::live_nodes() const {
+    std::lock_guard lock(mutex_);
+    std::vector<void*> result;
+    for (const auto& slot : slots_) {
+        if (slot.alive && slot.native_ptr) result.push_back(slot.native_ptr);
+    }
+    return result;
+}
+
+void CocosBridge::set_node_wrapped_callback(std::function<void(void*)> cb) {
+    std::lock_guard lock(mutex_);
+    on_node_wrapped_ = std::move(cb);
 }
 
 void CocosBridge::set_node_invalidated_callback(NodeInvalidatedCallback cb) {
@@ -1102,10 +1145,12 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
     std::vector<void*> to_detach;
     std::vector<void*> to_release;
     std::vector<uint64_t> click_ids;
-    size_t invalidated = 0;
+    std::vector<std::pair<ArkNodeHandle, void*>> invalidated;
+    NodeInvalidatedCallback inv_cb;
 
     {
         std::lock_guard lock(mutex_);
+        inv_cb = on_node_invalidated_;
         if (active_scene_ptr_ == scene_ptr) {
             active_scene_ptr_ = nullptr;
             active_scene_root_ = kInvalidNodeHandle;
@@ -1141,6 +1186,7 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                     to_detach.push_back(s.native_ptr);
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                invalidated.emplace_back(h, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
                 s.native_ptr = nullptr;
@@ -1150,7 +1196,6 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                 s.click_owner_mod_id.clear();
                 s.is_draw_node = false;
                 ++s.generation;
-                ++invalidated;
             }
         }
     }
@@ -1159,18 +1204,21 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
         NativeClickRegistry::instance().remove(cid);
     }
 
+    if (inv_cb) {
+        for (const auto& [handle, raw] : invalidated) inv_cb(handle, raw);
+    }
     if (detach_from_parent && ops_) {
         for (void* ptr : to_detach) {
             ops_->remove_from_parent(ptr);
         }
     }
     for (void* retained : to_release) ops_->release_ref(retained);
-    if (logger_ && invalidated > 0) {
+    if (logger_ && !invalidated.empty()) {
         logger_->log(ARK_LOG_DEBUG, "CocosBridge",
                      "Scene cleanup detached " + std::to_string(to_detach.size()) +
-                         " mod node(s), invalidated " + std::to_string(invalidated) + " handle(s)");
+                         " mod node(s), invalidated " + std::to_string(invalidated.size()) + " handle(s)");
     }
-    return invalidated;
+    return invalidated.size();
 }
 
 ArkNodeHandle CocosBridge::create_label(std::string_view mod_id,
