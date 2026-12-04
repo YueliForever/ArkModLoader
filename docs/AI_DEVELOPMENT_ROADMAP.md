@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.2.0-alpha`。开发与验收记录见 WP-2.2.0（路线图中 `v2.2.0` 仅设 `WP-2.2.0-A` 与 `WP-2.2.0-B` 两个工作包）。
+> **当前工作区**：`2.3.0-alpha`。`WP-2.3.0` 全部四个工作包（`WP-2.3.0-A` / `B` / `C` / `D`）已完成并验收，下一里程碑为 `v2.4.0`。
 
 ---
 
@@ -70,7 +70,7 @@ flowchart LR
     V150 --> V200["v2.0.0-alpha ✓<br/>双端统一 AOT 静态桥接<br/>ArkBind DSL + Schema v3"]
     V200 --> V210["v2.1.0-alpha ✓<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
     V210 --> V220["v2.2.0-alpha ✓<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
-    V220 --> V230["v2.3.0<br/>玩法事务闭环 · 2.5×保调<br/>搭档桥接 · 移动端纹理/帧预算"]
+    V220 --> V230["v2.3.0-alpha ✓<br/>玩法事务 · 2.5×保调 · 搭档桥接<br/>纹理/帧预算 · Lua内核破坏性瘦身"]
     V230 --> V240["v2.4.0<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
     V240 --> V250["v2.5.0<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
     V250 --> V300["v3.0.0<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
@@ -226,7 +226,7 @@ flowchart LR
 | **`v2.0.0`** | 双端统一 AOT 静态桥接 + `ArkBind` 声明式绑定编译链 | `WP-2.0.0-A`（Android ELF 离线 AOT 桥接）<br/>`WP-2.0.0-B`（`ArkBind` DSL 编译器与 Schema v3）<br/>`WP-2.0.0-C`（C-ABI 契约审计与 `ark:binding_meta`） | `1.5.0-alpha` 基线 | ELF 静态段强制 16KB 页对齐（`0x4000`）；`check_generated_artifacts.py` 新增第 10 项 `arkbind` 漂移门禁 |
 | **`v2.1.0`** | Shadow VTable 通用动态挂钩、节点 `m_fields` 与 `Event v2` | `WP-2.1.0-A`（签名分发式 Shadow VTable 引擎）<br/>`WP-2.1.0-B`（代次防 ABA 节点 `m_fields` 容器）<br/>`WP-2.1.0-C`（可拦截 `Event v2` 与零头文件 `Dispatch`） | `WP-2.0.0-B`（虚表长度与签名元数据） | 0 JIT / 0 RWX；`TypedEventBus` 热帧零分配且事件槽位仍满足 `<= kFastSlotCapacity(64)` |
 | **`v2.2.0`** | 薄机制内核转型、受控反射 (`ark.reflect`) 与 `ark_stdlib` 下沉 | `WP-2.2.0-A`（白名单/离线门控 `ark.reflect`）<br/>`WP-2.2.0-B`（`ark_stdlib` 内置标准库 + 内核业务冻结 + 6 示例升级） | `WP-2.0.0-B` + `WP-2.1.0-A/B/C` | DRM/IAP/成绩提交类编译期标记 `reflect(forbidden)`；任何写状态/虚表 Hook 强锁 `ARK_SANDBOX_OFFLINE` + `NOT SAVED`；内核模块数锁死 `<= 27` |
-| **`v2.3.0`** | 玩法/练习/搭档深度闭环与移动端视觉内存治理 | `WP-2.3.0-A`（资格快照、可确认预览事务、严格 A/B 与 `2.50×` 保调）<br/>`WP-2.3.0-B`（搭档世界步数倍率契约与合规原生展示桥接）<br/>`WP-2.3.0-C`（图集纹理 LRU/GC 与 120Hz 帧预算监控面板） | `WP-2.1.0-C` + `WP-2.2.0-A/B` | 官方曲库/成绩/觉醒归属零侵入；练习变更一旦发生即不可逆锁存 `NOT SAVED`；解决 [SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md](SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md) 遗留项 |
+| **`v2.3.0`** | 玩法/练习/搭档深度闭环、移动端视觉内存治理与 Lua 内核破坏性瘦身 | `WP-2.3.0-A`（资格快照、可确认预览事务、严格 A/B 与 `2.50×` 保调）<br/>`WP-2.3.0-B`（搭档世界步数倍率契约与合规原生展示桥接）<br/>`WP-2.3.0-C`（图集纹理 LRU/GC 与 120Hz 帧预算监控面板）<br/>`WP-2.3.0-D`（Lua 内核破坏性瘦身与冗余代码山清理） | `WP-2.1.0-C` + `WP-2.2.0-A/B` | 官方曲库/成绩/觉醒归属零侵入；练习变更一旦发生即不可逆锁存 `NOT SAVED`；果断移除被新机制取代的冗余 Lua 命名空间、魔术场景代理与重复胶水，同步重构失效代码与文档并收紧静态门禁上限 |
 | **`v2.4.0`** | 开发者工具链 2.0、真机无线热调试与重定位 2.0 | `WP-2.4.0-A`（`ark dev` 监听推送、远程 UI Tree/Layout Inspector 与 DAP 2.0）<br/>`WP-2.4.0-B`（`ArkBind` 语义指纹重定位 2.0 与合成变异测试库）<br/>`WP-2.4.0-C`（Ed25519 多公钥轮换/吊销与诊断包 2.0） | `WP-2.0.0-B` + `WP-2.1.0-C` | IPC 强制 256-bit 恒定时间配对令牌 + `dev` 作用域隔离；重定位歧义项零静默误判（必标 `disabled: true`） |
 | **`v2.5.0`** | 内嵌纯解释态 WebAssembly（W^X 安全）高算力扩展层 | `WP-2.5.0-A`（无 JIT/AOT Wasm 宿主与燃料/内存/Trap 隔离）<br/>`WP-2.5.0-B`（IDL 单源 Wasm Host Imports + C++20/Rust Guest SDK + Lua/Wasm 混合 Mod）<br/>`WP-2.5.0-C`（`ark` CLI Wasm 构建链、示例基准与 `fuzz_wasm_module`） | `WP-2.1.0-C` + `WP-2.2.0-A` + `WP-2.4.0-A` | 严格禁止 Wasm JIT/AOT 与任何 `PROT_EXEC` 分配；线性内存硬上限防 iOS Jetsam；`third_party/SBOM.json` + `.gitattributes` 字节锁绿 |
 
@@ -435,9 +435,24 @@ flowchart LR
 
 ---
 
-### Milestone `v2.3.0`：玩法/练习/搭档深度闭环与移动端视觉内存治理
-- **定位与目标**：直接解决 [SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md](SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md) 中已识别的高价值实际痛点，并补齐高刷全面屏手机上的纹理内存与帧耗时治理。
+### Milestone `v2.3.0`：玩法/练习/搭档深度闭环、移动端视觉内存治理与 Lua 内核破坏性瘦身
+- **定位与目标**：直接解决 [SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md](SIX_CHARACTERS_LUA_MOD_FEASIBILITY.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md) 中已识别的高价值实际痛点，补齐高刷全面屏手机上的纹理内存与帧耗时治理，并在早期开发阶段执行一次彻底的 Lua 内核破坏性瘦身。
 - **前置依赖**：`WP-2.1.0-C` + `WP-2.2.0-A/B`。
+
+#### 2026-12-03 工作区记录（`2.3.0-alpha`）
+
+| 工作包 | 实现与范围 |
+| --- | --- |
+| WP-2.3.0-A | `ArkGameplayAPI` 升级至 v1.6（`get_eligibility`、`execute_preview_transaction`、`cancel_preview`、`prepare_segment_strict`）；实现只读 `GameplayEligibilitySnapshot`、基于 `(preview_id, scene_generation, chart_revision)` 的可确认暂停预览事务与原子回滚（不可逆锁存 `NOT SAVED`）、原地 A/B 严格截断（含跨 A/B 长条与低 FPS 越界运行时门控），以及 `0.25×–2.50×` 双级 PitchShift DSP 级联与 Stage-2 失败原子回滚至 `2.00×`（`ark.audio.get_rate_status()` 诊断码 `pitch_dsp_stage2_failed`）。`examples/ark.practice` 同步升级。 |
+| WP-2.3.0-B | `ArkPartnerSkillAPI` 升级至 v1.1（`get_active_world_step_multiplier`、`get_display_override`、`get_selected_custom_display`、`ArkPartnerDisplayInfo`）；`ark.world` 仅在 `ARK_SANDBOX_OFFLINE` 自定义世界地图结算中按需经 ModBus 应用搭档世界步数倍率（标准模式/无激活技能/卸载后严格为 `1.0×`）；`bindings/arkbind/ui_game.arkbind` 补齐搭档/选曲只读反射元数据（`UserData`/`ScorePolicy`/`HttpClient` 保持 `reflect(forbidden)`）；`UiTreeService` 注入 `ark:partner/*` 语义 ID，原生标签桥接支持 `display_name`/`flavor_quote`/`skill_description` 与离线专属自定义三维数值，卸载/切换模式/场景退出时 100% 还原原文本。 |
+| WP-2.3.0-C | `CocosBridge` 按 Mod 追踪图集与独立贴图估算 RGBA8888 显存及活跃引用计数、支持 64 MiB 软预算 LRU 淘汰与场景退出/Mod 卸载自动调用 `TextureCache::removeUnusedTextures()`；`ArkUiTreeAPI` 升级至 v1.5 新增句柄文本/查找与纹理治理方法；`ModResourceMetrics` 新增 `last_frame_time_us` / `frame_budget_overruns`（单 Mod `> 2.0 ms` 触发 `ark.perf.frame_budget_overrun:<mod_id>` `TraceMarker`）；内置管理器新增 `ui/perf_monitor.lua` 120Hz 性能与显存监控浮窗及工具箱纹理清理入口。 |
+| WP-2.3.0-D | 破坏性拆除废弃 `ark.anim.*`（15 函数）、重复 `ark.mod_settings.*`（28 函数，统一至单轨 `ark.settings.*`）、遗留 `ark.mods.*`（9 函数 + `mods_lua_bind.cpp`）、10 个顶层魔术场景代理对象（24 闭包代理）+ 4 个历史场景别名 + `ark.Now` + `ark.scenes.{bind,pop}` + `LuaSceneRoleSpec`；消除 `ipc_lua_bind.cpp` 重复 JSON 编解码与工作区确认死代码（`partners`/`modes`/`history_service`/`song_select_service`）。手写 Lua 编组代码由 `8,196 LOC` 降至 `7,101 LOC`（`audit_sdk_static.py` 门禁收紧至 `<= 7,500`），Lua SDK 收敛至 45 命名空间 / 760 函数，全量示例/内置管理器/标准库/CTest 同步重构。 |
+
+验收记录（2026-12-03）
+
+- Windows `host-win64` 全量构建与 CTest 177/177 项通过（含 WP-2.3.0 新增 7 项资格/预览事务/2.50×保调/搭档步数与展示还原/纹理显存 LRU 与自动 GC/120Hz 帧预算与浮窗专项回归），`host-win64-kernel` 精简内核构建与 4/4 项测试通过。
+- `audit_sdk_static.py` 5/5 域 0 失败（手写 Lua 编组 `7,101 LOC <= 7,500`、内核模块冻结 `27 <= 27`、反射编译期红线全绿）、`check_generated_artifacts.py` 11/11 项门禁全通过、Python 工具单测 31/31 项全通过、Wiki VitePress (`2.3.0-alpha`) 构建通过。
+- `android-arm64` 与 `ios-arm64-cross` 交叉编译及双端 `ark_patcher.py verify-loader` 校验通过（真机实测标为待验证）。
 
 #### `WP-2.3.0-A`：玩法资格快照、可确认预览事务、严格 A/B 区间与 `2.50×` 保调管线
 - **涉及文件**：[gameplay_timing_service.cpp](../runtime/gameplay_service/gameplay_timing_service.cpp)、[gameplay_seek.cpp](../runtime/gameplay_service/gameplay_seek.cpp)、[gameplay_chart.cpp](../runtime/gameplay_service/gameplay_chart.cpp)、[fmod_audio_service.cpp](../runtime/audio_service/fmod_audio_service.cpp)、[sdk/idl/gameplay.yaml](../sdk/idl/gameplay.yaml)、[sdk/idl/lua_services.yaml](../sdk/idl/lua_services.yaml)。
@@ -459,6 +474,16 @@ flowchart LR
 - **实现要求**：
   - 为每个 Mod 的图集/贴图加载记录估算显存占用与活跃纹理数，在场景切换与 Mod 卸载时主动释放未引用精灵帧缓存（降低 iOS Jetsam 与 Android LMK 杀后台风险）；
   - 在内置管理器工具箱新增轻量性能监控浮窗（复用 `mod_metrics` + `TraceMarker`），按 120Hz（8.33 ms/帧）给出单 Mod 帧回调超预算（`> 2.0 ms`）实时告警。
+
+#### `WP-2.3.0-D`：Lua 内核破坏性瘦身与冗余代码山清理
+- **涉及文件**：`runtime/lua_projection/*`、`runtime/script_host/*`、`sdk/idl/{core,live_art,lua_services,ui_tree}.yaml`、`extensions/{live_art,modes,partners,story,world}/*`、`runtime/{history_service,song_select_service}/*`、`examples/*`、`mods_builtin/ark.mod_manager/*`、`runtime/lua_stdlib/*`、`tests/*`、`tools/audit_sdk_static.py`。
+- **实现要求（严格遵循破坏性更新原则：用更优新机制替代旧包袱，同步重构所有受影响代码、测试与文档）**：
+  1. **拆除已废弃 `ark.anim.*` 别名命名空间**：彻底移除 `live_art.yaml` 与 `extensions/live_art` 中的 15 个废弃 `ark.anim.*` 函数，统一收归 `ark.live_art.*`。
+  2. **破坏性瘦身 `scenes_lua_bind.cpp` 与 `LuaSceneRegistry`**：移除 10 个顶层魔术场景代理对象（`ark.GameScene`/`ark.SongSelect`/`ark.Results` 等 24 个重复 `SceneObject` 属性闭包代理）、4 个顶层历史别名（`StartScene`/`MainMenuScene`/`SongSelectScene`/`NormalGameResultScene`）、`ark.Now`、`ark.scenes.bind`/`pop`、扩展 `LuaSceneRoleSpec` 桥接以及 `LuaSandboxEnv` 的每 Mod 场景延迟物化钩子；精简 `ark.scenes` 仅保留核心场景栈与自定义场景原语（`current`/`of`/`list`/`register_type`/`unregister_type`/`list_types`/`open`/`close`/`return_to_start`/`purge_caches`），业务数据统一走直连域 API（`ark.game.*`/`ark.song_select.*`/`ark.results.*`/`ark.ui.get_by_id`/`ark.reflect.*`）。
+  3. **统一 `ark.settings` 与 `ark.mod_settings`**：彻底删除重复的 28 函数 `ark.mod_settings.*` 命名空间与双轨同步样板，将配置面板与声明式/命令式 Mod 设置统一收口至单一 `ark.settings.*`（默认面向当前 Mod 作用域并支持可选 `mod_id` 及 `"@native"` 原生设置页目标），清除 6 个 `examples/` 中全部冗余双向同步胶水。
+  4. **移除被 `ark.dispatch` / `ark.events` / `ark.manager` / 沙盒 `require()` 取代的 `ark.mods.*` 遗留命名空间**：删除 `mods_lua_bind.cpp` 及 `LuaModInteropRegistry` 中冗余的全局表导出与独立事件总线，仅保留 `ark.dispatch` 端点生命周期追踪。
+  5. **消灭重复 JSON 编解码与工作区死代码**：清除 `ipc_lua_bind.cpp` 与 `mods_lua_bind.cpp` 各自手写的重复 JSON↔Lua 编解码器，复用单一 `lua_json_codec`；同步清理工作区审查中确认的无效死代码（`partners` 空 `BackgroundCharacter` 回调与非必要前置键、`modes` 空 `on_results_enter`、`history_service` 死 `escape_field`、`song_select_service` 死 `read_song_id_from_ptr`）。
+  6. **收紧静态门禁并重构测试与文档**：大幅下调 `tools/audit_sdk_static.py` 手写 Lua 编组 LOC 上限，同步升级 `examples/`、`mods_builtin/`、`runtime/lua_stdlib/`、受影响 CTest 与 Wiki/README/API 文档。
 
 ---
 
@@ -536,7 +561,7 @@ flowchart LR
 
 ## 2.6 开发启动指引
 
-当前开发版为 `2.2.0-alpha`。下一里程碑按 `WP-2.3.0-A`、`WP-2.3.0-B`、`WP-2.3.0-C` 推进玩法资格快照/预览事务/2.50×保调、搭档世界步数契约桥接与移动端纹理内存/120Hz 帧预算治理。
+当前开发版为 `2.3.0-alpha`。`WP-2.3.0`（A/B/C/D）已全部交付，下一里程碑按 `WP-2.4.0-A`、`WP-2.4.0-B`、`WP-2.4.0-C` 推进 `ark dev` 无线实时热重载与远程 Inspector、基于 `ArkBind` 语义指纹的跨版本重定位 2.0，以及 Ed25519 多公钥轮换与诊断包 2.0。
 
 ### `v2.0.0` 历史落地顺序
 

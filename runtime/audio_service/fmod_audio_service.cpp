@@ -703,6 +703,10 @@ void FmodAudioService::forget_song() {
     pitch_dsp_channel_.store(nullptr, std::memory_order_release);
     pitch_dsp_.store(nullptr, std::memory_order_release);
     pitch_dsp_stage2_.store(nullptr, std::memory_order_release);
+    last_pitch_dsp_stages_.store(0, std::memory_order_release);
+    rate_fallback_active_.store(false, std::memory_order_release);
+    std::lock_guard lock(rate_diag_mutex_);
+    last_rate_diag_code_.clear();
 }
 
 void FmodAudioService::invalidate_channel() {
@@ -738,22 +742,36 @@ void FmodAudioService::set_pitch_preserve(bool enabled) noexcept {
     applied_rate_.store(-1.0f, std::memory_order_release);
 }
 
+AudioRateStatus FmodAudioService::rate_status() const {
+    AudioRateStatus st{};
+    st.requested_rate = requested_rate_.load(std::memory_order_acquire);
+    st.applied_rate = effective_song_rate();
+    st.pitch_dsp_stages = last_pitch_dsp_stages_.load(std::memory_order_acquire);
+    st.pitch_preserve = pitch_preserve_.load(std::memory_order_acquire);
+    st.fallback_active = rate_fallback_active_.load(std::memory_order_acquire);
+    std::lock_guard lock(rate_diag_mutex_);
+    st.diagnostic_code = last_rate_diag_code_;
+    return st;
+}
+
 int FmodAudioService::compute_pitch_dsp_stages(float rate,
                                                float& out_stage1,
                                                float& out_stage2) noexcept {
     out_stage1 = 1.0f;
     out_stage2 = 1.0f;
     if (!std::isfinite(rate) || rate <= 0.0f) return 0;
-    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
     if (std::fabs(clamped - 1.0f) < 1e-4f) {
         return 0;
     }
     const float total_pitch = 1.0f / clamped;
-    if (total_pitch <= 2.0f + 1e-4f) {
+    // FMOD PitchShift DSP clamps pitch strictly to [0.5, 2.0].
+    // Rates in [0.50, 2.00] need 1 stage; rates in [0.25, 0.50) or (2.00, 2.50] cascade 2 equal sqrt stages.
+    if (total_pitch >= 0.5f - 1e-4f && total_pitch <= 2.0f + 1e-4f) {
         out_stage1 = std::clamp(total_pitch, 0.5f, 2.0f);
         return 1;
     }
-    const float per_stage = std::clamp(std::sqrt(total_pitch), 1.0f, 2.0f);
+    const float per_stage = std::clamp(std::sqrt(total_pitch), 0.5f, 2.0f);
     out_stage1 = per_stage;
     out_stage2 = per_stage;
     return 2;
@@ -761,7 +779,8 @@ int FmodAudioService::compute_pitch_dsp_stages(float rate,
 
 void FmodAudioService::set_desired_song_rate(float rate) {
     if (!std::isfinite(rate) || rate <= 0.0f) return;
-    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
+    requested_rate_.store(clamped, std::memory_order_release);
     const auto previous = desired_song_rate_.exchange(clamped, std::memory_order_acq_rel);
     if (sync_active_song_rate() && previous != clamped && schedule_sfx_hook_) {
         if (auto* provider = resolve_audio_provider()) {
@@ -922,13 +941,15 @@ void* FmodAudioService::resolve_channel(void* channel_or_group) {
 bool FmodAudioService::set_rate(void* channel_or_group, float rate) {
     ensure_symbols_resolved();
     if (!ready() || !channel_or_group || !std::isfinite(rate) || rate <= 0.0f) return false;
-    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
+    requested_rate_.store(clamped, std::memory_order_release);
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         void* ch = resolve_channel(channel_or_group);
         if (!ch) return false;
 
-        if (std::fabs(applied_rate_.load(std::memory_order_acquire) - clamped) < 1e-4f) {
+        if (std::fabs(applied_rate_.load(std::memory_order_acquire) - clamped) < 1e-4f &&
+            !rate_fallback_active_.load(std::memory_order_acquire)) {
             return true; // Idempotent fast path (only after confirming live channel handle unchanged)
         }
 
@@ -983,7 +1004,41 @@ bool FmodAudioService::set_rate(void* channel_or_group, float rate) {
         }
 
         const float rendered_rate = bgm_override_rate_.load(std::memory_order_acquire);
-        (void)apply_pitch_dsp_if_enabled(ch, clamped / rendered_rate);
+        const float dsp_rate = clamped / rendered_rate;
+        float s1 = 1.0f, s2 = 1.0f;
+        const int needed_stages = pitch_preserve_.load(std::memory_order_acquire)
+            ? compute_pitch_dsp_stages(dsp_rate, s1, s2) : 0;
+        const bool dsp_ok = apply_pitch_dsp_if_enabled(ch, dsp_rate);
+        if (!dsp_ok && pitch_preserve_.load(std::memory_order_acquire) && dsp_rate > 2.0f + 1e-4f) {
+            // Dual-stage PitchShift DSP failed for 2.01x-2.50x: safely roll back to 2.00x (1-stage 0.5x pitch).
+            detach_pitch_dsp_slot(ch, pitch_dsp_stage2_);
+            const float fallback_rate = std::clamp(2.0f * rendered_rate, kMinPlaybackRate, 2.0f);
+            (void)api_.channel_set_frequency(ch, base_hz * fallback_rate);
+            const bool fb_dsp_ok = apply_pitch_dsp_if_enabled(ch, fallback_rate / rendered_rate);
+            applied_rate_.store(fallback_rate, std::memory_order_release);
+            desired_song_rate_.store(fallback_rate, std::memory_order_release);
+            last_pitch_dsp_stages_.store(fb_dsp_ok ? 1 : 0, std::memory_order_release);
+            rate_fallback_active_.store(true, std::memory_order_release);
+            {
+                std::lock_guard lock(rate_diag_mutex_);
+                last_rate_diag_code_ = "pitch_dsp_stage2_failed";
+            }
+            if (logger_) {
+                char buf[192];
+                std::snprintf(buf, sizeof(buf),
+                              "set_rate(%.2f): dual-stage PitchShift DSP failed, rolled back safely to %.2fx",
+                              clamped, fallback_rate);
+                logger_->log(ARK_LOG_WARN, "FmodAudio", buf);
+            }
+            return false;
+        }
+
+        last_pitch_dsp_stages_.store(dsp_ok ? needed_stages : 0, std::memory_order_release);
+        rate_fallback_active_.store(false, std::memory_order_release);
+        {
+            std::lock_guard lock(rate_diag_mutex_);
+            last_rate_diag_code_.clear();
+        }
         applied_rate_.store(clamped, std::memory_order_release);
         if (logger_ && diag_rate_logs_.fetch_add(1, std::memory_order_relaxed) < 32) {
             char buf[160];
@@ -1699,7 +1754,7 @@ bool FmodAudioService::set_bgm_source_override(std::string_view owner_mod_id,
     const bool valid_id = !song_id.empty() && song_id.size() <= 128 &&
         song_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
     if (owner_mod_id.empty() || !valid_id || difficulty < -1 || difficulty > 4 ||
-        !std::isfinite(rate) || rate < 0.25f || rate > 2.0f) {
+        !std::isfinite(rate) || rate < kMinPlaybackRate || rate > kMaxPlaybackRate) {
         return false;
     }
     const int32_t rate_millis = static_cast<int32_t>(std::lround(rate * 1000.0f));

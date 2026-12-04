@@ -190,7 +190,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
                 M.open_panel(true, saved_scroll, cur_root)
             end
         end
-        local ok = ark.mod_settings.open_config(mod_id, cur_root, mod_name, reopen_after_cfg)
+        local ok = ark.settings.open_config(mod_id, cur_root, mod_name, reopen_after_cfg)
         if not ok then
             state.status_text = "无法打开 " .. mod_name .. " 配置界面"
             reopen_after_cfg()

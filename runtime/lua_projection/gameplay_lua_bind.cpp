@@ -577,6 +577,60 @@ int lua_game_read_track_touches(lua_State* L) {
     return 1;
 }
 
+int lua_game_preview_seek(lua_State* L) {
+    auto* host = get_host(L);
+    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    PreviewSeekRequest req{};
+    if (lua_istable(L, 1)) {
+        req.target_ms = lua_bind::int_field(L, 1, "target_ms", 0);
+        lua_getfield(L, 1, "preview_id");
+        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.preview_id = static_cast<uint64_t>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "scene_generation");
+        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.expected_scene_generation = static_cast<uint64_t>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "chart_revision");
+        if (lua_isnumber(L, -1) && lua_tointeger(L, -1) > 0) req.expected_chart_revision = static_cast<uint64_t>(lua_tointeger(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "keep_audio_paused");
+        if (!lua_isnil(L, -1)) req.keep_audio_paused = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+        lua_getfield(L, 1, "reset_notes");
+        if (!lua_isnil(L, -1)) req.reset_notes = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    } else {
+        req.target_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
+        if (lua_isnumber(L, 2) && lua_tointeger(L, 2) > 0) req.preview_id = static_cast<uint64_t>(lua_tointeger(L, 2));
+    }
+    PreviewSeekResult res{};
+    if (game) {
+        res = game->execute_preview_transaction(req);
+    } else {
+        res.error_code = "unavailable";
+        res.error = "GameplayPort unavailable";
+    }
+    encode_preview_seek_result(L, res);
+    return 1;
+}
+
+int lua_game_cancel_preview(lua_State* L) {
+    auto* host = get_host(L);
+    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    std::optional<int32_t> restore_ms;
+    if (!lua_isnoneornil(L, 1)) {
+        restore_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
+    }
+    PreviewSeekResult res{};
+    if (game) {
+        res = game->cancel_preview(restore_ms);
+    } else {
+        res.error_code = "unavailable";
+        res.error = "GameplayPort unavailable";
+    }
+    encode_preview_seek_result(L, res);
+    return 1;
+}
+
 namespace lua_bind {
 
 void register_game(ILuaBindingRegistrar& reg) {

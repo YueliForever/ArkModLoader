@@ -544,15 +544,16 @@ end
 
 ark.events.on_scene_enter(function(name, root)
     if name == "NormalGameResultScene" or name == "CourseGameResultScene" or name == "WorldGameResultScene" then
-        if pending_after_result and ark.Results and ark.Results.Result and ark.Results.Result.valid then
+        local last_run = ark.results and ark.results.get_last_run and ark.results.get_last_run()
+        if pending_after_result and last_run then
             pending_after_result.result = pending_after_result.result or {
-                score = ark.Results.Result.score,
-                max_combo = ark.Results.Result.max_combo,
-                pure = ark.Results.Result.pure,
-                far = ark.Results.Result.far,
-                lost = ark.Results.Result.lost,
-                clear_type = ark.Results.Result.clear_type,
-                grade = ark.Results.Result.grade
+                score = last_run.score,
+                max_combo = last_run.max_combo,
+                pure = last_run.pure,
+                far = last_run.far,
+                lost = last_run.lost,
+                clear_type = last_run.clear_lamp,
+                grade = last_run.grade
             }
         end
         return

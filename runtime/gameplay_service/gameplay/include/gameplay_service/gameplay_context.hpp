@@ -222,6 +222,11 @@ public:
                                 bool draw_ground_lanes = true) const;
 
     /* Gameplay preview controls run on the game thread for the attached scene. */
+    [[nodiscard]] uint64_t scene_generation() const noexcept override;
+    [[nodiscard]] GameplayEligibilitySnapshot get_eligibility() const override;
+    void set_session_mode_override_for_test(std::optional<GameplaySessionMode> mode);
+    PreviewSeekResult execute_preview_transaction(const PreviewSeekRequest& req) override;
+    PreviewSeekResult cancel_preview(std::optional<int32_t> restore_ms = std::nullopt) override;
     bool seek_to_ms(int32_t target_ms, bool reset_notes = true, bool reset_score = false) override;
     bool prepare_segment(int32_t start_ms, PrepareSegmentOptions opts = {}) override;
     [[nodiscard]] static int32_t compute_segment_lead_start_ms(int32_t start_ms,
@@ -386,7 +391,14 @@ private:
     SandboxLauncherFn sandbox_launcher_;
 
     /* live chart edit & decoupled speed state */
+    uint64_t scene_generation_ = 0;
     uint64_t chart_revision_ = 0;
+    std::optional<GameplaySessionMode> test_session_mode_override_;
+    bool preview_active_ = false;
+    int32_t preview_return_ms_ = 0;
+    int32_t preview_last_settled_ms_ = 0;
+    uint64_t preview_latest_id_ = 0;
+    bool preview_was_frozen_ = false;
     std::thread::id gameplay_thread_;
     struct TrackLane {
         uint64_t handle;

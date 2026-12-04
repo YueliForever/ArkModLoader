@@ -164,7 +164,6 @@ private:
     std::vector<NativeLuaNamespaceRecord> native_lua_namespaces_;
     std::unordered_map<ArkLuaCallbackRef, RetainedNativeLuaCallback> native_lua_callbacks_;
     uint64_t next_native_cb_handle_ = 1;
-    std::unordered_map<std::string, std::string> native_scene_role_owners_;
     std::unordered_map<std::string, std::string> native_hook_payload_owners_;
 };
 

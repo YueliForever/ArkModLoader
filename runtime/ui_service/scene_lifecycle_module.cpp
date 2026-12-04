@@ -72,6 +72,11 @@ public:
             };
             rs->register_lifecycle_ops(ops);
         }
+        if (cocos_bridge_) {
+            cocos_bridge_->set_texture_purge_callback([sl = scene_lifecycle_.get()]() {
+                return sl && sl->purge_texture_cache();
+            });
+        }
 
         scene_lifecycle_->add_pre_init_listener([this](std::string_view name, void* native_scene) {
             if (events_) {
@@ -112,6 +117,7 @@ public:
     }
 
     void shutdown() override {
+        if (cocos_bridge_) cocos_bridge_->set_texture_purge_callback({});
         events_ = nullptr;
         {
             std::lock_guard<std::mutex> lock(delegate_mutex_);

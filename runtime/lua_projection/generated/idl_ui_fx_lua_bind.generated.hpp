@@ -8,6 +8,8 @@ int lua_ui_register_drag_rect(lua_State* L);
 int lua_ui_create_button(lua_State* L);
 int lua_ui_create_native_button(lua_State* L);
 int lua_ui_fields(lua_State* L);
+int lua_ui_get_texture_stats(lua_State* L);
+int lua_ui_set_texture_memory_budget(lua_State* L);
 
 [[maybe_unused]] inline void encode_platform_key_event(lua_State* L, const PlatformKeyEvent& value) {
     lua_createtable(L, 0, 6);
@@ -945,6 +947,17 @@ static int lua_ui_destroy_persistent_overlay(lua_State* L) {
     return 1;
 }
 
+static int lua_ui_purge_unused_textures(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(service->purge_unused_textures()));
+    return 1;
+}
+
 static int lua_ui_create_slider(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
@@ -1420,6 +1433,9 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
         {"create_persistent_overlay", lua_ui_create_persistent_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string, opts?: table) -> integer?, string?", "1.1", "Create or update a cross-scene persistent overlay root retained across scene transitions", false, LuaApiStability::Stable},
         {"set_persistent_overlay_scenes", lua_ui_set_persistent_overlay_scenes, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string, scenes: string[]|'all') -> boolean", "1.1", "Update the scene visibility filter for a persistent overlay", false, LuaApiStability::Stable},
         {"destroy_persistent_overlay", lua_ui_destroy_persistent_overlay, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(overlay_id: string) -> boolean", "1.1", "Destroy a mod-owned persistent overlay container and all of its children", false, LuaApiStability::Stable},
+        {"get_texture_stats", lua_ui_get_texture_stats, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(mod_id?: string) -> table", "2.3", "Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown", false, LuaApiStability::Stable},
+        {"set_texture_memory_budget", lua_ui_set_texture_memory_budget, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(budget_bytes: integer) -> boolean", "2.3", "Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget", false, LuaApiStability::Stable},
+        {"purge_unused_textures", lua_ui_purge_unused_textures, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures", false, LuaApiStability::Stable},
         {"create_slider", lua_ui_create_slider, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?", "1.1", "Create an interactive DrawNode + TouchRouter slider widget", false, LuaApiStability::Stable},
         {"set_slider_value", lua_ui_set_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer, value: number) -> boolean", "1.1", "Set the current value of a slider widget and redraw its thumb/fill", false, LuaApiStability::Stable},
         {"get_slider_value", lua_ui_get_slider_value, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(slider_handle: integer) -> number?", "1.1", "Query the current value of a slider widget", false, LuaApiStability::Stable},

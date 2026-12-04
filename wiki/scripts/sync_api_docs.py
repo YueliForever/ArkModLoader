@@ -86,7 +86,7 @@ LUA_PAGE_GROUPS: List[Dict[str, Any]] = [
         "file": "lua-core-events.md",
         "title": "Lua SDK：核心、事件与场景",
         "intro": "涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。",
-        "namespaces": ["", "events", "scenes", "registry", "hooks", "mods", "dispatch", "reflect", "json"],
+        "namespaces": ["", "events", "scenes", "registry", "hooks", "dispatch", "reflect", "json"],
         "example": """```lua
 -- 查询加载器版本与宿主能力状态
 ark.log("info", "Loader version: " .. ark.get_version() .. ", build_id: " .. ark.get_build_id())
@@ -97,8 +97,10 @@ ark.events.on_scene_enter(function(scene_name, root)
     ark.log("info", "Entered " .. tostring(scene_name) .. " (root=" .. tostring(root) .. ")")
 end)
 
--- 跨 Mod 导出与调用接口
-ark.mods.export("my_api", { greet = function(name) return "Hi, " .. tostring(name) end })
+-- 跨 Mod 同步 Dispatch RPC
+ark.dispatch.register("my.mod:greet", function(req)
+    return { reply = "Hi, " .. tostring(req and req.name or "world") }
+end)
 ```""",
     },
     {
@@ -143,8 +145,8 @@ ark.log("info", "Loaded songs: " .. tostring(songs and #songs or 0))
     {
         "file": "lua-ui-graphics.md",
         "title": "Lua SDK：UI、图形特效与立绘",
-        "intro": "涵盖托管式 Cocos2d-x 节点与矢量 DrawNode（`ark.ui`）、`.csb` 拦截补丁（`ark.ui.csb`）、全场景树检查与改造（`ark.ui.tree`）、动态 GLSL 着色器与 3D 精灵四边形（`ark.gfx`）、帧驱动 Tween 动画（`ark.fx`）、动态立绘与 Sprite3D（`ark.live_art` / 兼容别名 `ark.anim`）、多 Mod 主题（`ark.theme`）与 `.mo` 本地化（`ark.i18n`）。",
-        "namespaces": ["ui", "ui.csb", "ui.tree", "gfx", "fx", "live_art", "anim", "theme", "i18n"],
+        "intro": "涵盖托管式 Cocos2d-x 节点与矢量 DrawNode（`ark.ui`）、`.csb` 拦截补丁（`ark.ui.csb`）、全场景树检查与改造（`ark.ui.tree`）、动态 GLSL 着色器与 3D 精灵四边形（`ark.gfx`）、帧驱动 Tween 动画（`ark.fx`）、动态立绘与 Sprite3D（`ark.live_art`）、多 Mod 主题（`ark.theme`）与 `.mo` 本地化（`ark.i18n`）。",
+        "namespaces": ["ui", "ui.csb", "ui.tree", "gfx", "fx", "live_art", "theme", "i18n"],
         "example": """```lua
 -- 在打歌 UILayer 上绘制自适应屏幕分辨率的矢量覆盖层
 ark.events.on_scene_enter(function(scene_name)
@@ -160,12 +162,12 @@ end)
     {
         "file": "lua-audio-storage.md",
         "title": "Lua SDK：音频、VFS 与存储设置",
-        "intro": "涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、原生设置页注入（`ark.settings`）、每 Mod 私人 2 级配置面板（`ark.mod_settings`）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。",
-        "namespaces": ["audio", "vfs", "storage", "settings", "mod_settings", "history", "profile"],
+        "intro": "涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、统一 Mod/原生配置系统（`ark.settings`，默认当前 Mod 作用域，支持可选 `mod_id` 及 `\"@native\"` 原生设置页）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。",
+        "namespaces": ["audio", "vfs", "storage", "settings", "history", "profile"],
         "example": """```lua
--- 注册每 Mod 私人 2 级配置项（自动出现在 Mod Manager「配置」界面）
-ark.mod_settings.add_category("general", "常规选项", 10)
-ark.mod_settings.add_slider("alpha", "general", "不透明度", "调整 HUD 透明度", 0.2, 1.0, 0.8)
+-- 统一 ark.settings 注册当前 Mod 私有 2 级配置项（自动出现在 Mod Manager「配置」界面）
+ark.settings.add_category("general", "常规选项", 10)
+ark.settings.add_slider("alpha", "general", "不透明度", "调整 HUD 透明度", 0.2, 1.0, 0.8)
 
 -- 注册 FMOD 特殊天键音效解析器
 ark.audio.add_sfx_resolver(function(raw_path)

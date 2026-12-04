@@ -1,5 +1,7 @@
 #include "script_host/lua_vm_core.hpp"
 
+#include "ark/core/trace_marker.hpp"
+
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/lua_script_host.hpp"
 
@@ -295,12 +297,19 @@ void LuaVmCore::end_mod_execution_locked(bool had_error) noexcept {
         if (frame.is_frame) {
             ++m.frame_callback_count;
             m.total_frame_time_us += elapsed_us;
+            m.last_frame_time_us = elapsed_us;
             if (elapsed_us > m.max_frame_time_us) m.max_frame_time_us = elapsed_us;
             const double frame_ms = static_cast<double>(frame.acc_ns) / 1000000.0;
             m.last_frame_time_ms = frame_ms;
             m.avg_frame_time_ms = (m.frame_callback_count == 1)
                                       ? frame_ms
                                       : (m.avg_frame_time_ms * 0.85 + frame_ms * 0.15);
+            if (elapsed_us > ModResourceMetrics::kFrameBudgetWarnUs) {
+                ++m.frame_budget_overruns;
+                if (core::TraceMarker::is_enabled()) {
+                    core::ScopedTraceSection overrun_trace("ark.perf.frame_budget_overrun", frame.mod_id);
+                }
+            }
         }
 
         if (!exec_stack_.empty()) {

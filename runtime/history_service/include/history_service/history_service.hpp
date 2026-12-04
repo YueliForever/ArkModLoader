@@ -53,7 +53,6 @@ public:
 
 private:
     static std::string make_key(std::string_view song_id, int32_t difficulty);
-    static std::string escape_field(std::string_view s);
     static std::string unescape_field(std::string_view s);
 
     std::string storage_path_;

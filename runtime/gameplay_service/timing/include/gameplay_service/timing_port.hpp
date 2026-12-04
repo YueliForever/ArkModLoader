@@ -1,5 +1,6 @@
 #pragma once
 
+#include <climits>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -38,6 +39,12 @@ public:
     [[nodiscard]] virtual bool preserve_scroll_speed() const noexcept = 0;
     virtual bool set_note_hide_before_ms(int32_t cutoff_ms) = 0;
     [[nodiscard]] virtual int32_t note_hide_before_ms() const noexcept = 0;
+    virtual bool set_note_hide_after_ms(int32_t cutoff_ms) {
+        (void)cutoff_ms;
+        return false;
+    }
+    [[nodiscard]] virtual int32_t note_hide_after_ms() const noexcept { return INT32_MAX; }
+    virtual void apply_note_cutoff_to_logic_chart(void* logic_chart) const { (void)logic_chart; }
     [[nodiscard]] virtual int32_t chart_time_ms() const noexcept = 0;
     virtual bool seek_to(int32_t target_ms, bool with_audio = true) = 0;
     virtual bool initialize_music_origin() { return false; }

@@ -26,7 +26,7 @@ int lua_manager_disable_recent_mod(lua_State* L);
 }
 
 [[maybe_unused]] inline void push_mod_metrics_table(lua_State* L, const ModResourceMetrics& value) {
-    lua_createtable(L, 0, 11);
+    lua_createtable(L, 0, 14);
     lua_pushlstring(L, value.mod_id.data(), value.mod_id.size());
     lua_setfield(L, -2, "mod_id");
     lua_pushinteger(L, static_cast<lua_Integer>(value.callback_count));
@@ -39,6 +39,12 @@ int lua_manager_disable_recent_mod(lua_State* L);
     lua_setfield(L, -2, "total_time_us");
     lua_pushinteger(L, static_cast<lua_Integer>(value.max_call_time_us));
     lua_setfield(L, -2, "max_call_time_us");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.max_frame_time_us));
+    lua_setfield(L, -2, "max_frame_time_us");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.last_frame_time_us));
+    lua_setfield(L, -2, "last_frame_time_us");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.frame_budget_overruns));
+    lua_setfield(L, -2, "frame_budget_overruns");
     lua_pushnumber(L, static_cast<lua_Number>(value.last_frame_time_ms));
     lua_setfield(L, -2, "last_frame_time_ms");
     lua_pushnumber(L, static_cast<lua_Number>(value.avg_frame_time_ms));

@@ -554,6 +554,8 @@ IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t clie
             mo.emplace_back("max_call_time_us", JsonVal{static_cast<double>(m.max_call_time_us)});
             mo.emplace_back("total_frame_time_us", JsonVal{static_cast<double>(m.total_frame_time_us)});
             mo.emplace_back("max_frame_time_us", JsonVal{static_cast<double>(m.max_frame_time_us)});
+            mo.emplace_back("last_frame_time_us", JsonVal{static_cast<double>(m.last_frame_time_us)});
+            mo.emplace_back("frame_budget_overruns", JsonVal{static_cast<double>(m.frame_budget_overruns)});
             mo.emplace_back("last_frame_time_ms", JsonVal{m.last_frame_time_ms});
             mo.emplace_back("avg_frame_time_ms", JsonVal{m.avg_frame_time_ms});
             mo.emplace_back("total_alloc_bytes", JsonVal{static_cast<double>(m.total_alloc_bytes)});

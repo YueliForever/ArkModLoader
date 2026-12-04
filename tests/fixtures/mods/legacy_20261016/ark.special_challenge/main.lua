@@ -6,45 +6,12 @@ local choices = {
     {"speed", "随机变速"}, {"finale", "最终挑战"}
 }
 
-settings.add_category("features", "功能", 20)
+settings.add_category("challenges", "特殊挑战", 10)
 for _, option in ipairs(choices) do
-    settings.add_toggle(prefix .. option[1], "features", option[2], "特殊挑战", {"关闭", "打开"}, 0)
+    settings.add_toggle(prefix .. option[1], "challenges", option[2],
+        "开启特殊挑战效果（整局自动标记 NOT SAVED）", {"关闭", "打开"}, 0)
 end
 settings.enable_native_page_injection(true)
-
--- Per-Mod Private Config UI (ark.mod_settings -> ModManager "配置")
-local syncing_mod_cfg = false
-if ark.mod_settings then
-    ark.mod_settings.add_category("challenges", "特殊挑战", 10)
-    for _, option in ipairs(choices) do
-        local key = option[1]
-        local label = option[2]
-        ark.mod_settings.add_toggle(key, "challenges", label,
-            "开启特殊挑战效果（整局自动标记 NOT SAVED）", {"关闭", "打开"},
-            settings.get_option(prefix .. key) or 0)
-        ark.mod_settings.on_change(key, function(_, idx)
-            if syncing_mod_cfg then return end
-            syncing_mod_cfg = true
-            settings.set_option(prefix .. key, idx)
-            if key == "finale" and idx == 1 then
-                for i = 1, 3 do
-                    settings.set_option(prefix .. choices[i][1], 0)
-                    ark.mod_settings.set_option(choices[i][1], 0)
-                end
-            elseif key ~= "finale" and idx == 1 and settings.get_option(prefix .. "finale") == 1 then
-                settings.set_option(prefix .. key, 0)
-                ark.mod_settings.set_option(key, 0)
-            end
-            syncing_mod_cfg = false
-        end)
-        settings.on_change(prefix .. key, function(_, idx)
-            if syncing_mod_cfg then return end
-            syncing_mod_cfg = true
-            ark.mod_settings.set_option(key, idx)
-            syncing_mod_cfg = false
-        end)
-    end
-end
 
 local function enabled(name)
     return settings.get_option(prefix .. name) == 1

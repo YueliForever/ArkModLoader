@@ -96,6 +96,27 @@ struct SpriteAtlasFrame {
     float source_h = 0.0f;
 };
 
+struct ModTextureMemoryStats {
+    std::string mod_id;
+    uint64_t estimated_bytes = 0;
+    uint32_t texture_count = 0;
+    uint32_t atlas_count = 0;
+    uint32_t active_ref_textures = 0;
+};
+
+struct TextureMemorySummary {
+    static constexpr uint64_t kDefaultSoftBudgetBytes = 64ull * 1024ull * 1024ull; // 64 MiB mobile soft budget
+
+    uint64_t total_bytes = 0;
+    uint64_t budget_bytes = kDefaultSoftBudgetBytes;
+    uint32_t texture_count = 0;
+    uint32_t atlas_count = 0;
+    uint32_t active_ref_textures = 0;
+    uint32_t evictions = 0;
+    uint32_t gc_runs = 0;
+    std::vector<ModTextureMemoryStats> per_mod;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Generation-Checked Scene/Node UI Bridge (`ui_bridge`).
  */
@@ -332,6 +353,18 @@ public:
         (void)slider; (void)design_x;
         return std::nullopt;
     }
+
+    /* Mobile texture/atlas VRAM governance & active cache reclamation (WP-2.3.0-C) */
+    [[nodiscard]] virtual TextureMemorySummary get_texture_memory_stats(std::string_view mod_id = {}) const {
+        (void)mod_id;
+        return {};
+    }
+    virtual bool set_texture_memory_budget_bytes(uint64_t budget_bytes) {
+        (void)budget_bytes;
+        return false;
+    }
+    virtual uint32_t purge_unused_textures() { return 0; }
+    virtual void set_texture_purge_callback(std::function<bool()> cb) { (void)cb; }
 };
 
 [[nodiscard]] void* ui_current_init_scene() noexcept;

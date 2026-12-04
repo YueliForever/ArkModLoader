@@ -394,6 +394,11 @@ public:
     [[nodiscard]] std::string get_node_name(ArkNodeHandle h) const;
     [[nodiscard]] std::string active_scene_name() const;
 
+    [[nodiscard]] TextureMemorySummary get_texture_memory_stats(std::string_view mod_id = {}) const override;
+    bool set_texture_memory_budget_bytes(uint64_t budget_bytes) override;
+    uint32_t purge_unused_textures() override;
+    void set_texture_purge_callback(std::function<bool()> cb) override;
+
 private:
     struct Slot {
         uint32_t generation = 1;
@@ -406,8 +411,18 @@ private:
         ArkNodeHandle parent_handle = kInvalidNodeHandle;
         std::string owner_mod_id;
         std::string click_owner_mod_id;
+        std::string texture_key;
         uint64_t native_click_id = 0;
         bool is_draw_node = false;
+    };
+
+    struct TrackedTextureEntry {
+        std::string mod_id;
+        std::string path;
+        uint64_t estimated_bytes = 0;
+        uint32_t active_refs = 0;
+        uint64_t last_use_seq = 0;
+        bool is_atlas = false;
     };
 
     struct PersistentOverlayEntry {
@@ -452,9 +467,24 @@ private:
     std::string active_scene_name_;
     bindings::BindingsHolder bindings_{};
     std::unordered_map<std::string, SpriteAtlasFrame> sprite_frames_;
+    std::unordered_map<std::string, TrackedTextureEntry> tracked_textures_;
+    uint64_t texture_budget_bytes_ = TextureMemorySummary::kDefaultSoftBudgetBytes;
+    uint64_t texture_use_seq_ = 0;
+    uint32_t texture_evictions_ = 0;
+    uint32_t texture_gc_runs_ = 0;
+    std::function<bool()> texture_purge_cb_;
     ChildrenChangedCallback on_children_changed_;
     NodeInvalidatedCallback on_node_invalidated_;
     std::function<void(void*)> on_node_wrapped_;
+
+    static std::string make_texture_key(std::string_view mod_id, std::string_view path);
+    static uint64_t estimate_texture_bytes(float width, float height, std::string_view path) noexcept;
+    std::string acquire_texture_ref_locked(std::string_view mod_id, std::string_view path,
+                                           uint64_t estimated_bytes, bool is_atlas, bool add_ref,
+                                           bool& out_need_purge);
+    void release_texture_ref_locked(const std::string& texture_key);
+    uint32_t enforce_texture_budget_locked();
+    uint32_t reclaim_unused_textures_locked(bool include_atlases);
 };
 
 } // namespace ark::runtime

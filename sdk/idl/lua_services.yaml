@@ -110,6 +110,16 @@ lua:
           - [cond_field, cache_hit, ok, bool, cache_hit]
           - [encoder, bins, push_float_array, bins]
           - [nonempty_string, error, error]
+      - name: encode_audio_rate_status
+        source: runtime/lua_projection/audio_lua_bind.cpp
+        cpp_type: AudioRateStatus
+        fields:
+          - [number, requested_rate, requested_rate]
+          - [number, applied_rate, applied_rate]
+          - [integer, pitch_dsp_stages, pitch_dsp_stages]
+          - [bool, pitch_preserve, pitch_preserve]
+          - [bool, fallback_active, fallback_active]
+          - [string, diagnostic_code, diagnostic_code]
     decoders: []
   namespaces:
     - path: audio
@@ -438,7 +448,7 @@ lua:
           stability: stable
           auto_gate: false
           signature: "(enabled: boolean) -> boolean"
-          doc: "Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x)"
+          doc: "Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x)"
         - name: is_pitch_preserve
           bind:
             service: FmodAudioService
@@ -453,6 +463,22 @@ lua:
           auto_gate: false
           signature: "() -> boolean"
           doc: "Return whether pitch preservation is currently enabled"
+        - name: get_rate_status
+          bind:
+            service: FmodAudioService
+            method: rate_status
+            result: encoder
+            encoder: encode_audio_rate_status
+            missing: default
+          c_fn: lua_audio_get_rate_status
+          capability: ARK_CAP_AUDIO_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Return active playback rate, PitchShift DSP stage count, and rollback diagnostic code if dual-stage 2.01x-2.50x DSP failed"
         - name: extract_waveform
           c_fn: lua_audio_extract_waveform
           capability: ARK_CAP_AUDIO_CONTROL
@@ -1222,7 +1248,7 @@ lua:
           auto_gate: false
     - path: scenes
       since: "0.2"
-      doc: "Canonical scene objects, lifetime-bound scene handles, aliases, and custom scene types"
+      doc: "Active scene stack inspection, custom scene types, and scene/cache lifecycle controls"
       source_files:
         - runtime/lua_projection/scenes_lua_bind.cpp
       c_abi_status: lua_only
@@ -1230,16 +1256,6 @@ lua:
         - id: scenes
           source: runtime/lua_projection/scenes_lua_bind.cpp
       functions:
-        - name: bind
-          c_fn: lua_scene_alias_bind
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.2"
-          stability: stable
-          auto_gate: false
-          signature: "(alias: string, target?: string) -> boolean"
-          doc: "Bind a per-mod shorthand alias in ark.scenes"
         - name: of
           c_fn: lua_scenes_of
           capability: ARK_CAP_NONE
@@ -1249,7 +1265,7 @@ lua:
           stability: stable
           auto_gate: false
           signature: "(root_handle: integer) -> table?"
-          doc: "Obtain a lifetime-bound scene proxy for a scene root handle"
+          doc: "Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)"
         - name: current
           c_fn: lua_scenes_current
           capability: ARK_CAP_NONE
@@ -1259,7 +1275,7 @@ lua:
           stability: stable
           auto_gate: false
           signature: "() -> table?"
-          doc: "Obtain a lifetime-bound scene proxy for the active top scene"
+          doc: "Inspect the currently active top scene (returns scene info table or custom scene proxy)"
         - name: list
           c_fn: lua_scenes_list
           capability: ARK_CAP_NONE
@@ -1320,16 +1336,6 @@ lua:
           auto_gate: false
           signature: "(scene_or_root?: table | integer) -> boolean"
           doc: "Dismiss an active custom scene"
-        - name: pop
-          c_fn: lua_scenes_close
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.2"
-          stability: stable
-          auto_gate: false
-          signature: "(scene_or_root?: table | integer) -> boolean"
-          doc: "Alias for ark.scenes.close"
         - name: return_to_start
           c_fn: lua_scenes_return_to_start
           capability: ARK_CAP_NONE

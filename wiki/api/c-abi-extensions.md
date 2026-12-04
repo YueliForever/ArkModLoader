@@ -1,6 +1,6 @@
 # C-ABI v2.0：第一方扩展接口表 (7 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 79 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 82 个 C 方法**。
 
 8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
 
@@ -9,7 +9,7 @@
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
 | [`ArkLiveArtAPI`](#arkliveartapi) | `ark_live_art_api.h` | `ark:live_art` | `1.1` | 11 |
-| [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.0` | 11 |
+| [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.1` | 14 |
 | [`ArkStoryVnAPI`](#arkstoryvnapi) | `ark_story_vn_api.h` | `ark:story_vn` | `1.1` | 12 |
 | [`ArkModesAPI`](#arkmodesapi) | `ark_modes_api.h` | `ark:modes` | `1.0` | 14 |
 | [`ArkReplayAPI`](#arkreplayapi) | `ark_replay_api.h` | `ark:replay` | `1.0` | 18 |
@@ -123,11 +123,11 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
 ## `ArkPartnerSkillAPI`
 
 - **头文件**：`sdk/c_api/ark_partner_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Custom Partners & Polymorphic CharacterAbility Skill Engine
 - **ModBus 发现**：`host->import_mod_api("ark", "partners", min_ver, &exp)`
 
-### 方法列表（11 项）
+### 方法列表（14 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -142,6 +142,9 @@ typedef struct ArkLiveArtSimpleSpawnSpec {
 | `set_active_skill` | `int32_t` | `const char* skill_id_or_null` | `ark.partners.set_active_skill` |
 | `trigger_cutin` | `int32_t` | `const char* image_path, const char* caption_utf8, const char* sfx_path, float duration_sec` | `ark.partners.trigger_cutin` |
 | `unregister_mod` | `void` | `const char* owner_mod_id` | - |
+| `get_active_world_step_multiplier` | `float` | `void` | `ark.partners.get_world_step_multiplier` |
+| `get_display_override` | `bool` | `int32_t official_partner_id, ArkPartnerDisplayInfo* out_info` | - |
+| `get_selected_custom_display` | `bool` | `ArkPartnerDisplayInfo* out_info` | - |
 
 ### `ark_partner_api.h` 枚举定义（1 项）
 
@@ -159,7 +162,7 @@ typedef enum ArkPartnerGaugeKind {
 } ArkPartnerGaugeKind;
 ```
 
-### `ark_partner_api.h` 结构体定义（6 项）
+### `ark_partner_api.h` 结构体定义（7 项）
 
 #### `struct ArkPartnerVisualOverride`
 
@@ -264,6 +267,25 @@ typedef struct ArkPartnerServiceStatus {
 } ArkPartnerServiceStatus;
 ```
 
+#### `struct ArkPartnerDisplayInfo`
+
+```c
+typedef struct ArkPartnerDisplayInfo {
+    uint8_t valid;
+    uint8_t is_custom;
+    uint8_t stats_enabled;
+    uint8_t reserved;
+    int32_t official_partner_id;
+    float frag_stat;
+    float step_stat;
+    float over_stat;
+    char partner_id[128];
+    char display_name[128];
+    char flavor_quote[256];
+    char skill_description[256];
+} ArkPartnerDisplayInfo;
+```
+
 ### `ark_partner_api.h` 回调与类型定义
 
 ```c
@@ -275,7 +297,7 @@ typedef struct ArkPartnerServiceStatus {
 | :--- | :--- |
 | `ARK_PARTNER_API_MOD_ID` | `"ark"` |
 | `ARK_PARTNER_API_NAME` | `"partners"` |
-| `ARK_PARTNER_API_VERSION` | `0x00010000u` |
+| `ARK_PARTNER_API_VERSION` | `0x00010001u` |
 
 ---
 

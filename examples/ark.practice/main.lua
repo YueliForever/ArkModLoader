@@ -4,40 +4,23 @@ local ok_pk, practice_kit = pcall(require, "ark_stdlib.practice_kit")
 local ok_lp, layout_presets = pcall(require, "ark_stdlib.layout_presets")
 local ok_tk, theme_kit = pcall(require, "ark_stdlib.theme_kit")
 
-local prefix = "ark.practice."
-local enabled = prefix .. "enabled"
-local category = "features"
+local enabled = "enabled"
 local lead_ms = 3000
 local end_guard_ms = 1000
 local default_b_runway_ms = 30000
 local rate_min = 0.25
-local rate_max = 2.00
+local rate_max = 2.50
 local rate_step = 0.05
 local time_step_ms = 1000
 
-ark.settings.add_category(category, "功能", 20)
-ark.settings.add_toggle(enabled, category, "练习模式", "开启后整局不计成绩", {"关闭", "打开"}, 0)
-ark.settings.enable_native_page_injection(true)
-
--- Per-Mod Private Config UI (ark.mod_settings -> ModManager "配置")
-if ark.mod_settings then
-    local syncing = false
-    ark.mod_settings.add_category("general", "练习模式", 10)
-    ark.mod_settings.add_toggle("enabled", "general", "练习模式",
-        "开启后在暂停界面显示 A-B 循环 / 倍速 / 流速保持面板，整局不计成绩", {"关闭", "打开"},
-        ark.settings.get_option(enabled) or 0)
-    ark.mod_settings.on_change("enabled", function(_, opt)
-        if syncing then return end
-        syncing = true
-        ark.settings.set_option(enabled, opt)
-        syncing = false
-    end)
-    ark.settings.on_change(enabled, function(_, opt)
-        if syncing then return end
-        syncing = true
-        ark.mod_settings.set_option("enabled", opt)
-        syncing = false
-    end)
+-- Unified Per-Mod Settings (backed by declarative mod.json `settings.enabled`)
+if ark.settings then
+    ark.settings.add_category("general", "练习模式", 10)
+    ark.settings.add_toggle(enabled, "general", "练习模式",
+        "开启后在暂停界面显示 A-B 循环 / 倍速 / 流速保持面板，整局不计成绩", {"关闭", "打开"}, 0)
+    if ark.settings.enable_native_page_injection then
+        ark.settings.enable_native_page_injection(true)
+    end
 end
 
 local root, pause_button, length_ms = 0, 0, 0
@@ -52,6 +35,8 @@ local drag_ids = {}
 local preview_return_ms = nil
 local preview_last_ms = -1
 local preview_last_t = -1
+local preview_seq = 0
+local active_scene_gen = 0
 local ui_clock_s = 0.0
 local prior_pitch_preserve
 local MODAL_ID = "ark.practice.panel"
@@ -95,8 +80,12 @@ end
 local function end_preview()
     local back = preview_return_ms
     discard_preview()
-    if back ~= nil and ark.game and ark.game.seek_to then
-        ark.game.seek_to(back, true)
+    if back ~= nil and ark.game then
+        if ark.game.cancel_preview then
+            ark.game.cancel_preview(back)
+        elseif ark.game.seek_to then
+            ark.game.seek_to(back, true)
+        end
     end
 end
 
@@ -141,25 +130,29 @@ local function restart(anchor_ms)
     if range.loop then
         if not rebuild_scroll and ark.game.prepare_segment and ark.game.prepare_segment(range.a, {
             lead_real_ms = lead_ms, freeze_enwiden = true, suppress_until_start = true,
+            strict_end_ms = range.b,
         }) then
             restarting = false
             return true
         end
         local start_pos = math.max(-lead_ms, range.a - lead_ms)
+        if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(range.b) end
         if ark.game.set_note_hide_before_ms(range.a) and ark.game.restart_at(start_pos) then
             return true
         end
         ark.game.set_note_hide_before_ms(nil)
+        if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
         return false
     end
     ark.game.set_note_hide_before_ms(nil)
+    if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
     return ark.game.restart_at(anchor_ms ~= nil and anchor_ms or -lead_ms)
 end
 
 local function apply_values(a_ms, b_ms, rate, loop_enabled, speed_hold, allow_no_reload, anchor_ms)
     local limit = math.max(0, length_ms - end_guard_ms)
     if rate < rate_min or rate > rate_max or a_ms < 0 or b_ms < 0 then
-        alert("请设置有效时间及 0.25x ~ 2.00x 倍率。")
+        alert("请设置有效时间及 0.25x ~ 2.50x 倍率。")
         return false
     end
     if loop_enabled and (a_ms >= b_ms or (limit > 0 and b_ms > limit)) then
@@ -171,7 +164,16 @@ local function apply_values(a_ms, b_ms, rate, loop_enabled, speed_hold, allow_no
     retry_seek_ticks = 0
     range = { a = a_ms, b = b_ms, rate = rate, loop = loop_enabled, speed_hold = hold }
     ark.game.set_note_hide_before_ms(nil)
+    if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
     ark.game.set_clock_rate(rate)
+    if ark.audio and ark.audio.get_rate_status then
+        local rst = ark.audio.get_rate_status()
+        if rst and rst.fallback_active and rst.applied_rate then
+            range.rate = rst.applied_rate
+            ark.log("warn", "Practice 2.01x-2.50x dual DSP fallback to " .. string.format("%.2fx", rst.applied_rate)
+                .. " (" .. tostring(rst.diagnostic_code) .. ")")
+        end
+    end
     if ark.game.set_preserve_scroll_speed then
         ark.game.set_preserve_scroll_speed(hold)
     end
@@ -208,7 +210,7 @@ local function open_text_input()
     local default_b = range.b > 0 and range.b / 1000 or limit / 1000
     local initial = string.format("%.3f, %.3f, %.2f, %d", range.a / 1000, default_b,
         range.rate, range.loop and 1 or 0)
-    local hint = string.format("当前位置 %.3f 秒。格式：A秒, B秒, 倍速(0.25-2.0), 循环(1或0)", offset)
+    local hint = string.format("当前位置 %.3f 秒。格式：A秒, B秒, 倍速(0.25-2.5), 循环(1或0)", offset)
     local request = ark.platform.show_input("练习模式", hint, initial, "应用", "取消",
         function(accepted, value)
             if not accepted or scene ~= root or ark.get_sandbox_mode() ~= "offline" then return end
@@ -216,7 +218,7 @@ local function open_text_input()
             a, b, rate = tonumber(a), tonumber(b), tonumber(rate)
             if not a or not b or not rate or rate < rate_min or rate > rate_max
                 or a > 2147483 or b > 2147483 then
-                alert("请填写有效时间及 0.25 到 2 倍之间的倍率。")
+                alert("请填写有效时间及 0.25 到 2.5 倍之间的倍率。")
                 return
             end
             a, b = math.floor(a * 1000 + 0.5), math.floor(b * 1000 + 0.5)
@@ -353,7 +355,7 @@ local function open_native_panel()
     make_label("练习设置", fx + 640, title_y, 1.05, 25, 255, 255, 255)
     local lbl_time = make_label("目前时间  " .. fmt_time(cur_ms), fx + 640, time_y, 0.86, 25, 235, 240, 255)
 
-    local scene = ark.scenes and ark.scenes.of and ark.scenes.of(root)
+    local scene = ark.game and ark.game.get_scene and ark.game.get_scene(root)
     local chart = scene and scene.chart
     if chart and chart.song_id and ark.audio.extract_waveform then
         local waveform = ark.ui.create_draw_node(panel, 9)
@@ -398,7 +400,7 @@ local function open_native_panel()
     end
 
     make_label("0.25x", track_l + 18, range_y, 0.72, 25, 195, 205, 225)
-    make_label("2.00x", track_r - 18, range_y, 0.72, 25, 195, 205, 225)
+    make_label("2.50x", track_r - 18, range_y, 0.72, 25, 195, 205, 225)
     make_label("开启循环并应用后，会重新载入歌曲并从 A 起点前 3 秒开始。练习成绩不会保存。",
         fx + 640, hint_y, 0.74, 25, 210, 218, 235)
 
@@ -406,7 +408,7 @@ local function open_native_panel()
 
     local function preview_chart(target_ms, force)
         if not draft.loop then return end
-        if not ark.game or not ark.game.seek_to then return end
+        if not ark.game then return end
         if preview_return_ms == nil then
             preview_return_ms = cur_ms
         end
@@ -416,7 +418,18 @@ local function open_native_panel()
         end
         preview_last_ms = target_ms
         preview_last_t = ui_clock_s
-        ark.game.seek_to(target_ms, true)
+        if ark.game.preview_seek then
+            preview_seq = preview_seq + 1
+            ark.game.preview_seek({
+                preview_id = preview_seq,
+                target_ms = target_ms,
+                scene_generation = active_scene_gen,
+                keep_audio_paused = true,
+                reset_notes = true,
+            })
+        elseif ark.game.seek_to then
+            ark.game.seek_to(target_ms, true)
+        end
     end
 
     local function clamp_draft()
@@ -582,6 +595,13 @@ end
 
 local function configure()
     if root == 0 or ark.get_sandbox_mode() ~= "offline" then return end
+    if ark.game.get_eligibility then
+        local elig = ark.game.get_eligibility()
+        if elig and not elig.practice_eligible then
+            alert("当前对局不支持练习模式：" .. tostring(elig.deny_reason or elig.deny_code or elig.mode))
+            return
+        end
+    end
     if not ark.game.timeline_ready() then
         alert("当前宿主的谱面时钟不可用。")
         return
@@ -596,6 +616,16 @@ end
 ark.events.on_scene_enter(function(name, node)
     if name ~= "GameScene" or ark.get_sandbox_mode() ~= "offline"
         or ark.settings.get_option(enabled) ~= 1 then return end
+    if ark.game.get_eligibility then
+        local elig = ark.game.get_eligibility()
+        if elig and elig.active then
+            if not elig.practice_eligible then
+                ark.log("warn", "Practice ineligible: " .. tostring(elig.deny_code) .. " (" .. tostring(elig.deny_reason) .. ")")
+                return
+            end
+            active_scene_gen = elig.scene_generation or 0
+        end
+    end
     local safety = ark.game.get_not_saved_state()
     if safety.builders_hooked ~= 5 or not safety.online_eligible_hooked or not safety.normal_submit_hooked then
         ark.log("warn", "Practice requires native result isolation")
@@ -603,6 +633,9 @@ ark.events.on_scene_enter(function(name, node)
     end
     root = node
     length_ms = 0
+    if active_scene_gen == 0 and ark.game.get_scene_generation then
+        active_scene_gen = ark.game.get_scene_generation() or 0
+    end
     if ok_tk and theme_kit.scene_state then
         local scene_bag = theme_kit.scene_state(node, "practice")
         scene_bag.active = true
@@ -625,9 +658,12 @@ ark.events.on_scene_enter(function(name, node)
             ark.game.set_preserve_scroll_speed(range.speed_hold)
         end
         ark.game.set_note_hide_before_ms(range.loop and range.a or nil)
+        if ark.game.set_note_hide_after_ms then
+            ark.game.set_note_hide_after_ms(range.loop and range.b or nil)
+        end
     end
     if pause_button == 0 then
-        pause_button = ark.ui.add_pause_button(prefix .. "open", "练习", configure)
+        pause_button = ark.ui.add_pause_button("ark.practice.open", "练习", configure)
     end
 end)
 
@@ -694,6 +730,7 @@ ark.events.on_scene_exit(function(name, node)
             ark.game.set_preserve_scroll_speed(false)
         end
         ark.game.set_note_hide_before_ms(nil)
+        if ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
     end
 end)
 
@@ -722,6 +759,7 @@ ark.events.on_scene_enter(function(name)
         if ark.game and ark.game.set_clock_rate then ark.game.set_clock_rate(1) end
         if ark.game and ark.game.set_preserve_scroll_speed then ark.game.set_preserve_scroll_speed(false) end
         if ark.game and ark.game.set_note_hide_before_ms then ark.game.set_note_hide_before_ms(nil) end
+        if ark.game and ark.game.set_note_hide_after_ms then ark.game.set_note_hide_after_ms(nil) end
     end
 end)
 

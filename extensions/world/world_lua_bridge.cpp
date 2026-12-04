@@ -154,59 +154,6 @@ std::optional<float> read_formula_progress(const ArkHostLuaBridgeAPI* lua, ArkLu
     return std::nullopt;
 }
 
-bool world_scene_active_root(uint64_t* out_root, void* ud) {
-    auto* ext = static_cast<StandaloneWorldExtension*>(ud);
-    if (!ext || !out_root || !ext->is_scene_active()) return false;
-    *out_root = ext->active_root_handle();
-    return true;
-}
-
-bool world_scene_read(ArkLuaCallContext* call, const char* member_c, const char* key_c, void* ud) {
-    auto* ext = static_cast<StandaloneWorldExtension*>(ud);
-    if (!ext || !ext->lua_bridge() || !member_c || !key_c) return false;
-    const auto* lua = ext->lua_bridge();
-    const std::string_view member(member_c), key(key_c);
-
-    if (member == "Selection") {
-        const auto vw = ext->view_state();
-        if (key == "active")                { idl_bridge::push_bool(lua, call, vw.active); return true; }
-        if (key == "chapter_id")            { idl_bridge::push_str(lua, call, vw.chapter_id); return true; }
-        if (key == "map_id")                { idl_bridge::push_str(lua, call, vw.map_id); return true; }
-        if (key == "step_index")            { idl_bridge::push_int(lua, call, vw.selected_step_index); return true; }
-        if (key == "active_attempt_map_id") { idl_bridge::push_str(lua, call, vw.active_attempt_map_id); return true; }
-    } else if (member == "List") {
-        if (key == "chapter_count") { idl_bridge::push_int(lua, call, static_cast<int64_t>(ext->list_chapters().size())); return true; }
-        if (key == "map_count")     { idl_bridge::push_int(lua, call, static_cast<int64_t>(ext->list_maps().size())); return true; }
-    } else if (member == "Progress") {
-        const auto vw = ext->view_state();
-        if (const auto prog = ext->get_progress(vw.map_id)) {
-            if (key == "map_id")        { idl_bridge::push_str(lua, call, prog->map_id); return true; }
-            if (key == "current_step")  { idl_bridge::push_int(lua, call, prog->current_step_index); return true; }
-            if (key == "step_progress") { idl_bridge::push_num(lua, call, prog->step_progress); return true; }
-            if (key == "total_steps")   { idl_bridge::push_num(lua, call, prog->total_steps_climbed); return true; }
-            if (key == "completed")     { idl_bridge::push_bool(lua, call, prog->completed); return true; }
-            if (key == "claimed_count") { idl_bridge::push_int(lua, call, static_cast<int64_t>(prog->claimed_reward_ids.size())); return true; }
-        }
-    } else if (member == "Presentation") {
-        const auto pr = ext->presentation_state();
-        if (key == "active")            { idl_bridge::push_bool(lua, call, pr.active); return true; }
-        if (key == "native_map_hidden") { idl_bridge::push_bool(lua, call, pr.native_map_hidden); return true; }
-        if (key == "map_id")            { idl_bridge::push_str(lua, call, pr.rendered_map_id); return true; }
-        if (key == "window_start_step") { idl_bridge::push_int(lua, call, pr.window_start_step); return true; }
-        if (key == "visible_tiles")     { idl_bridge::push_int(lua, call, pr.visible_tile_count); return true; }
-        if (key == "marker_step")       { idl_bridge::push_int(lua, call, pr.marker_step_index); return true; }
-        if (key == "animating")         { idl_bridge::push_bool(lua, call, pr.animating); return true; }
-        if (key == "root")              { idl_bridge::push_int(lua, call, static_cast<int64_t>(pr.root_node)); return true; }
-        if (key == "marker")            { idl_bridge::push_int(lua, call, static_cast<int64_t>(pr.marker_node)); return true; }
-    }
-    return false;
-}
-
-bool world_scene_set_hidden(bool hidden, void* ud) {
-    auto* ext = static_cast<StandaloneWorldExtension*>(ud);
-    return ext && ext->set_native_map_hidden(hidden);
-}
-
 bool push_formula_payload(ArkLuaCallContext* call, const void* data, void* ud) {
     auto* ext = static_cast<StandaloneWorldExtension*>(ud);
     if (!ext || !ext->lua_bridge() || !data) return false;
@@ -250,20 +197,12 @@ bool register_world_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeA
         (void)lua->register_lua_hook_payload(ctx, &formula_spec);
         (void)lua->register_lua_hook_payload(ctx, &outcome_spec);
     }
-    if (lua->register_lua_scene_role) {
-        const ArkNativeLuaSceneRoleSpec role_spec{
-            "WorldMap", false, {0, 0, 0, 0, 0, 0, 0},
-            &world_scene_active_root, &world_scene_read, &world_scene_set_hidden, ext,
-        };
-        (void)lua->register_lua_scene_role(ctx, &role_spec);
-    }
     return idl_register_world(ctx, lua);
 }
 
 void unregister_world_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua) return;
     idl_unregister_world(ctx, lua);
-    if (lua->unregister_lua_scene_role) (void)lua->unregister_lua_scene_role(ctx, "WorldMap");
     if (lua->unregister_lua_hook_payload) {
         (void)lua->unregister_lua_hook_payload(ctx, "world_step_formula");
         (void)lua->unregister_lua_hook_payload(ctx, "world_attempt_result");

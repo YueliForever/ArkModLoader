@@ -15,6 +15,8 @@ namespace ark::runtime {
  * Per-mod runtime resource accounting metrics collected at host callback boundaries.
  */
 struct ModResourceMetrics {
+    static constexpr uint64_t kFrameBudgetWarnUs = 2000ull; // 2.0 ms single-mod alert threshold (120Hz = 8.33 ms/frame)
+
     std::string mod_id;
     uint64_t callback_count = 0;
     uint64_t frame_callback_count = 0;
@@ -23,6 +25,8 @@ struct ModResourceMetrics {
     uint64_t max_call_time_us = 0;
     uint64_t total_frame_time_us = 0;
     uint64_t max_frame_time_us = 0;
+    uint64_t last_frame_time_us = 0;
+    uint64_t frame_budget_overruns = 0;
     double last_frame_time_ms = 0.0;
     double avg_frame_time_ms = 0.0;
     uint64_t total_alloc_bytes = 0;

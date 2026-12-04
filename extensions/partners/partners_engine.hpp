@@ -106,6 +106,21 @@ struct PartnerServiceStatus {
     std::string active_skill_id;
 };
 
+struct PartnerDisplayInfo {
+    bool valid = false;
+    bool is_custom = false;
+    bool stats_enabled = false;
+    int32_t official_partner_id = -1;
+    std::string owner_mod_id;
+    std::string partner_id;
+    std::string display_name;
+    std::string flavor_quote;
+    std::string skill_description;
+    float frag_stat = 0.0f;
+    float step_stat = 0.0f;
+    float over_stat = 0.0f;
+};
+
 class StandalonePartnersExtension {
 public:
     bool init(const ArkModContext* ctx, const ArkHostAPI* host);
@@ -131,6 +146,11 @@ public:
     [[nodiscard]] std::optional<CustomSkillSpec> get_skill(std::string_view skill_id) const;
     [[nodiscard]] std::vector<CustomSkillSpec> list_skills() const;
     [[nodiscard]] float active_world_step_multiplier() const;
+    [[nodiscard]] std::optional<PartnerDisplayInfo> resolve_display_override(int32_t official_partner_id) const;
+    [[nodiscard]] std::optional<PartnerDisplayInfo> resolve_selected_custom_display() const;
+    [[nodiscard]] std::optional<PartnerDisplayInfo> resolve_active_display(int32_t official_partner_id = -1) const;
+    bool apply_native_display(uint64_t root_handle, int32_t official_partner_id = -1);
+    int32_t restore_native_display();
 
     void on_gameplay_enter();
     void on_gameplay_exit();
@@ -141,7 +161,6 @@ public:
                        std::string_view sfx_path = {},
                        float duration_sec = 1.35f);
 
-    void handle_background_char_set_post(void* bg_char_node);
     std::optional<int32_t> query_native_gauge_type() const;
     std::optional<int32_t> query_native_gauge_visual() const;
     std::optional<float> query_native_extra_lost_damage() const;
@@ -183,6 +202,8 @@ private:
     static void on_active_exit_cb(const ArkModBinaryEvent* ev, void* ud);
     static void on_note_judged_cb(const ArkModBinaryEvent* ev, void* ud);
     static void on_frame_tick_cb(float dt, void* ud);
+    static void on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud);
+    static void on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud);
 
     ark::sdk::HostClient sdk_;
     ark::sdk::ScopedModApiExport api_export_;
@@ -192,7 +213,6 @@ private:
     const ArkRuntimeServicesAPI* services_ = nullptr;
 
     std::vector<ark::sdk::ScopedNativeHook> hooks_;
-    bool bg_char_hooked_ = false;
     bool ability_vtable_hooked_ = false;
     uint32_t hooked_ability_subclasses_ = 0;
 
@@ -214,6 +234,11 @@ private:
     mutable std::mutex cutin_mutex_;
     std::vector<uint64_t> cutin_nodes_;
     float cutin_remaining_sec_ = 0.0f;
+
+    mutable std::mutex display_mutex_;
+    std::unordered_map<uint64_t, std::string> patched_display_nodes_;
+    uint64_t patched_display_root_ = kInvalidNodeHandle;
+    std::string patched_display_owner_mod_;
 };
 
 StandalonePartnersExtension* active_extension() noexcept;

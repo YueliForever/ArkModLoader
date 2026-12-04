@@ -46,24 +46,6 @@ bool LuaSceneRegistry::is_scene_handle_alive(const LuaScriptHost* host,
     return false;
 }
 
-void LuaSceneRegistry::register_role(std::string_view role, LuaSceneRoleSpec spec) {
-    auto it = std::ranges::find(scene_roles_, role, &decltype(scene_roles_)::value_type::first);
-    if (it == scene_roles_.end()) {
-        scene_roles_.emplace_back(role, std::move(spec));
-    } else {
-        it->second = std::move(spec);
-    }
-}
-
-void LuaSceneRegistry::unregister_role(std::string_view role) {
-    std::erase_if(scene_roles_, [&](const auto& p) { return p.first == role; });
-}
-
-const LuaSceneRoleSpec* LuaSceneRegistry::find_role(std::string_view role) const {
-    const auto it = std::ranges::find(scene_roles_, role, &decltype(scene_roles_)::value_type::first);
-    return it == scene_roles_.end() ? nullptr : &it->second;
-}
-
 void LuaSceneRegistry::record_scene_enter(std::string_view raw_scene_name, ArkNodeHandle root) {
     if (!scene_api_name_resolver_ || root == kInvalidNodeHandle) return;
     const auto name = scene_api_name_resolver_(raw_scene_name);
@@ -130,26 +112,6 @@ std::optional<ArkNodeHandle> LuaSceneRegistry::latest_active_custom_root(std::st
         }
     }
     return std::nullopt;
-}
-
-void LuaSceneRegistry::set_alias(std::string_view mod_id, std::string_view alias, std::string target) {
-    scene_aliases_[std::string(mod_id)].insert_or_assign(std::string(alias), std::move(target));
-}
-
-void LuaSceneRegistry::clear_alias(std::string_view mod_id, std::string_view alias) {
-    const auto owner = scene_aliases_.find(std::string(mod_id));
-    if (owner != scene_aliases_.end()) {
-        owner->second.erase(std::string(alias));
-    }
-}
-
-std::optional<std::string> LuaSceneRegistry::resolve_alias(std::string_view mod_id,
-                                                           std::string_view alias) const {
-    const auto owner = scene_aliases_.find(std::string(mod_id));
-    if (owner == scene_aliases_.end()) return std::nullopt;
-    const auto it = owner->second.find(std::string(alias));
-    if (it == owner->second.end()) return std::nullopt;
-    return it->second;
 }
 
 bool LuaSceneRegistry::has_custom_type(std::string_view type_id) const {
@@ -273,7 +235,6 @@ void LuaSceneRegistry::close_all_and_reset(LuaScriptHost* host, lua_State* L) {
     for (auto& [_, spec] : custom_scene_types_) release_type_refs(L, spec);
     custom_scene_types_.clear();
     active_custom_scenes_.clear();
-    scene_aliases_.clear();
 }
 
 void LuaSceneRegistry::prune_mod(LuaScriptHost* host,
@@ -296,7 +257,6 @@ void LuaSceneRegistry::prune_mod(LuaScriptHost* host,
             ++it;
         }
     }
-    scene_aliases_.erase(std::string(mod_id));
 }
 
 } // namespace ark::runtime

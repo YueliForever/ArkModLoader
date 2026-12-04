@@ -247,7 +247,6 @@ public:
 
     void on_gameplay_enter(uint64_t root, std::string_view song_id, int32_t difficulty);
     void on_gameplay_exit(uint64_t root, const PlayResultInfo* result);
-    void on_results_enter(std::string_view scene_name, uint64_t root);
 
     uint64_t add_modifiers_changed_lua_listener(std::string mod_id, ArkLuaCallbackRef cb_ref);
     bool remove_modifiers_changed_lua_listener(uint64_t handle);

@@ -1,20 +1,19 @@
 # Lua SDK：UI、图形特效与立绘
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 197 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **8 个命名空间 / 185 个 Lua 函数**。
 
-涵盖托管式 Cocos2d-x 节点与矢量 DrawNode（`ark.ui`）、`.csb` 拦截补丁（`ark.ui.csb`）、全场景树检查与改造（`ark.ui.tree`）、动态 GLSL 着色器与 3D 精灵四边形（`ark.gfx`）、帧驱动 Tween 动画（`ark.fx`）、动态立绘与 Sprite3D（`ark.live_art` / 兼容别名 `ark.anim`）、多 Mod 主题（`ark.theme`）与 `.mo` 本地化（`ark.i18n`）。
+涵盖托管式 Cocos2d-x 节点与矢量 DrawNode（`ark.ui`）、`.csb` 拦截补丁（`ark.ui.csb`）、全场景树检查与改造（`ark.ui.tree`）、动态 GLSL 着色器与 3D 精灵四边形（`ark.gfx`）、帧驱动 Tween 动画（`ark.fx`）、动态立绘与 Sprite3D（`ark.live_art`）、多 Mod 主题（`ark.theme`）与 `.mo` 本地化（`ark.i18n`）。
 
 ## 本页命名空间速览
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.ui`](#arkui) | 85 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 88 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
-| [`ark.anim`](#arkanim) | 15 | `0.6` | Deprecated alias for ark.live_art (ADR-003) |
 | [`ark.theme`](#arktheme) | 9 | `0.6` | Multi-mod UI theme tokens and asset overrides |
 | [`ark.i18n`](#arki18n) | 11 | `0.6` | Gettext .mo localization and string lookup overrides |
 
@@ -36,7 +35,7 @@ end)
 
 ## `ark.ui`
 
-Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引入版本：`0.1`，所属契约域：`ui_tree`，共 85 个函数）*
+Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引入版本：`0.1`，所属契约域：`ui_tree`，共 88 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -45,7 +44,7 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引�
 | `ark.ui.add_pause_button` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 | `ark.ui.remove_pause_button` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 | `ark.ui.find_child` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.ui.find_child_recursive` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
+| `ark.ui.find_child_recursive` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.find_child_recursive_handle` | - |
 | `ark.ui.get_parent` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 | `ark.ui.get_customize_button` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 | `ark.ui.get_dialog_content_container` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
@@ -112,6 +111,9 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *（引�
 | `ark.ui.create_persistent_overlay` | `(overlay_id: string, opts?: table) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Create or update a cross-scene persistent overlay root retained across scene transitions |
 | `ark.ui.set_persistent_overlay_scenes` | `(overlay_id: string, scenes: string[]\|'all') -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Update the scene visibility filter for a persistent overlay |
 | `ark.ui.destroy_persistent_overlay` | `(overlay_id: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Destroy a mod-owned persistent overlay container and all of its children |
+| `ark.ui.get_texture_stats` | `(mod_id?: string) -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkUiTreeAPI.get_texture_memory_stats` | Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown |
+| `ark.ui.set_texture_memory_budget` | `(budget_bytes: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkUiTreeAPI.set_texture_memory_budget` | Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget |
+| `ark.ui.purge_unused_textures` | `() -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkUiTreeAPI.purge_unused_textures` | Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures |
 | `ark.ui.create_slider` | `(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Create an interactive DrawNode + TouchRouter slider widget |
 | `ark.ui.set_slider_value` | `(slider_handle: integer, value: number) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Set the current value of a slider widget and redraw its thumb/fill |
 | `ark.ui.get_slider_value` | `(slider_handle: integer) -> number?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | Query the current value of a slider widget |
@@ -247,30 +249,6 @@ Dynamic Live-Art sprites, flipbooks, and Sprite3D backends *（引入版本：`0
 | `ark.live_art.get_tilt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.get_tilt` | - |
 | `ark.live_art.set_synthetic_tilt` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | `ArkLiveArtAPI.set_synthetic_tilt` | - |
 | `ark.live_art.list_backends` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-
----
-
-## `ark.anim`
-
-Deprecated alias for ark.live_art (ADR-003) *（引入版本：`0.6`，所属契约域：`live_art`，共 15 个函数）*
-
-| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.anim.is_ready` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.status` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.spawn` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.destroy` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.get_root` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.set_expression` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.trigger_motion` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.set_paused` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.set_speed` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.set_transform` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.bind_background_character` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.unbind_background_character` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.get_tilt` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.set_synthetic_tilt` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
-| `ark.anim.list_backends` | `(...)` | <span class="ark-badge ark-badge-deprecated">deprecated</span> | `standard` | `hud_overlay` | `main_gl` | - | - |
 
 ---
 

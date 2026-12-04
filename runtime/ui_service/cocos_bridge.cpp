@@ -112,6 +112,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
             slots_[i].parent_handle = parent_handle;
             slots_[i].owner_mod_id = std::string(mod_id);
             slots_[i].click_owner_mod_id.clear();
+            slots_[i].texture_key.clear();
             slots_[i].native_click_id = 0;
             slots_[i].is_draw_node = false;
             if (on_node_wrapped_) on_node_wrapped_(native_ptr);
@@ -288,16 +289,26 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
     }
 
     void* sp = nullptr;
+    std::string tracked_path(texture_path);
+    uint64_t est_bytes = 0;
+    bool is_atlas_tex = false;
     if (const auto atlas_frame = find_sprite_frame(texture_path, mod_id)) {
         sp = ops_->create_sprite(atlas_frame->virtual_texture);
         if (sp) {
             (void)ops_->apply_sprite_atlas_frame(sp, *atlas_frame);
+            tracked_path = atlas_frame->virtual_texture;
+            est_bytes = estimate_texture_bytes(atlas_frame->atlas_width, atlas_frame->atlas_height, tracked_path);
+            is_atlas_tex = true;
         }
     }
     if (!sp) {
         sp = ops_->create_sprite(texture_path);
     }
     if (!sp) return kInvalidNodeHandle;
+    if (!is_atlas_tex) {
+        const Vec2f sz = ops_->get_content_size(sp);
+        est_bytes = estimate_texture_bytes(sz.x, sz.y, tracked_path);
+    }
     ops_->add_child(parent_ptr, sp, z_order);
     const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
     if (pmask != 0 && pmask != 1) {
@@ -305,10 +316,18 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
     }
 
     ArkNodeHandle h = kInvalidNodeHandle;
+    bool need_purge = false;
+    std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
         h = alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
+        if (auto* s = resolve_slot_locked(h); s && !tracked_path.empty()) {
+            s->texture_key = acquire_texture_ref_locked(mod_id, tracked_path, est_bytes, is_atlas_tex,
+                                                        /*add_ref=*/true, need_purge);
+        }
+        if (need_purge) purge_cb = texture_purge_cb_;
     }
+    if (need_purge && purge_cb) (void)purge_cb();
     notify_children_changed(parent);
     return h;
 }
@@ -428,13 +447,23 @@ size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::stri
         }
     }
 
+    bool need_purge = false;
+    std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
+        std::unordered_set<std::string> registered_atlas_tex;
         for (auto& frame : loaded_frames) {
+            if (!frame.virtual_texture.empty() && registered_atlas_tex.insert(frame.virtual_texture).second) {
+                const uint64_t bytes = estimate_texture_bytes(frame.atlas_width, frame.atlas_height, frame.virtual_texture);
+                (void)acquire_texture_ref_locked(mod_id, frame.virtual_texture, bytes,
+                                                 /*is_atlas=*/true, /*add_ref=*/false, need_purge);
+            }
             std::string key = frame.frame_name;
             sprite_frames_.insert_or_assign(std::move(key), std::move(frame));
         }
+        if (need_purge) purge_cb = texture_purge_cb_;
     }
+    if (need_purge && purge_cb) (void)purge_cb();
     if (ops_) {
         for (const auto& plist : plists_to_preload) {
             (void)ops_->preload_sprite_frames(plist);
@@ -450,8 +479,29 @@ size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::stri
 
 void CocosBridge::unregister_mod_spritesheets(std::string_view mod_id) {
     if (mod_id.empty()) return;
-    std::lock_guard lock(mutex_);
-    std::erase_if(sprite_frames_, [&](const auto& entry) { return entry.second.mod_id == mod_id; });
+    bool freed_any = false;
+    std::function<bool()> purge_cb;
+    {
+        std::lock_guard lock(mutex_);
+        std::erase_if(sprite_frames_, [&](const auto& entry) { return entry.second.mod_id == mod_id; });
+        for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
+            if (it->second.mod_id == mod_id && it->second.is_atlas) {
+                if (it->second.active_refs == 0) {
+                    it = tracked_textures_.erase(it);
+                    ++texture_evictions_;
+                    freed_any = true;
+                    continue;
+                }
+                it->second.is_atlas = false;
+            }
+            ++it;
+        }
+        if (freed_any) {
+            ++texture_gc_runs_;
+            purge_cb = texture_purge_cb_;
+        }
+    }
+    if (freed_any && purge_cb) (void)purge_cb();
 }
 
 std::optional<SpriteAtlasFrame> CocosBridge::find_sprite_frame(
@@ -703,6 +753,10 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
                     s.native_click_id = 0;
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                if (!s.texture_key.empty()) {
+                    release_texture_ref_locked(s.texture_key);
+                    s.texture_key.clear();
+                }
                 invalidated_pairs.emplace_back(sh, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
@@ -1147,6 +1201,8 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
     std::vector<uint64_t> click_ids;
     std::vector<std::pair<ArkNodeHandle, void*>> invalidated;
     NodeInvalidatedCallback inv_cb;
+    bool released_any_tex = false;
+    std::function<bool()> purge_cb;
 
     {
         std::lock_guard lock(mutex_);
@@ -1186,6 +1242,11 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                     to_detach.push_back(s.native_ptr);
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                if (!s.texture_key.empty()) {
+                    release_texture_ref_locked(s.texture_key);
+                    s.texture_key.clear();
+                    released_any_tex = true;
+                }
                 invalidated.emplace_back(h, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
@@ -1197,6 +1258,11 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                 s.is_draw_node = false;
                 ++s.generation;
             }
+        }
+        if (released_any_tex) {
+            (void)reclaim_unused_textures_locked(/*include_atlases=*/true);
+            ++texture_gc_runs_;
+            purge_cb = texture_purge_cb_;
         }
     }
 
@@ -1213,6 +1279,7 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
         }
     }
     for (void* retained : to_release) ops_->release_ref(retained);
+    if (released_any_tex && purge_cb) (void)purge_cb();
     if (logger_ && !invalidated.empty()) {
         logger_->log(ARK_LOG_DEBUG, "CocosBridge",
                      "Scene cleanup detached " + std::to_string(to_detach.size()) +
@@ -1286,12 +1353,36 @@ bool CocosBridge::set_sprite_texture(ArkNodeHandle h, std::string_view texture_p
         ptr = s->native_ptr;
         owner_mod_id = s->owner_mod_id;
     }
+    std::string tracked_path(texture_path);
+    uint64_t est_bytes = 0;
+    bool is_atlas_tex = false;
     if (const auto atlas_frame = find_sprite_frame(texture_path, owner_mod_id)) {
         if (!ops_->set_sprite_texture(ptr, atlas_frame->virtual_texture)) return false;
         (void)ops_->apply_sprite_atlas_frame(ptr, *atlas_frame);
-        return true;
+        tracked_path = atlas_frame->virtual_texture;
+        est_bytes = estimate_texture_bytes(atlas_frame->atlas_width, atlas_frame->atlas_height, tracked_path);
+        is_atlas_tex = true;
+    } else {
+        if (!ops_->set_sprite_texture(ptr, texture_path)) return false;
+        const Vec2f sz = ops_->get_content_size(ptr);
+        est_bytes = estimate_texture_bytes(sz.x, sz.y, tracked_path);
     }
-    return ops_->set_sprite_texture(ptr, texture_path);
+    bool need_purge = false;
+    std::function<bool()> purge_cb;
+    {
+        std::lock_guard lock(mutex_);
+        if (auto* s = resolve_slot_locked(h)) {
+            if (!s->texture_key.empty()) {
+                release_texture_ref_locked(s->texture_key);
+                s->texture_key.clear();
+            }
+            s->texture_key = acquire_texture_ref_locked(owner_mod_id, tracked_path, est_bytes, is_atlas_tex,
+                                                        /*add_ref=*/true, need_purge);
+        }
+        if (need_purge) purge_cb = texture_purge_cb_;
+    }
+    if (need_purge && purge_cb) (void)purge_cb();
+    return true;
 }
 
 ArkNodeHandle CocosBridge::create_dialog_panel(std::string_view mod_id,
@@ -1601,6 +1692,8 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
     std::unordered_set<ArkNodeHandle> affected_parents;
     NodeInvalidatedCallback inv_cb;
     size_t removed = 0;
+    bool released_any_tex = false;
+    std::function<bool()> purge_cb;
 
     {
         std::lock_guard lock(mutex_);
@@ -1640,6 +1733,11 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                     }
                 }
                 if (s.retained) to_release.push_back(s.native_ptr);
+                if (!s.texture_key.empty()) {
+                    release_texture_ref_locked(s.texture_key);
+                    s.texture_key.clear();
+                    released_any_tex = true;
+                }
                 invalidated_pairs.emplace_back(h, s.native_ptr);
                 s.alive = false;
                 s.persistent = false;
@@ -1659,6 +1757,20 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                                return e.mod_id == mod_id || dead_handles.count(e.handle) > 0;
                            }),
             persistent_overlays_.end());
+        // Reclaim all unreferenced textures belonging to the unloaded mod.
+        for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
+            if (it->second.mod_id == mod_id && it->second.active_refs == 0) {
+                it = tracked_textures_.erase(it);
+                ++texture_evictions_;
+                released_any_tex = true;
+            } else {
+                ++it;
+            }
+        }
+        if (released_any_tex) {
+            ++texture_gc_runs_;
+            purge_cb = texture_purge_cb_;
+        }
     }
 
     for (uint64_t cid : click_ids) {
@@ -1671,6 +1783,7 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
         }
     }
     for (void* retained : to_release) ops_->release_ref(retained);
+    if (released_any_tex && purge_cb) (void)purge_cb();
     if (inv_cb) {
         for (const auto& [dead_h, dead_raw] : invalidated_pairs) {
             inv_cb(dead_h, dead_raw);
@@ -2341,6 +2454,188 @@ void* CocosBridge::current_init_scene() noexcept {
 
 void CocosBridge::set_current_init_scene(void* scene) noexcept {
     current_init_scene_slot() = scene;
+}
+
+std::string CocosBridge::make_texture_key(std::string_view mod_id, std::string_view path) {
+    std::string norm(path);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    while (!norm.empty() && norm.front() == '/') norm.erase(norm.begin());
+    std::string key;
+    key.reserve(mod_id.size() + 1 + norm.size());
+    key.append(mod_id);
+    key.push_back('\n');
+    key.append(norm);
+    return key;
+}
+
+uint64_t CocosBridge::estimate_texture_bytes(float width, float height, std::string_view path) noexcept {
+    if (std::isfinite(width) && std::isfinite(height) && width >= 1.0f && height >= 1.0f) {
+        const uint64_t w = static_cast<uint64_t>(std::min<double>(std::ceil(static_cast<double>(width)), 8192.0));
+        const uint64_t h = static_cast<uint64_t>(std::min<double>(std::ceil(static_cast<double>(height)), 8192.0));
+        return std::max<uint64_t>(4096ull, w * h * 4ull);
+    }
+    // Lightweight PNG IHDR dimension probe when a real host file path is supplied.
+    if (!path.empty()) {
+        std::error_code ec;
+        const std::filesystem::path p{std::string(path)};
+        if (std::filesystem::is_regular_file(p, ec)) {
+            std::ifstream ifs(p, std::ios::binary);
+            uint8_t hdr[24]{};
+            if (ifs.read(reinterpret_cast<char*>(hdr), sizeof(hdr)) &&
+                hdr[0] == 0x89 && hdr[1] == 'P' && hdr[2] == 'N' && hdr[3] == 'G' &&
+                hdr[12] == 'I' && hdr[13] == 'H' && hdr[14] == 'D' && hdr[15] == 'R') {
+                const uint32_t w = (uint32_t(hdr[16]) << 24) | (uint32_t(hdr[17]) << 16) |
+                                   (uint32_t(hdr[18]) << 8) | uint32_t(hdr[19]);
+                const uint32_t h = (uint32_t(hdr[20]) << 24) | (uint32_t(hdr[21]) << 16) |
+                                   (uint32_t(hdr[22]) << 8) | uint32_t(hdr[23]);
+                if (w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+                    return std::max<uint64_t>(4096ull, uint64_t(w) * uint64_t(h) * 4ull);
+                }
+            }
+        }
+    }
+    return 64ull * 64ull * 4ull; // Safe 16 KiB RGBA8888 fallback when dimensions are unavailable
+}
+
+std::string CocosBridge::acquire_texture_ref_locked(std::string_view mod_id,
+                                                    std::string_view path,
+                                                    uint64_t estimated_bytes,
+                                                    bool is_atlas,
+                                                    bool add_ref,
+                                                    bool& out_need_purge) {
+    if (path.empty()) return {};
+    const std::string key = make_texture_key(mod_id, path);
+    auto& entry = tracked_textures_[key];
+    if (entry.path.empty()) {
+        entry.mod_id = std::string(mod_id);
+        entry.path = std::string(path);
+    }
+    if (estimated_bytes > entry.estimated_bytes) {
+        entry.estimated_bytes = estimated_bytes;
+    }
+    if (is_atlas) entry.is_atlas = true;
+    if (add_ref) ++entry.active_refs;
+    entry.last_use_seq = ++texture_use_seq_;
+    if (enforce_texture_budget_locked() > 0) {
+        out_need_purge = true;
+    }
+    return key;
+}
+
+void CocosBridge::release_texture_ref_locked(const std::string& texture_key) {
+    if (texture_key.empty()) return;
+    if (auto it = tracked_textures_.find(texture_key); it != tracked_textures_.end()) {
+        if (it->second.active_refs > 0) --it->second.active_refs;
+        it->second.last_use_seq = ++texture_use_seq_;
+    }
+}
+
+uint32_t CocosBridge::enforce_texture_budget_locked() {
+    if (texture_budget_bytes_ == 0) return 0;
+    uint64_t total = 0;
+    for (const auto& [_, e] : tracked_textures_) total += e.estimated_bytes;
+    uint32_t evicted = 0;
+    while (total > texture_budget_bytes_) {
+        auto victim = tracked_textures_.end();
+        for (auto it = tracked_textures_.begin(); it != tracked_textures_.end(); ++it) {
+            if (it->second.active_refs != 0) continue;
+            if (victim == tracked_textures_.end()) {
+                victim = it;
+            } else if (victim->second.is_atlas != it->second.is_atlas) {
+                // Evict non-atlas textures before atlases when both are unreferenced.
+                if (!it->second.is_atlas) victim = it;
+            } else if (it->second.last_use_seq < victim->second.last_use_seq) {
+                victim = it;
+            }
+        }
+        if (victim == tracked_textures_.end()) break;
+        total = (total > victim->second.estimated_bytes) ? (total - victim->second.estimated_bytes) : 0;
+        tracked_textures_.erase(victim);
+        ++texture_evictions_;
+        ++evicted;
+    }
+    if (evicted > 0) ++texture_gc_runs_;
+    return evicted;
+}
+
+uint32_t CocosBridge::reclaim_unused_textures_locked(bool include_atlases) {
+    uint32_t evicted = 0;
+    for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
+        if (it->second.active_refs == 0 && (include_atlases || !it->second.is_atlas)) {
+            it = tracked_textures_.erase(it);
+            ++texture_evictions_;
+            ++evicted;
+        } else {
+            ++it;
+        }
+    }
+    return evicted;
+}
+
+TextureMemorySummary CocosBridge::get_texture_memory_stats(std::string_view mod_id) const {
+    std::lock_guard lock(mutex_);
+    TextureMemorySummary out{};
+    out.budget_bytes = texture_budget_bytes_;
+    out.evictions = texture_evictions_;
+    out.gc_runs = texture_gc_runs_;
+    std::unordered_map<std::string, ModTextureMemoryStats> by_mod;
+    for (const auto& [_, e] : tracked_textures_) {
+        if (!mod_id.empty() && e.mod_id != mod_id) continue;
+        out.total_bytes += e.estimated_bytes;
+        ++out.texture_count;
+        if (e.is_atlas) ++out.atlas_count;
+        if (e.active_refs > 0) ++out.active_ref_textures;
+        auto& ms = by_mod[e.mod_id];
+        if (ms.mod_id.empty()) ms.mod_id = e.mod_id;
+        ms.estimated_bytes += e.estimated_bytes;
+        ++ms.texture_count;
+        if (e.is_atlas) ++ms.atlas_count;
+        if (e.active_refs > 0) ++ms.active_ref_textures;
+    }
+    out.per_mod.reserve(by_mod.size());
+    for (auto& [_, ms] : by_mod) out.per_mod.push_back(std::move(ms));
+    std::sort(out.per_mod.begin(), out.per_mod.end(),
+              [](const ModTextureMemoryStats& a, const ModTextureMemoryStats& b) {
+                  if (a.estimated_bytes != b.estimated_bytes) return a.estimated_bytes > b.estimated_bytes;
+                  return a.mod_id < b.mod_id;
+              });
+    return out;
+}
+
+bool CocosBridge::set_texture_memory_budget_bytes(uint64_t budget_bytes) {
+    constexpr uint64_t kMinBudget = 256ull * 1024ull;           // 256 KiB floor
+    constexpr uint64_t kMaxBudget = 1024ull * 1024ull * 1024ull; // 1 GiB ceiling
+    if (budget_bytes < kMinBudget || budget_bytes > kMaxBudget) return false;
+    bool need_purge = false;
+    std::function<bool()> purge_cb;
+    {
+        std::lock_guard lock(mutex_);
+        texture_budget_bytes_ = budget_bytes;
+        if (enforce_texture_budget_locked() > 0) {
+            need_purge = true;
+            purge_cb = texture_purge_cb_;
+        }
+    }
+    if (need_purge && purge_cb) (void)purge_cb();
+    return true;
+}
+
+uint32_t CocosBridge::purge_unused_textures() {
+    uint32_t evicted = 0;
+    std::function<bool()> purge_cb;
+    {
+        std::lock_guard lock(mutex_);
+        evicted = reclaim_unused_textures_locked(/*include_atlases=*/true);
+        ++texture_gc_runs_;
+        purge_cb = texture_purge_cb_;
+    }
+    if (purge_cb) (void)purge_cb();
+    return evicted;
+}
+
+void CocosBridge::set_texture_purge_callback(std::function<bool()> cb) {
+    std::lock_guard lock(mutex_);
+    texture_purge_cb_ = std::move(cb);
 }
 
 void* ui_current_init_scene() noexcept {

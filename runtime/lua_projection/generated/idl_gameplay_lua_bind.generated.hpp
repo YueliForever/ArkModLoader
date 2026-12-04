@@ -22,6 +22,8 @@ int lua_game_remove_note(lua_State* L);
 int lua_game_get_scroll_speed(lua_State* L);
 int lua_game_set_scroll_speed(lua_State* L);
 int lua_game_set_bpm_base(lua_State* L);
+int lua_game_preview_seek(lua_State* L);
+int lua_game_cancel_preview(lua_State* L);
 
 [[maybe_unused]] inline void encode_telemetry(lua_State* L, const GameplayTelemetry& value) {
     lua_createtable(L, 0, 14);
@@ -79,6 +81,58 @@ int lua_game_set_bpm_base(lua_State* L);
     lua_setfield(L, -2, "paused");
     lua_pushboolean(L, static_cast<bool>(value.finished));
     lua_setfield(L, -2, "finished");
+}
+
+[[maybe_unused]] inline void encode_gameplay_eligibility(lua_State* L, const GameplayEligibilitySnapshot& value) {
+    lua_createtable(L, 0, 11);
+    lua_pushboolean(L, static_cast<bool>(value.active));
+    lua_setfield(L, -2, "active");
+    lua_pushlstring(L, value.mode_name.data(), value.mode_name.size());
+    lua_setfield(L, -2, "mode");
+    lua_pushboolean(L, static_cast<bool>(value.offline_sandbox));
+    lua_setfield(L, -2, "offline_sandbox");
+    lua_pushboolean(L, static_cast<bool>(value.isolation_ready));
+    lua_setfield(L, -2, "isolation_ready");
+    lua_pushboolean(L, static_cast<bool>(value.timeline_ready));
+    lua_setfield(L, -2, "timeline_ready");
+    lua_pushboolean(L, static_cast<bool>(value.practice_eligible));
+    lua_setfield(L, -2, "practice_eligible");
+    lua_pushboolean(L, static_cast<bool>(value.preview_eligible));
+    lua_setfield(L, -2, "preview_eligible");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.chart_revision));
+    lua_setfield(L, -2, "chart_revision");
+    lua_pushlstring(L, value.deny_code.data(), value.deny_code.size());
+    lua_setfield(L, -2, "deny_code");
+    lua_pushlstring(L, value.deny_reason.data(), value.deny_reason.size());
+    lua_setfield(L, -2, "deny_reason");
+}
+
+[[maybe_unused]] inline void encode_preview_seek_result(lua_State* L, const PreviewSeekResult& value) {
+    lua_createtable(L, 0, 11);
+    lua_pushboolean(L, static_cast<bool>(value.ok));
+    lua_setfield(L, -2, "ok");
+    lua_pushboolean(L, static_cast<bool>(value.stale_rejected));
+    lua_setfield(L, -2, "stale_rejected");
+    lua_pushboolean(L, static_cast<bool>(value.rolled_back));
+    lua_setfield(L, -2, "rolled_back");
+    lua_pushboolean(L, static_cast<bool>(value.audio_paused));
+    lua_setfield(L, -2, "audio_paused");
+    lua_pushboolean(L, static_cast<bool>(value.not_saved_latched));
+    lua_setfield(L, -2, "not_saved_latched");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.preview_id));
+    lua_setfield(L, -2, "preview_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.settled_ms));
+    lua_setfield(L, -2, "settled_ms");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.chart_revision));
+    lua_setfield(L, -2, "chart_revision");
+    lua_pushlstring(L, value.error_code.data(), value.error_code.size());
+    lua_setfield(L, -2, "error_code");
+    lua_pushlstring(L, value.error.data(), value.error.size());
+    lua_setfield(L, -2, "error");
 }
 
 [[maybe_unused]] inline void encode_note_hitbox(lua_State* L, const NoteHitbox& value) {
@@ -865,6 +919,12 @@ static int lua_game_prepare_segment(lua_State* L) {
         lua_getfield(L, 2, "keep_combo");
         if (lua_isboolean(L, -1)) arg2.keep_combo = (lua_toboolean(L, -1) != 0);
         lua_pop(L, 1);
+        lua_getfield(L, 2, "strict_end_ms");
+        if (lua_isnumber(L, -1)) {
+            const auto iv_ = lua_tointeger(L, -1);
+            if (std::in_range<int32_t>(iv_)) arg2.strict_end_ms = static_cast<int32_t>(iv_);
+        }
+        lua_pop(L, 1);
     }
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<IGameplayPort>() : nullptr;
@@ -976,6 +1036,59 @@ static int lua_game_get_timing_policy(lua_State* L) {
     return 1;
 }
 
+static int lua_game_set_note_hide_after_ms(lua_State* L) {
+    const auto arg3 = luaL_optinteger(L, 1, INT32_MAX);
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayTimingPort>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    const auto arg1 = &IGameplayTimingPort::set_note_hide_after_ms;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    if (!std::in_range<int32_t>(arg3)) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(change_owned_timing(*service, arg1, arg2, static_cast<int32_t>(arg3))));
+    return 1;
+}
+
+static int lua_game_get_note_hide_after_ms(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayTimingPort>() : nullptr;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(INT32_MAX));
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(service->note_hide_after_ms()));
+    return 1;
+}
+
+static int lua_game_get_scene_generation(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        lua_pushinteger(L, static_cast<lua_Integer>(0));
+        return 1;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(service->scene_generation()));
+    return 1;
+}
+
+static int lua_game_get_eligibility(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<IGameplayPort>() : nullptr;
+    if (!service) {
+        const auto value = decltype(service->get_eligibility()){};
+        encode_gameplay_eligibility(L, value);
+        return 1;
+    }
+    const auto value = service->get_eligibility();
+    encode_gameplay_eligibility(L, value);
+    return 1;
+}
+
 static void idl_register_game(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_game_functions[] = {
         {"is_active", lua_game_is_active, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -1041,13 +1154,19 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"seek_to", lua_game_seek_to, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"restart_at", lua_game_restart_at, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"is_relaunching", lua_game_is_relaunching, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
-        {"prepare_segment", lua_game_prepare_segment, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(start_ms: integer, opts?: table) -> boolean", "1.1", "Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression", false, LuaApiStability::Stable},
+        {"prepare_segment", lua_game_prepare_segment, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(start_ms: integer, opts?: table) -> boolean", "1.1", "Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff", false, LuaApiStability::Stable},
         {"set_timing_policy", lua_game_set_timing_policy, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(opts: table) -> boolean", "1.1", "Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization", false, LuaApiStability::Stable},
         {"set_no_fail", lua_game_set_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean) -> boolean", "2.2", "Override the active offline game's native No-Fail flag or restore its original value", false, LuaApiStability::Stable},
         {"is_no_fail", lua_game_is_no_fail, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Read the active offline game's native No-Fail flag", false, LuaApiStability::Stable},
         {"quit_to_song_select", lua_game_quit_to_song_select, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> boolean", "2.2", "Exit an active offline game through the native quit route and latch NOT SAVED", false, LuaApiStability::Stable},
         {"set_judgement_suppressed", lua_game_set_judgement_suppressed, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(enabled: boolean, opts?: table) -> boolean", "2.2", "Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session", false, LuaApiStability::Stable},
         {"get_timing_policy", lua_game_get_timing_policy, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> table", "1.1", "Query the active GameplayTimingService offset scaling and smooth audio sync policy", false, LuaApiStability::Stable},
+        {"set_note_hide_after_ms", lua_game_set_note_hide_after_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(cutoff_ms?: integer) -> boolean", "2.3", "Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed", false, LuaApiStability::Stable},
+        {"get_note_hide_after_ms", lua_game_get_note_hide_after_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled)", false, LuaApiStability::Stable},
+        {"get_scene_generation", lua_game_get_scene_generation, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Return the monotonic GameScene generation counter incremented on each scene attach", false, LuaApiStability::Stable},
+        {"get_eligibility", lua_game_get_eligibility, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "2.3", "Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility", false, LuaApiStability::Stable},
+        {"preview_seek", lua_game_preview_seek, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(req: table|integer) -> table", "2.3", "Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch", false, LuaApiStability::Stable},
+        {"cancel_preview", lua_game_cancel_preview, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(restore_ms?: integer) -> table", "2.3", "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"game", k_game_functions, std::size(k_game_functions), "0.1", "Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks", LuaApiStability::Stable});
 }

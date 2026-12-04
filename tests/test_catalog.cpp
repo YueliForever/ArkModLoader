@@ -460,9 +460,9 @@ void test_song_select_service_takeover_and_play_launch_lua() {
         assert(SEL_EVENTS == 2 and LAST_SEL_DIFF == 3)
         local cur = ark.song_select.get_selection()
         assert(cur.song_id == "sayonarahatsukoi" and cur.pack_id == "base" and cur.difficulty == 3 and cur.native_ui_hidden == true)
-        assert(ark.SongSelect.chart.song_id == cur.song_id)
-        assert(ark.SongSelect.chart.artist ~= nil)
-        assert(ark.SongSelect.chart.jacket == "songs/sayonarahatsukoi/base.jpg")
+        local song = ark.catalog.get_song(cur.song_id)
+        assert(song ~= nil and song.id == cur.song_id and song.artist ~= nil)
+        assert(ark.catalog.get_jacket_path(cur.song_id, cur.difficulty) == "songs/sayonarahatsukoi/base.jpg")
 
         -- 3. Custom unlock gate blocks locked custom song launch!
         assert(ark.unlocks.register_rule({
@@ -718,14 +718,13 @@ void test_offline_history_pack_song_view_model_and_independent_results() {
     ark::tests::TestLuaHost lua(std::move(sb));
     lua.dispatch_scene_enter("SongSelectScene", ss_root);
 
-    // 3. Test PackSelect/SongSelect view model, sorting, filtering, display overrides & Presentation in Lua
+    // 3. Test PackSelect/SongSelect view model, sorting, filtering & display overrides in Lua
     std::string err;
     const bool ui_ok = lua.execute_script("mod_m25_ui", 20, R"LUA(
-        assert(ark.PackSelect.valid == true)
-        assert(ark.PackSelect.List.visible == true)
-        assert(ark.PackSelect.List.count == 2)
+        assert(ark.song_select.is_pack_list_visible() == true)
+        assert(#ark.song_select.get_visible_packs() == 2)
         assert(ark.song_select.select_pack("base") == true)
-        assert(ark.PackSelect.Selection.pack_id == "base")
+        assert(ark.song_select.get_selection().pack_id == "base")
         assert(ark.song_select.get_partner() == 42)
         assert(ark.profile.get().display_name == "ArcTester")
 
@@ -742,7 +741,7 @@ void test_offline_history_pack_song_view_model_and_independent_results() {
         assert(#un == 1 and un[1].id == "grievouslady")
         ark.song_select.clear_filter()
 
-        -- Display overrides & live SelectedSongLayer Presentation writes
+        -- Display overrides
         ark.song_select.set_display_override("fairytale", { title = "Fairytale (Remastered)", jacket = "custom/ft.jpg" })
         local all_s = ark.song_select.get_visible_songs("base", 2)
         local found_ov = false
@@ -754,26 +753,23 @@ void test_offline_history_pack_song_view_model_and_independent_results() {
         assert(found_ov)
 
         ark.song_select.select_song("sayonarahatsukoi", 2, false)
-        ark.SongSelect.Presentation.title = "Custom Card Title"
-        ark.SongSelect.Presentation.artist = "Custom Card Artist"
-        ark.SongSelect.Presentation.jacket = "custom/jacket.jpg"
-        assert(ark.SongSelect.Presentation.title == "Custom Card Title")
-        assert(ark.SongSelect.Presentation.artist == "Custom Card Artist")
-        assert(ark.SongSelect.Presentation.jacket == "custom/jacket.jpg")
 
         -- Exclusive pack_select.presentation claim auto-restores PackListLayer on release!
         local cl = ark.hooks.claim_replace("ark:pack_select.presentation", function() return true end, { reason = "movie_wall" })
         assert(cl.ok == true)
         ark.song_select.set_pack_list_visible(false)
-        assert(ark.PackSelect.List.visible == false)
+        assert(ark.song_select.is_pack_list_visible() == false)
         assert(ark.hooks.release(cl.handle) == true)
-        assert(ark.PackSelect.List.visible == true)
+        assert(ark.song_select.is_pack_list_visible() == true)
 
         -- In STANDARD mode, offline launch overrides (aff_override) MUST be rejected
         local lok, lerr = ark.play.launch("sayonarahatsukoi", 2, { aff_override = "AudioOffset:0\\n-\\ntiming(0,180.00,4.00);\\n" })
         assert(not lok and tostring(lerr):find("ARK_SANDBOX_OFFLINE") ~= nil)
     )LUA", &err);
     ARK_CHECK(ui_ok);
+    ARK_CHECK(ss_svc.set_presentation_text("title", "Custom Card Title"));
+    ARK_CHECK(ss_svc.set_presentation_text("artist", "Custom Card Artist"));
+    ARK_CHECK(ss_svc.set_presentation_jacket("custom/jacket.jpg"));
     ARK_CHECK(title_lbl->text == "Custom Card Title");
     ARK_CHECK(artist_lbl->text == "Custom Card Artist");
     ARK_CHECK(jacket_spr->texture == "custom/jacket.jpg");
@@ -860,21 +856,22 @@ void test_offline_history_pack_song_view_model_and_independent_results() {
     ARK_CHECK(lua.execute_script("mod_m25_results", 30, R"LUA(
         assert(_G.cutscene_seen == nil) -- isolated per-mod _ENV
 
-        -- GameScene is GONE, yet ark.Results is fully alive & addressable!
-        assert(ark.GameScene.valid == false)
-        assert(ark.Results.valid == true)
+        -- GameScene is GONE, yet ark.results is fully alive & addressable!
+        assert(ark.game.get_scene() == nil)
         assert(ark.results.is_active() == true)
-        assert(ark.Results.Run.valid == true)
-        assert(ark.Results.Run.song_id == "grievouslady")
-        assert(ark.Results.Run.score == 9845000)
-        assert(ark.Results.Result.grade == "EX")
-        assert(ark.Results.Result.clear_lamp == "full_recall")
-        assert(ark.Results.Result.is_new_best == true)
-        assert(ark.Results.Result.not_saved == true)
-        assert(ark.Results.Result.return_route == "CustomWall")
+        local lr = assert(ark.results.get_last_run())
+        assert(lr.song_id == "grievouslady")
+        assert(lr.score == 9845000)
+        assert(lr.grade == "EX")
+        assert(lr.clear_lamp == "full_recall")
+        assert(lr.is_new_best == true)
+        assert(lr.not_saved == true)
+        assert(ark.results.get_return_route() == "CustomWall")
 
-        local h = ark.scenes.of(ark.Results.root)
-        assert(h ~= nil and h.valid == true and h.Run.score == 9845000)
+        local cur = ark.scenes.current()
+        assert(cur ~= nil and cur.valid == true and cur.name == "Results")
+        local h = ark.scenes.of(cur.root)
+        assert(h ~= nil and h.valid == true and h.name == "Results")
 
         -- Retry directly from Results works even when SongSelectScene is inactive!
         local rok, rerr = ark.results.retry()

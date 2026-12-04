@@ -297,7 +297,10 @@ ARK_STATIC_ASSERT(sizeof(ArkCapabilitiesAPI) == 72, "ArkCapabilitiesAPI v1.0 siz
 ARK_STATIC_ASSERT(offsetof(ArkCapabilitiesAPI, is_offline_sandbox_capability_id) == 64, "ArkCapabilitiesAPI v1.0 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGameplayGaugeContext) == 20, "ArkGameplayGaugeContext 64-bit size lock");
-ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 232, "ArkGameplayAPI v1.5 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayEligibilitySnapshot) == 320, "ArkGameplayEligibilitySnapshot 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayPreviewRequest) == 32, "ArkGameplayPreviewRequest 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayPreviewResult) == 296, "ArkGameplayPreviewResult 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkGameplayAPI) == 264, "ArkGameplayAPI v1.6 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, apply_chart_aff) == 48, "ArkGameplayAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, seek_to_ms) == 56, "ArkGameplayAPI::seek_to_ms offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, latch_chart_not_saved) == 64, "ArkGameplayAPI v1.1 tail offset lock");
@@ -309,6 +312,8 @@ ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_no_fail) == 176, "ArkGameplayAPI 
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, set_judgement_suppressed) == 200, "ArkGameplayAPI v1.4 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, get_gauge_context) == 208, "ArkGameplayAPI v1.5 get_gauge_context offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, clear_gauge_override) == 224, "ArkGameplayAPI v1.5 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, get_eligibility) == 232, "ArkGameplayAPI v1.6 get_eligibility offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkGameplayAPI, prepare_segment_strict) == 256, "ArkGameplayAPI v1.6 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkGeometryAPI) == 136, "ArkGeometryAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkGeometryAPI, unregister_track_mesh_3d) == 128, "ArkGeometryAPI::unregister_track_mesh_3d offset lock");
@@ -332,7 +337,8 @@ ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, get_capabilities_status) == 200,
 
 ARK_STATIC_ASSERT(sizeof(ArkAxisLayoutSpec) == 40, "ArkAxisLayoutSpec size lock");
 ARK_STATIC_ASSERT(sizeof(ArkAnchorLayoutSpec) == 24, "ArkAnchorLayoutSpec size lock");
-ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 528, "ArkUiTreeAPI v1.4 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiTextureMemoryStats) == 40, "ArkUiTextureMemoryStats size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 568, "ArkUiTreeAPI v1.5 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkDispatchAPI) == 32, "ArkDispatchAPI v1.0 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkEventV2API) == 32, "ArkEventV2API v1.0 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 32, "ArkShadowVTableAPI v1.0 size lock");
@@ -346,6 +352,9 @@ ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_by_id) == 448, "ArkUiTreeAPI v1.3 g
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, update_layout) == 504, "ArkUiTreeAPI v1.3 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_or_create_field_blob) == 512, "ArkUiTreeAPI v1.4 field offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, erase_field_blob) == 520, "ArkUiTreeAPI v1.4 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_handle_text) == 528, "ArkUiTreeAPI v1.5 get_handle_text offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_texture_memory_stats) == 544, "ArkUiTreeAPI v1.5 get_texture_memory_stats offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, purge_unused_textures) == 560, "ArkUiTreeAPI v1.5 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");
@@ -387,8 +396,11 @@ ARK_STATIC_ASSERT(offsetof(ArkPlatformBridgeAPI, get_safe_area_insets) == 200, "
 ARK_STATIC_ASSERT(sizeof(ArkI18nThemeAPI) == 96, "ArkI18nThemeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkI18nThemeAPI, unregister_mod) == 88, "ArkI18nThemeAPI tail offset lock");
 
-ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillAPI) == 96, "ArkPartnerSkillAPI v1.0 size lock");
-ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, unregister_mod) == 88, "ArkPartnerSkillAPI tail offset lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerDisplayInfo) == 788, "ArkPartnerDisplayInfo 64-bit size lock");
+ARK_STATIC_ASSERT(sizeof(ArkPartnerSkillAPI) == 120, "ArkPartnerSkillAPI v1.1 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, unregister_mod) == 88, "ArkPartnerSkillAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, get_active_world_step_multiplier) == 96, "ArkPartnerSkillAPI v1.1 get_active_world_step_multiplier offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkPartnerSkillAPI, get_selected_custom_display) == 112, "ArkPartnerSkillAPI v1.1 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkModesAPI) == 120, "ArkModesAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkModesAPI, unregister_mod) == 104, "ArkModesAPI v1.0 tail offset lock");

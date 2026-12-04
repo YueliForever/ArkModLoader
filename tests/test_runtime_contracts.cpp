@@ -3459,16 +3459,16 @@ void test_scoped_vfs_dynamic_settings_forms_files_and_lifecycle() {
             end)
             assert(type(fid) == "number" and fid > 0)
 
-            -- Dynamic mod_settings controls
-            assert(ark.mod_settings.add_category("srv", "Servers", 1))
-            assert(ark.mod_settings.add_text("info", "srv", "Status", "Connected", "Online"))
-            assert(ark.mod_settings.add_text_input("url", "srv", "Endpoint", "URL", "https://a.test"))
-            assert(ark.mod_settings.add_submenu("sub", "srv", "Details", "", "sub1"))
-            assert(ark.mod_settings.update_item({ id = "info", title = "Status2", text = "Synced" }))
-            assert(ark.mod_settings.get_text("url") == "https://a.test")
-            assert(ark.mod_settings.set_text("url", "https://b.test"))
-            assert(ark.mod_settings.get_text("url") == "https://b.test")
-            assert(ark.mod_settings.clear_items("srv") == 3)
+            -- Dynamic unified settings controls
+            assert(ark.settings.add_category("srv", "Servers", 1))
+            assert(ark.settings.add_text("info", "srv", "Status", "Connected", "Online"))
+            assert(ark.settings.add_text_input("url", "srv", "Endpoint", "URL", "https://a.test"))
+            assert(ark.settings.add_submenu("sub", "srv", "Details", "", "sub1"))
+            assert(ark.settings.update_item({ id = "info", title = "Status2", text = "Synced" }))
+            assert(ark.settings.get_text("url") == "https://a.test")
+            assert(ark.settings.set_text("url", "https://b.test"))
+            assert(ark.settings.get_text("url") == "https://b.test")
+            assert(ark.settings.clear_items("srv") == 3)
 
             -- Lifecycle Lua APIs
             assert(ark.scenes.purge_caches() == true)
@@ -4245,7 +4245,7 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
         // Base namespaces registered first before module namespaces.
         ARK_CHECK(ns_pos("") < ns_pos("registry"));
         ARK_CHECK(ns_pos("events") < ns_pos("registry"));
-        ARK_CHECK(ns_pos("mods") < ns_pos("registry"));
+        ARK_CHECK(ns_pos("dispatch") < ns_pos("registry"));
         ARK_CHECK(ns_pos("manager") < ns_pos("registry"));
         ARK_CHECK(ns_pos("json") < ns_pos("registry"));
 

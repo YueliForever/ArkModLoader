@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: ui_tree
-  version: "1.4"
+  version: "1.5"
   declarations:
     - kind: macro
       name: ARK_UI_TREE_API_MOD_ID
@@ -23,7 +23,7 @@ c_api:
       value: "\"ui_tree\""
     - kind: macro
       name: ARK_UI_TREE_API_VERSION
-      value: "0x00010004u"
+      value: "0x00010005u"
     - kind: callback
       name: ArkNodeFieldConstruct
       return_type: bool
@@ -199,6 +199,25 @@ c_api:
           type: float
         - name: margin_right
           type: float
+    - kind: struct
+      name: ArkUiTextureMemoryStats
+      fields:
+        - name: total_bytes
+          type: uint64_t
+        - name: budget_bytes
+          type: uint64_t
+        - name: texture_count
+          type: uint32_t
+        - name: atlas_count
+          type: uint32_t
+        - name: active_ref_textures
+          type: uint32_t
+        - name: evictions
+          type: uint32_t
+        - name: gc_runs
+          type: uint32_t
+        - name: reserved
+          type: uint32_t
     - kind: api_table
       name: ArkUiTreeAPI
       runtime_export: ARK_UI_TREE_API
@@ -438,6 +457,30 @@ c_api:
           return_type: bool
           params: "uint64_t node, const char* owner_mod_id, const char* key"
           doc: "GL-thread removal of an existing native field."
+        - name: get_handle_text
+          return_type: bool
+          params: "uint64_t label_handle, char* out_buf, size_t out_cap, size_t* out_len"
+          doc: "Read the current UTF-8 text of a label handle into a caller-supplied buffer."
+        - name: find_child_recursive_handle
+          return_type: uint64_t
+          params: "uint64_t parent_handle, const char* name, int32_t max_depth"
+          lua_equiv: ark.ui.find_child_recursive
+          doc: "Recursively locate a named child handle under parent_handle across both native and mock node ops."
+        - name: get_texture_memory_stats
+          return_type: bool
+          params: "const char* mod_id_or_null, ArkUiTextureMemoryStats* out_stats"
+          lua_equiv: ark.ui.get_texture_stats
+          doc: "Query estimated GPU texture/atlas VRAM usage and cache reclamation counters."
+        - name: set_texture_memory_budget
+          return_type: bool
+          params: "uint64_t budget_bytes"
+          lua_equiv: ark.ui.set_texture_memory_budget
+          doc: "Update the soft VRAM budget in bytes used for LRU eviction of unreferenced mod textures."
+        - name: purge_unused_textures
+          return_type: uint32_t
+          params: void
+          lua_equiv: ark.ui.purge_unused_textures
+          doc: "Reclaim unreferenced tracked mod textures and invoke Cocos TextureCache::removeUnusedTextures."
 lua:
   codecs:
     encoders:
@@ -1731,6 +1774,46 @@ lua:
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           signature: "(overlay_id: string) -> boolean"
           doc: "Destroy a mod-owned persistent overlay container and all of its children"
+        - name: get_texture_stats
+          c_fn: lua_ui_get_texture_stats
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkUiTreeAPI.get_texture_memory_stats
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(mod_id?: string) -> table"
+          doc: "Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown"
+        - name: set_texture_memory_budget
+          c_fn: lua_ui_set_texture_memory_budget
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkUiTreeAPI.set_texture_memory_budget
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(budget_bytes: integer) -> boolean"
+          doc: "Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget"
+        - name: purge_unused_textures
+          bind:
+            service: IUiBridgePort
+            method: purge_unused_textures
+            result: integer
+          c_fn: lua_ui_purge_unused_textures
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkUiTreeAPI.purge_unused_textures
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "() -> integer"
+          doc: "Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures"
         - name: create_slider
           bind:
             service: IUiBridgePort
@@ -2813,7 +2896,7 @@ lua:
           auto_gate: false
     - path: settings
       since: "0.1"
-      doc: "Native SettingsLayerV2 categories and items"
+      doc: "Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings)"
       source_files:
         - runtime/lua_projection/settings_lua_bind.cpp
       c_abi_table: ArkUiTreeAPI
@@ -2824,15 +2907,18 @@ lua:
         - name: add_category
           bind:
             service: ISettingsPort
-            method: register_category
+            method: register_mod_category
             args:
+              - [mod_id]
               - - move
                 - - build_struct
                   - SettingCategorySpec
                   - - [arg_cstr, 1, id]
                     - [arg_cstr, 2, label]
                     - [arg_i32, 3, order, 100]
-                    - [const, target, "cpp:SettingTarget::NativeSettings"]
+                    - [const, target, "cpp:SettingTarget::ModConfig"]
+                    - [mod_id, owner_mod_id]
+            read_order: [2, 1]
             before_service: 1
             result: bool
           c_fn: lua_settings_add_category
@@ -2845,13 +2931,14 @@ lua:
         - name: add_toggle
           bind:
             service: ISettingsPort
-            method: register_item
+            method: register_mod_item
             args:
               - - move
                 - - build_struct
                   - SettingItemSpec
                   - - [arg_cstr, 1, id]
                     - [mod_id, owner_mod_id]
+                    - [const, target, "cpp:SettingTarget::ModConfig"]
                     - [arg_cstr, 2, category]
                     - [arg_cstr, 3, title]
                     - [arg_cstr, 4, description, ""]
@@ -2871,13 +2958,14 @@ lua:
         - name: add_slider
           bind:
             service: ISettingsPort
-            method: register_item
+            method: register_mod_item
             args:
               - - move
                 - - build_struct
                   - SettingItemSpec
                   - - [arg_cstr, 1, id]
                     - [mod_id, owner_mod_id]
+                    - [const, target, "cpp:SettingTarget::ModConfig"]
                     - [arg_cstr, 2, category]
                     - [arg_cstr, 3, title]
                     - [arg_cstr, 4, description, ""]
@@ -2906,14 +2994,14 @@ lua:
         - name: add_text
           bind:
             service: ISettingsPort
-            method: register_item
+            method: register_mod_item
             args:
               - - move
                 - - build_struct
                   - SettingItemSpec
                   - - [arg_cstr, 1, id]
                     - [mod_id, owner_mod_id]
-                    - [const, target, "cpp:SettingTarget::NativeSettings"]
+                    - [const, target, "cpp:SettingTarget::ModConfig"]
                     - [arg_cstr, 2, category]
                     - [arg_cstr, 3, title]
                     - [arg_cstr, 4, description, ""]
@@ -2948,9 +3036,12 @@ lua:
         - name: remove_item
           bind:
             service: ISettingsPort
-            method: unregister_item
+            method: remove_mod_item
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 2]]
               - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 2
             result: bool
           c_fn: lua_settings_remove_item
           capability: ARK_CAP_NONE
@@ -2970,13 +3061,13 @@ lua:
         - name: clear_items
           bind:
             service: ISettingsPort
-            method: clear_items
+            method: clear_mod_items
             args:
-              - [mod_id]
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 3]]
               - [cstr, 1, ""]
               - [cstr, 2, ""]
             read_order: [2, 3, 1]
-            before_service: 2
+            before_service: 3
             result: integer
           c_fn: lua_settings_clear_items
           capability: ARK_CAP_NONE
@@ -2997,12 +3088,43 @@ lua:
           since: "2.1"
           stability: stable
           auto_gate: false
+        - name: open_submenu
+          bind:
+            service: SettingsUiInjector
+            method: open_submenu
+            args:
+              - [cstr, 1]
+              - [cstr, 2, ""]
+            before_service: 2
+            result: bool
+          c_fn: lua_settings_open_submenu
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+        - name: go_back
+          bind:
+            service: SettingsUiInjector
+            method: go_back
+            result: bool
+          c_fn: lua_settings_go_back
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
         - name: get_text
           bind:
             service: ISettingsPort
-            method: get_text
+            method: get_mod_text
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 2]]
               - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 2
             result: optional_string
           c_fn: lua_settings_get_text
           capability: ARK_CAP_NONE
@@ -3014,10 +3136,13 @@ lua:
         - name: set_text
           bind:
             service: ISettingsPort
-            method: set_text
+            method: set_mod_text
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 3]]
               - [cstr, 1]
               - [string_view, 2]
+            read_order: [2, 3, 1]
+            before_service: 3
             result: bool
           c_fn: lua_settings_set_text
           capability: ARK_CAP_NONE
@@ -3029,9 +3154,12 @@ lua:
         - name: get_option
           bind:
             service: ISettingsPort
-            method: get_option
+            method: get_mod_option
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 2]]
               - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 2
             result: optional_integer
           c_fn: lua_settings_get_option
           capability: ARK_CAP_NONE
@@ -3043,10 +3171,13 @@ lua:
         - name: set_option
           bind:
             service: ISettingsPort
-            method: set_option
+            method: set_mod_option
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 3]]
               - [cstr, 1]
               - [i32, 2]
+            read_order: [2, 3, 1]
+            before_service: 3
             result: bool
           c_fn: lua_settings_set_option
           capability: ARK_CAP_NONE
@@ -3058,9 +3189,12 @@ lua:
         - name: get_float
           bind:
             service: ISettingsPort
-            method: get_float
+            method: get_mod_float
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 2]]
               - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 2
             result: optional_number
           c_fn: lua_settings_get_float
           capability: ARK_CAP_NONE
@@ -3072,10 +3206,13 @@ lua:
         - name: set_float
           bind:
             service: ISettingsPort
-            method: set_float
+            method: set_mod_float
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 3]]
               - [cstr, 1]
               - [float, 2]
+            read_order: [2, 3, 1]
+            before_service: 3
             result: bool
           c_fn: lua_settings_set_float
           capability: ARK_CAP_NONE
@@ -3110,9 +3247,12 @@ lua:
         - name: trigger_action
           bind:
             service: ISettingsPort
-            method: trigger_action
+            method: trigger_mod_action
             args:
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 2]]
               - [cstr, 1]
+            read_order: [2, 1]
+            before_service: 2
             result: bool
           c_fn: lua_settings_trigger_action
           capability: ARK_CAP_NONE
@@ -3121,466 +3261,15 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
-        - name: list_categories
-          bind:
-            service: "ISettingsPort"
-            method: "categories"
-            result: "array"
-            fields:
-              - ["c_string", "id", "id"]
-              - ["c_string", "label", "label"]
-              - ["integer", "order", "order"]
-          c_fn: lua_settings_list_categories
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.1"
-          stability: stable
-          auto_gate: false
-        - name: list_items
-          bind:
-            service: ISettingsPort
-            method: all_item_snapshots
-            args:
-              - [cstr, 1, ""]
-            before_service: 1
-            result: array
-            fields:
-              - [c_string, id, spec.id]
-              - [c_string, owner_mod_id, spec.owner_mod_id]
-              - [c_string, category, spec.category]
-              - [c_string, title, spec.title]
-              - [c_string, description, spec.description]
-              - - enum_str
-                - type
-                - spec.type
-                - "cpp:SettingControlType::Toggle": toggle
-                  "cpp:SettingControlType::Slider": slider
-                  "cpp:SettingControlType::TextDisplay": text
-                  "cpp:SettingControlType::TextInput": text_input
-                  "cpp:SettingControlType::Submenu": submenu
-                  "cpp:SettingControlType::FilePicker": file
-                  "cpp:SettingControlType::Header": header
-                - action
-              - [integer, option, cur_option]
-              - [number, value, cur_float]
-              - [number, min, spec.min_value]
-              - [number, max, spec.max_value]
-              - [c_string, text, cur_text]
-              - [c_string, submenu_id, spec.submenu_id]
-              - [c_string, target_submenu_id, spec.target_submenu_id]
-              - [bool, is_integer, spec.is_integer]
-              - [number, step, spec.step]
-              - [bool, requires_restart, spec.requires_restart]
-              - [bool, declarative, spec.declarative]
-              - [c_string, file_mime, spec.file_mime]
-          c_fn: lua_settings_list_items
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.1"
-          stability: stable
-          auto_gate: false
-        - name: enable_native_page_injection
-          c_fn: lua_settings_enable_native_page_injection
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.1"
-          stability: stable
-          auto_gate: false
-        - name: native_page_status
-          bind:
-            service: "NativeMenuService"
-            method: "status"
-            result: "record"
-            fields:
-              - ["bool", "hooked", "native_settings_hooked"]
-              - ["bool", "enabled", "native_settings_enabled"]
-              - ["integer", "extra_tabs", "native_settings_extra_tabs"]
-          c_fn: lua_settings_native_page_status
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.1"
-          stability: stable
-          auto_gate: false
-    - path: mod_settings
-      since: "0.6"
-      doc: "Per-mod private two-level configuration UI"
-      source_files:
-        - runtime/lua_projection/settings_lua_bind.cpp
-      c_abi_table: ArkUiTreeAPI
-      registrations:
-        - id: mod_settings
-          source: runtime/lua_projection/settings_lua_bind.cpp
-      functions:
-        - name: add_category
-          bind:
-            service: ISettingsPort
-            method: register_mod_category
-            args:
-              - [mod_id]
-              - - move
-                - - build_struct
-                  - SettingCategorySpec
-                  - - [arg_cstr, 1, id]
-                    - [arg_cstr, 2, label]
-                    - [arg_i32, 3, order, 100]
-                    - [const, target, "cpp:SettingTarget::ModConfig"]
-                    - [mod_id, owner_mod_id]
-            read_order: [2, 1]
-            before_service: 1
-            result: bool
-          c_fn: lua_mod_settings_add_category
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: add_toggle
-          bind:
-            service: ISettingsPort
-            method: register_mod_item
-            args:
-              - - move
-                - - build_struct
-                  - SettingItemSpec
-                  - - [arg_cstr, 1, id]
-                    - [mod_id, owner_mod_id]
-                    - [const, target, "cpp:SettingTarget::ModConfig"]
-                    - [arg_cstr, 2, category]
-                    - [arg_cstr, 3, title]
-                    - [arg_cstr, 4, description, ""]
-                    - [const, type, "cpp:SettingControlType::Toggle"]
-                    - [arg_string_array, 5, options]
-                    - [arg_i32, 6, default_option, 0]
-                    - [arg_cstr, 7, submenu_id, ""]
-            before_service: 1
-            result: bool
-          c_fn: lua_mod_settings_add_toggle
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: add_slider
-          bind:
-            service: ISettingsPort
-            method: register_mod_item
-            args:
-              - - move
-                - - build_struct
-                  - SettingItemSpec
-                  - - [arg_cstr, 1, id]
-                    - [mod_id, owner_mod_id]
-                    - [const, target, "cpp:SettingTarget::ModConfig"]
-                    - [arg_cstr, 2, category]
-                    - [arg_cstr, 3, title]
-                    - [arg_cstr, 4, description, ""]
-                    - [const, type, "cpp:SettingControlType::Slider"]
-                    - [arg_float, 5, min_value]
-                    - [arg_float, 6, max_value]
-                    - [arg_opt_float_field, 7, default_float, min_value]
-                    - [arg_cstr, 8, submenu_id, ""]
-            before_service: 1
-            result: bool
-          c_fn: lua_mod_settings_add_slider
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: add_action
-          c_fn: lua_mod_settings_add_action
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: add_text
-          bind:
-            service: ISettingsPort
-            method: register_mod_item
-            args:
-              - - move
-                - - build_struct
-                  - SettingItemSpec
-                  - - [arg_cstr, 1, id]
-                    - [mod_id, owner_mod_id]
-                    - [const, target, "cpp:SettingTarget::ModConfig"]
-                    - [arg_cstr, 2, category]
-                    - [arg_cstr, 3, title]
-                    - [arg_cstr, 4, description, ""]
-                    - [const, type, "cpp:SettingControlType::TextDisplay"]
-                    - [arg_cstr, 5, default_text, ""]
-                    - [arg_cstr, 6, submenu_id, ""]
-            before_service: 1
-            result: bool
-          c_fn: lua_mod_settings_add_text
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: add_text_input
-          c_fn: lua_mod_settings_add_text_input
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: add_submenu
-          c_fn: lua_mod_settings_add_submenu
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: remove_item
-          bind:
-            service: ISettingsPort
-            method: remove_mod_item
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 2]]
-              - [cstr, 1]
-            read_order: [2, 1]
-            before_service: 2
-            result: bool
-          c_fn: lua_mod_settings_remove_item
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: update_item
-          c_fn: lua_mod_settings_update_item
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: clear_items
-          bind:
-            service: ISettingsPort
-            method: clear_mod_items
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 3]]
-              - [cstr, 1, ""]
-              - [cstr, 2, ""]
-            read_order: [2, 3, 1]
-            before_service: 3
-            result: integer
-          c_fn: lua_mod_settings_clear_items
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: refresh
-          bind:
-            service: SettingsUiInjector
-            method: refresh
-            result: void
-          c_fn: lua_mod_settings_refresh
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: open_submenu
-          bind:
-            service: SettingsUiInjector
-            method: open_submenu
-            args:
-              - [cstr, 1]
-              - [cstr, 2, ""]
-            before_service: 2
-            result: bool
-          c_fn: lua_mod_settings_open_submenu
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: go_back
-          bind:
-            service: SettingsUiInjector
-            method: go_back
-            result: bool
-          c_fn: lua_mod_settings_go_back
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: get_text
-          bind:
-            service: ISettingsPort
-            method: get_mod_text
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 2]]
-              - [cstr, 1]
-            read_order: [2, 1]
-            before_service: 2
-            result: optional_string
-          c_fn: lua_mod_settings_get_text
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: set_text
-          bind:
-            service: ISettingsPort
-            method: set_mod_text
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 3]]
-              - [cstr, 1]
-              - [string_view, 2]
-            read_order: [2, 3, 1]
-            before_service: 3
-            result: bool
-          c_fn: lua_mod_settings_set_text
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "2.1"
-          stability: stable
-          auto_gate: false
-        - name: get_option
-          bind:
-            service: ISettingsPort
-            method: get_mod_option
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 2]]
-              - [cstr, 1]
-            read_order: [2, 1]
-            before_service: 2
-            result: optional_integer
-          c_fn: lua_mod_settings_get_option
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: set_option
-          bind:
-            service: ISettingsPort
-            method: set_mod_option
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 3]]
-              - [cstr, 1]
-              - [i32, 2]
-            read_order: [2, 3, 1]
-            before_service: 3
-            result: bool
-          c_fn: lua_mod_settings_set_option
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: get_float
-          bind:
-            service: ISettingsPort
-            method: get_mod_float
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 2]]
-              - [cstr, 1]
-            read_order: [2, 1]
-            before_service: 2
-            result: optional_number
-          c_fn: lua_mod_settings_get_float
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: set_float
-          bind:
-            service: ISettingsPort
-            method: set_mod_float
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 3]]
-              - [cstr, 1]
-              - [float, 2]
-            read_order: [2, 3, 1]
-            before_service: 3
-            result: bool
-          c_fn: lua_mod_settings_set_float
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: on_change
-          c_fn: lua_mod_settings_on_change
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: off_change
-          bind:
-            service: ISettingsPort
-            method: remove_change_listener
-            args:
-              - [pos_u64, 1]
-            before_service: 1
-            result: success
-          c_fn: lua_mod_settings_off_change
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
-        - name: trigger_action
-          bind:
-            service: ISettingsPort
-            method: trigger_mod_action
-            args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 2]]
-              - [cstr, 1]
-            read_order: [2, 1]
-            before_service: 2
-            result: bool
-          c_fn: lua_mod_settings_trigger_action
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.6"
-          stability: stable
-          auto_gate: false
         - name: has_config
           bind:
             service: ISettingsPort
             method: has_mod_config
             args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 1]]
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 1]]
             before_service: 1
             result: bool
-          c_fn: lua_mod_settings_has_config
+          c_fn: lua_settings_has_config
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
@@ -3592,18 +3281,18 @@ lua:
             service: ISettingsPort
             method: mod_categories
             args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 1]]
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 1]]
             before_service: 1
             result: array
             fields:
               - [c_string, id, id]
               - [c_string, label, label]
               - [integer, order, order]
-          c_fn: lua_mod_settings_list_categories
+          c_fn: lua_settings_list_categories
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
-          since: "0.6"
+          since: "0.1"
           stability: stable
           auto_gate: false
         - name: list_items
@@ -3611,7 +3300,7 @@ lua:
             service: ISettingsPort
             method: mod_item_snapshots
             args:
-              - [call_fn, resolve_mod_settings_owner, [lua_state], [mod_id], [constant, 1]]
+              - [call_fn, resolve_settings_owner, [lua_state], [mod_id], [constant, 1]]
               - [cstr, 2, ""]
             before_service: 2
             result: array
@@ -3645,15 +3334,15 @@ lua:
               - [bool, declarative, spec.declarative]
               - [c_string, file_mime, spec.file_mime]
               - [string_array, options, spec.options]
-          c_fn: lua_mod_settings_list_items
+          c_fn: lua_settings_list_items
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
-          since: "0.6"
+          since: "0.1"
           stability: stable
           auto_gate: false
         - name: open_config
-          c_fn: lua_mod_settings_open_config
+          c_fn: lua_settings_open_config
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
@@ -3668,7 +3357,7 @@ lua:
               - [bool, 1]
             before_service: 1
             result: void
-          c_fn: lua_mod_settings_close_config
+          c_fn: lua_settings_close_config
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
@@ -3676,10 +3365,34 @@ lua:
           stability: stable
           auto_gate: false
         - name: is_config_open
-          c_fn: lua_mod_settings_is_config_open
+          c_fn: lua_settings_is_config_open
           capability: ARK_CAP_NONE
           tier: standard
           thread: main_gl
           since: "0.6"
+          stability: stable
+          auto_gate: false
+        - name: enable_native_page_injection
+          c_fn: lua_settings_enable_native_page_injection
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: native_page_status
+          bind:
+            service: "NativeMenuService"
+            method: "status"
+            result: "record"
+            fields:
+              - ["bool", "hooked", "native_settings_hooked"]
+              - ["bool", "enabled", "native_settings_enabled"]
+              - ["integer", "extra_tabs", "native_settings_extra_tabs"]
+          c_fn: lua_settings_native_page_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "0.1"
           stability: stable
           auto_gate: false

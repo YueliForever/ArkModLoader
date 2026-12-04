@@ -4,39 +4,14 @@
 -- Uses declarative mod.json settings + embedded `ark_stdlib.event_helpers` + `ark.audio.add_sfx_resolver`.
 
 local ok_ev, std_ev = pcall(require, "ark_stdlib.event_helpers")
-local enabled_key = "ark.arctap_sfx_patch.enabled"
-local category = "features"
+local enabled_key = "enabled"
 
 if ark.settings then
-    ark.settings.add_category(category, "功能", 20)
-    ark.settings.add_toggle(enabled_key, category, "特殊天键音频补丁",
+    ark.settings.add_category("general", "音频补丁", 10)
+    ark.settings.add_toggle(enabled_key, "general", "特殊天键音频补丁",
         "支持热更新与自制曲特殊音效", {"关闭", "打开"}, 1)
     if ark.settings.enable_native_page_injection then
         ark.settings.enable_native_page_injection(true)
-    end
-end
-
--- Sync declarative mod.json `settings.enabled` (ark.mod_settings) with native settings page
-if ark.mod_settings then
-    local syncing = false
-    ark.mod_settings.add_category("general", "音频补丁", 10)
-    ark.mod_settings.add_toggle("enabled", "general", "特殊天键音频补丁",
-        "支持热更新与自制曲特殊音效", {"关闭", "打开"},
-        (ok_ev and std_ev.get_setting(enabled_key, "option", 1))
-            or (ark.settings and ark.settings.get_option(enabled_key)) or 1)
-    ark.mod_settings.on_change("enabled", function(_, opt)
-        if syncing or not ark.settings then return end
-        syncing = true
-        ark.settings.set_option(enabled_key, opt)
-        syncing = false
-    end)
-    if ark.settings then
-        ark.settings.on_change(enabled_key, function(_, opt)
-            if syncing then return end
-            syncing = true
-            ark.mod_settings.set_option("enabled", opt)
-            syncing = false
-        end)
     end
 end
 

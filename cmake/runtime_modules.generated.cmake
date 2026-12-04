@@ -448,7 +448,6 @@ function(ark_define_composition_libraries)
             runtime/lua_projection/ipc_lua_bind.cpp
             runtime/lua_projection/live_catalog_lua_bind.cpp
             runtime/lua_projection/manager_lua_bind.cpp
-            runtime/lua_projection/mods_lua_bind.cpp
             runtime/lua_projection/net_lua_bind.cpp
             runtime/lua_projection/note_pipeline_lua_bind.cpp
             runtime/lua_projection/pause_ui_lua_bind.cpp

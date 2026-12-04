@@ -19,10 +19,9 @@ struct ModuleLuaRegistrarEntry {
     std::span<const LuaRegistrarFn> registrars;
 };
 
-inline constexpr std::array<LuaRegistrarFn, 6> kBaseLuaRegistrars = {
+inline constexpr std::array<LuaRegistrarFn, 5> kBaseLuaRegistrars = {
     &lua_bind::register_root,
     &lua_bind::register_events,
-    &lua_bind::register_mods,
     &lua_bind::register_manager,
     &lua_bind::register_json,
     &lua_bind::register_reflect,
@@ -47,7 +46,7 @@ inline constexpr std::array<LuaRegistrarFn, 1> kLiveCatalogLuaRegistrars = {&lua
 inline constexpr std::array<LuaRegistrarFn, 1> kGameplayLuaRegistrars = {&lua_bind::register_game};
 inline constexpr std::array<LuaRegistrarFn, 1> kGfxLuaRegistrars = {&lua_bind::register_gfx};
 inline constexpr std::array<LuaRegistrarFn, 1> kInputPipelineLuaRegistrars = {&lua_bind::register_input_pipeline};
-inline constexpr std::array<LuaRegistrarFn, 3> kNativeMenuLuaRegistrars = {&lua_bind::register_pause_ui, &lua_bind::register_settings, &lua_bind::register_mod_settings};
+inline constexpr std::array<LuaRegistrarFn, 2> kNativeMenuLuaRegistrars = {&lua_bind::register_pause_ui, &lua_bind::register_settings};
 inline constexpr std::array<LuaRegistrarFn, 4> kSongSelectLuaRegistrars = {&lua_bind::register_song_select, &lua_bind::register_play, &lua_bind::register_results, &lua_bind::register_scenes};
 inline constexpr std::array<LuaRegistrarFn, 2> kI18nThemeLuaRegistrars = {&lua_bind::register_i18n, &lua_bind::register_theme};
 

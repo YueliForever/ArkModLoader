@@ -7,13 +7,13 @@ if ark.storage and ark.storage.get_bool then
     flick_volume_enabled = ark.storage.get_bool("flick_3d_volume", false)
 end
 
-if ark.mod_settings then
-    ark.mod_settings.add_category("flick", "Flick 渲染", 10)
-    ark.mod_settings.add_toggle("flick_3d_volume", "flick", "3D 立体厚边体积",
+if ark.settings then
+    ark.settings.add_category("flick", "Flick 渲染", 10)
+    ark.settings.add_toggle("flick_3d_volume", "flick", "3D 立体厚边体积",
         "为 3D 纹理 Flick 绘制立体厚边体积（默认关闭）",
         {"关闭", "开启"}, flick_volume_enabled and 1 or 0)
-    if ark.mod_settings.on_change then
-        ark.mod_settings.on_change("flick_3d_volume", function(_, opt)
+    if ark.settings.on_change then
+        ark.settings.on_change("flick_3d_volume", function(_, opt)
             flick_volume_enabled = (opt == 1)
             if ark.storage and ark.storage.set_bool then
                 ark.storage.set_bool("flick_3d_volume", flick_volume_enabled)

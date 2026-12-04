@@ -1,27 +1,26 @@
 # Lua SDK：音频、VFS 与存储设置
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **7 个命名空间 / 115 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 94 个 Lua 函数**。
 
-涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、原生设置页注入（`ark.settings`）、每 Mod 私人 2 级配置面板（`ark.mod_settings`）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。
+涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、统一 Mod/原生配置系统（`ark.settings`，默认当前 Mod 作用域，支持可选 `mod_id` 及 `"@native"` 原生设置页）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。
 
 ## 本页命名空间速览
 
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
-| [`ark.audio`](#arkaudio) | 23 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
+| [`ark.audio`](#arkaudio) | 24 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
 | [`ark.vfs`](#arkvfs) | 13 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
-| [`ark.settings`](#arksettings) | 24 | `0.1` | Native SettingsLayerV2 categories and items |
-| [`ark.mod_settings`](#arkmod_settings) | 28 | `0.6` | Per-mod private two-level configuration UI |
+| [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.history`](#arkhistory) | 8 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 
 ## 常用代码示例
 
 ```lua
--- 注册每 Mod 私人 2 级配置项（自动出现在 Mod Manager「配置」界面）
-ark.mod_settings.add_category("general", "常规选项", 10)
-ark.mod_settings.add_slider("alpha", "general", "不透明度", "调整 HUD 透明度", 0.2, 1.0, 0.8)
+-- 统一 ark.settings 注册当前 Mod 私有 2 级配置项（自动出现在 Mod Manager「配置」界面）
+ark.settings.add_category("general", "常规选项", 10)
+ark.settings.add_slider("alpha", "general", "不透明度", "调整 HUD 透明度", 0.2, 1.0, 0.8)
 
 -- 注册 FMOD 特殊天键音效解析器
 ark.audio.add_sfx_resolver(function(raw_path)
@@ -34,7 +33,7 @@ end, 50)
 
 ## `ark.audio`
 
-FMOD BGM/SFX playback, rate control, and SFX resolvers *（引入版本：`0.1`，所属契约域：`lua_services`，共 23 个函数）*
+FMOD BGM/SFX playback, rate control, and SFX resolvers *（引入版本：`0.1`，所属契约域：`lua_services`，共 24 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -57,8 +56,9 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *（引入版本：`0.1`�
 | `ark.audio.add_sfx_resolver` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | - |
 | `ark.audio.remove_sfx_resolver` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | - |
 | `ark.audio.has_sfx_hook` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | - |
-| `ark.audio.set_pitch_preserve` | `(enabled: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x) |
+| `ark.audio.set_pitch_preserve` | `(enabled: boolean) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x) |
 | `ark.audio.is_pitch_preserve` | `() -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | Return whether pitch preservation is currently enabled |
+| `ark.audio.get_rate_status` | `() -> table` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | Return active playback rate, PitchShift DSP stage count, and rollback diagnostic code if dual-stage 2.01x-2.50x DSP failed |
 | `ark.audio.extract_waveform` | `(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `audio_control` | `main_gl` | - | Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching |
 | `ark.audio.set_bgm_source_override` | `(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean` | <span class="ark-badge ark-badge-experimental">experimental</span> | <span class="ark-badge ark-badge-offline">offline</span> | `audio_control` | `main_gl` | `ArkRuntimeServicesAPI.audio_set_bgm_source_override` | Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate |
 
@@ -112,7 +112,7 @@ Per-mod sandboxed persistent key-value storage *（引入版本：`0.1`，所属
 
 ## `ark.settings`
 
-Native SettingsLayerV2 categories and items *（引入版本：`0.1`，所属契约域：`ui_tree`，共 24 个函数）*
+Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) *（引入版本：`0.1`，所属契约域：`ui_tree`，共 30 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -127,6 +127,8 @@ Native SettingsLayerV2 categories and items *（引入版本：`0.1`，所属契
 | `ark.settings.update_item` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.clear_items` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.refresh` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.open_submenu` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.go_back` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.get_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.set_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.get_option` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
@@ -136,47 +138,14 @@ Native SettingsLayerV2 categories and items *（引入版本：`0.1`，所属契
 | `ark.settings.on_change` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.off_change` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.trigger_action` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.has_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.list_categories` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.list_items` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.open_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.close_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.settings.is_config_open` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.enable_native_page_injection` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.settings.native_page_status` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-
----
-
-## `ark.mod_settings`
-
-Per-mod private two-level configuration UI *（引入版本：`0.6`，所属契约域：`ui_tree`，共 28 个函数）*
-
-| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
-| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
-| `ark.mod_settings.add_category` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_toggle` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_slider` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_action` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_text_input` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.add_submenu` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.remove_item` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.update_item` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.clear_items` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.refresh` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.open_submenu` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.go_back` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.get_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.set_text` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.get_option` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.set_option` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.get_float` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.set_float` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.on_change` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.off_change` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.trigger_action` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.has_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.list_categories` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.list_items` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.open_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.close_config` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
-| `ark.mod_settings.is_config_open` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 
 ---
 

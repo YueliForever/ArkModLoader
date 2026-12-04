@@ -698,7 +698,7 @@ void test_lua_sdk_course_select_and_sample_mod_e2e() {
         assert(ark.modes.is_ready(), "modes not ready")
         assert(ark.replay.is_ready(), "replay not ready")
 
-        -- Register custom course & verify ark.CourseSelect scene object
+        -- Register custom course & verify direct ark.modes.* + ark.scenes.current() APIs
         local ok, err = ark.modes.register_course({
             id = "lua_dan:test_1",
             title = "Lua Test Dan",
@@ -712,18 +712,17 @@ void test_lua_sdk_course_select_and_sample_mod_e2e() {
         })
         assert(ok, "register_course failed: " .. tostring(err))
         assert(ark.modes.select_course("lua_dan:test_1"))
-        assert(ark.CourseSelect.valid)
-        assert(ark.CourseSelect.Selection.course_id == "lua_dan:test_1")
-        assert(ark.CourseSelect.List.course_count == 1)
+        assert(ark.modes.get_selected_course() == "lua_dan:test_1")
+        assert(#ark.modes.list_courses() == 1)
 
         local ov_ok, ov_err = ark.modes.render_course_overlay({ width = 760, height = 420 })
         assert(ov_ok, "render_course_overlay failed: " .. tostring(ov_err))
-        assert(ark.CourseSelect.Presentation.active)
-        assert(ark.CourseSelect.Presentation.visible_courses == 1)
+        local pr = ark.modes.get_course_presentation()
+        assert(pr and pr.active and pr.visible_courses == 1)
 
-        -- Capture lifetime-bound handle
-        _G.cs_handle = ark.scenes.of(ark.CourseSelect.root)
-        assert(_G.cs_handle.valid)
+        local cur = ark.scenes.current()
+        assert(cur and cur.valid and cur.name == "CourseSelect")
+        _G.cs_root = cur.root
 
         -- Custom modifier + conflict replacement
         assert(ark.modes.register_modifier({
@@ -774,9 +773,8 @@ void test_lua_sdk_course_select_and_sample_mod_e2e() {
     cocos->cleanup_scene(fake_cs, true);
 
     const char* stale_check = R"lua(
-        assert(not _G.cs_handle.valid)
-        local ok = pcall(function() _G.cs_handle.Presentation.native_ui_hidden = true end)
-        assert(not ok, "stale CourseSelect handle should reject write")
+        assert(ark.scenes.of(_G.cs_root) == nil)
+        assert(not ark.modes.set_native_course_ui_hidden(true))
     )lua";
     ARK_CHECK(lua->execute_script("lua_dan", 0, stale_check, &lua_err));
 

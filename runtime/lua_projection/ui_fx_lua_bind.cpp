@@ -421,6 +421,44 @@ int lua_ui_fields(lua_State* L) {
     return 1;
 }
 
+int lua_ui_get_texture_stats(lua_State* L) {
+    auto* host = get_host(L);
+    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    const char* filter = lua_isstring(L, 1) ? lua_tostring(L, 1) : nullptr;
+    const auto st = ui ? ui->get_texture_memory_stats(filter ? std::string_view(filter) : std::string_view{})
+                       : TextureMemorySummary{};
+    lua_createtable(L, 0, 8);
+    lua_pushinteger(L, static_cast<lua_Integer>(st.total_bytes));         lua_setfield(L, -2, "total_bytes");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.budget_bytes));        lua_setfield(L, -2, "budget_bytes");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.texture_count));       lua_setfield(L, -2, "texture_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.atlas_count));         lua_setfield(L, -2, "atlas_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.active_ref_textures)); lua_setfield(L, -2, "active_ref_textures");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.evictions));           lua_setfield(L, -2, "evictions");
+    lua_pushinteger(L, static_cast<lua_Integer>(st.gc_runs));             lua_setfield(L, -2, "gc_runs");
+    lua_createtable(L, static_cast<int>(st.per_mod.size()), 0);
+    for (size_t i = 0; i < st.per_mod.size(); ++i) {
+        const auto& m = st.per_mod[i];
+        lua_createtable(L, 0, 5);
+        lua_bind::set_string_field(L, "mod_id", m.mod_id);
+        lua_pushinteger(L, static_cast<lua_Integer>(m.estimated_bytes));     lua_setfield(L, -2, "estimated_bytes");
+        lua_pushinteger(L, static_cast<lua_Integer>(m.texture_count));       lua_setfield(L, -2, "texture_count");
+        lua_pushinteger(L, static_cast<lua_Integer>(m.atlas_count));         lua_setfield(L, -2, "atlas_count");
+        lua_pushinteger(L, static_cast<lua_Integer>(m.active_ref_textures)); lua_setfield(L, -2, "active_ref_textures");
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    lua_setfield(L, -2, "per_mod");
+    return 1;
+}
+
+int lua_ui_set_texture_memory_budget(lua_State* L) {
+    auto* host = get_host(L);
+    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    const lua_Integer raw = luaL_checkinteger(L, 1);
+    const bool ok = ui && raw > 0 && ui->set_texture_memory_budget_bytes(static_cast<uint64_t>(raw));
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
 #include "generated/idl_ui_fx_lua_bind.generated.hpp"
 
 namespace lua_bind {

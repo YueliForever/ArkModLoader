@@ -25,12 +25,11 @@ class LuaScriptHost;
  *  - Owns per-mod isolated `_ENV` tables, lazy read-only `ark` proxy caches,
  *    C-closure upvalue identity records, and the shared `ark` template registry ref.
  *  - Owns declarative `LuaNamespaceSpec` storage, custom namespace hooks,
- *    per-mod scene attachment hook, capability/stability gates, and hook payload codecs.
+ *    capability/stability gates, and hook payload codecs.
  */
 class LuaSandboxEnv {
 public:
     using CustomNamespaceHook = ILuaBindingRegistrar::CustomNamespaceHook;
-    using PerModAttachHook = ILuaBindingRegistrar::PerModAttachHook;
 
     static constexpr const char* kGatedFnMarkerMetaName = "ark.gated_fn_marker";
 
@@ -55,8 +54,6 @@ public:
     void register_custom_namespace_hook_locked(lua_State* L,
                                                std::string_view key,
                                                CustomNamespaceHook hook);
-    void set_per_mod_scenes_hook_locked(PerModAttachHook hook);
-    void invoke_per_mod_scenes_hook(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx);
     [[nodiscard]] bool has_builtin_namespace_locked(std::string_view path) const;
     void append_builtin_bindings_locked(std::string_view ns_filter,
                                         std::vector<LuaBindingMetaEntry>& out) const;
@@ -113,7 +110,6 @@ private:
     std::deque<OwnedFunctionSpec> owned_fn_specs_;
     std::vector<OwnedNamespaceRecord> registered_namespaces_;
     std::vector<std::pair<std::string, CustomNamespaceHook>> custom_namespace_hooks_;
-    PerModAttachHook per_mod_scenes_hook_;
     std::vector<std::pair<std::string, LuaHookPayloadSpec>> hook_payloads_;
     std::unordered_map<std::string, ModEnvRecord> mod_envs_;
     std::unordered_map<std::string, std::string> mod_script_roots_;

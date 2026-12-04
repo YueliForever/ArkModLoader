@@ -43,6 +43,19 @@ layout PartnerLayout partner {
 class SettingsLayerV2 [rtti("SettingsLayerV2"), reflect(ro), base("N7cocos2d4NodeE")] {
 }
 
+class SongSelectScene [rtti("SongSelectScene"), reflect(ro), base("N7cocos2d4NodeE")] {
+    field int32 selectedDifficulty @ key("SongSelectSeams.SelectedDifficultyOffset") [ro];
+}
+
+class SelectedSongLayer [rtti("SelectedSongLayer"), reflect(ro), base("N7cocos2d4NodeE")] {
+}
+
+class PartnerSelectDialog [rtti("PartnerSelectDialog"), reflect(ro), base("N7cocos2d4NodeE")] {
+}
+
+class PartnerSelectExpandedViewLayer [rtti("PartnerSelectExpandedViewLayer"), reflect(ro), base("N7cocos2d4NodeE")] {
+}
+
 imm_reloc(movz_w) "NativeMenuOffsets.AutoCalAudioIdxWordRva";
 imm_reloc(movz_w) "NativeMenuOffsets.PerfVisualIdxWordRva";
 imm_reloc(ldr64) "NativeMenuOffsets.PerfVisualPagePtrWordRva";

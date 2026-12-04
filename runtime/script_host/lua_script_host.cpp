@@ -69,20 +69,6 @@ void LuaScriptHost::register_custom_namespace_hook(std::string_view key, CustomN
     sandbox_.register_custom_namespace_hook_locked(vm_.state(), key, std::move(hook));
 }
 
-void LuaScriptHost::set_per_mod_scenes_hook(PerModAttachHook hook) {
-    std::lock_guard lock(vm_.mutex());
-    sandbox_.set_per_mod_scenes_hook_locked(std::move(hook));
-}
-
-void LuaScriptHost::register_scene_role(std::string_view role, LuaSceneRoleSpec spec) {
-    std::lock_guard lock(vm_.mutex());
-    scenes_.register_role(role, std::move(spec));
-}
-
-const LuaSceneRoleSpec* LuaScriptHost::find_scene_role(std::string_view role) const {
-    return scenes_.find_role(role);
-}
-
 void LuaScriptHost::register_hook_payload(std::string_view type_tag, LuaHookPayloadSpec spec) {
     std::lock_guard lock(vm_.mutex());
     sandbox_.register_hook_payload_locked(type_tag, std::move(spec));
@@ -90,10 +76,6 @@ void LuaScriptHost::register_hook_payload(std::string_view type_tag, LuaHookPayl
 
 const LuaHookPayloadSpec* LuaScriptHost::find_hook_payload(std::string_view type_tag) const {
     return sandbox_.find_hook_payload_locked(type_tag);
-}
-
-void LuaScriptHost::invoke_per_mod_scenes_hook(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx) {
-    sandbox_.invoke_per_mod_scenes_hook(L, mod_ark_cache_idx, identity_ud_idx);
 }
 
 ServiceLocator& LuaScriptHost::services() noexcept {
@@ -424,7 +406,7 @@ void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
     vm_.erase_mod_metrics_locked(mod_id);
     sandbox_.remove_mod_locked(L, mod_id);
     native_bridge_.prune_callbacks_for_caller_locked(L, mod_id);
-    mod_interop_.prune_mod(L, config_.mod_bus, mod_id, descriptor_unregistrar_);
+    mod_interop_.prune_mod(config_.mod_bus, mod_id);
     events_.prune_mod_locked(L, mod_id);
     if (auto* reflect = service<IReflectHostPort>()) reflect->on_mod_unloaded(mod_id);
 }

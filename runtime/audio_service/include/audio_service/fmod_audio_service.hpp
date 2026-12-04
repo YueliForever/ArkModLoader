@@ -177,6 +177,9 @@ public:
     [[nodiscard]] void* resolve_audio_provider() const noexcept;
     [[nodiscard]] void* resolve_active_channel_group() const noexcept;
 
+    static constexpr float kMinPlaybackRate = 0.25f;
+    static constexpr float kMaxPlaybackRate = 2.50f;
+
     /**
      * Resets cached base sample frequency & resolved channel handle when loading a new track.
      */
@@ -193,6 +196,11 @@ public:
                                                       float& out_stage1,
                                                       float& out_stage2) noexcept;
     void set_desired_song_rate(float rate) override;
+    [[nodiscard]] float effective_song_rate() const noexcept override {
+        const float applied = applied_rate_.load(std::memory_order_acquire);
+        return applied > 0.0f ? applied : desired_song_rate_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] AudioRateStatus rate_status() const override;
     bool sync_active_song_rate();
     void on_load_bgm_post(void* provider, const char* path, int slot);
     void set_sandbox_mode(ArkSandboxMode mode) noexcept { sandbox_mode_.store(mode, std::memory_order_release); }
@@ -314,7 +322,12 @@ private:
     std::atomic<void*> live_provider_{nullptr};
     std::atomic<bool> song_audio_active_{false};
     std::atomic<float> desired_song_rate_{1.0f};
+    std::atomic<float> requested_rate_{1.0f};
     std::atomic<bool> pitch_preserve_{false};
+    std::atomic<int32_t> last_pitch_dsp_stages_{0};
+    std::atomic<bool> rate_fallback_active_{false};
+    mutable std::mutex rate_diag_mutex_;
+    std::string last_rate_diag_code_;
     std::atomic<int> sandbox_mode_{ARK_SANDBOX_STANDARD};
     std::atomic<bool> bgm_override_active_{false};
     std::atomic<float> bgm_override_rate_{1.0f};

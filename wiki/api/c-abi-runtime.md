@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 298 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 307 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -8,12 +8,12 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.5` | 28 |
+| [`ArkGameplayAPI`](#arkgameplayapi) | `ark_gameplay_api.h` | `ark:gameplay` | `1.6` | 32 |
 | [`ArkGeometryAPI`](#arkgeometryapi) | `ark_geometry_api.h` | `ark:geometry` | `1.0` | 16 |
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.2` | 18 |
-| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.4` | 65 |
+| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.5` | 70 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
 | [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.4` | 25 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
@@ -25,11 +25,11 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 ## `ArkGameplayAPI`
 
 - **头文件**：`sdk/c_api/ark_gameplay_api.h`
-- **版本**：`v1.5`
+- **版本**：`v1.6`
 - **说明**：Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies
 - **ModBus 发现**：`host->import_mod_api("ark", "gameplay", min_ver, &exp)`
 
-### 方法列表（28 项）
+### 方法列表（32 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -61,8 +61,12 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | `get_gauge_context` | `bool` | `ArkGameplayGaugeContext* out_ctx` | - |
 | `set_next_launch_gauge_override` | `bool` | `const ArkGameplayGaugeContext* override_ctx` | - |
 | `clear_gauge_override` | `void` | `void` | - |
+| `get_eligibility` | `bool` | `ArkGameplayEligibilitySnapshot* out_snapshot` | `ark.game.get_eligibility` |
+| `execute_preview_transaction` | `bool` | `const ArkGameplayPreviewRequest* req, ArkGameplayPreviewResult* out_result` | `ark.game.preview_seek` |
+| `cancel_preview` | `bool` | `bool has_restore_ms, int32_t restore_ms, ArkGameplayPreviewResult* out_result` | `ark.game.cancel_preview` |
+| `prepare_segment_strict` | `bool` | `int32_t start_ms, bool has_strict_end_ms, int32_t strict_end_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo` | `ark.game.prepare_segment` |
 
-### `ark_gameplay_api.h` 结构体定义（12 项）
+### `ark_gameplay_api.h` 结构体定义（15 项）
 
 #### `struct ArkGameplaySnapshot`
 
@@ -250,6 +254,61 @@ typedef struct ArkGameplayGaugeContext {
 } ArkGameplayGaugeContext;
 ```
 
+#### `struct ArkGameplayEligibilitySnapshot`
+
+```c
+typedef struct ArkGameplayEligibilitySnapshot {
+    uint8_t active;
+    uint8_t offline_sandbox;
+    uint8_t isolation_ready;
+    uint8_t timeline_ready;
+    uint8_t practice_eligible;
+    uint8_t preview_eligible;
+    uint16_t _pad0;
+    int32_t mode;
+    uint32_t _pad1;
+    uint64_t scene_generation;
+    uint64_t chart_revision;
+    char mode_name[32];
+    char deny_code[64];
+    char deny_reason[192];
+} ArkGameplayEligibilitySnapshot;
+```
+
+#### `struct ArkGameplayPreviewRequest`
+
+```c
+typedef struct ArkGameplayPreviewRequest {
+    uint64_t preview_id;
+    uint64_t expected_scene_generation;
+    uint64_t expected_chart_revision;
+    int32_t target_ms;
+    uint8_t keep_audio_paused;
+    uint8_t reset_notes;
+    uint16_t _pad0;
+} ArkGameplayPreviewRequest;
+```
+
+#### `struct ArkGameplayPreviewResult`
+
+```c
+typedef struct ArkGameplayPreviewResult {
+    uint8_t ok;
+    uint8_t stale_rejected;
+    uint8_t rolled_back;
+    uint8_t audio_paused;
+    uint8_t not_saved_latched;
+    uint8_t _pad0[3];
+    uint64_t preview_id;
+    uint64_t scene_generation;
+    uint64_t chart_revision;
+    int32_t settled_ms;
+    uint32_t _pad1;
+    char error_code[64];
+    char error[192];
+} ArkGameplayPreviewResult;
+```
+
 ### `ark_gameplay_api.h` 回调与类型定义
 
 ```c
@@ -261,7 +320,7 @@ typedef struct ArkGameplayGaugeContext {
 | :--- | :--- |
 | `ARK_GAMEPLAY_API_MOD_ID` | `"ark"` |
 | `ARK_GAMEPLAY_API_NAME` | `"gameplay"` |
-| `ARK_GAMEPLAY_API_VERSION` | `0x00010005u` |
+| `ARK_GAMEPLAY_API_VERSION` | `0x00010006u` |
 | `ARK_GAMEPLAY_TOPIC_CHART_READY` | `"ark.gameplay.chart_ready"` |
 | `ARK_GAMEPLAY_TAG_CHART_READY` | `0x41474352u` |
 | `ARK_GAMEPLAY_TOPIC_FRAME` | `"ark.gameplay.frame"` |
@@ -906,11 +965,11 @@ typedef struct ArkReplayJudgeEvent {
 ## `ArkUiTreeAPI`
 
 - **头文件**：`sdk/c_api/ark_ui_tree_api.h`
-- **版本**：`v1.4`
+- **版本**：`v1.5`
 - **说明**：Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 - **ModBus 发现**：`host->import_mod_api("ark", "ui_tree", min_ver, &exp)`
 
-### 方法列表（65 项）
+### 方法列表（70 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -979,8 +1038,13 @@ typedef struct ArkReplayJudgeEvent {
 | `update_layout` | `bool` | `uint64_t container_handle` | `ark.ui.update_layout` |
 | `get_or_create_field_blob` | `void*` | `uint64_t node, const char* owner_mod_id, const char* key, size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy, void* context` | - |
 | `erase_field_blob` | `bool` | `uint64_t node, const char* owner_mod_id, const char* key` | - |
+| `get_handle_text` | `bool` | `uint64_t label_handle, char* out_buf, size_t out_cap, size_t* out_len` | - |
+| `find_child_recursive_handle` | `uint64_t` | `uint64_t parent_handle, const char* name, int32_t max_depth` | `ark.ui.find_child_recursive` |
+| `get_texture_memory_stats` | `bool` | `const char* mod_id_or_null, ArkUiTextureMemoryStats* out_stats` | `ark.ui.get_texture_stats` |
+| `set_texture_memory_budget` | `bool` | `uint64_t budget_bytes` | `ark.ui.set_texture_memory_budget` |
+| `purge_unused_textures` | `uint32_t` | `void` | `ark.ui.purge_unused_textures` |
 
-### `ark_ui_tree_api.h` 结构体定义（5 项）
+### `ark_ui_tree_api.h` 结构体定义（6 项）
 
 #### `struct ArkUiVisibleRect`
 
@@ -1085,6 +1149,21 @@ typedef struct ArkAnchorLayoutSpec {
 } ArkAnchorLayoutSpec;
 ```
 
+#### `struct ArkUiTextureMemoryStats`
+
+```c
+typedef struct ArkUiTextureMemoryStats {
+    uint64_t total_bytes;
+    uint64_t budget_bytes;
+    uint32_t texture_count;
+    uint32_t atlas_count;
+    uint32_t active_ref_textures;
+    uint32_t evictions;
+    uint32_t gc_runs;
+    uint32_t reserved;
+} ArkUiTextureMemoryStats;
+```
+
 ### `ark_ui_tree_api.h` 回调与类型定义
 
 ```c
@@ -1096,7 +1175,7 @@ typedef struct ArkAnchorLayoutSpec {
 | :--- | :--- |
 | `ARK_UI_TREE_API_MOD_ID` | `"ark"` |
 | `ARK_UI_TREE_API_NAME` | `"ui_tree"` |
-| `ARK_UI_TREE_API_VERSION` | `0x00010004u` |
+| `ARK_UI_TREE_API_VERSION` | `0x00010005u` |
 
 ---
 

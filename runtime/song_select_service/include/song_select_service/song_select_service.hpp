@@ -240,7 +240,6 @@ public:
 
 private:
     void discover_native_layers_locked(void* scene_ptr, ArkNodeHandle root_handle);
-    [[nodiscard]] static std::string read_song_id_from_ptr(const void* song_ptr) noexcept;
 
     const core::IBinaryImage& image_;
     const core::RttiResolver& resolver_;

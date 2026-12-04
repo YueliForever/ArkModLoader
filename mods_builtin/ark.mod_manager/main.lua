@@ -5,8 +5,9 @@
 --  * ui/common.lua     — palette, shared state, UTF-8 metrics, buttons & layout
 --  * ui/panel.lua      — Safe-Area modal shell & VIEW B (Mod List)
 --  * ui/mod_detail.lua — VIEW A (Mod Detail, sandbox/risk/permissions/IPC)
---  * ui/toolbox.lua    — VIEW C (Backup, Restore, Logs, Recovery, Inspector)
---  * ui/inspector.lua  — Live cross-scene Node Inspector persistent HUD
+--  * ui/toolbox.lua      — VIEW C (Backup, Restore, Logs, Recovery, Inspector, Perf)
+--  * ui/inspector.lua    — Live cross-scene Node Inspector persistent HUD
+--  * ui/perf_monitor.lua — Live 120Hz frame budget & texture VRAM persistent HUD
 -- =============================================================================
 
 local common = require("ui.common")

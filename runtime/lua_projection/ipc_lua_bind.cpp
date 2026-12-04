@@ -1,11 +1,11 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
+#include "script_host/lua_json_codec.hpp"
 
 #include "ark/core/json.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <string>
 #include <vector>
 
@@ -17,101 +17,6 @@ using lua_bind::LuaRefGuard;
 using lua_bind::retain_lua_ref;
 
 namespace {
-
-void push_json_val_to_lua(lua_State* L, const core::json::JsonVal& val) {
-    if (val.is_null()) {
-        lua_pushnil(L);
-    } else if (val.is_bool()) {
-        lua_pushboolean(L, val.as_bool() ? 1 : 0);
-    } else if (val.is_num()) {
-        if (val.is_int()) lua_pushinteger(L, static_cast<lua_Integer>(val.as_int()));
-        else lua_pushnumber(L, static_cast<lua_Number>(val.as_num()));
-    } else if (val.is_str()) {
-        const std::string s = val.as_str();
-        lua_pushlstring(L, s.data(), s.size());
-    } else if (const auto* arr = val.as_arr()) {
-        lua_createtable(L, static_cast<int>(arr->size()), 0);
-        for (size_t i = 0; i < arr->size(); ++i) {
-            push_json_val_to_lua(L, (*arr)[i]);
-            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-        }
-    } else if (const auto* obj = val.as_obj()) {
-        lua_createtable(L, 0, static_cast<int>(obj->size()));
-        for (const auto& [k, v] : *obj) {
-            lua_pushlstring(L, k.data(), k.size());
-            push_json_val_to_lua(L, v);
-            lua_rawset(L, -3);
-        }
-    } else {
-        lua_pushnil(L);
-    }
-}
-
-core::json::JsonVal lua_value_to_json(lua_State* L, int idx, int depth = 0) {
-    using namespace core::json;
-    if (depth > 16) return JsonVal{nullptr};
-    const int abs_idx = lua_absindex(L, idx);
-    switch (lua_type(L, abs_idx)) {
-        case LUA_TNIL:
-        case LUA_TNONE:
-            return JsonVal{nullptr};
-        case LUA_TBOOLEAN:
-            return JsonVal{lua_toboolean(L, abs_idx) != 0};
-        case LUA_TNUMBER: {
-            const double d = static_cast<double>(lua_tonumber(L, abs_idx));
-            return JsonVal{std::isfinite(d) ? d : 0.0};
-        }
-        case LUA_TSTRING: {
-            size_t len = 0;
-            const char* s = lua_tolstring(L, abs_idx, &len);
-            return JsonVal{s ? std::string(s, len) : std::string{}};
-        }
-        case LUA_TTABLE: {
-            bool is_seq = true;
-            lua_Integer max_idx = 0;
-            size_t key_count = 0;
-            lua_pushnil(L);
-            while (lua_next(L, abs_idx) != 0) {
-                ++key_count;
-                if (lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2)) {
-                    const lua_Integer ki = lua_tointeger(L, -2);
-                    if (ki < 1) is_seq = false;
-                    else if (ki > max_idx) max_idx = ki;
-                } else {
-                    is_seq = false;
-                }
-                lua_pop(L, 1);
-            }
-            if (is_seq && key_count > 0 && static_cast<size_t>(max_idx) == key_count) {
-                JsonArray arr;
-                arr.reserve(key_count);
-                for (lua_Integer i = 1; i <= max_idx; ++i) {
-                    lua_rawgeti(L, abs_idx, i);
-                    arr.push_back(lua_value_to_json(L, -1, depth + 1));
-                    lua_pop(L, 1);
-                }
-                return JsonVal{std::move(arr)};
-            }
-            JsonObject obj;
-            lua_pushnil(L);
-            while (lua_next(L, abs_idx) != 0) {
-                if (lua_type(L, -2) == LUA_TSTRING) {
-                    size_t klen = 0;
-                    const char* ks = lua_tolstring(L, -2, &klen);
-                    obj.emplace_back(ks ? std::string(ks, klen) : std::string{},
-                                     lua_value_to_json(L, -1, depth + 1));
-                } else if (lua_type(L, -2) == LUA_TNUMBER && lua_isinteger(L, -2)) {
-                    obj.emplace_back(std::to_string(static_cast<long long>(lua_tointeger(L, -2))),
-                                     lua_value_to_json(L, -1, depth + 1));
-                }
-                lua_pop(L, 1);
-            }
-            return JsonVal{std::move(obj)};
-        }
-        default:
-            return JsonVal{nullptr};
-    }
-}
 
 template <typename PushArgsFn>
 void invoke_ipc_lua_event(LuaScriptHost* host,
@@ -260,7 +165,7 @@ int lua_ipc_register_rpc(lua_State* L) {
             LuaScriptHost::ScopedModExecution exec(host, mod_id, "lua.ipc.rpc", false);
             const int base_top = lua_gettop(vm);
             lua_rawgeti(vm, LUA_REGISTRYINDEX, fn_ref->ref);
-            push_json_val_to_lua(vm, params);
+            lua_bind::push_json(vm, params, true);
             lua_pushinteger(vm, static_cast<lua_Integer>(client_id));
             host->reset_watchdog();
             if (lua_pcall(vm, 2, 2, 0) != LUA_OK) {
@@ -274,7 +179,7 @@ int lua_ipc_register_rpc(lua_State* L) {
                 out.error_message = lua_tostring(vm, base_top + 2);
             } else {
                 out.ok = true;
-                out.result = lua_value_to_json(vm, base_top + 1);
+                out.result = lua_bind::lua_to_json(vm, base_top + 1);
             }
             lua_settop(vm, base_top);
             return out;
@@ -297,7 +202,7 @@ int lua_ipc_notify(lua_State* L) {
         return 1;
     }
     core::json::JsonVal params = (lua_gettop(L) >= 2 && !lua_isnoneornil(L, 2))
-                                     ? lua_value_to_json(L, 2)
+                                     ? lua_bind::lua_to_json(L, 2)
                                      : core::json::JsonVal{core::json::JsonObject{}};
     const uint64_t cid = (lua_gettop(L) >= 3 && !lua_isnoneornil(L, 3))
                              ? static_cast<uint64_t>(std::max<lua_Integer>(0, luaL_checkinteger(L, 3)))

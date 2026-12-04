@@ -7,6 +7,7 @@
  */
 
 #include "world_engine.hpp"
+#include "ark_partner_api.h"
 
 #include <algorithm>
 #include <cmath>
@@ -591,14 +592,31 @@ bool StandaloneWorldExtension::reset_progress(std::string_view owner_mod_id, std
 float StandaloneWorldExtension::compute_step_progress(WorldStepFormulaContext& ctx) const {
     ctx.base_progress = base_steps(ctx.score, ctx.cleared, ctx.partner_step_stat);
     ctx.final_progress = ctx.base_progress;
-    if (services_ && sandbox_mode() == ARK_SANDBOX_OFFLINE) {
-        if (services_->hooks_dispatch_observers) {
-            (void)services_->hooks_dispatch_observers(kFormulaPoint, "world_step_formula", &ctx);
+    if (sandbox_mode() == ARK_SANDBOX_OFFLINE) {
+        // WP-2.3.0-B: Query partner world step multiplier strictly in Offline custom world mode.
+        // Dynamic ModBus import ensures zero startup-order coupling and immediate 1.0x fallback on unload.
+        const auto* partners = sdk_.import_api<ArkPartnerSkillAPI>(
+            ARK_PARTNER_API_MOD_ID, ARK_PARTNER_API_NAME, 0x00010001u);
+        if (!partners) {
+            partners = sdk_.import_api<ArkPartnerSkillAPI>(
+                "ark.partners", ARK_PARTNER_API_NAME, 0x00010001u);
         }
-        const bool replaced = services_->hooks_invoke_replacement &&
-                              services_->hooks_invoke_replacement(kFormulaPoint, "world_step_formula", &ctx);
-        if (!replaced && services_->hooks_run_modifiers) {
-            (void)services_->hooks_run_modifiers(kFormulaPoint, "world_step_formula", &ctx);
+        if (partners && ARK_API_HAS_FIELD(partners, ArkPartnerSkillAPI, get_active_world_step_multiplier) &&
+            partners->get_active_world_step_multiplier) {
+            const float mult = partners->get_active_world_step_multiplier();
+            if (std::isfinite(mult) && mult > 0.0f) {
+                ctx.final_progress *= std::clamp(mult, 0.01f, 100.0f);
+            }
+        }
+        if (services_) {
+            if (services_->hooks_dispatch_observers) {
+                (void)services_->hooks_dispatch_observers(kFormulaPoint, "world_step_formula", &ctx);
+            }
+            const bool replaced = services_->hooks_invoke_replacement &&
+                                  services_->hooks_invoke_replacement(kFormulaPoint, "world_step_formula", &ctx);
+            if (!replaced && services_->hooks_run_modifiers) {
+                (void)services_->hooks_run_modifiers(kFormulaPoint, "world_step_formula", &ctx);
+            }
         }
     }
     if (!std::isfinite(ctx.final_progress)) ctx.final_progress = ctx.base_progress;

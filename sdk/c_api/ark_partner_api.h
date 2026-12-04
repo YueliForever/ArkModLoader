@@ -13,7 +13,7 @@ extern "C" {
 
 #define ARK_PARTNER_API_MOD_ID "ark"
 #define ARK_PARTNER_API_NAME "partners"
-#define ARK_PARTNER_API_VERSION 0x00010000u
+#define ARK_PARTNER_API_VERSION 0x00010001u
 
 typedef enum ArkPartnerGaugeKind {
     ARK_GAUGE_NORMAL = 0,
@@ -107,6 +107,21 @@ typedef struct ArkPartnerServiceStatus {
     char active_skill_id[128];
 } ArkPartnerServiceStatus;
 
+typedef struct ArkPartnerDisplayInfo {
+    uint8_t valid;
+    uint8_t is_custom;
+    uint8_t stats_enabled;
+    uint8_t reserved;
+    int32_t official_partner_id;
+    float frag_stat;
+    float step_stat;
+    float over_stat;
+    char partner_id[128];
+    char display_name[128];
+    char flavor_quote[256];
+    char skill_description[256];
+} ArkPartnerDisplayInfo;
+
 typedef struct ArkPartnerSkillAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -122,6 +137,9 @@ typedef struct ArkPartnerSkillAPI {
     int32_t (*set_active_skill)(const char* skill_id_or_null);
     int32_t (*trigger_cutin)(const char* image_path, const char* caption_utf8, const char* sfx_path, float duration_sec);
     void (*unregister_mod)(const char* owner_mod_id);
+    float (*get_active_world_step_multiplier)(void);
+    bool (*get_display_override)(int32_t official_partner_id, ArkPartnerDisplayInfo* out_info);
+    bool (*get_selected_custom_display)(ArkPartnerDisplayInfo* out_info);
 } ArkPartnerSkillAPI;
 
 #ifdef __cplusplus

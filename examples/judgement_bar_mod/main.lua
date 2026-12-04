@@ -25,8 +25,8 @@ local function get_state(root)
 end
 
 local function open_calibration_sandbox()
-    if ark.mod_settings and ark.mod_settings.close_config then
-        ark.mod_settings.close_config(false)
+    if ark.settings and ark.settings.close_config then
+        ark.settings.close_config(false)
     end
     if not ark.game or not ark.game.spawn_sandbox then return end
     local ok, err = ark.game.spawn_sandbox({
@@ -47,26 +47,17 @@ local function reset_bar_position()
     ark.storage.save()
 end
 
--- 原生设置页注册（ark.settings）
+-- Unified Per-Mod Config UI registration (actions + declarative mod.json settings)
 if ark.settings then
-    ark.settings.add_category("jbar", "判定条", 40)
-    ark.settings.add_action("jbar.open_sandbox", "jbar", "校准判定条位置（空白场景）",
-        "打开空白打歌界面拖动并保存判定条坐标", open_calibration_sandbox)
-    ark.settings.add_action("jbar.reset_pos", "jbar", "重置判定条位置",
-        "将已保存的判定条坐标恢复为默认位置", reset_bar_position)
-end
-
--- Per-Mod Private 2-Level Config UI registration (actions + synced declarative settings)
-if ark.mod_settings then
-    ark.mod_settings.add_category("calibration", "位置校准", 10)
-    ark.mod_settings.add_category("appearance", "外观显示", 20)
-    ark.mod_settings.add_action("open_sandbox", "calibration", "校准判定条位置",
+    ark.settings.add_category("calibration", "位置校准", 10)
+    ark.settings.add_category("appearance", "外观显示", 20)
+    ark.settings.add_action("open_sandbox", "calibration", "校准判定条位置",
         "打开空白校准场景拖拽判定条并保存位置", open_calibration_sandbox, "校准")
-    ark.mod_settings.add_action("reset_pos", "calibration", "重置判定条位置",
+    ark.settings.add_action("reset_pos", "calibration", "重置判定条位置",
         "恢复判定条默认坐标", reset_bar_position, "重置")
-    ark.mod_settings.add_toggle("show_ur", "appearance", "显示 UR / 平均偏移",
+    ark.settings.add_toggle("show_ur", "appearance", "显示 UR / 平均偏移",
         "在判定条下方显示实时 UR 与平均误差", { "隐藏", "显示" }, 1)
-    ark.mod_settings.add_slider("bg_alpha", "appearance", "背景底板不透明度",
+    ark.settings.add_slider("bg_alpha", "appearance", "背景底板不透明度",
         "调整判定条底板透明度 (0.2 ~ 1.0)", 0.2, 1.0, 0.7)
 end
 
@@ -105,7 +96,7 @@ local function redraw_bar(st, stats)
     local x0 = cx - BAR_W * 0.5
     local y0 = cy - BAR_H * 0.5
 
-    local bg_ratio = (ark.mod_settings and ark.mod_settings.get_float and ark.mod_settings.get_float("bg_alpha")) or 0.7
+    local bg_ratio = (ark.settings and ark.settings.get_float and ark.settings.get_float("bg_alpha")) or 0.7
     local bg_a = math.max(30, math.min(255, math.floor(bg_ratio * 255)))
     ark.ui.draw_solid_rect(draw_node, x0 - 6, y0 - 8, BAR_W + 12, BAR_H + 16, 16, 16, 26, bg_a)
 
@@ -163,7 +154,7 @@ local function attach_overlay()
         scene_root, ui_layer, st.draw_node, st.ur_label))
     if st.ur_label ~= 0 then
         ark.ui.set_pos(st.ur_label, cx, cy - 22.0)
-        local show_ur = (ark.mod_settings and ark.mod_settings.get_option and ark.mod_settings.get_option("show_ur"))
+        local show_ur = (ark.settings and ark.settings.get_option and ark.settings.get_option("show_ur"))
         if show_ur == 0 and not (ark.game and ark.game.is_blank_sandbox and ark.game.is_blank_sandbox()) then
             ark.ui.set_visible(st.ur_label, false)
         end

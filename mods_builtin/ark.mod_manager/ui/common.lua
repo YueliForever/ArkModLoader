@@ -4,7 +4,7 @@
 
 local M = {}
 
-M.FALLBACK_VERSION     = "1.5.0-alpha"
+M.FALLBACK_VERSION     = "2.3.0-alpha"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"
@@ -174,6 +174,25 @@ M.state = {
         hud_info     = 0,
         close_btn_id = 0,
         drag_id      = 0,
+    },
+    perf_monitor          = {
+        active       = false,
+        frame_hooked = false,
+        accum_dt     = 0.0,
+        overlay      = 0,
+        hud_bg       = 0,
+        bar_draw     = 0,
+        bar_x        = 0.0,
+        bar_y        = 0.0,
+        bar_w        = 0.0,
+        bar_h        = 8.0,
+        text_max_w   = 380.0,
+        lbl_title    = 0,
+        lbl_frame    = 0,
+        lbl_hot      = 0,
+        lbl_vram     = 0,
+        gc_btn_id    = 0,
+        close_btn_id = 0,
     },
 }
 
@@ -648,8 +667,8 @@ end
 
 -- Supports pre-configuration of disabled mods that declare mod.json `settings`.
 function M.has_mod_config(m)
-    return ark.mod_settings and ark.mod_settings.has_config
-           and ark.mod_settings.has_config(m.id) or false
+    return ark.settings and ark.settings.has_config
+           and ark.settings.has_config(m.id) or false
 end
 
 local function ext_visibility_item_id(ext_id)
@@ -658,7 +677,7 @@ end
 
 function M.discover_first_party_extensions(ver, exclude_ids)
     local ext_entries = {}
-    if not (ark.mod_settings and ark.mod_settings.has_config
+    if not (ark.settings and ark.settings.has_config
             and ark.registry and ark.registry.host_profile) then
         return ext_entries
     end
@@ -674,7 +693,7 @@ function M.discover_first_party_extensions(ver, exclude_ids)
             and not (exclude_ids and exclude_ids[ext_id])
             and type(mc) == "table"
             and (mc.state == "active" or mc.state == "host_stub_mode")
-            and ark.mod_settings.has_config(ext_id) then
+            and ark.settings.has_config(ext_id) then
             local meta = M.FIRST_PARTY_EXT_META[ext_id]
             local caps = type(mc.active_capabilities) == "table" and mc.active_capabilities or {}
             table.insert(ext_entries, {
@@ -705,8 +724,8 @@ function M.discover_first_party_extensions(ver, exclude_ids)
 end
 
 function M.is_extension_visible(ext_id)
-    if ark.mod_settings and ark.mod_settings.get_option then
-        local opt = ark.mod_settings.get_option(ext_visibility_item_id(ext_id))
+    if ark.settings and ark.settings.get_option then
+        local opt = ark.settings.get_option(ext_visibility_item_id(ext_id))
         if opt ~= nil then
             return opt ~= 0
         end
@@ -716,16 +735,16 @@ end
 
 function M.sync_extension_visibility_settings(ver, exclude_ids)
     local ext_entries = M.discover_first_party_extensions(ver, exclude_ids)
-    if not (ark.mod_settings and ark.mod_settings.add_category and ark.mod_settings.add_toggle) then
+    if not (ark.settings and ark.settings.add_category and ark.settings.add_toggle) then
         return ext_entries
     end
-    if ark.mod_settings.clear_items then
-        ark.mod_settings.clear_items("extensions")
+    if ark.settings.clear_items then
+        ark.settings.clear_items("extensions")
     end
     if #ext_entries > 0 then
-        ark.mod_settings.add_category("extensions", "第一方扩展显示", 10)
+        ark.settings.add_category("extensions", "第一方扩展显示", 10)
         for _, ext in ipairs(ext_entries) do
-            ark.mod_settings.add_toggle(
+            ark.settings.add_toggle(
                 ext_visibility_item_id(ext.id),
                 "extensions",
                 "显示 " .. ext.name,

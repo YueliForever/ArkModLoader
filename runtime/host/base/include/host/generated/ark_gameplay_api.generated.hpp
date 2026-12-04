@@ -34,7 +34,11 @@ inline ArkGameplayAPI make_ArkGameplayAPI(
     decltype(ArkGameplayAPI::set_judgement_suppressed) set_judgement_suppressed,
     decltype(ArkGameplayAPI::get_gauge_context) get_gauge_context,
     decltype(ArkGameplayAPI::set_next_launch_gauge_override) set_next_launch_gauge_override,
-    decltype(ArkGameplayAPI::clear_gauge_override) clear_gauge_override) noexcept {
+    decltype(ArkGameplayAPI::clear_gauge_override) clear_gauge_override,
+    decltype(ArkGameplayAPI::get_eligibility) get_eligibility,
+    decltype(ArkGameplayAPI::execute_preview_transaction) execute_preview_transaction,
+    decltype(ArkGameplayAPI::cancel_preview) cancel_preview,
+    decltype(ArkGameplayAPI::prepare_segment_strict) prepare_segment_strict) noexcept {
     return {
         .api_version = ARK_GAMEPLAY_API_VERSION,
         .struct_size = sizeof(ArkGameplayAPI),
@@ -66,6 +70,10 @@ inline ArkGameplayAPI make_ArkGameplayAPI(
         .get_gauge_context = get_gauge_context,
         .set_next_launch_gauge_override = set_next_launch_gauge_override,
         .clear_gauge_override = clear_gauge_override,
+        .get_eligibility = get_eligibility,
+        .execute_preview_transaction = execute_preview_transaction,
+        .cancel_preview = cancel_preview,
+        .prepare_segment_strict = prepare_segment_strict,
     };
 }
 

@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`2.2.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`2.3.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -224,10 +224,10 @@ flowchart TB
 
 | 目录 | Mod ID | 名称 | 功能与参考点 |
 | :--- | :--- | :--- | :--- |
-| [`examples/judgement_bar_mod`](examples/judgement_bar_mod/) | `demo.judgement_bar` | **判定条** | 监听 `ark.events.on_note_judged` 绘制实时误差条与 UR，支持空白校准界面拖拽定位及 `ark.mod_settings` 配置 |
+| [`examples/judgement_bar_mod`](examples/judgement_bar_mod/) | `demo.judgement_bar` | **判定条** | 监听 `ark.events.on_note_judged` 绘制实时误差条与 UR，支持空白校准界面拖拽定位及 `mod.json` 声明式 / 统一 `ark.settings` 配置 |
 | [`examples/hitbox_visualizer_mod`](examples/hitbox_visualizer_mod/) | `demo.hitbox_visualizer` | **判定框** | 调用 `ark.game.draw_hitboxes` 实时绘制音符 3D 判定盒与地面轨道区域 |
 | [`examples/ark.arctap_sfx_patch`](examples/ark.arctap_sfx_patch/) | `ark.arctap_sfx_patch` | **修复特殊天键音频** | 使用 `ark.audio.add_sfx_resolver` + `ark.vfs.resolve_host_path` 重定向 FMOD 特殊天键音效路径至 VFS 与热更目录，缺失时回退原包资源 |
-| [`examples/ark.practice`](examples/ark.practice/) | `ark.practice` | **练习模式** | 离线模式下的 A–B 循环、3 秒预滚、0.25×–2.00× 倍速与流速保持、暂停界面调节面板（开启后锁存 `NOT SAVED`） |
+| [`examples/ark.practice`](examples/ark.practice/) | `ark.practice` | **练习模式** | 离线模式下的 A–B 严格区间循环、可确认暂停预览事务、资格快照校验、3 秒预滚、`0.25×–2.50×` 双级保调倍速与流速保持（开启后锁存 `NOT SAVED`） |
 | [`examples/ark.custom_importer`](examples/ark.custom_importer/) | `ark.custom_importer` | **自制曲导入** | 支持通过系统选择器或暂存目录导入自制曲至默认 `custom` 曲包（名称显示 `custom`，默认排在 `Arcaea` 曲包之后、免登录可游玩，默认采用 `base` 曲包封面避免素材缺失）；支持导入/恢复自定义曲包封面，以及可选开启“在自定义曲包中使用收藏功能删除曲目” |
 | [`examples/ark.theme.gemini_hakimi`](examples/ark.theme.gemini_hakimi/) | `ark.theme.gemini_hakimi` | **Gemini 娘 · 极其星穹主题** | 全景视觉皮肤与动态搭档综合示例：整合 VFS 贴图/主题覆写、`ark.theme` / `ark.i18n` 文案定制、`ark.live_art` 动态搭档（呼吸/眨眼/陀螺仪视差）、FMOD 互动点击语音与 `0.0–3.0` 增益滑条、`ark.song_select` 实时切歌/难度锐评、`.csb` / 暂停叠加层钩子及弹窗防穿透挂件 |
 
@@ -252,7 +252,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：2.2.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：2.3.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

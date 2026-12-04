@@ -553,17 +553,9 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
         -- Hot-switch Side (1=Conflict, 2=Colorless) & custom BG + HUD Metadata!
         assert(ark.game.set_side(1, nil, "mod_assets/conflict.jpg") == true)
         assert(ark.game.set_metadata("Testify", "void (Mournfinale)", "BYD 12", "songs/testify/base.jpg") == true)
-        assert(ark.GameScene.Chart.song_id == "custom_editor_song")
-        assert(ark.GameScene.chart.song_id == "custom_editor_song")
-        assert(ark.GameScene.HUD.artist == "void (Mournfinale)")
-        assert(ark.GameScene.HUD.Artist == "void (Mournfinale)")
-        ark.GameScene.HUD.artist = "Editor artist"
-        assert(ark.GameScene.HUD.artist == "Editor artist")
-        ark.GameScene.HUD.jacket = "mod_assets/editor_jacket.jpg"
-        assert(ark.GameScene.HUD.jacket == "mod_assets/editor_jacket.jpg")
-        assert(not pcall(function() ark.GameScene.Chart.artist = "blocked" end))
-        assert(not pcall(function() ark.GameScene.Chart.jacket = "blocked.jpg" end))
-        assert(not pcall(function() ark.GameScene.Chart.bpm_base = 280 end))
+        local gsc = assert(ark.game.get_scene())
+        assert(gsc.chart.song_id == "custom_editor_song")
+        assert(ark.game.set_metadata("Testify", "Editor artist", "BYD 12", "mod_assets/editor_jacket.jpg") == true)
     )LUA", &err));
 
     // Verify note1 (1000ms < 2000ms) stayed judged, while note2 (3000ms >= 2000ms) was atomically reset & made visible!
@@ -1086,12 +1078,12 @@ void test_full_rewind_camera_scenecontrol_longnotes_score_and_spawn_sandbox() {
 
     std::string err;
     ARK_CHECK(lua.execute_file("demo.judgement_bar", 80, "examples/judgement_bar_mod/main.lua", &err));
-    // Verify demo.judgement_bar registers BOTH Native Settings UI AND Per-Mod Private Config UI (2-level)
+    // Verify demo.judgement_bar registers unified per-mod settings (2 categories, 4 items)
     ARK_CHECK(settings.has_mod_config("demo.judgement_bar"));
     ARK_CHECK(settings.mod_categories("demo.judgement_bar").size() == 2);
     ARK_CHECK(settings.mod_item_snapshots("demo.judgement_bar").size() == 4);
-    // Trigger Settings action -> spawns blank calibration sandbox!
-    ARK_CHECK(settings.trigger_action("jbar.open_sandbox"));
+    // Trigger per-mod Settings action -> spawns blank calibration sandbox!
+    ARK_CHECK(settings.trigger_mod_action("demo.judgement_bar", "open_sandbox"));
     ARK_CHECK(spawned_song == "sayonarahatsukoi" && spawned_diff == 0);
     ARK_CHECK(gctx.has_pending_sandbox());
 

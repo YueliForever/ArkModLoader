@@ -46,19 +46,6 @@ std::string HistoryService::make_key(std::string_view song_id, int32_t difficult
     return std::string(song_id) + "#" + std::to_string(difficulty);
 }
 
-std::string HistoryService::escape_field(std::string_view s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '\t') out += "\\t";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else out.push_back(c);
-    }
-    return out;
-}
-
 std::string HistoryService::unescape_field(std::string_view s) {
     std::string out;
     out.reserve(s.size());

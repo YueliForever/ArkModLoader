@@ -219,7 +219,7 @@ void test_full_backup_and_restore_roundtrip() {
             "gain": {"type": "float", "name": "Gain", "min": 0.0, "max": 2.0, "default": 1.0}
         }
     })");
-    write_text_file(mods_dir / "demo.alpha" / "main.lua", "ALPHA_VAL = ark.mod_settings.get_float('gain')\n");
+    write_text_file(mods_dir / "demo.alpha" / "main.lua", "ALPHA_VAL = ark.settings.get_float('gain')\n");
 
     write_text_file(mods_dir / "demo.beta" / "mod.json", R"({
         "manifest_version": 2,
@@ -629,12 +629,12 @@ void test_declarative_settings_and_incompatibilities() {
         }
     })");
     write_text_file(mods_dir / "demo.decl_cfg" / "main.lua", R"LUA(
-        DECL_HUD = ark.mod_settings.get_option("show_hud")
-        DECL_FPS = ark.mod_settings.get_float("fps_cap")
-        DECL_OP  = ark.mod_settings.get_float("opacity")
-        DECL_LBL = ark.mod_settings.get_text("label")
-        DECL_THM = ark.mod_settings.get_option("theme")
-        DECL_BG  = ark.mod_settings.get_text("custom_bg")
+        DECL_HUD = ark.settings.get_option("show_hud")
+        DECL_FPS = ark.settings.get_float("fps_cap")
+        DECL_OP  = ark.settings.get_float("opacity")
+        DECL_LBL = ark.settings.get_text("label")
+        DECL_THM = ark.settings.get_option("theme")
+        DECL_BG  = ark.settings.get_text("custom_bg")
     )LUA");
 
     // Two mutually incompatible mods via SemVer `incompatibilities`

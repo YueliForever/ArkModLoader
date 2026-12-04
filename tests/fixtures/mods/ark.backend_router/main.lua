@@ -50,25 +50,10 @@ local function apply_routes()
 end
 
 if ark.settings then
-    ark.settings.add_category("features", "功能", 20)
-    ark.settings.add_toggle(enabled_key, "features", "启用社区/测试服务器路由",
+    ark.settings.add_category("network", "社区后端路由", 10)
+    ark.settings.add_toggle(enabled_key, "network", "启用社区/测试服务器路由",
         "将认证与 API 前缀重定向至 mod 存储中配置的社区后端（默认关闭）", {"关闭", "打开"}, 0)
     ark.settings.on_change(enabled_key, function() apply_routes() end)
-end
-
-if ark.mod_settings then
-    local syncing = false
-    ark.mod_settings.add_category("network", "社区后端路由", 10)
-    local cur = (ark.settings and ark.settings.get_option(enabled_key)) or 0
-    ark.mod_settings.add_toggle("enabled", "network", "启用后端重定向",
-        "需通过 storage(auth_url/api_url) 或 net_endpoints.cfg 配置目标地址", {"关闭", "打开"}, cur)
-    ark.mod_settings.on_change("enabled", function(_, opt)
-        if syncing then return end
-        syncing = true
-        if ark.settings then ark.settings.set_option(enabled_key, opt) end
-        syncing = false
-        apply_routes()
-    end)
 end
 
 apply_routes()

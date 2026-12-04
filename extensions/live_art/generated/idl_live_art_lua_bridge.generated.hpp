@@ -680,39 +680,3 @@ static bool idl_register_live_art(const ArkModContext* ctx, const ArkHostLuaBrid
     if (!ctx || !lua || !lua->unregister_lua_namespace) return;
     (void)lua->unregister_lua_namespace(ctx, "live_art");
 }
-
-static bool idl_register_anim(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
-    if (!ctx || !lua || !lua->register_lua_namespace) return false;
-    static constexpr ArkNativeLuaFunctionSpec k_anim_functions[] = {
-        {"is_ready", lua_live_art_is_ready, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"status", lua_live_art_status, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"spawn", lua_live_art_spawn, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"destroy", lua_live_art_destroy, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_root", lua_live_art_get_root, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_expression", lua_live_art_set_expression, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"trigger_motion", lua_live_art_trigger_motion, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_paused", lua_live_art_set_paused, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_speed", lua_live_art_set_speed, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_transform", lua_live_art_set_transform, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"bind_background_character", lua_live_art_bind_background_character, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"unbind_background_character", lua_live_art_unbind_background_character, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"get_tilt", lua_live_art_get_tilt, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"set_synthetic_tilt", lua_live_art_set_synthetic_tilt, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-        {"list_backends", lua_live_art_list_backends, nullptr, ARK_CAP_HUD_OVERLAY, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_DEPRECATED, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
-    };
-    const ArkNativeLuaNamespaceSpec ns{
-        "anim",
-        k_anim_functions,
-        std::size(k_anim_functions),
-        "0.6",
-        "Deprecated alias for ark.live_art (ADR-003)",
-        ARK_LUA_STABILITY_DEPRECATED,
-        {0, 0, 0, 0},
-    };
-    return lua->register_lua_namespace(ctx, &ns);
-}
-
-[[maybe_unused]] static void idl_unregister_anim(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
-    if (!ctx || !lua || !lua->unregister_lua_namespace) return;
-    (void)lua->unregister_lua_namespace(ctx, "anim");
-}

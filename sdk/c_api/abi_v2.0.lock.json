@@ -153,6 +153,10 @@
           {
             "name": "ARK_CAP_COMMUNITY_SERVER",
             "value": 16384
+          },
+          {
+            "name": "ARK_CAP_ENGINE_REFLECT",
+            "value": 32768
           }
         ],
         "ArkDispatchStatus": [
@@ -988,6 +992,10 @@
           "raw": "\"ark.cap.custom_chart\"",
           "value": "ark.cap.custom_chart"
         },
+        "ARK_CAP_ID_ENGINE_REFLECT": {
+          "raw": "\"ark.cap.engine_reflect\"",
+          "value": "ark.cap.engine_reflect"
+        },
         "ARK_CAP_ID_FILE_IMPORT": {
           "raw": "\"ark.cap.file_import\"",
           "value": "ark.cap.file_import"
@@ -1455,8 +1463,8 @@
           "value": "gameplay"
         },
         "ARK_GAMEPLAY_API_VERSION": {
-          "raw": "0x00010005u",
-          "value": 65541
+          "raw": "0x00010006u",
+          "value": 65542
         },
         "ARK_GAMEPLAY_TAG_ACTIVE_ENTER": {
           "raw": "0x41474145u",
@@ -1651,6 +1659,22 @@
             {
               "name": "clear_gauge_override",
               "type": "void (*)(void)"
+            },
+            {
+              "name": "get_eligibility",
+              "type": "bool (*)(ArkGameplayEligibilitySnapshot*)"
+            },
+            {
+              "name": "execute_preview_transaction",
+              "type": "bool (*)(const ArkGameplayPreviewRequest*, ArkGameplayPreviewResult*)"
+            },
+            {
+              "name": "cancel_preview",
+              "type": "bool (*)(bool, int32_t, ArkGameplayPreviewResult*)"
+            },
+            {
+              "name": "prepare_segment_strict",
+              "type": "bool (*)(int32_t, bool, int32_t, int32_t, bool, bool, bool, bool)"
             }
           ]
         },
@@ -1693,6 +1717,67 @@
             {
               "name": "song_id",
               "type": "char[128]"
+            }
+          ]
+        },
+        "ArkGameplayEligibilitySnapshot": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "active",
+              "type": "uint8_t"
+            },
+            {
+              "name": "offline_sandbox",
+              "type": "uint8_t"
+            },
+            {
+              "name": "isolation_ready",
+              "type": "uint8_t"
+            },
+            {
+              "name": "timeline_ready",
+              "type": "uint8_t"
+            },
+            {
+              "name": "practice_eligible",
+              "type": "uint8_t"
+            },
+            {
+              "name": "preview_eligible",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad0",
+              "type": "uint16_t"
+            },
+            {
+              "name": "mode",
+              "type": "int32_t"
+            },
+            {
+              "name": "_pad1",
+              "type": "uint32_t"
+            },
+            {
+              "name": "scene_generation",
+              "type": "uint64_t"
+            },
+            {
+              "name": "chart_revision",
+              "type": "uint64_t"
+            },
+            {
+              "name": "mode_name",
+              "type": "char[32]"
+            },
+            {
+              "name": "deny_code",
+              "type": "char[64]"
+            },
+            {
+              "name": "deny_reason",
+              "type": "char[192]"
             }
           ]
         },
@@ -1789,6 +1874,96 @@
             {
               "name": "_pad0",
               "type": "uint32_t"
+            }
+          ]
+        },
+        "ArkGameplayPreviewRequest": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "preview_id",
+              "type": "uint64_t"
+            },
+            {
+              "name": "expected_scene_generation",
+              "type": "uint64_t"
+            },
+            {
+              "name": "expected_chart_revision",
+              "type": "uint64_t"
+            },
+            {
+              "name": "target_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "keep_audio_paused",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reset_notes",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad0",
+              "type": "uint16_t"
+            }
+          ]
+        },
+        "ArkGameplayPreviewResult": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "ok",
+              "type": "uint8_t"
+            },
+            {
+              "name": "stale_rejected",
+              "type": "uint8_t"
+            },
+            {
+              "name": "rolled_back",
+              "type": "uint8_t"
+            },
+            {
+              "name": "audio_paused",
+              "type": "uint8_t"
+            },
+            {
+              "name": "not_saved_latched",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad0",
+              "type": "uint8_t[3]"
+            },
+            {
+              "name": "preview_id",
+              "type": "uint64_t"
+            },
+            {
+              "name": "scene_generation",
+              "type": "uint64_t"
+            },
+            {
+              "name": "chart_revision",
+              "type": "uint64_t"
+            },
+            {
+              "name": "settled_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "_pad1",
+              "type": "uint32_t"
+            },
+            {
+              "name": "error_code",
+              "type": "char[64]"
+            },
+            {
+              "name": "error",
+              "type": "char[192]"
             }
           ]
         },
@@ -4852,8 +5027,8 @@
           "value": "partners"
         },
         "ARK_PARTNER_API_VERSION": {
-          "raw": "0x00010000u",
-          "value": 65536
+          "raw": "0x00010001u",
+          "value": 65537
         }
       },
       "enums": {
@@ -5019,6 +5194,59 @@
             }
           ]
         },
+        "ArkPartnerDisplayInfo": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "valid",
+              "type": "uint8_t"
+            },
+            {
+              "name": "is_custom",
+              "type": "uint8_t"
+            },
+            {
+              "name": "stats_enabled",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint8_t"
+            },
+            {
+              "name": "official_partner_id",
+              "type": "int32_t"
+            },
+            {
+              "name": "frag_stat",
+              "type": "float"
+            },
+            {
+              "name": "step_stat",
+              "type": "float"
+            },
+            {
+              "name": "over_stat",
+              "type": "float"
+            },
+            {
+              "name": "partner_id",
+              "type": "char[128]"
+            },
+            {
+              "name": "display_name",
+              "type": "char[128]"
+            },
+            {
+              "name": "flavor_quote",
+              "type": "char[256]"
+            },
+            {
+              "name": "skill_description",
+              "type": "char[256]"
+            }
+          ]
+        },
         "ArkPartnerServiceStatus": {
           "is_api_table": false,
           "fields": [
@@ -5110,6 +5338,18 @@
             {
               "name": "unregister_mod",
               "type": "void (*)(const char*)"
+            },
+            {
+              "name": "get_active_world_step_multiplier",
+              "type": "float (*)(void)"
+            },
+            {
+              "name": "get_display_override",
+              "type": "bool (*)(int32_t, ArkPartnerDisplayInfo*)"
+            },
+            {
+              "name": "get_selected_custom_display",
+              "type": "bool (*)(ArkPartnerDisplayInfo*)"
             }
           ]
         },
@@ -6443,8 +6683,8 @@
           "value": "ui_tree"
         },
         "ARK_UI_TREE_API_VERSION": {
-          "raw": "0x00010004u",
-          "value": 65540
+          "raw": "0x00010005u",
+          "value": 65541
         }
       },
       "enums": {},
@@ -6732,6 +6972,43 @@
             }
           ]
         },
+        "ArkUiTextureMemoryStats": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "total_bytes",
+              "type": "uint64_t"
+            },
+            {
+              "name": "budget_bytes",
+              "type": "uint64_t"
+            },
+            {
+              "name": "texture_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "atlas_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "active_ref_textures",
+              "type": "uint32_t"
+            },
+            {
+              "name": "evictions",
+              "type": "uint32_t"
+            },
+            {
+              "name": "gc_runs",
+              "type": "uint32_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint32_t"
+            }
+          ]
+        },
         "ArkUiTreeAPI": {
           "is_api_table": true,
           "fields": [
@@ -7002,6 +7279,26 @@
             {
               "name": "erase_field_blob",
               "type": "bool (*)(uint64_t, const char*, const char*)"
+            },
+            {
+              "name": "get_handle_text",
+              "type": "bool (*)(uint64_t, char*, size_t, size_t*)"
+            },
+            {
+              "name": "find_child_recursive_handle",
+              "type": "uint64_t (*)(uint64_t, const char*, int32_t)"
+            },
+            {
+              "name": "get_texture_memory_stats",
+              "type": "bool (*)(const char*, ArkUiTextureMemoryStats*)"
+            },
+            {
+              "name": "set_texture_memory_budget",
+              "type": "bool (*)(uint64_t)"
+            },
+            {
+              "name": "purge_unused_textures",
+              "type": "uint32_t (*)(void)"
             }
           ]
         },

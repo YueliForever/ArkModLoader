@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `475` C functions
-- **Lua SDK**: `48` namespaces (including root `ark`), `794` functions (`694` stable / `85` experimental / `15` deprecated), `17` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `487` C functions
+- **Lua SDK**: `45` namespaces (including root `ark`), `760` functions (`675` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -22,18 +22,18 @@
 | `ArkHostBindingMetaAPI` | [`ark_host_binding_meta_api.h`](../sdk/c_api/ark_host_binding_meta_api.h) | `ark:binding_meta` | `1.0` | 2 |
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
-| `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.5` | 28 |
+| `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
 | `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.2` | 18 |
-| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.4` | 65 |
+| `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.5` | 70 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.4` | 25 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
 | `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.6` | 55 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
-| `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.0` | 11 |
+| `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.1` | 14 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
 | `ArkModesAPI` | [`ark_modes_api.h`](../sdk/c_api/ark_modes_api.h) | `ark:modes` | `1.0` | 14 |
 | `ArkReplayAPI` | [`ark_replay_api.h`](../sdk/c_api/ark_replay_api.h) | `ark:replay` | `1.0` | 18 |
@@ -75,9 +75,8 @@
 |---|---:|---|---|
 | [`ark`](#ark) | 4 | `0.1` | Core ArkModLoader runtime info, logging, and constants |
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
-| [`ark.anim`](#arkanim) | 15 | `0.6` | Deprecated alias for ark.live_art (ADR-003) |
 | [`ark.anomaly`](#arkanomaly) | 5 | `0.1` | SpecialSceneModifier policies and timeline events |
-| [`ark.audio`](#arkaudio) | 23 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
+| [`ark.audio`](#arkaudio) | 24 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
 | [`ark.catalog`](#arkcatalog) | 34 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
@@ -85,7 +84,7 @@
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.events`](#arkevents) | 6 | `0.1` | Lifecycle, scene, note judgement, and per-frame event hooks |
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
-| [`ark.game`](#arkgame) | 70 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
+| [`ark.game`](#arkgame) | 76 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
 | [`ark.history`](#arkhistory) | 8 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
@@ -95,12 +94,10 @@
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
 | [`ark.manager`](#arkmanager) | 29 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
-| [`ark.mod_settings`](#arkmod_settings) | 28 | `0.6` | Per-mod private two-level configuration UI |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
-| [`ark.mods`](#arkmods) | 9 | `0.5` | Cross-mod Lua API export/require and ModBus pub/sub events |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
-| [`ark.partners`](#arkpartners) | 15 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
+| [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
 | [`ark.platform`](#arkplatform) | 24 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
@@ -108,13 +105,13 @@
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 27 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
-| [`ark.scenes`](#arkscenes) | 12 | `0.2` | Canonical scene objects, lifetime-bound scene handles, aliases, and custom scene types |
-| [`ark.settings`](#arksettings) | 24 | `0.1` | Native SettingsLayerV2 categories and items |
+| [`ark.scenes`](#arkscenes) | 10 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
+| [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.song_select`](#arksong_select) | 23 | `0.1` | SongSelect view model, sorting, filtering, and presentation takeover |
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.story`](#arkstory) | 44 | `0.3` | Custom story routes, VN playback, and native VN asset hooks |
 | [`ark.theme`](#arktheme) | 9 | `0.6` | Multi-mod UI theme tokens and asset overrides |
-| [`ark.ui`](#arkui) | 85 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
+| [`ark.ui`](#arkui) | 88 | `0.1` | Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing |
 | [`ark.ui.csb`](#arkuicsb) | 4 | `0.6` | CSB load interception and declarative node patching |
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 5 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
@@ -164,28 +161,6 @@ AFF chart parsing, mutation, and serialization *(since `0.1`)*
 | `ark.aff.parse` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.aff.serialize` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 
-## `ark.anim`
-
-Deprecated alias for ark.live_art (ADR-003) *(since `0.6`)*
-
-| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
-|---|---|---|---|---|---|---|---|
-| `ark.anim.is_ready` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.status` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.spawn` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.destroy` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.get_root` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.set_expression` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.trigger_motion` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.set_paused` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.set_speed` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.set_transform` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.bind_background_character` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.unbind_background_character` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.get_tilt` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.set_synthetic_tilt` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-| `ark.anim.list_backends` | `deprecated` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `0.6` | - |  |
-
 ## `ark.anomaly`
 
 SpecialSceneModifier policies and timeline events *(since `0.1`)*
@@ -223,8 +198,9 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *(since `0.1`)*
 | `ark.audio.add_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.audio.remove_sfx_resolver` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.audio.has_sfx_hook` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.audio.set_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(enabled: boolean) -> boolean` — Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x) |
+| `ark.audio.set_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(enabled: boolean) -> boolean` — Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x) |
 | `ark.audio.is_pitch_preserve` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `() -> boolean` — Return whether pitch preservation is currently enabled |
+| `ark.audio.get_rate_status` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `2.3` | - | `() -> table` — Return active playback rate, PitchShift DSP stage count, and rollback diagnostic code if dual-stage 2.01x-2.50x DSP failed |
 | `ark.audio.extract_waveform` | `stable` | `standard` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | - | `(source: table, opts?: table, callback: fun(res: table)) -> integer?, string?` — Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching |
 | `ark.audio.set_bgm_source_override` | `experimental` | `offline` | `ARK_CAP_AUDIO_CONTROL` | `main_gl` | `1.1` | `ArkRuntimeServicesAPI.audio_set_bgm_source_override` | `(song_id: string, difficulty: integer, rate: number, host_audio_path?: string) -> boolean` — Register or clear a pre-rendered local BGM asset on the original source timeline for a song, difficulty, and playback rate |
 
@@ -419,13 +395,19 @@ Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks *(since `0.
 | `ark.game.seek_to` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.restart_at` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
 | `ark.game.is_relaunching` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `0.1` | - |  |
-| `ark.game.prepare_segment` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.prepare_segment` | `(start_ms: integer, opts?: table) -> boolean` — Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression |
+| `ark.game.prepare_segment` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.prepare_segment` | `(start_ms: integer, opts?: table) -> boolean` — Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff |
 | `ark.game.set_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | `ArkGameplayAPI.set_timing_policy` | `(opts: table) -> boolean` — Configure playback-rate device-offset scaling and 32ms-throttled smooth audio drift synchronization |
 | `ark.game.set_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_no_fail` | `(enabled: boolean) -> boolean` — Override the active offline game's native No-Fail flag or restore its original value |
 | `ark.game.is_no_fail` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.is_no_fail` | `() -> boolean` — Read the active offline game's native No-Fail flag |
 | `ark.game.quit_to_song_select` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.quit_to_song_select` | `() -> boolean` — Exit an active offline game through the native quit route and latch NOT SAVED |
 | `ark.game.set_judgement_suppressed` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.2` | `ArkGameplayAPI.set_judgement_suppressed` | `(enabled: boolean, opts?: table) -> boolean` — Independently suppress judgement settlement, visual feedback, and hit sounds in an offline session |
 | `ark.game.get_timing_policy` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `1.1` | - | `() -> table` — Query the active GameplayTimingService offset scaling and smooth audio sync policy |
+| `ark.game.set_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `(cutoff_ms?: integer) -> boolean` — Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed |
+| `ark.game.get_note_hide_after_ms` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `() -> integer` — Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled) |
+| `ark.game.get_scene_generation` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | - | `() -> integer` — Return the monotonic GameScene generation counter incremented on each scene attach |
+| `ark.game.get_eligibility` | `stable` | `standard` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.get_eligibility` | `() -> table` — Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility |
+| `ark.game.preview_seek` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.execute_preview_transaction` | `(req: table\|integer) -> table` — Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch |
+| `ark.game.cancel_preview` | `stable` | `offline` | `ARK_CAP_TIMELINE_CONTROL` | `main_gl` | `2.3` | `ArkGameplayAPI.cancel_preview` | `(restore_ms?: integer) -> table` — Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched |
 
 ## `ark.gfx`
 
@@ -623,41 +605,6 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 | `ark.manager.disable_recent_mod` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `() -> boolean, string, string?` — Disable the most recently installed or modified enabled user mod (ark.mod_manager only) |
 | `ark.manager.schedule_safe_mode` | `stable` | `privileged` | - | `main_gl` | `1.5` | - | `(reason?: string) -> boolean` — Schedule a one-shot Safe Mode launch on the next app boot (ark.mod_manager only) |
 
-## `ark.mod_settings`
-
-Per-mod private two-level configuration UI *(since `0.6`)*
-
-| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
-|---|---|---|---|---|---|---|---|
-| `ark.mod_settings.add_category` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.add_toggle` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.add_slider` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.add_action` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.add_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.add_text_input` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.add_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.remove_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.update_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.clear_items` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.refresh` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.open_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.go_back` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.get_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.set_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
-| `ark.mod_settings.get_option` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.set_option` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.get_float` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.set_float` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.on_change` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.off_change` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.trigger_action` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.has_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.list_categories` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.list_items` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.open_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.close_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-| `ark.mod_settings.is_config_open` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
-
 ## `ark.modes`
 
 Custom courses and composable gameplay modifiers *(since `0.6`)*
@@ -697,22 +644,6 @@ Custom courses and composable gameplay modifiers *(since `0.6`)*
 | `ark.modes.off_modifiers_changed` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
 | `ark.modes.on_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
 | `ark.modes.off_course_event` | `stable` | `standard` | `ARK_CAP_CUSTOM_CHART` | `main_gl` | `0.6` | - |  |
-
-## `ark.mods`
-
-Cross-mod Lua API export/require and ModBus pub/sub events *(since `0.5`)*
-
-| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
-|---|---|---|---|---|---|---|---|
-| `ark.mods.export` | `stable` | `standard` | - | `main_gl` | `0.5` | `ArkHostAPI.export_mod_api` |  |
-| `ark.mods.unexport` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.require` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.has_api` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.list_apis` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.emit` | `stable` | `standard` | - | `main_gl` | `0.5` | `ArkHostAPI.publish_mod_event` |  |
-| `ark.mods.on_event` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.off_event` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
-| `ark.mods.is_loaded` | `stable` | `standard` | - | `main_gl` | `0.5` | - |  |
 
 ## `ark.net`
 
@@ -773,6 +704,10 @@ Custom partners, stat overrides, and polymorphic CharacterAbility hooks *(since 
 | `ark.partners.get_active_skill` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.partners.trigger_cutin` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkPartnerSkillAPI.trigger_cutin` |  |
 | `ark.partners.status` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkPartnerSkillAPI.get_status` |  |
+| `ark.partners.get_world_step_multiplier` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkPartnerSkillAPI.get_active_world_step_multiplier` | Return the active custom partner skill world step multiplier (strictly 1.0 in Standard mode or with no active skill). |
+| `ark.partners.get_active_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats). |
+| `ark.partners.apply_native_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration. |
+| `ark.partners.restore_native_display` | `stable` | `standard` | - | `main_gl` | `2.3` | - | Restore all native UI labels patched by the partner display bridge back to their original text. |
 
 ## `ark.platform`
 
@@ -905,26 +840,24 @@ Independent Results scene snapshot and return routing *(since `0.2`)*
 
 ## `ark.scenes`
 
-Canonical scene objects, lifetime-bound scene handles, aliases, and custom scene types *(since `0.2`)*
+Active scene stack inspection, custom scene types, and scene/cache lifecycle controls *(since `0.2`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.scenes.bind` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(alias: string, target?: string) -> boolean` — Bind a per-mod shorthand alias in ark.scenes |
-| `ark.scenes.of` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(root_handle: integer) -> table?` — Obtain a lifetime-bound scene proxy for a scene root handle |
-| `ark.scenes.current` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table?` — Obtain a lifetime-bound scene proxy for the active top scene |
+| `ark.scenes.of` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(root_handle: integer) -> table?` — Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy) |
+| `ark.scenes.current` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table?` — Inspect the currently active top scene (returns scene info table or custom scene proxy) |
 | `ark.scenes.list` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List active primary and custom scenes |
 | `ark.scenes.register_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(local_name: string, spec: table) -> string?, string?` — Register a mod-owned custom scene type |
 | `ark.scenes.unregister_type` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string) -> boolean` — Unregister a mod-owned custom scene type |
 | `ark.scenes.list_types` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `() -> table[]` — List all registered custom scene types |
 | `ark.scenes.open` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(type_id: string, params?: any, mode?: 'push' \| 'replace') -> table?, string?` — Instantiate and present a custom scene |
 | `ark.scenes.close` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: table \| integer) -> boolean` — Dismiss an active custom scene |
-| `ark.scenes.pop` | `stable` | `standard` | - | `main_gl` | `0.2` | - | `(scene_or_root?: table \| integer) -> boolean` — Alias for ark.scenes.close |
 | `ark.scenes.return_to_start` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_return_to_start_scene` | `(purge_caches?: boolean) -> boolean` — Safely transition to StartScene via verified Director::replaceScene |
 | `ark.scenes.purge_caches` | `stable` | `standard` | - | `main_gl` | `2.1` | `ArkRuntimeServicesAPI.lifecycle_purge_caches` | `() -> boolean` — Purge FileUtils VFS path cache and unused Cocos2d-x GPU textures |
 
 ## `ark.settings`
 
-Native SettingsLayerV2 categories and items *(since `0.1`)*
+Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) *(since `0.1`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
@@ -939,6 +872,8 @@ Native SettingsLayerV2 categories and items *(since `0.1`)*
 | `ark.settings.update_item` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
 | `ark.settings.clear_items` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
 | `ark.settings.refresh` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
+| `ark.settings.open_submenu` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
+| `ark.settings.go_back` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
 | `ark.settings.get_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
 | `ark.settings.set_text` | `stable` | `standard` | - | `main_gl` | `2.1` | - |  |
 | `ark.settings.get_option` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
@@ -948,8 +883,12 @@ Native SettingsLayerV2 categories and items *(since `0.1`)*
 | `ark.settings.on_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.settings.off_change` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.settings.trigger_action` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.settings.has_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.settings.list_categories` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.settings.list_items` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.settings.open_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
+| `ark.settings.close_config` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
+| `ark.settings.is_config_open` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.settings.enable_native_page_injection` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.settings.native_page_status` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 
@@ -1150,6 +1089,9 @@ Managed Cocos2d-x nodes, overlays, buttons, modals, and vector drawing *(since `
 | `ark.ui.create_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, opts?: table) -> integer?, string?` — Create or update a cross-scene persistent overlay root retained across scene transitions |
 | `ark.ui.set_persistent_overlay_scenes` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string, scenes: string[]\|'all') -> boolean` — Update the scene visibility filter for a persistent overlay |
 | `ark.ui.destroy_persistent_overlay` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(overlay_id: string) -> boolean` — Destroy a mod-owned persistent overlay container and all of its children |
+| `ark.ui.get_texture_stats` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkUiTreeAPI.get_texture_memory_stats` | `(mod_id?: string) -> table` — Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown |
+| `ark.ui.set_texture_memory_budget` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `2.3` | `ArkUiTreeAPI.set_texture_memory_budget` | `(budget_bytes: integer) -> boolean` — Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget |
+| `ark.ui.purge_unused_textures` | `stable` | `standard` | - | `main_gl` | `2.3` | `ArkUiTreeAPI.purge_unused_textures` | `() -> integer` — Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures |
 | `ark.ui.create_slider` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(parent: integer, spec: table, on_change?: fun(value: number, phase: string)) -> integer?` — Create an interactive DrawNode + TouchRouter slider widget |
 | `ark.ui.set_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer, value: number) -> boolean` — Set the current value of a slider widget and redraw its thumb/fill |
 | `ark.ui.get_slider_value` | `stable` | `standard` | `ARK_CAP_HUD_OVERLAY` | `main_gl` | `1.1` | - | `(slider_handle: integer) -> number?` — Query the current value of a slider widget |
