@@ -9,6 +9,15 @@
 
 namespace ark::runtime {
 
+struct AudioRateStatus {
+    float requested_rate = 1.0f;
+    float applied_rate = 1.0f;
+    int32_t pitch_dsp_stages = 0;
+    bool pitch_preserve = false;
+    bool fallback_active = false;
+    std::string diagnostic_code;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Audio BGM/SFX & Playback Rate Control (`audio`).
  */
@@ -27,6 +36,8 @@ public:
     virtual void set_pitch_preserve(bool enabled) noexcept = 0;
     [[nodiscard]] virtual bool is_pitch_preserve() const noexcept { return false; }
     virtual void set_desired_song_rate(float rate) = 0;
+    [[nodiscard]] virtual float effective_song_rate() const noexcept { return 1.0f; }
+    [[nodiscard]] virtual AudioRateStatus rate_status() const { return {}; }
 
     virtual bool load_bgm(std::string_view path, int channel = 0) = 0;
     virtual bool play_bgm(bool loop = true, int start_ms = 0, int channel = 0) = 0;

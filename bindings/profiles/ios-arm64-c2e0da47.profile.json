@@ -1334,7 +1334,8 @@
     "GameplaySeams.GameSceneIsPausedOffset": "bool",
     "GameplaySeams.GameSceneOverrideSpeedIntOffset": "int32",
     "GameplaySeams.GameSceneTrackLayerOffset": "void*",
-    "GameplaySeams.GameSceneUILayerOffset": "void*"
+    "GameplaySeams.GameSceneUILayerOffset": "void*",
+    "SongSelectSeams.SelectedDifficultyOffset": "int32"
   },
   "aot_bridge_requirements": {
     "CSLoader::createNode": "inline",

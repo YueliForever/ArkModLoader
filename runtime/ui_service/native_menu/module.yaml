@@ -51,4 +51,3 @@ core_facets:
 lua_registrars:
   - pause_ui
   - settings
-  - mod_settings

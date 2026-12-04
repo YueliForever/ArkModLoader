@@ -675,11 +675,6 @@ bool SongSelectService::is_pack_list_visible() const {
     return ss_state().pack_list_visible;
 }
 
-std::string SongSelectService::read_song_id_from_ptr(const void* song_ptr) noexcept {
-    const auto sv = bindings::SongView(song_ptr, ss_state().bindings.get()).song_select_id_view();
-    return sv ? std::string(*sv) : std::string{};
-}
-
 namespace {
 
 struct NativePointerVector {

@@ -94,7 +94,7 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "domain": "core",
         "summary": "Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus",
         "c_header": "ark_api.h",
-        "lua_namespaces": ["", "events", "json", "vfs", "mods", "manager", "registry", "hooks"],
+        "lua_namespaces": ["", "events", "json", "vfs", "manager", "registry", "hooks"],
         "stability": "stable",
     },
     {
@@ -181,7 +181,7 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "domain": "ui_tree",
         "summary": "Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings",
         "c_header": "ark_ui_tree_api.h",
-        "lua_namespaces": ["ui", "ui.tree", "ui.csb", "fx", "settings", "mod_settings"],
+        "lua_namespaces": ["ui", "ui.tree", "ui.csb", "fx", "settings"],
         "stability": "stable",
     },
     {
@@ -217,7 +217,7 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "domain": "live_art",
         "summary": "Multi-Backend Live-Art Engine & Animation Controllers",
         "c_header": "ark_live_art_api.h",
-        "lua_namespaces": ["live_art", "anim"],
+        "lua_namespaces": ["live_art"],
         "stability": "stable",
     },
     {
@@ -293,11 +293,6 @@ EXPLICIT_C_TO_LUA_PARITY: Dict[Tuple[str, str], str] = {
     ("ArkHostAPI", "log"): "ark.log",
     ("ArkHostAPI", "get_sandbox_mode"): "ark.get_sandbox_mode",
     ("ArkHostAPI", "get_network_mode"): "ark.net.get_mode",
-    ("ArkHostAPI", "export_mod_api"): "ark.mods.export",
-    ("ArkHostAPI", "import_mod_api"): "ark.mods.import",
-    ("ArkHostAPI", "publish_mod_event"): "ark.mods.emit",
-    ("ArkHostAPI", "subscribe_mod_event"): "ark.mods.on",
-    ("ArkHostAPI", "unsubscribe_mod_event"): "ark.mods.off",
     ("ArkHostVfsAPI", "mount_file"): "ark.vfs.mount_file",
     ("ArkHostVfsAPI", "mount_directory"): "ark.vfs.mount_dir",
     ("ArkHostVfsAPI", "unmount_mod"): "ark.vfs.clear",

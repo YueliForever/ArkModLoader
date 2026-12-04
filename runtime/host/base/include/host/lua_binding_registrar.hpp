@@ -97,15 +97,6 @@ struct LuaBindingMetaEntry {
     std::string doc;
 };
 
-/* Optional scene state contributed by a runtime module before any mods are loaded. */
-struct LuaSceneRoleSpec {
-    std::function<std::optional<ArkNodeHandle>()> active_root;
-    /* Returns zero for an unknown property, or pushes one result. */
-    std::function<int(lua_State*, std::string_view member, std::string_view key)> read;
-    std::function<bool(bool)> set_native_ui_hidden;
-    bool requires_active = false;
-};
-
 /* Converts extension hook payloads without introducing domain types into the Lua host. */
 struct LuaHookPayloadSpec {
     std::function<void(lua_State*, const void*)> push;
@@ -128,9 +119,6 @@ public:
     using CustomNamespaceHook = std::function<void(lua_State* L, int ark_template_idx)>;
     virtual void register_custom_namespace_hook(std::string_view key, CustomNamespaceHook hook) = 0;
 
-    using PerModAttachHook = std::function<void(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx)>;
-    virtual void set_per_mod_scenes_hook(PerModAttachHook hook) = 0;
-    virtual void register_scene_role(std::string_view role, LuaSceneRoleSpec spec) = 0;
     virtual void register_hook_payload(std::string_view type_tag, LuaHookPayloadSpec spec) = 0;
 
     [[nodiscard]] virtual ServiceLocator& services() noexcept = 0;

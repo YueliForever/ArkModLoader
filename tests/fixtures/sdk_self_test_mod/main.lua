@@ -119,8 +119,11 @@ run_phase("boot", {
     {
         name = "settings_clamp_nan_and_callbacks",
         fn = function()
-            assert(ark.settings.add_toggle("ark.sdk_self_test.t1", "custom", "SelfTest Toggle", "", { "Off", "On" }, 0))
-            assert(ark.settings.add_slider("ark.sdk_self_test.s1", "custom", "SelfTest Slider", "", 0.0, 2.0, 1.0))
+            assert(ark.settings.add_category("general", "General", 10))
+            assert(ark.settings.add_category("advanced", "Advanced", 20))
+            assert(ark.settings.add_toggle("ark.sdk_self_test.t1", "general", "SelfTest Toggle", "", { "Off", "On" }, 0))
+            assert(ark.settings.add_slider("ark.sdk_self_test.s1", "advanced", "SelfTest Slider", "", 0.0, 2.0, 1.0))
+            assert(ark.settings.has_config(), "has_config should be true after registration")
             local seen = 0
             local sub = ark.settings.on_change("ark.sdk_self_test.t1", function(id, opt, fval)
                 if id == "ark.sdk_self_test.t1" and opt == 1 then seen = seen + 1 end
@@ -133,25 +136,12 @@ run_phase("boot", {
             local nan_ok = ark.settings.set_float("ark.sdk_self_test.s1", 0 / 0)
             assert(not nan_ok, "slider accepted NaN!")
             assert(math.abs(ark.settings.get_float("ark.sdk_self_test.s1") - 2.0) < 1e-4, "NaN corrupted slider value!")
+            assert(#ark.settings.list_categories() >= 2)
+            assert(#ark.settings.list_items() >= 2)
             -- Reset to defaults
             ark.settings.set_option("ark.sdk_self_test.t1", 0)
             ark.settings.set_float("ark.sdk_self_test.s1", 1.0)
-            -- Verify separate private per-mod settings API (ark.mod_settings)
-            assert(ark.mod_settings.add_category("general", "General", 10))
-            assert(ark.mod_settings.add_category("advanced", "Advanced", 20))
-            assert(ark.mod_settings.add_toggle("ms.t1", "general", "Private Toggle", "", { "Off", "On" }, 0))
-            assert(ark.mod_settings.add_slider("ms.s1", "advanced", "Private Slider", "", 0.0, 2.0, 0.5))
-            assert(ark.mod_settings.has_config(), "has_config should be true after registration")
-            assert(ark.settings.get_option("ms.t1") == nil, "mod_settings leaked into native ark.settings")
-            assert(ark.mod_settings.set_option("ms.t1", 1))
-            assert(ark.mod_settings.get_option("ms.t1") == 1)
-            assert(ark.mod_settings.set_float("ms.s1", 1.5))
-            assert(math.abs(ark.mod_settings.get_float("ms.s1") - 1.5) < 1e-4)
-            assert(#ark.mod_settings.list_categories() == 2)
-            assert(#ark.mod_settings.list_items() == 2)
-            ark.mod_settings.set_option("ms.t1", 0)
-            ark.mod_settings.set_float("ms.s1", 0.5)
-            return string.format("clamp+nan+listener+mod_settings ok sub=%s", tostring(sub))
+            return string.format("clamp+nan+listener+config ok sub=%s", tostring(sub))
         end,
     },
     {
@@ -188,25 +178,15 @@ run_phase("boot", {
         end,
     },
     {
-        name = "mods_bus_and_exports",
+        name = "dispatch_rpc_contract",
         fn = function()
-            local got_topic, got_sender, got_payload = nil, nil, nil
-            local sid = ark.mods.on_event("sdk_selftest_ping", function(ev_topic, sender, payload)
-                got_topic = ev_topic
-                got_sender = sender
-                got_payload = payload
-            end)
-            ark.mods.emit("sdk_selftest_ping", "pong_42")
-            ark.mods.off_event(sid)
-            assert(got_topic == "sdk_selftest_ping" and got_payload == "pong_42",
-                string.format("mod_bus mismatch: topic=%s sender=%s payload=%s",
-                    tostring(got_topic), tostring(got_sender), tostring(got_payload)))
-            local api_qid = assert(ark.mods.export("sdk_selftest_api", { ping = function() return 7 end }))
-            assert(ark.mods.has_api(api_qid), "has_api false for " .. tostring(api_qid))
-            local api = ark.mods.require(api_qid)
-            assert(api and api.ping() == 7, "require/call failed for " .. tostring(api_qid))
-            assert(ark.mods.unexport("sdk_selftest_api"))
-            return "mod_bus+export ok"
+            assert(ark.dispatch.register("sdk_selftest:ping", function(req)
+                return { reply = "pong_" .. tostring(req and req.n or 0), value = 7 }
+            end))
+            local res = assert(ark.dispatch.call("sdk_selftest:ping", { n = 42 }))
+            assert(res.reply == "pong_42" and res.value == 7,
+                "dispatch reply mismatch: " .. tostring(res and res.reply))
+            return "dispatch_rpc ok"
         end,
     },
     {

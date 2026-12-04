@@ -7,7 +7,6 @@ local pack = "custom"
 local default_pack_cover_vpath = "vfs://songs/pack/1080_select_base.png"
 local cover_store_id = "pack_cover"
 local cover_scope = "pack_cover"
-local fav_delete_key = namespace .. ".favorite_delete"
 local pack_cover_vpaths = {
     "songs/pack/1080/select_" .. pack .. ".png",
     "songs/pack/1080_select_" .. pack .. ".png",
@@ -61,8 +60,11 @@ local function resolve_ui_scene_root()
         local r = ui.tree.running_scene()
         if type(r) == "number" and r ~= 0 then return r end
     end
-    if ark.Now and type(ark.Now.Root) == "number" and ark.Now.Root ~= 0 then
-        return ark.Now.Root
+    if ark.scenes and ark.scenes.current then
+        local cur = ark.scenes.current()
+        if cur and type(cur.root) == "number" and cur.root ~= 0 then
+            return cur.root
+        end
     end
     return 0
 end
@@ -937,74 +939,42 @@ end
 local settings = ark.settings
 local function is_favorite_delete_enabled()
     if settings and settings.get_option then
-        return (settings.get_option(fav_delete_key) or 0) == 1
+        return (settings.get_option("favorite_delete") or 0) == 1
     end
     return false
 end
 
-settings.add_category("custom", "自定义", 30)
-settings.enable_native_page_injection(true)
-settings.add_action(namespace .. ".directory", "custom", "导入曲目目录", "", function() start_picker(false) end)
-settings.add_action(namespace .. ".zip", "custom", "导入 ZIP", "", function() start_picker(true) end)
-settings.add_action(namespace .. ".dropzone", "custom", "从暂存目录导入", "", import_dropzone)
-settings.add_action(namespace .. ".pack_cover", "custom", "导入自定义曲包封面", "默认使用 base 曲包封面避免素材缺失", import_pack_cover)
-settings.add_action(namespace .. ".pack_cover_reset", "custom", "恢复默认曲包封面", "还原为默认的 base 曲包封面", reset_pack_cover)
-if settings.add_toggle then
-    settings.add_toggle(fav_delete_key, "custom", "收藏功能删除自制曲",
-        "开启后在自定义曲包（custom）内点击收藏将提示删除该曲目", {"关闭", "打开"}, 0)
-end
-settings.add_action(namespace .. ".delete", "custom", "清除单曲", "", remove_one)
-settings.add_action(namespace .. ".clear", "custom", "清空自制曲", "", remove_all)
-
--- Per-Mod Private Config UI (ark.mod_settings -> ModManager "配置")
-if ark.mod_settings then
-    local syncing = false
-    local function run_from_mod_cfg(fn)
+-- Unified Per-Mod Config UI (ark.settings -> ModManager "配置")
+if settings then
+    local function run_from_cfg(fn)
         return function()
-            if ark.mod_settings.close_config then
-                ark.mod_settings.close_config(false)
+            if settings.close_config then
+                settings.close_config(false)
             end
             fn()
         end
     end
-    ark.mod_settings.add_category("import", "导入曲目", 10)
-    ark.mod_settings.add_category("pack", "曲包外观与行为", 15)
-    ark.mod_settings.add_category("manage", "曲库管理", 20)
-    ark.mod_settings.add_action("directory", "import", "导入曲目目录",
-        "通过系统文件选择器导入单个或多个自制曲目录", run_from_mod_cfg(function() start_picker(false) end), "选择")
-    ark.mod_settings.add_action("zip", "import", "导入 ZIP 压缩包",
-        "通过系统文件选择器导入包含自制曲的 ZIP 文件", run_from_mod_cfg(function() start_picker(true) end), "选择")
-    ark.mod_settings.add_action("dropzone", "import", "从暂存目录导入",
-        "扫描外部暂存目录并批量导入其中的自制曲与 ZIP", run_from_mod_cfg(import_dropzone), "扫描")
-    ark.mod_settings.add_action("pack_cover", "pack", "导入自定义曲包图片",
-        "导入 PNG/JPG 覆盖 custom 曲包封面（未设置时默认使用 base 曲包封面）", run_from_mod_cfg(import_pack_cover), "导入")
-    ark.mod_settings.add_action("pack_cover_reset", "pack", "恢复默认曲包图片",
-        "取消自定义曲包封面，恢复默认的 base 曲包封面", run_from_mod_cfg(reset_pack_cover), "恢复")
-    if ark.mod_settings.add_toggle then
-        local cur_fav = (settings and settings.get_option) and (settings.get_option(fav_delete_key) or 0) or 0
-        ark.mod_settings.add_toggle("favorite_delete", "pack", "使用收藏功能删除曲目",
-            "允许在自定义曲包（custom）内通过点击收藏按钮删除对应自制曲", {"关闭", "打开"}, cur_fav)
-        if ark.mod_settings.on_change and settings and settings.set_option then
-            ark.mod_settings.on_change("favorite_delete", function(_, opt)
-                if syncing then return end
-                syncing = true
-                settings.set_option(fav_delete_key, opt)
-                syncing = false
-            end)
-        end
-        if settings and settings.on_change and ark.mod_settings.set_option then
-            settings.on_change(fav_delete_key, function(_, opt)
-                if syncing then return end
-                syncing = true
-                ark.mod_settings.set_option("favorite_delete", opt)
-                syncing = false
-            end)
-        end
+    settings.add_category("import", "导入曲目", 10)
+    settings.add_category("pack", "曲包外观与行为", 15)
+    settings.add_category("manage", "曲库管理", 20)
+    settings.add_action("directory", "import", "导入曲目目录",
+        "通过系统文件选择器导入单个或多个自制曲目录", run_from_cfg(function() start_picker(false) end), "选择")
+    settings.add_action("zip", "import", "导入 ZIP 压缩包",
+        "通过系统文件选择器导入包含自制曲的 ZIP 文件", run_from_cfg(function() start_picker(true) end), "选择")
+    settings.add_action("dropzone", "import", "从暂存目录导入",
+        "扫描外部暂存目录并批量导入其中的自制曲与 ZIP", run_from_cfg(import_dropzone), "扫描")
+    settings.add_action("pack_cover", "pack", "导入自定义曲包图片",
+        "导入 PNG/JPG 覆盖 custom 曲包封面（未设置时默认使用 base 曲包封面）", run_from_cfg(import_pack_cover), "导入")
+    settings.add_action("pack_cover_reset", "pack", "恢复默认曲包图片",
+        "取消自定义曲包封面，恢复默认的 base 曲包封面", run_from_cfg(reset_pack_cover), "恢复")
+    if settings.add_toggle then
+        settings.add_toggle("favorite_delete", "pack", "使用收藏功能删除曲目",
+            "允许在自定义曲包（custom）内通过点击收藏按钮删除对应自制曲", {"关闭", "打开"}, 0)
     end
-    ark.mod_settings.add_action("delete", "manage", "清除单曲",
-        "移除指定 ID 的自制曲及其本地成绩记录", run_from_mod_cfg(remove_one), "清除")
-    ark.mod_settings.add_action("clear", "manage", "清空自制曲",
-        "清除全部已导入的自制曲资源与本地成绩", run_from_mod_cfg(remove_all), "清空")
+    settings.add_action("delete", "manage", "清除单曲",
+        "移除指定 ID 的自制曲及其本地成绩记录", run_from_cfg(remove_one), "清除")
+    settings.add_action("clear", "manage", "清空自制曲",
+        "清除全部已导入的自制曲资源与本地成绩", run_from_cfg(remove_all), "清空")
 end
 
 -- Optional favorite-to-delete UX inside the custom `"custom"` pack (disabled by default):

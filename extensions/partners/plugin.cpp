@@ -11,8 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
+#include <unordered_set>
 
 namespace ark_partners_ext {
 namespace {
@@ -21,7 +24,6 @@ constexpr size_t kMaxAbilityVtables = 256;
 constexpr uint32_t kEaseInCubic = 4u;
 constexpr uint32_t kEaseOutCubic = 5u;
 
-using BgCharSetFn = bool (*)(void* self, void* a1, void* a2, void* a3);
 using GaugeTypeFn = int32_t (*)(void* self);
 using GaugeVisualFn = int32_t (*)(void* self);
 using ExtraLostFn = float (*)(void* self, void* a1, void* a2);
@@ -64,22 +66,10 @@ struct VtableNextTable {
 
 std::atomic<StandalonePartnersExtension*> g_ext{nullptr};
 std::unique_ptr<StandalonePartnersExtension> g_owned_ext;
-std::atomic<void* const*> g_bg_char_next{nullptr};
 VtableNextTable g_next_gauge_type;
 VtableNextTable g_next_gauge_visual;
 VtableNextTable g_next_extra_lost;
 VtableNextTable g_next_drain_interval;
-
-bool detour_bg_char_set(void* self, void* a1, void* a2, void* a3) {
-    bool ok = true;
-    if (void* const* slot = g_bg_char_next.load(std::memory_order_acquire); slot && *slot) {
-        ok = reinterpret_cast<BgCharSetFn>(*slot)(self, a1, a2, a3);
-    }
-    if (auto* ext = g_ext.load(std::memory_order_acquire)) {
-        ext->handle_background_char_set_post(self);
-    }
-    return ok;
-}
 
 int32_t detour_gauge_type(void* self) {
     if (auto* ext = g_ext.load(std::memory_order_acquire)) {
@@ -249,6 +239,49 @@ void capi_unregister_mod(const char* mod) {
     if (svc && mod) svc->unregister_mod(mod);
 }
 
+void fill_c_display_info(const PartnerDisplayInfo& src, ArkPartnerDisplayInfo* out) noexcept {
+    if (!out) return;
+    std::memset(out, 0, sizeof(*out));
+    out->valid = src.valid ? 1 : 0;
+    out->is_custom = src.is_custom ? 1 : 0;
+    out->stats_enabled = src.stats_enabled ? 1 : 0;
+    out->official_partner_id = src.official_partner_id;
+    out->frag_stat = src.stats_enabled ? src.frag_stat : 0.0f;
+    out->step_stat = src.stats_enabled ? src.step_stat : 0.0f;
+    out->over_stat = src.stats_enabled ? src.over_stat : 0.0f;
+    copy_str(src.partner_id, out->partner_id, sizeof(out->partner_id));
+    copy_str(src.display_name, out->display_name, sizeof(out->display_name));
+    copy_str(src.flavor_quote, out->flavor_quote, sizeof(out->flavor_quote));
+    copy_str(src.skill_description, out->skill_description, sizeof(out->skill_description));
+}
+
+float capi_get_active_world_step_multiplier(void) {
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    return svc ? svc->active_world_step_multiplier() : 1.0f;
+}
+
+bool capi_get_display_override(int32_t official_partner_id, ArkPartnerDisplayInfo* out_info) {
+    if (!out_info) return false;
+    std::memset(out_info, 0, sizeof(*out_info));
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    if (!svc) return false;
+    const auto info = svc->resolve_display_override(official_partner_id);
+    if (!info || !info->valid) return false;
+    fill_c_display_info(*info, out_info);
+    return true;
+}
+
+bool capi_get_selected_custom_display(ArkPartnerDisplayInfo* out_info) {
+    if (!out_info) return false;
+    std::memset(out_info, 0, sizeof(*out_info));
+    auto* svc = g_ext.load(std::memory_order_acquire);
+    if (!svc) return false;
+    const auto info = svc->resolve_selected_custom_display();
+    if (!info || !info->valid) return false;
+    fill_c_display_info(*info, out_info);
+    return true;
+}
+
 const ArkPartnerSkillAPI kPartnerApi = {
     ARK_PARTNER_API_VERSION,
     static_cast<uint32_t>(sizeof(ArkPartnerSkillAPI)),
@@ -263,6 +296,9 @@ const ArkPartnerSkillAPI kPartnerApi = {
     &capi_set_active_skill,
     &capi_trigger_cutin,
     &capi_unregister_mod,
+    &capi_get_active_world_step_multiplier,
+    &capi_get_display_override,
+    &capi_get_selected_custom_display,
 };
 
 constexpr ArkModMetadata kMetadata{
@@ -287,12 +323,12 @@ bool StandalonePartnersExtension::init(const ArkModContext* ctx, const ArkHostAP
     if (!sdk_.bind(ctx, host) || !sdk_.lifecycle() || !sdk_.lua()) return false;
 
     gameplay_ = sdk_.import_api<ArkGameplayAPI>(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
-                                                ARK_GAMEPLAY_API_VERSION);
+                                                0x00010000u);
     ui_tree_ = sdk_.import_api<ArkUiTreeAPI>(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME,
-                                             ARK_UI_TREE_API_VERSION);
+                                             0x00010004u);
     services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
                                                        ARK_RUNTIME_SERVICES_API_NAME,
-                                                       ARK_RUNTIME_SERVICES_API_VERSION);
+                                                       0x00010000u);
 
     sandbox_mode_.store(sdk_.sandbox_mode(), std::memory_order_release);
 
@@ -324,6 +360,8 @@ bool StandalonePartnersExtension::init(const ArkModContext* ctx, const ArkHostAP
     subs_.add(sdk_.on_binary_event(ARK_GAMEPLAY_TOPIC_NOTE_JUDGED,
                                    &StandalonePartnersExtension::on_note_judged_cb, this));
     subs_.add(sdk_.on_frame_tick(&StandalonePartnersExtension::on_frame_tick_cb, this));
+    subs_.add(sdk_.on_scene_enter(&StandalonePartnersExtension::on_scene_enter_cb, this));
+    subs_.add(sdk_.on_scene_exit(&StandalonePartnersExtension::on_scene_exit_cb, this));
 
     (void)register_partners_lua_bridge(sdk_.ctx(), sdk_.lua());
     return true;
@@ -333,24 +371,11 @@ void StandalonePartnersExtension::install_vtable_hooks() {
     const auto* hk = sdk_.hook();
     if (!sdk_.bound() || !hk || !hk->hook_vtable_slot || !hk->resolve_rtti_class) return;
 
-    const size_t bg_set_slot = query_slot(sdk_, "PartnerAbilitySeams.BackgroundCharSetCharSlot", 197);
     const size_t ca_expected = query_slot(sdk_, "PartnerAbilitySeams.CharacterAbilityExpectedSlots", 34);
     const size_t slot_gauge_type = query_slot(sdk_, "PartnerAbilitySeams.AbilityGetGaugeTypeSlot", 11);
     const size_t slot_gauge_visual = query_slot(sdk_, "PartnerAbilitySeams.AbilityGetGaugeVisualSlot", 12);
     const size_t slot_extra_lost = query_slot(sdk_, "PartnerAbilitySeams.AbilityGetExtraLostDamageSlot", 18);
     const size_t slot_drain_int = query_slot(sdk_, "PartnerAbilitySeams.AbilityGetDrainIntervalSlot", 31);
-
-    ArkRttiClassInfo bg_info{};
-    if (hk->resolve_rtti_class(sdk_.ctx(), "BackgroundCharacter", &bg_info) &&
-        bg_info.vtable_addr != 0 && bg_set_slot < bg_info.vfunc_count) {
-        auto** slot_va = reinterpret_cast<void**>(bg_info.vtable_addr + bg_set_slot * sizeof(void*));
-        auto reg = sdk_.hook_vtable(slot_va, reinterpret_cast<void*>(&detour_bg_char_set), 10);
-        if (reg) {
-            g_bg_char_next.store(reg.next_fn_slot(), std::memory_order_release);
-            hooks_.push_back(std::move(reg));
-            bg_char_hooked_ = true;
-        }
-    }
 
     uint32_t hooked_classes = 0;
     if (hk->find_rtti_classes_with_prefix) {
@@ -391,24 +416,22 @@ void StandalonePartnersExtension::install_vtable_hooks() {
 
     hooked_ability_subclasses_ = hooked_classes;
     ability_vtable_hooked_ = (hooked_classes > 0);
-    log(ARK_LOG_INFO, "Installed standalone PartnerSkill VTable hooks (bg_char=" +
-                          std::to_string(bg_char_hooked_ ? 1 : 0) +
-                          ", CharacterAbility classes=" + std::to_string(hooked_classes) + ")");
+    log(ARK_LOG_INFO, "Installed standalone PartnerSkill VTable hooks (CharacterAbility classes=" +
+                          std::to_string(hooked_classes) + ")");
 }
 
 void StandalonePartnersExtension::uninstall_vtable_hooks() {
     hooks_.clear();
-    g_bg_char_next.store(nullptr, std::memory_order_release);
     g_next_gauge_type.clear();
     g_next_gauge_visual.clear();
     g_next_extra_lost.clear();
     g_next_drain_interval.clear();
-    bg_char_hooked_ = false;
     ability_vtable_hooked_ = false;
     hooked_ability_subclasses_ = 0;
 }
 
 void StandalonePartnersExtension::shutdown() {
+    (void)restore_native_display();
     clear_cutin_nodes();
     uninstall_vtable_hooks();
 
@@ -478,8 +501,46 @@ void StandalonePartnersExtension::on_frame_tick_cb(float dt, void* ud) {
     }
 }
 
+namespace {
+bool is_partner_display_scene(std::string_view name) noexcept {
+    return name == "PartnerSelectDialog" || name == "PartnerSelectExpandedViewLayer" ||
+           name == "SongSelectScene";
+}
+
+std::string format_partner_stat(float value) {
+    if (!std::isfinite(value)) value = 0.0f;
+    const float clamped = std::clamp(value, 0.0f, 9999.0f);
+    if (std::fabs(clamped - std::round(clamped)) < 1e-3f) {
+        return std::to_string(static_cast<int32_t>(std::round(clamped)));
+    }
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "%.1f", static_cast<double>(clamped));
+    return std::string(buf);
+}
+} // namespace
+
+void StandalonePartnersExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, void* ud) {
+    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    if (!self || !ev || !ev->scene_name || ev->root_node_handle == kInvalidNodeHandle) return;
+    if (!is_partner_display_scene(ev->scene_name)) return;
+    if (!self->selected_custom_partner_id().empty()) {
+        (void)self->apply_native_display(ev->root_node_handle, -1);
+    }
+}
+
+void StandalonePartnersExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
+    auto* self = static_cast<StandalonePartnersExtension*>(ud);
+    if (!self || !ev || !ev->scene_name) return;
+    if (!is_partner_display_scene(ev->scene_name)) return;
+    (void)self->restore_native_display();
+}
+
 void StandalonePartnersExtension::set_sandbox_mode(ArkSandboxMode mode) noexcept {
-    sandbox_mode_.store(mode, std::memory_order_release);
+    const auto prev = sandbox_mode_.exchange(mode, std::memory_order_acq_rel);
+    if (prev == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE) {
+        // Leaving Offline sandbox immediately restores any offline-only custom 3D stat display mutations.
+        (void)restore_native_display();
+    }
 }
 
 void StandalonePartnersExtension::refresh_vfs_mounts_for_override(const PartnerVisualOverride& ov) {
@@ -525,15 +586,18 @@ bool StandalonePartnersExtension::register_override(PartnerVisualOverride spec) 
 }
 
 bool StandalonePartnersExtension::unregister_override(std::string_view owner_mod_id, int32_t official_partner_id) {
-    std::lock_guard lock(mutex_);
-    auto it = overrides_.find(official_partner_id);
-    if (it == overrides_.end()) return false;
-    if (!owner_mod_id.empty() && it->second.owner_mod_id != owner_mod_id) return false;
-    if (sdk_.bound() && sdk_.vfs() && sdk_.vfs()->unmount_scoped) {
-        const std::string owner = "partner_ov:" + it->second.owner_mod_id + ":" + std::to_string(official_partner_id);
-        sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
+    {
+        std::lock_guard lock(mutex_);
+        auto it = overrides_.find(official_partner_id);
+        if (it == overrides_.end()) return false;
+        if (!owner_mod_id.empty() && it->second.owner_mod_id != owner_mod_id) return false;
+        if (sdk_.bound() && sdk_.vfs() && sdk_.vfs()->unmount_scoped) {
+            const std::string owner = "partner_ov:" + it->second.owner_mod_id + ":" + std::to_string(official_partner_id);
+            sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
+        }
+        overrides_.erase(it);
     }
-    overrides_.erase(it);
+    (void)restore_native_display();
     return true;
 }
 
@@ -553,23 +617,35 @@ bool StandalonePartnersExtension::register_custom_partner(CustomPartnerSpec spec
 
 bool StandalonePartnersExtension::unregister_custom_partner(std::string_view owner_mod_id,
                                                             std::string_view partner_id) {
-    std::lock_guard lock(mutex_);
-    auto it = custom_partners_.find(std::string(partner_id));
-    if (it == custom_partners_.end()) return false;
-    if (!owner_mod_id.empty() && it->second.owner_mod_id != owner_mod_id) return false;
-    if (selected_custom_partner_ == partner_id) selected_custom_partner_.clear();
-    custom_partners_.erase(it);
+    bool was_selected = false;
+    {
+        std::lock_guard lock(mutex_);
+        auto it = custom_partners_.find(std::string(partner_id));
+        if (it == custom_partners_.end()) return false;
+        if (!owner_mod_id.empty() && it->second.owner_mod_id != owner_mod_id) return false;
+        if (selected_custom_partner_ == partner_id) {
+            selected_custom_partner_.clear();
+            was_selected = true;
+        }
+        custom_partners_.erase(it);
+    }
+    if (was_selected) (void)restore_native_display();
     return true;
 }
 
 bool StandalonePartnersExtension::select_custom_partner(std::string_view partner_id) {
-    std::lock_guard lock(mutex_);
-    if (partner_id.empty()) {
-        selected_custom_partner_.clear();
-        return true;
+    bool cleared = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (partner_id.empty()) {
+            selected_custom_partner_.clear();
+            cleared = true;
+        } else {
+            if (custom_partners_.find(std::string(partner_id)) == custom_partners_.end()) return false;
+            selected_custom_partner_ = std::string(partner_id);
+        }
     }
-    if (custom_partners_.find(std::string(partner_id)) == custom_partners_.end()) return false;
-    selected_custom_partner_ = std::string(partner_id);
+    if (cleared) (void)restore_native_display();
     return true;
 }
 
@@ -688,11 +764,190 @@ std::optional<CustomSkillSpec> StandalonePartnersExtension::resolve_effective_sk
 float StandalonePartnersExtension::active_world_step_multiplier() const {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return 1.0f;
     std::lock_guard lock(mutex_);
-    if (auto sk = resolve_effective_skill_locked()) return sk->world_step_multiplier;
+    if (auto sk = resolve_effective_skill_locked()) {
+        if (!std::isfinite(sk->world_step_multiplier) || sk->world_step_multiplier <= 0.0f) return 1.0f;
+        return std::clamp(sk->world_step_multiplier, 0.01f, 100.0f);
+    }
     return 1.0f;
 }
 
-void StandalonePartnersExtension::handle_background_char_set_post(void*) {}
+std::optional<PartnerDisplayInfo> StandalonePartnersExtension::resolve_display_override(
+    int32_t official_partner_id) const {
+    if (official_partner_id < 0) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    const auto it = overrides_.find(official_partner_id);
+    if (it == overrides_.end()) return std::nullopt;
+    PartnerDisplayInfo out{};
+    out.valid = true;
+    out.is_custom = false;
+    out.stats_enabled = false; // Compliance: official partner 3D stats are never mutated.
+    out.official_partner_id = official_partner_id;
+    out.owner_mod_id = it->second.owner_mod_id;
+    out.display_name = it->second.display_name;
+    out.flavor_quote = it->second.flavor_quote;
+    return out;
+}
+
+std::optional<PartnerDisplayInfo> StandalonePartnersExtension::resolve_selected_custom_display() const {
+    const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
+    std::lock_guard lock(mutex_);
+    if (selected_custom_partner_.empty()) return std::nullopt;
+    const auto it = custom_partners_.find(selected_custom_partner_);
+    if (it == custom_partners_.end()) return std::nullopt;
+    const auto& p = it->second;
+    PartnerDisplayInfo out{};
+    out.valid = true;
+    out.is_custom = true;
+    out.stats_enabled = offline; // Compliance: custom 3D stats are displayed strictly in Offline sandbox.
+    out.official_partner_id = -1;
+    out.owner_mod_id = p.owner_mod_id;
+    out.partner_id = p.id;
+    out.display_name = p.name;
+    out.flavor_quote = p.title;
+    out.skill_description = p.skill_description;
+    if (out.skill_description.empty() && !p.skill_id.empty()) {
+        if (const auto sit = skills_.find(p.skill_id); sit != skills_.end()) {
+            out.skill_description = sit->second.description;
+        }
+    }
+    if (offline) {
+        out.frag_stat = p.frag_stat;
+        out.step_stat = p.step_stat;
+        out.over_stat = p.over_stat;
+    }
+    return out;
+}
+
+std::optional<PartnerDisplayInfo> StandalonePartnersExtension::resolve_active_display(
+    int32_t official_partner_id) const {
+    if (auto custom = resolve_selected_custom_display()) return custom;
+    if (official_partner_id >= 0) return resolve_display_override(official_partner_id);
+    return std::nullopt;
+}
+
+bool StandalonePartnersExtension::apply_native_display(uint64_t root_handle, int32_t official_partner_id) {
+    if (root_handle == kInvalidNodeHandle || !ui_tree_ || !ui_tree_->set_handle_text ||
+        !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(root_handle)) {
+        return false;
+    }
+    const auto info = resolve_active_display(official_partner_id);
+    if (!info || !info->valid) {
+        (void)restore_native_display();
+        return false;
+    }
+
+    const bool has_get_by_id = ARK_API_HAS_FIELD(ui_tree_, ArkUiTreeAPI, get_by_id) && ui_tree_->get_by_id;
+    const bool has_find_rec = ARK_API_HAS_FIELD(ui_tree_, ArkUiTreeAPI, find_child_recursive_handle) &&
+                              ui_tree_->find_child_recursive_handle;
+    const bool has_get_text = ARK_API_HAS_FIELD(ui_tree_, ArkUiTreeAPI, get_handle_text) &&
+                              ui_tree_->get_handle_text;
+
+    auto resolve_label = [&](std::initializer_list<const char*> ids,
+                             std::initializer_list<const char*> fallback_names) -> uint64_t {
+        if (has_get_by_id) {
+            for (const char* id : ids) {
+                const uint64_t h = ui_tree_->get_by_id(id, root_handle);
+                if (h != kInvalidNodeHandle && ui_tree_->is_handle_valid(h)) return h;
+            }
+        }
+        if (has_find_rec) {
+            for (const char* nm : fallback_names) {
+                const uint64_t h = ui_tree_->find_child_recursive_handle(root_handle, nm, 8);
+                if (h != kInvalidNodeHandle && ui_tree_->is_handle_valid(h)) return h;
+            }
+        }
+        return kInvalidNodeHandle;
+    };
+
+    std::unordered_set<uint64_t> touched;
+    std::vector<std::pair<uint64_t, std::string>> to_restore_stale;
+    size_t patched_count = 0;
+
+    auto patch_slot = [&](uint64_t h, const std::string& text) {
+        if (h == kInvalidNodeHandle || text.empty()) return;
+        std::string snapshot;
+        bool need_snapshot = false;
+        {
+            std::lock_guard lock(display_mutex_);
+            need_snapshot = (patched_display_nodes_.find(h) == patched_display_nodes_.end());
+        }
+        if (need_snapshot && has_get_text) {
+            char buf[512]{};
+            size_t len = 0;
+            if (ui_tree_->get_handle_text(h, buf, sizeof(buf), &len)) {
+                snapshot.assign(buf, std::min(len, sizeof(buf) - 1));
+            }
+        }
+        if (ui_tree_->set_handle_text(h, text.c_str())) {
+            std::lock_guard lock(display_mutex_);
+            if (need_snapshot) {
+                patched_display_nodes_.emplace(h, std::move(snapshot));
+            }
+            touched.insert(h);
+            ++patched_count;
+        }
+    };
+
+    patch_slot(resolve_label({"ark:partner/name", "ark:song-select/partner-name"},
+                             {"partner_name", "partnerName", "chara_name", "character_name", "name", "label_name", "txt_name"}),
+               info->display_name);
+    patch_slot(resolve_label({"ark:partner/quote"},
+                             {"flavor_quote", "flavorQuote", "partner_quote", "quote", "title", "subtitle"}),
+               info->flavor_quote);
+    patch_slot(resolve_label({"ark:partner/skill", "ark:song-select/partner-skill"},
+                             {"skill_description", "skillDesc", "skill_desc", "skill", "ability_desc", "ability"}),
+               info->skill_description);
+
+    if (info->stats_enabled) {
+        patch_slot(resolve_label({"ark:partner/frag"}, {"frag_stat", "fragStat", "stat_frag", "frag", "txt_frag"}),
+                   format_partner_stat(info->frag_stat));
+        patch_slot(resolve_label({"ark:partner/step"}, {"step_stat", "stepStat", "stat_step", "step", "txt_step"}),
+                   format_partner_stat(info->step_stat));
+        patch_slot(resolve_label({"ark:partner/over"}, {"over_stat", "overStat", "stat_over", "over", "txt_over"}),
+                   format_partner_stat(info->over_stat));
+    }
+
+    {
+        std::lock_guard lock(display_mutex_);
+        for (auto it = patched_display_nodes_.begin(); it != patched_display_nodes_.end();) {
+            if (!touched.contains(it->first)) {
+                to_restore_stale.emplace_back(it->first, std::move(it->second));
+                it = patched_display_nodes_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        patched_display_root_ = patched_display_nodes_.empty() ? kInvalidNodeHandle : root_handle;
+        patched_display_owner_mod_ = patched_display_nodes_.empty() ? std::string{} : info->owner_mod_id;
+    }
+
+    for (const auto& [h, orig] : to_restore_stale) {
+        if (ui_tree_->is_handle_valid(h)) {
+            (void)ui_tree_->set_handle_text(h, orig.c_str());
+        }
+    }
+    return patched_count > 0;
+}
+
+int32_t StandalonePartnersExtension::restore_native_display() {
+    std::unordered_map<uint64_t, std::string> to_restore;
+    {
+        std::lock_guard lock(display_mutex_);
+        to_restore.swap(patched_display_nodes_);
+        patched_display_root_ = kInvalidNodeHandle;
+        patched_display_owner_mod_.clear();
+    }
+    int32_t restored = 0;
+    if (ui_tree_ && ui_tree_->set_handle_text && ui_tree_->is_handle_valid) {
+        for (const auto& [h, orig] : to_restore) {
+            if (h != kInvalidNodeHandle && ui_tree_->is_handle_valid(h) &&
+                ui_tree_->set_handle_text(h, orig.c_str())) {
+                ++restored;
+            }
+        }
+    }
+    return restored;
+}
 
 std::optional<int32_t> StandalonePartnersExtension::query_native_gauge_type() const {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return std::nullopt;
@@ -1103,6 +1358,7 @@ bool StandalonePartnersExtension::trigger_cutin(std::string_view image_path,
 void StandalonePartnersExtension::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
     std::vector<CustomSkillSpec> removed_skills;
+    bool display_affected = false;
     {
         std::lock_guard lock(mutex_);
         for (auto it = overrides_.begin(); it != overrides_.end();) {
@@ -1111,6 +1367,7 @@ void StandalonePartnersExtension::unregister_mod(std::string_view mod_id) {
                     const std::string owner = "partner_ov:" + it->second.owner_mod_id + ":" + std::to_string(it->first);
                     sdk_.vfs()->unmount_scoped(sdk_.ctx(), owner.c_str());
                 }
+                display_affected = true;
                 it = overrides_.erase(it);
             } else {
                 ++it;
@@ -1118,7 +1375,10 @@ void StandalonePartnersExtension::unregister_mod(std::string_view mod_id) {
         }
         for (auto it = custom_partners_.begin(); it != custom_partners_.end();) {
             if (it->second.owner_mod_id == mod_id) {
-                if (selected_custom_partner_ == it->first) selected_custom_partner_.clear();
+                if (selected_custom_partner_ == it->first) {
+                    selected_custom_partner_.clear();
+                    display_affected = true;
+                }
                 it = custom_partners_.erase(it);
             } else {
                 ++it;
@@ -1134,13 +1394,18 @@ void StandalonePartnersExtension::unregister_mod(std::string_view mod_id) {
             }
         }
     }
+    if (!display_affected) {
+        std::lock_guard lock(display_mutex_);
+        if (patched_display_owner_mod_ == mod_id) display_affected = true;
+    }
+    if (display_affected) (void)restore_native_display();
     for (const auto& sk : removed_skills) release_skill_lua_callbacks(sk);
 }
 
 PartnerServiceStatus StandalonePartnersExtension::status() const {
     std::lock_guard lock(mutex_);
     PartnerServiceStatus st;
-    st.background_char_hooked = bg_char_hooked_;
+    st.background_char_hooked = false;
     st.ability_vtable_hooked = ability_vtable_hooked_;
     st.hooked_ability_subclasses = hooked_ability_subclasses_;
     st.visual_overrides_count = static_cast<uint32_t>(overrides_.size());

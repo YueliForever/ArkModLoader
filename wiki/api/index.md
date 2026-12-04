@@ -2,14 +2,21 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.2.0-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.2.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：48 个命名空间、794 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
-- **原生 C-ABI（`v2.0`）**：29 张接口表、475 个 C 函数、127 个结构体、19 个枚举
+::: warning 内部测试版说明（`2.3.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.3.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：45 个命名空间、760 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
+- **原生 C-ABI（`v2.0`）**：29 张接口表、487 个 C 函数、132 个结构体、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.3.0-alpha 玩法预览事务、`2.50×` 保调、搭档桥接、纹理/120Hz 治理与 Lua 内核瘦身
+
+- **玩法资格快照、可确认预览事务、严格 A/B 区间与 `2.50×` 保调（`WP-2.3.0-A`）**：[`ArkGameplayAPI`](/api/c-abi-runtime#arkgameplayapi) 升级至 v1.6，新增 `get_eligibility`、`execute_preview_transaction`、`cancel_preview`、`prepare_segment_strict` 与对应 `ark.game.*` 接口；FMOD 级联双级 PitchShift DSP 开放至 `2.50×`，Stage-2 失败原子回滚至 `2.00×` 并经 `ark.audio.get_rate_status()` 诊断。
+- **搭档世界步数倍率与合规原生展示桥接（`WP-2.3.0-B`）**：[`ArkPartnerSkillAPI`](/api/c-abi-extensions#arkpartnerskillapi) 升级至 v1.1，`ark.world` 仅在离线自定义世界地图生效搭档步数倍率（标准模式与卸载后严格 `1.0×`）；`ark.partners.{get_active_display,apply_native_display,restore_native_display}` 合规桥接搭档元数据并在卸载/切换模式时 100% 还原原文本。
+- **移动端纹理显存治理与 120Hz 帧预算监控（`WP-2.3.0-C`）**：[`ArkUiTreeAPI`](/api/c-abi-runtime#arkuitreeapi) 升级至 v1.5，新增按 Mod 估算显存统计、64 MiB 软预算 LRU 淘汰与场景/卸载自动纹理 GC；`ark.manager.mod_metrics()` 新增 `last_frame_time_us` / `frame_budget_overruns`（单 Mod `> 2.0 ms` 触发 `TraceMarker`），内置管理器新增 `ui/perf_monitor.lua` 120Hz 性能浮窗。
+- **Lua 内核破坏性瘦身（`WP-2.3.0-D`）**：移除已废弃 `ark.anim.*`（统一走 `ark.live_art.*`）、重复 `ark.mod_settings.*`（统一收口至 `ark.settings.*`）、遗留 `ark.mods.*`（统一走 `ark.dispatch.*` / `ark.events.*` / `require()`）以及顶层魔术场景代理对象与 `ark.Now`；Lua SDK 收敛至 45 命名空间 / 760 函数。
 
 ### 2.2.0-alpha 受控引擎反射 (`ark.reflect`)、内置 `ark_stdlib` 与薄机制内核冻结
 
@@ -98,7 +105,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.2.0-alpha"
+local ver = ark.get_version()         -- "2.3.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

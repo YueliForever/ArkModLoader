@@ -2,7 +2,7 @@
 
 ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**C11 / C++20 原生 Mod** 以及 **混合（Native + Lua）Mod**，统一通过 Mod 根目录下的 `mod.json` 声明元数据。
 
-> 提示：项目目前处于 `2.2.0-alpha` 内部测试阶段，部分实验性接口和边缘行为仍在调整中，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
+> 提示：项目目前处于 `2.3.0-alpha` 内部测试阶段，部分实验性接口和边缘行为仍在调整中，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
 
 ---
 
@@ -68,9 +68,9 @@ demo.hello_ark/
 ### 3. `main.lua`
 
 ```lua
-if ark.mod_settings then
-    ark.mod_settings.add_category("general", "基础设置", 10)
-    ark.mod_settings.add_toggle("show_badge", "general", "显示版本角标",
+if ark.settings then
+    ark.settings.add_category("general", "基础设置", 10)
+    ark.settings.add_toggle("show_badge", "general", "显示版本角标",
         "在打歌界面左上角显示 ArkModLoader 版本号", { "关闭", "开启" }, 1)
 end
 
@@ -80,7 +80,7 @@ ark.events.on_scene_enter(function(scene_name, root)
     ark.log("info", "进入场景: " .. tostring(scene_name) .. " (loader " .. ark.get_version() .. ")")
 
     if scene_name ~= "GameScene" then return end
-    if ark.mod_settings and ark.mod_settings.get_option("show_badge") ~= 1 then return end
+    if ark.settings and ark.settings.get_option("show_badge") ~= 1 then return end
 
     local ui_layer = ark.game.get_ui_layer()
     if ui_layer == 0 or not ark.ui.is_valid(ui_layer) then return end

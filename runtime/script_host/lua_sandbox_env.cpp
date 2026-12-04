@@ -406,26 +406,6 @@ void build_mod_ark_proxy(lua_State* L, int template_idx, int identity_ud_idx, in
     lua_remove(L, backing); // leave only proxy on top
 }
 
-bool is_scene_root_key(std::string_view key) noexcept {
-    return key == "Start" || key == "MainMenu" || key == "PackSelect" || key == "SongSelect" ||
-           key == "GameScene" || key == "Results" || key == "StoryBrowser" || key == "StoryPlay" ||
-           key == "WorldMap" || key == "CourseSelect" || key == "StartScene" ||
-           key == "MainMenuScene" || key == "SongSelectScene" || key == "NormalGameResultScene" ||
-           key == "Now" || key == "scenes";
-}
-
-void ensure_scenes_materialized(lua_State* L, int cache_idx, int identity_ud_idx) {
-    lua_pushliteral(L, "scenes");
-    lua_rawget(L, cache_idx);
-    const bool already = !lua_isnil(L, -1);
-    lua_pop(L, 1);
-    if (!already) {
-        if (auto* host = lua_bind::get_host(L)) {
-            host->invoke_per_mod_scenes_hook(L, cache_idx, identity_ud_idx);
-        }
-    }
-}
-
 int lua_ark_root_index(lua_State* L) {
     const int id_ud = lua_upvalueindex(1);
     const int cache = lua_upvalueindex(2);
@@ -437,17 +417,6 @@ int lua_ark_root_index(lua_State* L) {
         return 1;
     }
     lua_pop(L, 1);
-
-    if (lua_type(L, 2) == LUA_TSTRING) {
-        size_t len = 0;
-        const char* k = lua_tolstring(L, 2, &len);
-        if (k && is_scene_root_key(std::string_view(k, len))) {
-            ensure_scenes_materialized(L, cache, id_ud);
-            lua_pushvalue(L, 2);
-            lua_rawget(L, cache);
-            return 1;
-        }
-    }
 
     lua_pushvalue(L, 2);
     lua_rawget(L, tpl);
@@ -468,8 +437,6 @@ int lua_ark_root_pairs(lua_State* L) {
     const int id_ud = lua_upvalueindex(1);
     const int cache = lua_upvalueindex(2);
     const int tpl = lua_upvalueindex(3);
-
-    ensure_scenes_materialized(L, cache, id_ud);
 
     lua_pushnil(L);
     while (lua_next(L, tpl) != 0) {
@@ -802,16 +769,6 @@ void LuaSandboxEnv::register_custom_namespace_hook_locked(lua_State* L,
         lua_rawgeti(L, LUA_REGISTRYINDEX, ark_template_ref_);
         it->second(L, lua_gettop(L));
         lua_pop(L, 1);
-    }
-}
-
-void LuaSandboxEnv::set_per_mod_scenes_hook_locked(PerModAttachHook hook) {
-    per_mod_scenes_hook_ = std::move(hook);
-}
-
-void LuaSandboxEnv::invoke_per_mod_scenes_hook(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx) {
-    if (per_mod_scenes_hook_) {
-        per_mod_scenes_hook_(L, mod_ark_cache_idx, identity_ud_idx);
     }
 }
 

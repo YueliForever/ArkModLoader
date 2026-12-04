@@ -75,8 +75,8 @@ std::string_view first_namespace_segment(std::string_view path) noexcept {
 }
 
 bool is_reserved_core_namespace(std::string_view top_segment) noexcept {
-    static constexpr std::array<std::string_view, 10> kReserved = {
-        "", "events", "json", "vfs", "mods", "manager", "registry", "hooks", "scenes", "Now",
+    static constexpr std::array<std::string_view, 9> kReserved = {
+        "", "events", "json", "dispatch", "vfs", "manager", "registry", "hooks", "scenes",
     };
     return std::ranges::find(kReserved, top_segment) != kReserved.end();
 }
@@ -593,15 +593,6 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, std::string_v
         }
     }
 
-    for (auto it = native_scene_role_owners_.begin(); it != native_scene_role_owners_.end();) {
-        if (it->second == owner_mod_id) {
-            host.scenes().unregister_role(it->first);
-            it = native_scene_role_owners_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-
     for (auto it = native_hook_payload_owners_.begin(); it != native_hook_payload_owners_.end();) {
         if (it->second == owner_mod_id) {
             host.sandbox().unregister_hook_payload_locked(it->first);
@@ -919,90 +910,18 @@ bool NativeLuaBridgeAdapter::table_foreach(LuaScriptHost& host,
     return true;
 }
 
-bool NativeLuaBridgeAdapter::register_scene_role(LuaScriptHost& host,
-                                                 std::string_view owner_mod_id,
-                                                 bool allow_first_party_ark_namespace,
-                                                 const ArkNativeLuaSceneRoleSpec& spec) {
-    if (owner_mod_id.empty() || !allow_first_party_ark_namespace ||
-        !spec.role_name || !spec.role_name[0] || !spec.active_root || !spec.read) {
-        return false;
-    }
-    const std::string role(spec.role_name);
-    std::lock_guard lock(host.vm_mutex());
-    if (const auto own = native_scene_role_owners_.find(role);
-        own != native_scene_role_owners_.end() && own->second != owner_mod_id) {
-        return false;
-    }
-
-    auto active_fn = spec.active_root;
-    auto read_fn = spec.read;
-    auto hide_fn = spec.set_native_ui_hidden;
-    void* ud = spec.user_data;
-    LuaScriptHost* host_ptr = &host;
-
-    LuaSceneRoleSpec wrapped{};
-    wrapped.requires_active = spec.requires_active;
-    wrapped.active_root = [active_fn, ud]() -> std::optional<ArkNodeHandle> {
-        uint64_t root = kInvalidNodeHandle;
-        if (!active_fn(&root, ud)) return std::nullopt;
-        return static_cast<ArkNodeHandle>(root);
-    };
-    wrapped.read = [host_ptr, read_fn, ud](lua_State* L, std::string_view member, std::string_view key) -> int {
-        if (!L) return 0;
-        const int saved_top = lua_gettop(L);
-        luaL_checkstack(L, 12, "native scene role read stack overflow");
-        lua_newtable(L);
-        const int table_arena_idx = lua_gettop(L);
-        lua_newtable(L);
-        const int cb_arena_idx = lua_gettop(L);
-        lua_newtable(L);
-        const int results_idx = lua_gettop(L);
-
-        ArkLuaCallContext call{};
-        call.L = L;
-        call.host = host_ptr;
-        call.table_arena_idx = table_arena_idx;
-        call.cb_arena_idx = cb_arena_idx;
-        call.results_idx = results_idx;
-
-        const std::string member_s(member);
-        const std::string key_s(key);
-        const bool handled = read_fn(&call, member_s.c_str(), key_s.c_str(), ud);
-        if (!handled || call.result_count == 0) {
-            lua_settop(L, saved_top);
-            return 0;
-        }
-        const int nres = static_cast<int>(call.result_count);
-        for (int i = 1; i <= nres; ++i) {
-            lua_rawgeti(L, results_idx, i);
-        }
-        lua_remove(L, results_idx);
-        lua_remove(L, cb_arena_idx);
-        lua_remove(L, table_arena_idx);
-        return nres;
-    };
-    if (hide_fn) {
-        wrapped.set_native_ui_hidden = [hide_fn, ud](bool hidden) -> bool {
-            return hide_fn(hidden, ud);
-        };
-    }
-
-    host.scenes().register_role(role, std::move(wrapped));
-    native_scene_role_owners_[role] = std::string(owner_mod_id);
-    return true;
+bool NativeLuaBridgeAdapter::register_scene_role(LuaScriptHost&,
+                                                 std::string_view,
+                                                 bool,
+                                                 const ArkNativeLuaSceneRoleSpec&) {
+    /* Scene proxy globals removed in v2.3.0 (WP-2.3.0-D); C-ABI v2.0 slot retained as no-op stub. */
+    return false;
 }
 
-bool NativeLuaBridgeAdapter::unregister_scene_role(LuaScriptHost& host,
-                                                   std::string_view owner_mod_id,
-                                                   std::string_view role_name) {
-    if (owner_mod_id.empty() || role_name.empty()) return false;
-    std::lock_guard lock(host.vm_mutex());
-    const std::string key(role_name);
-    const auto it = native_scene_role_owners_.find(key);
-    if (it == native_scene_role_owners_.end() || it->second != owner_mod_id) return false;
-    host.scenes().unregister_role(key);
-    native_scene_role_owners_.erase(it);
-    return true;
+bool NativeLuaBridgeAdapter::unregister_scene_role(LuaScriptHost&,
+                                                   std::string_view,
+                                                   std::string_view) {
+    return false;
 }
 
 bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,

@@ -12,8 +12,6 @@
   "permissions": ["vfs_overlay", "hud_overlay", "audio_control", "native_hook"],
   "depends": [],
   "required_binding_keys": [
-    "rtti:BackgroundCharacter",
-    "vtable_slot:PartnerAbilitySeams.BackgroundCharSetCharSlot",
     "vtable_slot:PartnerAbilitySeams.CharacterAbilityExpectedSlots",
     "vtable_slot:PartnerAbilitySeams.AbilityGetGaugeTypeSlot",
     "vtable_slot:PartnerAbilitySeams.AbilityGetGaugeVisualSlot",

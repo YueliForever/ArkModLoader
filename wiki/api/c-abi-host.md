@@ -59,10 +59,10 @@ ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `A
 | `get_cache_dir` | `const char*` | `void` | - |
 | `get_game_build_id` | `const char*` | `void` | - |
 | `is_safe_mode` | `bool` | `void` | - |
-| `export_mod_api` | `bool` | `const ArkModContext* ctx, const char* api_name, uint32_t api_version, const void* api_table, uint32_t struct_size` | `ark.mods.export` |
+| `export_mod_api` | `bool` | `const ArkModContext* ctx, const char* api_name, uint32_t api_version, const void* api_table, uint32_t struct_size` | - |
 | `import_mod_api` | `bool` | `const char* owner_mod_id, const char* api_name, uint32_t min_api_version, ArkModApiExport* out_export` | - |
 | `unexport_mod_api` | `bool` | `const ArkModContext* ctx, const char* api_name` | - |
-| `publish_mod_event` | `bool` | `const ArkModContext* ctx, const char* topic, const char* payload_json` | `ark.mods.emit` |
+| `publish_mod_event` | `bool` | `const ArkModContext* ctx, const char* topic, const char* payload_json` | - |
 | `subscribe_mod_event` | `uint64_t` | `const ArkModContext* ctx, const char* topic, ArkModBusCallback cb, void* user_data` | - |
 | `unsubscribe_mod_event` | `void` | `const ArkModContext* ctx, uint64_t sub_handle` | - |
 | `publish_binary_event` | `bool` | `const ArkModContext* ctx, const char* topic, uint32_t type_tag, const void* payload_data, uint32_t struct_size` | - |

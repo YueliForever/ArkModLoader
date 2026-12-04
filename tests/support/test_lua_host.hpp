@@ -103,10 +103,15 @@ struct TestLuaBindings {
     std::string loader_version;
 };
 
-class TestLuaHost final : public ark::runtime::LuaScriptHost {
+class TestLuaHostBase {
+protected:
+    ark::core::ModBus owned_mod_bus_;
+};
+
+class TestLuaHost final : private TestLuaHostBase, public ark::runtime::LuaScriptHost {
 public:
     explicit TestLuaHost(const TestLuaBindings& b = {})
-        : LuaScriptHost(make_config(b)) {
+        : LuaScriptHost(make_config(b, &owned_mod_bus_)) {
         if (b.vfs) provide_service(b.vfs);
         if (b.vfs_hooks) {
             provide_service(b.vfs_hooks);
@@ -228,9 +233,10 @@ public:
     }
 
 private:
-    static ark::runtime::ScriptHostConfig make_config(const TestLuaBindings& b) {
+    static ark::runtime::ScriptHostConfig make_config(const TestLuaBindings& b,
+                                                      ark::core::ModBus* fallback_bus) {
         ark::runtime::ScriptHostConfig cfg;
-        cfg.mod_bus = b.mod_bus;
+        cfg.mod_bus = b.mod_bus ? b.mod_bus : fallback_bus;
         cfg.logger = b.logger;
         cfg.sandbox_mode = b.sandbox_mode;
         cfg.max_vm_memory_bytes = b.max_vm_memory_bytes;

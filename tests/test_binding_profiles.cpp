@@ -1234,8 +1234,9 @@ void test_binding_coverage_capability_degradation() {
         ARK_CHECK(story_st && !story_st->missing_bindings.empty());
         ARK_CHECK(!summary.has_capability("story_graph_injection"));
         ARK_CHECK(summary.capability_graph.is_capability_degraded("story_graph_injection"));
-        const auto* partners_st = summary.capability_graph.find_module("ark.partners");
-        ARK_CHECK(partners_st && partners_st->state == ModuleActivationState::DegradedMissingBindings);
+        // ark.partners no longer requires dead BackgroundCharacter RTTI (removed in WP-2.3.0-D);
+        // ark.story still degrades before load when StorySceneV2/VNScene/VNScript are missing.
+        ARK_CHECK(summary.is_module_active("ark.partners"));
         ARK_CHECK(summary.is_module_active("ark.live_art"));
         ARK_CHECK(summary.is_module_active("ark.world"));
 #endif

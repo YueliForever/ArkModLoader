@@ -661,7 +661,6 @@ c_api:
         - name: export_mod_api
           return_type: bool
           params: "const ArkModContext* ctx, const char* api_name, uint32_t api_version, const void* api_table, uint32_t struct_size"
-          lua_equiv: ark.mods.export
         - name: import_mod_api
           return_type: bool
           params: "const char* owner_mod_id, const char* api_name, uint32_t min_api_version, ArkModApiExport* out_export"
@@ -671,7 +670,6 @@ c_api:
         - name: publish_mod_event
           return_type: bool
           params: "const ArkModContext* ctx, const char* topic, const char* payload_json"
-          lua_equiv: ark.mods.emit
         - name: subscribe_mod_event
           return_type: uint64_t
           params: "const ArkModContext* ctx, const char* topic, ArkModBusCallback cb, void* user_data"
@@ -792,6 +790,9 @@ lua:
           - [integer, error_count, error_count]
           - [integer, total_time_us, total_time_us]
           - [integer, max_call_time_us, max_call_time_us]
+          - [integer, max_frame_time_us, max_frame_time_us]
+          - [integer, last_frame_time_us, last_frame_time_us]
+          - [integer, frame_budget_overruns, frame_budget_overruns]
           - [number, last_frame_time_ms, last_frame_time_ms]
           - [number, avg_frame_time_ms, avg_frame_time_ms]
           - [integer, total_alloc_bytes, total_alloc_bytes]
@@ -1388,90 +1389,6 @@ lua:
           c_equiv: ArkHostVfsAPI.list_assets
           signature: "(virtual_prefix: string, opts?: table) -> string[]"
           doc: "List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers"
-    - path: mods
-      since: "0.5"
-      doc: "Cross-mod Lua API export/require and ModBus pub/sub events"
-      source_files:
-        - runtime/lua_projection/mods_lua_bind.cpp
-      c_abi_table: ArkHostAPI
-      registrations:
-        - id: mods
-          source: runtime/lua_projection/mods_lua_bind.cpp
-      functions:
-        - name: export
-          c_fn: lua_mods_export
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-          c_equiv: ArkHostAPI.export_mod_api
-        - name: unexport
-          c_fn: lua_mods_unexport
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: require
-          c_fn: lua_mods_require
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: has_api
-          c_fn: lua_mods_has_api
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: list_apis
-          c_fn: lua_mods_list_apis
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: emit
-          c_fn: lua_mods_emit
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-          c_equiv: ArkHostAPI.publish_mod_event
-        - name: on_event
-          c_fn: lua_mods_on_event
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: off_event
-          c_fn: lua_mods_off_event
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
-        - name: is_loaded
-          c_fn: lua_mods_is_loaded
-          capability: ARK_CAP_NONE
-          tier: standard
-          thread: main_gl
-          since: "0.5"
-          stability: stable
-          auto_gate: false
     - path: manager
       since: "0.1"
       doc: "Built-in Mod Manager control, single-mod reload, and diagnostics"

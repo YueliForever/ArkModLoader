@@ -419,6 +419,24 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
     return tbl;
 }
 
+[[maybe_unused]] inline ArkLuaTableHandle encode_partner_display_info(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, const PartnerDisplayInfo& value) {
+    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 11);
+    if (tbl != ARK_INVALID_LUA_TABLE_HANDLE) {
+        idl_bridge::set_field_bool(lua, call, tbl, "valid", static_cast<bool>(value.valid));
+        idl_bridge::set_field_bool(lua, call, tbl, "is_custom", static_cast<bool>(value.is_custom));
+        idl_bridge::set_field_bool(lua, call, tbl, "stats_enabled", static_cast<bool>(value.stats_enabled));
+        idl_bridge::set_field_int(lua, call, tbl, "official_partner_id", static_cast<int64_t>(value.official_partner_id));
+        idl_bridge::set_field_str(lua, call, tbl, "partner_id", value.partner_id);
+        idl_bridge::set_field_str(lua, call, tbl, "display_name", value.display_name);
+        idl_bridge::set_field_str(lua, call, tbl, "flavor_quote", value.flavor_quote);
+        idl_bridge::set_field_str(lua, call, tbl, "skill_description", value.skill_description);
+        idl_bridge::set_field_num(lua, call, tbl, "frag_stat", static_cast<double>(value.frag_stat));
+        idl_bridge::set_field_num(lua, call, tbl, "step_stat", static_cast<double>(value.step_stat));
+        idl_bridge::set_field_num(lua, call, tbl, "over_stat", static_cast<double>(value.over_stat));
+    }
+    return tbl;
+}
+
 [[maybe_unused]] inline SkillRuntimeDecision decode_skill_decision(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, ArkLuaTableHandle tbl) {
     SkillRuntimeDecision out{};
     out.hp_delta = idl_bridge::field_float(lua, call, tbl, "hp_delta", static_cast<float>(0.0));
@@ -713,6 +731,55 @@ static bool lua_partners_status(ArkLuaCallContext* call, const char* caller_mod,
     return true;
 }
 
+static bool lua_partners_get_world_step_multiplier(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    idl_bridge::push_num(lua, call, static_cast<double>(ext->active_world_step_multiplier()));
+    return true;
+}
+
+static bool lua_partners_get_active_display(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    const int32_t arg1 = static_cast<int32_t>(idl_bridge::opt_int_arg(args, argc, 0, -1));
+    const auto value = ext->resolve_active_display(arg1);
+    if (!value) { idl_bridge::push_nil(lua, call); return true; }
+    idl_bridge::push_table(lua, call, encode_partner_display_info(lua, call, (*value)));
+    return true;
+}
+
+static bool lua_partners_apply_native_display(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    int64_t arg1_raw = 0;
+    if (!idl_bridge::check_int_arg(lua, call, args, argc, 0, arg1_raw)) return false;
+    if (arg1_raw <= 0) { idl_bridge::push_bool(lua, call, false); return true; }
+    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
+    const int32_t arg2 = static_cast<int32_t>(idl_bridge::opt_int_arg(args, argc, 1, -1));
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->apply_native_display(arg1, arg2)));
+    return true;
+}
+
+static bool lua_partners_restore_native_display(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    const auto value = ext->restore_native_display();
+    idl_bridge::push_int(lua, call, static_cast<int64_t>(value));
+    return true;
+}
+
 static bool idl_register_partners(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua || !lua->register_lua_namespace) return false;
     static constexpr ArkNativeLuaFunctionSpec k_partners_functions[] = {
@@ -731,6 +798,10 @@ static bool idl_register_partners(const ArkModContext* ctx, const ArkHostLuaBrid
         {"get_active_skill", lua_partners_get_active_skill, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"trigger_cutin", lua_partners_trigger_cutin, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"status", lua_partners_status, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_world_step_multiplier", lua_partners_get_world_step_multiplier, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Return the active custom partner skill world step multiplier (strictly 1.0 in Standard mode or with no active skill).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_active_display", lua_partners_get_active_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats).", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"apply_native_display", lua_partners_apply_native_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration.", false, {0, 0, 0, 0, 0, 0, 0}},
+        {"restore_native_display", lua_partners_restore_native_display, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "2.3", "Restore all native UI labels patched by the partner display bridge back to their original text.", false, {0, 0, 0, 0, 0, 0, 0}},
     };
     const ArkNativeLuaNamespaceSpec ns{
         "partners",

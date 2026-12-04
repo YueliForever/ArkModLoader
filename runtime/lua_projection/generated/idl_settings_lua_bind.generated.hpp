@@ -2,18 +2,20 @@
 // Source: runtime/lua_projection/settings_lua_bind.cpp
 
 static int lua_settings_add_category(lua_State* L) {
-    SettingCategorySpec arg1{};
-    arg1.id = luaL_checkstring(L, 1);
-    arg1.label = luaL_checkstring(L, 2);
-    arg1.order = static_cast<int32_t>(luaL_optinteger(L, 3, 100));
-    arg1.target = SettingTarget::NativeSettings;
+    SettingCategorySpec arg2{};
+    arg2.id = luaL_checkstring(L, 1);
+    arg2.label = luaL_checkstring(L, 2);
+    arg2.order = static_cast<int32_t>(luaL_optinteger(L, 3, 100));
+    arg2.target = SettingTarget::ModConfig;
+    arg2.owner_mod_id = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->register_category(std::move(arg1))));
+    const auto& arg1 = lua_bind::caller_mod_id(L);
+    lua_pushboolean(L, static_cast<bool>(service->register_mod_category(arg1, std::move(arg2))));
     return 1;
 }
 
@@ -21,6 +23,7 @@ static int lua_settings_add_toggle(lua_State* L) {
     SettingItemSpec arg1{};
     arg1.id = luaL_checkstring(L, 1);
     arg1.owner_mod_id = lua_bind::caller_mod_id(L);
+    arg1.target = SettingTarget::ModConfig;
     arg1.category = luaL_checkstring(L, 2);
     arg1.title = luaL_checkstring(L, 3);
     arg1.description = luaL_optstring(L, 4, "");
@@ -41,7 +44,7 @@ static int lua_settings_add_toggle(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->register_item(std::move(arg1))));
+    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
     return 1;
 }
 
@@ -49,6 +52,7 @@ static int lua_settings_add_slider(lua_State* L) {
     SettingItemSpec arg1{};
     arg1.id = luaL_checkstring(L, 1);
     arg1.owner_mod_id = lua_bind::caller_mod_id(L);
+    arg1.target = SettingTarget::ModConfig;
     arg1.category = luaL_checkstring(L, 2);
     arg1.title = luaL_checkstring(L, 3);
     arg1.description = luaL_optstring(L, 4, "");
@@ -63,7 +67,7 @@ static int lua_settings_add_slider(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->register_item(std::move(arg1))));
+    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
     return 1;
 }
 
@@ -71,7 +75,7 @@ static int lua_settings_add_text(lua_State* L) {
     SettingItemSpec arg1{};
     arg1.id = luaL_checkstring(L, 1);
     arg1.owner_mod_id = lua_bind::caller_mod_id(L);
-    arg1.target = SettingTarget::NativeSettings;
+    arg1.target = SettingTarget::ModConfig;
     arg1.category = luaL_checkstring(L, 2);
     arg1.title = luaL_checkstring(L, 3);
     arg1.description = luaL_optstring(L, 4, "");
@@ -84,33 +88,38 @@ static int lua_settings_add_text(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->register_item(std::move(arg1))));
+    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
     return 1;
 }
 
 static int lua_settings_remove_item(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 2;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    lua_pushboolean(L, static_cast<bool>(service->unregister_item(arg1)));
+    lua_pushboolean(L, static_cast<bool>(service->remove_mod_item(arg1, arg2)));
     return 1;
 }
 
 static int lua_settings_clear_items(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 1, "");
     const auto arg3 = luaL_optstring(L, 2, "");
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 3;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
     }
-    const auto& arg1 = lua_bind::caller_mod_id(L);
-    lua_pushinteger(L, static_cast<lua_Integer>(service->clear_items(arg1, arg2, arg3)));
+    lua_pushinteger(L, static_cast<lua_Integer>(service->clear_mod_items(arg1, arg2, arg3)));
     return 1;
 }
 
@@ -124,15 +133,42 @@ static int lua_settings_refresh(lua_State* L) {
     return 0;
 }
 
+static int lua_settings_open_submenu(lua_State* L) {
+    const auto arg1 = luaL_checkstring(L, 1);
+    const auto arg2 = luaL_optstring(L, 2, "");
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->open_submenu(arg1, arg2)));
+    return 1;
+}
+
+static int lua_settings_go_back(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    lua_pushboolean(L, static_cast<bool>(service->go_back()));
+    return 1;
+}
+
 static int lua_settings_get_text(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 2;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushnil(L);
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto value = service->get_text(arg1);
+    const auto value = service->get_mod_text(arg1, arg2);
     if (!value) {
         lua_pushnil(L);
         return 1;
@@ -142,27 +178,33 @@ static int lua_settings_get_text(lua_State* L) {
 }
 
 static int lua_settings_set_text(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = lua_bind::arg_sv(L, 2);
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 3;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = lua_bind::arg_sv(L, 2);
-    lua_pushboolean(L, static_cast<bool>(service->set_text(arg1, arg2)));
+    lua_pushboolean(L, static_cast<bool>(service->set_mod_text(arg1, arg2, arg3)));
     return 1;
 }
 
 static int lua_settings_get_option(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 2;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushnil(L);
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto value = service->get_option(arg1);
+    const auto value = service->get_mod_option(arg1, arg2);
     if (!value) {
         lua_pushnil(L);
         return 1;
@@ -172,27 +214,33 @@ static int lua_settings_get_option(lua_State* L) {
 }
 
 static int lua_settings_set_option(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = static_cast<int32_t>(luaL_checkinteger(L, 2));
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 3;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = static_cast<int32_t>(luaL_checkinteger(L, 2));
-    lua_pushboolean(L, static_cast<bool>(service->set_option(arg1, arg2)));
+    lua_pushboolean(L, static_cast<bool>(service->set_mod_option(arg1, arg2, arg3)));
     return 1;
 }
 
 static int lua_settings_get_float(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 2;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushnil(L);
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto value = service->get_float(arg1);
+    const auto value = service->get_mod_float(arg1, arg2);
     if (!value) {
         lua_pushnil(L);
         return 1;
@@ -202,15 +250,18 @@ static int lua_settings_get_float(lua_State* L) {
 }
 
 static int lua_settings_set_float(lua_State* L) {
+    const auto arg2 = luaL_checkstring(L, 1);
+    const auto arg3 = static_cast<float>(luaL_checknumber(L, 2));
+    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
+    const auto arg1_p2 = 3;
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
-    lua_pushboolean(L, static_cast<bool>(service->set_float(arg1, arg2)));
+    lua_pushboolean(L, static_cast<bool>(service->set_mod_float(arg1, arg2, arg3)));
     return 1;
 }
 
@@ -230,394 +281,10 @@ static int lua_settings_off_change(lua_State* L) {
 }
 
 static int lua_settings_trigger_action(lua_State* L) {
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    const auto arg1 = luaL_checkstring(L, 1);
-    lua_pushboolean(L, static_cast<bool>(service->trigger_action(arg1)));
-    return 1;
-}
-
-static int lua_settings_list_categories(lua_State* L) {
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_newtable(L);
-        return 1;
-    }
-    const auto value = service->categories();
-    lua_createtable(L, static_cast<int>(value.size()), 0);
-    for (size_t i = 0; i < value.size(); ++i) {
-        lua_createtable(L, 0, 3);
-        lua_pushstring(L, value[i].id.c_str());
-        lua_setfield(L, -2, "id");
-        lua_pushstring(L, value[i].label.c_str());
-        lua_setfield(L, -2, "label");
-        lua_pushinteger(L, static_cast<lua_Integer>(value[i].order));
-        lua_setfield(L, -2, "order");
-        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-    }
-    return 1;
-}
-
-static int lua_settings_list_items(lua_State* L) {
-    const auto arg1 = luaL_optstring(L, 1, "");
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_newtable(L);
-        return 1;
-    }
-    const auto value = service->all_item_snapshots(arg1);
-    lua_createtable(L, static_cast<int>(value.size()), 0);
-    for (size_t i = 0; i < value.size(); ++i) {
-        lua_createtable(L, 0, 18);
-        lua_pushstring(L, value[i].spec.id.c_str());
-        lua_setfield(L, -2, "id");
-        lua_pushstring(L, value[i].spec.owner_mod_id.c_str());
-        lua_setfield(L, -2, "owner_mod_id");
-        lua_pushstring(L, value[i].spec.category.c_str());
-        lua_setfield(L, -2, "category");
-        lua_pushstring(L, value[i].spec.title.c_str());
-        lua_setfield(L, -2, "title");
-        lua_pushstring(L, value[i].spec.description.c_str());
-        lua_setfield(L, -2, "description");
-        lua_pushstring(L, (value[i].spec.type == SettingControlType::Toggle ? "toggle" : (value[i].spec.type == SettingControlType::Slider ? "slider" : (value[i].spec.type == SettingControlType::TextDisplay ? "text" : (value[i].spec.type == SettingControlType::TextInput ? "text_input" : (value[i].spec.type == SettingControlType::Submenu ? "submenu" : (value[i].spec.type == SettingControlType::FilePicker ? "file" : (value[i].spec.type == SettingControlType::Header ? "header" : "action"))))))));
-        lua_setfield(L, -2, "type");
-        lua_pushinteger(L, static_cast<lua_Integer>(value[i].cur_option));
-        lua_setfield(L, -2, "option");
-        lua_pushnumber(L, static_cast<lua_Number>(value[i].cur_float));
-        lua_setfield(L, -2, "value");
-        lua_pushnumber(L, static_cast<lua_Number>(value[i].spec.min_value));
-        lua_setfield(L, -2, "min");
-        lua_pushnumber(L, static_cast<lua_Number>(value[i].spec.max_value));
-        lua_setfield(L, -2, "max");
-        lua_pushstring(L, value[i].cur_text.c_str());
-        lua_setfield(L, -2, "text");
-        lua_pushstring(L, value[i].spec.submenu_id.c_str());
-        lua_setfield(L, -2, "submenu_id");
-        lua_pushstring(L, value[i].spec.target_submenu_id.c_str());
-        lua_setfield(L, -2, "target_submenu_id");
-        lua_pushboolean(L, static_cast<bool>(value[i].spec.is_integer));
-        lua_setfield(L, -2, "is_integer");
-        lua_pushnumber(L, static_cast<lua_Number>(value[i].spec.step));
-        lua_setfield(L, -2, "step");
-        lua_pushboolean(L, static_cast<bool>(value[i].spec.requires_restart));
-        lua_setfield(L, -2, "requires_restart");
-        lua_pushboolean(L, static_cast<bool>(value[i].spec.declarative));
-        lua_setfield(L, -2, "declarative");
-        lua_pushstring(L, value[i].spec.file_mime.c_str());
-        lua_setfield(L, -2, "file_mime");
-        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
-    }
-    return 1;
-}
-
-static int lua_settings_native_page_status(lua_State* L) {
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
-    if (!service) {
-        lua_newtable(L);
-        return 1;
-    }
-    const auto value = service->status();
-    lua_createtable(L, 0, 3);
-    lua_pushboolean(L, static_cast<bool>(value.native_settings_hooked));
-    lua_setfield(L, -2, "hooked");
-    lua_pushboolean(L, static_cast<bool>(value.native_settings_enabled));
-    lua_setfield(L, -2, "enabled");
-    lua_pushinteger(L, static_cast<lua_Integer>(value.native_settings_extra_tabs));
-    lua_setfield(L, -2, "extra_tabs");
-    return 1;
-}
-
-static int lua_mod_settings_add_category(lua_State* L) {
-    SettingCategorySpec arg2{};
-    arg2.id = luaL_checkstring(L, 1);
-    arg2.label = luaL_checkstring(L, 2);
-    arg2.order = static_cast<int32_t>(luaL_optinteger(L, 3, 100));
-    arg2.target = SettingTarget::ModConfig;
-    arg2.owner_mod_id = lua_bind::caller_mod_id(L);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    const auto& arg1 = lua_bind::caller_mod_id(L);
-    lua_pushboolean(L, static_cast<bool>(service->register_mod_category(arg1, std::move(arg2))));
-    return 1;
-}
-
-static int lua_mod_settings_add_toggle(lua_State* L) {
-    SettingItemSpec arg1{};
-    arg1.id = luaL_checkstring(L, 1);
-    arg1.owner_mod_id = lua_bind::caller_mod_id(L);
-    arg1.target = SettingTarget::ModConfig;
-    arg1.category = luaL_checkstring(L, 2);
-    arg1.title = luaL_checkstring(L, 3);
-    arg1.description = luaL_optstring(L, 4, "");
-    arg1.type = SettingControlType::Toggle;
-    if (lua_istable(L, 5)) {
-        const lua_Integer n_ = luaL_len(L, 5);
-        for (lua_Integer i_ = 1; i_ <= n_; ++i_) {
-            lua_geti(L, 5, i_);
-            if (const char* s_ = lua_tostring(L, -1)) arg1.options.emplace_back(s_);
-            lua_pop(L, 1);
-        }
-    }
-    arg1.default_option = static_cast<int32_t>(luaL_optinteger(L, 6, 0));
-    arg1.submenu_id = luaL_optstring(L, 7, "");
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
-    return 1;
-}
-
-static int lua_mod_settings_add_slider(lua_State* L) {
-    SettingItemSpec arg1{};
-    arg1.id = luaL_checkstring(L, 1);
-    arg1.owner_mod_id = lua_bind::caller_mod_id(L);
-    arg1.target = SettingTarget::ModConfig;
-    arg1.category = luaL_checkstring(L, 2);
-    arg1.title = luaL_checkstring(L, 3);
-    arg1.description = luaL_optstring(L, 4, "");
-    arg1.type = SettingControlType::Slider;
-    arg1.min_value = static_cast<float>(luaL_checknumber(L, 5));
-    arg1.max_value = static_cast<float>(luaL_checknumber(L, 6));
-    arg1.default_float = static_cast<float>(luaL_optnumber(L, 7, arg1.min_value));
-    arg1.submenu_id = luaL_optstring(L, 8, "");
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
-    return 1;
-}
-
-static int lua_mod_settings_add_text(lua_State* L) {
-    SettingItemSpec arg1{};
-    arg1.id = luaL_checkstring(L, 1);
-    arg1.owner_mod_id = lua_bind::caller_mod_id(L);
-    arg1.target = SettingTarget::ModConfig;
-    arg1.category = luaL_checkstring(L, 2);
-    arg1.title = luaL_checkstring(L, 3);
-    arg1.description = luaL_optstring(L, 4, "");
-    arg1.type = SettingControlType::TextDisplay;
-    arg1.default_text = luaL_optstring(L, 5, "");
-    arg1.submenu_id = luaL_optstring(L, 6, "");
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->register_mod_item(std::move(arg1))));
-    return 1;
-}
-
-static int lua_mod_settings_remove_item(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto& arg1_p1 = lua_bind::caller_mod_id(L);
     const auto arg1_p2 = 2;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->remove_mod_item(arg1, arg2)));
-    return 1;
-}
-
-static int lua_mod_settings_clear_items(lua_State* L) {
-    const auto arg2 = luaL_optstring(L, 1, "");
-    const auto arg3 = luaL_optstring(L, 2, "");
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 3;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushinteger(L, static_cast<lua_Integer>(0));
-        return 1;
-    }
-    lua_pushinteger(L, static_cast<lua_Integer>(service->clear_mod_items(arg1, arg2, arg3)));
-    return 1;
-}
-
-static int lua_mod_settings_refresh(lua_State* L) {
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
-    if (!service) {
-        return 0;
-    }
-    service->refresh();
-    return 0;
-}
-
-static int lua_mod_settings_open_submenu(lua_State* L) {
-    const auto arg1 = luaL_checkstring(L, 1);
-    const auto arg2 = luaL_optstring(L, 2, "");
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->open_submenu(arg1, arg2)));
-    return 1;
-}
-
-static int lua_mod_settings_go_back(lua_State* L) {
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->go_back()));
-    return 1;
-}
-
-static int lua_mod_settings_get_text(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 2;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushnil(L);
-        return 1;
-    }
-    const auto value = service->get_mod_text(arg1, arg2);
-    if (!value) {
-        lua_pushnil(L);
-        return 1;
-    }
-    lua_pushlstring(L, (*value).data(), (*value).size());
-    return 1;
-}
-
-static int lua_mod_settings_set_text(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto arg3 = lua_bind::arg_sv(L, 2);
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 3;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->set_mod_text(arg1, arg2, arg3)));
-    return 1;
-}
-
-static int lua_mod_settings_get_option(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 2;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushnil(L);
-        return 1;
-    }
-    const auto value = service->get_mod_option(arg1, arg2);
-    if (!value) {
-        lua_pushnil(L);
-        return 1;
-    }
-    lua_pushinteger(L, static_cast<lua_Integer>((*value)));
-    return 1;
-}
-
-static int lua_mod_settings_set_option(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto arg3 = static_cast<int32_t>(luaL_checkinteger(L, 2));
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 3;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->set_mod_option(arg1, arg2, arg3)));
-    return 1;
-}
-
-static int lua_mod_settings_get_float(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 2;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushnil(L);
-        return 1;
-    }
-    const auto value = service->get_mod_float(arg1, arg2);
-    if (!value) {
-        lua_pushnil(L);
-        return 1;
-    }
-    lua_pushnumber(L, static_cast<lua_Number>((*value)));
-    return 1;
-}
-
-static int lua_mod_settings_set_float(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto arg3 = static_cast<float>(luaL_checknumber(L, 2));
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 3;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    lua_pushboolean(L, static_cast<bool>(service->set_mod_float(arg1, arg2, arg3)));
-    return 1;
-}
-
-static int lua_mod_settings_off_change(lua_State* L) {
-    const auto arg1_raw = luaL_checkinteger(L, 1);
-    if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
-    const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
-    auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
-    if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
-        return 1;
-    }
-    service->remove_change_listener(arg1);
-    lua_pushboolean(L, true);
-    return 1;
-}
-
-static int lua_mod_settings_trigger_action(lua_State* L) {
-    const auto arg2 = luaL_checkstring(L, 1);
-    const auto& arg1_p1 = lua_bind::caller_mod_id(L);
-    const auto arg1_p2 = 2;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
@@ -628,10 +295,10 @@ static int lua_mod_settings_trigger_action(lua_State* L) {
     return 1;
 }
 
-static int lua_mod_settings_has_config(lua_State* L) {
+static int lua_settings_has_config(lua_State* L) {
     const auto& arg1_p1 = lua_bind::caller_mod_id(L);
     const auto arg1_p2 = 1;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
@@ -642,10 +309,10 @@ static int lua_mod_settings_has_config(lua_State* L) {
     return 1;
 }
 
-static int lua_mod_settings_list_categories(lua_State* L) {
+static int lua_settings_list_categories(lua_State* L) {
     const auto& arg1_p1 = lua_bind::caller_mod_id(L);
     const auto arg1_p2 = 1;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
     if (!service) {
@@ -667,10 +334,10 @@ static int lua_mod_settings_list_categories(lua_State* L) {
     return 1;
 }
 
-static int lua_mod_settings_list_items(lua_State* L) {
+static int lua_settings_list_items(lua_State* L) {
     const auto& arg1_p1 = lua_bind::caller_mod_id(L);
     const auto arg1_p2 = 1;
-    const auto arg1 = resolve_mod_settings_owner(L, arg1_p1, arg1_p2);
+    const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     const auto arg2 = luaL_optstring(L, 2, "");
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<ISettingsPort>() : nullptr;
@@ -729,7 +396,7 @@ static int lua_mod_settings_list_items(lua_State* L) {
     return 1;
 }
 
-static int lua_mod_settings_close_config(lua_State* L) {
+static int lua_settings_close_config(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
@@ -738,6 +405,24 @@ static int lua_mod_settings_close_config(lua_State* L) {
     }
     service->close_modal(arg1);
     return 0;
+}
+
+static int lua_settings_native_page_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    if (!service) {
+        lua_newtable(L);
+        return 1;
+    }
+    const auto value = service->status();
+    lua_createtable(L, 0, 3);
+    lua_pushboolean(L, static_cast<bool>(value.native_settings_hooked));
+    lua_setfield(L, -2, "hooked");
+    lua_pushboolean(L, static_cast<bool>(value.native_settings_enabled));
+    lua_setfield(L, -2, "enabled");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.native_settings_extra_tabs));
+    lua_setfield(L, -2, "extra_tabs");
+    return 1;
 }
 
 static void idl_register_settings(ILuaBindingRegistrar& reg) {
@@ -753,6 +438,8 @@ static void idl_register_settings(ILuaBindingRegistrar& reg) {
         {"update_item", lua_settings_update_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"clear_items", lua_settings_clear_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"refresh", lua_settings_refresh, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
+        {"open_submenu", lua_settings_open_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
+        {"go_back", lua_settings_go_back, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"get_text", lua_settings_get_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"set_text", lua_settings_set_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"get_option", lua_settings_get_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
@@ -762,44 +449,14 @@ static void idl_register_settings(ILuaBindingRegistrar& reg) {
         {"on_change", lua_settings_on_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"off_change", lua_settings_off_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"trigger_action", lua_settings_trigger_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"has_config", lua_settings_has_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
         {"list_categories", lua_settings_list_categories, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"list_items", lua_settings_list_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"open_config", lua_settings_open_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
+        {"close_config", lua_settings_close_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
+        {"is_config_open", lua_settings_is_config_open, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
         {"enable_native_page_injection", lua_settings_enable_native_page_injection, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"native_page_status", lua_settings_native_page_status, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
     };
-    reg.register_namespace({"settings", k_settings_functions, std::size(k_settings_functions), "0.1", "Native SettingsLayerV2 categories and items", LuaApiStability::Stable});
-}
-
-static void idl_register_mod_settings(ILuaBindingRegistrar& reg) {
-    static constexpr LuaFunctionSpec k_mod_settings_functions[] = {
-        {"add_category", lua_mod_settings_add_category, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"add_toggle", lua_mod_settings_add_toggle, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"add_slider", lua_mod_settings_add_slider, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"add_action", lua_mod_settings_add_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"add_text", lua_mod_settings_add_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"add_text_input", lua_mod_settings_add_text_input, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"add_submenu", lua_mod_settings_add_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"remove_item", lua_mod_settings_remove_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"update_item", lua_mod_settings_update_item, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"clear_items", lua_mod_settings_clear_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"refresh", lua_mod_settings_refresh, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"open_submenu", lua_mod_settings_open_submenu, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"go_back", lua_mod_settings_go_back, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"get_text", lua_mod_settings_get_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"set_text", lua_mod_settings_set_text, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
-        {"get_option", lua_mod_settings_get_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"set_option", lua_mod_settings_set_option, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"get_float", lua_mod_settings_get_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"set_float", lua_mod_settings_set_float, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"on_change", lua_mod_settings_on_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"off_change", lua_mod_settings_off_change, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"trigger_action", lua_mod_settings_trigger_action, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"has_config", lua_mod_settings_has_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"list_categories", lua_mod_settings_list_categories, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"list_items", lua_mod_settings_list_items, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"open_config", lua_mod_settings_open_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"close_config", lua_mod_settings_close_config, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-        {"is_config_open", lua_mod_settings_is_config_open, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.6", nullptr, false, LuaApiStability::Stable},
-    };
-    reg.register_namespace({"mod_settings", k_mod_settings_functions, std::size(k_mod_settings_functions), "0.6", "Per-mod private two-level configuration UI", LuaApiStability::Stable});
+    reg.register_namespace({"settings", k_settings_functions, std::size(k_settings_functions), "0.1", "Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings)", LuaApiStability::Stable});
 }

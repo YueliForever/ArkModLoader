@@ -118,9 +118,9 @@ void test_legacy_mods_can_load_independently_and_compose() {
     ARK_CHECK(std::fabs(timing.adjust_chart_scroll_speed(5.0f) - 5.0f) < 1e-4f);
     timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
 
-    ARK_CHECK(settings.get_option("ark.practice.enabled") == 0);
-    ARK_CHECK(settings.get_option("ark.custom_importer.favorite_delete") == 0);
-    ARK_CHECK(settings.get_option("ark.special_challenge.finale") == 0);
+    ARK_CHECK(settings.get_mod_option("ark.practice", "enabled") == 0);
+    ARK_CHECK(settings.get_mod_option("ark.custom_importer", "favorite_delete") == 0);
+    ARK_CHECK(settings.get_mod_option("ark.special_challenge", "ark.special_challenge.finale") == 0);
     auto flick = notes.dispatch_aff_event({"flick", {"1250", "0.9", "0.1", "0.5", "right"}, 3});
     ARK_CHECK(flick && flick->hitbox && flick->owner_mod_id == "ark.ext_notes");
     ARK_CHECK(flick && flick->custom_type == "flick_right" && flick->timing_ms == 1250);
@@ -626,7 +626,7 @@ void test_legacy_import_assets_and_deletion_recovery() {
     )LUA", R"LUA(
         callbacks.frame()
         -- Clicking directory when DEX is unavailable falls back cleanly to dropzone import!
-        actions["ark.custom_importer.directory"]()
+        actions["directory"]()
         assert(live_songs["drop_ok"] ~= nil and live_songs["drop_bad"] == nil)
         local spec = live_songs["drop_ok"]
         assert(spec.declared_class_mask == 12 and spec.aff_files[2] == "2.aff" and spec.aff_files[3] == "3.aff")
@@ -720,9 +720,8 @@ void test_legacy_import_assets_and_deletion_recovery() {
         assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
         assert(mounted_vfs.pack_cover["songs/pack/1080_select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
         assert(mounted_vfs.pack_cover["songs/pack/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
-        local prefix = "ark.custom_importer."
-        assert(opts[prefix .. "favorite_delete"] == 0)
-        actions[prefix .. "directory"]()
+        assert(opts["favorite_delete"] == 0)
+        actions["directory"]()
         callbacks.pick(true, "/staged", "")
         assert(live and live.pack_id == "custom" and live.rating_class == 4 and live.declared_class_mask == 16 and live.keep_local_scores)
         assert(live.aff_files[4] == "4.aff" and live.aff_files[0] == nil)
@@ -730,13 +729,13 @@ void test_legacy_import_assets_and_deletion_recovery() {
         assert(callbacks.favorite("fixture", "", true) == false)
         assert(callbacks.favorite("fixture", "custom", true) == false)
         -- Enabling favorite_delete activates delete confirmation ONLY inside "custom" pack!
-        opts[prefix .. "favorite_delete"] = 1
+        opts["favorite_delete"] = 1
         assert(callbacks.favorite("fixture", "", true) == false)
         assert(callbacks.favorite("fixture", "custom", true) == true)
         callbacks.confirm(false)
         assert(live ~= nil)
         -- Import custom pack cover mounts all 3 select_custom.png lookup paths and survives song clear
-        actions[prefix .. "pack_cover"]()
+        actions["pack_cover"]()
         callbacks.pick_file(true, "/staged_cover/custom_banner.png", "")
         assert(records.pack_cover ~= nil)
         assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "/staged/pack_cover/custom_banner.png")
@@ -745,18 +744,18 @@ void test_legacy_import_assets_and_deletion_recovery() {
         assert(purged_caches >= 2)
         local metadata = assert(real.json.decode(live.song_json))
         assert(#metadata.difficulties == 4 and metadata.difficulties[1].rating == -1)
-        actions[prefix .. "clear"]()
+        actions["clear"]()
         callbacks.confirm(true)
         assert(live == nil and records.fixture ~= nil and records.pack_cover ~= nil)
-        actions[prefix .. "directory"]()
+        actions["directory"]()
         callbacks.pick(true, "/staged", "")
         assert(live == nil and commands[#commands]:find("fixture", 1, true))
         can_purge = true
-        actions[prefix .. "clear"]()
+        actions["clear"]()
         callbacks.confirm(true)
         assert(records.fixture == nil and records.pack_cover ~= nil and not real.json.decode(real.storage.get("pending_delete")).fixture)
         -- Resetting pack cover removes stored pack_cover record and falls back to default base pack cover alias
-        actions[prefix .. "pack_cover_reset"]()
+        actions["pack_cover_reset"]()
         assert(records.pack_cover == nil)
         assert(mounted_vfs.pack_cover["songs/pack/1080/select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
         assert(mounted_vfs.pack_cover["songs/pack/1080_select_custom.png"] == "vfs://songs/pack/1080_select_base.png")
@@ -994,7 +993,7 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
                 records[id] = {item_id = id, root_dir = "/mock/" .. id, revision = "r1"}
             end
             local ark = {
-                Now = real.Now,
+                scenes = real.scenes,
                 ui = real.ui,
                 settings = {enable_native_page_injection = function() end, add_category = function() end,
                     add_action = function(id, _, _, _, fn) actions[id] = fn end},
@@ -1057,7 +1056,7 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
             _G.__test_records = records
         )LUA", R"LUA(
             _G.__test_callbacks.frame()
-            _G.__test_actions["ark.custom_importer.delete"]()
+            _G.__test_actions["delete"]()
         )LUA");
 
         // Paged delete picker modal is now active on CocosBridge + TouchRouter!

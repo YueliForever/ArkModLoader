@@ -21,7 +21,6 @@
 ---@field CAP_COMMUNITY_SERVER integer
 ---@field CAP_ENGINE_REFLECT integer
 ---@field aff ark.aff
----@field anim ark.anim
 ---@field anomaly ark.anomaly
 ---@field audio ark.audio
 ---@field catalog ark.catalog
@@ -41,9 +40,7 @@
 ---@field json ark.json
 ---@field live_art ark.live_art
 ---@field manager ark.manager
----@field mod_settings ark.mod_settings
 ---@field modes ark.modes
----@field mods ark.mods
 ---@field net ark.net
 ---@field notes ark.notes
 ---@field partners ark.partners
@@ -101,100 +98,6 @@ function ark.aff.parse(...) end
 ---@param ... any
 ---@return any
 function ark.aff.serialize(...) end
-
----Deprecated alias for ark.live_art (ADR-003) (since 0.6)
----@class ark.anim
-ark.anim = {}
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.is_ready(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.status(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.spawn(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.destroy(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.get_root(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.set_expression(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.trigger_motion(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.set_paused(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.set_speed(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.set_transform(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.bind_background_character(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.unbind_background_character(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.get_tilt(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.set_synthetic_tilt(...) end
-
----[stability=deprecated, tier=standard, thread=main_gl, since=0.6, cap=ARK_CAP_HUD_OVERLAY]
----@deprecated
----@param ... any
----@return any
-function ark.anim.list_backends(...) end
 
 ---SpecialSceneModifier policies and timeline events (since 0.1)
 ---@class ark.anomaly
@@ -324,7 +227,7 @@ function ark.audio.remove_sfx_resolver(...) end
 ---@return any
 function ark.audio.has_sfx_hook(...) end
 
----Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x)
+---Enable or disable FMOD PitchShift DSP pitch preservation (auto-cascades dual DSP below 0.5x and above 2.0x up to 2.50x)
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
 ---@param enabled boolean
 ---@return boolean
@@ -334,6 +237,11 @@ function ark.audio.set_pitch_preserve(enabled) end
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
 ---@return boolean
 function ark.audio.is_pitch_preserve() end
+
+---Return active playback rate, PitchShift DSP stage count, and rollback diagnostic code if dual-stage 2.01x-2.50x DSP failed
+---[stability=stable, tier=standard, thread=main_gl, since=2.3, cap=ARK_CAP_AUDIO_CONTROL]
+---@return table
+function ark.audio.get_rate_status() end
 
 ---Asynchronously extract normalized peak/RMS audio waveform envelope on a background worker with LRU caching
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_AUDIO_CONTROL]
@@ -1092,7 +1000,7 @@ function ark.game.restart_at(...) end
 ---@return any
 function ark.game.is_relaunching(...) end
 
----Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression
+---Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff
 ---[stability=stable, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@param start_ms integer
 ---@param opts? table
@@ -1132,6 +1040,39 @@ function ark.game.set_judgement_suppressed(enabled, opts) end
 ---[stability=stable, tier=offline, thread=main_gl, since=1.1, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@return table
 function ark.game.get_timing_policy() end
+
+---Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed
+---[stability=stable, tier=offline, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param cutoff_ms? integer
+---@return boolean
+function ark.game.set_note_hide_after_ms(cutoff_ms) end
+
+---Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled)
+---[stability=stable, tier=offline, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return integer
+function ark.game.get_note_hide_after_ms() end
+
+---Return the monotonic GameScene generation counter incremented on each scene attach
+---[stability=stable, tier=standard, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return integer
+function ark.game.get_scene_generation() end
+
+---Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility
+---[stability=stable, tier=standard, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@return table
+function ark.game.get_eligibility() end
+
+---Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch
+---[stability=stable, tier=offline, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param req table|integer
+---@return table
+function ark.game.preview_seek(req) end
+
+---Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched
+---[stability=stable, tier=offline, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
+---@param restore_ms? integer
+---@return table
+function ark.game.cancel_preview(restore_ms) end
 
 ---Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks (since 0.5)
 ---@class ark.gfx
@@ -1852,150 +1793,6 @@ function ark.manager.disable_recent_mod() end
 ---@return boolean
 function ark.manager.schedule_safe_mode(reason) end
 
----Per-mod private two-level configuration UI (since 0.6)
----@class ark.mod_settings
-ark.mod_settings = {}
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.add_category(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.add_toggle(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.add_slider(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.add_action(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.add_text(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.add_text_input(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.add_submenu(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.remove_item(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.update_item(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.clear_items(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.refresh(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.open_submenu(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.go_back(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.get_text(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=2.1]
----@param ... any
----@return any
-function ark.mod_settings.set_text(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.get_option(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.set_option(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.get_float(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.set_float(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.on_change(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.off_change(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.trigger_action(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.has_config(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.list_categories(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.list_items(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.open_config(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.close_config(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.6]
----@param ... any
----@return any
-function ark.mod_settings.is_config_open(...) end
-
 ---Custom courses and composable gameplay modifiers (since 0.6)
 ---@class ark.modes
 ark.modes = {}
@@ -2164,55 +1961,6 @@ function ark.modes.on_course_event(...) end
 ---@param ... any
 ---@return any
 function ark.modes.off_course_event(...) end
-
----Cross-mod Lua API export/require and ModBus pub/sub events (since 0.5)
----@class ark.mods
-ark.mods = {}
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.export(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.unexport(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.require(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.has_api(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.list_apis(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.emit(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.on_event(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.off_event(...) end
-
----[stability=stable, tier=standard, thread=main_gl, since=0.5]
----@param ... any
----@return any
-function ark.mods.is_loaded(...) end
 
 ---Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection (since 0.3)
 ---@class ark.net
@@ -2425,6 +2173,30 @@ function ark.partners.trigger_cutin(...) end
 ---@param ... any
 ---@return any
 function ark.partners.status(...) end
+
+---Return the active custom partner skill world step multiplier (strictly 1.0 in Standard mode or with no active skill).
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@param ... any
+---@return any
+function ark.partners.get_world_step_multiplier(...) end
+
+---Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats).
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@param ... any
+---@return any
+function ark.partners.get_active_display(...) end
+
+---Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration.
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@param ... any
+---@return any
+function ark.partners.apply_native_display(...) end
+
+---Restore all native UI labels patched by the partner display bridge back to their original text.
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@param ... any
+---@return any
+function ark.partners.restore_native_display(...) end
 
 ---Capability-gated native dialogs, SAF file pickers, ZIP, and asset store (since 0.5)
 ---@class ark.platform
@@ -2878,24 +2650,17 @@ function ark.results.set_return_route(...) end
 ---@return any
 function ark.results.get_return_route(...) end
 
----Canonical scene objects, lifetime-bound scene handles, aliases, and custom scene types (since 0.2)
+---Active scene stack inspection, custom scene types, and scene/cache lifecycle controls (since 0.2)
 ---@class ark.scenes
 ark.scenes = {}
 
----Bind a per-mod shorthand alias in ark.scenes
----[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param alias string
----@param target? string
----@return boolean
-function ark.scenes.bind(alias, target) end
-
----Obtain a lifetime-bound scene proxy for a scene root handle
+---Inspect an active scene handle (returns lightweight scene metadata or custom scene proxy)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
 ---@param root_handle integer
 ---@return table?
 function ark.scenes.of(root_handle) end
 
----Obtain a lifetime-bound scene proxy for the active top scene
+---Inspect the currently active top scene (returns scene info table or custom scene proxy)
 ---[stability=stable, tier=standard, thread=main_gl, since=0.2]
 ---@return table?
 function ark.scenes.current() end
@@ -2939,12 +2704,6 @@ function ark.scenes.open(type_id, params, mode) end
 ---@return boolean
 function ark.scenes.close(scene_or_root) end
 
----Alias for ark.scenes.close
----[stability=stable, tier=standard, thread=main_gl, since=0.2]
----@param scene_or_root? table | integer
----@return boolean
-function ark.scenes.pop(scene_or_root) end
-
 ---Safely transition to StartScene via verified Director::replaceScene
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
 ---@param purge_caches? boolean
@@ -2956,7 +2715,7 @@ function ark.scenes.return_to_start(purge_caches) end
 ---@return boolean
 function ark.scenes.purge_caches() end
 
----Native SettingsLayerV2 categories and items (since 0.1)
+---Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) (since 0.1)
 ---@class ark.settings
 ark.settings = {}
 
@@ -3018,6 +2777,16 @@ function ark.settings.refresh(...) end
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
 ---@param ... any
 ---@return any
+function ark.settings.open_submenu(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=2.1]
+---@param ... any
+---@return any
+function ark.settings.go_back(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=2.1]
+---@param ... any
+---@return any
 function ark.settings.get_text(...) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=2.1]
@@ -3060,6 +2829,11 @@ function ark.settings.off_change(...) end
 ---@return any
 function ark.settings.trigger_action(...) end
 
+---[stability=stable, tier=standard, thread=main_gl, since=0.6]
+---@param ... any
+---@return any
+function ark.settings.has_config(...) end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
 ---@return any
@@ -3069,6 +2843,21 @@ function ark.settings.list_categories(...) end
 ---@param ... any
 ---@return any
 function ark.settings.list_items(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=0.6]
+---@param ... any
+---@return any
+function ark.settings.open_config(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=0.6]
+---@param ... any
+---@return any
+function ark.settings.close_config(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=0.6]
+---@param ... any
+---@return any
+function ark.settings.is_config_open(...) end
 
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
@@ -3927,6 +3716,23 @@ function ark.ui.set_persistent_overlay_scenes(overlay_id, scenes) end
 ---@param overlay_id string
 ---@return boolean
 function ark.ui.destroy_persistent_overlay(overlay_id) end
+
+---Query estimated GPU VRAM bytes, atlas counts, active texture references, and per-mod texture breakdown
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@param mod_id? string
+---@return table
+function ark.ui.get_texture_stats(mod_id) end
+
+---Set the mobile soft texture VRAM budget in bytes (256 KiB to 1 GiB) and trigger LRU eviction if over budget
+---[stability=stable, tier=standard, thread=main_gl, since=2.3, cap=ARK_CAP_HUD_OVERLAY]
+---@param budget_bytes integer
+---@return boolean
+function ark.ui.set_texture_memory_budget(budget_bytes) end
+
+---Actively reclaim unreferenced mod textures and trigger Cocos TextureCache::removeUnusedTextures
+---[stability=stable, tier=standard, thread=main_gl, since=2.3]
+---@return integer
+function ark.ui.purge_unused_textures() end
 
 ---Create an interactive DrawNode + TouchRouter slider widget
 ---[stability=stable, tier=standard, thread=main_gl, since=1.1, cap=ARK_CAP_HUD_OVERLAY]

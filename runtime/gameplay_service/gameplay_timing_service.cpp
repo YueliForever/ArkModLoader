@@ -102,15 +102,19 @@ std::string rtti_name_of(const void* obj) {
     return std::string(name, len);
 }
 
-void mark_judge_points_before(void* long_note,
-                              int32_t cutoff,
-                              bool force_all,
-                              const bindings::ResolvedBindings& b) {
+void mark_judge_points_outside(void* long_note,
+                               int32_t min_ms,
+                               int32_t max_ms,
+                               bool force_all,
+                               const bindings::ResolvedBindings& b) {
     const bindings::LogicLongNoteView ln(long_note, b);
     const size_t count = ln.judge_point_count();
     if (count == 0 || count > 20000u) return;
     for (size_t i = 0; i < count; ++i) {
-        if (force_all || ln.judge_point_time(i) < cutoff) {
+        const int32_t t = ln.judge_point_time(i);
+        const bool before_a = (min_ms != INT32_MIN && t < min_ms);
+        const bool after_b = (max_ms != INT32_MAX && t > max_ms);
+        if (force_all || before_a || after_b) {
             ln.set_judge_point_judged(i, 1);
         }
     }
@@ -254,7 +258,8 @@ void GameplayTimingService::attach_scene(void* scene) {
         audio_->set_desired_song_rate(
             sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE ? clock_rate() : 1.0f);
     }
-    if (scene && (clock_rate() != 1.0f || note_hide_before_ms() != INT32_MIN || preserve_scroll_speed())) {
+    if (scene && (clock_rate() != 1.0f || note_hide_before_ms() != INT32_MIN ||
+                  note_hide_after_ms() != INT32_MAX || preserve_scroll_speed())) {
         (void)require_offline_and_latch("timeline_control");
     }
 }
@@ -327,7 +332,8 @@ void GameplayTimingService::reset_controls() {
     if (audio_) {
         audio_->set_desired_song_rate(1.0f);
     }
-    note_hide_before_ms_.store(INT32_MIN);
+    note_hide_before_ms_.store(INT32_MIN, std::memory_order_release);
+    note_hide_after_ms_.store(INT32_MAX, std::memory_order_release);
     relaunching_scene_.store(nullptr, std::memory_order_release);
     owner_.clear();
 }
@@ -495,7 +501,7 @@ int32_t GameplayTimingService::compute_scaled_timeline_offset(int32_t aff_offset
                                                               float rate,
                                                               bool scale_device_offset) noexcept {
     if (!scale_device_offset || !std::isfinite(rate)) return base_total_offset_ms;
-    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    const float clamped = std::clamp(rate, kMinClockRate, kMaxClockRate);
     if (std::fabs(clamped - 1.0f) < 1e-4f) return base_total_offset_ms;
     const int64_t device_offset = static_cast<int64_t>(base_total_offset_ms) - static_cast<int64_t>(aff_offset_ms);
     const int64_t scaled_device = static_cast<int64_t>(std::llround(static_cast<double>(device_offset) * clamped));
@@ -609,10 +615,10 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
 void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) const {
     if (!logic_chart) return;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return;
-    const int32_t cutoff = note_hide_before_ms_.load(std::memory_order_acquire);
-    if (cutoff == INT32_MIN) return;
+    const int32_t cutoff_a = note_hide_before_ms_.load(std::memory_order_acquire);
+    const int32_t cutoff_b = note_hide_after_ms_.load(std::memory_order_acquire);
+    if (cutoff_a == INT32_MIN && cutoff_b == INT32_MAX) return;
 
-    if (!registry_) return;
     const auto& b = bindings_.get();
     const auto all_notes = read_mem<PtrVecRaw>(logic_chart, b.gameplay.logic_chart_all_notes_begin_offset);
     size_t note_count = 0;
@@ -628,16 +634,20 @@ void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) 
         const int32_t raw_end_ms = nview.end_time_ms();
         const int32_t end_ms = (raw_end_ms >= start_ms) ? raw_end_ms : start_ms;
 
-        if (start_ms >= cutoff) continue;
+        const bool entirely_before_a = (cutoff_a != INT32_MIN && end_ms < cutoff_a);
+        const bool entirely_after_b = (cutoff_b != INT32_MAX && start_ms > cutoff_b);
+        const bool spans_a = (cutoff_a != INT32_MIN && start_ms < cutoff_a && end_ms >= cutoff_a);
+        const bool spans_b = (cutoff_b != INT32_MAX && start_ms <= cutoff_b && end_ms > cutoff_b);
+        if (!entirely_before_a && !entirely_after_b && !spans_a && !spans_b) continue;
 
         const std::string rtti = rtti_name_of(note);
         const bool is_arc = (rtti == "12LogicArcNote");
         const bool is_hold = (rtti == "13LogicHoldNote");
 
-        if (end_ms < cutoff) {
+        if (entirely_before_a || entirely_after_b) {
             suppress_single_logic_note(note, b);
             if (is_arc || is_hold) {
-                mark_judge_points_before(note, cutoff, /*force_all=*/true, b);
+                mark_judge_points_outside(note, cutoff_a, cutoff_b, /*force_all=*/true, b);
             }
             if (is_arc) {
                 const auto taps = read_mem<PtrVecRaw>(note, b.gameplay.logic_arc_arctaps_begin_offset);
@@ -650,9 +660,9 @@ void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) 
             }
             ++suppressed_full;
         } else if (is_arc || is_hold) {
-            // Long note spanning across cutoff A: suppress ticks & child ArcTaps strictly before A
-            // so zero phantom Lost judgements fire during lead-in while preserving the tail at >= A.
-            mark_judge_points_before(note, cutoff, /*force_all=*/false, b);
+            // Long note spanning across cutoff A and/or strict cutoff B:
+            // suppress judge points strictly outside [A, B] (keeping t == A and t == B active).
+            mark_judge_points_outside(note, cutoff_a, cutoff_b, /*force_all=*/false, b);
             if (is_arc) {
                 const auto taps = read_mem<PtrVecRaw>(note, b.gameplay.logic_arc_arctaps_begin_offset);
                 size_t tap_count = 0;
@@ -661,7 +671,10 @@ void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) 
                         void* tap = taps.begin[j];
                         if (!tap) continue;
                         const int32_t tap_t = bindings::LogicNoteView(tap, b).start_time_ms();
-                        if (tap_t < cutoff) suppress_single_logic_note(tap, b);
+                        if ((cutoff_a != INT32_MIN && tap_t < cutoff_a) ||
+                            (cutoff_b != INT32_MAX && tap_t > cutoff_b)) {
+                            suppress_single_logic_note(tap, b);
+                        }
                     }
                 }
             }
@@ -670,8 +683,10 @@ void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) 
     }
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "GameplayTiming",
-                     "Suppressed lead-in logic notes (< " + std::to_string(cutoff) +
-                         " ms): full=" + std::to_string(suppressed_full) +
+                     "Suppressed logic notes outside [" +
+                         (cutoff_a == INT32_MIN ? std::string("-inf") : std::to_string(cutoff_a)) + ", " +
+                         (cutoff_b == INT32_MAX ? std::string("+inf") : std::to_string(cutoff_b)) +
+                         "] ms: full=" + std::to_string(suppressed_full) +
                          " partial=" + std::to_string(suppressed_partial));
     }
 }
@@ -681,26 +696,31 @@ void GameplayTimingService::apply_note_visibility_cutoff(void* render_note,
                                                          uint8_t note_kind) const {
     if (!render_note || !logic_note) return;
     if (sandbox_mode_.load(std::memory_order_relaxed) != ARK_SANDBOX_OFFLINE) return;
-    const int32_t cutoff = note_hide_before_ms_.load(std::memory_order_relaxed);
-    if (cutoff == INT32_MIN) return;
+    const int32_t cutoff_a = note_hide_before_ms_.load(std::memory_order_relaxed);
+    const int32_t cutoff_b = note_hide_after_ms_.load(std::memory_order_relaxed);
+    if (cutoff_a == INT32_MIN && cutoff_b == INT32_MAX) return;
 
-    if (!registry_) return;
     const auto& b = bindings_.get();
     const bindings::LogicNoteView nview(logic_note, b);
     const int32_t start_ms = nview.start_time_ms();
-    if (start_ms >= cutoff) return;
-
     const int32_t raw_end_ms = nview.end_time_ms();
     const int32_t end_ms = (raw_end_ms >= start_ms) ? raw_end_ms : start_ms;
+
+    const bool entirely_before_a = (cutoff_a != INT32_MIN && end_ms < cutoff_a);
+    const bool entirely_after_b = (cutoff_b != INT32_MAX && start_ms > cutoff_b);
+    const bool spans_a = (cutoff_a != INT32_MIN && start_ms < cutoff_a && end_ms >= cutoff_a);
+    const bool spans_b = (cutoff_b != INT32_MAX && start_ms <= cutoff_b && end_ms > cutoff_b);
+    if (!entirely_before_a && !entirely_after_b && !spans_a && !spans_b) return;
+
     const bool is_arc = (note_kind == 2) || (note_kind == 255 && rtti_name_of(render_note) == "13RenderArcNote");
     const bool is_hold = (note_kind == 1) || (note_kind == 255 && rtti_name_of(render_note) == "14RenderHoldNote");
     const bindings::RenderNoteView rview(render_note, b);
 
-    if (end_ms < cutoff) {
+    if (entirely_before_a || entirely_after_b) {
         // Re-assert LogicNote suppression every frame so GameModel::seek/fast-forward cannot re-arm Losts.
         suppress_single_logic_note(logic_note, b);
         if (is_arc || is_hold) {
-            mark_judge_points_before(logic_note, cutoff, /*force_all=*/true, b);
+            mark_judge_points_outside(logic_note, cutoff_a, cutoff_b, /*force_all=*/true, b);
         }
         set_node_visible_raw(render_note, false, b);
         if (is_arc) {
@@ -711,8 +731,10 @@ void GameplayTimingService::apply_note_visibility_cutoff(void* render_note,
             }
         }
     } else if (is_arc || is_hold) {
-        mark_judge_points_before(logic_note, cutoff, /*force_all=*/false, b);
-        if (is_arc && chart_time_ms_.load(std::memory_order_relaxed) < cutoff) {
+        mark_judge_points_outside(logic_note, cutoff_a, cutoff_b, /*force_all=*/false, b);
+        const int32_t now_ms = chart_time_ms_.load(std::memory_order_relaxed);
+        if (is_arc && ((cutoff_a != INT32_MIN && now_ms < cutoff_a) ||
+                       (cutoff_b != INT32_MAX && now_ms > cutoff_b))) {
             if (const auto arc_cap = rview.arc_cap_sprite()) {
                 arc_cap.set_visible(false);
             }
@@ -722,13 +744,18 @@ void GameplayTimingService::apply_note_visibility_cutoff(void* render_note,
 
 bool GameplayTimingService::set_clock_rate(float rate) {
     if (!std::isfinite(rate)) return false;
-    const float clamped = std::clamp(rate, 0.25f, 2.0f);
+    const float clamped = std::clamp(rate, kMinClockRate, kMaxClockRate);
     if (clamped != 1.0f) {
         if (!require_offline_and_latch("timeline_rate")) return false;
     }
     clock_rate_.store(clamped, std::memory_order_release);
     if (audio_) {
         audio_->set_desired_song_rate(clamped);
+        const auto st = audio_->rate_status();
+        if (st.fallback_active && st.applied_rate > 0.0f && st.applied_rate < clamped - 1e-4f) {
+            // Keep chart clock locked to audio's rolled-back rate (e.g. 2.00x on Stage-2 DSP failure).
+            clock_rate_.store(st.applied_rate, std::memory_order_release);
+        }
     }
     return true;
 }
@@ -746,6 +773,14 @@ bool GameplayTimingService::set_note_hide_before_ms(int32_t cutoff_ms) {
         if (!require_offline_and_latch("timeline_note_visibility")) return false;
     }
     note_hide_before_ms_.store(cutoff_ms, std::memory_order_release);
+    return true;
+}
+
+bool GameplayTimingService::set_note_hide_after_ms(int32_t cutoff_ms) {
+    if (cutoff_ms != INT32_MAX) {
+        if (!require_offline_and_latch("timeline_note_visibility_end")) return false;
+    }
+    note_hide_after_ms_.store(cutoff_ms, std::memory_order_release);
     return true;
 }
 

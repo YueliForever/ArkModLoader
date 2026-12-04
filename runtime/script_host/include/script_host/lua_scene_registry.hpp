@@ -9,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include "host/lua_binding_registrar.hpp"
 #include "host/node_handle.hpp"
 
 struct lua_State;
@@ -40,9 +39,8 @@ struct ActiveCustomScene {
 };
 
 /**
- * Cohesive Lua scene stack, alias, custom scene & scene-role registry:
- *  - Encapsulates primary scene stack, per-mod scene aliases, custom scene types,
- *    active custom scene instances, and native/extension scene role descriptors.
+ * Cohesive Lua scene stack & custom scene registry:
+ *  - Encapsulates primary scene stack, custom scene types, and active custom scene instances.
  *  - Exposes zero raw mutable internal containers.
  */
 class LuaSceneRegistry {
@@ -74,11 +72,6 @@ public:
                                              std::string_view role,
                                              ArkNodeHandle bound_root) const;
 
-    /* Scene roles */
-    void register_role(std::string_view role, LuaSceneRoleSpec spec);
-    void unregister_role(std::string_view role);
-    [[nodiscard]] const LuaSceneRoleSpec* find_role(std::string_view role) const;
-
     /* Primary scene stack */
     void record_scene_enter(std::string_view raw_scene_name, ArkNodeHandle root);
     void record_scene_exit(std::string_view raw_scene_name, ArkNodeHandle root);
@@ -91,12 +84,6 @@ public:
     [[nodiscard]] bool has_primary_entry(std::string_view role, ArkNodeHandle root) const;
     [[nodiscard]] std::vector<std::pair<std::string, ArkNodeHandle>> snapshot_primary_scenes() const;
     [[nodiscard]] std::optional<ArkNodeHandle> latest_active_custom_root(std::string_view type_id = {}) const;
-
-    /* Per-mod scene aliases */
-    void set_alias(std::string_view mod_id, std::string_view alias, std::string target);
-    void clear_alias(std::string_view mod_id, std::string_view alias);
-    [[nodiscard]] std::optional<std::string> resolve_alias(std::string_view mod_id,
-                                                           std::string_view alias) const;
 
     /* Custom scene types */
     [[nodiscard]] bool has_custom_type(std::string_view type_id) const;
@@ -131,9 +118,7 @@ private:
     CustomSceneCloser custom_scene_closer_;
     CustomSceneAliveChecker custom_scene_alive_checker_;
 
-    std::vector<std::pair<std::string, LuaSceneRoleSpec>> scene_roles_;
     std::vector<std::pair<std::string, ArkNodeHandle>> primary_scenes_;
-    std::unordered_map<std::string, std::unordered_map<std::string, std::string>> scene_aliases_;
     std::unordered_map<std::string, CustomSceneTypeSpec> custom_scene_types_;
     std::unordered_map<ArkNodeHandle, ActiveCustomScene> active_custom_scenes_;
     uint64_t next_host_custom_scene_id_ = 1;

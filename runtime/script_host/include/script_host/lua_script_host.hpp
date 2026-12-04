@@ -64,8 +64,8 @@ struct ScriptHostConfig {
  *  - `LuaVmCore`: `lua_State*`, bounded OOM allocator, watchdog, VM mutex, resource metrics.
  *  - `LuaSandboxEnv`: per-mod `_ENV`, lazy read-only `ark` proxy, capability/stability gates.
  *  - `LuaEventDispatcher`: IDL descriptor-driven COW event channels & domain-free payload pushers.
- *  - `LuaSceneRegistry`: primary scene stack, aliases, custom scenes & scene role descriptors.
- *  - `LuaModInteropRegistry`: inter-mod Lua API exports & ModBus Lua event subscriptions.
+ *  - `LuaSceneRegistry`: primary scene stack & custom scenes.
+ *  - `LuaModInteropRegistry`: per-mod `ark.dispatch` endpoint ownership.
  *  - `LuaDebugSession`: sandboxed REPL & DAP breakpoints/step/stack inspection.
  *  - `NativeLuaBridgeAdapter`: C-ABI v2.0 (`ark:lua_bridge`) native extension Lua bridge.
  */
@@ -77,8 +77,6 @@ public:
     /* Public type aliases preserved for callers & IPC/DAP integration */
     using CustomSceneTypeSpec = ark::runtime::CustomSceneTypeSpec;
     using ActiveCustomScene = ark::runtime::ActiveCustomScene;
-    using ExportedLuaApi = ark::runtime::ExportedLuaApi;
-    using ModBusLuaSub = ark::runtime::ModBusLuaSub;
     using LuaEvalResult = ark::runtime::LuaEvalResult;
     using LuaDebugFrame = ark::runtime::LuaDebugFrame;
     using LuaDebugVariable = ark::runtime::LuaDebugVariable;
@@ -152,9 +150,6 @@ public:
     /* ILuaBindingRegistrar */
     void register_namespace(const LuaNamespaceSpec& spec) override;
     void register_custom_namespace_hook(std::string_view key, CustomNamespaceHook hook) override;
-    void set_per_mod_scenes_hook(PerModAttachHook hook) override;
-    void register_scene_role(std::string_view role, LuaSceneRoleSpec spec) override;
-    [[nodiscard]] const LuaSceneRoleSpec* find_scene_role(std::string_view role) const;
     void register_hook_payload(std::string_view type_tag, LuaHookPayloadSpec spec) override;
     [[nodiscard]] const LuaHookPayloadSpec* find_hook_payload(std::string_view type_tag) const;
     [[nodiscard]] ServiceLocator& services() noexcept override;
@@ -308,7 +303,6 @@ public:
 
     void reset_watchdog();
     void log(ArkLogLevel level, std::string_view msg) const;
-    void invoke_per_mod_scenes_hook(lua_State* L, int mod_ark_cache_idx, int identity_ud_idx);
     void release_custom_scene_type_refs(CustomSceneTypeSpec& spec);
     void push_custom_scene_proxy(lua_State* L, std::string_view type_id, ArkNodeHandle root);
     bool close_custom_scene(ArkNodeHandle root);

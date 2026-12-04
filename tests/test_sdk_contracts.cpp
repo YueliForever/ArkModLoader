@@ -591,7 +591,7 @@ void test_declarative_bindings_and_module_self_registration() {
             for _, item in ipairs(all) do
                 ns_set[item.namespace] = (ns_set[item.namespace] or 0) + 1
             end
-            for _, req in ipairs({"", "vfs", "ui", "ui.tree", "ui.csb", "scenes", "game", "net", "registry", "json", "live_art", "anim", "modes", "replay"}) do
+            for _, req in ipairs({"", "vfs", "ui", "ui.tree", "ui.csb", "scenes", "game", "net", "registry", "json", "dispatch", "live_art", "modes", "replay"}) do
                 assert(ns_set[req] and ns_set[req] > 0, "missing namespace in metadata: " .. req)
             end
             local vfs_meta = ark.registry.api_metadata("vfs")
@@ -727,11 +727,12 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     ARK_CHECK(exp.api_version == 0x00010001u && exp.struct_size == sizeof(ArkModesAPI));
     ARK_CHECK(api.import_mod_api(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
                                  ARK_GAMEPLAY_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010005u && exp.struct_size == sizeof(ArkGameplayAPI));
+    ARK_CHECK(exp.api_version == ARK_GAMEPLAY_API_VERSION && exp.struct_size == sizeof(ArkGameplayAPI));
     ARK_CHECK(api.import_mod_api(ARK_UI_TREE_API_MOD_ID, ARK_UI_TREE_API_NAME, 0x00010003u, &exp));
     ARK_CHECK(exp.api_version == ARK_UI_TREE_API_VERSION && exp.struct_size == sizeof(ArkUiTreeAPI));
     const auto* ui_tree = static_cast<const ArkUiTreeAPI*>(exp.api_table);
-    ARK_CHECK(ui_tree && ui_tree->update_layout && ui_tree->get_or_create_field_blob && ui_tree->erase_field_blob);
+    ARK_CHECK(ui_tree && ui_tree->update_layout && ui_tree->get_or_create_field_blob && ui_tree->erase_field_blob &&
+              ui_tree->get_handle_text && ui_tree->find_child_recursive_handle);
     ARK_CHECK(api.import_mod_api(ARK_INPUT_PIPELINE_API_MOD_ID, ARK_INPUT_PIPELINE_API_NAME,
                                  ARK_INPUT_PIPELINE_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkInputPipelineAPI));
@@ -1384,14 +1385,25 @@ void test_lua_api_stability_tiers_and_manifest_gating() {
     auto* lua = host.lua_host();
     ARK_CHECK(lua != nullptr);
 
+    // Register a synthetic Deprecated test API to verify ADR-003 warn-once enforcement
+    static const LuaFunctionSpec kDepTestSpecs[] = {
+        {"old_fn", +[](lua_State*) -> int { return 0; },
+         ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any,
+         "() -> nil", "1.0", "synthetic deprecated API", false, LuaApiStability::Deprecated},
+    };
+    lua->register_namespace({"_test_dep", kDepTestSpecs, 1, "1.0", "synthetic deprecated test namespace"});
+
     std::string err;
     ARK_CHECK(lua->execute_script("mod.meta_probe", 10, R"LUA(
+        assert(ark.anim == nil, "legacy ark.anim namespace must be removed in v2.3.0")
+        assert(ark.mods == nil, "legacy ark.mods namespace must be removed in v2.3.0")
+        assert(ark.mod_settings == nil, "legacy ark.mod_settings namespace must be unified into ark.settings")
         local exp = assert(ark.registry.api_metadata("", "experimental"))
         local dep = assert(ark.registry.api_metadata("", "deprecated"))
         local st  = assert(ark.registry.api_metadata("", "stable"))
         assert(#exp >= 84, "expected >= 84 experimental APIs after cost-graph tightening")
-        assert(#dep >= 15, "expected >= 15 deprecated APIs (ark.anim)")
-        assert(#st >= 550, "expected >= 550 stable APIs")
+        assert(#dep >= 1, "expected >= 1 deprecated test API")
+        assert(#st >= 520, "expected >= 520 stable APIs")
         for _, item in ipairs(exp) do assert(item.stability == "experimental") end
         for _, item in ipairs(dep) do assert(item.stability == "deprecated") end
         local ipc_exp = assert(ark.registry.api_metadata("ipc", "experimental"))
@@ -1434,12 +1446,12 @@ void test_lua_api_stability_tiers_and_manifest_gating() {
         assert(type(ark.partners.list_custom()) == "table")
     )LUA", &err));
 
-    // Deprecated ark.anim.* executes cleanly and emits warning strictly once per (mod, api)
+    // Deprecated API executes cleanly and emits warning strictly once per (mod, api)
     const size_t warns_before = lua->deprecated_warning_count();
     ARK_CHECK(lua->execute_script("mod.strict_v2", 10, R"LUA(
-        assert(type(ark.anim.is_ready()) == "boolean")
-        assert(type(ark.anim.is_ready()) == "boolean")
-        assert(type(ark.anim.is_ready()) == "boolean")
+        assert(ark._test_dep.old_fn() == nil)
+        assert(ark._test_dep.old_fn() == nil)
+        assert(ark._test_dep.old_fn() == nil)
     )LUA", &err));
     ARK_CHECK(lua->deprecated_warning_count() == warns_before + 1);
 
@@ -1726,10 +1738,10 @@ void test_all_first_party_extensions_externalized() {
     ARK_CHECK(bus.import_native_api(ARK_REPLAY_API_MOD_ID, ARK_REPLAY_API_NAME, ARK_REPLAY_API_VERSION, &exp_rp));
     ARK_CHECK(exp_la.api_table && exp_pt.api_table && exp_st.api_table && exp_md.api_table && exp_rp.api_table);
 
-    // 5. All 7 extension Lua namespaces registered via Native-to-Lua Bridge
+    // 5. All 6 extension Lua namespaces registered via Native-to-Lua Bridge (legacy anim removed in v2.3.0)
     auto& lua = *host.lua_host();
     ARK_CHECK(!lua.list_bindings("live_art").empty());
-    ARK_CHECK(!lua.list_bindings("anim").empty());
+    ARK_CHECK(lua.list_bindings("anim").empty());
     ARK_CHECK(!lua.list_bindings("partners").empty());
     ARK_CHECK(!lua.list_bindings("story").empty());
     ARK_CHECK(!lua.list_bindings("world").empty());

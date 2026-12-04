@@ -484,8 +484,8 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
         fail(errors, f"Extension Lua bridge IDL coverage {e_pct:.2f}% < 85.0% floor")
     if all_pct < 75.0:
         fail(errors, f"Combined Lua binding IDL coverage {all_pct:.2f}% < 75.0% floor")
-    if hand_lines > 8200:
-        fail(errors, f"Hand-written marshalling LOC {hand_lines} exceeds <= 8200 (>50% reduction ceiling across 8 extensions)")
+    if hand_lines > 7500:
+        fail(errors, f"Hand-written marshalling LOC {hand_lines} exceeds <= 7500 (v2.3.0 Lua kernel slimming ceiling)")
     if len(errors) == before:
         ok(
             f"IDL marshalling & extension Lua bridges: {len(required_extensions)}/{len(required_extensions)} generated "

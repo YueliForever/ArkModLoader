@@ -109,6 +109,56 @@ struct PrepareSegmentOptions {
     bool suppress_until_start = true;
     bool pause_after = false;
     bool keep_combo = false;
+    std::optional<int32_t> strict_end_ms; /* Optional strict B cutoff: suppress notes/judgements strictly > B */
+};
+
+enum class GameplaySessionMode : int32_t {
+    Inactive = 0,
+    NormalSingle = 1,
+    World = 2,
+    Course = 3,
+    LinkPlay = 4,
+    SpecialScene = 5,
+    Challenge = 6,
+    Degraded = 7,
+};
+
+struct GameplayEligibilitySnapshot {
+    bool active = false;
+    GameplaySessionMode mode = GameplaySessionMode::Inactive;
+    std::string mode_name = "inactive";
+    bool offline_sandbox = false;
+    bool isolation_ready = false;
+    bool timeline_ready = false;
+    bool practice_eligible = false;
+    bool preview_eligible = false;
+    uint64_t scene_generation = 0;
+    uint64_t chart_revision = 0;
+    std::string deny_code;
+    std::string deny_reason;
+};
+
+struct PreviewSeekRequest {
+    uint64_t preview_id = 0;
+    int32_t target_ms = 0;
+    uint64_t expected_scene_generation = 0;
+    uint64_t expected_chart_revision = 0;
+    bool keep_audio_paused = true;
+    bool reset_notes = true;
+};
+
+struct PreviewSeekResult {
+    bool ok = false;
+    bool stale_rejected = false;
+    bool rolled_back = false;
+    bool audio_paused = false;
+    bool not_saved_latched = false;
+    uint64_t preview_id = 0;
+    int32_t settled_ms = 0;
+    uint64_t scene_generation = 0;
+    uint64_t chart_revision = 0;
+    std::string error_code;
+    std::string error;
 };
 
 struct JudgementSuppressionOptions {
@@ -200,6 +250,16 @@ public:
     virtual bool unregister_track_mesh_3d(std::string_view mod, uint64_t mesh) = 0;
 
     [[nodiscard]] virtual uint64_t chart_revision() const noexcept = 0;
+    [[nodiscard]] virtual uint64_t scene_generation() const noexcept { return 0; }
+    [[nodiscard]] virtual GameplayEligibilitySnapshot get_eligibility() const { return {}; }
+    virtual PreviewSeekResult execute_preview_transaction(const PreviewSeekRequest& req) {
+        (void)req;
+        return {};
+    }
+    virtual PreviewSeekResult cancel_preview(std::optional<int32_t> restore_ms = std::nullopt) {
+        (void)restore_ms;
+        return {};
+    }
     virtual ChartEditResult apply_chart_aff(std::string_view aff_text,
                                             std::optional<int32_t> preserve_time_ms = std::nullopt,
                                             uint64_t expected_revision = 0,

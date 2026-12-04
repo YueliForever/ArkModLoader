@@ -112,17 +112,23 @@ function M.get_setting(key, kind, default_val)
     if not ark or not ark.settings then
         return default_val
     end
-    if kind == "bool" and ark.settings.get_bool then
-        local v = ark.settings.get_bool(key)
-        if v ~= nil then return v end
+    if kind == "bool" and ark.settings.get_option then
+        local v = ark.settings.get_option(key)
+        if v ~= nil then return v ~= 0 end
     elseif kind == "float" and ark.settings.get_float then
         local v = ark.settings.get_float(key)
         if v ~= nil then return v end
-    elseif kind == "int" and ark.settings.get_int then
-        local v = ark.settings.get_int(key)
-        if v ~= nil then return v end
-    elseif kind == "string" and ark.settings.get_string then
-        local v = ark.settings.get_string(key)
+    elseif kind == "int" then
+        if ark.settings.get_float then
+            local v = ark.settings.get_float(key)
+            if v ~= nil then return math.floor(v + 0.5) end
+        end
+        if ark.settings.get_option then
+            local v = ark.settings.get_option(key)
+            if v ~= nil then return v end
+        end
+    elseif (kind == "string" or kind == "text") and ark.settings.get_text then
+        local v = ark.settings.get_text(key)
         if v ~= nil then return v end
     elseif ark.settings.get_option then
         local v = ark.settings.get_option(key)

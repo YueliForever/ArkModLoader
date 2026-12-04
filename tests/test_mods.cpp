@@ -1267,7 +1267,9 @@ void test_registry_and_hook_arbitration_lua() {
     song_select.cache_native_song_ptr("blocked_song", dummy_song.data());
 
     ConsoleLogger logger;
+    ModBus bus;
     ark::tests::TestLuaBindings sb;
+    sb.mod_bus = &bus;
     sb.ui = &bridge;
     sb.song_select = &song_select;
     sb.notes = &notes;
@@ -1335,11 +1337,9 @@ void test_registry_and_hook_arbitration_lua() {
     ARK_CHECK(lua.execute_script("mod.alpha", 10, R"LUA(
         trace_log = {}
         alpha_released = nil
-        ark.mods.export("probe", {
-            push_trace = function(s) trace_log[#trace_log + 1] = s end,
-            get_trace = function(i) return trace_log[i] end,
-            get_released = function() return alpha_released end,
-        }, "1.0.0")
+        assert(ark.dispatch.register("mod.alpha:push_trace", function(s) trace_log[#trace_log + 1] = s; return true end))
+        assert(ark.dispatch.register("mod.alpha:get_trace", function(i) return trace_log[i] end))
+        assert(ark.dispatch.register("mod.alpha:get_released", function() return alpha_released end))
         assert(ark.hooks.observe("ark:game.hud", function(v)
             trace_log[#trace_log + 1] = "obs_low:" .. tostring(v.tag)
         end, 10) > 0)
@@ -1365,10 +1365,9 @@ void test_registry_and_hook_arbitration_lua() {
     ARK_CHECK(!song_select.is_native_ui_visible());
 
     ARK_CHECK(lua.execute_script("mod.beta", 20, R"LUA(
-        local probe = assert(ark.mods.require("mod.alpha:probe"))
         beta_released = nil
         assert(ark.hooks.observe("ark:game.hud", function(v)
-            probe.push_trace("obs_high:" .. tostring(v.tag))
+            ark.dispatch.call("mod.alpha:push_trace", "obs_high:" .. tostring(v.tag))
         end, 50) > 0)
         assert(ark.hooks.modify("ark:game.hud", function(v)
             v.order = (v.order or "") .. "B"
@@ -1377,7 +1376,7 @@ void test_registry_and_hook_arbitration_lua() {
 
         -- Verify deterministic descending priority execution
         assert(ark.hooks.dispatch_observers("ark:game.hud", { tag = "frame1" }) == 2)
-        assert(probe.get_trace(1) == "obs_high:frame1" and probe.get_trace(2) == "obs_low:frame1")
+        assert(ark.dispatch.call("mod.alpha:get_trace", 1) == "obs_high:frame1" and ark.dispatch.call("mod.alpha:get_trace", 2) == "obs_low:frame1")
         local out, mcnt = ark.hooks.run_modifiers("ark:game.hud", { order = "" })
         assert(mcnt == 2 and out.order == "BA")
 
@@ -1399,7 +1398,7 @@ void test_registry_and_hook_arbitration_lua() {
             on_release = function(why) beta_released = why end
         })
         assert(c_win.ok == true and c_win.superseded_owner == "mod.alpha")
-        assert(probe.get_released() == "superseded")
+        assert(ark.dispatch.call("mod.alpha:get_released", {}) == "superseded")
         local handled, res = ark.hooks.invoke_replacement("ark:song_select.presentation", "songs")
         assert(handled == true and res == "beta_ui:songs")
 
@@ -1432,7 +1431,7 @@ void test_registry_and_hook_arbitration_lua() {
     ARK_CHECK(g_m20_launch_calls == 2);
 
     // Unload mod.alpha -> cleans up all registry descriptors owned by mod.alpha while preserving built-ins!
-    ARK_CHECK(registry.unregister_mod("mod.alpha") == 3);
+    ARK_CHECK(registry.unregister_mod("mod.alpha") == 2);
     ARK_CHECK(!registry.has("scene", "mod.alpha:MovieWall"));
     ARK_CHECK(!registry.has("note_type", "mod.alpha:side_tap"));
     ARK_CHECK(registry.has("scene", "ark:GameScene"));
@@ -1599,8 +1598,8 @@ void test_multilevel_mods_and_zip_archive_importer() {
         {"mod.json", R"({"id":"demo.solo","name":"Solo Mod","version":"1.0.0","entry_script":"main.lua"})"},
         {"main.lua", R"(
             SOLO_LOADED = true
-            ark.mod_settings.add_category("g", "通用", 10)
-            ark.mod_settings.add_toggle("en", "g", "启用开关", "", {"关", "开"}, 1)
+            ark.settings.add_category("g", "通用", 10)
+            ark.settings.add_toggle("en", "g", "启用开关", "", {"关", "开"}, 1)
         )"},
     });
     const auto r1 = mgr.import_mod_archive(solo_zip.generic_string());

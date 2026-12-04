@@ -6,6 +6,25 @@
 
 ---
 
+## [2.3.0-alpha] — 2026-12-03
+
+- **玩法资格快照、可确认预览事务、严格 A/B 截断与 `2.50×` 保调管线（`WP-2.3.0-A`）**：
+  - `ArkGameplayAPI` 升级至 v1.6（`0x00010006u`，strict append-only）：新增只读 `ArkGameplayEligibilitySnapshot`（`get_eligibility` / `ark.game.get_eligibility()`，统一上报 `normal_single` / `world` / `course` / `linkplay` / `special_scene` / `challenge` / `degraded` / `inactive` 与拒绝原因码）、可确认暂停预览事务 `ArkGameplayPreviewRequest` / `ArkGameplayPreviewResult`（`execute_preview_transaction` / `cancel_preview` / `ark.game.preview_seek` / `ark.game.cancel_preview`，基于单调 `(preview_id, scene_generation, chart_revision)` 拒绝过期乱序请求、失败原子回滚、音频保持暂停并不可逆锁存 `NOT SAVED`）以及 `prepare_segment_strict`。
+  - 原地 `prepare_segment` 升级支持 A 前判定跳过与可选严格 B 截断（`strict_end_ms` / `ark.game.set_note_hide_after_ms`，覆盖 Tap、ArcTap 及跨 A/B 的 Hold/Arc 判定点，精确保留 `t == A` 与 `t == B`），并在低 FPS 帧越界时通过运行时判定门控阻断 `t > B` 的结算/爆发/音效。
+  - 统一放开 `0.25×–2.50×` 变速保调管线：FMOD `compute_pitch_dsp_stages` 对 `(2.00×, 2.50×]` 与 `< 0.50×` 级联双级等比 `sqrt(1/rate)` PitchShift DSP；当 Stage-2 DSP 创建失败时自动原子回滚音频与谱面时钟至 `2.00×` 并经 `ark.audio.get_rate_status()` 上报诊断码 `pitch_dsp_stage2_failed`。`examples/ark.practice` 同步升级至 `2.50×`、`get_eligibility()` 与可确认预览事务。
+- **搭档世界步数倍率与合规原生展示桥接（`WP-2.3.0-B`）**：
+  - `ArkPartnerSkillAPI` 升级至 v1.1（`0x00010001u`），新增 `get_active_world_step_multiplier`、`get_display_override`、`get_selected_custom_display` 与 `ArkPartnerDisplayInfo`；`ark.world` 在 `ARK_SANDBOX_OFFLINE` 自定义世界地图结算中按需经 ModBus 动态导入并生效搭档世界步数倍率，标准模式/无激活技能/Mod 卸载时严格归零回落 `1.0×`，绝不触碰官方服世界进度。
+  - 在 `bindings/arkbind/ui_game.arkbind` 补齐 `SongSelectScene`、`SelectedSongLayer`、`PartnerSelectDialog`、`PartnerSelectExpandedViewLayer` 只读反射元数据（`UserData` / `ScorePolicy` / `HttpClient` 保持编译期 `reflect(forbidden)`），`UiTreeService` 注入 `ark:partner/*` 与 `ark:song-select/partner-*` 语义节点 ID，`ark.partners.{get_world_step_multiplier,get_active_display,apply_native_display,restore_native_display}` 支持 `display_name`、`flavor_quote`、`skill_description` 与离线专属自定义三维数值展示，且在注销、取消选择、切换回标准模式、场景退出或 Mod 卸载时 100% 还原原文本。
+- **移动端纹理内存治理与 120Hz 帧预算监控（`WP-2.3.0-C`）**：
+  - `CocosBridge` 按 Mod 追踪图集与独立贴图的估算 RGBA8888 显存占用与活跃引用计数（图集多精灵零重复计费），支持软预算（默认 64 MiB）LRU 淘汰零引用纹理，并在场景退出（`cleanup_scene`）与 Mod 卸载（`remove_nodes_for_mod`）时自动回收并调用 `SceneLifecycleService::purge_texture_cache()`（`TextureCache::removeUnusedTextures()`）。`ArkUiTreeAPI` 升级至 v1.5（`0x00010005u`），新增 `get_handle_text`、`find_child_recursive_handle`、`get_texture_memory_stats`、`set_texture_memory_budget`、`purge_unused_textures` 及对应 `ark.ui.*` Lua 接口。
+  - `ModResourceMetrics` 新增 `last_frame_time_us` 与 `frame_budget_overruns`（120Hz = `8.33 ms/帧`，单 Mod 帧回调超 `2.0 ms` 自动递增计数并发出 `ark.perf.frame_budget_overrun:<mod_id>` `TraceMarker`）；内置管理器新增 `ui/perf_monitor.lua` 跨场景 Safe-Area 120Hz 性能与纹理显存监控浮窗及工具箱快捷纹理清理入口。
+- **Lua 内核破坏性瘦身与死代码清理（`WP-2.3.0-D`，破坏性变更）**：
+  - **移除废弃 `ark.anim.*`**（15 函数）→ 统一使用 **`ark.live_art.*`**。
+  - **统一 `ark.settings.*` 并移除重复 `ark.mod_settings.*`**（28 函数）→ `ark.settings.*` 默认面向当前 Mod 作用域，并支持可选 `mod_id` 及 `"@native"` 目标操作原生设置页。
+  - **移除遗留 `ark.mods.*`**（9 函数及 `mods_lua_bind.cpp`）→ 跨 Mod 通信与模块化统一迁移至 **`ark.dispatch.*`**、**`ark.events.*`**、**`ark.manager.*`** 与沙盒 **`require()`**。
+  - **瘦身 `ark.scenes.*` 与顶层场景代理**：移除 10 个顶层魔术场景对象（`ark.GameScene`/`ark.SongSelect`/`ark.Results` 等 24 个闭包代理）、4 个顶层场景别名、`ark.Now`、`ark.scenes.{bind,pop}` 与 `LuaSceneRoleSpec`；业务查询统一走直连域 API（`ark.game.*`、`ark.song_select.*`、`ark.results.*`、`ark.ui.get_by_id`、`ark.reflect.*`）。
+  - 消除 `ipc_lua_bind.cpp` 重复 JSON 编解码与工作区确认死代码（`partners` 空 `BackgroundCharacter` 回调与非必要前置键、`modes` 空 `on_results_enter`、`history_service::escape_field`、`song_select_service::read_song_id_from_ptr`）；手写 Lua 编组代码由 `8,196 LOC` 降至 `7,101 LOC`（`audit_sdk_static.py` 上限收紧至 `<= 7,500`），Lua SDK 收敛至 **45 命名空间 / 760 函数**，全部 6 个 `examples/`、`ark.mod_manager`、`ark_stdlib` 与 177 项宿主机 CTest 同步重构并通过。
+
 ## [2.2.0-alpha] — 2026-12-03
 
 - **白名单驱动受控引擎反射（`WP-2.2.0-A`）**：

@@ -898,9 +898,9 @@ end
 
 local function is_mainmenu_modal_open()
     if state.active_scene ~= "mainmenu" then return false, "" end
-    if ark.mod_settings and ark.mod_settings.is_config_open then
-        local ok, open = safe_call(ark.mod_settings.is_config_open)
-        if ok and open then return true, "mod_settings" end
+    if ark.settings and ark.settings.is_config_open then
+        local ok, open = safe_call(ark.settings.is_config_open)
+        if ok and open then return true, "settings" end
     end
     -- Prune & check explicitly tracked modal dialog roots (Network, Settings, PartnerSelect, SideDialog, etc.)
     local alive = {}
@@ -1317,44 +1317,44 @@ end
 -- 8. Settings UI Registration (Mod Manager Private Config + Native Settings)
 -- ============================================================================
 local function register_settings_ui()
-    if not ark.mod_settings then return end
+    if not ark.settings then return end
     local cat = "gemini_theme"
-    safe_call(ark.mod_settings.add_category, cat, "Gemini 极其星穹", 10)
-    safe_call(ark.mod_settings.add_toggle, "meme_mode", cat, "文案风格与梗密度",
+    safe_call(ark.settings.add_category, cat, "Gemini 极其星穹", 10)
+    safe_call(ark.settings.add_toggle, "meme_mode", cat, "文案风格与梗密度",
         "切换满血极其猫玩梗文案或优雅星穹文案", {"满血极其猫", "优雅星穹"}, cfg.meme_mode)
-    safe_call(ark.mod_settings.add_toggle, "partner_mode", cat, "动态搭档模式 (光 -> Gemini娘)",
+    safe_call(ark.settings.add_toggle, "partner_mode", cat, "动态搭档模式 (光 -> Gemini娘)",
         "切换通常动态立绘、觉醒星穹动态立绘或静态立绘", {"动态立绘(通常)", "动态立绘(觉醒)", "静态立绘"}, cfg.partner_mode)
-    safe_call(ark.mod_settings.add_toggle, "tap_voice", cat, "极其猫原声点击语音",
+    safe_call(ark.settings.add_toggle, "tap_voice", cat, "极其猫原声点击语音",
         "点击主菜单/选歌星辰按钮与 Q 版挂件时播放原声语音", {"开启", "关闭"}, cfg.tap_voice)
-    safe_call(ark.mod_settings.add_slider, "voice_volume", cat, "搭档语音音量",
+    safe_call(ark.settings.add_slider, "voice_volume", cat, "搭档语音音量",
         "调节极其猫互动语音的播放音量（范围 0.0 ~ 3.0，支持超额增益）", 0.0, 3.0, cfg.voice_volume)
-    safe_call(ark.mod_settings.add_toggle, "menu_chibi", cat, "主菜单看板 Q 版哈基米",
+    safe_call(ark.settings.add_toggle, "menu_chibi", cat, "主菜单看板 Q 版哈基米",
         "在主菜单左下角显示可点击换表情的 Q 版 Gemini 娘", {"显示", "隐藏"}, cfg.menu_chibi)
-    safe_call(ark.mod_settings.add_toggle, "ingame_chibi", cat, "游戏内角落加油挂件",
+    safe_call(ark.settings.add_toggle, "ingame_chibi", cat, "游戏内角落加油挂件",
         "在远离轨道的左下角随连击/LOST切换表情，不遮挡判定区", {"开启", "关闭"}, cfg.ingame_chibi)
-    safe_call(ark.mod_settings.add_toggle, "song_commentary", cat, "选歌界面哈基米实时锐评",
+    safe_call(ark.settings.add_toggle, "song_commentary", cat, "选歌界面哈基米实时锐评",
         "切歌与切换难度时在左下角显示实时星穹锐评", {"开启", "关闭"}, cfg.song_commentary)
 
-    safe_call(ark.mod_settings.on_change, "meme_mode", function(_, opt)
+    safe_call(ark.settings.on_change, "meme_mode", function(_, opt)
         cfg.meme_mode = tonumber(opt) or 0
         save_storage()
         apply_theme_and_i18n()
         update_songselect_ticker(state.last_song_id, state.last_diff)
     end)
-    safe_call(ark.mod_settings.on_change, "partner_mode", function(_, opt)
+    safe_call(ark.settings.on_change, "partner_mode", function(_, opt)
         cfg.partner_mode = tonumber(opt) or 0
         save_storage()
         refresh_live_partner_binding()
     end)
-    safe_call(ark.mod_settings.on_change, "tap_voice", function(_, opt)
+    safe_call(ark.settings.on_change, "tap_voice", function(_, opt)
         cfg.tap_voice = tonumber(opt) or 0
         save_storage()
         if cfg.tap_voice ~= 0 then stop_current_voice() end
     end)
-    safe_call(ark.mod_settings.on_change, "voice_volume", function(_, _opt, fval)
+    safe_call(ark.settings.on_change, "voice_volume", function(_, _opt, fval)
         local val = fval
-        if type(val) ~= "number" and ark.mod_settings.get_float then
-            local ok_f, cur = safe_call(ark.mod_settings.get_float, "voice_volume")
+        if type(val) ~= "number" and ark.settings.get_float then
+            local ok_f, cur = safe_call(ark.settings.get_float, "voice_volume")
             if ok_f and type(cur) == "number" then val = cur end
         end
         if type(val) == "number" then
@@ -1362,18 +1362,18 @@ local function register_settings_ui()
             save_storage()
         end
     end)
-    safe_call(ark.mod_settings.on_change, "menu_chibi", function(_, opt)
+    safe_call(ark.settings.on_change, "menu_chibi", function(_, opt)
         cfg.menu_chibi = tonumber(opt) or 0
         save_storage()
         if is_valid_node(state.overlay.chibi_btn) then
             safe_call(ark.ui.set_visible, state.overlay.chibi_btn, (cfg.menu_chibi == 0) and not state.modal_hidden)
         end
     end)
-    safe_call(ark.mod_settings.on_change, "ingame_chibi", function(_, opt)
+    safe_call(ark.settings.on_change, "ingame_chibi", function(_, opt)
         cfg.ingame_chibi = tonumber(opt) or 0
         save_storage()
     end)
-    safe_call(ark.mod_settings.on_change, "song_commentary", function(_, opt)
+    safe_call(ark.settings.on_change, "song_commentary", function(_, opt)
         cfg.song_commentary = tonumber(opt) or 0
         save_storage()
         local vis = (cfg.song_commentary == 0)

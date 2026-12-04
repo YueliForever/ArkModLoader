@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_GAMEPLAY_API_MOD_ID "ark"
 #define ARK_GAMEPLAY_API_NAME "gameplay"
-#define ARK_GAMEPLAY_API_VERSION 0x00010005u
+#define ARK_GAMEPLAY_API_VERSION 0x00010006u
 #define ARK_GAMEPLAY_TOPIC_CHART_READY "ark.gameplay.chart_ready"
 #define ARK_GAMEPLAY_TAG_CHART_READY 0x41474352u
 #define ARK_GAMEPLAY_TOPIC_FRAME "ark.gameplay.frame"
@@ -174,6 +174,49 @@ typedef struct ArkGameplayGaugeContext {
     uint8_t _pad0;
 } ArkGameplayGaugeContext;
 
+typedef struct ArkGameplayEligibilitySnapshot {
+    uint8_t active;
+    uint8_t offline_sandbox;
+    uint8_t isolation_ready;
+    uint8_t timeline_ready;
+    uint8_t practice_eligible;
+    uint8_t preview_eligible;
+    uint16_t _pad0;
+    int32_t mode;
+    uint32_t _pad1;
+    uint64_t scene_generation;
+    uint64_t chart_revision;
+    char mode_name[32];
+    char deny_code[64];
+    char deny_reason[192];
+} ArkGameplayEligibilitySnapshot;
+
+typedef struct ArkGameplayPreviewRequest {
+    uint64_t preview_id;
+    uint64_t expected_scene_generation;
+    uint64_t expected_chart_revision;
+    int32_t target_ms;
+    uint8_t keep_audio_paused;
+    uint8_t reset_notes;
+    uint16_t _pad0;
+} ArkGameplayPreviewRequest;
+
+typedef struct ArkGameplayPreviewResult {
+    uint8_t ok;
+    uint8_t stale_rejected;
+    uint8_t rolled_back;
+    uint8_t audio_paused;
+    uint8_t not_saved_latched;
+    uint8_t _pad0[3];
+    uint64_t preview_id;
+    uint64_t scene_generation;
+    uint64_t chart_revision;
+    int32_t settled_ms;
+    uint32_t _pad1;
+    char error_code[64];
+    char error[192];
+} ArkGameplayPreviewResult;
+
 typedef struct ArkGameplayAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -206,6 +249,10 @@ typedef struct ArkGameplayAPI {
     bool (*get_gauge_context)(ArkGameplayGaugeContext* out_ctx);
     bool (*set_next_launch_gauge_override)(const ArkGameplayGaugeContext* override_ctx);
     void (*clear_gauge_override)(void);
+    bool (*get_eligibility)(ArkGameplayEligibilitySnapshot* out_snapshot);
+    bool (*execute_preview_transaction)(const ArkGameplayPreviewRequest* req, ArkGameplayPreviewResult* out_result);
+    bool (*cancel_preview)(bool has_restore_ms, int32_t restore_ms, ArkGameplayPreviewResult* out_result);
+    bool (*prepare_segment_strict)(int32_t start_ms, bool has_strict_end_ms, int32_t strict_end_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo);
 } ArkGameplayAPI;
 
 #ifdef __cplusplus

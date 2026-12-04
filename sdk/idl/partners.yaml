@@ -12,7 +12,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: partners
-  version: "1.0"
+  version: "1.1"
   declarations:
     - kind: macro
       name: ARK_PARTNER_API_MOD_ID
@@ -22,7 +22,7 @@ c_api:
       value: "\"partners\""
     - kind: macro
       name: ARK_PARTNER_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: enum
       name: ArkPartnerGaugeKind
       values:
@@ -190,6 +190,37 @@ c_api:
         - name: active_skill_id
           type: char
           array: "128"
+    - kind: struct
+      name: ArkPartnerDisplayInfo
+      fields:
+        - name: valid
+          type: uint8_t
+        - name: is_custom
+          type: uint8_t
+        - name: stats_enabled
+          type: uint8_t
+        - name: reserved
+          type: uint8_t
+        - name: official_partner_id
+          type: int32_t
+        - name: frag_stat
+          type: float
+        - name: step_stat
+          type: float
+        - name: over_stat
+          type: float
+        - name: partner_id
+          type: char
+          array: "128"
+        - name: display_name
+          type: char
+          array: "128"
+        - name: flavor_quote
+          type: char
+          array: "256"
+        - name: skill_description
+          type: char
+          array: "256"
     - kind: api_table
       name: ArkPartnerSkillAPI
       methods:
@@ -234,6 +265,19 @@ c_api:
         - name: unregister_mod
           return_type: void
           params: "const char* owner_mod_id"
+        - name: get_active_world_step_multiplier
+          return_type: float
+          params: void
+          lua_equiv: ark.partners.get_world_step_multiplier
+          doc: "Return active partner skill world step multiplier (strictly 1.0 outside ARK_SANDBOX_OFFLINE or when no skill is active)."
+        - name: get_display_override
+          return_type: bool
+          params: "int32_t official_partner_id, ArkPartnerDisplayInfo* out_info"
+          doc: "Resolve compliant display metadata for an official partner visual override (display_name and flavor_quote only; official stats are never mutated)."
+        - name: get_selected_custom_display
+          return_type: bool
+          params: "ArkPartnerDisplayInfo* out_info"
+          doc: "Resolve compliant display metadata for the currently selected custom partner (3D stats enabled strictly in ARK_SANDBOX_OFFLINE)."
 lua:
   codecs:
     encoders:
@@ -272,6 +316,21 @@ lua:
           - [integer, judge_type, last_judge_type]
           - [integer, early_late, last_early_late]
           - [number, elapsed_sec, elapsed_sec]
+      - name: encode_partner_display_info
+        source: extensions/partners/partners_lua_bridge.cpp
+        cpp_type: PartnerDisplayInfo
+        fields:
+          - [bool, valid, valid]
+          - [bool, is_custom, is_custom]
+          - [bool, stats_enabled, stats_enabled]
+          - [integer, official_partner_id, official_partner_id]
+          - [string, partner_id, partner_id]
+          - [string, display_name, display_name]
+          - [string, flavor_quote, flavor_quote]
+          - [string, skill_description, skill_description]
+          - [number, frag_stat, frag_stat]
+          - [number, step_stat, step_stat]
+          - [number, over_stat, over_stat]
     decoders:
       - name: decode_skill_decision
         source: extensions/partners/partners_lua_bridge.cpp
@@ -567,3 +626,55 @@ lua:
               - [integer, custom_skills_count, custom_skills_count]
               - [string, selected_custom_partner, selected_custom_partner]
               - [string, active_skill_id, active_skill_id]
+        - name: get_world_step_multiplier
+          c_fn: lua_partners_get_world_step_multiplier
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          c_equiv: ArkPartnerSkillAPI.get_active_world_step_multiplier
+          doc: "Return the active custom partner skill world step multiplier (strictly 1.0 in Standard mode or with no active skill)."
+          bind:
+            method: active_world_step_multiplier
+            result: number
+        - name: get_active_display
+          c_fn: lua_partners_get_active_display
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          doc: "Query compliant active partner display metadata (display_name, flavor_quote, skill_description, and offline-only custom 3D stats)."
+          bind:
+            method: resolve_active_display
+            args: [[i32, 1, -1]]
+            result: optional_encoder
+            encoder: encode_partner_display_info
+        - name: apply_native_display
+          c_fn: lua_partners_apply_native_display
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          doc: "Apply compliant partner display metadata to a native PartnerSelect or SongSelect UI root handle, snapshotting original labels for 100% restoration."
+          bind:
+            method: apply_native_display
+            args: [[pos_u64, 1], [i32, 2, -1]]
+            result: bool
+        - name: restore_native_display
+          c_fn: lua_partners_restore_native_display
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          doc: "Restore all native UI labels patched by the partner display bridge back to their original text."
+          bind:
+            method: restore_native_display
+            result: integer

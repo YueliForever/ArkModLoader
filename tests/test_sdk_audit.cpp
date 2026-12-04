@@ -404,21 +404,26 @@ void test_tier2_hot_reload_zero_leak_audit() {
               std::fabs(*settings.get_float("audit.slider") - 7.5f) < 1e-4f);
 
     // 5. Verify re-entrant unregister inside Lua dispatch_frame does not crash or call removed refs
+    ModBus audit_bus;
     ark::tests::TestLuaBindings host_b;
     host_b.settings = &settings;
+    host_b.mod_bus = &audit_bus;
     ark::tests::TestLuaHost lua(host_b);
     std::string err;
     ARK_CHECK(lua.execute_script("mod_a", 10, R"(
         _G.calls_a = 0
         _G.b_ticks = 0
-        ark.mods.on_event("audit:b_tick", function() _G.b_ticks = _G.b_ticks + 1 end)
+        assert(ark.dispatch.register("mod_a:b_tick", function()
+            _G.b_ticks = _G.b_ticks + 1
+            return _G.b_ticks
+        end))
         ark.events.on_frame(function() _G.calls_a = _G.calls_a + 1 end)
     )", &err));
     ARK_CHECK(lua.execute_script("mod_b", 20, R"(
         _G.calls_b = 0
         ark.events.on_frame(function()
             _G.calls_b = _G.calls_b + 1
-            ark.mods.emit("audit:b_tick", tostring(_G.calls_b))
+            ark.dispatch.call("mod_a:b_tick", tostring(_G.calls_b))
         end)
     )", &err));
     lua.dispatch_frame(0.016f);
@@ -813,30 +818,30 @@ void test_tier2_negative_abi_and_sandbox_contracts() {
 
         std::string err;
         ARK_CHECK(lua.execute_script("audit.priv", 10, R"(
-            assert(ark.mod_settings.add_category("c1", "Cat 1", 10))
-            assert(ark.mod_settings.add_toggle("t1", "c1", "T1", "", { "Off", "On" }, 0))
-            assert(ark.mod_settings.add_slider("s1", "c1", "S1", "", 10.0, 2.0, 0/0))
-            local sv = ark.mod_settings.get_float("s1")
+            assert(ark.settings.add_category("c1", "Cat 1", 10))
+            assert(ark.settings.add_toggle("t1", "c1", "T1", "", { "Off", "On" }, 0))
+            assert(ark.settings.add_slider("s1", "c1", "S1", "", 10.0, 2.0, 0/0))
+            local sv = ark.settings.get_float("s1")
             assert(sv ~= nil and sv == sv and sv >= 2.0 and sv <= 10.0)
-            assert(ark.mod_settings.set_float("s1", 0/0) == false)
-            assert(ark.mod_settings.set_float("s1", math.huge) == false)
-            assert(ark.mod_settings.set_float("s1", 6.5) == true)
-            assert(ark.mod_settings.set_option("t1", 1) == true)
+            assert(ark.settings.set_float("s1", 0/0) == false)
+            assert(ark.settings.set_float("s1", math.huge) == false)
+            assert(ark.settings.set_float("s1", 6.5) == true)
+            assert(ark.settings.set_option("t1", 1) == true)
             -- Strict LUA_TSTRING guard: numeric 2nd/3rd arg must NOT coerce to mod_id "123"
-            assert(ark.mod_settings.get_option("t1", 123) == 1)
-            assert(ark.mod_settings.add_action("a1", "c1", "Act", "", function() end, 999) == true)
-            local items = ark.mod_settings.list_items()
+            assert(ark.settings.get_option("t1", 123) == 1)
+            assert(ark.settings.add_action("a1", "c1", "Act", "", function() end, 999) == true)
+            local items = ark.settings.list_items()
             for _, it in ipairs(items) do
                 if it.id == "a1" then assert(#it.options == 0) end
             end
             -- off_change removes listener cleanly
             local hits = 0
-            local sub = ark.mod_settings.on_change("t1", function() hits = hits + 1 end)
+            local sub = ark.settings.on_change("t1", function() hits = hits + 1 end)
             assert(sub > 0)
-            assert(ark.mod_settings.set_option("t1", 0))
+            assert(ark.settings.set_option("t1", 0))
             assert(hits == 1)
-            assert(ark.mod_settings.off_change(sub))
-            assert(ark.mod_settings.set_option("t1", 1))
+            assert(ark.settings.off_change(sub))
+            assert(ark.settings.set_option("t1", 1))
             assert(hits == 1)
             -- Blank sandbox & exit_sandbox fail closed in STANDARD sandbox / non-blank state
             assert(ark.game.set_blank_sandbox(true) == false)

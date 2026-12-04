@@ -277,8 +277,8 @@ void test_lua54_custom_gauge_overlay_mod_end_to_end() {
                          "../tests/fixtures/mods/custom_gauge_overlay_mod/main.lua", &err);
     ARK_CHECK(loaded);
 
-    // 1. Settings toggle registered by Lua mod
-    ARK_CHECK(settings.get_option("custom_gauge.enabled") == 1);
+    // 1. Settings toggle registered by Lua mod (unified per-mod settings store)
+    ARK_CHECK(settings.get_mod_option("example.custom_gauge_overlay", "custom_gauge.enabled") == 1);
 
     // 2. MainMenuScene enter finds playButton & starts pulse FX
     ArkNodeHandle mm_root = bridge.register_scene_root(main_menu, "MainMenuScene");
@@ -736,7 +736,7 @@ void test_settings_ui_injector_and_extended_settings_lua() {
     sb.logger = &logger;
     ark::tests::TestLuaHost lua(std::move(sb));
 
-    // Register Toggle + Slider + ActionButton + on_change listener via Lua SDK
+    // Register Toggle + Slider + ActionButton + on_change listener via unified Lua ark.settings
     std::string err;
     ARK_CHECK(lua.execute_script("demo.settings_mod", 50, R"(
         _G.change_log = {}
@@ -751,10 +751,27 @@ void test_settings_ui_injector_and_extended_settings_lua() {
             _G.change_log[#_G.change_log + 1] = id .. ":" .. tostring(opt)
         end) > 0)
         local cats = ark.settings.list_categories()
-        local items = ark.settings.list_items("mods")
-        assert(#cats >= 6 and #items == 3)
+        local items = ark.settings.list_items(nil, "mods")
+        assert(#cats == 1 and #items == 3)
         assert(ark.settings.get_float("s.bar_alpha") > 0.49)
     )", &err));
+
+    // Also populate native_store_ with 3 items so SettingsUiInjector's SettingsLayerV2 entry button modal renders them
+    ARK_CHECK(registry.register_category({"mods", "Mod 设定", 80, SettingTarget::NativeSettings, ""}));
+    {
+        SettingItemSpec t{};
+        t.id = "n.theme"; t.owner_mod_id = "demo.settings_mod"; t.category = "mods";
+        t.title = "主题风格"; t.type = SettingControlType::Toggle; t.options = {"原版", "暗夜", "极简"};
+        ARK_CHECK(registry.register_item(std::move(t)));
+        SettingItemSpec s{};
+        s.id = "n.alpha"; s.owner_mod_id = "demo.settings_mod"; s.category = "mods";
+        s.title = "判定条透明度"; s.type = SettingControlType::Slider; s.min_value = 0.0f; s.max_value = 1.0f; s.default_float = 0.5f;
+        ARK_CHECK(registry.register_item(std::move(s)));
+        SettingItemSpec a{};
+        a.id = "n.reset"; a.owner_mod_id = "demo.settings_mod"; a.category = "mods";
+        a.title = "重置布局"; a.type = SettingControlType::ActionButton;
+        ARK_CHECK(registry.register_item(std::move(a)));
+    }
 
     // Enter SettingsLayerV2 -> entry button injected
     ArkNodeHandle root_h = bridge.register_scene_root(settings_layer, "SettingsLayerV2");
@@ -840,9 +857,9 @@ void test_settings_ui_injector_and_extended_settings_lua() {
     ARK_CHECK(injector.rendered_row_count() == 6);
 
     // Trigger toggle option change, slider change, and action button -> verify callbacks & auto-save!
-    ARK_CHECK(registry.set_option("s.theme", 2));
-    ARK_CHECK(registry.set_float("s.bar_alpha", 0.8f));
-    ARK_CHECK(registry.trigger_action("s.reset"));
+    ARK_CHECK(registry.set_mod_option("demo.settings_mod", "s.theme", 2));
+    ARK_CHECK(registry.set_mod_float("demo.settings_mod", "s.bar_alpha", 0.8f));
+    ARK_CHECK(registry.trigger_mod_action("demo.settings_mod", "s.reset"));
 
     ARK_CHECK(lua.execute_script("demo.settings_mod", 50, R"(
         assert(#_G.change_log == 1 and _G.change_log[1] == "s.theme:2")
@@ -861,7 +878,7 @@ void test_settings_ui_injector_and_extended_settings_lua() {
         theme_item.title = "主题风格";
         theme_item.type = SettingControlType::Toggle;
         theme_item.options = {"原版", "暗夜", "极简"};
-        reloaded.register_item(std::move(theme_item));
+        reloaded.register_mod_item(std::move(theme_item));
 
         SettingItemSpec alpha_item{};
         alpha_item.id = "s.bar_alpha";
@@ -872,11 +889,11 @@ void test_settings_ui_injector_and_extended_settings_lua() {
         alpha_item.min_value = 0.0f;
         alpha_item.max_value = 1.0f;
         alpha_item.default_float = 0.5f;
-        reloaded.register_item(std::move(alpha_item));
+        reloaded.register_mod_item(std::move(alpha_item));
     }
     ARK_CHECK(reloaded.load_from_file(cfg_path));
-    ARK_CHECK(reloaded.get_option("s.theme") == 2);
-    ARK_CHECK(reloaded.get_float("s.bar_alpha").value_or(0.0f) > 0.79f);
+    ARK_CHECK(reloaded.get_mod_option("demo.settings_mod", "s.theme") == 2);
+    ARK_CHECK(reloaded.get_mod_float("demo.settings_mod", "s.bar_alpha").value_or(0.0f) > 0.79f);
 
     // Exit SettingsLayerV2 -> closes modal, pops touch capture, removes all injected nodes!
     injector.on_scene_exit("SettingsLayerV2", root_h);
@@ -978,34 +995,23 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
 
     std::string err;
     ARK_CHECK(lua.execute_script("demo.lifecycle", 10, R"LUA(
-        -- Canonical scene routes & legacy compat aliases point to the same route tables
-        assert(ark.MainMenu == ark.MainMenuScene)
-        assert(ark.Start == ark.StartScene)
-        assert(ark.Results == ark.NormalGameResultScene)
-        assert(ark.SongSelect == ark.SongSelectScene)
-        assert(ark.PackSelect and ark.GameScene)
+        -- Legacy top-level scene globals are removed; use direct domain APIs + ark.scenes.{current,of,list}
+        assert(ark.GameScene == nil and ark.Now == nil and ark.Results == nil)
 
-        -- Capture lifetime-bound handle for Run 1 via ark.scenes.current() & ark.scenes.of(root)
         h1 = ark.scenes.current()
-        assert(h1 and h1.valid == true and h1.name == "GameScene" and h1.root == ark.GameScene.root)
+        assert(h1 and h1.valid == true and h1.name == "GameScene" and h1.custom == false)
+        local gsc1 = assert(ark.game.get_scene(h1.root))
+        assert(gsc1.root == h1.root and gsc1.track ~= 0 and gsc1.state.score == 9900000)
         local by_root = ark.scenes.of(h1.root)
         assert(by_root and by_root.valid == true and by_root.root == h1.root)
-        hud1 = h1.HUD
-        chart1 = h1.Chart
-        assert(hud1.valid == true and chart1.valid == true)
-        assert(h1.Track.valid == true and h1.Track.handle ~= 0)
-        assert(h1.Run.valid == true and h1.Run.score == 9900000)
 
-        -- Single-ownership check: writing HUD.artist & HUD.jacket does NOT mutate read-only Chart metadata!
-        hud1.artist = "HUD Display Override"
-        hud1.jacket = "mod_assets/custom_cover.jpg"
-        assert(hud1.artist == "HUD Display Override")
-        assert(hud1.jacket == "mod_assets/custom_cover.jpg")
-        assert(chart1.song_id == "tempestissimo" and chart1.difficulty == 2)
-        assert(chart1.bpm_base == 231.0 and chart1.artist == "t+pazolite")
-        assert(chart1.jacket == "songs/tempestissimo/base.jpg")
-        assert(not pcall(function() chart1.artist = "nope" end))
-        assert(not pcall(function() chart1.jacket = "nope.jpg" end))
+        -- Mutate HUD display via ark.game.set_metadata while catalog metadata remains immutable
+        assert(ark.game.set_metadata(nil, "HUD Display Override", nil, "mod_assets/custom_cover.jpg"))
+        assert(gsc1.chart.song_id == "tempestissimo" and gsc1.chart.difficulty == 2)
+        assert(gsc1.chart.bpm_base == 231.0)
+        local song = assert(ark.catalog.get_song("tempestissimo"))
+        assert(song.artist == "t+pazolite")
+        assert(ark.catalog.get_jacket_path("tempestissimo", 2) == "songs/tempestissimo/base.jpg")
     )LUA", &err));
     ARK_CHECK(s1->artist_lbl->text == "HUD Display Override");
     ARK_CHECK(s1->jacket_img->texture == "mod_assets/custom_cover.jpg");
@@ -1015,21 +1021,16 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
     lua.dispatch_scene_enter("GameScene", root2);
 
     ARK_CHECK(lua.execute_script("demo.lifecycle", 10, R"LUA(
-        -- Old bound handle h1 & hud1 MUST immediately become invalid and refuse writes!
-        assert(h1.valid == false and h1.root == nil)
-        assert(hud1.valid == false and hud1.artist == nil and hud1.handle == nil)
-        assert(chart1.valid == false and chart1.song_id == nil)
-        assert(h1.Run.valid == false and h1.Run.score == nil)
-        local ok, werr = pcall(function() hud1.artist = "CORRUPT_RUN2" end)
-        assert(ok == false and tostring(werr):find("stale scene handle"))
+        -- Old scene root h1.root MUST immediately fail lookup on ark.scenes.of & ark.game.get_scene!
+        assert(ark.scenes.of(h1.root) == nil)
+        assert(ark.game.get_scene(h1.root) == nil)
 
-        -- New bound handle h2 works cleanly on Scene 2!
+        -- New scene h2 works cleanly on Scene 2!
         h2 = ark.scenes.current()
-        assert(h2 and h2.valid == true and h2.root == ark.GameScene.root)
-        assert(h2.HUD.artist == "t+pazolite")
-        assert(h2.Run.score == 123456)
-        h2.HUD.artist = "Run 2 Artist"
-        assert(h2.HUD.artist == "Run 2 Artist")
+        assert(h2 and h2.valid == true and h2.name == "GameScene" and h2.root ~= h1.root)
+        local gsc2 = assert(ark.game.get_scene(h2.root))
+        assert(gsc2.state.score == 123456)
+        assert(ark.game.set_metadata(nil, "Run 2 Artist", nil, nil))
     )LUA", &err));
     ARK_CHECK(s2->artist_lbl->text == "Run 2 Artist");
 
@@ -1040,10 +1041,10 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
     lua.dispatch_scene_enter("NormalGameResultScene", res_root);
 
     ARK_CHECK(lua.execute_script("demo.lifecycle", 10, R"LUA(
-        assert(h2.valid == false and h2.HUD.valid == false)
-        assert(ark.GameScene.valid == false)
-        assert(ark.Now.name == "Results" and ark.Now.valid == true)
-        assert(ark.Results.valid == true and ark.Results.root == ark.Now.root)
+        assert(ark.scenes.of(h2.root) == nil)
+        assert(ark.game.get_scene() == nil)
+        local cur = assert(ark.scenes.current())
+        assert(cur.name == "Results" and cur.valid == true)
         local active = ark.scenes.list()
         assert(#active == 1 and active[1].name == "Results" and active[1].valid == true)
     )LUA", &err));
@@ -1094,48 +1095,51 @@ void test_separate_native_vs_mod_private_settings_ui() {
     sb.logger = &logger;
     ark::tests::TestLuaHost lua(std::move(sb));
 
-    // Mod Alpha registers into BOTH ark.settings (Native) AND ark.mod_settings (2-level private config)
+    // Mod Alpha registers per-mod settings via unified ark.settings; C++ native_store_ stays isolated
+    ARK_CHECK(registry.register_category({"alpha_native", "Alpha Native", 50, SettingTarget::NativeSettings, ""}));
+    {
+        SettingItemSpec ns{};
+        ns.id = "shared_key"; ns.owner_mod_id = "mod.alpha"; ns.category = "alpha_native";
+        ns.title = "Native Toggle"; ns.type = SettingControlType::Toggle; ns.options = {"Off", "On"};
+        ARK_CHECK(registry.register_item(std::move(ns)));
+        ARK_CHECK(registry.set_option("shared_key", 1));
+    }
     std::string err;
     ARK_CHECK(lua.execute_script("mod.alpha", 10, R"LUA(
-        assert(ark.settings.add_category("alpha_native", "Alpha Native", 50))
-        assert(ark.settings.add_toggle("shared_key", "alpha_native", "Native Toggle", "", {"Off", "On"}, 0))
-
-        assert(ark.mod_settings.add_category("cat_a", "常规", 10))
-        assert(ark.mod_settings.add_category("cat_b", "高级", 20))
-        assert(ark.mod_settings.add_toggle("shared_key", "cat_a", "私有开关", "仅属 mod.alpha", {"关", "开"}, 0))
-        assert(ark.mod_settings.add_slider("scale", "cat_b", "缩放比例", "", 0.5, 2.0, 1.0))
+        assert(ark.settings.add_category("cat_a", "常规", 10))
+        assert(ark.settings.add_category("cat_b", "高级", 20))
+        assert(ark.settings.add_toggle("shared_key", "cat_a", "私有开关", "仅属 mod.alpha", {"关", "开"}, 0))
+        assert(ark.settings.add_slider("scale", "cat_b", "缩放比例", "", 0.5, 2.0, 1.0))
         alpha_action_hits = 0
         alpha_change_hits = 0
-        assert(ark.mod_settings.add_action("do_thing", "cat_b", "立即执行", "", function()
+        assert(ark.settings.add_action("do_thing", "cat_b", "立即执行", "", function()
             alpha_action_hits = alpha_action_hits + 1
         end, "测试"))
-        assert(ark.mod_settings.on_change("shared_key", function(id, opt, _f)
+        assert(ark.settings.on_change("shared_key", function(id, opt, _f)
             if id == "shared_key" then alpha_change_hits = alpha_change_hits + opt end
         end) > 0)
 
-        assert(ark.mod_settings.has_config() == true)
-        assert(ark.mod_settings.has_config("mod.alpha") == true)
-        assert(ark.mod_settings.has_config("mod.none") == false)
+        assert(ark.settings.has_config() == true)
+        assert(ark.settings.has_config("mod.alpha") == true)
+        assert(ark.settings.has_config("mod.none") == false)
     )LUA", &err));
 
     // Mod Beta uses the EXACT same item IDs ("shared_key", "scale") -> ZERO cross-mod or native collision!
     ARK_CHECK(lua.execute_script("mod.beta", 20, R"LUA(
-        assert(ark.mod_settings.add_category("main", "主配置", 10))
-        assert(ark.mod_settings.add_toggle("shared_key", "main", "Beta 开关", "", {"否", "是"}, 1))
-        assert(ark.mod_settings.add_slider("scale", "main", "Beta 缩放", "", 0.5, 2.0, 1.75))
+        assert(ark.settings.add_category("main", "主配置", 10))
+        assert(ark.settings.add_toggle("shared_key", "main", "Beta 开关", "", {"否", "是"}, 1))
+        assert(ark.settings.add_slider("scale", "main", "Beta 缩放", "", 0.5, 2.0, 1.75))
 
-        -- Mutate Alpha's native setting vs Alpha's private setting vs Beta's private setting independently
-        assert(ark.settings.set_option("shared_key", 1))
-        assert(ark.mod_settings.set_option("shared_key", 0))
-        assert(ark.mod_settings.set_option("shared_key", 1, "mod.alpha"))
-        assert(ark.mod_settings.set_float("scale", 1.25, "mod.alpha"))
+        -- Mutate Alpha's private setting vs Beta's private setting independently
+        assert(ark.settings.set_option("shared_key", 0))
+        assert(ark.settings.set_option("shared_key", 1, "mod.alpha"))
+        assert(ark.settings.set_float("scale", 1.25, "mod.alpha"))
 
-        assert(ark.settings.get_option("shared_key") == 1)
-        assert(ark.mod_settings.get_option("shared_key", "mod.alpha") == 1)
-        assert(ark.mod_settings.get_option("shared_key", "mod.beta") == 0)
-        assert(math.abs(ark.mod_settings.get_float("scale", "mod.alpha") - 1.25) < 1e-4)
-        assert(math.abs(ark.mod_settings.get_float("scale", "mod.beta") - 1.75) < 1e-4)
-        assert(ark.mod_settings.trigger_action("do_thing", "mod.alpha") == true)
+        assert(ark.settings.get_option("shared_key", "mod.alpha") == 1)
+        assert(ark.settings.get_option("shared_key", "mod.beta") == 0)
+        assert(math.abs(ark.settings.get_float("scale", "mod.alpha") - 1.25) < 1e-4)
+        assert(math.abs(ark.settings.get_float("scale", "mod.beta") - 1.75) < 1e-4)
+        assert(ark.settings.trigger_action("do_thing", "mod.alpha") == true)
     )LUA", &err));
 
     ARK_CHECK(lua.execute_script("mod.alpha", 10, R"LUA(
@@ -1184,18 +1188,18 @@ void test_separate_native_vs_mod_private_settings_ui() {
     injector.on_scene_enter("SettingsLayerV2", settings_root);
     ARK_CHECK(injector.entry_button_handle() == kInvalidNodeHandle);
 
-    // Open Mod Alpha's private 2-level config modal on MainMenuScene via Lua ark.mod_settings.open_config!
+    // Open Mod Alpha's private 2-level config modal on MainMenuScene via Lua ark.settings.open_config!
     ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
         closed_cb_hits = 0
-        local ok = ark.mod_settings.open_config("mod.alpha", )LUA" + std::to_string(menu_root) + R"LUA(, "Mod Alpha", function()
+        local ok = ark.settings.open_config("mod.alpha", )LUA" + std::to_string(menu_root) + R"LUA(, "Mod Alpha", function()
             closed_cb_hits = closed_cb_hits + 1
         end)
         assert(ok == true)
-        local is_open, active_id = ark.mod_settings.is_config_open()
+        local is_open, active_id = ark.settings.is_config_open()
         assert(is_open == true and active_id == "mod.alpha")
-        local cats = ark.mod_settings.list_categories("mod.alpha")
+        local cats = ark.settings.list_categories("mod.alpha")
         assert(#cats == 2 and cats[1].id == "cat_a" and cats[2].id == "cat_b")
-        local items_b = ark.mod_settings.list_items("mod.alpha", "cat_b")
+        local items_b = ark.settings.list_items("mod.alpha", "cat_b")
         assert(#items_b == 2)
     )LUA", &err));
     ARK_CHECK(injector.is_mod_config_open());
@@ -1333,8 +1337,8 @@ void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
                 "priority": 10
             })";
             std::ofstream(demo_dir / "main.lua") << R"LUA(
-                ark.mod_settings.add_category("general", "常规", 10)
-                ark.mod_settings.add_toggle("enabled", "general", "启用功能", "", {"关", "开"}, 1)
+                ark.settings.add_category("general", "常规", 10)
+                ark.settings.add_toggle("enabled", "general", "启用功能", "", {"关", "开"}, 1)
             )LUA";
         }
 

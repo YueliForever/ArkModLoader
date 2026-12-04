@@ -1,5 +1,5 @@
 /**
- * Standalone First-Party Live-Art Extension — Native-to-Lua Bridge (`ark.live_art.*` & `ark.anim.*`).
+ * Standalone First-Party Live-Art Extension — Native-to-Lua Bridge (`ark.live_art.*`).
  *
  * Compiles strictly against `sdk/c_api/` ONLY (zero `core/`, `runtime/`, `bindings/`, or `lua.h`).
  */
@@ -130,14 +130,11 @@ static std::vector<std::string> collect_live_art_backends(StandaloneLiveArtExten
 }
 
 bool register_live_art_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
-    const bool ok1 = idl_register_live_art(ctx, lua);
-    const bool ok2 = idl_register_anim(ctx, lua);
-    return ok1 && ok2;
+    return idl_register_live_art(ctx, lua);
 }
 
 void unregister_live_art_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     idl_unregister_live_art(ctx, lua);
-    idl_unregister_anim(ctx, lua);
 }
 
 } // namespace ark_live_art_ext

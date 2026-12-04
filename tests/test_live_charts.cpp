@@ -332,7 +332,7 @@ void test_camera_projection_logic_chart_and_hitbox_visualizer() {
                                   : fs::path("../examples/hitbox_visualizer_mod/main.lua");
     std::string err;
     ARK_CHECK(lua.execute_file("demo.hitbox_visualizer", 40, mod_path.generic_string(), &err));
-    ARK_CHECK(settings.get_float("hitbox_vis.lookahead") == 120.0f);
+    ARK_CHECK(settings.get_mod_float("demo.hitbox_visualizer", "lookahead") == 120.0f);
 
     lua.dispatch_scene_enter("GameScene", scene_root);
     lua.dispatch_frame(0.016f);
@@ -377,9 +377,8 @@ void test_camera_projection_logic_chart_and_hitbox_visualizer() {
         assert(old_scene and old_scene.hud == ark.game.get_ui_layer())
         assert(old_scene.track == ark.game.get_track_layer())
         assert(old_scene.root == ark.game.get_scene(old_scene.root).root)
-        assert(ark.Now.Name == "GameScene" and ark.Now.Root == old_scene.root)
-        assert(ark.scenes.bind("somehow", "Now"))
-        assert(ark.scenes.somehow.Root == old_scene.root)
+        local cur = assert(ark.scenes.current())
+        assert(cur.name == "GameScene" and cur.root == old_scene.root)
     )", &err));
 
     CustomNoteMetadata custom_tap;
@@ -397,7 +396,7 @@ void test_camera_projection_logic_chart_and_hitbox_visualizer() {
     note_pipeline.forget_logic_note(tap_note.data());
 
     // Toggle hitbox visualizer off -> next frame clears DrawNode vertices to 0!
-    ARK_CHECK(settings.set_option("hitbox_vis.enabled", 0));
+    ARK_CHECK(settings.set_mod_option("demo.hitbox_visualizer", "enabled", 0));
     lua.dispatch_frame(0.016f);
     ARK_CHECK(draw_n->draw_verts.empty());
 
@@ -419,10 +418,10 @@ void test_camera_projection_logic_chart_and_hitbox_visualizer() {
         assert(ark.game.get_scene(old_scene.root) == nil)
         assert(ark.game.get_scene().root ~= old_scene.root)
         assert(not ark.game.set_background("background.png", old_scene.root))
-        assert(ark.Now.Name == "GameScene" and ark.Now.Root ~= old_scene.root)
-        assert(ark.scenes.somehow.Root == ark.Now.Root)
+        local cur = assert(ark.scenes.current())
+        assert(cur.name == "GameScene" and cur.root ~= old_scene.root)
     )", &err));
-    ARK_CHECK(settings.set_option("hitbox_vis.enabled", 1));
+    ARK_CHECK(settings.set_mod_option("demo.hitbox_visualizer", "enabled", 1));
     lua.dispatch_frame(0.016f);
     auto next_draw = std::find_if(ops_raw->owned_nodes.begin(), ops_raw->owned_nodes.end(),
         [next_hud](const auto& node) { return node->parent == next_hud && node->tag == "drawnode"; });
@@ -432,13 +431,11 @@ void test_camera_projection_logic_chart_and_hitbox_visualizer() {
     gctx.detach_game_scene(next_scene.data());
     lua.dispatch_scene_enter("SongSelectScene", scene_root);
     ARK_CHECK(lua.execute_script("demo.hitbox_probe", 40, R"(
-        assert(ark.Now.Name == "SongSelect" and ark.scenes.somehow.Name == "SongSelect")
-        assert(ark.scenes.bind("somehow", "GameScene"))
-        assert(ark.scenes.somehow.Name == "GameScene" and ark.scenes.somehow.Root == nil)
+        local cur = assert(ark.scenes.current())
+        assert(cur.name == "SongSelect" and cur.valid == true)
+        assert(ark.game.get_scene() == nil)
     )", &err));
-    ARK_CHECK(lua.execute_script("demo.other", 40, "assert(ark.scenes.somehow == nil)", &err));
     lua.remove_callbacks_for_mod("demo.hitbox_probe");
-    ARK_CHECK(lua.execute_script("demo.hitbox_probe", 40, "assert(ark.scenes.somehow == nil)", &err));
     ARK_CHECK(!note_pipeline.logic_hitbox(tap_note.data()));
     bridge.cleanup_scene(next_scene.data(), false);
     bridge.cleanup_scene(scene_buf.data(), false);
@@ -600,16 +597,13 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
         assert(doc ~= nil and doc.revision == 3 and doc.audio_offset == 10)
         assert(#doc.events == 3)
 
-        -- Verify canonical GameScene.Chart properties & decoupled bpm_base vs catalog_bpm_base
-        local sc = ark.scenes.of(ark.GameScene.root)
-        assert(sc.Chart.revision == 3)
-        assert(math.abs(sc.Chart.scroll_speed - 6.0) < 0.01)
-        assert(math.abs(sc.Chart.bpm_base - 90.0) < 0.01)
-        assert(math.abs(sc.Chart.catalog_bpm_base - 180.0) < 0.01)
-        assert(math.abs(sc.Chart.current_bpm - 180.0) < 0.01)
-        -- GameScene.Chart.artist MUST stay read-only!
-        local ok_ro = pcall(function() sc.Chart.artist = "nope" end)
-        assert(not ok_ro)
+        -- Verify decoupled scroll timing state via ark.game.get_scroll_speed() & ark.game.get_scene()
+        local gsc = assert(ark.game.get_scene())
+        assert(gsc.chart.bpm_base == 180.0)
+        local spd, factor, raw_bpm = ark.game.get_scroll_speed()
+        assert(math.abs(spd - 6.0) < 0.01)
+        assert(math.abs(raw_bpm - 180.0) < 0.01)
+        assert(factor > 0)
 
         -- Add a tap note with optimistic concurrency check
         local ok1, r1 = ark.game.add_note({ type = "tap", time_ms = 3200, lane = 4 }, { expected_revision = rev0 })
@@ -636,40 +630,43 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
                                     x1 = 0.0, x2 = 1.0, y1 = 1.0, y2 = 1.0,
                                     easing = "s", color = 0, fx = "none", is_skyline = true,
                                     arctaps = { 4500 } } }
-        }, { expected_revision = 4, root = sc.root })
+        }, { expected_revision = 4, root = gsc.root })
         assert(ok2 and r2 == 5)
         local doc2 = ark.game.get_chart_doc()
         assert(doc2.audio_offset == 42 and #doc2.events == 5)
         assert(doc2.events[4].time_ms == 3250 and doc2.events[4].lane == 3)
         assert(doc2.events[5].type == "arc" and doc2.events[5].is_skyline == true and doc2.events[5].arctaps[1] == 4500)
 
-        -- Write decoupled scroll_speed & clear bpm_base override via SceneHandle.Chart
-        sc.Chart.bpm_base = nil
-        sc.Chart.scroll_speed = 5.5
+        -- Write decoupled scroll_speed & clear bpm_base override via direct ark.game.* API
+        assert(ark.game.set_bpm_base(nil))
+        assert(ark.game.set_scroll_speed(5.5))
         assert(ark.game.get_chart_revision() == 7)
-        assert(math.abs(sc.Chart.bpm_base - 180.0) < 0.01)
-        assert(math.abs(sc.Chart.scroll_speed - 5.5) < 0.01)
+        local gsc2 = assert(ark.game.get_scene())
+        assert(math.abs(gsc2.chart.bpm_base - 180.0) < 0.01)
+        local spd2 = ark.game.get_scroll_speed()
+        assert(math.abs(spd2 - 5.5) < 0.01)
 
         -- Replace whole AFF text cleanly
         local ok3, r3 = ark.game.apply_chart_aff("AudioOffset:0\n-\ntiming(0,200.00,4.00);\n(500,1);\n", { expected_revision = 7 })
         assert(ok3 and r3 == 8)
         assert(#ark.game.get_chart_doc().events == 2)
 
-        -- Save handle for stale post-exit test
-        _G.saved_chart = sc.Chart
+        -- Save root handle for stale post-exit test
+        _G.saved_root = gsc.root
     )LUA";
     ARK_CHECK(lua.execute_script("m23_mod", 10, lua_m23, &err));
     ARK_CHECK(swap_count == 5); // add_note + edit_chart + clear bpm_base + scroll_speed + apply_chart_aff
     ARK_CHECK(std::fabs(last_swapped_speed - 5.5f) < 1e-4f);
     ARK_CHECK(last_swapped_aff.find("timing(0,200.00,4.00);") != std::string::npos);
 
-    // 3. Stale SceneHandle.Chart write MUST fail explicitly after GameScene exits!
+    // 3. Stale GameScene root write MUST fail explicitly after GameScene exits!
     lua.dispatch_scene_exit("GameScene", gs_root);
     gctx.detach_game_scene(scene_buf.data());
+    bridge.cleanup_scene(scene_buf.data(), false);
     ARK_CHECK(lua.execute_script("m23_mod", 10, R"LUA(
-        assert(_G.saved_chart.valid == false)
-        local ok_stale, err_stale = pcall(function() _G.saved_chart.scroll_speed = 3.0 end)
-        assert(not ok_stale and tostring(err_stale):find("stale scene handle") ~= nil)
+        assert(ark.game.get_scene(_G.saved_root) == nil)
+        local ok_stale, err_stale = ark.game.set_scroll_speed(3.0, { root = _G.saved_root })
+        assert(not ok_stale and tostring(err_stale):find("Stale") ~= nil)
     )LUA", &err));
 
     // 4. Verify all 13 M2.3 direct-call hot-rebuild 16-byte signatures against clean libcocos2dcpp.so!

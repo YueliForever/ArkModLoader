@@ -172,45 +172,6 @@ static bool lua_modes_set_modifier_config(ArkLuaCallContext* call, const char*,
     return true;
 }
 
-namespace {
-
-bool course_scene_active_root(uint64_t* out_root, void* ud) {
-    auto* ext = static_cast<StandaloneModesExtension*>(ud);
-    if (!ext || !out_root || !ext->is_course_scene_active()) return false;
-    *out_root = ext->active_course_root();
-    return true;
-}
-
-bool course_scene_read(ArkLuaCallContext* call, const char* member_c, const char* key_c, void* ud) {
-    auto* ext = static_cast<StandaloneModesExtension*>(ud);
-    if (!ext || !ext->lua_bridge() || !member_c || !key_c) return false;
-    const auto* lua = ext->lua_bridge();
-    const std::string_view member(member_c), key(key_c);
-
-    if (member == "Selection") {
-        if (key == "active")    { idl_bridge::push_bool(lua, call, ext->is_course_scene_active()); return true; }
-        if (key == "course_id") { idl_bridge::push_str(lua, call, ext->selected_course_id()); return true; }
-    } else if (member == "List") {
-        if (key == "course_count")          { idl_bridge::push_int(lua, call, static_cast<int64_t>(ext->list_courses().size())); return true; }
-        if (key == "active_modifier_count") { idl_bridge::push_int(lua, call, static_cast<int64_t>(ext->active_modifier_ids().size())); return true; }
-    } else if (member == "Presentation") {
-        const auto pr = ext->presentation_state();
-        if (key == "active")             { idl_bridge::push_bool(lua, call, pr.active); return true; }
-        if (key == "native_ui_hidden")   { idl_bridge::push_bool(lua, call, pr.native_ui_hidden); return true; }
-        if (key == "visible_courses")    { idl_bridge::push_int(lua, call, static_cast<int64_t>(pr.visible_course_count)); return true; }
-        if (key == "selected_course_id") { idl_bridge::push_str(lua, call, pr.selected_course_id); return true; }
-        if (key == "root")               { idl_bridge::push_int(lua, call, static_cast<int64_t>(pr.root_node)); return true; }
-    }
-    return false;
-}
-
-bool course_scene_set_hidden(bool hidden, void* ud) {
-    auto* ext = static_cast<StandaloneModesExtension*>(ud);
-    return ext && ext->set_native_course_ui_hidden(hidden);
-}
-
-} // namespace
-
 void push_string_array_arg(ArkLuaCallContext* call, const ArkHostLuaBridgeAPI* lua, const std::vector<std::string>& items) {
     if (!call || !lua || !lua->lua_push_result) return;
     idl_bridge::push_table(lua, call, idl_bridge::encode_string_array(lua, call, items));
@@ -223,20 +184,12 @@ void push_course_run_arg(ArkLuaCallContext* call, const ArkHostLuaBridgeAPI* lua
 
 bool register_modes_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua, StandaloneModesExtension* ext) {
     if (!ctx || !lua || !ext || !lua->register_lua_namespace) return false;
-    if (lua->register_lua_scene_role) {
-        const ArkNativeLuaSceneRoleSpec role_spec{
-            "CourseSelect", false, {0, 0, 0, 0, 0, 0, 0},
-            &course_scene_active_root, &course_scene_read, &course_scene_set_hidden, ext,
-        };
-        (void)lua->register_lua_scene_role(ctx, &role_spec);
-    }
     return idl_register_modes(ctx, lua);
 }
 
 void unregister_modes_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (!ctx || !lua) return;
     idl_unregister_modes(ctx, lua);
-    if (lua->unregister_lua_scene_role) (void)lua->unregister_lua_scene_role(ctx, "CourseSelect");
 }
 
 } // namespace ark_modes_ext

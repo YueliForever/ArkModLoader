@@ -157,16 +157,15 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
         assert(type(ark.ui) == "table")
         assert(type(ark.ui.tree) == "table")
         assert(type(ark.ui.csb) == "table")
-        assert(type(ark.GameScene) == "table")
         assert(type(ark.scenes) == "table")
+        assert(ark.GameScene == nil and ark.Now == nil and ark.mods == nil and ark.mod_settings == nil)
         assert(getmetatable(ark) == "ark_readonly")
         assert(getmetatable(ark.storage) == "ark_readonly")
-        assert(getmetatable(ark.GameScene) == "ark_readonly")
         assert(getmetatable(ark.scenes) == "ark_readonly")
 
         local seen = {}
         for k, _ in pairs(ark) do seen[k] = true end
-        assert(seen.vfs and seen.storage and seen.ipc and seen.GameScene and seen.scenes and seen.Now)
+        assert(seen.vfs and seen.storage and seen.ipc and seen.scenes and seen.dispatch)
 
         -- pairs() must never leak a mutable backing table as its state return value
         local _, state = pairs(ark)
@@ -177,19 +176,16 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
         assert(not pcall(function() ark.evil = 1 end))
         assert(not pcall(function() ark.storage.set = function() end end))
         assert(not pcall(function() ark.ui.tree.dump = 1 end))
-        assert(not pcall(function() ark.GameScene.foo = 1 end))
-        assert(not pcall(function() ark.scenes.bind = 1 end))
+        assert(not pcall(function() ark.scenes.current = 1 end))
 
         assert(not pcall(rawset, ark, "evil", 1))
         assert(not pcall(rawset, ark.storage, "set", 1))
         assert(not pcall(rawset, ark.ui.tree, "dump", 1))
-        assert(not pcall(rawset, ark.GameScene, "foo", 1))
-        assert(not pcall(rawset, ark.GameScene.HUD, "title", "hack"))
-        assert(not pcall(rawset, ark.scenes, "bind", 1))
+        assert(not pcall(rawset, ark.scenes, "current", 1))
 
         assert(not pcall(setmetatable, ark, {}))
         assert(not pcall(setmetatable, ark.storage, {}))
-        assert(not pcall(setmetatable, ark.GameScene, {}))
+        assert(not pcall(setmetatable, ark.scenes, {}))
 
         -- Normal user tables still support rawset cleanly
         local user_tbl = {}
@@ -197,48 +193,37 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
         assert(user_tbl.k == 99)
     )LUA", &err));
 
-    // 3. Confused-deputy defense via ark.mods.export / ark.mods.require
+    // 3. Confused-deputy defense via ark.dispatch.register / ark.dispatch.call
     //    AND coroutine privilege-escalation defense
     ARK_CHECK(lua.execute_script("mod.unpriv", 10, R"LUA(
-        ark.mods.export("helper", {
-            try_ipc = function()
-                return ark.ipc.start_server(0)
-            end,
-            write_secret = function(k, v)
-                return ark.storage.set(k, v)
-            end,
-            bind_alias = function()
-                assert(ark.scenes.bind("my_game", "GameScene") == true)
-                return ark.scenes.my_game
-            end,
-            make_coro = function()
-                return coroutine.create(function()
-                    coroutine.yield("ready")
-                    local ok, ierr = ark.ipc.start_server(0)
-                    ark.storage.set("coro_mark", "from_unpriv_coro")
-                    return ok, ierr
-                end)
-            end,
-        }, "1.0.0")
+        assert(ark.dispatch.register("mod.unpriv:try_ipc", function()
+            local ok, ierr = ark.ipc.start_server(0)
+            return { ok = ok, err = tostring(ierr) }
+        end))
+        assert(ark.dispatch.register("mod.unpriv:write_secret", function(req)
+            return { ok = ark.storage.set(req.k, req.v) }
+        end))
+        local co = coroutine.create(function()
+            coroutine.yield("ready")
+            local ok, ierr = ark.ipc.start_server(0)
+            ark.storage.set("coro_mark", "from_unpriv_coro")
+            return ok, ierr
+        end)
+        assert(ark.dispatch.register("mod.unpriv:step_coro", function()
+            local r, v1, v2 = coroutine.resume(co)
+            return { resumed = r, v1 = v1, v2 = tostring(v2) }
+        end))
     )LUA", &err));
 
     ARK_CHECK(lua.execute_script("mod.priv", 20, R"LUA(
-        local helper, rerr = ark.mods.require("mod.unpriv:helper")
-        assert(helper ~= nil, tostring(rerr))
-        _G.cached_write = helper.write_secret
+        -- Direct call into unprivileged mod's RPC handler from privileged mod MUST still run as mod.unpriv!
+        local ipc_res = assert(ark.dispatch.call("mod.unpriv:try_ipc", {}))
+        assert(ipc_res.ok == false, "confused-deputy IPC call must be denied")
+        assert(ipc_res.err:find("ARK_CAP_LOCAL_IPC") ~= nil or ipc_res.err:find("capability") ~= nil or #ipc_res.err > 0)
 
-        -- Direct call into unprivileged mod's helper from privileged mod MUST still run as mod.unpriv!
-        local ipc_ok, ipc_err = helper.try_ipc()
-        assert(ipc_ok == false, "confused-deputy IPC call must be denied")
-        assert(tostring(ipc_err):find("ARK_CAP_LOCAL_IPC") ~= nil or tostring(ipc_err):find("capability") ~= nil or #tostring(ipc_err) > 0)
-
-        -- Storage write from unprivileged helper goes to mod.unpriv's namespace, NOT mod.priv's
-        assert(helper.write_secret("origin", "from_unpriv") == true)
-
-        -- Scene alias bound inside mod.unpriv's helper is scoped to mod.unpriv, invisible in mod.priv
-        local aliased = helper.bind_alias()
-        assert(aliased ~= nil and aliased.name == "GameScene")
-        assert(ark.scenes.my_game == nil)
+        -- Storage write from unprivileged handler goes to mod.unpriv's namespace, NOT mod.priv's
+        local wres = assert(ark.dispatch.call("mod.unpriv:write_secret", { k = "origin", v = "from_unpriv" }))
+        assert(wres.ok == true)
 
         -- Meanwhile mod.priv itself CAN start & stop the IPC server with its own upvalue identity
         local own_ok, own_port = ark.ipc.start_server(0)
@@ -246,17 +231,16 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
         assert(ark.ipc.stop_server() == true)
 
         -- Coroutine privilege-escalation test: resume unpriv coroutine inside priv's frame callback
-        local co = helper.make_coro()
-        local r1, v1 = coroutine.resume(co)
-        assert(r1 == true and v1 == "ready")
+        local r1 = assert(ark.dispatch.call("mod.unpriv:step_coro", {}))
+        assert(r1.resumed == true and r1.v1 == "ready")
         _G.coro_done = false
         ark.events.on_frame(function()
             if not _G.coro_done then
                 _G.coro_done = true
-                local r2, c_ok, c_err = coroutine.resume(co)
-                assert(r2 == true, tostring(c_ok))
-                assert(c_ok == false, "coroutine resume in privileged callback must NOT elevate privileges")
-                assert(c_err ~= nil)
+                local r2 = assert(ark.dispatch.call("mod.unpriv:step_coro", {}))
+                assert(r2.resumed == true)
+                assert(r2.v1 == false, "coroutine resume in privileged callback must NOT elevate privileges")
+                assert(r2.v2 ~= nil)
             end
         end)
     )LUA", &err));
@@ -271,13 +255,13 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     ARK_CHECK(storage.get_string("mod.unpriv", "coro_mark") == std::optional<std::string>("from_unpriv_coro"));
     ARK_CHECK(!storage.get_string("mod.priv", "coro_mark").has_value());
 
-    // 4. Unloading mod.unpriv wipes its _ENV without breaking cached closures (no UAF) or mod.priv
+    // 4. Unloading mod.unpriv automatically unregisters its dispatch endpoints cleanly
     lua.remove_callbacks_for_mod("mod.unpriv");
     ARK_CHECK(lua.execute_script("mod.priv", 20, R"LUA(
-        -- Calling retained closure from unloaded mod.unpriv must remain memory-safe and keep mod.unpriv identity
-        assert(_G.cached_write("post_unload", "still_unpriv") == true)
+        local res, derr = ark.dispatch.call("mod.unpriv:write_secret", { k = "post_unload", v = "should_fail" })
+        assert(res == nil and derr == "handler_not_found")
     )LUA", &err));
-    ARK_CHECK(storage.get_string("mod.unpriv", "post_unload") == std::optional<std::string>("still_unpriv"));
+    ARK_CHECK(!storage.get_string("mod.unpriv", "post_unload").has_value());
     ARK_CHECK(!storage.get_string("mod.priv", "post_unload").has_value());
 
     ipc.stop_server();
@@ -312,9 +296,9 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     write_text(mods_dir / "lib.core" / "main.lua", R"LUA(
         local n = (ark.storage.get_num("boots") or 0) + 1
         ark.storage.set_num("boots", n)
-        ark.mods.export("api", {
-            version = function() return "v1" end,
-        }, "1.0.0")
+        assert(ark.dispatch.register("lib.core:version", function()
+            return "v1"
+        end))
     )LUA");
 
     write_text(mods_dir / "app.hud" / "mod.json",
@@ -322,8 +306,8 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     write_text(mods_dir / "app.hud" / "main.lua", R"LUA(
         local n = (ark.storage.get_num("boots") or 0) + 1
         ark.storage.set_num("boots", n)
-        local core_api = assert(ark.mods.require("lib.core:api"))
-        ark.storage.set("seen_core_ver", core_api.version())
+        local ver = assert(ark.dispatch.call("lib.core:version", {}))
+        ark.storage.set("seen_core_ver", ver)
     )LUA");
 
     write_text(mods_dir / "demo.unrelated" / "mod.json",
@@ -407,9 +391,9 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     write_text(mods_dir / "lib.core" / "main.lua", R"LUA(
         local n = (ark.storage.get_num("boots") or 0) + 1
         ark.storage.set_num("boots", n)
-        ark.mods.export("api", {
-            version = function() return "v2" end,
-        }, "1.0.0")
+        assert(ark.dispatch.register("lib.core:version", function()
+            return "v2"
+        end))
     )LUA");
     ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
         assert(ark.manager.vm_memory_bytes() > 0)
@@ -439,7 +423,7 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     write_text(mods_dir / "lib.core" / "main.lua", R"LUA(
         local n = (ark.storage.get_num("boots") or 0) + 1
         ark.storage.set_num("boots", n)
-        ark.mods.export("api", { version = function() return "v3" end }, "1.0.0")
+        assert(ark.dispatch.register("lib.core:version", function() return "v3" end))
     )LUA");
     ARK_CHECK(mgr.set_mod_enabled("lib.core", true));
     ARK_CHECK(!cg.is_quarantined("lib.core"));
@@ -1223,7 +1207,7 @@ void test_per_mod_resource_accounting_and_crash_attribution() {
         LuaScriptHost host(std::move(cfg));
         lua_bind::register_root(host);
         lua_bind::register_events(host);
-        lua_bind::register_mods(host);
+        lua_bind::register_json(host);
         lua_bind::register_manager(host);
         host.set_manager_bindings(nullptr, &cg);
 
@@ -1239,10 +1223,11 @@ void test_per_mod_resource_accounting_and_crash_attribution() {
                     end
                     stash[#stash + 1] = t
                 end)
-                ark.mods.on_event("m89.ping", function(topic, sender, payload)
+                assert(ark.dispatch.register("mod.heavy:ping", function(payload)
                     local tmp = {}
-                    for i = 1, 100 do tmp[i] = payload .. tostring(i) end
-                end)
+                    for i = 1, 100 do tmp[i] = tostring(payload) .. tostring(i) end
+                    return { n = #tmp }
+                end))
             )lua",
             &err));
 
@@ -1253,7 +1238,7 @@ void test_per_mod_resource_accounting_and_crash_attribution() {
                 ark.events.on_frame(function(dt)
                     count = count + 1
                     if count == 1 then
-                        ark.mods.emit("m89.ping", "hello")
+                        ark.dispatch.call("mod.heavy:ping", "hello")
                     end
                 end)
             )lua",
@@ -1408,8 +1393,6 @@ void test_lua_script_host_component_decomposition() {
         ARK_CHECK(lua.execute_script(
             "mod.owner_a", 10,
             R"lua(
-                ark.scenes.bind("mm", "MainMenu")
-                assert(ark.scenes.mm.name == "MainMenu")
                 local tid = ark.scenes.register_type("overlay", {
                     description = "M10.6 test overlay",
                     objects = { Panel = { label = "init" } },
@@ -1420,31 +1403,26 @@ void test_lua_script_host_component_decomposition() {
                 assert(tid == "mod.owner_a:overlay")
                 local sc = ark.scenes.open("overlay")
                 assert(sc ~= nil and sc.valid == true and sc.Panel.label == "init")
-                ark.mods.export("svc", { ping = function() return "pong" end }, "1.2.0")
-                _G.sub_id = ark.mods.on_event("m106.topic", function(t, sender, data)
-                    _G.last_msg = sender .. ":" .. data
-                end)
+                assert(ark.dispatch.register("mod.owner_a:ping", function(req)
+                    _G.last_msg = "mod.owner_b:" .. tostring(req.msg)
+                    return "pong"
+                end))
             )lua",
             &err));
 
         ARK_CHECK(lua.scenes().has_custom_type("mod.owner_a:overlay"));
         ARK_CHECK(lua.scenes().latest_active_custom_root("mod.owner_a:overlay").has_value());
-        ARK_CHECK(lua.scenes().resolve_alias("mod.owner_a", "mm") == "MainMenu");
-        ARK_CHECK(lua.mod_interop().has_exported_api("mod.owner_a:svc"));
-        ARK_CHECK(lua.mod_interop().has_exported_apis_for_owner("mod.owner_a"));
 
         lua.dispatch_frame(0.016f);
         auto lbl = lua.eval_repl("mod.owner_a", "ark.scenes.current().Panel.label");
         ARK_CHECK(lbl.ok && lbl.result == "ticked");
 
-        // Mod B consumes Mod A's exported API and emits ModBus event
+        // Mod B consumes Mod A's dispatch RPC endpoint and registers its own
         ARK_CHECK(lua.execute_script(
             "mod.owner_b", 20,
             R"lua(
-                local svc = ark.mods.require("mod.owner_a:svc", "1.0.0")
-                assert(svc and svc.ping() == "pong")
-                assert(ark.mods.emit("m106.topic", "hello") == 1)
-                ark.mods.export("keep", { v = 7 }, "1.0.0")
+                assert(ark.dispatch.call("mod.owner_a:ping", { msg = "hello" }) == "pong")
+                assert(ark.dispatch.register("mod.owner_b:keep", function() return 7 end))
             )lua",
             &err));
         auto msg = lua.eval_repl("mod.owner_a", "last_msg");
@@ -1468,15 +1446,18 @@ void test_lua_script_host_component_decomposition() {
         ARK_CHECK(lua.vm().memory_bytes() > 0);
         ARK_CHECK(lua.mod_metrics("mod.dbg").has_value());
 
-        // Pruning mod.owner_a cleans up its scenes, aliases, exported APIs & subscriptions
-        // while keeping mod.owner_b intact!
+        // Pruning mod.owner_a cleans up its scenes & dispatch endpoints while keeping mod.owner_b intact!
         lua.remove_callbacks_for_mod("mod.owner_a");
         ARK_CHECK(!lua.scenes().has_custom_type("mod.owner_a:overlay"));
         ARK_CHECK(!lua.scenes().latest_active_custom_root("mod.owner_a:overlay").has_value());
-        ARK_CHECK(!lua.scenes().resolve_alias("mod.owner_a", "mm").has_value());
-        ARK_CHECK(!lua.mod_interop().has_exported_api("mod.owner_a:svc"));
-        ARK_CHECK(lua.mod_interop().has_exported_api("mod.owner_b:keep"));
-        ARK_CHECK(bus.publish("mod.owner_b", "m106.topic", "after_prune") == 0);
+        ARK_CHECK(lua.execute_script(
+            "mod.owner_b", 20,
+            R"lua(
+                local r, derr = ark.dispatch.call("mod.owner_a:ping", { msg = "x" })
+                assert(r == nil and derr == "handler_not_found")
+                assert(ark.dispatch.call("mod.owner_b:keep", {}) == 7)
+            )lua",
+            &err));
 
         // reset_vm() preserves configured breakpoints while clearing active state & rotating token
         const auto old_tok = lua.vm_token();
@@ -1484,7 +1465,8 @@ void test_lua_script_host_component_decomposition() {
         ARK_CHECK(lua.vm_token() != old_tok);
         ARK_CHECK(!lua.last_debug_stop().has_value());
         ARK_CHECK(lua.list_debug_breakpoints().count("mod.dbg") == 1);
-        ARK_CHECK(!lua.mod_interop().has_exported_api("mod.owner_b:keep"));
+        std::string resp;
+        ARK_CHECK(bus.call_dispatch("mod.owner_b:keep", 0, "{}", resp) == ARK_DISPATCH_NOT_FOUND);
         ARK_CHECK(lua.mod_env_count() == 0);
     }
 }

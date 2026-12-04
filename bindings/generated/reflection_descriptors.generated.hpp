@@ -115,11 +115,36 @@ inline constexpr std::array<VirtualSlot, 0> kSlots3{{
 }};
 inline constexpr std::array<Field, 0> kFields3{{
 }};
-inline constexpr std::array<Class, 4> kClasses{{
+inline constexpr std::array<const char*, 2> kBases4{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
+inline constexpr std::array<VirtualSlot, 0> kSlots4{{
+}};
+inline constexpr std::array<Field, 1> kFields4{{
+    {"selectedDifficulty", "int32", "SongSelectSeams.SelectedDifficultyOffset", "", Access::ReadOnly, resolve_offset},
+}};
+inline constexpr std::array<const char*, 2> kBases5{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
+inline constexpr std::array<VirtualSlot, 0> kSlots5{{
+}};
+inline constexpr std::array<Field, 0> kFields5{{
+}};
+inline constexpr std::array<const char*, 2> kBases6{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
+inline constexpr std::array<VirtualSlot, 0> kSlots6{{
+}};
+inline constexpr std::array<Field, 0> kFields6{{
+}};
+inline constexpr std::array<const char*, 2> kBases7{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
+inline constexpr std::array<VirtualSlot, 0> kSlots7{{
+}};
+inline constexpr std::array<Field, 0> kFields7{{
+}};
+inline constexpr std::array<Class, 8> kClasses{{
     {279844598u, "cocos2d::Ref", "N7cocos2d3RefE", "", Access::ReadOnly, kBases0, kSlots0, kFields0},
     {3968553630u, "cocos2d::Node", "N7cocos2d4NodeE", "CocosNodeSlots.ExpectedSlotCount", Access::ReadWriteOffline, kBases1, kSlots1, kFields1},
     {3330186341u, "GameScene", "GameScene", "GameplaySeams.GameSceneExpectedSlots", Access::ReadWriteOffline, kBases2, kSlots2, kFields2},
     {598122073u, "SettingsLayerV2", "SettingsLayerV2", "", Access::ReadOnly, kBases3, kSlots3, kFields3},
+    {3775196612u, "SongSelectScene", "SongSelectScene", "", Access::ReadOnly, kBases4, kSlots4, kFields4},
+    {3192048710u, "SelectedSongLayer", "SelectedSongLayer", "", Access::ReadOnly, kBases5, kSlots5, kFields5},
+    {755013765u, "PartnerSelectDialog", "PartnerSelectDialog", "", Access::ReadOnly, kBases6, kSlots6, kFields6},
+    {501674918u, "PartnerSelectExpandedViewLayer", "PartnerSelectExpandedViewLayer", "", Access::ReadOnly, kBases7, kSlots7, kFields7},
 }};
 
 } // namespace ark::bindings::reflection

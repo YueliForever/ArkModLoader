@@ -6,14 +6,14 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `475` (`210` mapped to Lua = **44.2%**; `265` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `794` (`182` mapped directly to C-ABI = **22.9%**; `612` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `487` (`217` mapped to Lua = **44.6%**; `270` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `760` (`187` mapped directly to C-ABI = **24.6%**; `573` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
 | Domain | C-ABI Table | C Methods | C→Lua Mapped | Lua Functions | Lua→C Mapped |
 |---|---|---:|---:|---:|---:|
-| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 5 | 84 | 20 |
+| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 3 | 75 | 18 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
 | [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 16 | 0 | 0 | 0 |
@@ -21,18 +21,18 @@
 | [`host_binding_meta`](../sdk/idl/host_binding_meta.yaml) | `ArkHostBindingMetaAPI` | 2 | 0 | 0 | 0 |
 | [`host_lua_bridge`](../sdk/idl/host_lua_bridge.yaml) | `ArkHostLuaBridgeAPI` | 19 | 0 | 0 | 0 |
 | [`capabilities`](../sdk/idl/capabilities.yaml) | `ArkCapabilitiesAPI` | 8 | 0 | 0 | 0 |
-| [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 28 | 19 | 80 | 16 |
+| [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 86 | 19 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 16 | 8 | 0 | 0 |
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 21 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 19 | 11 | 34 | 11 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 18 | 6 | 14 | 6 |
-| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 65 | 38 | 178 | 28 |
+| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 70 | 42 | 159 | 31 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 25 | 15 | 39 | 15 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 20 | 6 |
 | [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 55 | 8 | 0 | 0 |
-| [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 30 | 3 |
-| [`partners`](../sdk/idl/partners.yaml) | `ArkPartnerSkillAPI` | 11 | 8 | 15 | 8 |
+| [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 15 | 3 |
+| [`partners`](../sdk/idl/partners.yaml) | `ArkPartnerSkillAPI` | 14 | 9 | 19 | 9 |
 | [`story_vn`](../sdk/idl/story_vn.yaml) | `ArkStoryVnAPI` | 12 | 5 | 62 | 5 |
 | [`modes`](../sdk/idl/modes.yaml) | `ArkModesAPI` | 14 | 7 | 33 | 7 |
 | [`replay`](../sdk/idl/replay.yaml) | `ArkReplayAPI` | 18 | 17 | 27 | 17 |
@@ -40,15 +40,15 @@
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 6 | 6 | 6 | 6 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
 | [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
-| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 99 | 5 |
+| [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 98 | 5 |
 
 ## Domain Breakdown
 
 ### Domain: `core` — Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
 
-- **C-ABI Table**: `ArkEventV2API` (5/27 methods mapped to Lua)
-  - Native/C-only (22): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `import_mod_api`, `unexport_mod_api`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
-- **Lua Functions**: 20/84 mapped directly to C-ABI methods
+- **C-ABI Table**: `ArkEventV2API` (3/27 methods mapped to Lua)
+  - Native/C-only (24): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `export_mod_api`, `import_mod_api`, `unexport_mod_api`, `publish_mod_event`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
+- **Lua Functions**: 18/75 mapped directly to C-ABI methods
 
 ### Domain: `host_vfs` — Layered Host Virtual File System Overlay Service (ark:vfs)
 
@@ -87,9 +87,9 @@
 
 ### Domain: `gameplay` — Gameplay State Snapshot, Telemetry, Timing, Custom Note Pipeline & Anomalies
 
-- **C-ABI Table**: `ArkGameplayAPI` (19/28 methods mapped to Lua)
+- **C-ABI Table**: `ArkGameplayAPI` (23/32 methods mapped to Lua)
   - Native/C-only (9): `unsubscribe_note_judged`, `latch_chart_not_saved`, `get_telemetry_elapsed_ms`, `is_isolation_inline_hooks_installed`, `launch_song_ex`, `get_selected_partner`, `get_gauge_context`, `set_next_launch_gauge_override`, `clear_gauge_override`
-- **Lua Functions**: 16/80 mapped directly to C-ABI methods
+- **Lua Functions**: 19/86 mapped directly to C-ABI methods
 
 ### Domain: `geometry` — 3D Camera Projection, Tilted Track Lanes, Meshes & Custom Note Types
 
@@ -116,9 +116,9 @@
 
 ### Domain: `ui_tree` — Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 
-- **C-ABI Table**: `ArkUiTreeAPI` (38/65 methods mapped to Lua)
-  - Native/C-only (27): `is_csb_hook_installed`, `get_running_scene`, `inspect_node`, `find_by_path`, `find_by_tag`, `find_by_rtti`, `reparent_node`, `create_node`, `unregister_csb_callback`, `unregister_mod`, `set_handle_position`, `create_container_handle`, `is_handle_visible`, `set_handle_skew`, `set_handle_transform_3d`, `get_handle_children`, `raw_node_of`, `owner_scene_of`, `wrap_mod_node`, `wrap_borrowed_node`, `add_child_raw`, `start_tween`, `cancel_tween`, `fx_fade`, `fx_move`, `get_or_create_field_blob`, `erase_field_blob`
-- **Lua Functions**: 28/178 mapped directly to C-ABI methods
+- **C-ABI Table**: `ArkUiTreeAPI` (42/70 methods mapped to Lua)
+  - Native/C-only (28): `is_csb_hook_installed`, `get_running_scene`, `inspect_node`, `find_by_path`, `find_by_tag`, `find_by_rtti`, `reparent_node`, `create_node`, `unregister_csb_callback`, `unregister_mod`, `set_handle_position`, `create_container_handle`, `is_handle_visible`, `set_handle_skew`, `set_handle_transform_3d`, `get_handle_children`, `raw_node_of`, `owner_scene_of`, `wrap_mod_node`, `wrap_borrowed_node`, `add_child_raw`, `start_tween`, `cancel_tween`, `fx_fade`, `fx_move`, `get_or_create_field_blob`, `erase_field_blob`, `get_handle_text`
+- **Lua Functions**: 31/159 mapped directly to C-ABI methods
 
 ### Domain: `graphics_media` — GLSL Shaders, Framebuffer Passes, Video & SpecialScene Timeline
 
@@ -147,13 +147,13 @@
 
 - **C-ABI Table**: `ArkLiveArtAPI` (7/11 methods mapped to Lua)
   - Native/C-only (4): `create_sprite_3d`, `register_backend`, `unregister_backend`, `unregister_mod`
-- **Lua Functions**: 3/30 mapped directly to C-ABI methods
+- **Lua Functions**: 3/15 mapped directly to C-ABI methods
 
 ### Domain: `partners` — Custom Partners & Polymorphic CharacterAbility Skill Engine
 
-- **C-ABI Table**: `ArkPartnerSkillAPI` (8/11 methods mapped to Lua)
-  - Native/C-only (3): `register_custom_partner`, `unregister_custom_partner`, `unregister_mod`
-- **Lua Functions**: 8/15 mapped directly to C-ABI methods
+- **C-ABI Table**: `ArkPartnerSkillAPI` (9/14 methods mapped to Lua)
+  - Native/C-only (5): `register_custom_partner`, `unregister_custom_partner`, `unregister_mod`, `get_display_override`, `get_selected_custom_display`
+- **Lua Functions**: 9/19 mapped directly to C-ABI methods
 
 ### Domain: `story_vn` — Story Mode, VNScene Extensions & Offline World Mode
 
@@ -197,4 +197,4 @@
 ### Domain: `lua_services` — Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)
 
 - **C-ABI Table**: *(Lua-primary kernel services — no C-ABI ModBus table yet)*
-- **Lua Functions**: 5/99 mapped directly to C-ABI methods
+- **Lua Functions**: 5/98 mapped directly to C-ABI methods

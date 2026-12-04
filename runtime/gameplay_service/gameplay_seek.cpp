@@ -687,7 +687,7 @@ int32_t GameplayContext::compute_segment_lead_start_ms(int32_t start_ms,
                                                        int32_t lead_real_ms,
                                                        float clock_rate,
                                                        int32_t min_allowed_ms) noexcept {
-    const float rate = std::isfinite(clock_rate) ? std::clamp(clock_rate, 0.25f, 2.0f) : 1.0f;
+    const float rate = std::isfinite(clock_rate) ? std::clamp(clock_rate, 0.25f, 2.50f) : 1.0f;
     const int32_t clamped_lead = std::clamp(lead_real_ms, 0, 15000);
     const int64_t lead_chart_ms = static_cast<int64_t>(std::llround(static_cast<double>(clamped_lead) * rate));
     const int64_t raw_target = static_cast<int64_t>(start_ms) - lead_chart_ms;
@@ -698,6 +698,10 @@ int32_t GameplayContext::compute_segment_lead_start_ms(int32_t start_ms,
 bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions opts) {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): requires ARK_SANDBOX_OFFLINE");
+        return false;
+    }
+    if (opts.strict_end_ms.has_value() && *opts.strict_end_ms < start_ms) {
+        if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): strict_end_ms < start_ms");
         return false;
     }
 
@@ -720,8 +724,27 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
         return false;
     }
-    if (opts.suppress_until_start && timing_) {
-        (void)timing_->set_note_hide_before_ms(start_ms);
+    if (timing_) {
+        (void)timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min());
+        (void)timing_->set_note_hide_after_ms(opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max()));
+        if (opts.suppress_until_start || opts.strict_end_ms.has_value()) {
+            void* lc = gm.logic_chart().raw();
+            if (!lc) lc = sv.logic_chart().raw();
+            if (lc) {
+                timing_->apply_note_cutoff_to_logic_chart(lc);
+            }
+            if (auto notes = collect_chart_notes(gm.raw())) {
+                for (void* n : *notes) {
+                    if (!n) continue;
+                    const bindings::LogicNoteView nv(n, b);
+                    if (nv.judged_flag() != 0 && nv.group_hidden() != 0) {
+                        if (const auto rn = nv.render_note()) {
+                            rn.set_visible_field(false);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (opts.freeze_enwiden) {
@@ -795,6 +818,198 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
         isolator_->mark_session_modified("prepare_segment");
     }
     return true;
+}
+
+PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeekRequest& req) {
+    PreviewSeekResult res{};
+    const auto elig = get_eligibility();
+    res.scene_generation = elig.scene_generation;
+    res.chart_revision = elig.chart_revision;
+    res.preview_id = req.preview_id;
+
+    if (!elig.active) {
+        res.error_code = "inactive";
+        res.error = "No active GameScene";
+        return res;
+    }
+    if (!elig.offline_sandbox) {
+        res.error_code = "not_offline";
+        res.error = "Preview transaction requires ARK_SANDBOX_OFFLINE";
+        return res;
+    }
+    if (!elig.preview_eligible) {
+        res.error_code = elig.deny_code.empty() ? "ineligible" : elig.deny_code;
+        res.error = elig.deny_reason.empty() ? "Session is not eligible for preview" : elig.deny_reason;
+        return res;
+    }
+    if (!is_gameplay_thread()) {
+        res.error_code = "wrong_thread";
+        res.error = "Preview transaction must run on the gameplay thread";
+        return res;
+    }
+
+    int32_t prior_settled_ms = current_time_ms();
+    uint64_t effective_preview_id = req.preview_id;
+    {
+        std::lock_guard lock(mutex_);
+        if (req.expected_scene_generation != 0 && req.expected_scene_generation != scene_generation_) {
+            res.stale_rejected = true;
+            res.error_code = "stale_scene_generation";
+            res.error = "Preview request targets an outdated GameScene generation";
+            res.settled_ms = prior_settled_ms;
+            return res;
+        }
+        if (req.expected_chart_revision != 0 && req.expected_chart_revision != chart_revision_) {
+            res.stale_rejected = true;
+            res.error_code = "stale_chart_revision";
+            res.error = "Preview request targets an outdated chart revision";
+            res.settled_ms = prior_settled_ms;
+            return res;
+        }
+        if (req.preview_id != 0 && req.preview_id < preview_latest_id_) {
+            res.stale_rejected = true;
+            res.error_code = "stale_preview_id";
+            res.error = "Superseded by a newer preview request";
+            res.settled_ms = preview_active_ ? preview_last_settled_ms_ : prior_settled_ms;
+            res.audio_paused = true;
+            res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
+            return res;
+        }
+        if (!preview_active_) {
+            preview_active_ = true;
+            preview_return_ms_ = prior_settled_ms;
+            preview_last_settled_ms_ = prior_settled_ms;
+            preview_was_frozen_ = is_time_frozen();
+        } else {
+            prior_settled_ms = preview_last_settled_ms_;
+        }
+        if (effective_preview_id == 0) {
+            effective_preview_id = preview_latest_id_ + 1;
+        }
+        preview_latest_id_ = effective_preview_id;
+    }
+    res.preview_id = effective_preview_id;
+
+    // Ensure GameModel stays paused and audio stays paused throughout preview.
+    const auto& b = bindings_.get();
+    void* scene = active_scene();
+    const bindings::GameSceneView sv(scene, b);
+    const auto gm = sv ? sv.game_model() : bindings::GameModelView(nullptr, b);
+    const bool keep_paused = req.keep_audio_paused;
+    if (keep_paused && gm) {
+        gm.set_is_paused(true);
+    }
+
+    const bool seek_ok = seek_to_ms(req.target_ms, req.reset_notes, /*reset_score=*/false);
+    if (!seek_ok) {
+        // Atomic rollback to prior settled preview position while keeping BGM paused & timeline frozen.
+        const bool rb_seek = (prior_settled_ms != current_time_ms())
+            ? seek_to_ms(prior_settled_ms, /*reset_notes=*/true, /*reset_score=*/false)
+            : true;
+        if (keep_paused) {
+            if (gm) gm.set_is_paused(true);
+            (void)set_time_frozen(true, prior_settled_ms);
+            if (audio_) (void)audio_->set_bgm_paused(true, 0);
+        }
+        res.ok = false;
+        res.rolled_back = rb_seek;
+        res.settled_ms = current_time_ms();
+        res.audio_paused = keep_paused;
+        res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
+        res.error_code = "seek_failed";
+        res.error = "Preview seek failed; rolled back to prior settled timestamp";
+        return res;
+    }
+
+    if (keep_paused) {
+        if (gm) gm.set_is_paused(true);
+        (void)set_time_frozen(true, req.target_ms);
+        if (audio_) (void)audio_->set_bgm_paused(true, 0);
+    }
+    if (isolator_) {
+        isolator_->latch_chart_not_saved("preview_seek");
+        isolator_->mark_session_modified("preview_seek");
+    }
+
+    const int32_t settled = current_time_ms();
+    {
+        std::lock_guard lock(mutex_);
+        preview_last_settled_ms_ = settled;
+    }
+    res.ok = true;
+    res.settled_ms = settled;
+    res.audio_paused = keep_paused;
+    res.not_saved_latched = isolator_ ? isolator_->should_force_result_not_saved() : true;
+    return res;
+}
+
+PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore_ms) {
+    PreviewSeekResult res{};
+    const auto elig = get_eligibility();
+    res.scene_generation = elig.scene_generation;
+    res.chart_revision = elig.chart_revision;
+
+    if (!elig.active) {
+        res.error_code = "inactive";
+        res.error = "No active GameScene";
+        return res;
+    }
+    if (!elig.offline_sandbox) {
+        res.error_code = "not_offline";
+        res.error = "Preview cancel requires ARK_SANDBOX_OFFLINE";
+        return res;
+    }
+
+    int32_t target_restore = 0;
+    bool had_preview = false;
+    bool was_frozen = false;
+    {
+        std::lock_guard lock(mutex_);
+        had_preview = preview_active_;
+        target_restore = restore_ms.value_or(had_preview ? preview_return_ms_ : current_time_ms());
+        was_frozen = preview_was_frozen_;
+        res.preview_id = preview_latest_id_;
+        preview_active_ = false;
+        preview_latest_id_ = 0;
+        preview_return_ms_ = 0;
+        preview_last_settled_ms_ = 0;
+        preview_was_frozen_ = false;
+    }
+
+    if (!had_preview && !restore_ms.has_value()) {
+        res.ok = true;
+        res.settled_ms = current_time_ms();
+        res.audio_paused = true;
+        res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
+        return res;
+    }
+
+    const auto& b = bindings_.get();
+    void* scene = active_scene();
+    const bindings::GameSceneView sv(scene, b);
+    const auto gm = sv ? sv.game_model() : bindings::GameModelView(nullptr, b);
+    if (gm) gm.set_is_paused(true);
+
+    const bool ok = seek_to_ms(target_restore, /*reset_notes=*/true, /*reset_score=*/false);
+    if (gm) gm.set_is_paused(true);
+    if (was_frozen) {
+        (void)set_time_frozen(true, target_restore);
+    } else if (is_time_frozen()) {
+        (void)set_time_frozen(false);
+        if (gm) gm.set_is_paused(true);
+    }
+    if (audio_) (void)audio_->set_bgm_paused(true, 0);
+
+    // Irreversible NOT SAVED remains latched even after cancelling preview!
+    res.ok = ok;
+    res.settled_ms = current_time_ms();
+    res.audio_paused = true;
+    res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
+    if (!ok) {
+        res.error_code = "restore_failed";
+        res.error = "Failed to restore preview anchor timestamp";
+    }
+    return res;
 }
 
 bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {

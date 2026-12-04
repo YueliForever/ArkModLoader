@@ -508,6 +508,48 @@ void UiTreeService::init_exported_api_table() {
         return svc && svc->ui_ && owner && key &&
                svc->fields_.erase({svc->ui_->raw_node_of(handle), handle}, owner, key);
     };
+    const auto ui_tree_get_handle_text = [](uint64_t label_handle, char* out_buf, size_t out_cap,
+                                            size_t* out_len) -> bool {
+        if (out_len) *out_len = 0;
+        if (out_buf && out_cap > 0) out_buf[0] = '\0';
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !svc->ui_) return false;
+        const auto text = svc->ui_->get_text(label_handle);
+        if (!text) return false;
+        if (out_len) *out_len = text->size();
+        if (out_buf && out_cap > 0) copy_cstr(out_buf, out_cap, *text);
+        return true;
+    };
+    const auto ui_tree_find_child_recursive_handle = [](uint64_t parent_handle, const char* name,
+                                                        int32_t max_depth) -> uint64_t {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !svc->ui_ || !name || !name[0]) return kInvalidNodeHandle;
+        const int depth = max_depth > 0 ? std::min<int>(max_depth, 32) : 12;
+        return svc->ui_->find_child_recursive(parent_handle, name, depth);
+    };
+    const auto ui_tree_get_texture_memory_stats = [](const char* mod_id, ArkUiTextureMemoryStats* out) -> bool {
+        if (!out) return false;
+        std::memset(out, 0, sizeof(*out));
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        if (!svc || !svc->ui_) return false;
+        const auto s = svc->ui_->get_texture_memory_stats(mod_id ? std::string_view(mod_id) : std::string_view{});
+        out->total_bytes = s.total_bytes;
+        out->budget_bytes = s.budget_bytes;
+        out->texture_count = s.texture_count;
+        out->atlas_count = s.atlas_count;
+        out->active_ref_textures = s.active_ref_textures;
+        out->evictions = s.evictions;
+        out->gc_runs = s.gc_runs;
+        return true;
+    };
+    const auto ui_tree_set_texture_memory_budget = [](uint64_t budget_bytes) -> bool {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        return svc && svc->ui_ && svc->ui_->set_texture_memory_budget_bytes(budget_bytes);
+    };
+    const auto ui_tree_purge_unused_textures = []() -> uint32_t {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        return (svc && svc->ui_) ? svc->ui_->purge_unused_textures() : 0u;
+    };
 
     exported_api_ = idl::make_ArkUiTreeAPI(
         ui_tree_is_ready,
@@ -574,7 +616,12 @@ void UiTreeService::init_exported_api_table() {
         ui_tree_clear_layout,
         ui_tree_update_layout,
         ui_tree_get_or_create_field_blob,
-        ui_tree_erase_field_blob);
+        ui_tree_erase_field_blob,
+        ui_tree_get_handle_text,
+        ui_tree_find_child_recursive_handle,
+        ui_tree_get_texture_memory_stats,
+        ui_tree_set_texture_memory_budget,
+        ui_tree_purge_unused_textures);
 }
 
 bool UiTreeService::bind_host(const core::IBinaryImage& image,
@@ -2003,6 +2050,19 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
         (void)tag_if_found(root_handle, {"difficulty", "difficultyBar", "difficulties"}, "ark:song-select/difficulty-bar");
         (void)tag_if_found(root_handle, {"start", "startButton", "play", "playButton"}, "ark:song-select/start-button");
         (void)tag_if_found(root_handle, {"actions", "action_bar", "bottom_bar"}, "ark:song-select/action-bar");
+        (void)tag_if_found(root_handle, {"partner_name", "partnerName", "chara_name", "character_name"}, "ark:song-select/partner-name");
+        (void)tag_if_found(root_handle, {"partner_skill", "partnerSkill", "skill_name", "skill_desc"}, "ark:song-select/partner-skill");
+        return;
+    }
+
+    if (icontains(scene_name, "PartnerSelect")) {
+        (void)set_node_id(root_handle, "ark:partner/root");
+        (void)tag_if_found(root_handle, {"partner_name", "partnerName", "chara_name", "character_name", "name", "label_name", "txt_name"}, "ark:partner/name");
+        (void)tag_if_found(root_handle, {"flavor_quote", "flavorQuote", "partner_quote", "quote", "title", "subtitle"}, "ark:partner/quote");
+        (void)tag_if_found(root_handle, {"skill_description", "skillDesc", "skill_desc", "skill", "ability_desc", "ability"}, "ark:partner/skill");
+        (void)tag_if_found(root_handle, {"frag_stat", "fragStat", "stat_frag", "frag", "txt_frag"}, "ark:partner/frag");
+        (void)tag_if_found(root_handle, {"step_stat", "stepStat", "stat_step", "step", "txt_step"}, "ark:partner/step");
+        (void)tag_if_found(root_handle, {"over_stat", "overStat", "stat_over", "over", "txt_over"}, "ark:partner/over");
         return;
     }
 
@@ -2068,6 +2128,8 @@ void UiTreeService::inject_csb_node_ids(std::string_view csb_path, void* root_no
         inject_scene_node_ids("SettingsLayerV2", root_h);
     } else if (icontains(csb_path, "Result")) {
         inject_scene_node_ids("NormalGameResultScene", root_h);
+    } else if (icontains(csb_path, "Partner")) {
+        inject_scene_node_ids("PartnerSelectDialog", root_h);
     }
 }
 

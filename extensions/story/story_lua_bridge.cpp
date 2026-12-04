@@ -106,59 +106,6 @@ static bool lua_story_on_native_vn_command(ArkLuaCallContext* call, const char* 
 
 namespace {
 
-bool story_play_active_root(uint64_t* out_root, void* ud) {
-    auto* st = static_cast<BridgeState*>(ud);
-    if (!st || !st->ext || !st->ext->is_vn_active()) return false;
-    if (out_root) *out_root = st->ext->vn_root_handle();
-    return true;
-}
-
-bool story_play_read(ArkLuaCallContext* call, const char* member, const char* key, void* ud) {
-    auto* st = static_cast<BridgeState*>(ud);
-    if (!st || !st->ext || !member || !key || std::string_view(member) != "Playback") return false;
-    const auto pb = st->ext->playback_state();
-    const std::string_view k(key);
-    if (k == "active")           { idl_bridge::push_bool(st->lua, call, pb.active); return true; }
-    if (k == "entry_id")         { idl_bridge::push_str(st->lua, call, pb.entry_id); return true; }
-    if (k == "script_path")      { idl_bridge::push_str(st->lua, call, pb.script_path); return true; }
-    if (k == "segment_index")    { idl_bridge::push_int(st->lua, call, pb.segment_index); return true; }
-    if (k == "segment_count")    { idl_bridge::push_int(st->lua, call, pb.segment_count); return true; }
-    if (k == "speaker")          { idl_bridge::push_str(st->lua, call, pb.speaker); return true; }
-    if (k == "text")             { idl_bridge::push_str(st->lua, call, pb.text); return true; }
-    if (k == "background")       { idl_bridge::push_str(st->lua, call, pb.background); return true; }
-    if (k == "bgm")              { idl_bridge::push_str(st->lua, call, pb.bgm); return true; }
-    if (k == "character_sprite") { idl_bridge::push_str(st->lua, call, pb.character_sprite); return true; }
-    if (k == "completed")        { idl_bridge::push_bool(st->lua, call, pb.completed); return true; }
-    if (k == "waiting_choice")   { idl_bridge::push_bool(st->lua, call, pb.waiting_choice); return true; }
-    if (k == "native_vn_active") { idl_bridge::push_bool(st->lua, call, pb.native_vn_active); return true; }
-    return false;
-}
-
-bool story_browser_active_root(uint64_t* out_root, void* ud) {
-    auto* st = static_cast<BridgeState*>(ud);
-    if (!st || !st->ext || !st->ext->is_browser_active()) return false;
-    if (out_root) *out_root = st->ext->browser_root_handle();
-    return true;
-}
-
-bool story_browser_read(ArkLuaCallContext* call, const char* member, const char* key, void* ud) {
-    auto* st = static_cast<BridgeState*>(ud);
-    if (!st || !st->ext || !member || !key) return false;
-    const std::string_view m(member), k(key);
-    if (m == "Selection") {
-        const auto bs = st->ext->browser_state();
-        if (k == "active")   { idl_bridge::push_bool(st->lua, call, bs.active); return true; }
-        if (k == "route_id") { idl_bridge::push_str(st->lua, call, bs.route_id); return true; }
-        if (k == "act_id")   { idl_bridge::push_str(st->lua, call, bs.act_id); return true; }
-        if (k == "entry_id") { idl_bridge::push_str(st->lua, call, bs.entry_id); return true; }
-    } else if (m == "List") {
-        if (k == "route_count") { idl_bridge::push_int(st->lua, call, static_cast<int64_t>(st->ext->list_routes().size())); return true; }
-        if (k == "act_count")   { idl_bridge::push_int(st->lua, call, static_cast<int64_t>(st->ext->list_acts().size())); return true; }
-        if (k == "entry_count") { idl_bridge::push_int(st->lua, call, static_cast<int64_t>(st->ext->list_entries().size())); return true; }
-    }
-    return false;
-}
-
 bool story_script_hook_push(ArkLuaCallContext* call, const void* payload_data, void* ud) {
     auto* st = static_cast<BridgeState*>(ud);
     if (!st || !st->lua || !payload_data) return false;
@@ -227,22 +174,12 @@ bool register_story_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeA
         const ArkNativeLuaHookPayloadSpec hspec{"story_script", &story_script_hook_push, &story_script_hook_apply_modify, nullptr, &g_bridge};
         (void)lua->register_lua_hook_payload(ctx, &hspec);
     }
-    if (lua->register_lua_scene_role) {
-        const ArkNativeLuaSceneRoleSpec play_role{"StoryPlay", true, {0, 0, 0, 0, 0, 0, 0}, &story_play_active_root, &story_play_read, nullptr, &g_bridge};
-        const ArkNativeLuaSceneRoleSpec browser_role{"StoryBrowser", false, {0, 0, 0, 0, 0, 0, 0}, &story_browser_active_root, &story_browser_read, nullptr, &g_bridge};
-        (void)lua->register_lua_scene_role(ctx, &play_role);
-        (void)lua->register_lua_scene_role(ctx, &browser_role);
-    }
     return idl_register_story(ctx, lua);
 }
 
 void unregister_story_lua_bridge(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua) {
     if (ctx && lua) {
         idl_unregister_story(ctx, lua);
-        if (lua->unregister_lua_scene_role) {
-            (void)lua->unregister_lua_scene_role(ctx, "StoryPlay");
-            (void)lua->unregister_lua_scene_role(ctx, "StoryBrowser");
-        }
         if (lua->unregister_lua_hook_payload) (void)lua->unregister_lua_hook_payload(ctx, "story_script");
     }
     g_bridge = {};

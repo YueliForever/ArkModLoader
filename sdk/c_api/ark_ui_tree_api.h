@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_UI_TREE_API_MOD_ID "ark"
 #define ARK_UI_TREE_API_NAME "ui_tree"
-#define ARK_UI_TREE_API_VERSION 0x00010004u
+#define ARK_UI_TREE_API_VERSION 0x00010005u
 
 typedef bool (*ArkNodeFieldConstruct)(void* storage, void* context);
 typedef void (*ArkNodeFieldDestroy)(void* storage);
@@ -106,6 +106,17 @@ typedef struct ArkAnchorLayoutSpec {
     float margin_right;
 } ArkAnchorLayoutSpec;
 
+typedef struct ArkUiTextureMemoryStats {
+    uint64_t total_bytes;
+    uint64_t budget_bytes;
+    uint32_t texture_count;
+    uint32_t atlas_count;
+    uint32_t active_ref_textures;
+    uint32_t evictions;
+    uint32_t gc_runs;
+    uint32_t reserved;
+} ArkUiTextureMemoryStats;
+
 typedef struct ArkUiTreeAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -175,6 +186,11 @@ typedef struct ArkUiTreeAPI {
     bool (*update_layout)(uint64_t container_handle);
     void* (*get_or_create_field_blob)(uint64_t node, const char* owner_mod_id, const char* key, size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy, void* context);
     bool (*erase_field_blob)(uint64_t node, const char* owner_mod_id, const char* key);
+    bool (*get_handle_text)(uint64_t label_handle, char* out_buf, size_t out_cap, size_t* out_len);
+    uint64_t (*find_child_recursive_handle)(uint64_t parent_handle, const char* name, int32_t max_depth);
+    bool (*get_texture_memory_stats)(const char* mod_id_or_null, ArkUiTextureMemoryStats* out_stats);
+    bool (*set_texture_memory_budget)(uint64_t budget_bytes);
+    uint32_t (*purge_unused_textures)(void);
 } ArkUiTreeAPI;
 
 #ifdef __cplusplus

@@ -109,7 +109,7 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     script += R"LUA(
         assert(type(ark.ui.tree) == "table")
         assert(type(ark.scenes) == "table")
-        for _, name in ipairs({"live_art", "anim", "partners", "story", "world"}) do
+        for _, name in ipairs({"live_art", "partners", "story", "world"}) do
             assert((type(ark[name]) == "table") == presentation, name)
         end
         for _, name in ipairs({"modes", "replay"}) do

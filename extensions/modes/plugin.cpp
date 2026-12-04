@@ -774,9 +774,6 @@ void StandaloneModesExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev, vo
         }
         if (raw) self->attach_course_scene(raw, handle);
     }
-    if (name == "NormalGameResultScene" || name == "CourseGameResultScene" || name == "WorldGameResultScene") {
-        self->on_results_enter(name, handle);
-    }
 }
 
 void StandaloneModesExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, void* ud) {
@@ -2448,8 +2445,6 @@ void StandaloneModesExtension::on_gameplay_exit(uint64_t root, const PlayResultI
         notify_course_event(event_to_emit->first, event_to_emit->second);
     }
 }
-
-void StandaloneModesExtension::on_results_enter(std::string_view, uint64_t) {}
 
 // ============================================================================
 // Lua Callback Listeners & Mod Teardown

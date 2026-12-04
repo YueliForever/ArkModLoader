@@ -401,7 +401,7 @@ void test_ark_stdlib_readonly_sandbox_and_capability_enforcement() {
     std::string err;
     ARK_CHECK(lua.execute_script("mod.unpriv_stdlib", 0, R"LUA(
         local idx = require("ark_stdlib")
-        assert(idx.version == "2.2.0" and #idx.modules == 5)
+        assert(idx.version == "2.3.0" and #idx.modules == 5)
         local ev = require("ark_stdlib.event_helpers")
         local lp = require("ark_stdlib.layout_presets")
         local ui = require("ark_stdlib.ui_components")

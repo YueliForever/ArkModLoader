@@ -71,7 +71,12 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
     decltype(ArkUiTreeAPI::clear_layout) clear_layout,
     decltype(ArkUiTreeAPI::update_layout) update_layout,
     decltype(ArkUiTreeAPI::get_or_create_field_blob) get_or_create_field_blob,
-    decltype(ArkUiTreeAPI::erase_field_blob) erase_field_blob) noexcept {
+    decltype(ArkUiTreeAPI::erase_field_blob) erase_field_blob,
+    decltype(ArkUiTreeAPI::get_handle_text) get_handle_text,
+    decltype(ArkUiTreeAPI::find_child_recursive_handle) find_child_recursive_handle,
+    decltype(ArkUiTreeAPI::get_texture_memory_stats) get_texture_memory_stats,
+    decltype(ArkUiTreeAPI::set_texture_memory_budget) set_texture_memory_budget,
+    decltype(ArkUiTreeAPI::purge_unused_textures) purge_unused_textures) noexcept {
     return {
         .api_version = ARK_UI_TREE_API_VERSION,
         .struct_size = sizeof(ArkUiTreeAPI),
@@ -140,6 +145,11 @@ inline ArkUiTreeAPI make_ArkUiTreeAPI(
         .update_layout = update_layout,
         .get_or_create_field_blob = get_or_create_field_blob,
         .erase_field_blob = erase_field_blob,
+        .get_handle_text = get_handle_text,
+        .find_child_recursive_handle = find_child_recursive_handle,
+        .get_texture_memory_stats = get_texture_memory_stats,
+        .set_texture_memory_budget = set_texture_memory_budget,
+        .purge_unused_textures = purge_unused_textures,
     };
 }
 

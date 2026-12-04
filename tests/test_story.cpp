@@ -376,8 +376,8 @@ void test_story_mode_routes_vnscript_commands_and_song_transition() {
 
     std::string err;
     const bool ok = lua->execute_script("mod_custom_story", 20, R"LUA(
-        assert(ark.StoryBrowser.valid == true)
-        assert(ark.StoryBrowser.Selection.entry_id == "1-1")
+        local scs = ark.scenes.list()
+        assert(#scs >= 2)
         assert(ark.story.get_playback_state().script_path == "1-1.txt")
         assert(ark.story.register_route({ id = "chronicle", title = "Community Chronicle", order = 1 }))
         assert(ark.story.register_act({ id = "act_1", route_id = "chronicle", title = "Act I: Glass Sky", order = 1 }))
@@ -428,18 +428,18 @@ Tairitsu: Choose your trial.
         local start2_ok = ark.story.start_entry("chronicle_2")
         assert(not start2_ok)
 
-        assert(ark.StoryBrowser.List.route_count == 1)
-        assert(ark.StoryBrowser.List.entry_count == 2)
+        assert(#ark.story.list_routes() == 1)
+        assert(#ark.story.list_entries() == 2)
         assert(ark.story.select_entry("chronicle_1"))
-        assert(ark.StoryBrowser.Selection.entry_id == "chronicle_1")
 
         -- Start chronicle_1 -> segment 0 modified by ark:story.script hook
         assert(ark.story.start_entry("chronicle_1"))
-        assert(ark.StoryPlay.valid == true)
-        assert(ark.StoryPlay.Playback.entry_id == "chronicle_1")
-        assert(ark.StoryPlay.Playback.speaker == "Hikari")
-        assert(ark.StoryPlay.Playback.text == "[MOD] Welcome to the custom chapter.")
-        assert(ark.StoryPlay.Playback.background == "bg/glass_sky.jpg")
+        local pb0 = assert(ark.story.get_playback_state())
+        assert(pb0.active == true)
+        assert(pb0.entry_id == "chronicle_1")
+        assert(pb0.speaker == "Hikari")
+        assert(pb0.text == "[MOD] Welcome to the custom chapter.")
+        assert(pb0.background == "bg/glass_sky.jpg")
 
         -- Advance to segment 1 -> executes custom @flash command!
         local a1, pb1 = ark.story.advance()

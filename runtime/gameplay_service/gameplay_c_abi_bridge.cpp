@@ -28,6 +28,22 @@ void copy_cstr_out(char* dst, size_t cap, std::string_view src) noexcept {
     dst[n] = '\0';
 }
 
+void fill_preview_result(const PreviewSeekResult& r, ArkGameplayPreviewResult* out) noexcept {
+    if (!out) return;
+    std::memset(out, 0, sizeof(*out));
+    out->ok = r.ok ? 1 : 0;
+    out->stale_rejected = r.stale_rejected ? 1 : 0;
+    out->rolled_back = r.rolled_back ? 1 : 0;
+    out->audio_paused = r.audio_paused ? 1 : 0;
+    out->not_saved_latched = r.not_saved_latched ? 1 : 0;
+    out->preview_id = r.preview_id;
+    out->scene_generation = r.scene_generation;
+    out->chart_revision = r.chart_revision;
+    out->settled_ms = r.settled_ms;
+    copy_cstr_out(out->error_code, sizeof(out->error_code), r.error_code);
+    copy_cstr_out(out->error, sizeof(out->error), r.error);
+}
+
 } // namespace
 
 GameplayCAbiBridge::GameplayCAbiBridge(GameplayCAbiBridgeConfig config)
@@ -300,6 +316,69 @@ void GameplayCAbiBridge::init_tables() {
             self->cfg_.gameplay->clear_gauge_override();
         }
     };
+    const auto gameplay_get_eligibility = [](ArkGameplayEligibilitySnapshot* out_snap) -> bool {
+        auto* self = active_instance();
+        if (!self || !out_snap || !self->cfg_.gameplay) return false;
+        std::memset(out_snap, 0, sizeof(*out_snap));
+        const auto s = self->cfg_.gameplay->get_eligibility();
+        out_snap->active = s.active ? 1 : 0;
+        out_snap->offline_sandbox = s.offline_sandbox ? 1 : 0;
+        out_snap->isolation_ready = s.isolation_ready ? 1 : 0;
+        out_snap->timeline_ready = s.timeline_ready ? 1 : 0;
+        out_snap->practice_eligible = s.practice_eligible ? 1 : 0;
+        out_snap->preview_eligible = s.preview_eligible ? 1 : 0;
+        out_snap->mode = static_cast<int32_t>(s.mode);
+        out_snap->scene_generation = s.scene_generation;
+        out_snap->chart_revision = s.chart_revision;
+        copy_cstr_out(out_snap->mode_name, sizeof(out_snap->mode_name), s.mode_name);
+        copy_cstr_out(out_snap->deny_code, sizeof(out_snap->deny_code), s.deny_code);
+        copy_cstr_out(out_snap->deny_reason, sizeof(out_snap->deny_reason), s.deny_reason);
+        return true;
+    };
+    const auto gameplay_execute_preview_transaction = [](const ArkGameplayPreviewRequest* req,
+                                                         ArkGameplayPreviewResult* out_result) -> bool {
+        auto* self = active_instance();
+        if (!self || !req || !self->cfg_.gameplay) return false;
+        PreviewSeekRequest r{};
+        r.preview_id = req->preview_id;
+        r.target_ms = req->target_ms;
+        r.expected_scene_generation = req->expected_scene_generation;
+        r.expected_chart_revision = req->expected_chart_revision;
+        r.keep_audio_paused = req->keep_audio_paused != 0;
+        r.reset_notes = req->reset_notes != 0;
+        const auto res = self->cfg_.gameplay->execute_preview_transaction(r);
+        fill_preview_result(res, out_result);
+        return res.ok;
+    };
+    const auto gameplay_cancel_preview = [](bool has_restore_ms,
+                                            int32_t restore_ms,
+                                            ArkGameplayPreviewResult* out_result) -> bool {
+        auto* self = active_instance();
+        if (!self || !self->cfg_.gameplay) return false;
+        const auto res = self->cfg_.gameplay->cancel_preview(
+            has_restore_ms ? std::optional<int32_t>(restore_ms) : std::nullopt);
+        fill_preview_result(res, out_result);
+        return res.ok;
+    };
+    const auto gameplay_prepare_segment_strict = [](int32_t start_ms,
+                                                    bool has_strict_end_ms,
+                                                    int32_t strict_end_ms,
+                                                    int32_t lead_real_ms,
+                                                    bool freeze_enwiden,
+                                                    bool suppress_until_start,
+                                                    bool pause_after,
+                                                    bool keep_combo) -> bool {
+        auto* self = active_instance();
+        if (!self || !self->cfg_.gameplay || !self->cfg_.gameplay->is_active()) return false;
+        PrepareSegmentOptions opts{};
+        opts.lead_real_ms = lead_real_ms;
+        opts.freeze_enwiden = freeze_enwiden;
+        opts.suppress_until_start = suppress_until_start;
+        opts.pause_after = pause_after;
+        opts.keep_combo = keep_combo;
+        if (has_strict_end_ms) opts.strict_end_ms = strict_end_ms;
+        return self->cfg_.gameplay->prepare_segment(start_ms, opts);
+    };
 
     gameplay_api_ = idl::make_ArkGameplayAPI(
         gameplay_get_gameplay_snapshot,
@@ -329,7 +408,11 @@ void GameplayCAbiBridge::init_tables() {
         gameplay_set_judgement_suppressed,
         gameplay_get_gauge_context,
         gameplay_set_next_launch_gauge_override,
-        gameplay_clear_gauge_override);
+        gameplay_clear_gauge_override,
+        gameplay_get_eligibility,
+        gameplay_execute_preview_transaction,
+        gameplay_cancel_preview,
+        gameplay_prepare_segment_strict);
 
     const auto geometry_project_world_to_screen = [](const ArkVec3* world, ArkProjectedPoint* out) -> bool {
         auto* self = active_instance();

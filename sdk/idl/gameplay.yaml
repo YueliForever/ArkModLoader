@@ -97,7 +97,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: gameplay
-  version: "1.5"
+  version: "1.6"
   declarations:
     - kind: macro
       name: ARK_GAMEPLAY_API_MOD_ID
@@ -107,7 +107,7 @@ c_api:
       value: "\"gameplay\""
     - kind: macro
       name: ARK_GAMEPLAY_API_VERSION
-      value: "0x00010005u"
+      value: "0x00010006u"
     - kind: macro
       name: ARK_GAMEPLAY_TOPIC_CHART_READY
       value: "\"ark.gameplay.chart_ready\""
@@ -409,6 +409,89 @@ c_api:
           type: uint8_t
         - name: _pad0
           type: uint8_t
+    - kind: struct
+      name: ArkGameplayEligibilitySnapshot
+      fields:
+        - name: active
+          type: uint8_t
+        - name: offline_sandbox
+          type: uint8_t
+        - name: isolation_ready
+          type: uint8_t
+        - name: timeline_ready
+          type: uint8_t
+        - name: practice_eligible
+          type: uint8_t
+        - name: preview_eligible
+          type: uint8_t
+        - name: _pad0
+          type: uint16_t
+        - name: mode
+          type: int32_t
+        - name: _pad1
+          type: uint32_t
+        - name: scene_generation
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: mode_name
+          type: char
+          array: "32"
+        - name: deny_code
+          type: char
+          array: "64"
+        - name: deny_reason
+          type: char
+          array: "192"
+    - kind: struct
+      name: ArkGameplayPreviewRequest
+      fields:
+        - name: preview_id
+          type: uint64_t
+        - name: expected_scene_generation
+          type: uint64_t
+        - name: expected_chart_revision
+          type: uint64_t
+        - name: target_ms
+          type: int32_t
+        - name: keep_audio_paused
+          type: uint8_t
+        - name: reset_notes
+          type: uint8_t
+        - name: _pad0
+          type: uint16_t
+    - kind: struct
+      name: ArkGameplayPreviewResult
+      fields:
+        - name: ok
+          type: uint8_t
+        - name: stale_rejected
+          type: uint8_t
+        - name: rolled_back
+          type: uint8_t
+        - name: audio_paused
+          type: uint8_t
+        - name: not_saved_latched
+          type: uint8_t
+        - name: _pad0
+          type: uint8_t
+          array: "3"
+        - name: preview_id
+          type: uint64_t
+        - name: scene_generation
+          type: uint64_t
+        - name: chart_revision
+          type: uint64_t
+        - name: settled_ms
+          type: int32_t
+        - name: _pad1
+          type: uint32_t
+        - name: error_code
+          type: char
+          array: "64"
+        - name: error
+          type: char
+          array: "192"
     - kind: api_table
       name: ArkGameplayAPI
       runtime_export: ARK_GAMEPLAY_API
@@ -516,6 +599,22 @@ c_api:
         - name: clear_gauge_override
           return_type: void
           params: void
+        - name: get_eligibility
+          return_type: bool
+          params: "ArkGameplayEligibilitySnapshot* out_snapshot"
+          lua_equiv: ark.game.get_eligibility
+        - name: execute_preview_transaction
+          return_type: bool
+          params: "const ArkGameplayPreviewRequest* req, ArkGameplayPreviewResult* out_result"
+          lua_equiv: ark.game.preview_seek
+        - name: cancel_preview
+          return_type: bool
+          params: "bool has_restore_ms, int32_t restore_ms, ArkGameplayPreviewResult* out_result"
+          lua_equiv: ark.game.cancel_preview
+        - name: prepare_segment_strict
+          return_type: bool
+          params: "int32_t start_ms, bool has_strict_end_ms, int32_t strict_end_ms, int32_t lead_real_ms, bool freeze_enwiden, bool suppress_until_start, bool pause_after, bool keep_combo"
+          lua_equiv: ark.game.prepare_segment
 lua:
   codecs:
     encoders:
@@ -569,6 +668,36 @@ lua:
           - [integer, lost, lost]
           - [bool, paused, paused]
           - [bool, finished, finished]
+      - name: encode_gameplay_eligibility
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: GameplayEligibilitySnapshot
+        fields:
+          - [bool, active, active]
+          - [string, mode, mode_name]
+          - [bool, offline_sandbox, offline_sandbox]
+          - [bool, isolation_ready, isolation_ready]
+          - [bool, timeline_ready, timeline_ready]
+          - [bool, practice_eligible, practice_eligible]
+          - [bool, preview_eligible, preview_eligible]
+          - [integer, scene_generation, scene_generation]
+          - [integer, chart_revision, chart_revision]
+          - [string, deny_code, deny_code]
+          - [string, deny_reason, deny_reason]
+      - name: encode_preview_seek_result
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: PreviewSeekResult
+        fields:
+          - [bool, ok, ok]
+          - [bool, stale_rejected, stale_rejected]
+          - [bool, rolled_back, rolled_back]
+          - [bool, audio_paused, audio_paused]
+          - [bool, not_saved_latched, not_saved_latched]
+          - [integer, preview_id, preview_id]
+          - [integer, settled_ms, settled_ms]
+          - [integer, scene_generation, scene_generation]
+          - [integer, chart_revision, chart_revision]
+          - [string, error_code, error_code]
+          - [string, error, error]
       - name: encode_note_hitbox
         source: runtime/lua_projection/gameplay_lua_bind.cpp
         cpp_type: NoteHitbox
@@ -1557,6 +1686,7 @@ lua:
                   - [bool, suppress_until_start, suppress_until_start]
                   - [bool, pause_after, pause_after]
                   - [bool, keep_combo, keep_combo]
+                  - [opt_i32, strict_end_ms, strict_end_ms]
             before_service: 2
             result: bool
           c_fn: lua_game_prepare_segment
@@ -1567,7 +1697,7 @@ lua:
           stability: stable
           auto_gate: false
           signature: "(start_ms: integer, opts?: table) -> boolean"
-          doc: "Prepare a practice segment with real-time wall-clock lead-in, optional 6K enwiden freeze, and early-note suppression"
+          doc: "Prepare a practice segment with real-time wall-clock lead-in, 6K enwiden freeze, in-place pre-A suppression, and optional strict_end_ms B cutoff"
           c_equiv: ArkGameplayAPI.prepare_segment
         - name: set_timing_policy
           bind:
@@ -1678,6 +1808,94 @@ lua:
           auto_gate: false
           signature: "() -> table"
           doc: "Query the active GameplayTimingService offset scaling and smooth audio sync policy"
+        - name: set_note_hide_after_ms
+          bind:
+            service: IGameplayTimingPort
+            function: change_owned_timing
+            args:
+              - [member, "IGameplayTimingPort::set_note_hide_after_ms"]
+              - [mod_id]
+              - [checked_i32, 1, "cpp:INT32_MAX"]
+            read_order: [3, 1, 2]
+            before_service: 1
+            result: bool
+          c_fn: lua_game_set_note_hide_after_ms
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "(cutoff_ms?: integer) -> boolean"
+          doc: "Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed"
+        - name: get_note_hide_after_ms
+          bind:
+            service: IGameplayTimingPort
+            method: note_hide_after_ms
+            missing: cpp:INT32_MAX
+            result: integer
+          c_fn: lua_game_get_note_hide_after_ms
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> integer"
+          doc: "Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled)"
+        - name: get_scene_generation
+          bind:
+            service: IGameplayPort
+            method: scene_generation
+            result: integer
+          c_fn: lua_game_get_scene_generation
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> integer"
+          doc: "Return the monotonic GameScene generation counter incremented on each scene attach"
+        - name: get_eligibility
+          bind:
+            service: IGameplayPort
+            method: get_eligibility
+            result: encoder
+            encoder: encode_gameplay_eligibility
+            missing: default
+          c_fn: lua_game_get_eligibility
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: standard
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility"
+          c_equiv: ArkGameplayAPI.get_eligibility
+        - name: preview_seek
+          c_fn: lua_game_preview_seek
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "(req: table|integer) -> table"
+          doc: "Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch"
+          c_equiv: ArkGameplayAPI.execute_preview_transaction
+        - name: cancel_preview
+          c_fn: lua_game_cancel_preview
+          capability: ARK_CAP_TIMELINE_CONTROL
+          tier: offline
+          thread: main_gl
+          since: "2.3"
+          stability: stable
+          auto_gate: false
+          signature: "(restore_ms?: integer) -> table"
+          doc: "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched"
+          c_equiv: ArkGameplayAPI.cancel_preview
     - path: notes
       since: "0.4"
       doc: "Composable custom AFF keywords, note types, and render transforms"

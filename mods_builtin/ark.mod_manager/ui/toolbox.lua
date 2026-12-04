@@ -2,8 +2,9 @@
 -- ArkModLoader Built-in Mod Manager — VIEW C: Backup, Recovery & Inspector Toolbox
 -- =============================================================================
 
-local common    = require("ui.common")
-local inspector = require("ui.inspector")
+local common       = require("ui.common")
+local inspector    = require("ui.inspector")
+local perf_monitor = require("ui.perf_monitor")
 
 local M = {}
 
@@ -54,6 +55,10 @@ function M.render(ctx)
     end
 
     local insp_active = inspector.is_active()
+    local perf_active = perf_monitor.is_active()
+    local tex_stats   = (ark.ui and ark.ui.get_texture_stats) and ark.ui.get_texture_stats() or nil
+    local tex_mb      = tex_stats and string.format("%.1f", (tonumber(tex_stats.total_bytes) or 0) / (1024.0 * 1024.0)) or "0.0"
+    local tex_cnt     = tex_stats and (tonumber(tex_stats.texture_count) or 0) or 0
     local tools = {
         {
             title = "一键导出全量备份 (.zip)",
@@ -195,6 +200,43 @@ function M.render(ctx)
                         ctx.rebuild_panel(true)
                     end
                 end
+            end,
+        },
+        {
+            title = "120Hz 性能与纹理显存监控浮窗",
+            sub   = perf_active
+                and string.format("运行中 · 当前纹理 %s MB (%d 张)，实时监测单 Mod >2.0ms 帧预算告警", tex_mb, tex_cnt)
+                or string.format("常驻 120Hz (8.33ms) 帧预算与纹理显存浮窗（当前 %s MB / %d 张）", tex_mb, tex_cnt),
+            col   = perf_active and common.COL_BADGE_ENABLED or common.COL_BADGE_CORE,
+            btn   = perf_active and "关闭监控" or "开启监控",
+            style = perf_active and "danger" or "primary",
+            run   = function()
+                if perf_monitor.is_active() then
+                    perf_monitor.destroy()
+                    state.status_text = "已关闭 120Hz 性能与纹理监控浮窗"
+                    ctx.rebuild_panel(true)
+                else
+                    local ok, err = perf_monitor.start()
+                    if ok then
+                        ctx.close_panel()
+                    else
+                        state.status_text = "无法开启性能监控: " .. common.truncate_str(err or "", 40)
+                        ctx.rebuild_panel(true)
+                    end
+                end
+            end,
+        },
+        {
+            title = "主动释放未引用纹理缓存",
+            sub   = string.format("立即回收未引用 Mod 贴图并触发 Cocos 纹理 GC（当前估算 %s MB / %d 张）", tex_mb, tex_cnt),
+            col   = common.COL_BADGE_CORE,
+            btn   = "清理纹理",
+            style = "secondary",
+            run   = function()
+                local evicted = (ark.ui and ark.ui.purge_unused_textures) and (ark.ui.purge_unused_textures() or 0) or 0
+                if ark.scenes and ark.scenes.purge_caches then pcall(ark.scenes.purge_caches) end
+                state.status_text = string.format("已清理 %d 项未引用纹理并触发纹理缓存回收", evicted)
+                ctx.rebuild_panel(true)
             end,
         },
         {

@@ -39,6 +39,9 @@ public:
     void claim_control(std::string_view mod_id) override;
     void unregister_mod(std::string_view mod_id);
 
+    static constexpr float kMinClockRate = 0.25f;
+    static constexpr float kMaxClockRate = 2.50f;
+
     bool set_clock_rate(float rate) override;
     [[nodiscard]] float clock_rate() const noexcept override { return clock_rate_.load(); }
     bool set_preserve_scroll_speed(bool enabled) override;
@@ -47,6 +50,8 @@ public:
     }
     bool set_note_hide_before_ms(int32_t cutoff_ms) override;
     [[nodiscard]] int32_t note_hide_before_ms() const noexcept override { return note_hide_before_ms_.load(); }
+    bool set_note_hide_after_ms(int32_t cutoff_ms) override;
+    [[nodiscard]] int32_t note_hide_after_ms() const noexcept override { return note_hide_after_ms_.load(); }
     [[nodiscard]] int32_t chart_time_ms() const noexcept override { return chart_time_ms_.load(); }
     bool seek_to(int32_t target_ms, bool with_audio = true) override;
     bool initialize_music_origin() override;
@@ -64,7 +69,7 @@ public:
     [[nodiscard]] static int32_t compute_smooth_sync_correction(int32_t drift_ms,
                                                                 int64_t since_last_sync_ms,
                                                                 bool smooth_audio_sync) noexcept;
-    void apply_note_cutoff_to_logic_chart(void* logic_chart) const;
+    void apply_note_cutoff_to_logic_chart(void* logic_chart) const override;
     void apply_note_visibility_cutoff(void* render_note, void* logic_note, uint8_t note_kind = 255) const;
 
     void handle_clock_update_post(void* clock);
@@ -97,6 +102,7 @@ private:
     std::atomic<float> clock_rate_{1.0f};
     std::atomic<bool> preserve_scroll_speed_{false};
     std::atomic<int32_t> note_hide_before_ms_{INT32_MIN};
+    std::atomic<int32_t> note_hide_after_ms_{INT32_MAX};
     std::atomic<int32_t> chart_time_ms_{-3000};
     std::atomic<int64_t> last_real_ms_{0};
     std::atomic<int64_t> last_smooth_sync_ms_{0};
