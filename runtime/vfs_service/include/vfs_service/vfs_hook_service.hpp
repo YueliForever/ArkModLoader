@@ -62,6 +62,8 @@ public:
     [[nodiscard]] std::optional<std::string> read_effective_string(std::string_view asset_path) const override;
 
     [[nodiscard]] std::optional<std::string> resolve_host_path(std::string_view asset_path) const override;
+    [[nodiscard]] std::optional<std::string> resolve_mod_private_asset(
+        std::string_view mod_id, std::string_view rel_path) const;
 
     bool purge_game_path_cache() override;
 

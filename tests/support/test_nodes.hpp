@@ -37,6 +37,7 @@ struct MockNode {
     std::vector<ark::runtime::DrawVertex> draw_verts;
     std::array<float, 16> draw_world{};
     std::string texture;
+    std::optional<ark::runtime::SpriteAtlasFrame> atlas_frame;
 };
 
 class MockNodeOps final : public ark::runtime::INodeOps {
@@ -48,10 +49,25 @@ public:
     ark::runtime::Vec2f visible_size{1280.0f, 720.0f};
     int detach_calls = 0;
     std::vector<int> played_sfx_ids;
+    std::vector<std::string> preloaded_plists;
     std::unordered_map<void*, void*> dialog_v2_content_map;
     bool draw_node_supported = true;
 
     bool supports_draw_node() const noexcept override { return draw_node_supported; }
+
+    bool preload_sprite_frames(std::string_view plist_path) override {
+        if (plist_path.empty()) return false;
+        preloaded_plists.emplace_back(plist_path);
+        return true;
+    }
+
+    bool apply_sprite_atlas_frame(void* sprite, const ark::runtime::SpriteAtlasFrame& frame) override {
+        if (!sprite || !known_nodes.count(sprite)) return false;
+        auto* n = static_cast<MockNode*>(sprite);
+        n->atlas_frame = frame;
+        n->size = {frame.w, frame.h};
+        return true;
+    }
 
     MockNode* alloc_node(std::string tag) {
         auto n = std::make_unique<MockNode>();

@@ -20,6 +20,7 @@
 #include "mod_discovery/hot_reload_manager.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "script_host/lua_script_host.hpp"
+#include "ui_service/ui_bridge_port.hpp"
 
 namespace ark::runtime {
 
@@ -44,7 +45,7 @@ RuntimeHost* RuntimeHost::active_instance() noexcept {
 }
 
 RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
-    if (started_) return summary_;
+    if (started_) return summary();
 
     core::ScopedTraceSection trace_boot("ark.boot");
     const auto boot_t0 = std::chrono::steady_clock::now();
@@ -55,6 +56,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
 
     summary_ = {};
     runtime_ctx_ = {};
+    capability_snapshot_->publish({});
     phase2_diagnostics_done_.store(false, std::memory_order_release);
     if (!config.image || !config.hook_backend || !config.storage) {
         summary_.error = "RuntimeHostConfig requires non-null image, hook_backend, and storage";
@@ -134,7 +136,8 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
             {},
             [&](core::IBinaryImage& image, const core::RttiResolver& rtti) {
                 profile_res = core::BindingProfileLoader::load_for_image(
-                    image, platform, config.arch, profiles_dir_, logger_raw_, &rtti, profile_source);
+                    image, platform, config.arch, profiles_dir_, logger_raw_, &rtti, profile_source,
+                    config.bundled_profiles_dir, config.read_bundled_profiles);
                 image.set_binding_profile(profile_res.profile);
             },
             bindings::probe_arcaea_core_targets);
@@ -245,6 +248,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     {
         core::ScopedTraceSection trace_ext("ark.boot.extensions");
         const auto t_ext = std::chrono::steady_clock::now();
+        sync_capability_graph_to_host();
         load_first_party_extensions();
         sync_capability_graph_to_host();
         summary_.boot_timings.extensions_us = elapsed_us_since(t_ext);
@@ -266,7 +270,19 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
 
     summary_.boot_timings.total_boot_us = elapsed_us_since(boot_t0);
     started_ = true;
-    return summary_;
+    return summary();
+}
+
+RuntimeHostSummary RuntimeHost::summary() const {
+    auto result = summary_;
+    if (const auto graph = capability_snapshot_->load()) {
+        result.capability_graph = *graph;
+        for (const auto& module : graph->modules) {
+            if (!module.is_active()) result.set_health(module.module_id, false);
+        }
+        result.set_health("story", graph->has_capability("story") || graph->has_capability("story_graph_injection"));
+    }
+    return result;
 }
 
 void RuntimeHost::wait_for_phase2_diagnostics() {
@@ -282,7 +298,7 @@ void RuntimeHost::wait_for_phase2_diagnostics() {
 void RuntimeHost::run_phase2_diagnostics(bool async_mode) {
     // Copy strictly immutable diagnostic state so optional background execution has zero shared
     // mutable state with Boot-0/Boot-1 hooks, ModuleRegistry, or LuaScriptHost.
-    const CapabilityGraph graph_snapshot = summary_.capability_graph;
+    const auto graph_snapshot = capability_snapshot_->load();
     const std::string profile_id = summary_.binding_profile_id;
     const std::string build_id = summary_.build_id;
     auto* done_flag = &phase2_diagnostics_done_;
@@ -290,8 +306,10 @@ void RuntimeHost::run_phase2_diagnostics(bool async_mode) {
         core::ScopedTraceSection trace_diag("ark.boot.phase2_diagnostics");
         const auto t0 = std::chrono::steady_clock::now();
         size_t active_count = 0;
-        for (const auto& mod : graph_snapshot.modules) {
-            if (!is_activation_state_degraded(mod.state)) ++active_count;
+        if (graph_snapshot) {
+            for (const auto& mod : graph_snapshot->modules) {
+                if (!is_activation_state_degraded(mod.state)) ++active_count;
+            }
         }
         (void)active_count;
         (void)profile_id;
@@ -343,6 +361,7 @@ void RuntimeHost::shutdown() {
 
 void RuntimeHost::handle_director_frame(float dt) {
     core::ScopedTraceSection trace_frame("ark.frame");
+    if (main_thread_) main_thread_->bind_current_thread_as_main();
     pre_frame_ch_.publish(PreFrameEvent{dt});
     if (main_thread_) {
         core::ScopedTraceSection trace_drain("ark.frame.drain");
@@ -446,6 +465,11 @@ void RuntimeHost::wire_script_and_hot_reload() {
     };
     if (auto* vfs_cache = modules_.service<IVfsCachePort>()) {
         hrc.purge_vfs_cache = [vfs_cache]() { vfs_cache->purge_cache(); };
+    }
+    if (auto* ui_bridge = modules_.service<IUiBridgePort>()) {
+        hrc.on_mod_assets_mounted = [ui_bridge](std::string_view mod_id, std::string_view asset_root) {
+            (void)ui_bridge->register_mod_spritesheets(mod_id, asset_root);
+        };
     }
     hrc.on_capability_graph_changed = [this]() { sync_capability_graph_to_host(); };
     hrc.vfs = &loader_->vfs();

@@ -866,10 +866,22 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         fail(errors, f"Runtime services bypassing NativeHookRegistry via IHookBackend: {', '.join(hook_bypass[:6])}")
     if plat_leaks:
         fail(errors, f"Android platform dependencies leaked into runtime/: {', '.join(plat_leaks[:6])}")
+
+    # Hard Redline #1: prohibit simultaneous PROT_WRITE | PROT_EXEC (RWX) in platform HAL backends
+    rwx_violations = []
+    for p in sorted((ROOT / "platforms").rglob("*")):
+        if not p.is_file() or p.suffix not in (".cpp", ".hpp", ".mm", ".m", ".c", ".h"):
+            continue
+        cleaned_plat = strip_cpp_comments(p.read_text(encoding="utf-8", errors="ignore"))
+        if re.search(r"\bPROT_WRITE\s*\|\s*PROT_EXEC\b|\bPROT_EXEC\s*\|\s*PROT_WRITE\b|\bVM_PROT_WRITE\s*\|\s*VM_PROT_EXECUTE\b", cleaned_plat):
+            rwx_violations.append(p.relative_to(ROOT).as_posix())
+    if rwx_violations:
+        fail(errors, f"Forbidden RWX (PROT_WRITE|PROT_EXEC) memory protection in platforms/: {', '.join(rwx_violations)}")
+
     if len(errors) == before:
         ok(
             f"Narrow ports, DI & platform/hook boundaries: {len(declared_ports)} ports, 0 concrete lookups, "
-            "0 g_* globals, 0 IHookBackend bypasses, 0 Android leaks in runtime/"
+            "0 g_* globals, 0 IHookBackend bypasses, 0 Android leaks in runtime/, 0 RWX in platforms/"
         )
 
     # 5. Unified Event Bus, MainThreadDispatcher, service wiring & TypedEventBus::kFastSlotCapacity guard
@@ -934,11 +946,15 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     td_body = m_td.group(1) if m_td else ""
     for req_call in (
         "b_.script_engine->remove_callbacks_for_mod(mod_id)",
-        "b_.main_thread->cancel_for_owner(mod_id)",
+        "b_.main_thread->end_mod_generation(mod_id)",
         "b_.module_registry->notify_mod_unload(mod_id)",
     ):
         if req_call not in td_body:
             fail(errors, f"HotReloadManager::teardown_mod_resources() missing '{req_call}'")
+    mtd_cpp = (ROOT / "runtime/host/main_thread_dispatcher.cpp").read_text(encoding="utf-8", errors="ignore")
+    m_eg = re.search(r"size_t MainThreadDispatcher::end_mod_generation\([^)]+\)\s*\{(.*?)\n\}", mtd_cpp, re.S)
+    if not m_eg or "cancel_owner_locked" not in m_eg.group(1):
+        fail(errors, "MainThreadDispatcher::end_mod_generation() must cancel queued/ready tasks via cancel_owner_locked()")
 
     # TypedEventBus::kFastSlotCapacity guard (both IDL event count and distinct runtime C++ bus event types)
     fast_cap = read_fast_slot_capacity(ROOT)

@@ -7,14 +7,20 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include "android_hal.hpp"
 #include "android_http.hpp"
 #include "android_native_plugins.hpp"
 #include "android_platform_bridge_jni.hpp"
 #include "ark/core/crash_breadcrumb.hpp"
+#include "data/zip_archive.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "host/runtime_host.hpp"
 #include "ark/core/vfs.hpp"
@@ -91,13 +97,18 @@ using InlineProbeFn = int (*)(int);
 std::atomic<void*> g_inline_probe_slot{nullptr};
 std::atomic<void*> g_inline_probe_orig{nullptr};
 
-__attribute__((noinline, used))
+__attribute__((noinline, used, section(".text.ark_inline_probe"), aligned(16384)))
 int ark_inline_probe_target(int x) {
     volatile int a = x + 3;
     volatile int b = a * 2;
     volatile int c = b - x;
     return static_cast<int>(c);
 }
+
+// Reserve the remainder of the 16KB page so W^X code patching of ark_inline_probe_target
+// can never revoke PROT_EXEC on any neighboring loader function.
+__attribute__((noinline, used, section(".text.ark_inline_probe"), aligned(16384)))
+void ark_inline_probe_page_guard() noexcept {}
 
 int ark_inline_probe_detour(int x) {
     auto orig = reinterpret_cast<InlineProbeFn>(g_inline_probe_orig.load(std::memory_order_acquire));
@@ -143,6 +154,34 @@ void ensure_android_dir(const std::string& path) {
     mkdir(path.c_str(), 0777);
 }
 
+std::vector<std::pair<std::string, std::string>> read_android_apk_bundled_profiles() {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> maps(std::fopen("/proc/self/maps", "r"), &std::fclose);
+    if (!maps) return out;
+
+    std::unordered_set<std::string> seen_apks;
+    char line[8192];
+    while (std::fgets(line, sizeof(line), maps.get())) {
+        const char* slash = std::strchr(line, '/');
+        if (!slash) continue;
+        std::string_view path(slash);
+        while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.remove_suffix(1);
+        const size_t bang = path.find("!/");
+        if (bang != std::string_view::npos) path = path.substr(0, bang);
+        if (!path.ends_with(".apk")) continue;
+        std::string apk(path);
+        if (!seen_apks.insert(apk).second) continue;
+
+        auto entries = runtime::SecureZipExtractor::read_matching_entries(
+            apk, "assets/ark_profiles/", ".profile.json", 4u * 1024u * 1024u, 32u);
+        for (auto& [name, content] : entries) {
+            out.emplace_back(apk + "!/" + name, std::move(content));
+        }
+        if (!out.empty()) break;
+    }
+    return out;
+}
+
 } // namespace
 
 runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::string& base_files_dir) {
@@ -151,9 +190,10 @@ runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::st
     cfg.platform = "android-arm64";
     cfg.arch = "arm64-v8a";
     cfg.base_files_dir = base_files_dir;
+    cfg.read_bundled_profiles = &read_android_apk_bundled_profiles;
     cfg.native_bridge = is_running_under_native_bridge();
     cfg.image = create_elf_binary_image("libcocos2dcpp.so");
-    cfg.hook_backend = create_android_hook_backend();
+    cfg.hook_backend = create_android_hook_backend(cfg.image.get());
     cfg.logger = create_android_logger();
     cfg.storage = create_android_storage(base_files_dir);
     cfg.ensure_dir = &ensure_android_dir;
@@ -179,7 +219,9 @@ runtime::RuntimeHostConfig make_android_runtime_config(JavaVM* vm, const std::st
             return plugins->load(mod, error);
         };
     };
-    cfg.open_first_party_extension = &open_first_party_extension;
+    if (!cfg.open_first_party_extension) {
+        cfg.open_first_party_extension = &open_first_party_extension;
+    }
     return cfg;
 }
 

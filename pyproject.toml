@@ -1,10 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "arkmodloader-tools"
-version = "1.0.0"
-description = "ArkModLoader offline binary analysis, binding migration, APK patcher, and SDK audit tooling"
+version = "1.4.0"
+description = "ArkModLoader offline binary analysis, binding migration, APK/IPA patcher, sprite atlas packer, and unified ark CLI"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.scripts]
+ark = "ark_cli:main"
 
 [project.optional-dependencies]
 dev = [
@@ -12,10 +19,28 @@ dev = [
     "ruff>=0.6",
 ]
 
+[tool.setuptools]
+package-dir = {"" = "tools"}
+py-modules = [
+    "amod_packager",
+    "ark_cli",
+    "binding_coverage",
+    "gen_binding_facts_snapshot",
+    "gen_binding_profile",
+    "mini_yaml",
+    "sprite_atlas",
+    "upgrade_game_version",
+    "validate_schemas",
+]
+
+[tool.setuptools.packages.find]
+where = ["tools"]
+include = ["ipc_client*", "patcher*", "rtti_dumper*"]
+
 [tool.ruff]
 target-version = "py310"
 line-length = 120
-src = ["tools"]
+src = ["tools", "tools/patcher", "tools/ipc_client"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I"]

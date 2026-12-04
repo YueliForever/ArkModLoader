@@ -1,0 +1,4 @@
+# SBOM hashes cover the original vendor bytes, including line endings.
+third_party/miniz/** -text
+third_party/monocypher/** -text
+third_party/lua54/** -text

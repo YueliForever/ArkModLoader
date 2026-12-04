@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "ark/core/mod_bus.hpp"
-#include "game/resolved_bindings.hpp"
 #include "generated/registry_deps.generated.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "registry_service/registry_service.hpp"
@@ -69,46 +68,6 @@ public:
             hp.binding_profile_id = ctx.summary->binding_profile_id;
             hp.binding_profile_source = ctx.summary->binding_profile_source;
         }
-        hp.supported_capabilities = {
-            "registry", "hooks", "scenes", "ui", "fx", "settings", "storage",
-            "history", "profile", "results", "catalog", "aff", "local_ipc",
-            "main_thread_dispatcher", "net_community_mode", "runtime_host_modules",
-            "runtime_binding_profiles", "native_hook_chain", "mod_interop"
-        };
-
-        const CapabilityGraph empty_graph{};
-        const auto& cap_graph = ctx.capability_graph ? *ctx.capability_graph : empty_graph;
-        hp.binding_enforcement_active = cap_graph.binding_enforcement_active;
-        hp.binding_coverage_ratio = cap_graph.binding_coverage_ratio;
-        hp.total_required_bindings = cap_graph.total_required_bindings;
-        hp.satisfied_required_bindings = cap_graph.satisfied_required_bindings;
-        hp.degraded_capabilities = cap_graph.degraded_capabilities;
-        hp.degraded_modules = cap_graph.degraded_modules;
-        hp.module_capabilities = cap_graph.modules;
-        hp.capability_statuses = cap_graph.capability_statuses;
-
-        for (const auto& c : cap_graph.active_capabilities) {
-            if (std::ranges::find(hp.supported_capabilities, c) == hp.supported_capabilities.end()) {
-                hp.supported_capabilities.push_back(c);
-            }
-        }
-        const bool has_story = cap_graph.has_capability("story") ||
-                               cap_graph.has_capability("story_graph_injection");
-        const bool has_world = cap_graph.has_capability("world");
-        if (ctx.summary) ctx.summary->set_health("story", has_story);
-
-        const bool verified_layout = ctx.bindings && ctx.bindings->verified_layout;
-        if (ctx.native_plugins_available) hp.supported_capabilities.emplace_back("native_plugins");
-        if (ctx.summary && ctx.summary->health("iso_inline") &&
-            cap_graph.is_module_active("isolation") && cap_graph.is_module_active("song_select") &&
-            verified_layout && has_world) {
-            hp.supported_capabilities.emplace_back("world_play");
-        }
-        if (ctx.inline_hooks_available) {
-            hp.supported_capabilities.emplace_back("native_hook_inline");
-            hp.supported_capabilities.emplace_back("inline_hooks");
-        }
-
         registry_service_->set_host_profile(std::move(hp));
 
         if (auto* rs = deps().runtime_services_registry) {

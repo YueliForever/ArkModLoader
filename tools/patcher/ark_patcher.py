@@ -18,6 +18,7 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -26,15 +27,20 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Python defaults ZIP64_LIMIT to 2 GiB - 1 (0x7FFFFFFF), which emits ZIP64 headers on 2-4 GiB APKs.
 # Android zipalign & PackageManager require standard 32-bit ZIP offsets up to 4 GiB - 1 (0xFFFFFFFE).
 zipfile.ZIP64_LIMIT = 0xFFFFFFFE
 
+APK_BUNDLED_PROFILES_DIR = "assets/ark_profiles"
+GAME_SO_ARCNAME = "lib/arm64-v8a/libcocos2dcpp.so"
+
 _PATCHER_DIR = Path(__file__).resolve().parent
-if str(_PATCHER_DIR) not in sys.path:
-    sys.path.insert(0, str(_PATCHER_DIR))
+_TOOLS_DIR = _PATCHER_DIR.parent
+for _p in (str(_PATCHER_DIR), str(_TOOLS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from android_manifest import (  # noqa: E402
     REQUEST_INSTALL_PACKAGES,
@@ -231,6 +237,142 @@ def inspect_dex_bootstrap(zf: zipfile.ZipFile) -> Tuple[Optional[str], Optional[
     return bootstrap_dex, bridge_dex
 
 
+def find_android_profile_for_build_id(
+    build_id: str,
+    profiles_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    """Return a reviewed android-arm64 *.profile.json matching `build_id`, or None."""
+    if not build_id:
+        return None
+    target = build_id.lower()
+    pdir = profiles_dir or (Path(__file__).resolve().parents[2] / "bindings" / "profiles")
+    if not pdir.is_dir():
+        return None
+    for p in sorted(pdir.glob("*.profile.json")):
+        try:
+            prof = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if "review_required" in prof:
+            continue
+        if str(prof.get("platform", "")).startswith("android") and str(prof.get("build_id", "")).lower() == target:
+            return p
+    return None
+
+
+def _inspect_apk_game_build_id(zf: zipfile.ZipFile) -> str:
+    if GAME_SO_ARCNAME not in zf.namelist():
+        return ""
+    try:
+        from rtti_dumper.dump_rtti import Elf64AArch64Analyzer
+
+        with tempfile.TemporaryDirectory(prefix="ark_apk_bid_") as tmp_str:
+            so_path = Path(tmp_str) / "libcocos2dcpp.so"
+            with zf.open(GAME_SO_ARCNAME, "r") as src, so_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+            return Elf64AArch64Analyzer(so_path).get_build_id().lower()
+    except Exception:
+        return ""
+
+
+def prepare_android_so_auto_adapt(
+    game_so: Path,
+    *,
+    auto_adapt: bool = False,
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
+    game_version: str = "",
+) -> Tuple[Optional[str], Optional[bytes], Dict[str, Any]]:
+    """
+    Check an extracted `libcocos2dcpp.so` against built-in Android profiles and optionally
+    run patch-time `--auto-adapt` when Build-ID is unknown.
+
+    Returns `(arcname, profile_json_bytes, summary_dict)`.
+    """
+    from rtti_dumper.dump_rtti import Elf64AArch64Analyzer
+
+    build_id = Elf64AArch64Analyzer(game_so).get_build_id().lower()
+    if len(build_id) < 16:
+        return None, None, {"status": "no_build_id", "build_id": build_id}
+
+    matched = find_android_profile_for_build_id(build_id, profiles_dir=profiles_dir)
+    if matched is not None and base_profile_path is None:
+        print(f"[PROFILE] Matched built-in Android profile: {matched.name} (build_id={build_id[:12]}...)")
+        return None, None, {"status": "matched", "build_id": build_id, "profile": str(matched)}
+
+    if not auto_adapt:
+        print(
+            f"[WARN] No built-in Android profile matching Build-ID {build_id}; "
+            f"re-run with --auto-adapt to generate & bundle {APK_BUNDLED_PROFILES_DIR}/auto-{build_id[:8]}.profile.json"
+        )
+        return None, None, {"status": "unmatched", "build_id": build_id}
+
+    import upgrade_game_version
+
+    adapted = upgrade_game_version.auto_adapt_binary(
+        game_so,
+        base_profile_path=base_profile_path,
+        old_binary=base_binary_path,
+        profiles_dir=profiles_dir,
+        game_version=game_version,
+        use_function_evidence=True,
+        check_exact_match=False,
+    )
+    arcname = f"{APK_BUNDLED_PROFILES_DIR}/{adapted.profile_filename}"
+    raw_bytes = (json.dumps(adapted.profile, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    print(
+        f"[AUTO-ADAPT] Generated {adapted.profile_filename} for unknown Android Build-ID {build_id} "
+        f"(base={adapted.base_profile_id}, relocated={adapted.relocated_symbols}/{adapted.total_symbols}, "
+        f"disabled={adapted.disabled_symbols}, slots={adapted.recovered_vtable_slots}, "
+        f"offsets={adapted.recovered_struct_offsets}, code_patches={adapted.verified_code_patches})"
+    )
+    return (
+        arcname,
+        raw_bytes,
+        {
+            "status": "auto_adapted",
+            "build_id": build_id,
+            "profile_id": adapted.profile_id,
+            "arcname": arcname,
+            "base_profile_id": adapted.base_profile_id,
+            "relocated_symbols": adapted.relocated_symbols,
+            "disabled_symbols": adapted.disabled_symbols,
+            "total_symbols": adapted.total_symbols,
+            "recovered_vtable_slots": adapted.recovered_vtable_slots,
+            "recovered_struct_offsets": adapted.recovered_struct_offsets,
+            "verified_code_patches": adapted.verified_code_patches,
+        },
+    )
+
+
+def prepare_apk_auto_adapt(
+    apk_path: Path,
+    *,
+    auto_adapt: bool = False,
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
+    game_version: str = "",
+) -> Tuple[Optional[str], Optional[bytes], Dict[str, Any]]:
+    """Extract `lib/arm64-v8a/libcocos2dcpp.so` from an APK and run Android auto-adapt check."""
+    with zipfile.ZipFile(apk_path, "r") as zf:
+        if GAME_SO_ARCNAME not in zf.namelist():
+            return None, None, {"status": "missing_game_so"}
+        with tempfile.TemporaryDirectory(prefix="ark_apk_adapt_") as tmp_str:
+            extracted_so = Path(tmp_str) / "libcocos2dcpp.so"
+            with zf.open(GAME_SO_ARCNAME, "r") as src, extracted_so.open("wb") as dst:
+                shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+            return prepare_android_so_auto_adapt(
+                extracted_so,
+                auto_adapt=auto_adapt,
+                base_profile_path=base_profile_path,
+                base_binary_path=base_binary_path,
+                profiles_dir=profiles_dir,
+                game_version=game_version,
+            )
+
+
 def cmd_inspect(apk_path: Path) -> int:
     if not apk_path.is_file():
         print(f"[ERROR] APK not found: {apk_path}", file=sys.stderr)
@@ -238,6 +380,12 @@ def cmd_inspect(apk_path: Path) -> int:
     with zipfile.ZipFile(apk_path, "r") as zf:
         libs = [zi for zi in zf.infolist() if zi.filename.startswith("lib/")]
         bs_dex, br_dex = inspect_dex_bootstrap(zf)
+        bundled_profiles = sorted(
+            zi.filename
+            for zi in zf.infolist()
+            if zi.filename.startswith(f"{APK_BUNDLED_PROFILES_DIR}/") and zi.filename.endswith(".profile.json")
+        )
+        game_bid = _inspect_apk_game_build_id(zf)
         pkg_name = "unknown"
         has_install_perm = False
         if "AndroidManifest.xml" in zf.namelist():
@@ -249,9 +397,15 @@ def cmd_inspect(apk_path: Path) -> int:
                 pkg_name = f"parse-error ({exc})"
         print(f"APK: {apk_path} ({apk_path.stat().st_size:,} bytes)")
         print(f"Package Name        : {pkg_name}")
+        if game_bid:
+            matched = find_android_profile_for_build_id(game_bid)
+            prof_status = f"matched {matched.name}" if matched else "UNKNOWN (use --auto-adapt)"
+            print(f"Game Build-ID       : {game_bid} ({prof_status})")
         print(f"Self-Update Perm    : {'present' if has_install_perm else 'absent'} ({REQUEST_INSTALL_PACKAGES})")
         print(f"DEX Bootstrap       : {bs_dex if bs_dex else 'MISSING (libarkloader.so will NOT load!)'}")
         print(f"ArkPlatformBridge   : {br_dex if br_dex else 'absent'}")
+        if bundled_profiles:
+            print(f"Bundled Profiles    : {bundled_profiles}")
         print(f"Native libraries ({len(libs)}):")
         for zi in sorted(libs, key=lambda x: x.filename):
             comp = "STORED" if zi.compress_type == zipfile.ZIP_STORED else f"DEFLATE({zi.compress_type})"
@@ -370,8 +524,17 @@ def cmd_build_bridge_dex(java_source: Path, out_dex: Path, *, include_updater: b
     return 0 if build_platform_bridge_dex(java_source, out_dex, include_updater=include_updater) else 1
 
 
-def cmd_patch_project(project_dir: Path, loader_so: Path, extra_mods: List[Path],
-                      bridge_dex: Optional[Path] = None) -> int:
+def cmd_patch_project(
+    project_dir: Path,
+    loader_so: Path,
+    extra_mods: List[Path],
+    bridge_dex: Optional[Path] = None,
+    *,
+    auto_adapt: bool = False,
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
+) -> int:
     if not project_dir.is_dir():
         print(f"[ERROR] Project directory not found: {project_dir}", file=sys.stderr)
         return 1
@@ -403,6 +566,21 @@ def cmd_patch_project(project_dir: Path, loader_so: Path, extra_mods: List[Path]
         dst_dex = project_dir / f"classes{next_idx}.dex"
         shutil.copy2(bridge_dex, dst_dex)
         print(f"[COPY] {bridge_dex} -> {dst_dex}")
+
+    game_so = abi_dir / "libcocos2dcpp.so"
+    if game_so.is_file():
+        prof_arc, prof_bytes, _ = prepare_android_so_auto_adapt(
+            game_so,
+            auto_adapt=auto_adapt,
+            base_profile_path=base_profile_path,
+            base_binary_path=base_binary_path,
+            profiles_dir=profiles_dir,
+        )
+        if prof_arc is not None and prof_bytes is not None:
+            dst_prof = project_dir / prof_arc
+            dst_prof.parent.mkdir(parents=True, exist_ok=True)
+            dst_prof.write_bytes(prof_bytes)
+            print(f"[WROTE] {dst_prof} ({len(prof_bytes):,} B)")
 
     print("\n[NEXT] Ensure AppActivity.<clinit> (or ArkLoaderInitProvider) invokes System.loadLibrary(\"arkloader\").")
     print(SMALI_CLINIT_SNIPPET)
@@ -445,6 +623,132 @@ def ensure_debug_keystore(keystore_path: Path) -> Tuple[Path, str, str]:
     return keystore_path, alias, storepass
 
 
+def repackage_apk_zip(
+    apk_path: Path,
+    out_unsigned_apk: Path,
+    inject_map: Dict[str, Path],
+    *,
+    extra_bytes_map: Optional[Dict[str, bytes]] = None,
+    bridge_dex: Optional[Path] = None,
+    package_name: Optional[str] = None,
+    keep_package_name: bool = False,
+    effective_install_perm: bool = False,
+) -> None:
+    """Repackage an APK archive in pure Python, injecting native libs, DEX, and adapted profiles."""
+    extra_bytes = extra_bytes_map or {}
+    out_unsigned_apk.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(out_unsigned_apk, "w", allowZip64=True) as zout:
+        replace_dex_name = None
+        if bridge_dex is not None:
+            for item in zin.infolist():
+                if re.fullmatch(r"classes\d*\.dex", item.filename):
+                    if b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" in zin.read(item.filename):
+                        replace_dex_name = item.filename
+                        break
+
+        old_pkg = ""
+        final_pkg = ""
+        patched_manifest: Optional[bytes] = None
+        if "AndroidManifest.xml" in zin.namelist():
+            raw_manifest = zin.read("AndroidManifest.xml")
+            new_manifest, old_pkg, final_pkg, rename_changes, perm_injected = patch_manifest_bytes(
+                raw_manifest,
+                target_package=package_name,
+                keep_package=keep_package_name,
+                ensure_install_permission=effective_install_perm,
+            )
+            if rename_changes > 0 or perm_injected:
+                patched_manifest = new_manifest
+            if old_pkg != final_pkg:
+                print(f"[PKG] Renamed Android package: {old_pkg} -> {final_pkg} ({rename_changes} manifest updates)")
+            else:
+                print(f"[PKG] Android package unchanged: {final_pkg}")
+            if perm_injected:
+                print(f"[PERM] Injected {REQUEST_INSTALL_PACKAGES} into AndroidManifest.xml (ark.updater enabled)")
+            elif not effective_install_perm:
+                print(f"[PERM] Skipped {REQUEST_INSTALL_PACKAGES} injection (libark_updater_ext.so not bundled)")
+
+        for item in zin.infolist():
+            if item.filename.startswith("META-INF/") and (
+                item.filename.endswith((".SF", ".RSA", ".DSA", ".EC")) or item.filename == "META-INF/MANIFEST.MF"
+            ):
+                continue
+            if item.filename in inject_map or item.filename in extra_bytes:
+                continue
+            if replace_dex_name and item.filename == replace_dex_name:
+                continue
+            if item.filename == "AndroidManifest.xml" and patched_manifest is not None:
+                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                zi.compress_type = item.compress_type
+                zi.external_attr = item.external_attr
+                zout.writestr(zi, patched_manifest)
+                continue
+            if item.filename == "resources.arsc" and old_pkg and final_pkg and old_pkg != final_pkg:
+                arsc_bytes, arsc_changes = rewrite_arsc_package_name(zin.read(item.filename), old_pkg, final_pkg)
+                if arsc_changes:
+                    print(f"[ARSC] Updated resources.arsc package table: {old_pkg} -> {final_pkg}")
+                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                zi.compress_type = zipfile.ZIP_STORED
+                zi.external_attr = item.external_attr
+                zout.writestr(zi, arsc_bytes)
+                continue
+            if (
+                old_pkg
+                and final_pkg
+                and old_pkg != final_pkg
+                and item.filename.startswith("res/xml/")
+                and item.filename.endswith(".xml")
+            ):
+                raw_xml = zin.read(item.filename)
+                if len(raw_xml) >= 8 and raw_xml[:2] == b"\x03\x00":
+                    try:
+                        xdoc = AxmlDocument.parse(raw_xml)
+                        xchg = xdoc.rewrite_target_package_in_xml(old_pkg, final_pkg)
+                        if xchg > 0:
+                            raw_xml = xdoc.serialize()
+                            print(f"[XML] Updated targetPackage in {item.filename} ({xchg} ref)")
+                    except Exception:
+                        pass
+                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                zi.compress_type = item.compress_type
+                zi.external_attr = item.external_attr
+                zout.writestr(zi, raw_xml)
+                continue
+
+            zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+            zi.compress_type = item.compress_type
+            zi.external_attr = item.external_attr
+            zi.flag_bits = item.flag_bits & ~0x8
+            if item.is_dir():
+                zout.writestr(zi, b"")
+            else:
+                with zin.open(item, "r") as src, zout.open(zi, "w", force_zip64=item.file_size >= 0xFFFFFFFF) as dst:
+                    shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
+
+        for arc_name, host_file in inject_map.items():
+            zout.write(host_file, arcname=arc_name, compress_type=zipfile.ZIP_STORED)
+            print(f"[INJECT] {arc_name} <- {host_file}")
+
+        for arc_name, raw_bytes in sorted(extra_bytes.items()):
+            zi = zipfile.ZipInfo(arc_name)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = (0o100644 << 16)
+            zout.writestr(zi, raw_bytes)
+            print(f"[INJECT] {arc_name} <- auto-adapted profile ({len(raw_bytes):,} B)")
+
+        if bridge_dex is not None:
+            if replace_dex_name:
+                dex_arc = replace_dex_name
+            else:
+                existing_names = {item.filename for item in zin.infolist()}
+                dex_idx = 2
+                while f"classes{dex_idx}.dex" in existing_names:
+                    dex_idx += 1
+                dex_arc = f"classes{dex_idx}.dex"
+            zout.write(bridge_dex, arcname=dex_arc, compress_type=zipfile.ZIP_STORED)
+            print(f"[INJECT] {dex_arc} <- {bridge_dex}")
+
+
 def cmd_patch(
     apk_path: Path,
     loader_so: Path,
@@ -458,6 +762,10 @@ def cmd_patch(
     package_name: Optional[str] = None,
     keep_package_name: bool = False,
     ensure_install_permission: Optional[bool] = None,
+    auto_adapt: bool = False,
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
 ) -> int:
     zipalign = find_build_tool("zipalign")
     apksigner = find_build_tool("apksigner")
@@ -466,6 +774,12 @@ def cmd_patch(
         return 1
     if not apk_path.is_file():
         print(f"[ERROR] Input APK not found: {apk_path}", file=sys.stderr)
+        return 1
+    if base_profile_path is not None and not base_profile_path.is_file():
+        print(f"[ERROR] Base profile not found: {base_profile_path}", file=sys.stderr)
+        return 1
+    if base_binary_path is not None and not base_binary_path.is_file():
+        print(f"[ERROR] Base binary not found: {base_binary_path}", file=sys.stderr)
         return 1
     if not verify_loader_so(loader_so, verbose=True):
         print("[ERROR] Loader ELF verification failed; aborting APK patch", file=sys.stderr)
@@ -494,6 +808,17 @@ def cmd_patch(
             return 1
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
 
+    extra_bytes_map: Dict[str, bytes] = {}
+    prof_arc, prof_bytes, _ = prepare_apk_auto_adapt(
+        apk_path,
+        auto_adapt=auto_adapt,
+        base_profile_path=base_profile_path,
+        base_binary_path=base_binary_path,
+        profiles_dir=profiles_dir,
+    )
+    if prof_arc is not None and prof_bytes is not None:
+        extra_bytes_map[prof_arc] = prof_bytes
+
     has_updater_ext = any(m.name == "libark_updater_ext.so" for m in extra_mods)
     effective_install_perm = has_updater_ext if ensure_install_permission is None else bool(ensure_install_permission)
 
@@ -502,109 +827,16 @@ def cmd_patch(
         unsigned_apk = tmp / "unsigned.apk"
         aligned_apk = tmp / "aligned.apk"
 
-        with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(unsigned_apk, "w", allowZip64=True) as zout:
-            replace_dex_name = None
-            if bridge_dex is not None:
-                for item in zin.infolist():
-                    if re.fullmatch(r"classes\d*\.dex", item.filename):
-                        if b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" in zin.read(item.filename):
-                            replace_dex_name = item.filename
-                            break
-
-            old_pkg = ""
-            final_pkg = ""
-            patched_manifest: Optional[bytes] = None
-            if "AndroidManifest.xml" in zin.namelist():
-                raw_manifest = zin.read("AndroidManifest.xml")
-                new_manifest, old_pkg, final_pkg, rename_changes, perm_injected = patch_manifest_bytes(
-                    raw_manifest,
-                    target_package=package_name,
-                    keep_package=keep_package_name,
-                    ensure_install_permission=effective_install_perm,
-                )
-                if rename_changes > 0 or perm_injected:
-                    patched_manifest = new_manifest
-                if old_pkg != final_pkg:
-                    print(f"[PKG] Renamed Android package: {old_pkg} -> {final_pkg} ({rename_changes} manifest updates)")
-                else:
-                    print(f"[PKG] Android package unchanged: {final_pkg}")
-                if perm_injected:
-                    print(f"[PERM] Injected {REQUEST_INSTALL_PACKAGES} into AndroidManifest.xml (ark.updater enabled)")
-                elif not effective_install_perm:
-                    print(f"[PERM] Skipped {REQUEST_INSTALL_PACKAGES} injection (libark_updater_ext.so not bundled)")
-
-            for item in zin.infolist():
-                if item.filename.startswith("META-INF/") and (
-                    item.filename.endswith((".SF", ".RSA", ".DSA", ".EC")) or item.filename == "META-INF/MANIFEST.MF"
-                ):
-                    continue
-                if item.filename in inject_map:
-                    continue
-                if replace_dex_name and item.filename == replace_dex_name:
-                    continue
-                if item.filename == "AndroidManifest.xml" and patched_manifest is not None:
-                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
-                    zi.compress_type = item.compress_type
-                    zi.external_attr = item.external_attr
-                    zout.writestr(zi, patched_manifest)
-                    continue
-                if item.filename == "resources.arsc" and old_pkg and final_pkg and old_pkg != final_pkg:
-                    arsc_bytes, arsc_changes = rewrite_arsc_package_name(zin.read(item.filename), old_pkg, final_pkg)
-                    if arsc_changes:
-                        print(f"[ARSC] Updated resources.arsc package table: {old_pkg} -> {final_pkg}")
-                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
-                    zi.compress_type = zipfile.ZIP_STORED
-                    zi.external_attr = item.external_attr
-                    zout.writestr(zi, arsc_bytes)
-                    continue
-                if (
-                    old_pkg
-                    and final_pkg
-                    and old_pkg != final_pkg
-                    and item.filename.startswith("res/xml/")
-                    and item.filename.endswith(".xml")
-                ):
-                    raw_xml = zin.read(item.filename)
-                    if len(raw_xml) >= 8 and raw_xml[:2] == b"\x03\x00":
-                        try:
-                            xdoc = AxmlDocument.parse(raw_xml)
-                            xchg = xdoc.rewrite_target_package_in_xml(old_pkg, final_pkg)
-                            if xchg > 0:
-                                raw_xml = xdoc.serialize()
-                                print(f"[XML] Updated targetPackage in {item.filename} ({xchg} ref)")
-                        except Exception:
-                            pass
-                    zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
-                    zi.compress_type = item.compress_type
-                    zi.external_attr = item.external_attr
-                    zout.writestr(zi, raw_xml)
-                    continue
-
-                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
-                zi.compress_type = item.compress_type
-                zi.external_attr = item.external_attr
-                zi.flag_bits = item.flag_bits & ~0x8
-                if item.is_dir():
-                    zout.writestr(zi, b"")
-                else:
-                    with zin.open(item, "r") as src, zout.open(zi, "w", force_zip64=item.file_size >= 0xFFFFFFFF) as dst:
-                        shutil.copyfileobj(src, dst, length=4 * 1024 * 1024)
-
-            for arc_name, host_file in inject_map.items():
-                zout.write(host_file, arcname=arc_name, compress_type=zipfile.ZIP_STORED)
-                print(f"[INJECT] {arc_name} <- {host_file}")
-
-            if bridge_dex is not None:
-                if replace_dex_name:
-                    dex_arc = replace_dex_name
-                else:
-                    existing_names = {item.filename for item in zin.infolist()}
-                    dex_idx = 2
-                    while f"classes{dex_idx}.dex" in existing_names:
-                        dex_idx += 1
-                    dex_arc = f"classes{dex_idx}.dex"
-                zout.write(bridge_dex, arcname=dex_arc, compress_type=zipfile.ZIP_STORED)
-                print(f"[INJECT] {dex_arc} <- {bridge_dex}")
+        repackage_apk_zip(
+            apk_path,
+            unsigned_apk,
+            inject_map,
+            extra_bytes_map=extra_bytes_map,
+            bridge_dex=bridge_dex,
+            package_name=package_name,
+            keep_package_name=keep_package_name,
+            effective_install_perm=effective_install_perm,
+        )
 
         subprocess.run([str(zipalign), "-f", "-P", "16", "4", str(unsigned_apk), str(aligned_apk)], check=True)
 
@@ -637,7 +869,7 @@ def cmd_patch(
     return 0
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="ArkPatcher non-root Android APK repackager & signer")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -672,6 +904,11 @@ def main() -> int:
     p_proj.add_argument("--mod-so", action="append", default=[], type=Path)
     p_proj.add_argument("--bridge-dex", type=Path, default=None, help="Optional prebuilt ArkPlatformBridge DEX")
     p_proj.add_argument("--with-platform-bridge", action="store_true", help="Compile & inject ArkPlatformBridge DEX")
+    p_proj.add_argument("--auto-adapt", action="store_true",
+                        help="Generate & bundle assets/ark_profiles/auto-<short_id>.profile.json when game Build-ID is unknown")
+    p_proj.add_argument("--base-profile", type=Path, default=None, help="Optional baseline profile JSON for --auto-adapt")
+    p_proj.add_argument("--base-binary", type=Path, default=None, help="Optional baseline libcocos2dcpp.so for --auto-adapt")
+    p_proj.add_argument("--profiles-dir", type=Path, default=None, help="Optional custom directory of reviewed *.profile.json")
 
     p_pat = sub.add_parser("patch", help="Inject libarkloader.so (+ optional native mods), zipalign and sign")
     p_pat.add_argument("--apk", required=True, type=Path, help="Input APK path")
@@ -693,6 +930,11 @@ def main() -> int:
                        help="Force injecting android.permission.REQUEST_INSTALL_PACKAGES (auto-enabled only when libark_updater_ext.so is bundled)")
     p_pat.add_argument("--no-install-permission", action="store_true",
                        help="Never inject android.permission.REQUEST_INSTALL_PACKAGES even when libark_updater_ext.so is bundled")
+    p_pat.add_argument("--auto-adapt", action="store_true",
+                       help="Automatically relocate bindings & bundle assets/ark_profiles/auto-<short_id>.profile.json when game Build-ID is unknown")
+    p_pat.add_argument("--base-profile", type=Path, default=None, help="Optional baseline profile JSON for --auto-adapt")
+    p_pat.add_argument("--base-binary", type=Path, default=None, help="Optional baseline libcocos2dcpp.so for --auto-adapt")
+    p_pat.add_argument("--profiles-dir", type=Path, default=None, help="Optional custom directory of reviewed *.profile.json")
 
     p_ipa = sub.add_parser("patch-ipa", help="Inject libarkloader.dylib (+ extensions & AOT static bridge) into a decrypted iOS IPA -> unsigned IPA")
     p_ipa.add_argument("--ipa", required=True, type=Path, help="Input decrypted IPA path")
@@ -707,8 +949,13 @@ def main() -> int:
                        help="Override output iOS CFBundleIdentifier (default: gem.arc.aml / gem.arc.aml.cn)")
     p_ipa.add_argument("--keep-bundle-id", action="store_true",
                        help="Keep the original iOS CFBundleIdentifier instead of renaming to gem.arc.aml")
+    p_ipa.add_argument("--auto-adapt", action="store_true",
+                       help="Automatically relocate bindings, bundle Frameworks/ark_profiles/auto-<short_id>.profile.json & emit AOT static bridge when Mach-O UUID is unknown")
+    p_ipa.add_argument("--base-profile", type=Path, default=None, help="Optional baseline iOS profile JSON for --auto-adapt")
+    p_ipa.add_argument("--base-binary", type=Path, default=None, help="Optional baseline decrypted Arc-mobile Mach-O for --auto-adapt")
+    p_ipa.add_argument("--profiles-dir", type=Path, default=None, help="Optional custom directory of reviewed *.profile.json")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.cmd == "doctor":
         return cmd_doctor()
     if args.cmd == "verify-loader":
@@ -731,6 +978,10 @@ def main() -> int:
             enable_static_bridge=not args.no_static_bridge,
             bundle_id=args.bundle_id,
             keep_bundle_id=args.keep_bundle_id,
+            auto_adapt=args.auto_adapt,
+            base_profile_path=args.base_profile,
+            base_binary_path=args.base_binary,
+            profiles_dir=args.profiles_dir,
         )
     if args.cmd == "bootstrap-smali":
         return cmd_bootstrap_smali(args.out_dir)
@@ -743,7 +994,16 @@ def main() -> int:
             has_upd = any(m.name == "libark_updater_ext.so" for m in args.mod_so)
             if not build_platform_bridge_dex(default_bridge_java, bdex, include_updater=has_upd):
                 return 1
-        return cmd_patch_project(args.project_dir, args.loader, args.mod_so, bdex)
+        return cmd_patch_project(
+            args.project_dir,
+            args.loader,
+            args.mod_so,
+            bdex,
+            auto_adapt=args.auto_adapt,
+            base_profile_path=args.base_profile,
+            base_binary_path=args.base_binary,
+            profiles_dir=args.profiles_dir,
+        )
     if args.cmd == "patch":
         has_upd = any(m.name == "libark_updater_ext.so" for m in args.mod_so)
         bdex = args.bridge_dex
@@ -756,11 +1016,24 @@ def main() -> int:
             install_perm_opt = False
         elif args.with_install_permission:
             install_perm_opt = True
-        return cmd_patch(args.apk, args.loader, args.mod_so, args.out, args.keystore, args.alias, args.ks_pass, bdex,
-                         allow_unbootstrapped=args.allow_unbootstrapped,
-                         package_name=args.package_name,
-                         keep_package_name=args.keep_package_name,
-                         ensure_install_permission=install_perm_opt)
+        return cmd_patch(
+            args.apk,
+            args.loader,
+            args.mod_so,
+            args.out,
+            args.keystore,
+            args.alias,
+            args.ks_pass,
+            bdex,
+            allow_unbootstrapped=args.allow_unbootstrapped,
+            package_name=args.package_name,
+            keep_package_name=args.keep_package_name,
+            ensure_install_permission=install_perm_opt,
+            auto_adapt=args.auto_adapt,
+            base_profile_path=args.base_profile,
+            base_binary_path=args.base_binary,
+            profiles_dir=args.profiles_dir,
+        )
     return 1
 
 

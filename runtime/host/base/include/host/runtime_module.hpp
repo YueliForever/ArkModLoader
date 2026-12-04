@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -166,6 +167,7 @@ struct RuntimeContext {
     TypedEventBus* events = nullptr;
     RuntimeHostSummary* summary = nullptr;
     const CapabilityGraph* capability_graph = nullptr;
+    const CapabilitySnapshot* published_capabilities = nullptr;
 
     size_t rtti_class_count = 0;
     [[nodiscard]] bool has_rtti() const noexcept { return rtti_class_count > 0; }
@@ -200,8 +202,11 @@ struct RuntimeContext {
         return true;
     }
 
-    [[nodiscard]] const CapabilityStatus* find_capability_status(std::string_view capability) const noexcept {
-        return capability_graph ? capability_graph->find_capability(capability) : nullptr;
+    [[nodiscard]] std::optional<CapabilityStatus> find_capability_status(std::string_view capability) const {
+        const auto snapshot = published_capabilities ? published_capabilities->load() : nullptr;
+        const auto* graph = snapshot ? snapshot.get() : capability_graph;
+        if (const auto* status = graph ? graph->find_capability(capability) : nullptr) return *status;
+        return std::nullopt;
     }
 
     std::string platform = "unknown"; /* e.g. "android-arm64", "ios-arm64", "host-test" */

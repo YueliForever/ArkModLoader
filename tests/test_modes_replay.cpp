@@ -61,7 +61,9 @@ private:
 ark::runtime::RuntimeHostConfig make_replay_host_config(const fs::path& root, MockNodeOps** out_ops = nullptr) {
     ark::runtime::RuntimeHostConfig cfg;
     ark::runtime::configure_first_party_extensions(cfg);
-    cfg.open_first_party_extension = make_test_first_party_dso_opener();
+    if (!cfg.open_first_party_extension) {
+        cfg.open_first_party_extension = make_test_first_party_dso_opener();
+    }
     cfg.platform = "host-test";
     cfg.base_files_dir = root.generic_string();
     cfg.auto_provision_builtin_manager = false;
@@ -1144,6 +1146,119 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
 
 
 ARK_REGISTER_TEST(extensions, test_courses_modifiers_and_real_binary_rtti);
+void test_replay_persistence_failure_and_retry() {
+    using namespace ark::runtime;
+
+    const fs::path root = fs::temp_directory_path() / "ark_test_replay_persistence_retry";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path replays = root / "mod_data" / "ark.replay";
+    const fs::path displaced = replays.parent_path() / "displaced";
+    const std::string boundary_song(256, 's');
+    std::string first_id;
+    std::string second_id;
+
+    auto replay_api = [](RuntimeHost& host) -> const ArkReplayAPI* {
+        ArkModApiExport exp{};
+        return host.loader()->mod_bus().import_native_api("ark", "replay", ARK_REPLAY_API_VERSION, &exp)
+            ? static_cast<const ArkReplayAPI*>(exp.api_table) : nullptr;
+    };
+
+    {
+        RuntimeHost host;
+        ARK_CHECK(host.start(make_replay_host_config(root)).error.empty());
+        const auto* api = replay_api(host);
+        ARK_CHECK(api);
+        std::string lua_error;
+        ARK_CHECK(host.lua_host()->execute_script("test.replay", 0, R"LUA(
+            local ok, err = ark.replay.start_recording(string.rep('s', 257), 2)
+            assert(not ok and err:find('256', 1, true))
+            assert(not ark.replay.is_recording())
+        )LUA", &lua_error));
+        ARK_CHECK(!api->start_recording(std::string(257, 's').c_str(), 2));
+
+        // Verify 128-byte modifier_id limit at recording entry and disk round-trip via ArkModesAPI visitor.
+        static std::string g_mock_modifier_id;
+        ArkModesAPI mock_modes{};
+        mock_modes.api_version = ARK_MODES_API_MODIFIER_VISITOR_VERSION;
+        mock_modes.struct_size = sizeof(ArkModesAPI);
+        mock_modes.visit_active_modifiers = [](void (*visitor)(const char*, void*), void* ud) {
+            if (visitor && !g_mock_modifier_id.empty()) visitor(g_mock_modifier_id.c_str(), ud);
+        };
+        host.loader()->mod_bus().unexport_native_api(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME);
+        ARK_CHECK(host.loader()->mod_bus().export_native_api(
+            ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME, ARK_MODES_API_MODIFIER_VISITOR_VERSION,
+            &mock_modes, sizeof(mock_modes)));
+        g_mock_modifier_id = std::string(129, 'm');
+        ARK_CHECK(host.lua_host()->execute_script("test.replay", 0, R"LUA(
+            local mok, merr = ark.replay.start_recording('mod_limit_song', 2)
+            assert(not mok and merr:find('128', 1, true))
+            assert(not ark.replay.is_recording())
+        )LUA", &lua_error));
+        g_mock_modifier_id = std::string(128, 'm');
+        ARK_CHECK(host.lua_host()->execute_script("test.replay", 0, R"LUA(
+            assert(ark.replay.start_recording('mod_128_song', 2))
+            local sum128 = assert(ark.replay.stop_recording(true))
+            assert(sum128.replay_id ~= nil)
+        )LUA", &lua_error));
+        g_mock_modifier_id.clear();
+
+        fs::rename(replays, displaced);
+        { std::ofstream blocked(replays); blocked << "preserve"; }
+        ARK_CHECK(api->start_recording(boundary_song.c_str(), 2));
+        char id[128]{};
+        ARK_CHECK(!api->stop_and_save_recording(id, sizeof(id)));
+        ARK_CHECK(!api->get_pb_replay_id(boundary_song.c_str(), 2, id, sizeof(id)));
+        ARK_CHECK(fs::remove(replays));
+        fs::rename(displaced, replays);
+        ARK_CHECK(api->stop_and_save_recording(id, sizeof(id)));
+        first_id = id;
+        ARK_CHECK(fs::is_regular_file(replays / (first_id + ".arkrep")));
+
+        const auto pb = replays / "pb_index.dat";
+        const auto original_pb = replays / "old_pb.dat";
+        fs::rename(pb, original_pb);
+        fs::create_directory(pb);
+        ARK_CHECK(host.lua_host()->execute_script("test.replay", 0, R"LUA(
+            assert(ark.replay.start_recording('index_fail', 2))
+            assert(ark.replay.stop_recording(true) == nil)
+            assert(ark.replay.get_pb('index_fail', 2) == nil)
+            local list = ark.replay.list('index_fail', 2)
+            assert(#list == 1)
+        )LUA", &lua_error));
+        ARK_CHECK(api->get_pb_replay_id(boundary_song.c_str(), 2, id, sizeof(id)));
+        ARK_CHECK(first_id == id);
+        ARK_CHECK(fs::remove(pb));
+        fs::rename(original_pb, pb);
+        ARK_CHECK(api->stop_and_save_recording(id, sizeof(id)));
+        second_id = id;
+        ARK_CHECK(fs::is_regular_file(replays / (second_id + ".arkrep")));
+        ARK_CHECK(!api->stop_and_save_recording(id, sizeof(id)));
+        host.shutdown();
+    }
+
+    RuntimeHost reopened;
+    ARK_CHECK(reopened.start(make_replay_host_config(root)).error.empty());
+    const auto* api = replay_api(reopened);
+    ARK_CHECK(api);
+    char id[128]{};
+    ARK_CHECK(api->get_pb_replay_id(boundary_song.c_str(), 2, id, sizeof(id)) && first_id == id);
+    ARK_CHECK(api->get_pb_replay_id("index_fail", 2, id, sizeof(id)) && second_id == id);
+    std::string lua_error;
+    ARK_CHECK(reopened.lua_host()->execute_script("test.replay", 0, R"LUA(
+        for _, song in ipairs({string.rep('s', 256), 'index_fail', 'mod_128_song'}) do
+            local id = assert(ark.replay.get_pb(song, 2))
+            local rep = assert(ark.replay.get(id))
+            assert(rep.summary.song_id == song)
+            if song == 'mod_128_song' then
+                assert(rep.summary.active_modifiers[1] == string.rep('m', 128))
+            end
+        end
+    )LUA", &lua_error));
+    reopened.shutdown();
+    fs::remove_all(root, ec);
+}
+ARK_REGISTER_TEST(extensions, test_replay_persistence_failure_and_retry);
 ARK_REGISTER_TEST(extensions, test_replay_recorder_playback_rewind_and_ghost_pace);
 ARK_REGISTER_TEST(extensions, test_lua_sdk_course_select_and_sample_mod_e2e);
 ARK_REGISTER_TEST(extensions, test_modifiers_aff_skyflip_sudden_and_replay_manager_ui);

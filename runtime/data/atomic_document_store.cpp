@@ -1,12 +1,13 @@
 #include "data/atomic_document_store.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <fstream>
-#include <sstream>
 
 #include "ark/core/crc32.hpp"
+#include "ark/core/result.hpp"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -78,6 +79,44 @@ void best_effort_sync_parent_dir(const std::filesystem::path& target) {
 #else
     (void)target;
 #endif
+}
+
+core::Result<std::string> read_document_bytes(const std::filesystem::path& path) {
+    using ReadResult = core::Result<std::string>;
+    using core::ErrorCode;
+
+    if (path.empty()) {
+        return ReadResult::failure({ErrorCode::InvalidArg, "Empty document path"});
+    }
+    std::error_code ec;
+    // A dangling symlink or an inaccessible path cannot establish absence.
+    auto status = std::filesystem::symlink_status(path, ec);
+    if (status.type() == std::filesystem::file_type::not_found &&
+        (!ec || ec == std::errc::no_such_file_or_directory)) {
+        return ReadResult::failure({ErrorCode::NotFound, "Document not found"});
+    }
+    if (std::filesystem::is_symlink(status)) status = std::filesystem::status(path, ec);
+    if (ec) {
+        return ReadResult::failure({ErrorCode::IoError, "Failed to inspect document: " + ec.message()});
+    }
+    if (!std::filesystem::is_regular_file(status)) {
+        return ReadResult::failure({ErrorCode::IoError, "Document path is not a regular file"});
+    }
+
+    std::ifstream input(path, std::ios::binary);
+    if (!input.is_open()) {
+        return ReadResult::failure({ErrorCode::IoError, "Failed to open document"});
+    }
+    std::string bytes;
+    std::array<char, 8192> buffer;
+    while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()))) {
+        bytes.append(buffer.data(), buffer.size());
+    }
+    if (!input.eof() || input.bad()) {
+        return ReadResult::failure({ErrorCode::IoError, "Failed to read document bytes"});
+    }
+    bytes.append(buffer.data(), static_cast<size_t>(input.gcount()));
+    return ReadResult::success(std::move(bytes));
 }
 
 } // namespace
@@ -162,23 +201,15 @@ bool atomic_write_file(const std::filesystem::path& target_path,
 bool read_file_bytes(const std::filesystem::path& path,
                      std::string& out_bytes,
                      bool* out_not_found) {
-    if (out_not_found) *out_not_found = false;
-    out_bytes.clear();
-    if (path.empty()) {
-        if (out_not_found) *out_not_found = true;
+    auto result = read_document_bytes(path);
+    if (out_not_found) {
+        *out_not_found = !result.ok() && result.error().code == core::ErrorCode::NotFound;
+    }
+    if (!result.ok()) {
+        out_bytes.clear();
         return false;
     }
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
-        if (out_not_found) *out_not_found = true;
-        return false;
-    }
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs.is_open()) return false;
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    if (ifs.bad()) return false;
-    out_bytes = oss.str();
+    out_bytes = std::move(result).value();
     return true;
 }
 
@@ -225,13 +256,14 @@ DocumentLoadResult load_versioned_document(const std::filesystem::path& path,
                                            const DocumentMigrator& migrator,
                                            bool persist_migrated) {
     DocumentLoadResult res;
-    std::string raw;
-    bool not_found = false;
-    if (!read_file_bytes(path, raw, &not_found)) {
-        res.status = not_found ? DocumentLoadStatus::NotFound : DocumentLoadStatus::Corrupted;
-        if (!not_found) res.error = "Failed to read document bytes";
+    auto read = read_document_bytes(path);
+    if (!read.ok()) {
+        res.status = read.error().code == core::ErrorCode::NotFound ? DocumentLoadStatus::NotFound
+                                                                  : DocumentLoadStatus::IoError;
+        res.error = read.error().context;
         return res;
     }
+    auto raw = std::move(read).value();
 
     // Detect legacy non-JSON files cleanly before invoking the JSON parser
     size_t first_non_ws = 0;
@@ -242,6 +274,7 @@ DocumentLoadResult load_versioned_document(const std::filesystem::path& path,
     }
     if (first_non_ws >= raw.size() || raw[first_non_ws] != '{') {
         res.status = DocumentLoadStatus::LegacyFormat;
+        res.legacy_bytes = std::move(raw);
         return res;
     }
 

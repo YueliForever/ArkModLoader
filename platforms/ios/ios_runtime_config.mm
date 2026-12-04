@@ -2,6 +2,8 @@
 
 #include "ios_runtime_config.hpp"
 
+#import <Foundation/Foundation.h>
+
 #include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
@@ -95,6 +97,12 @@ runtime::RuntimeHostConfig make_ios_runtime_config(const std::string& base_files
     cfg.platform = "ios-arm64";
     cfg.arch = "arm64";
     cfg.base_files_dir = base_files_dir;
+    @autoreleasepool {
+        NSString* fwPath = NSBundle.mainBundle.privateFrameworksPath;
+        if (fwPath && fwPath.UTF8String && fwPath.UTF8String[0]) {
+            cfg.bundled_profiles_dir = std::string(fwPath.UTF8String) + "/ark_profiles";
+        }
+    }
     auto static_bridge = discover_ios_static_bridge();
     cfg.image = create_macho_binary_image(static_bridge);
     cfg.hook_backend = create_ios_hook_backend(static_bridge);
@@ -119,7 +127,9 @@ runtime::RuntimeHostConfig make_ios_runtime_config(const std::string& base_files
             return plugins->load(mod, error);
         };
     };
-    cfg.open_first_party_extension = &open_first_party_extension_ios;
+    if (!cfg.open_first_party_extension) {
+        cfg.open_first_party_extension = &open_first_party_extension_ios;
+    }
     return cfg;
 }
 

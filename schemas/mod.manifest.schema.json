@@ -163,6 +163,74 @@
         "type": "string",
         "pattern": "^[a-z][a-z0-9_.-]{1,95}$"
       }
+    },
+    "spritesheets": {
+      "description": "Optional build-time Cocos2d-x .plist + .png sprite atlas declarations consumed by `ark pack`.",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sources": {
+                    "anyOf": [
+                      { "type": "string", "minLength": 1 },
+                      { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                    ]
+                  },
+                  "files": {
+                    "anyOf": [
+                      { "type": "string", "minLength": 1 },
+                      { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                    ]
+                  },
+                  "max_size": { "type": "integer", "minimum": 16, "maximum": 8192 },
+                  "padding": { "type": "integer", "minimum": 0, "maximum": 64 },
+                  "trim": { "type": "boolean" },
+                  "power_of_two": { "type": "boolean" },
+                  "keep_sources": { "type": "boolean" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "sources": {
+                "anyOf": [
+                  { "type": "string", "minLength": 1 },
+                  { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                ]
+              },
+              "files": {
+                "anyOf": [
+                  { "type": "string", "minLength": 1 },
+                  { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                ]
+              },
+              "max_size": { "type": "integer", "minimum": 16, "maximum": 8192 },
+              "padding": { "type": "integer", "minimum": 0, "maximum": 64 },
+              "trim": { "type": "boolean" },
+              "power_of_two": { "type": "boolean" },
+              "keep_sources": { "type": "boolean" }
+            }
+          }
+        }
+      ]
     }
   }
 }

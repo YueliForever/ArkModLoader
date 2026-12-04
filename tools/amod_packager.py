@@ -27,6 +27,16 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+_TOOLS_DIR = Path(__file__).resolve().parent
+if str(_TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TOOLS_DIR))
+
+from sprite_atlas import (  # noqa: E402
+    build_mod_spritesheets,
+    make_solid_rgba_png,
+    validate_atlas_bundle,
+)
+
 AMOD_SIG_DOMAIN = b"ARK-AMOD-SIG-V1\n"
 REPO_SIG_DOMAIN = b"ARK-REPO-INDEX-V1\n"
 
@@ -336,6 +346,13 @@ def pack_amod(
     native_abi: str = "",
     extra_files: Optional[Dict[str, Path]] = None,
     compress: bool = False,
+    *,
+    pack_spritesheets: bool = True,
+    auto_spritesheets: bool = False,
+    auto_sprite_threshold: int = 256,
+    max_atlas_size: int = 2048,
+    atlas_padding: int = 2,
+    keep_source_sprites: bool = False,
 ) -> Dict[str, Any]:
     mod_json_path = mod_dir / "mod.json"
     if not mod_json_path.is_file():
@@ -352,7 +369,7 @@ def pack_amod(
     perms = sorted({str(p) for p in manifest.get("permissions", []) if str(p)})
     deps = manifest.get("dependencies", [])
 
-    # Collect payload files deterministically (excluding AMOD-META and C++ source files unless needed)
+    # Collect payload files deterministically (excluding AMOD-META and dotfiles)
     payload_map: Dict[str, bytes] = {}
     for p in sorted(mod_dir.rglob("*")):
         if not p.is_file():
@@ -365,6 +382,24 @@ def pack_amod(
     if extra_files:
         for rel, src_path in sorted(extra_files.items()):
             payload_map[rel] = src_path.read_bytes()
+
+    spritesheets_index_rel: Optional[str] = None
+    if pack_spritesheets and (manifest.get("spritesheets") or auto_spritesheets):
+        atlas_res = build_mod_spritesheets(
+            mod_id,
+            manifest,
+            payload_map,
+            auto_scan=auto_spritesheets,
+            auto_max_dim=auto_sprite_threshold,
+            max_size=max_atlas_size,
+            padding=atlas_padding,
+            keep_sources=keep_source_sprites,
+        )
+        if atlas_res.atlas_count > 0:
+            for consumed in atlas_res.consumed_sources:
+                payload_map.pop(consumed, None)
+            payload_map.update(atlas_res.generated_files)
+            spritesheets_index_rel = atlas_res.index_rel_path
 
     files_inventory: Dict[str, Dict[str, Any]] = {}
     for rel in sorted(payload_map.keys()):
@@ -390,6 +425,8 @@ def pack_amod(
         "dependencies": deps,
         "files": files_inventory,
     }
+    if spritesheets_index_rel is not None:
+        package_doc["spritesheets_index"] = spritesheets_index_rel
     package_bytes = canonical_json_bytes(package_doc)
     sig_bytes = ed25519_sign(seed, AMOD_SIG_DOMAIN + package_bytes)
     sig_doc = {
@@ -469,6 +506,26 @@ def verify_amod(amod_path: Path, expected_pubkey_hex: str = "") -> Dict[str, Any
                 or str(prof_doc.get("profile_id", "")) != str(target.get("profile_id", ""))
             ):
                 raise ValueError("Bundled BindingProfile target metadata disagrees with profile_target")
+        else:
+            ss_idx = pkg_doc.get("spritesheets_index")
+            if ss_idx is not None:
+                if not isinstance(ss_idx, str) or ss_idx not in files_map:
+                    raise ValueError("spritesheets_index missing from signed .amod inventory")
+                ss_doc = json.loads(zf.read(ss_idx).decode("utf-8"))
+                mod_id = str(pkg_doc.get("id", ""))
+                expected_prefix = f"{mod_id}/"
+                if ss_doc.get("mod_id") != mod_id or ss_doc.get("virtual_prefix") != expected_prefix:
+                    raise ValueError("spritesheets.json mod_id/virtual_prefix mismatch")
+                for atlas in ss_doc.get("atlases", []):
+                    plist_rel = str(atlas.get("plist", ""))
+                    tex_rel = str(atlas.get("texture", ""))
+                    if plist_rel not in files_map or tex_rel not in files_map:
+                        raise ValueError(f"Atlas files missing from inventory: {plist_rel}, {tex_rel}")
+                    atlas_errs = validate_atlas_bundle(
+                        zf.read(plist_rel), zf.read(tex_rel), expected_prefix=expected_prefix
+                    )
+                    if atlas_errs:
+                        raise ValueError(f"Invalid bundled spritesheet {plist_rel}: {'; '.join(atlas_errs)}")
         return pkg_doc
 
 
@@ -653,7 +710,41 @@ def run_self_test() -> int:
             blocked_lowiro = True
         assert blocked_lowiro, "*.lowiro.com repository URL must be rejected"
 
-    print("[PASS] amod_packager.py self-test: RFC 8032 Ed25519 vectors 1..3, mod+profile .amod pack/verify/tamper & repo index verified")
+        # 4. Build-time Cocos2d-x .plist + .png spritesheet batching & <mod_id>/ prefixing inside .amod
+        atlas_mod_dir = tmp / "atlas_mod"
+        (atlas_mod_dir / "assets" / "ui").mkdir(parents=True)
+        (atlas_mod_dir / "mod.json").write_text(
+            json.dumps(
+                {
+                    "manifest_version": 2,
+                    "id": "ark.atlas_demo",
+                    "name": "Atlas Demo",
+                    "version": "1.0.0",
+                    "loader_api": "^1.2.0",
+                    "entry_script": "main.lua",
+                    "asset_root": "assets",
+                    "permissions": ["hud_overlay"],
+                    "spritesheets": {
+                        "hud": {"sources": ["assets/ui/*.png"], "max_size": 256, "padding": 2},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (atlas_mod_dir / "main.lua").write_text("ark.log('atlas demo')\n", encoding="utf-8")
+        (atlas_mod_dir / "assets" / "ui" / "play.png").write_bytes(make_solid_rgba_png(32, 32, (255, 0, 0, 255)))
+        (atlas_mod_dir / "assets" / "ui" / "pause.png").write_bytes(make_solid_rgba_png(32, 32, (0, 255, 0, 255)))
+
+        atlas_amod = tmp / "ark.atlas_demo-1.0.0.amod"
+        atlas_pkg = pack_amod(atlas_mod_dir, atlas_amod, key_doc, publisher="ark.official")
+        assert atlas_pkg["spritesheets_index"] == "assets/ark.atlas_demo/atlases/spritesheets.json"
+        assert "assets/ark.atlas_demo/atlases/hud_0.plist" in atlas_pkg["files"]
+        assert "assets/ark.atlas_demo/atlases/hud_0.png" in atlas_pkg["files"]
+        assert "assets/ui/play.png" not in atlas_pkg["files"]
+        verified_atlas = verify_amod(atlas_amod, expected_pubkey_hex=pub_doc["public_key"])
+        assert verified_atlas["spritesheets_index"] == "assets/ark.atlas_demo/atlases/spritesheets.json"
+
+    print("[PASS] amod_packager.py self-test: RFC 8032 Ed25519 vectors 1..3, mod+profile+atlas .amod pack/verify/tamper & repo index verified")
     return 0
 
 
@@ -677,6 +768,12 @@ def main(argv: List[str]) -> int:
     p_pack.add_argument("--native-abi", default="")
     p_pack.add_argument("--add-file", action="append", default=[], help="Extra rel=host_path entry (e.g. libark_replay_ext.so=build/.../libark_replay_ext.so)")
     p_pack.add_argument("--compress", action="store_true")
+    p_pack.add_argument("--no-spritesheets", action="store_true", help="Disable build-time .plist + .png spritesheet batching")
+    p_pack.add_argument("--auto-spritesheets", action="store_true", help="Automatically pack small loose PNGs under asset_root into an atlas")
+    p_pack.add_argument("--auto-sprite-threshold", type=int, default=256, help="Max width/height in pixels for auto-scanned loose PNGs (default: 256)")
+    p_pack.add_argument("--max-atlas-size", type=int, default=2048, help="Max atlas page width/height in pixels (default: 2048)")
+    p_pack.add_argument("--atlas-padding", type=int, default=2, help="Transparent padding around each packed sprite in pixels (default: 2)")
+    p_pack.add_argument("--keep-source-sprites", action="store_true", help="Keep original loose source PNGs alongside packed atlases")
 
     p_pprof = sub.add_parser("pack-profile")
     p_pprof.add_argument("--profile", type=Path, required=True, help="Path to Schema v2 *.profile.json")
@@ -721,8 +818,23 @@ def main(argv: List[str]) -> int:
         for item in args.add_file:
             rel, host_p = item.split("=", 1)
             extras[rel] = Path(host_p)
-        pkg = pack_amod(args.mod_dir, args.out, key_doc, args.publisher, args.native_abi, extras, args.compress)
-        print(f"[OK] Packed signed .amod: {args.out} ({pkg['id']}@{pkg['version']}, {len(pkg['files'])} files)")
+        pkg = pack_amod(
+            args.mod_dir,
+            args.out,
+            key_doc,
+            args.publisher,
+            args.native_abi,
+            extras,
+            args.compress,
+            pack_spritesheets=not args.no_spritesheets,
+            auto_spritesheets=args.auto_spritesheets,
+            auto_sprite_threshold=args.auto_sprite_threshold,
+            max_atlas_size=args.max_atlas_size,
+            atlas_padding=args.atlas_padding,
+            keep_source_sprites=args.keep_source_sprites,
+        )
+        extra_note = f", spritesheets={pkg['spritesheets_index']}" if "spritesheets_index" in pkg else ""
+        print(f"[OK] Packed signed .amod: {args.out} ({pkg['id']}@{pkg['version']}, {len(pkg['files'])} files{extra_note})")
         return 0
     if args.cmd == "pack-profile":
         key_doc = json.loads(args.key.read_text(encoding="utf-8"))

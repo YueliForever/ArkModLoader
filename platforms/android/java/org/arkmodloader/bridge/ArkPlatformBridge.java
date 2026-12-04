@@ -100,7 +100,10 @@ public final class ArkPlatformBridge {
     private static volatile boolean sBlockBackKey;
     private static volatile boolean sBlockKeyboard;
     private static volatile boolean sKeyForwarding;
-    private static volatile boolean sWindowProxyInstalled;
+    // Read and written on the UI thread, with weak references to the Activity's Window.
+    private static WeakReference<Window> sProxyWindow = new WeakReference<>(null);
+    private static WeakReference<Window.Callback> sProxyCallback = new WeakReference<>(null);
+    private static WeakReference<Window.Callback> sOriginalCallback = new WeakReference<>(null);
 
     private static native void nativeOnDialogResult(long reqId, int accepted, String text);
     private static native void nativeOnPickerResult(long reqId, int ok, String stagedPath, String error);
@@ -117,6 +120,9 @@ public final class ArkPlatformBridge {
             sStagingRoot = new File(stagingDirPath);
         } else if (owner != null) {
             sStagingRoot = new File(owner.getFilesDir(), "ark_platform_staging");
+        }
+        if (sKeyForwarding || sBlockTouch || sBlockBackKey || sBlockKeyboard) {
+            ensureWindowCallbackProxy();
         }
         if (sInitialized) return;
         synchronized (ArkPlatformBridge.class) {
@@ -894,20 +900,31 @@ public final class ArkPlatformBridge {
 
     private static void ensureWindowCallbackProxy() {
         Activity a = owner();
-        if (a == null || sWindowProxyInstalled) return;
+        if (a == null) return;
         a.runOnUiThread(() -> {
-            if (sWindowProxyInstalled || a.isFinishing() || a.isDestroyed()) return;
+            if (a != owner() || a.isFinishing() || a.isDestroyed()) return;
             try {
                 Window window = a.getWindow();
                 if (window == null) return;
                 final Window.Callback orig = window.getCallback();
                 if (orig == null) return;
+                Window priorWindow = sProxyWindow.get();
+                Window.Callback priorProxy = sProxyCallback.get();
+                if (priorWindow == window && orig == priorProxy) return;
+                if (priorWindow != null && priorWindow != window && priorProxy != null &&
+                    priorWindow.getCallback() == priorProxy) {
+                    Window.Callback priorOriginal = sOriginalCallback.get();
+                    if (priorOriginal != null) priorWindow.setCallback(priorOriginal);
+                }
                 Window.Callback proxy = (Window.Callback) Proxy.newProxyInstance(
                     Window.Callback.class.getClassLoader(),
                     new Class<?>[]{Window.Callback.class},
                     new InvocationHandler() {
                         @Override
                         public Object invoke(Object p, Method method, Object[] args) throws Throwable {
+                            if (p != sProxyCallback.get() || a != owner()) {
+                                return method.invoke(orig, args);
+                            }
                             String name = method.getName();
                             if ("dispatchKeyEvent".equals(name) && args != null && args.length == 1 && args[0] instanceof KeyEvent) {
                                 KeyEvent ev = (KeyEvent) args[0];
@@ -939,7 +956,9 @@ public final class ArkPlatformBridge {
                         }
                     });
                 window.setCallback(proxy);
-                sWindowProxyInstalled = true;
+                sProxyWindow = new WeakReference<>(window);
+                sProxyCallback = new WeakReference<>(proxy);
+                sOriginalCallback = new WeakReference<>(orig);
             } catch (Exception e) {
                 Log.w(TAG, "Failed to install Window.Callback proxy", e);
             }

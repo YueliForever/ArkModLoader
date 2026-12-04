@@ -580,13 +580,19 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
     {
         std::lock_guard lock(waveform_mutex_);
         for (auto it = pending_waveforms_.begin(); it != pending_waveforms_.end();) {
-            if (it->second.first == owner_mod_id) {
+            if (it->second.owner_mod_id == owner_mod_id) {
+                if (auto* disp = dispatcher_.load(std::memory_order_acquire)) {
+                    (void)disp->cancel(it->second.completion_task);
+                }
                 it = pending_waveforms_.erase(it);
                 ++removed;
             } else {
                 ++it;
             }
         }
+        std::erase_if(waveform_queue_, [this](const PendingWaveformJob& job) {
+            return !pending_waveforms_.contains(job.req_id);
+        });
     }
     return removed;
 }
@@ -1575,23 +1581,34 @@ void FmodAudioService::waveform_worker_loop() {
         }
 
         WaveformResult res = decode_waveform_sync(job.req);
+        std::lock_guard lock(waveform_mutex_);
+        complete_waveform_locked(job.req_id, std::move(res));
+    }
+}
 
-        auto alive = alive_;
-        const uint64_t req_id = job.req_id;
-        if (auto* disp = active_dispatcher()) {
-            disp->post([this, alive, req_id, res = std::move(res)]() {
-                if (!alive || !alive->load(std::memory_order_acquire)) return;
-                WaveformCallback cb;
-                {
-                    std::lock_guard lock(waveform_mutex_);
-                    auto it = pending_waveforms_.find(req_id);
-                    if (it == pending_waveforms_.end()) return;
-                    cb = std::move(it->second.second);
-                    pending_waveforms_.erase(it);
-                }
-                if (cb) cb(req_id, res);
-            }, dispatcher_owner_);
-        }
+void FmodAudioService::complete_waveform_locked(uint64_t req_id, WaveformResult result) {
+    const auto pending = pending_waveforms_.find(req_id);
+    if (pending == pending_waveforms_.end()) return;
+    auto* disp = active_dispatcher();
+    const uint64_t task_id = disp->post_completion(
+        std::move(pending->second.completion_slot),
+        [this, alive = alive_, req_id, result = std::move(result)]() {
+            if (!alive->load(std::memory_order_acquire)) return;
+            WaveformCallback callback;
+            {
+                std::lock_guard lock(waveform_mutex_);
+                const auto ready = pending_waveforms_.find(req_id);
+                if (ready == pending_waveforms_.end()) return;
+                callback = std::move(ready->second.callback);
+                pending_waveforms_.erase(ready);
+            }
+            callback(req_id, result);
+        },
+        dispatcher_owner_);
+    if (task_id != 0) {
+        pending->second.completion_task = task_id;
+    } else {
+        pending_waveforms_.erase(pending);
     }
 }
 
@@ -1639,37 +1656,20 @@ uint64_t FmodAudioService::extract_waveform(std::string owner_mod_id,
     req.bins = std::clamp(req.bins, 16, 4096);
     const std::string key = build_waveform_cache_key(req);
 
-    if (auto cached = lookup_waveform_cache(key)) {
-        uint64_t req_id = 0;
-        {
-            std::lock_guard lock(waveform_mutex_);
-            req_id = next_waveform_req_id_++;
-            pending_waveforms_.emplace(req_id, std::make_pair(owner_mod_id, std::move(cb)));
-        }
-        auto alive = alive_;
-        if (auto* disp = active_dispatcher()) {
-            disp->post([this, alive, req_id, res = std::move(*cached)]() {
-                if (!alive || !alive->load(std::memory_order_acquire)) return;
-                WaveformCallback out_cb;
-                {
-                    std::lock_guard lock(waveform_mutex_);
-                    auto it = pending_waveforms_.find(req_id);
-                    if (it == pending_waveforms_.end()) return;
-                    out_cb = std::move(it->second.second);
-                    pending_waveforms_.erase(it);
-                }
-                if (out_cb) out_cb(req_id, res);
-            }, dispatcher_owner_);
-        }
-        return req_id;
-    }
-
+    auto completion_slot = active_dispatcher()->reserve_completion();
+    if (!completion_slot) return 0;
+    auto cached = lookup_waveform_cache(key);
     uint64_t req_id = 0;
     {
         std::lock_guard lock(waveform_mutex_);
         req_id = next_waveform_req_id_++;
-        pending_waveforms_.emplace(req_id, std::make_pair(owner_mod_id, std::move(cb)));
-        waveform_queue_.push_back(PendingWaveformJob{req_id, std::move(owner_mod_id), std::move(req), {}});
+        pending_waveforms_.emplace(req_id, PendingWaveform{
+            std::move(owner_mod_id), std::move(cb), std::move(completion_slot)});
+        if (cached) {
+            complete_waveform_locked(req_id, std::move(*cached));
+            return req_id;
+        }
+        waveform_queue_.push_back(PendingWaveformJob{req_id, std::move(req)});
         ensure_waveform_worker_locked();
     }
     waveform_cv_.notify_one();

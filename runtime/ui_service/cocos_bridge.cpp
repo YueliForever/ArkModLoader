@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <unordered_set>
 
+#include "ark/core/json.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/views.hpp"
 
@@ -275,7 +278,16 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
         scene_ptr = s->owner_scene;
     }
 
-    void* sp = ops_->create_sprite(texture_path);
+    void* sp = nullptr;
+    if (const auto atlas_frame = find_sprite_frame(texture_path, mod_id)) {
+        sp = ops_->create_sprite(atlas_frame->virtual_texture);
+        if (sp) {
+            (void)ops_->apply_sprite_atlas_frame(sp, *atlas_frame);
+        }
+    }
+    if (!sp) {
+        sp = ops_->create_sprite(texture_path);
+    }
     if (!sp) return kInvalidNodeHandle;
     ops_->add_child(parent_ptr, sp, z_order);
     const uint16_t pmask = ops_->get_camera_mask(parent_ptr);
@@ -285,6 +297,176 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
 
     std::lock_guard lock(mutex_);
     return alloc_handle_locked(sp, scene_ptr, true, mod_id, parent);
+}
+
+size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::string_view asset_root) {
+    if (mod_id.empty()) return 0;
+    unregister_mod_spritesheets(mod_id);
+    if (asset_root.empty()) return 0;
+
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path index_path = fs::path(asset_root) / std::string(mod_id) / "atlases" / "spritesheets.json";
+    if (!fs::is_regular_file(index_path, ec)) {
+        ec.clear();
+        index_path = fs::path(asset_root) / "atlases" / "spritesheets.json";
+        if (!fs::is_regular_file(index_path, ec)) return 0;
+    }
+    const auto fsize = fs::file_size(index_path, ec);
+    if (ec || fsize == 0 || fsize > 4u * 1024u * 1024u) return 0;
+
+    std::ifstream ifs(index_path, std::ios::binary);
+    if (!ifs.is_open()) return 0;
+    std::string raw(static_cast<size_t>(fsize), '\0');
+    ifs.read(raw.data(), static_cast<std::streamsize>(raw.size()));
+    if (!ifs && !ifs.eof()) return 0;
+
+    std::string parse_err;
+    const auto parsed = core::json::parse(raw, &parse_err);
+    if (!parsed || !parsed->is_obj()) {
+        if (logger_) {
+            logger_->log(ARK_LOG_WARN, "CocosBridge",
+                         "Ignoring malformed spritesheets.json for '" + std::string(mod_id) + "': " + parse_err);
+        }
+        return 0;
+    }
+    const auto* atlases = parsed->find("atlases");
+    if (!atlases || !atlases->is_arr()) return 0;
+
+    auto read_str = [](const core::json::JsonVal& obj, const char* key) -> std::string {
+        const auto* v = obj.find(key);
+        return (v && v->is_str()) ? v->as_str() : std::string{};
+    };
+    auto read_num = [](const core::json::JsonVal& val) -> float {
+        if (val.is_int()) return static_cast<float>(val.as_int());
+        if (val.is_num()) return static_cast<float>(val.as_num());
+        return 0.0f;
+    };
+
+    const std::string required_prefix = std::string(mod_id) + "/";
+    std::vector<SpriteAtlasFrame> loaded_frames;
+    std::vector<std::string> plists_to_preload;
+    std::unordered_set<std::string> seen_plists;
+
+    for (const auto& atlas : *atlases->as_arr()) {
+        if (!atlas.is_obj()) continue;
+        std::string vplist = read_str(atlas, "virtual_plist");
+        if (vplist.empty()) vplist = read_str(atlas, "plist");
+        std::string vtex = read_str(atlas, "virtual_texture");
+        if (vtex.empty()) vtex = read_str(atlas, "texture");
+        if (vtex.empty()) continue;
+
+        const auto* aw_v = atlas.find("width");
+        const auto* ah_v = atlas.find("height");
+        const float aw = aw_v ? read_num(*aw_v) : 0.0f;
+        const float ah = ah_v ? read_num(*ah_v) : 0.0f;
+        if (aw <= 0.0f || ah <= 0.0f) continue;
+
+        const auto* frames = atlas.find("frames");
+        if (!frames || !frames->is_obj()) continue;
+
+        if (!vplist.empty() && seen_plists.insert(vplist).second) {
+            plists_to_preload.push_back(vplist);
+        }
+        for (const auto& [raw_name, fmeta] : *frames->as_obj()) {
+            if (raw_name.empty() || !fmeta.is_obj()) continue;
+            const auto* rect = fmeta.find("frame");
+            if (!rect || !rect->is_arr() || rect->as_arr()->size() < 4) continue;
+            const auto& rv = *rect->as_arr();
+            const float fx = read_num(rv[0]);
+            const float fy = read_num(rv[1]);
+            const float fw = read_num(rv[2]);
+            const float fh = read_num(rv[3]);
+            if (fw <= 0.0f || fh <= 0.0f || fx < 0.0f || fy < 0.0f ||
+                fx + fw > aw + 0.5f || fy + fh > ah + 0.5f) {
+                continue;
+            }
+            float sw = fw;
+            float sh = fh;
+            if (const auto* ssz = fmeta.find("source_size"); ssz && ssz->is_arr() && ssz->as_arr()->size() >= 2) {
+                const float parsed_sw = read_num((*ssz->as_arr())[0]);
+                const float parsed_sh = read_num((*ssz->as_arr())[1]);
+                if (parsed_sw > 0.0f && parsed_sh > 0.0f) {
+                    sw = parsed_sw;
+                    sh = parsed_sh;
+                }
+            }
+            std::string canonical_name = raw_name;
+            std::replace(canonical_name.begin(), canonical_name.end(), '\\', '/');
+            while (!canonical_name.empty() && canonical_name.front() == '/') canonical_name.erase(canonical_name.begin());
+            if (!canonical_name.starts_with(required_prefix)) {
+                canonical_name = required_prefix + canonical_name;
+            }
+            loaded_frames.push_back(SpriteAtlasFrame{
+                std::string(mod_id),
+                std::move(canonical_name),
+                vplist,
+                vtex,
+                aw,
+                ah,
+                fx,
+                fy,
+                fw,
+                fh,
+                sw,
+                sh,
+            });
+        }
+    }
+
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& frame : loaded_frames) {
+            std::string key = frame.frame_name;
+            sprite_frames_.insert_or_assign(std::move(key), std::move(frame));
+        }
+    }
+    if (ops_) {
+        for (const auto& plist : plists_to_preload) {
+            (void)ops_->preload_sprite_frames(plist);
+        }
+    }
+    if (logger_ && !loaded_frames.empty()) {
+        logger_->log(ARK_LOG_INFO, "CocosBridge",
+                     "Pre-registered " + std::to_string(loaded_frames.size()) + " sprite frame(s) across " +
+                         std::to_string(plists_to_preload.size()) + " atlas(es) for '" + std::string(mod_id) + "'");
+    }
+    return loaded_frames.size();
+}
+
+void CocosBridge::unregister_mod_spritesheets(std::string_view mod_id) {
+    if (mod_id.empty()) return;
+    std::lock_guard lock(mutex_);
+    std::erase_if(sprite_frames_, [&](const auto& entry) { return entry.second.mod_id == mod_id; });
+}
+
+std::optional<SpriteAtlasFrame> CocosBridge::find_sprite_frame(
+    std::string_view frame_name, std::string_view mod_id) const {
+    if (frame_name.empty()) return std::nullopt;
+    std::string norm(frame_name);
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    while (!norm.empty() && norm.front() == '/') norm.erase(norm.begin());
+    if (norm.empty()) return std::nullopt;
+
+    std::lock_guard lock(mutex_);
+    if (const auto it = sprite_frames_.find(norm); it != sprite_frames_.end()) {
+        return it->second;
+    }
+    if (!mod_id.empty()) {
+        const std::string prefix = std::string(mod_id) + "/";
+        if (!norm.starts_with(prefix)) {
+            if (const auto it = sprite_frames_.find(prefix + norm); it != sprite_frames_.end()) {
+                return it->second;
+            }
+            if (norm.starts_with("assets/")) {
+                const std::string stripped = norm.substr(7);
+                if (const auto it = sprite_frames_.find(prefix + stripped); it != sprite_frames_.end()) {
+                    return it->second;
+                }
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
@@ -969,11 +1151,18 @@ std::optional<std::string> CocosBridge::get_text(ArkNodeHandle h) const {
 bool CocosBridge::set_sprite_texture(ArkNodeHandle h, std::string_view texture_path) {
     if (!ops_ || texture_path.empty()) return false;
     void* ptr = nullptr;
+    std::string owner_mod_id;
     {
         std::lock_guard lock(mutex_);
         auto* s = resolve_slot_locked(h);
         if (!s) return false;
         ptr = s->native_ptr;
+        owner_mod_id = s->owner_mod_id;
+    }
+    if (const auto atlas_frame = find_sprite_frame(texture_path, owner_mod_id)) {
+        if (!ops_->set_sprite_texture(ptr, atlas_frame->virtual_texture)) return false;
+        (void)ops_->apply_sprite_atlas_frame(ptr, *atlas_frame);
+        return true;
     }
     return ops_->set_sprite_texture(ptr, texture_path);
 }
@@ -1241,6 +1430,7 @@ bool CocosBridge::size_sprite(ArkNodeHandle h, float target_w, float target_h) {
 
 size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
+    unregister_mod_spritesheets(mod_id);
     std::vector<void*> seed_ptrs;
     std::unordered_set<ArkNodeHandle> dead_handles;
     std::vector<uint64_t> borrowed_click_ids;

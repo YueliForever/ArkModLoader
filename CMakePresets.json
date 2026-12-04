@@ -99,6 +99,7 @@
         "CMAKE_FIND_ROOT_PATH_MODE_PROGRAM": "NEVER",
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED": "NO",
+        "ARK_MONOLITHIC_BUNDLE": "ON",
         "ARK_BUILD_TESTS": "OFF"
       }
     },
@@ -121,6 +122,7 @@
       "toolchainFile": "${sourceDir}/cmake/ios-cross.toolchain.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "ARK_MONOLITHIC_BUNDLE": "ON",
         "ARK_BUILD_TESTS": "OFF"
       }
     },

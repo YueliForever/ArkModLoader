@@ -6,6 +6,32 @@
 
 ---
 
+## [1.4.0-alpha] — 2026-12-02
+
+合并交付原定 `WP-1.3.2`（可靠性加固、Android 去 RWX/xOM 防护与单二进制静态聚合）与 `WP-1.5.0`（打包即自适应 `--auto-adapt`、统一离线 `ark` CLI 与 `.plist` 精灵图集合批）全部工作包（原 `WP-1.4.0` 顺延至 `1.5.0`）：
+
+- **供应链换行符锁定（WP-1.3.2-A）**。根目录新增 `.gitattributes`，将 `third_party/{miniz,monocypher,lua54}` 锁定为 `-text` 原始字节检出，确保 Windows 启用 `core.autocrlf=true` 时与 Linux 的 SBOM SHA-256 校验完全一致。
+- **错误传播、幂等安装事务、存储防覆盖与 Replay 边界修复（WP-1.3.2-B）**。
+  - 引入 `[[nodiscard]] ark::core::Result<T, E>`；`ModStorageService` 遇到未知版本、CRC 损坏或读取错误时阻断普通写盘与退出自动覆盖并保留原件，私有文件写入复用 `data::atomic_write_file` 同目录唯一临时文件原子替换。
+  - 抽取统一幂等 `InstallTransaction` 合并单目录导入、归档导入与启动恢复，支持 schema v2 事务日志（持久化 `existed_before`/`orig_dir`/`dst_dir`/`staged_dir`/`backup_dir`）并向下兼容安全恢复 schema v1 遗留日志；启停、权限授予/撤销与提交标记写入失败均通过 `ark.manager` 向 UI 明确传播错误并保留可重试状态。
+  - `ark.replay` 的 `stop_recording(true)` 仅在 `.arkrep` 与 `pb_index.dat` 均落盘成功后更新持久 PB 并支持从内存重试；统一录制入口、序列化与反序列化的 `song_id`（256B）与 `modifier_id`（128B）上限并在超限时立即拒绝。
+- **主线程代次取消、有界完成保底、单一能力快照与平台桥修补（WP-1.3.2-C）**。
+  - `MainThreadDispatcher` 引入单调递增 `ModGenerationId` 与执行前原子取消校验，确保同帧卸载 Mod 后同批次后续回调零执行；`post_and_wait` 在首次绑定主线程前默认拒绝调用（测试通过 `UnboundThreadPolicy::RunInlineForTests` 显式注入）。
+  - `NetService` 与 `FmodAudioService` 接入有界预留完成槽（`reserve_completion` / `post_completion`），队列满时延后至下一帧 `drain` 交付，避免异步终态丢失。
+  - 宿主通过单一 `CapabilitySnapshot` 原子发布平台能力、模块能力与派生能力（`world_play`）至 `RuntimeHostSummary`、`HostProfile` 与查询接口。
+  - `PlatformBridgeService::process_image` 缺少编解码后端时显式返回 `UNSUPPORTED` 错误（移除纯色 PNG 伪造回退）；`ArkPlatformBridge.java` 改为追踪当前 `Window` 与 `Callback` 实例弱引用，修复 `Activity` 重建后丢失按键与弹层拦截的问题。
+- **Android Hook 后端彻底去 `RWX` 与 xOM 防护（WP-1.3.2-D）**。
+  - `platforms/android/android_hal.cpp` 彻底消除全部 `PROT_READ | PROT_WRITE | PROT_EXEC`（`RWX`），跳板与间接分发桩在独立新鲜匿名页上以 `PROT_READ | PROT_WRITE` 写入并刷新指令缓存后单向冻结为 `PROT_READ | PROT_EXEC`，已冻结活跃跳板页永不再改回可写；`audit_sdk_static.py` 新增 `platforms/` 零 RWX 静态门禁。
+  - `AndroidElfBinaryImage` 与 `AndroidHookBackend` 在解析 `PT_LOAD` 时记录 `PF_R` 可读标志，遇到无 `PF_R` 的 ARM64 xOM 仅执行段时通过 `/proc/self/maps` 映射底层只读文件段安全读取序言与符号字节。
+- **单二进制静态聚合构建模式（`-DARK_MONOLITHIC_BUNDLE=ON`，WP-1.3.2-E）**。
+  - iOS 预设（`ios-arm64` / `ios-arm64-cross`）默认开启 `ARK_MONOLITHIC_BUNDLE=ON`（Android 可选），在不改动任何 `extensions/*` 源码隔离边界的前提下将选定第一方扩展静态链接进 `libarkloader` 内置注册表；`tools/patcher/macho_ipa.py` 自动识别单包加载器并跳过缺失的 8 个独立第一方 `.dylib` 校验与拷贝。
+- **打包即自适应 `--auto-adapt` 与运行时捆绑 Profile 加载（WP-1.5.0-A）**。
+  - 将 `tools/upgrade_game_version.py` 抽象为可复用内存重定位模块；`ark_patcher.py patch` / `patch-project` / `patch-ipa` 新增 `--auto-adapt`，在目标 Build-ID / `LC_UUID` 未命中内置 Profile 时自动扫描 RTTI 虚表、Node/Widget 偏移与指令指纹，生成 `auto-<short_id>.profile.json`（低置信度项强制 `"disabled": true`）打入 APK `assets/ark_profiles/` 或 IPA `Frameworks/ark_profiles/`，并在 iOS `patch-ipa` 阶段直接消费该 Profile 注入 `__ARK_TEXT` + `__ARK_DATA` AOT 静态桥接。
+  - `BindingProfileLoader`、`RuntimeHostConfig` 与 Android/iOS 平台配置同步接入捆绑 Profile 加载（优先级：用户热更 `profiles/` > 编译期内置 > 打包期 `ark_profiles/` > 运行时重定位）。
+- **统一离线 `ark` CLI、`.plist + .png` 精灵图集合批与 Mod 私有命名空间（WP-1.5.0-B）**。
+  - 新增 `tools/ark_cli.py`（注册 `ark` console script：`new` / `pack` / `verify` / `patch-apk` / `patch-ipa` / `upgrade-profile` / `dev` / `keygen` / `atlas`）与零依赖纯 Python Cocos2d-x Format-2 精灵图集打包器 `tools/sprite_atlas.py`；扩展 `schemas/mod.manifest.schema.json` 支持 `spritesheets` 声明。
+  - `HotReloadManager`、`VfsHookService` 与 `CocosBridge` 同步支持 `<mod_id>/...` 私有 VFS 虚拟前缀隔离（消除跨 Mod 同名贴图冲突）与 Mod 激活时自动预注册 `spritesheets.json` / `.plist` 精灵帧表及卸载回收。
+
 ## [1.3.1-alpha] — 2026-12-02
 
 启用全部第一方独立扩展的配置面板与管理入口，并集中修复第一方扩展（`ark.mod_manager`、`ark.modes`、`ark.replay`、`ark.live_art`、`ark.diagnostics`、`ark.updater`）与游玩/输入运行时中残存的缺陷：

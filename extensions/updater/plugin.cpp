@@ -420,6 +420,8 @@ std::string StandaloneUpdaterExtension::json_escape(std::string_view s) {
 
 bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkHostAPI* host) {
     if (!ctx || !host || !ARK_API_HAS_FIELD(host, ArkHostAPI, import_mod_api)) return false;
+    const char* dir = host->get_mod_data_dir ? host->get_mod_data_dir(ctx) : nullptr;
+    if (!dir || !dir[0]) return false;
     ctx_ = ctx;
     host_ = host;
 
@@ -444,8 +446,6 @@ bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkH
         services_ = static_cast<const ArkRuntimeServicesAPI*>(exp.api_table);
     }
 
-    const char* dir = host->get_mod_data_dir ? host->get_mod_data_dir(ctx) : nullptr;
-    if (!dir || !dir[0]) return false;
     data_dir_ = fs::path(dir);
     std::error_code ec;
     fs::create_directories(data_dir_ / "staging", ec);
@@ -497,6 +497,7 @@ bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkH
 }
 
 void StandaloneUpdaterExtension::shutdown() {
+    if (!ctx_) return;
     if (net_ && net_->unregister_mod) {
         net_->unregister_mod(kModId);
     }
@@ -517,6 +518,10 @@ void StandaloneUpdaterExtension::shutdown() {
     if (g_ext == this) g_ext = nullptr;
     ctx_ = nullptr;
     host_ = nullptr;
+    lua_bridge_ = nullptr;
+    platform_ = nullptr;
+    net_ = nullptr;
+    services_ = nullptr;
 }
 
 void StandaloneUpdaterExtension::load_persisted_config() {

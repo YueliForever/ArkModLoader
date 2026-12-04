@@ -1347,7 +1347,8 @@ lua:
               - [cstr, 1]
               - [bool, 2]
             before_service: 2
-            result: bool
+            result: bool_error
+            missing: false
           c_fn: lua_manager_set_enabled
           capability: ARK_CAP_NONE
           tier: standard
@@ -1544,9 +1545,8 @@ lua:
               - [bool, 3, true]
             before_service: 3
             caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Permission consent can only be granted by ark.mod_manager"]
-            missing_error: "Manager unavailable"
-            fail_error: "Mod not found or protected"
-            result: bool
+            missing: "Manager unavailable"
+            result: bool_error
           c_fn: lua_manager_grant_permissions
           capability: ARK_CAP_NONE
           tier: privileged
@@ -1565,9 +1565,8 @@ lua:
               - [bool, 2, true]
             before_service: 2
             caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Permission consent can only be revoked by ark.mod_manager"]
-            missing_error: "Manager unavailable"
-            fail_error: "Mod not found or protected"
-            result: bool
+            missing: "Manager unavailable"
+            result: bool_error
           c_fn: lua_manager_revoke_permissions
           capability: ARK_CAP_NONE
           tier: privileged

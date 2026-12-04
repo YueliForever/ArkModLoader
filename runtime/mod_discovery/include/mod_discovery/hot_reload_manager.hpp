@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -10,6 +11,7 @@
 
 #include "ark/core/hal.hpp"
 #include "ark/core/manifest.hpp"
+#include "ark/core/result.hpp"
 #include "ark/core/vfs.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "host/module_registry.hpp"
@@ -143,11 +145,13 @@ struct HotReloadConfig {
     std::function<void()> on_capability_graph_changed;
     /* Optional per-mod teardown hook for lightweight standalone tests without a full ModuleRegistry. */
     std::function<void(std::string_view mod_id)> on_mod_unload;
+    std::function<void(std::string_view mod_id, std::string_view asset_root)> on_mod_assets_mounted;
     /* Optional filesystem hooks for transactional install fault-injection tests (null = std::filesystem defaults). */
     std::function<bool(std::string_view mod_id, const std::string& src_dir,
                        const std::string& staged_dst_dir, std::string& out_error)> stage_mod_dir;
     std::function<bool(std::string_view mod_id, const std::string& from_path,
                        const std::string& to_path, std::string& out_error)> rename_mod_dir;
+    std::function<bool(std::string_view state)> allow_install_journal_write;
 
     core::VirtualFileSystem* vfs = nullptr;
     ModuleRegistry* module_registry = nullptr;
@@ -197,11 +201,13 @@ public:
      * its transitive dependent closure, leaving all unrelated running user mods live. */
     SingleReloadResult reload_mod(std::string_view mod_id);
 
-    bool set_mod_enabled(std::string_view mod_id, bool enabled);
+    bool set_mod_enabled(std::string_view mod_id, bool enabled, std::string* out_error = nullptr);
     bool grant_mod_permissions(std::string_view mod_id,
                                uint32_t mask = 0xFFFFFFFFu,
-                               bool auto_reload = true);
-    bool revoke_mod_permissions(std::string_view mod_id, bool auto_reload = true);
+                               bool auto_reload = true,
+                               std::string* out_error = nullptr);
+    bool revoke_mod_permissions(std::string_view mod_id, bool auto_reload = true,
+                                std::string* out_error = nullptr);
     [[nodiscard]] uint32_t granted_mod_permissions(std::string_view mod_id) const;
     bool import_mod(std::string_view source_dir, std::string* out_error = nullptr);
     ArchiveImportResult import_mod_archive(std::string_view zip_path, std::string_view display_name = {});
@@ -236,6 +242,11 @@ public:
     void set_sandbox_changed_callback(SandboxChangedCallback cb);
 
 private:
+    struct InstallSource {
+        std::string id;
+        std::filesystem::path source_dir;
+    };
+
     ReloadSummary reload_internal(bool include_protected_system_mods, bool native_startup = false);
     void evaluate_manifest_gate(const core::ModManifest& m,
                                 uint32_t granted_mask,
@@ -246,16 +257,26 @@ private:
                                      ModRuntimeState& st) const;
     ArkSandboxMode recompute_all_sandbox_policies_locked();
     void load_toggle_overrides_locked();
-    void save_toggle_overrides_locked() const;
+    [[nodiscard]] core::Result<std::monostate> save_toggle_overrides_locked() const;
+    bool report_state_write_error_locked(std::string_view mod_id, std::string error,
+                                         std::string* out_error);
+    [[nodiscard]] core::Result<std::monostate> enable_installed_mods(const std::vector<std::string>& ids);
+    bool install_mod_batch(const std::vector<InstallSource>& sources,
+                           std::string_view group, std::string& error);
     void teardown_mod_resources(std::string_view mod_id);
+    void mount_mod_assets(const core::ModManifest& mod);
     void recover_interrupted_installs();
+    [[nodiscard]] bool recover_interrupted_installs_locked();
     static std::string derive_mod_dir(const core::ModManifest& m);
     static bool is_safe_mod_folder_name(std::string_view id) noexcept;
 
     HotReloadConfig b_;
+    std::mutex install_mutex_;
+    bool pending_committed_install_ = false;
     mutable std::mutex mutex_;
     std::unordered_map<std::string, bool> toggle_overrides_;
     std::unordered_map<std::string, uint32_t> granted_consents_;
+    std::unordered_map<std::string, std::string> state_write_errors_;
     std::unordered_map<std::string, core::ModManifest> known_manifests_;
     std::unordered_map<std::string, std::string> high_risk_edit_mods_;
     std::vector<ModRuntimeState> mods_;

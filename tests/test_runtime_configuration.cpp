@@ -55,7 +55,9 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     if (enable_first_party) {
         configure_first_party_extensions(config);
 #ifdef ARK_EXT_REPLAY_PLUGIN_PATH
-        config.open_first_party_extension = make_test_first_party_dso_opener();
+        if (!config.open_first_party_extension) {
+            config.open_first_party_extension = make_test_first_party_dso_opener();
+        }
 #endif
     }
     config.platform = "host-test";
@@ -71,7 +73,7 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     ARK_CHECK(summary.error.empty() && host.is_started());
     auto& modules = host.module_registry();
     ARK_CHECK(modules.find("gameplay"));
-    // All first-party extensions are standalone C-ABI shared libraries, never in-process modules.
+    // First-party C-ABI extensions use the native loader lifecycle outside the kernel module graph.
     for (const auto* id : {"live_art", "partners", "story", "world", "modes", "replay", "diagnostics", "updater"}) {
         ARK_CHECK(modules.find(id) == nullptr);
     }
@@ -361,6 +363,21 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
             } else if (mf.id == "ark.partners") {
                 ARK_CHECK(!mf.required_binding_keys.empty());
             }
+            if (probe_cfg.open_first_party_extension) {
+                LoadedFirstPartyExtension entry;
+                std::string error;
+                ARK_CHECK(probe_cfg.open_first_party_extension(mf, entry, error));
+                ARK_CHECK(entry.min_api_version && entry.min_api_version() == ARK_API_MAKE_VERSION(2u, 0u));
+                ARK_CHECK(entry.init && entry.shutdown && !entry.close_library);
+            }
+        }
+        if (probe_cfg.open_first_party_extension) {
+            ModManifest unknown;
+            unknown.id = "ark.unknown_test_extension";
+            LoadedFirstPartyExtension entry;
+            std::string error;
+            ARK_CHECK(!probe_cfg.open_first_party_extension(unknown, entry, error));
+            ARK_CHECK(!error.empty() && !entry.init);
         }
     }
 

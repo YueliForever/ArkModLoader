@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -73,8 +74,9 @@ public:
     virtual ~IRegistryPort() = default;
 
     virtual void add_host_capabilities(const std::vector<std::string>& capabilities) = 0;
-    virtual void sync_capability_graph(const CapabilityGraph& graph,
-                                       const std::vector<std::string>& extra_active_capabilities = {}) = 0;
+    virtual void bind_capability_snapshot(std::shared_ptr<const CapabilitySnapshot> snapshot,
+                                          std::function<void()> on_registration_changed) = 0;
+    [[nodiscard]] virtual std::vector<std::string> registered_host_capabilities() const = 0;
     virtual void set_network_mode(ArkNetworkMode mode, std::string_view community_server_id = {}) = 0;
     [[nodiscard]] virtual HostProfile host_profile() const = 0;
     [[nodiscard]] virtual bool has_host_capability(std::string_view capability) const = 0;

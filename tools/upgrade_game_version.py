@@ -33,9 +33,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import pathlib
+import re
 import struct
 import sys
 import tempfile
@@ -63,6 +65,7 @@ from gen_binding_facts_snapshot import (  # noqa: E402
 )
 from gen_binding_profile import (  # noqa: E402
     DEFAULT_PROFILE_JSON,
+    PROFILES_DIR,
     binding_declarations,
     require_reviewed_profile,
     validate_code_patches_section,
@@ -76,6 +79,10 @@ from rtti_dumper.binding_relocation import (  # noqa: E402
 from rtti_dumper.dump_rtti import Elf64AArch64Analyzer, open_binary_analyzer  # noqa: E402
 from rtti_dumper.function_relocation import FunctionIndex, FunctionRelocator  # noqa: E402
 from rtti_dumper.layout_relocation import (  # noqa: E402
+    EXTRA_FIELD_GETTERS,
+    FIELD_OWNERS,
+    GROUP_OWNERS,
+    NODE_FIELD_GETTERS,
     recover_aligned_struct_offsets,
     recover_node_offsets,
     recover_primary_slots,
@@ -271,9 +278,222 @@ def reconcile_reference_votes(evidence: str, rva: int | None, votes: dict[str, i
     return evidence, rva
 
 
-def analyze_upgrade(
+@dataclass
+class UpgradeAnalysis:
+    draft_profile: Dict[str, Any]
+    report: Dict[str, Any]
+    rtti_report: Dict[str, Any]
+    profile_id: str
+    build_id: str
+    platform: str
+    arch: str
+    base_profile: Dict[str, Any]
+    new_vtables: Dict[str, Any]
+    same_loaded_image: bool
+
+
+@dataclass
+class AutoAdaptResult:
+    profile: Dict[str, Any]
+    profile_id: str
+    profile_filename: str
+    build_id: str
+    platform: str
+    arch: str
+    base_profile_id: str
+    base_profile_path: pathlib.Path
+    used_old_binary: bool
+    exact_match_path: Optional[pathlib.Path]
+    relocated_symbols: int
+    disabled_symbols: int
+    total_symbols: int
+    recovered_vtable_slots: int
+    recovered_struct_offsets: int
+    recovered_data_rvas: int
+    verified_code_patches: int
+    report: Dict[str, Any]
+
+
+def _detect_binary_platform(analyzer: Any) -> Tuple[str, str]:
+    if type(analyzer).__name__.startswith("MachO"):
+        return "ios-arm64", "arm64"
+    return "android-arm64", "arm64-v8a"
+
+
+def _parse_version_tuple(version_str: str) -> Tuple[int, ...]:
+    parts = [int(tok) for tok in re.findall(r"\d+", version_str or "")]
+    return tuple(parts) if parts else (0,)
+
+
+def find_matching_profile(
+    platform: str,
+    build_id: str,
+    profiles_dir: Optional[pathlib.Path] = None,
+) -> Optional[pathlib.Path]:
+    """Return a reviewed *.profile.json in `profiles_dir` matching (platform, build_id)."""
+    if not build_id:
+        return None
+    target_bid = build_id.lower()
+    pdir = profiles_dir or PROFILES_DIR
+    if not pdir.is_dir():
+        return None
+    for path in sorted(pdir.glob("*.profile.json")):
+        try:
+            prof = json.loads(path.read_text(encoding="utf-8"))
+            require_reviewed_profile(prof)
+        except Exception:
+            continue
+        if str(prof.get("platform", "")) == platform and str(prof.get("build_id", "")).lower() == target_bid:
+            return path
+    return None
+
+
+def select_nearest_profile(
+    target_analyzer: Any,
+    *,
+    profiles_dir: Optional[pathlib.Path] = None,
+) -> Optional[pathlib.Path]:
+    """Select the closest reviewed same-platform Profile even without a local baseline binary."""
+    platform, _ = _detect_binary_platform(target_analyzer)
+    target_bid = target_analyzer.get_build_id().lower()
+    target_vtables = target_analyzer.extract_rtti_vtables()
+    pdir = profiles_dir or PROFILES_DIR
+    if not pdir.is_dir():
+        return None
+
+    best_rank: Optional[Tuple[int, int, int, Tuple[int, ...], str]] = None
+    best_path: Optional[pathlib.Path] = None
+    for path in sorted(pdir.glob("*.profile.json")):
+        try:
+            prof = json.loads(path.read_text(encoding="utf-8"))
+            require_reviewed_profile(prof)
+        except Exception:
+            continue
+        if str(prof.get("platform", "")) != platform:
+            continue
+        if str(prof.get("build_id", "")).lower() == target_bid:
+            continue
+
+        facts_p = facts_path_for_profile(path)
+        has_facts = 0 if facts_p.is_file() else 1
+        rtti_dist = 0
+        slot_diff = 0
+        if facts_p.is_file():
+            try:
+                facts = json.loads(facts_p.read_text(encoding="utf-8"))
+                old_cls = facts.get("rtti_classes", {})
+                if isinstance(old_cls, dict) and old_cls:
+                    old_names = set(old_cls.keys())
+                    new_names = set(target_vtables.keys())
+                    rtti_dist = len(old_names ^ new_names)
+                    slot_diff = sum(
+                        1
+                        for cname in old_names & new_names
+                        if isinstance(old_cls[cname], dict)
+                        and old_cls[cname].get("vfunc_count") is not None
+                        and int(old_cls[cname]["vfunc_count"]) != int(target_vtables[cname].vfunc_count)
+                    )
+            except Exception:
+                has_facts = 1
+
+        ver_neg = tuple(-n for n in _parse_version_tuple(str(prof.get("game_version", ""))))
+        rank = (has_facts, rtti_dist, slot_diff, ver_neg, path.name)
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best_path = path
+    return best_path
+
+
+def _decode_direct_getter_standalone(
+    analyzer: Any,
+    address: int,
+    opcode: int,
+    scale: int,
+) -> Optional[int]:
+    if address <= 0:
+        return None
+    try:
+        raw = analyzer.read_code_at(address, 8)
+    except ValueError:
+        return None
+    first, last = struct.unpack("<II", raw)
+    if (first & 0xFFC003FF) != opcode or last != 0xD65F03C0:
+        return None
+    return ((first >> 10) & 0xFFF) << scale
+
+
+def _recover_standalone_rtti_layout(
+    analyzer: Any,
+    new_vtables: Dict[str, Any],
+    base_profile: Dict[str, Any],
+    existing_slots: Dict[str, int],
+    existing_offsets: Dict[str, int],
+) -> Tuple[Dict[str, int], Dict[str, int]]:
+    """Recover unchanged-vtable slots & direct 8B Node/Widget getters directly from target RTTI."""
+    slots = dict(existing_slots)
+    offsets = dict(existing_offsets)
+    base_slots = base_profile.get("vtable_slots", {})
+    base_offsets = base_profile.get("struct_offsets", {})
+
+    # 1. Recover live ExpectedSlotCount / *ExpectedSlots and preserve slots for unchanged-count owners.
+    owner_count_keys: Dict[str, Tuple[str, int]] = {}
+    for key, base_val in base_slots.items():
+        group, _, field = key.partition(".")
+        if field == "ExpectedSlotCount" or field.endswith("ExpectedSlots"):
+            owner = GROUP_OWNERS.get(group) or next(
+                (name for prefix, name in FIELD_OWNERS.items() if key.startswith(prefix)),
+                None,
+            )
+            if owner and owner in new_vtables and isinstance(base_val, int):
+                live_cnt = int(new_vtables[owner].vfunc_count)
+                owner_count_keys[owner] = (key, base_val)
+                if key not in slots and live_cnt > 0:
+                    slots[key] = live_cnt
+
+    unchanged_owners = {
+        owner
+        for owner, (_k, base_cnt) in owner_count_keys.items()
+        if int(new_vtables[owner].vfunc_count) == base_cnt
+    }
+    for key, base_val in base_slots.items():
+        if key in slots or not isinstance(base_val, int):
+            continue
+        group, _, field = key.partition(".")
+        if field == "ExpectedSlotCount" or field.endswith("ExpectedSlots"):
+            continue
+        owner = GROUP_OWNERS.get(group) or next(
+            (name for prefix, name in FIELD_OWNERS.items() if key.startswith(prefix)),
+            None,
+        )
+        if owner in unchanged_owners and 0 <= base_val < len(new_vtables[owner].vfuncs):
+            slots[key] = base_val
+
+    # 2. Directly decode 8-byte single-instruction getters for cocos2d::Node & Widget fields.
+    def _try_direct(owner: str, slot_key: str, off_key: str, opcode: int, scale: int) -> None:
+        if off_key in offsets or off_key not in base_offsets:
+            return
+        if owner not in new_vtables or slot_key not in slots:
+            return
+        slot_idx = slots[slot_key]
+        vfuncs = new_vtables[owner].vfuncs
+        if not (0 <= slot_idx < len(vfuncs)):
+            return
+        val = _decode_direct_getter_standalone(analyzer, vfuncs[slot_idx], opcode, scale)
+        if val is not None:
+            offsets[off_key] = val
+
+    node_owner = GROUP_OWNERS["CocosNodeSlots"]
+    for field_name, (getter, opcode, scale) in NODE_FIELD_GETTERS.items():
+        _try_direct(node_owner, f"CocosNodeSlots.{getter}", f"CocosNodeOffsets.{field_name}", opcode, scale)
+
+    for off_key, (owner, slot_key, opcode, scale) in EXTRA_FIELD_GETTERS.items():
+        _try_direct(owner, slot_key, off_key, opcode, scale)
+
+    return slots, offsets
+
+
+def analyze_binary_in_memory(
     new_so: pathlib.Path,
-    out_dir: pathlib.Path,
     base_profile_path: pathlib.Path = DEFAULT_PROFILE_JSON,
     old_so: Optional[pathlib.Path] = None,
     old_rtti_json: Optional[pathlib.Path] = None,
@@ -281,10 +501,10 @@ def analyze_upgrade(
     profile_id_override: str = "",
     check_repo_rtti_targets: bool = True,
     function_relocation: bool = True,
-    emit_compatible_profile: bool = False,
     function_indexes: tuple[FunctionIndex, FunctionIndex] | None = None,
     reference_votes: dict[str, dict[str, int]] | None = None,
-) -> Dict[str, Any]:
+) -> UpgradeAnalysis:
+    """Run full cross-version RTTI/vtable/symbol/layout analysis purely in memory (zero file writes)."""
     base_profile = json.loads(base_profile_path.read_text(encoding="utf-8"))
     require_reviewed_profile(base_profile)
     if int(base_profile.get("schema_version", 0)) != 2:
@@ -371,7 +591,7 @@ def analyze_upgrade(
     delegate_error = None
     try:
         delegate_targets = game_model_delegate_slot_targets(new_elf, delegate_layout)
-    except ValueError as exc:
+    except (ValueError, KeyError) as exc:
         delegate_targets = {}
         delegate_error = str(exc)
 
@@ -573,11 +793,10 @@ def analyze_upgrade(
     source_slots = base_profile.get("vtable_slots", {})
     recovered_slots = {}
     draft_offsets = {"GameplaySeams.GameModelDelegateOffset": delegate_offset} if delegate_offset is not None else {}
-    aligned_offset_evidence: Dict[str, Any] = {}
     if old_elf is not None and matcher is not None:
         old_vtables = old_elf.extract_rtti_vtables()
         recovered_slots = recover_primary_slots(old_vtables, new_vtables, source_slots, matcher)
-        aligned_offsets, aligned_offset_evidence = recover_aligned_struct_offsets(
+        aligned_offsets, _ = recover_aligned_struct_offsets(
             old_vtables, new_vtables, base_profile, symbol_results, matcher,
         )
         draft_offsets.update(aligned_offsets)
@@ -692,7 +911,11 @@ def analyze_upgrade(
         },
     }
     if check_repo_rtti_targets:
-        baseline = json.loads(DEFAULT_PROFILE_JSON.read_bytes())
+        baseline = (
+            base_profile
+            if platform == "ios-arm64"
+            else json.loads(DEFAULT_PROFILE_JSON.read_bytes())
+        )
         direct_symbols = unknown_runtime_symbols(reloc_image, baseline)
         migration_report["binding_coverage"] = {
             "direct_unknown_runtime": {
@@ -702,24 +925,73 @@ def analyze_upgrade(
             "draft_bindings_review_required": binding_coverage(draft_profile, set(new_vtables)),
         }
 
+    same_loaded_image = bool(old_elf is not None and old_elf.same_loaded_image(new_elf))
+    return UpgradeAnalysis(
+        draft_profile=draft_profile,
+        report=migration_report,
+        rtti_report=new_report,
+        profile_id=profile_id,
+        build_id=new_build_id,
+        platform=platform,
+        arch=arch,
+        base_profile=base_profile,
+        new_vtables=new_vtables,
+        same_loaded_image=same_loaded_image,
+    )
+
+
+def analyze_upgrade(
+    new_so: pathlib.Path,
+    out_dir: pathlib.Path,
+    base_profile_path: pathlib.Path = DEFAULT_PROFILE_JSON,
+    old_so: Optional[pathlib.Path] = None,
+    old_rtti_json: Optional[pathlib.Path] = None,
+    game_version: str = "",
+    profile_id_override: str = "",
+    check_repo_rtti_targets: bool = True,
+    function_relocation: bool = True,
+    emit_compatible_profile: bool = False,
+    function_indexes: tuple[FunctionIndex, FunctionIndex] | None = None,
+    reference_votes: dict[str, dict[str, int]] | None = None,
+) -> Dict[str, Any]:
+    analysis = analyze_binary_in_memory(
+        new_so=new_so,
+        base_profile_path=base_profile_path,
+        old_so=old_so,
+        old_rtti_json=old_rtti_json,
+        game_version=game_version,
+        profile_id_override=profile_id_override,
+        check_repo_rtti_targets=check_repo_rtti_targets,
+        function_relocation=function_relocation,
+        function_indexes=function_indexes,
+        reference_votes=reference_votes,
+    )
+
     out_dir.mkdir(parents=True, exist_ok=True)
     rtti_out = out_dir / "rtti_new.json"
     report_json_out = out_dir / "migration_report.json"
     report_md_out = out_dir / "MIGRATION_REPORT.md"
-    draft_out = out_dir / f"{profile_id}.profile.draft.json"
+    draft_out = out_dir / f"{analysis.profile_id}.profile.draft.json"
 
-    _write_json(rtti_out, new_report)
-    _write_json(report_json_out, migration_report)
-    _write_json(draft_out, draft_profile)
-    report_md_out.write_text(render_migration_markdown(migration_report, draft_out.name), encoding="utf-8")
+    _write_json(rtti_out, analysis.rtti_report)
+    _write_json(report_json_out, analysis.report)
+    _write_json(draft_out, analysis.draft_profile)
+    report_md_out.write_text(
+        render_migration_markdown(analysis.report, draft_out.name), encoding="utf-8"
+    )
 
     verified_profile_path = None
-    if emit_compatible_profile and old_elf is not None and old_elf.same_loaded_image(new_elf):
+    if emit_compatible_profile and analysis.same_loaded_image:
         # Byte-identical loaded images carry every source symbol and layout fact together.
         # Run the normal live verifier before publishing the Profile and its facts.
-        verified_name = f"{profile_id}.profile.json"
+        verified_name = f"{analysis.profile_id}.profile.json"
         with tempfile.TemporaryDirectory(dir=out_dir) as staging:
-            verified = dict(base_profile, build_id=new_build_id, profile_id=profile_id, game_version=draft_profile["game_version"])
+            verified = dict(
+                analysis.base_profile,
+                build_id=analysis.build_id,
+                profile_id=analysis.profile_id,
+                game_version=analysis.draft_profile["game_version"],
+            )
             staged_profile = pathlib.Path(staging) / verified_name
             _write_json(staged_profile, verified)
             result = finalize_upgrade(staged_profile, new_so)
@@ -728,13 +1000,223 @@ def analyze_upgrade(
             staged_profile.replace(verified_profile_path)
 
     return {
-        "report": migration_report,
+        "report": analysis.report,
         "draft_path": draft_out,
         "report_json_path": report_json_out,
         "report_md_path": report_md_out,
         "rtti_path": rtti_out,
         "verified_profile_path": verified_profile_path,
     }
+
+
+def auto_adapt_binary(
+    target_binary: pathlib.Path,
+    *,
+    base_profile_path: Optional[pathlib.Path] = None,
+    old_binary: Optional[pathlib.Path] = None,
+    profiles_dir: Optional[pathlib.Path] = None,
+    game_version: str = "",
+    use_function_evidence: bool = True,
+    check_exact_match: bool = True,
+) -> AutoAdaptResult:
+    """
+    Generate a fail-closed Schema v2 `auto-<short_id>.profile.json` purely in memory for an
+    unknown Android ELF or iOS Mach-O game binary.
+
+    - Exact match in `profiles_dir` (when `base_profile_path` is omitted) returns immediately.
+    - High-confidence uniquely relocated symbols, verified `code_patches`, and verified RTTI /
+      direct-getter `Node`/`Widget` offsets are enabled.
+    - Low-confidence, prologue-only, colliding, inline-unsafe, or ambiguous entries are forced
+      to `{"disabled": true}`.
+    """
+    analyzer = open_binary_analyzer(target_binary)
+    platform, arch = _detect_binary_platform(analyzer)
+    build_id = analyzer.get_build_id().lower()
+    if len(build_id) < 16:
+        raise ValueError(f"Target binary {target_binary} missing valid Build-ID / LC_UUID")
+    short_id = build_id[:8]
+
+    if check_exact_match and base_profile_path is None:
+        exact = find_matching_profile(platform, build_id, profiles_dir=profiles_dir)
+        if exact is not None:
+            prof = json.loads(exact.read_text(encoding="utf-8"))
+            syms = prof.get("symbols", {})
+            enabled = sum(1 for v in syms.values() if isinstance(v, dict) and not v.get("disabled"))
+            disabled = len(syms) - enabled
+            verified_cp = sum(
+                1 for v in prof.get("code_patches", {}).values() if isinstance(v, dict) and not v.get("disabled")
+            )
+            return AutoAdaptResult(
+                profile=prof,
+                profile_id=str(prof.get("profile_id", exact.stem)),
+                profile_filename=exact.name,
+                build_id=build_id,
+                platform=platform,
+                arch=arch,
+                base_profile_id=str(prof.get("profile_id", exact.stem)),
+                base_profile_path=exact,
+                used_old_binary=False,
+                exact_match_path=exact,
+                relocated_symbols=enabled,
+                disabled_symbols=disabled,
+                total_symbols=len(syms),
+                recovered_vtable_slots=len(prof.get("vtable_slots", {})),
+                recovered_struct_offsets=len(prof.get("struct_offsets", {})),
+                recovered_data_rvas=len(prof.get("data_rvas", {})),
+                verified_code_patches=verified_cp,
+                report={},
+            )
+
+    resolved_base_profile = base_profile_path
+    resolved_old_binary = old_binary
+    function_indexes: Optional[tuple[FunctionIndex, FunctionIndex]] = None
+    reference_votes: Optional[dict[str, dict[str, int]]] = None
+
+    if resolved_base_profile is None:
+        if resolved_old_binary is not None:
+            old_bid = open_binary_analyzer(resolved_old_binary).get_build_id().lower()
+            resolved_base_profile = find_matching_profile(platform, old_bid, profiles_dir=profiles_dir)
+        elif profiles_dir is None:
+            nearest_ref = select_reference(target_binary, use_function_evidence=use_function_evidence)
+            if nearest_ref is not None:
+                resolved_base_profile = nearest_ref.profile
+                resolved_old_binary = nearest_ref.binary
+                function_indexes = nearest_ref.indexes
+                reference_votes = nearest_ref.votes
+
+    if resolved_base_profile is None:
+        resolved_base_profile = select_nearest_profile(analyzer, profiles_dir=profiles_dir)
+    if resolved_base_profile is None:
+        raise ValueError(
+            f"No reviewed {platform} baseline profile available in {profiles_dir or PROFILES_DIR}"
+        )
+
+    base_prof_doc = json.loads(resolved_base_profile.read_text(encoding="utf-8"))
+    require_reviewed_profile(base_prof_doc)
+    if str(base_prof_doc.get("platform", "")) != platform:
+        raise ValueError(
+            f"Base profile {resolved_base_profile} targets {base_prof_doc.get('platform')!r}, "
+            f"expected {platform!r}"
+        )
+
+    if resolved_old_binary is None and profiles_dir is None:
+        local_bins = discover_local_so_by_build_id()
+        cand_bin = local_bins.get(str(base_prof_doc.get("build_id", "")).lower())
+        if cand_bin is not None and cand_bin.is_file():
+            resolved_old_binary = cand_bin
+
+    auto_profile_id = f"auto-{short_id}"
+    target_game_ver = game_version or f"auto-{short_id}"
+
+    analysis = analyze_binary_in_memory(
+        new_so=target_binary,
+        base_profile_path=resolved_base_profile,
+        old_so=resolved_old_binary,
+        game_version=target_game_ver,
+        profile_id_override=auto_profile_id,
+        check_repo_rtti_targets=False,
+        function_relocation=use_function_evidence,
+        function_indexes=function_indexes,
+        reference_votes=reference_votes,
+    )
+
+    if analysis.same_loaded_image:
+        adapted_profile = copy.deepcopy(analysis.base_profile)
+        adapted_profile["profile_id"] = auto_profile_id
+        adapted_profile["build_id"] = build_id
+        adapted_profile["game_version"] = target_game_ver
+        adapted_profile.pop("review_required", None)
+    else:
+        adapted_profile = copy.deepcopy(analysis.draft_profile)
+        adapted_profile.pop("review_required", None)
+        adapted_profile["profile_id"] = auto_profile_id
+        adapted_profile["build_id"] = build_id
+        adapted_profile["game_version"] = target_game_ver
+
+        # Enrich vtable_slots & Node/Widget direct getters directly from target RTTI/code
+        # when no baseline binary was available for differential matching.
+        enriched_slots, enriched_offsets = _recover_standalone_rtti_layout(
+            analyzer,
+            analysis.new_vtables,
+            analysis.base_profile,
+            adapted_profile.get("vtable_slots", {}),
+            adapted_profile.get("struct_offsets", {}),
+        )
+        adapted_profile["vtable_slots"] = dict(sorted(enriched_slots.items()))
+        adapted_profile["struct_offsets"] = dict(sorted(enriched_offsets.items()))
+        adapted_profile["data_rvas"] = dict(sorted(adapted_profile.get("data_rvas", {}).items()))
+
+        # Belt-and-suspenders live verification of every enabled symbol & code_patch
+        sanitized_symbols: Dict[str, Any] = {}
+        for sym_name, sym_entry in sorted(adapted_profile.get("symbols", {}).items()):
+            if not isinstance(sym_entry, dict) or sym_entry.get("disabled"):
+                sanitized_symbols[sym_name] = {"disabled": True}
+                continue
+            try:
+                rva = int(sym_entry["rva"], 0)
+                expected_16 = bytes.fromhex(sym_entry["bytes"])
+                if len(expected_16) != 16 or analyzer.read_code_at(rva, 16) != expected_16:
+                    raise ValueError("prologue mismatch")
+            except Exception:
+                sanitized_symbols[sym_name] = {"disabled": True}
+            else:
+                sanitized_symbols[sym_name] = sym_entry
+        adapted_profile["symbols"] = sanitized_symbols
+
+        sanitized_patches: Dict[str, Any] = {}
+        for pname, pentry in sorted(adapted_profile.get("code_patches", {}).items()):
+            sites = pentry.get("sites", []) if isinstance(pentry, dict) else []
+            if not isinstance(pentry, dict) or pentry.get("disabled") or not sites:
+                sanitized_patches[pname] = {"disabled": True, "sites": sites}
+                continue
+            ok_patch = True
+            for site in sites:
+                sname = str(site.get("symbol", ""))
+                s_entry = sanitized_symbols.get(sname)
+                if not s_entry or s_entry.get("disabled"):
+                    ok_patch = False
+                    break
+                try:
+                    target_rva = int(s_entry["rva"], 0) + int(site.get("word_offset", 0))
+                    exp_raw = site["expected_word"]
+                    exp_w = int(exp_raw, 0) if isinstance(exp_raw, str) else int(exp_raw)
+                    actual_w, = struct.unpack("<I", analyzer.read_code_at(target_rva, 4, sections=(".text",)))
+                    if actual_w != exp_w:
+                        ok_patch = False
+                        break
+                except Exception:
+                    ok_patch = False
+                    break
+            sanitized_patches[pname] = pentry if ok_patch else {"disabled": True, "sites": sites}
+        adapted_profile["code_patches"] = sanitized_patches
+
+    syms_final = adapted_profile.get("symbols", {})
+    relocated_cnt = sum(1 for v in syms_final.values() if isinstance(v, dict) and not v.get("disabled"))
+    disabled_cnt = len(syms_final) - relocated_cnt
+    verified_cp_cnt = sum(
+        1 for v in adapted_profile.get("code_patches", {}).values() if isinstance(v, dict) and not v.get("disabled")
+    )
+
+    return AutoAdaptResult(
+        profile=adapted_profile,
+        profile_id=auto_profile_id,
+        profile_filename=f"{auto_profile_id}.profile.json",
+        build_id=build_id,
+        platform=platform,
+        arch=arch,
+        base_profile_id=str(analysis.base_profile.get("profile_id", "")),
+        base_profile_path=resolved_base_profile,
+        used_old_binary=resolved_old_binary is not None,
+        exact_match_path=None,
+        relocated_symbols=relocated_cnt,
+        disabled_symbols=disabled_cnt,
+        total_symbols=len(syms_final),
+        recovered_vtable_slots=len(adapted_profile.get("vtable_slots", {})),
+        recovered_struct_offsets=len(adapted_profile.get("struct_offsets", {})),
+        recovered_data_rvas=len(adapted_profile.get("data_rvas", {})),
+        verified_code_patches=verified_cp_cnt,
+        report=analysis.report,
+    )
 
 
 def render_migration_markdown(report: Dict[str, Any], draft_filename: str) -> str:
@@ -1475,11 +1957,30 @@ def run_self_test() -> int:
         _write_json(tampered_path, reviewed)
         expect_rejection(tampered_path, "invalid or duplicate GameModelDelegate slot")
 
+        # 4. In-memory auto_adapt_binary (fail-closed auto-<short_id>.profile.json)
+        # Restore valid seed slot on base_profile first (step 2 mutated it to slot 1)
+        base_profile["symbols"]["GameScene::init"]["relocation"]["rtti"]["slot"] = 0
+        _write_json(base_profile_path, base_profile)
+        adapted = auto_adapt_binary(
+            new_so,
+            base_profile_path=base_profile_path,
+            old_binary=old_so,
+            game_version="7.4.0-synth",
+            check_exact_match=False,
+        )
+        assert adapted.profile_id == f"auto-{new_bid[:8]}"
+        assert adapted.profile_filename == f"auto-{new_bid[:8]}.profile.json"
+        assert "review_required" not in adapted.profile
+        assert adapted.relocated_symbols == 1
+        assert adapted.profile["symbols"]["GameScene::init"]["rva"] == f"0x{new_rvas['GameScene::init']:x}"
+        assert adapted.profile["symbols"]["DemoHelper::tick"] == {"disabled": True}
+        assert adapted.profile["code_patches"]["StoryGate.bypass_lock"]["disabled"] is True
+
     print("Game version upgrade pipeline self-test: PASS")
     return 0
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="ArkModLoader Scripted Game Version Upgrade Pipeline")
     parser.add_argument("--self-test", action="store_true", help="Run synthetic AArch64 ELF end-to-end self-test")
     sub = parser.add_subparsers(dest="cmd")
@@ -1496,6 +1997,19 @@ def main() -> int:
     p_an.add_argument("--seed-only", action="store_true", help="Use the legacy relocation seeds and prologue candidates")
     p_an.add_argument("--emit-compatible-profile", action="store_true", help="Emit a loadable Profile if the loaded ELF image is unchanged")
 
+    p_aa = sub.add_parser(
+        "auto-adapt",
+        help="Generate a fail-closed auto-<short_id>.profile.json in memory for an unknown Android ELF or iOS Mach-O binary",
+    )
+    p_aa.add_argument("--binary", required=True, type=pathlib.Path, help="Target libcocos2dcpp.so or decrypted iOS Arc-mobile")
+    p_aa.add_argument("--out", type=pathlib.Path, default=None, help="Output profile JSON path (default: ./auto-<short_id>.profile.json)")
+    p_aa.add_argument("--base-profile", type=pathlib.Path, default=None, help="Optional baseline Schema v2 profile")
+    p_aa.add_argument("--old-binary", type=pathlib.Path, default=None, help="Optional baseline binary for function-body matching")
+    p_aa.add_argument("--profiles-dir", type=pathlib.Path, default=None, help="Optional directory containing reviewed profiles")
+    p_aa.add_argument("--game-version", default="", help="Informational game version label")
+    p_aa.add_argument("--seed-only", action="store_true", help="Disable function-body relocation (use seeds + RTTI only)")
+    p_aa.add_argument("--report", type=pathlib.Path, default=None, help="Optional output path for migration_report.json")
+
     p_bench = sub.add_parser("benchmark", help="Measure blind relocation against reviewed local Build-IDs")
     p_bench.add_argument("--out-dir", required=True, type=pathlib.Path, help="Output directory for benchmark results")
     p_bench.add_argument("--auto-reference", action="store_true", help="Test reference selection and consensus with each target held out")
@@ -1511,9 +2025,39 @@ def main() -> int:
     p_fin.add_argument("--loader-api", default="^1.0.0", help="Loader API SemVer range")
     p_fin.add_argument("--compress", action="store_true", help="Use ZIP DEFLATE compression for .amod")
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.self_test:
         return run_self_test()
+
+    if args.cmd == "auto-adapt":
+        adapted = auto_adapt_binary(
+            args.binary,
+            base_profile_path=args.base_profile,
+            old_binary=args.old_binary,
+            profiles_dir=args.profiles_dir,
+            game_version=args.game_version,
+            use_function_evidence=not args.seed_only,
+            check_exact_match=args.base_profile is None,
+        )
+        out_path = args.out or pathlib.Path(adapted.profile_filename)
+        _write_json(out_path, adapted.profile)
+        if args.report is not None and adapted.report:
+            _write_json(args.report, adapted.report)
+        if adapted.exact_match_path is not None:
+            print(
+                f"[OK] Exact reviewed profile matched ({adapted.exact_match_path.name}); "
+                f"copied to {out_path}"
+            )
+        else:
+            print(
+                f"[OK] Auto-adapted {adapted.profile_id} ({adapted.platform}/{adapted.arch} "
+                f"build={adapted.build_id[:12]}... from {adapted.base_profile_id}): "
+                f"relocated={adapted.relocated_symbols}/{adapted.total_symbols}, "
+                f"disabled={adapted.disabled_symbols}, slots={adapted.recovered_vtable_slots}, "
+                f"offsets={adapted.recovered_struct_offsets}, data_rvas={adapted.recovered_data_rvas}, "
+                f"code_patches={adapted.verified_code_patches} -> {out_path}"
+            )
+        return 0
 
     if args.cmd == "analyze":
         source_profile, old_so = args.base_profile, args.old_so

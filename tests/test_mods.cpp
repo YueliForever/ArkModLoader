@@ -1801,6 +1801,7 @@ void test_atomic_mod_updates_and_archive_rollback() {
     std::string fail_stage_mod;
     std::string fail_rename_mod;
     bool fail_rename_only_on_activate = false;
+    bool fail_commit_marker = false;
 
     HotReloadConfig hrc;
     hrc.mods_root_dir = mods_dir.generic_string();
@@ -1841,6 +1842,9 @@ void test_atomic_mod_updates_and_archive_rollback() {
         }
         return true;
     };
+    hrc.allow_install_journal_write = [&](std::string_view state) {
+        return !fail_commit_marker || state != "committed";
+    };
 
     HotReloadManager mgr(std::move(hrc));
     const auto init = mgr.load_initial_mods();
@@ -1855,6 +1859,17 @@ void test_atomic_mod_updates_and_archive_rollback() {
     ARK_CHECK(read_all(mods_dir / "demo.editable" / "main.lua") == "EDITABLE_VER = 1\n");
     ARK_CHECK(!has_tx_leftover(mods_dir));
     ARK_CHECK(lua.execute_script("demo.editable", 1, "assert(EDITABLE_VER == 1)", &err));
+
+    // The new directory is in place when the commit-marker write fails.
+    fail_stage_mod.clear();
+    fail_rename_mod.clear();
+    fail_commit_marker = true;
+    ARK_CHECK(!mgr.import_mod((src_dir / "editable_v2").generic_string(), &err));
+    ARK_CHECK(err.find("committed") != std::string::npos);
+    ARK_CHECK(read_all(mods_dir / "demo.editable" / "user_tweaks.txt") == "keep-my-custom-edits");
+    ARK_CHECK(read_all(mods_dir / "demo.editable" / "main.lua") == "EDITABLE_VER = 1\n");
+    ARK_CHECK(!has_tx_leftover(mods_dir));
+    fail_commit_marker = false;
 
     // 2. Directory import failure mid-swap MUST roll back backup to original location and restore live mod.
     fail_stage_mod.clear();
@@ -1943,7 +1958,217 @@ void test_atomic_mod_updates_and_archive_rollback() {
         ARK_CHECK(!has_tx_leftover(mods_dir));
     }
 
+    // Files commit first, but an unavailable settings file leaves a retryable journal.
+    const auto state_file = tmp / "mods_state.dat";
+    const auto held_state_file = tmp / "mods_state.held";
+    ARK_CHECK(mgr.set_mod_enabled("demo.editable", false));
+    fs::rename(state_file, held_state_file);
+    fs::create_directory(state_file);
+    ARK_CHECK(!mgr.import_mod((src_dir / "editable_v2").generic_string(), &err));
+    ARK_CHECK(err.find("Failed to save mod state") != std::string::npos);
+    ARK_CHECK(read_all(mods_dir / "demo.editable" / "main.lua") == "EDITABLE_VER = 2\n");
+    ARK_CHECK(has_tx_leftover(mods_dir));
+    fs::remove(state_file);
+    fs::rename(held_state_file, state_file);
+    HotReloadConfig recovered_cfg;
+    recovered_cfg.mods_root_dir = mods_dir.generic_string();
+    recovered_cfg.state_file_path = state_file.generic_string();
+    HotReloadManager recovered(std::move(recovered_cfg));
+    ARK_CHECK(!has_tx_leftover(mods_dir));
+    const auto recovered_doc = data::load_versioned_document(state_file, "mods_state", 1);
+    ARK_CHECK(recovered_doc.ok());
+    const auto* enabled = recovered_doc.payload.find("enabled");
+    ARK_CHECK(enabled && enabled->find("demo.editable") && enabled->find("demo.editable")->as_bool());
+
     fs::remove_all(tmp, ec);
+}
+
+void test_mod_install_recovery_at_each_rename() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const auto temp = fs::temp_directory_path() / "ark_install_recovery_steps";
+    std::error_code ec;
+    fs::remove_all(temp, ec);
+
+    for (size_t steps = 0; steps <= 11; ++steps) {
+        const auto root = temp / std::to_string(steps) / "mods";
+        const auto tx = root / ".ark_tx_1";
+        const auto group = root / "group";
+        const auto existing = root / "same";
+        const auto original = root / "old_group" / "move";
+        const auto moved = group / "move";
+        const auto fresh = group / "fresh";
+        const auto stage_same = tx / "new" / "same";
+        const auto stage_move = tx / "new" / "move";
+        const auto stage_fresh = tx / "new" / "fresh";
+        const auto backup_same = tx / "bak_dst" / "same";
+        const auto backup_original = tx / "bak_prior" / "move";
+        fs::create_directories(group);
+        fs::create_directories(backup_same.parent_path());
+        fs::create_directories(backup_original.parent_path());
+        ARK_CHECK(data::atomic_write_file(existing / "settings.txt", "original in-place contents"));
+        ARK_CHECK(data::atomic_write_file(original / "settings.txt", "original grouped contents"));
+        for (const auto& stage : {stage_same, stage_move, stage_fresh}) {
+            ARK_CHECK(data::atomic_write_file(stage / "settings.txt", "new contents"));
+        }
+
+        json::JsonArray entries;
+        const auto add_entry = [&](std::string id, const fs::path& dst, const fs::path& orig,
+                                   const fs::path& backup_orig, bool destination_existed) {
+            json::JsonObject entry;
+            entry.emplace_back("mod_id", json::JsonVal{id});
+            entry.emplace_back("existed_before", json::JsonVal{destination_existed});
+            entry.emplace_back("dst_dir", json::JsonVal{dst.generic_string()});
+            entry.emplace_back("orig_dir", json::JsonVal{orig.generic_string()});
+            entry.emplace_back("staged_dir", json::JsonVal{(tx / "new" / id).generic_string()});
+            entry.emplace_back("backup_dir", json::JsonVal{(tx / "bak_dst" / id).generic_string()});
+            entry.emplace_back("backup_orig_dir", json::JsonVal{backup_orig.generic_string()});
+            entries.emplace_back(json::JsonVal{std::move(entry)});
+        };
+        add_entry("same", existing, existing, {}, true);
+        add_entry("move", moved, original, backup_original, false);
+        add_entry("fresh", fresh, {}, {}, false);
+        json::JsonObject journal;
+        journal.emplace_back("state", json::JsonVal{"swapping"});
+        journal.emplace_back("created_group_dir", json::JsonVal{group.generic_string()});
+        journal.emplace_back("entries", json::JsonVal{std::move(entries)});
+        ARK_CHECK(data::save_versioned_document(tx / "tx_journal.dat", "mod_install_tx", 2,
+                                               json::JsonVal{std::move(journal)}));
+
+        // Every cut through activation and the reverse sequence models a process stopping after a rename.
+        const std::vector<std::pair<fs::path, fs::path>> renames{
+            {existing, backup_same}, {stage_same, existing}, {original, backup_original},
+            {stage_move, moved}, {stage_fresh, fresh}, {fresh, stage_fresh}, {moved, stage_move},
+            {backup_original, original}, {existing, stage_same}, {backup_same, existing},
+        };
+        for (size_t i = 0; i < std::min(steps, renames.size()); ++i) {
+            fs::rename(renames[i].first, renames[i].second, ec);
+            ARK_CHECK(!ec);
+        }
+        if (steps > renames.size()) {
+            // An existing Mod restored before a second crash is never a new install to discard.
+            fs::remove_all(stage_same, ec);
+            ARK_CHECK(!ec);
+        }
+
+        HotReloadConfig config;
+        config.mods_root_dir = root.generic_string();
+        for (int pass = 0; pass < 2; ++pass) {
+            HotReloadManager manager(config);
+            std::string contents;
+            ARK_CHECK(data::read_file_bytes(existing / "settings.txt", contents));
+            ARK_CHECK(contents == "original in-place contents");
+            ARK_CHECK(data::read_file_bytes(original / "settings.txt", contents));
+            ARK_CHECK(contents == "original grouped contents");
+            ARK_CHECK(!fs::exists(group));
+            ARK_CHECK(!fs::exists(tx));
+        }
+    }
+
+    const auto legacy_root = temp / "legacy" / "mods";
+    const auto legacy_tx = legacy_root / ".ark_tx_legacy";
+    const auto legacy_dst = legacy_root / "legacy";
+    ARK_CHECK(data::atomic_write_file(legacy_dst / "settings.txt", "possibly already restored"));
+    json::JsonObject legacy_entry;
+    legacy_entry.emplace_back("mod_id", json::JsonVal{"legacy"});
+    legacy_entry.emplace_back("dst_dir", json::JsonVal{legacy_dst.generic_string()});
+    legacy_entry.emplace_back("staged_dir", json::JsonVal{(legacy_tx / "new" / "legacy").generic_string()});
+    legacy_entry.emplace_back("backup_dst_dir", json::JsonVal{(legacy_tx / "bak_dst" / "legacy").generic_string()});
+    json::JsonArray legacy_entries;
+    legacy_entries.emplace_back(json::JsonVal{std::move(legacy_entry)});
+    json::JsonObject legacy_journal;
+    legacy_journal.emplace_back("state", json::JsonVal{"swapping"});
+    legacy_journal.emplace_back("entries", json::JsonVal{std::move(legacy_entries)});
+    ARK_CHECK(data::save_versioned_document(legacy_tx / "tx_journal.dat", "mod_install_tx", 1,
+                                           json::JsonVal{std::move(legacy_journal)}));
+    HotReloadConfig legacy_config;
+    legacy_config.mods_root_dir = legacy_root.generic_string();
+    for (int pass = 0; pass < 2; ++pass) {
+        HotReloadManager manager(legacy_config);
+        std::string contents;
+        ARK_CHECK(data::read_file_bytes(legacy_dst / "settings.txt", contents));
+        ARK_CHECK(contents == "possibly already restored" && fs::exists(legacy_tx / "tx_journal.dat"));
+    }
+    fs::remove_all(temp, ec);
+}
+
+void test_mod_manager_reports_unwritable_settings() {
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const auto temp = fs::temp_directory_path() / "ark_mod_manager_unwritable_settings";
+    std::error_code ec;
+    fs::remove_all(temp, ec);
+    const auto mods = temp / "mods";
+    const auto state_file = temp / "mods_state.dat";
+    const auto held_state = temp / "previous.dat";
+    ARK_CHECK(data::atomic_write_file(mods / "demo.toggle" / "mod.json",
+        R"({"id":"demo.toggle","name":"Toggle","version":"1.0.0","entry_script":"main.lua"})"));
+    ARK_CHECK(data::atomic_write_file(mods / "demo.toggle" / "main.lua", "return true"));
+    ARK_CHECK(data::atomic_write_file(mods / "demo.consent" / "mod.json",
+        R"({"manifest_version":2,"id":"demo.consent","name":"Consent","version":"1.0.0","entry_script":"main.lua","permissions":["community_server"]})"));
+    ARK_CHECK(data::atomic_write_file(mods / "demo.consent" / "main.lua", "return true"));
+
+    TestLuaHost lua(TestLuaBindings{});
+    HotReloadConfig config;
+    config.mods_root_dir = mods.generic_string();
+    config.state_file_path = state_file.generic_string();
+    config.script_engine = &lua;
+    HotReloadManager manager(config);
+    lua.set_manager_bindings(&manager, nullptr);
+    ARK_CHECK(manager.load_initial_mods().loaded == 1);
+    ARK_CHECK(manager.set_mod_enabled("demo.toggle", true));
+
+    const auto block_writes = [&]() {
+        fs::rename(state_file, held_state);
+        fs::create_directory(state_file);
+    };
+    const auto allow_writes = [&]() {
+        fs::remove(state_file);
+        fs::rename(held_state, state_file);
+    };
+    const auto find_mod = [&](std::string_view id) {
+        auto states = manager.list_mods();
+        const auto pos = std::find_if(states.begin(), states.end(), [&](const auto& m) { return m.id == id; });
+        ARK_EXPECT(pos != states.end());
+        return pos == states.end() ? ModRuntimeState{} : *pos;
+    };
+
+    block_writes();
+    std::string lua_error;
+    ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
+        local ok, err = ark.manager.set_enabled("demo.toggle", false)
+        assert(not ok and err:find("Failed to save mod state", 1, true))
+        ok, err = ark.manager.grant_permissions("demo.consent")
+        assert(not ok and err:find("Failed to save mod state", 1, true))
+    )LUA", &lua_error));
+    ARK_CHECK(find_mod("demo.toggle").enabled && find_mod("demo.toggle").loaded);
+    ARK_CHECK(find_mod("demo.consent").awaiting_consent && !find_mod("demo.consent").loaded);
+    ARK_CHECK(manager.granted_mod_permissions("demo.consent") == ARK_CAP_NONE);
+    allow_writes();
+    ARK_CHECK(manager.set_mod_enabled("demo.toggle", false));
+    ARK_CHECK(manager.grant_mod_permissions("demo.consent"));
+    ARK_CHECK(find_mod("demo.consent").loaded);
+
+    block_writes();
+    ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
+        local ok, err = ark.manager.revoke_permissions("demo.consent")
+        assert(not ok and err:find("revocation is not saved", 1, true))
+    )LUA", &lua_error));
+    ARK_CHECK(manager.granted_mod_permissions("demo.consent") == ARK_CAP_NONE);
+    ARK_CHECK(find_mod("demo.consent").awaiting_consent && !find_mod("demo.consent").loaded);
+    ARK_CHECK(find_mod("demo.consent").last_error.find("not saved") != std::string::npos);
+    allow_writes();
+
+    config.script_engine = nullptr;
+    HotReloadManager before_retry(config);
+    ARK_CHECK(before_retry.granted_mod_permissions("demo.consent") == ARK_CAP_COMMUNITY_SERVER);
+    ARK_CHECK(manager.revoke_mod_permissions("demo.consent"));
+    HotReloadManager after_retry(config);
+    ARK_CHECK(after_retry.granted_mod_permissions("demo.consent") == ARK_CAP_NONE);
+    fs::remove_all(temp, ec);
 }
 
 ARK_REGISTER_TEST(mods_sandbox, test_anomaly_hook_service_live_vtable);
@@ -1957,6 +2182,129 @@ ARK_REGISTER_TEST(mods_sandbox, test_hot_reload_manager_and_per_mod_rollback);
 ARK_REGISTER_TEST(mods_sandbox, test_builtin_lua_mod_manager_end_to_end);
 ARK_REGISTER_TEST(mods_sandbox, test_registry_and_hook_arbitration_lua);
 ARK_REGISTER_TEST(mods_sandbox, test_multilevel_mods_and_zip_archive_importer);
+void test_mod_private_vfs_prefix_and_spritesheet_preregistration() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const fs::path root = fs::temp_directory_path() / "ark_test_mod_spritesheets_vfs";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path mods_dir = root / "mods";
+
+    // Two mods with identically named private icon.png + mod.alpha with pre-packed spritesheets.json
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.alpha" / "mod.json",
+        R"({"manifest_version":2,"id":"mod.alpha","name":"Alpha","version":"1.0.0","entry_script":"main.lua","asset_root":"assets"})"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.alpha" / "main.lua", "return true"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.alpha" / "assets" / "sprites" / "icon.png", "ALPHA_ICON"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.alpha" / "assets" / "mod.alpha" / "atlases" / "ui_0.plist", "<plist/>"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.alpha" / "assets" / "mod.alpha" / "atlases" / "ui_0.png", "ATLAS_PNG"));
+    ARK_CHECK(data::atomic_write_file(
+        mods_dir / "mod.alpha" / "assets" / "mod.alpha" / "atlases" / "spritesheets.json",
+        R"JSON({
+            "schema_version": 1,
+            "mod_id": "mod.alpha",
+            "virtual_prefix": "mod.alpha/",
+            "atlases": [
+                {
+                    "sheet": "ui",
+                    "page": 0,
+                    "plist": "assets/mod.alpha/atlases/ui_0.plist",
+                    "texture": "assets/mod.alpha/atlases/ui_0.png",
+                    "virtual_plist": "mod.alpha/atlases/ui_0.plist",
+                    "virtual_texture": "mod.alpha/atlases/ui_0.png",
+                    "width": 128,
+                    "height": 64,
+                    "frame_count": 1,
+                    "frames": {
+                        "mod.alpha/sprites/icon.png": {
+                            "source": "assets/sprites/icon.png",
+                            "frame": [4, 8, 32, 24],
+                            "source_size": [32, 24]
+                        }
+                    }
+                }
+            ]
+        })JSON"));
+
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.beta" / "mod.json",
+        R"({"manifest_version":2,"id":"mod.beta","name":"Beta","version":"1.0.0","entry_script":"main.lua","asset_root":"assets"})"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.beta" / "main.lua", "return true"));
+    ARK_CHECK(data::atomic_write_file(mods_dir / "mod.beta" / "assets" / "sprites" / "icon.png", "BETA_ICON"));
+
+    struct DiskStorage final : public IStorageProvider {
+        fs::path base;
+        explicit DiskStorage(fs::path b) : base(std::move(b)) {}
+        std::string mods_root_dir() const override { return (base / "mods").generic_string(); }
+        std::string cache_dir() const override { return (base / "cache").generic_string(); }
+        std::string logs_dir() const override { return (base / "logs").generic_string(); }
+        bool file_exists(std::string_view p) const override {
+            std::error_code e;
+            return fs::is_regular_file(fs::path(p), e);
+        }
+    };
+
+    DiskStorage storage(root);
+    VirtualFileSystem vfs(&storage);
+    auto ops_ptr = std::make_unique<MockNodeOps>();
+    MockNodeOps* ops = ops_ptr.get();
+    CocosBridge bridge(std::move(ops_ptr));
+
+    TestLuaHost lua(TestLuaBindings{});
+    HotReloadConfig cfg;
+    cfg.mods_root_dir = mods_dir.generic_string();
+    cfg.state_file_path = (root / "mods_state.dat").generic_string();
+    cfg.vfs = &vfs;
+    cfg.script_engine = &lua;
+    cfg.on_mod_assets_mounted = [&](std::string_view mod_id, std::string_view asset_root) {
+        (void)bridge.register_mod_spritesheets(mod_id, asset_root);
+    };
+    cfg.on_mod_unload = [&](std::string_view mod_id) {
+        (void)bridge.remove_nodes_for_mod(mod_id);
+    };
+
+    HotReloadManager mgr(cfg);
+    ARK_CHECK(mgr.load_initial_mods().loaded == 2);
+
+    // 1. Private <mod_id>/... VFS paths prevent cross-mod collisions
+    const auto alpha_res = vfs.resolve("mod.alpha/sprites/icon.png");
+    const auto beta_res = vfs.resolve("mod.beta/sprites/icon.png");
+    const auto atlas_res = vfs.resolve("mod.alpha/atlases/ui_0.png");
+    ARK_CHECK(alpha_res && alpha_res->owner_mod_id == "mod.alpha");
+    ARK_CHECK(beta_res && beta_res->owner_mod_id == "mod.beta");
+    ARK_CHECK(alpha_res->host_path != beta_res->host_path);
+    ARK_CHECK(atlas_res && atlas_res->owner_mod_id == "mod.alpha");
+    std::string alpha_bytes, beta_bytes;
+    ARK_CHECK(data::read_file_bytes(alpha_res->host_path, alpha_bytes) && alpha_bytes == "ALPHA_ICON");
+    ARK_CHECK(data::read_file_bytes(beta_res->host_path, beta_bytes) && beta_bytes == "BETA_ICON");
+
+    // 2. Spritesheet frames pre-registered on activation & resolved cleanly in create_sprite / set_sprite_texture
+    ARK_CHECK(ops->preloaded_plists.size() == 1u && ops->preloaded_plists[0] == "mod.alpha/atlases/ui_0.plist");
+    const auto found = bridge.find_sprite_frame("sprites/icon.png", "mod.alpha");
+    ARK_CHECK(found && found->frame_name == "mod.alpha/sprites/icon.png");
+    ARK_CHECK(found->virtual_texture == "mod.alpha/atlases/ui_0.png");
+    ARK_CHECK(found->x == 4.0f && found->y == 8.0f && found->w == 32.0f && found->h == 24.0f);
+
+    MockNode* scene_root = ops->alloc_node("MainMenuScene");
+    const ArkNodeHandle root_h = bridge.register_scene_root(scene_root, "MainMenuScene");
+    const ArkNodeHandle sp_h = bridge.create_sprite("mod.alpha", root_h, "sprites/icon.png", 5);
+    ARK_CHECK(bridge.is_valid(sp_h));
+    auto* raw_sp = static_cast<MockNode*>(bridge.raw_node_of(sp_h));
+    ARK_CHECK(raw_sp && raw_sp->texture == "mod.alpha/atlases/ui_0.png");
+    ARK_CHECK(raw_sp->atlas_frame && raw_sp->atlas_frame->w == 32.0f && raw_sp->atlas_frame->h == 24.0f);
+
+    // 3. Disabling mod unmounts its private prefix and clears pre-registered sprite frames
+    ARK_CHECK(mgr.set_mod_enabled("mod.alpha", false));
+    ARK_CHECK(!vfs.resolve("mod.alpha/sprites/icon.png").has_value());
+    ARK_CHECK(!bridge.find_sprite_frame("mod.alpha/sprites/icon.png").has_value());
+    ARK_CHECK(vfs.resolve("mod.beta/sprites/icon.png").has_value());
+
+    fs::remove_all(root, ec);
+}
+
 ARK_REGISTER_TEST(mods_sandbox, test_atomic_mod_updates_and_archive_rollback);
+ARK_REGISTER_TEST(mods_sandbox, test_mod_install_recovery_at_each_rename);
+ARK_REGISTER_TEST(mods_sandbox, test_mod_manager_reports_unwritable_settings);
+ARK_REGISTER_TEST(mods_sandbox, test_mod_private_vfs_prefix_and_spritesheet_preregistration);
 
 } // namespace ark::tests

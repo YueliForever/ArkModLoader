@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <dlfcn.h>
 #include <elf.h>
+#include <fcntl.h>
 #include <link.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -55,6 +57,60 @@ std::string parse_gnu_build_id(const uint8_t* note_base, size_t note_size) {
     }
     return {};
 }
+
+// Android may map a stored APK member directly. Use the backing file offset from
+// the process map for that load segment, whether the backing file is the APK or
+// an extracted .so. Never read from its execute-only virtual address.
+class ReadOnlyLoadSegment {
+public:
+    ReadOnlyLoadSegment() = default;
+    ReadOnlyLoadSegment(const ReadOnlyLoadSegment&) = delete;
+    ReadOnlyLoadSegment& operator=(const ReadOnlyLoadSegment&) = delete;
+    ~ReadOnlyLoadSegment() {
+        if (mapping_ != MAP_FAILED) munmap(mapping_, mapping_size_);
+    }
+
+    const uint8_t* map(std::string_view loaded_name, uintptr_t address, size_t bytes) {
+        if (bytes == 0) return nullptr;
+        const std::string file(loaded_name.substr(0, loaded_name.find("!/")));
+        std::unique_ptr<std::FILE, decltype(&std::fclose)> maps(std::fopen("/proc/self/maps", "r"), &std::fclose);
+        if (!maps || file.empty() || file.front() != '/') return nullptr;
+
+        char line[8192];
+        while (std::fgets(line, sizeof(line), maps.get())) {
+            unsigned long long start = 0, end = 0, offset = 0, inode = 0;
+            int path_pos = 0;
+            if (std::sscanf(line, "%llx-%llx %*4s %llx %*s %llu %n",
+                            &start, &end, &offset, &inode, &path_pos) != 4 ||
+                path_pos == 0 || address < start || address >= end || inode == 0) {
+                continue;
+            }
+            std::string_view path(line + path_pos);
+            if (path.ends_with('\n')) path.remove_suffix(1);
+            if (path != file) return nullptr;
+
+            const auto delta = static_cast<size_t>(address - start);
+            if (bytes > std::numeric_limits<size_t>::max() - delta) return nullptr;
+            const size_t map_size = delta + bytes;
+            const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) return nullptr;
+            struct stat st{};
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && inode == st.st_ino && st.st_size >= 0 &&
+                offset <= static_cast<uint64_t>(st.st_size) &&
+                map_size <= static_cast<uint64_t>(st.st_size) - offset) {
+                mapping_ = mmap(nullptr, map_size, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(offset));
+                mapping_size_ = map_size;
+            }
+            close(fd);
+            return mapping_ == MAP_FAILED ? nullptr : static_cast<const uint8_t*>(mapping_) + delta;
+        }
+        return nullptr;
+    }
+
+private:
+    void* mapping_ = MAP_FAILED;
+    size_t mapping_size_ = 0;
+};
 
 class AndroidElfBinaryImage final : public core::IBinaryImage {
 public:
@@ -154,11 +210,11 @@ public:
 
     std::optional<uintptr_t> read_relro_pointer(uintptr_t slot_vaddr) const override {
         if (!relro_.contains_vaddr(slot_vaddr) ||
-            (slot_vaddr + sizeof(uintptr_t)) > (relro_.vaddr + relro_.size)) {
+            sizeof(uintptr_t) > relro_.size - (slot_vaddr - relro_.vaddr)) {
             return std::nullopt;
         }
         uintptr_t val = 0;
-        std::memcpy(&val, reinterpret_cast<const void*>(slot_vaddr), sizeof(val));
+        std::memcpy(&val, relro_.vaddr_to_ptr(slot_vaddr), sizeof(val));
         return val;
     }
 
@@ -169,10 +225,19 @@ private:
         std::string full_name;
         uintptr_t base = 0;
         uintptr_t rx_start = 0, rx_end = 0;
+        size_t rx_file_size = 0;
+        bool rx_readable = false;
         uintptr_t ro_start = 0, ro_end = 0;
         uintptr_t eh_start = 0, eh_end = 0;
         uintptr_t relro_start = 0, relro_end = 0;
-        std::string build_id;
+        std::vector<std::pair<uintptr_t, uintptr_t>> readable_loads;
+        std::vector<std::pair<uintptr_t, uintptr_t>> notes;
+
+        [[nodiscard]] bool readable(uintptr_t start, uintptr_t end) const {
+            return std::ranges::any_of(readable_loads, [&](const auto& range) {
+                return start >= range.first && end <= range.second;
+            });
+        }
     };
 
     static int phdr_callback(struct dl_phdr_info* info, size_t /*size*/, void* data) {
@@ -192,9 +257,12 @@ private:
             const uintptr_t seg_end = seg_start + static_cast<uintptr_t>(ph.p_memsz);
 
             if (ph.p_type == PT_LOAD) {
+                if ((ph.p_flags & PF_R) != 0) q->readable_loads.emplace_back(seg_start, seg_end);
                 if ((ph.p_flags & PF_X) != 0) {
                     q->rx_start = seg_start;
                     q->rx_end = seg_end;
+                    q->rx_file_size = static_cast<size_t>(std::min(ph.p_filesz, ph.p_memsz));
+                    q->rx_readable = (ph.p_flags & PF_R) != 0;
                 } else if ((ph.p_flags & PF_W) == 0 && (ph.p_flags & PF_R) != 0) {
                     q->ro_start = seg_start;
                     q->ro_end = seg_end;
@@ -205,10 +273,8 @@ private:
             } else if (ph.p_type == PT_GNU_EH_FRAME) {
                 q->eh_start = seg_start;
                 q->eh_end = seg_end;
-            } else if (ph.p_type == PT_NOTE && q->build_id.empty()) {
-                q->build_id = parse_gnu_build_id(
-                    reinterpret_cast<const uint8_t*>(seg_start),
-                    static_cast<size_t>(ph.p_memsz));
+            } else if (ph.p_type == PT_NOTE && seg_end > seg_start) {
+                q->notes.emplace_back(seg_start, seg_end);
             }
         }
         return 1; // Stop iteration
@@ -222,37 +288,44 @@ private:
 
         resolved_name_ = q.full_name;
         base_addr_ = q.base;
-        build_id_ = q.build_id;
         dl_handle_ = dlopen(resolved_name_.c_str(), RTLD_NOLOAD | RTLD_NOW);
 
+        const uint8_t* text_bytes = nullptr;
+        const size_t text_size = q.rx_readable ? q.rx_end - q.rx_start : q.rx_file_size;
+        if (q.rx_start != 0 && text_size != 0) {
+            text_bytes = q.rx_readable ? reinterpret_cast<const uint8_t*>(q.rx_start)
+                                      : xom_text_.map(resolved_name_, q.rx_start, text_size);
+        }
+        const auto rx_section = [&](std::string name, uintptr_t start, uintptr_t end) {
+            if (!text_bytes || start < q.rx_start || start >= end || end - q.rx_start > text_size) {
+                return core::SectionView{};
+            }
+            return core::SectionView{std::move(name), start, text_bytes + (start - q.rx_start), end - start};
+        };
+        for (const auto& [start, end] : q.notes) {
+            const auto note = rx_section(".note", start, end);
+            const auto* bytes = q.readable(start, end) ? reinterpret_cast<const uint8_t*>(start) : note.data;
+            if (bytes) build_id_ = parse_gnu_build_id(bytes, end - start);
+            if (!build_id_.empty()) break;
+        }
+
+        const uintptr_t text_end = q.rx_start + text_size;
         // Handle LLD single-RX segment layout (where .rodata precedes .eh_frame_hdr and .text follows it)
         if (q.ro_start != 0 && q.ro_end > q.ro_start) {
             rodata_ = core::SectionView{
                 ".rodata", q.ro_start,
                 reinterpret_cast<const uint8_t*>(q.ro_start),
                 static_cast<size_t>(q.ro_end - q.ro_start)};
-            text_ = core::SectionView{
-                ".text", q.rx_start,
-                reinterpret_cast<const uint8_t*>(q.rx_start),
-                static_cast<size_t>(q.rx_end - q.rx_start)};
-        } else if (q.rx_start != 0 && q.eh_start > q.rx_start && q.eh_end < q.rx_end) {
-            rodata_ = core::SectionView{
-                ".rodata", q.rx_start,
-                reinterpret_cast<const uint8_t*>(q.rx_start),
-                static_cast<size_t>(q.eh_start - q.rx_start)};
-            text_ = core::SectionView{
-                ".text", q.eh_end,
-                reinterpret_cast<const uint8_t*>(q.eh_end),
-                static_cast<size_t>(q.rx_end - q.eh_end)};
+            text_ = rx_section(".text", q.rx_start, text_end);
+        } else if (q.rx_start != 0 && q.eh_start > q.rx_start && q.eh_end < text_end) {
+            rodata_ = rx_section(".rodata", q.rx_start, q.eh_start);
+            text_ = rx_section(".text", q.eh_end, text_end);
         } else if (q.rx_start != 0 && q.rx_end > q.rx_start) {
-            rodata_ = core::SectionView{
-                ".rodata", q.rx_start,
-                reinterpret_cast<const uint8_t*>(q.rx_start),
-                static_cast<size_t>(q.rx_end - q.rx_start)};
-            text_ = rodata_;
+            rodata_ = rx_section(".rodata", q.rx_start, text_end);
+            text_ = rx_section(".text", q.rx_start, text_end);
         }
 
-        if (q.relro_start != 0 && q.relro_end > q.relro_start) {
+        if (q.relro_start != 0 && q.relro_end > q.relro_start && q.readable(q.relro_start, q.relro_end)) {
             relro_ = core::SectionView{
                 ".data.rel.ro", q.relro_start,
                 reinterpret_cast<const uint8_t*>(q.relro_start),
@@ -265,6 +338,7 @@ private:
     std::string build_id_;
     uintptr_t base_addr_ = 0;
     void* dl_handle_ = nullptr;
+    ReadOnlyLoadSegment xom_text_;
     core::SectionView rodata_;
     core::SectionView text_;
     core::SectionView relro_;
@@ -272,6 +346,8 @@ private:
 
 class AndroidHookBackend final : public core::IHookBackend {
 public:
+    explicit AndroidHookBackend(const core::IBinaryImage* image = nullptr) : image_(image) {}
+
     ~AndroidHookBackend() override {
         for (void* page : trampoline_pages_) {
             if (page && page != MAP_FAILED) {
@@ -314,16 +390,19 @@ public:
     bool replace_code_words(std::span<const core::CodeWordChange> changes) override {
         if (changes.empty() || !page_size_) return false;
         std::lock_guard lock(mutex_);
+        const uintptr_t self_page =
+            reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) & ~(static_cast<uintptr_t>(page_size_) - 1u);
         std::vector<uintptr_t> pages;
         pages.reserve(changes.size());
         for (const auto& change : changes) {
             const uintptr_t page = change.address & ~(static_cast<uintptr_t>(page_size_) - 1u);
+            if (page == self_page) return false;
             if (std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
         }
 
         size_t writable = 0;
         for (const uintptr_t page : pages) {
-            if (mprotect(reinterpret_cast<void*>(page), page_size_, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) break;
+            if (mprotect(reinterpret_cast<void*>(page), page_size_, PROT_READ | PROT_WRITE) != 0) break;
             ++writable;
         }
         const bool ready = writable == pages.size();
@@ -337,6 +416,12 @@ public:
         for (size_t i = 0; i < writable; ++i) {
             (void)mprotect(reinterpret_cast<void*>(pages[i]), page_size_, PROT_READ | PROT_EXEC);
         }
+        if (ready) {
+            for (const auto& change : changes) {
+                auto* first = reinterpret_cast<char*>(change.address);
+                __builtin___clear_cache(first, first + sizeof(uint32_t));
+            }
+        }
         return ready;
     }
 
@@ -348,30 +433,43 @@ public:
         std::lock_guard lock(mutex_);
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
-        std::memcpy(orig_bytes, target_fn, sizeof(orig_bytes));
+        if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
 
-        void* tramp_mem = alloc_trampoline_slot_locked();
-        if (!tramp_mem) return {};
+        constexpr size_t kSlotSize = core::Arm64TrampolineBuilder::kMaxTrampolineBytes;
+        constexpr size_t kPairBytes = kSlotSize + core::Arm64TrampolineBuilder::kIndirectDispatchBytes;
+        if (kPairBytes > page_size_) return {};
+
+        // Stage 1 (RW): allocate a fresh anonymous page, populate both the relocated trampoline
+        // and the indirect dispatch stub (referencing `head_slot` in independent RW data memory),
+        // flush caches, then Stage 2 (one-way RX): freeze the page permanently. Frozen active
+        // trampoline pages are never remapped writable again.
+        void* page_mem = mmap(nullptr, page_size_,
+                              PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (page_mem == MAP_FAILED) return {};
+
+        auto* page_bytes = static_cast<uint8_t*>(page_mem);
+        void* tramp_mem = page_bytes;
+        void* stub_mem = page_bytes + kSlotSize;
 
         const auto built = core::Arm64TrampolineBuilder::build(
             static_cast<uint64_t>(target_addr),
             orig_bytes,
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tramp_mem)));
-        if (!built.ok || built.trampoline_code.empty()) {
+        if (!built.ok || built.trampoline_code.empty() || built.trampoline_code.size() > kSlotSize) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
-        if (!patch_code_bytes(tramp_mem, built.trampoline_code.data(), built.trampoline_code.size())) {
-            return {};
-        }
-
-        void* stub_mem = alloc_trampoline_slot_locked();
-        if (!stub_mem) return {};
+        std::memcpy(tramp_mem, built.trampoline_code.data(), built.trampoline_code.size());
 
         uint8_t stub[core::Arm64TrampolineBuilder::kIndirectDispatchBytes]{};
         core::Arm64TrampolineBuilder::encode_indirect_dispatch(
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(head_slot)), stub);
-        if (!patch_code_bytes(stub_mem, stub, sizeof(stub))) {
+        std::memcpy(stub_mem, stub, sizeof(stub));
+
+        if (!freeze_trampoline_page(page_mem, kPairBytes)) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
@@ -383,9 +481,11 @@ public:
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stub_mem)), patch);
 
         if (!patch_code_bytes(target_fn, patch, sizeof(patch))) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
+        trampoline_pages_.push_back(page_mem);
         const uint64_t id = next_id_++;
         HookRecord rec;
         rec.strategy = core::HookStrategy::InlineCode;
@@ -404,20 +504,29 @@ public:
         std::lock_guard lock(mutex_);
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
-        std::memcpy(orig_bytes, target_fn, sizeof(orig_bytes));
+        if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
 
-        void* tramp_mem = alloc_trampoline_slot_locked();
-        if (!tramp_mem) return {};
+        constexpr size_t kSlotSize = core::Arm64TrampolineBuilder::kMaxTrampolineBytes;
+        if (kSlotSize > page_size_) return {};
 
+        void* page_mem = mmap(nullptr, page_size_,
+                              PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (page_mem == MAP_FAILED) return {};
+
+        void* tramp_mem = page_mem;
         const auto built = core::Arm64TrampolineBuilder::build(
             static_cast<uint64_t>(target_addr),
             orig_bytes,
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(tramp_mem)));
-        if (!built.ok || built.trampoline_code.empty()) {
+        if (!built.ok || built.trampoline_code.empty() || built.trampoline_code.size() > kSlotSize) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
-        if (!patch_code_bytes(tramp_mem, built.trampoline_code.data(), built.trampoline_code.size())) {
+        std::memcpy(tramp_mem, built.trampoline_code.data(), built.trampoline_code.size());
+        if (!freeze_trampoline_page(page_mem, built.trampoline_code.size())) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
@@ -426,9 +535,11 @@ public:
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(replacement_fn)), patch);
 
         if (!patch_code_bytes(target_fn, patch, sizeof(patch))) {
+            munmap(page_mem, page_size_);
             return {};
         }
 
+        trampoline_pages_.push_back(page_mem);
         const uint64_t id = next_id_++;
         HookRecord rec;
         rec.strategy = core::HookStrategy::InlineCode;
@@ -462,6 +573,33 @@ public:
     }
 
 private:
+    static void replace_code_words_self_anchor() noexcept {}
+
+    bool read_target_prologue(void* target_fn, uint8_t* out, size_t len) const noexcept {
+        if (!target_fn || !out || len == 0) return false;
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(target_fn);
+        if (image_) {
+            if (const auto text = image_->text_section();
+                text && text->contains_vaddr(addr) && len <= text->size - (addr - text->vaddr)) {
+                std::memcpy(out, text->vaddr_to_ptr(addr), len);
+                return true;
+            }
+        }
+        std::memcpy(out, target_fn, len);
+        return true;
+    }
+
+    bool freeze_trampoline_page(void* page_mem, size_t used_bytes) const noexcept {
+        if (!page_mem || used_bytes == 0 || used_bytes > page_size_) return false;
+        auto* first = static_cast<char*>(page_mem);
+        __builtin___clear_cache(first, first + used_bytes);
+        if (mprotect(page_mem, page_size_, PROT_READ | PROT_EXEC) != 0) {
+            return false;
+        }
+        __builtin___clear_cache(first, first + used_bytes);
+        return true;
+    }
+
     bool write_vtable_slot_locked(void** vtable_slot_addr, void* value) const noexcept {
         const size_t ps = page_size();
         const uintptr_t addr = reinterpret_cast<uintptr_t>(vtable_slot_addr);
@@ -484,31 +622,21 @@ private:
         const uintptr_t page_begin = start & ~(static_cast<uintptr_t>(ps) - 1u);
         const uintptr_t page_end = (start + len + ps - 1u) & ~(static_cast<uintptr_t>(ps) - 1u);
         const size_t span = static_cast<size_t>(page_end - page_begin);
+        const uintptr_t self_page =
+            reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) & ~(static_cast<uintptr_t>(ps) - 1u);
+        if (self_page >= page_begin && self_page < page_end) {
+            return false;
+        }
 
-        if (mprotect(reinterpret_cast<void*>(page_begin), span,
-                     PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        if (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_WRITE) != 0) {
             return false;
         }
         std::memcpy(target, bytes, len);
-        mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_EXEC);
         __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + len);
-        return true;
-    }
-
-    void* alloc_trampoline_slot_locked() {
-        constexpr size_t kSlotSize = core::Arm64TrampolineBuilder::kMaxTrampolineBytes;
-        if (trampoline_pages_.empty() || (next_slot_offset_ + kSlotSize) > page_size_) {
-            void* mem = mmap(nullptr, page_size_,
-                             PROT_READ | PROT_WRITE,
-                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-            if (mem == MAP_FAILED) return nullptr;
-            trampoline_pages_.push_back(mem);
-            next_slot_offset_ = 0;
-        }
-        uint8_t* base = static_cast<uint8_t*>(trampoline_pages_.back());
-        void* slot = base + next_slot_offset_;
-        next_slot_offset_ += kSlotSize;
-        return slot;
+        const bool restored =
+            (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_EXEC) == 0);
+        __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + len);
+        return restored;
     }
 
     struct HookRecord {
@@ -520,11 +648,11 @@ private:
         std::array<uint8_t, core::Arm64TrampolineBuilder::kPatchBytes> saved_bytes{};
     };
 
+    const core::IBinaryImage* image_ = nullptr;
     size_t page_size_ = static_cast<size_t>(sysconf(_SC_PAGESIZE) > 0 ? sysconf(_SC_PAGESIZE) : 4096);
     std::mutex mutex_;
     std::unordered_map<uint64_t, HookRecord> records_;
     std::vector<void*> trampoline_pages_;
-    size_t next_slot_offset_ = 0;
     uint64_t next_id_ = 1;
 };
 
@@ -611,8 +739,8 @@ std::unique_ptr<core::IBinaryImage> create_elf_binary_image(std::string target_s
     return std::make_unique<AndroidElfBinaryImage>(std::move(target_soname));
 }
 
-std::unique_ptr<core::IHookBackend> create_android_hook_backend() {
-    return std::make_unique<AndroidHookBackend>();
+std::unique_ptr<core::IHookBackend> create_android_hook_backend(const core::IBinaryImage* image) {
+    return std::make_unique<AndroidHookBackend>(image);
 }
 
 std::unique_ptr<core::ILogger> create_android_logger() {
