@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "ark.theme.gemini_hakimi",
   "name": "Gemini娘 · 极其星穹主题 (哈基米皮肤)",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "Antigravity × 极其猫同人企划",
   "description": "以 Gemini 拟人（哈基米 / 极其猫）为主题的 Arcaea 全景视觉皮肤与动态搭档 Mod：将搭档光（Hikari）替换为带自然呼吸眨眼、陀螺仪视差与原声点击语音交互的动态 Gemini 娘，覆盖开场动画、主菜单、选歌界面、设定、游戏内及结算排版视觉。",
   "loader_api": "^1.2.0",
@@ -18,5 +18,85 @@
     "hud_overlay",
     "audio_control",
     "song_select"
-  ]
+  ],
+  "spritesheets": {
+    "gemini_ui_atlas": {
+      "sources": [
+        "assets/gemini/chibi/*.png",
+        "assets/gemini/live/sparkle_*.png",
+        "assets/gemini/sparkle_btn*.png"
+      ],
+      "max_size": 2048,
+      "padding": 2,
+      "trim": false,
+      "keep_sources": true
+    }
+  },
+  "settings": {
+    "meme_mode": {
+      "type": "enum",
+      "title": "文案风格与梗密度",
+      "description": "切换满血极其猫玩梗文案或优雅星穹文案",
+      "category": "gemini_theme",
+      "options": ["满血极其猫", "优雅星穹"],
+      "default": 0,
+      "order": 10
+    },
+    "partner_mode": {
+      "type": "enum",
+      "title": "动态搭档模式 (光 -> Gemini娘)",
+      "description": "切换通常动态立绘、觉醒星穹动态立绘或静态立绘",
+      "category": "gemini_theme",
+      "options": ["动态立绘(通常)", "动态立绘(觉醒)", "静态立绘"],
+      "default": 0,
+      "order": 20
+    },
+    "tap_voice": {
+      "type": "enum",
+      "title": "极其猫原声点击语音",
+      "description": "点击主菜单/选歌星辰按钮与 Q 版挂件时播放原声语音",
+      "category": "gemini_theme",
+      "options": ["开启", "关闭"],
+      "default": 0,
+      "order": 30
+    },
+    "voice_volume": {
+      "type": "float",
+      "title": "搭档语音音量",
+      "description": "调节极其猫互动语音的播放音量（范围 0.0 ~ 3.0，支持超额增益）",
+      "category": "gemini_theme",
+      "min": 0.0,
+      "max": 3.0,
+      "step": 0.1,
+      "default": 1.5,
+      "order": 40
+    },
+    "menu_chibi": {
+      "type": "enum",
+      "title": "主菜单看板 Q 版哈基米",
+      "description": "在主菜单左下角显示可点击换表情的 Q 版 Gemini 娘",
+      "category": "gemini_theme",
+      "options": ["显示", "隐藏"],
+      "default": 0,
+      "order": 50
+    },
+    "ingame_chibi": {
+      "type": "enum",
+      "title": "游戏内角落加油挂件",
+      "description": "在远离轨道的左下角随连击/LOST切换表情，不遮挡判定区",
+      "category": "gemini_theme",
+      "options": ["开启", "关闭"],
+      "default": 0,
+      "order": 60
+    },
+    "song_commentary": {
+      "type": "enum",
+      "title": "选歌界面哈基米实时锐评",
+      "description": "切歌与切换难度时在左下角显示实时星穹锐评",
+      "category": "gemini_theme",
+      "options": ["开启", "关闭"],
+      "default": 0,
+      "order": 70
+    }
+  }
 }

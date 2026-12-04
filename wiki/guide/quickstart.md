@@ -135,7 +135,7 @@ python tools/patcher/ark_patcher.py patch `
 
 > 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`2.1.0-alpha`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`2.2.0-alpha`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -220,7 +220,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --mod-dylib build/ios-arm64-cross/libark_replay_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_diagnostics_ext.dylib `
   --mod-dylib build/ios-arm64-cross/libark_updater_ext.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-2.1.0-alpha-full-unsigned.ipa
+  --out build/Arcaea-7.3.1-ArkModLoader-2.2.0-alpha-full-unsigned.ipa
 ```
 
 3. **重签与真机安装**：

@@ -1,5 +1,7 @@
 #include "script_host/lua_script_host.hpp"
 
+#include "host/reflect_host_port.hpp"
+
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -424,6 +426,7 @@ void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
     native_bridge_.prune_callbacks_for_caller_locked(L, mod_id);
     mod_interop_.prune_mod(L, config_.mod_bus, mod_id, descriptor_unregistrar_);
     events_.prune_mod_locked(L, mod_id);
+    if (auto* reflect = service<IReflectHostPort>()) reflect->on_mod_unloaded(mod_id);
 }
 
 LuaScriptHost::ScopedModExecution::ScopedModExecution(LuaScriptHost* host,

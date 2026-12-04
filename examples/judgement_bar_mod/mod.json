@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "demo.judgement_bar",
   "name": "实时判定条",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "author": "ArkModLoader",
   "description": "在打歌界面绘制 osu! 风格实时判定误差条，并显示当前 UR 与平均偏差，支持在空白校准场景中拖拽调整位置并保存。",
   "loader_api": "^1.2.0",
@@ -10,5 +10,27 @@
   "sandbox": false,
   "priority": 80,
   "entry_script": "main.lua",
-  "permissions": ["hud_overlay"]
+  "permissions": ["hud_overlay"],
+  "settings": {
+    "show_ur": {
+      "type": "enum",
+      "title": "显示 UR / 平均偏移",
+      "description": "在判定条下方显示实时 UR 与平均误差",
+      "category": "appearance",
+      "options": ["隐藏", "显示"],
+      "default": 1,
+      "order": 10
+    },
+    "bg_alpha": {
+      "type": "float",
+      "title": "背景底板不透明度",
+      "description": "调整判定条底板透明度 (0.2 ~ 1.0)",
+      "category": "appearance",
+      "min": 0.2,
+      "max": 1.0,
+      "step": 0.05,
+      "default": 0.7,
+      "order": 20
+    }
+  }
 }

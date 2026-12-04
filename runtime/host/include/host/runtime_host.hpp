@@ -29,6 +29,7 @@ class LuaScriptHost;
 class NetService;
 class OnlineSyncIsolator;
 class RegistryService;
+class IReflectHostPort;
 
 struct LoadedFirstPartyExtension {
     ArkModApiVersionFn min_api_version = nullptr;
@@ -188,6 +189,7 @@ private:
     // Core host infrastructure (all domain services live inside their own IRuntimeModule)
     std::unique_ptr<CrashGuard> crash_guard_;
     std::unique_ptr<MainThreadDispatcher> main_thread_;
+    std::unique_ptr<IReflectHostPort> reflect_port_;
     std::unique_ptr<LuaScriptHost> lua_host_;
     std::unique_ptr<HotReloadManager> hot_reload_;
 

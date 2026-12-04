@@ -915,6 +915,65 @@ class ToolsSelfTestSuite(unittest.TestCase):
         bad_manifest["settings"] = {"broken": {"type": "unknown_widget", "name": "Bad"}}
         self.assertTrue(len(validate_schemas.validate_instance(bad_manifest, schema)) > 0)
 
+    def test_wp220_reflect_redline_stdlib_packer_and_theme_atlas(self) -> None:
+        import json
+        import arkbind_codegen
+        import pack_lua_stdlib
+        import sprite_atlas
+
+        # 1. Embedded ark_stdlib check & deterministic C++ bundle generation
+        self._assert_tool_ok("tools/pack_lua_stdlib.py", "--check")
+        with tempfile.TemporaryDirectory() as td:
+            out_hpp = pathlib.Path(td) / "lua_stdlib_bundle.hpp"
+            out_cpp = pathlib.Path(td) / "lua_stdlib_bundle.cpp"
+            count = pack_lua_stdlib.generate_bundle(REPO_ROOT / "runtime" / "lua_stdlib", out_hpp, out_cpp)
+            self.assertGreaterEqual(count, 6)
+            hpp_txt = out_hpp.read_text(encoding="utf-8")
+            cpp_txt = out_cpp.read_text(encoding="utf-8")
+            self.assertIn("find_lua_stdlib_module", hpp_txt)
+            self.assertIn('"ark_stdlib/ui_components"', cpp_txt)
+            self.assertIn('"ark_stdlib/practice_kit"', cpp_txt)
+
+        # 2. ArkBind compile-time reflection security redline (forbidden classes excluded & rejected)
+        refl_hdr = (REPO_ROOT / "bindings/generated/reflection_descriptors.generated.hpp").read_text(encoding="utf-8")
+        for forbidden in ("Access::Forbidden", "UserData", "ScorePolicy", "HttpClient", "isPackOwned"):
+            self.assertNotIn(forbidden, refl_hdr)
+        with tempfile.TemporaryDirectory() as td:
+            src_dir = pathlib.Path(td)
+            for domain in arkbind_codegen.DOMAINS:
+                src = (REPO_ROOT / "bindings/arkbind" / f"{domain}.arkbind").read_text(encoding="utf-8")
+                if domain == "systems":
+                    src = src.replace(
+                        'class UserData [rtti("UserData"), reflect(forbidden)]',
+                        'class UserData [rtti("UserData"), reflect(ro)]',
+                    )
+                (src_dir / f"{domain}.arkbind").write_text(src, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                arkbind_codegen.read_sources(src_dir)
+
+        # 3. Theme spritesheet declaration in examples/ark.theme.gemini_hakimi packs cleanly
+        theme_dir = REPO_ROOT / "examples/ark.theme.gemini_hakimi"
+        mf = json.loads((theme_dir / "mod.json").read_text(encoding="utf-8"))
+        self.assertIn("spritesheets", mf)
+        self.assertIn("gemini_ui_atlas", mf["spritesheets"])
+        payload = {
+            p.relative_to(theme_dir).as_posix(): p.read_bytes()
+            for p in (theme_dir / "assets" / "gemini").rglob("*.png")
+            if p.is_file()
+        }
+        res = sprite_atlas.build_mod_spritesheets(mf["id"], mf, payload, auto_scan=False)
+        self.assertGreaterEqual(res.atlas_count, 1)
+        self.assertEqual(res.packed_frame_count, 7)
+        self.assertEqual(res.index_rel_path, "assets/ark.theme.gemini_hakimi/atlases/spritesheets.json")
+        self.assertIn("assets/ark.theme.gemini_hakimi/atlases/gemini_ui_atlas_0.plist", res.generated_files)
+        self.assertIn("assets/ark.theme.gemini_hakimi/atlases/gemini_ui_atlas_0.png", res.generated_files)
+        errs = sprite_atlas.validate_atlas_bundle(
+            res.generated_files["assets/ark.theme.gemini_hakimi/atlases/gemini_ui_atlas_0.plist"],
+            res.generated_files["assets/ark.theme.gemini_hakimi/atlases/gemini_ui_atlas_0.png"],
+            expected_prefix="ark.theme.gemini_hakimi/",
+        )
+        self.assertEqual(errs, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -6,6 +6,7 @@ layer: infra
 cmake_target: ark_script_host
 includes:
   - runtime/script_host/include
+private_generated_include: true
 sources:
   - runtime/script_host/lua_vm_core.cpp
   - runtime/script_host/lua_sandbox_env.cpp
@@ -18,6 +19,10 @@ sources:
   - runtime/script_host/native_lua_bridge.cpp
   - runtime/script_host/bindings/lua_bind_root.cpp
   - runtime/script_host/bindings/lua_bind_json.cpp
+generated_sources:
+  - ARK_LUA_STDLIB_BUNDLE_CPP
+codegen_dependencies:
+  - ark_lua_stdlib_bundle
 public_depends:
   - host_base
 depends:

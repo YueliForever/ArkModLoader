@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.1.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.2.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -256,6 +256,26 @@ add_custom_command(
     VERBATIM
 )
 add_custom_target(ark_builtin_mods_bundle DEPENDS ${ARK_BUILTIN_BUNDLE_HEADER} ${ARK_BUILTIN_BUNDLE_CPP})
+
+# -----------------------------------------------------------------------------
+# Embedded Read-Only Lua Standard Library (`runtime/lua_stdlib/*.lua` -> C++ bundle)
+# -----------------------------------------------------------------------------
+file(GLOB_RECURSE ARK_LUA_STDLIB_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/runtime/lua_stdlib/*.lua
+)
+set(ARK_LUA_STDLIB_BUNDLE_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/lua_stdlib_bundle.hpp)
+set(ARK_LUA_STDLIB_BUNDLE_CPP ${CMAKE_CURRENT_BINARY_DIR}/generated/lua_stdlib_bundle.cpp)
+add_custom_command(
+    OUTPUT ${ARK_LUA_STDLIB_BUNDLE_HEADER} ${ARK_LUA_STDLIB_BUNDLE_CPP}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_lua_stdlib.py
+            --src ${CMAKE_CURRENT_SOURCE_DIR}/runtime/lua_stdlib
+            --out ${ARK_LUA_STDLIB_BUNDLE_HEADER}
+            --out-cpp ${ARK_LUA_STDLIB_BUNDLE_CPP}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_lua_stdlib.py ${ARK_LUA_STDLIB_FILES}
+    COMMENT "Packing embedded ark_stdlib Lua modules into lua_stdlib_bundle.{hpp,cpp}"
+    VERBATIM
+)
+add_custom_target(ark_lua_stdlib_bundle DEPENDS ${ARK_LUA_STDLIB_BUNDLE_HEADER} ${ARK_LUA_STDLIB_BUNDLE_CPP})
 
 # -----------------------------------------------------------------------------
 # First-Party Extension Manifest v3 Bundle (`extensions/*/mod.json` -> header, M10.3)
@@ -606,6 +626,9 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     )
     ark_add_test_suite(ark_test_shadow_vtable_and_events_v2
         tests/test_shadow_vtable_and_events_v2.cpp
+    )
+    ark_add_test_suite(ark_test_reflect_and_stdlib
+        tests/test_reflect_and_stdlib.cpp
     )
     ark_add_test_suite(ark_test_audio_catalog
         tests/test_audio.cpp

@@ -1,11 +1,16 @@
 -- ============================================================================
--- Gemini娘 · 极其星穹主题 (哈基米皮肤)  |  ark.theme.gemini_hakimi v1.0.0
+-- Gemini娘 · 极其星穹主题 (哈基米皮肤)  |  ark.theme.gemini_hakimi v2.0.0
 -- ============================================================================
--- Single-file ArkModLoader v2 visual theme + dynamic partner + authentic
--- 极其猫 voice interaction mod. Online-safe (type = "VIS", sandbox = false).
--- Scope: Startup, MainMenu, SongSelect, Settings, InGame/Pause/Results, and
--- Partner #0 (Hikari -> Gemini娘). Story/World/Course only skin MainMenu buttons.
+-- ArkModLoader v2.x visual theme + dynamic partner + authentic 极其猫 voice
+-- interaction mod. Uses declarative mod.json settings + spritesheets +
+-- embedded `ark_stdlib` (`theme_kit`, `layout_presets`, `event_helpers`) +
+-- `ark.ui.fields` + semantic `ark.node-ids` + Event v2 priorities.
+-- Online-safe (type = "VIS", sandbox = false).
 -- ============================================================================
+
+local ok_ev, std_ev = pcall(require, "ark_stdlib.event_helpers")
+local ok_lp, layout_presets = pcall(require, "ark_stdlib.layout_presets")
+local ok_tk, theme_kit = pcall(require, "ark_stdlib.theme_kit")
 
 local MOD_ID = "ark.theme.gemini_hakimi"
 local THEME_ID = "ark.theme.gemini_hakimi"
@@ -991,7 +996,17 @@ local function log_mainmenu_tree_once(root)
 end
 
 local function mount_mainmenu_overlay(root)
+    local sr = (ok_lp and layout_presets.safe_rect) and layout_presets.safe_rect(0) or nil
     local ox, oy, vw, vh = get_vis()
+    if sr and sr.width > 0 and sr.height > 0 then
+        ox, oy, vw, vh = sr.x, sr.y, sr.width, sr.height
+    end
+    local scene_bag = (ok_tk and theme_kit.scene_state) and theme_kit.scene_state(root, "gemini_theme") or nil
+    if scene_bag then
+        scene_bag.kind = "mainmenu"
+        scene_bag.bottom_actions_slot = (ok_lp and layout_presets.find_slot)
+            and layout_presets.find_slot("ark:main-menu/bottom-actions", root, 0) or 0
+    end
     log_mainmenu_tree_once(root)
     -- Use LOW z_orders (1..4) so Arcaea native dialogs (Network/Settings/PartnerSelect/More) render cleanly ON TOP!
     spawn_ambient_sparkles(root, 4, 1)
@@ -1484,7 +1499,7 @@ end
 if ark.events and ark.events.on_scene_enter then
     safe_call(ark.events.on_scene_enter, function(scene_name, root)
         ensure_scene_mounted(scene_name, root, "scene_enter")
-    end)
+    end, { priority = 120 })
 end
 
 if ark.events and ark.events.on_scene_exit then
@@ -1503,7 +1518,7 @@ if ark.events and ark.events.on_scene_exit then
             end
             sync_mainmenu_modal_visibility()
         end
-    end)
+    end, { priority = 120 })
 end
 
 if ark.song_select and ark.song_select.on_selection_changed then
@@ -1650,5 +1665,6 @@ if ark.events and ark.events.on_frame then
 end
 
 if ark.log then
-    pcall(ark.log, "info", "[GeminiTheme] ark.theme.gemini_hakimi v1.0.0 loaded cleanly!")
+    pcall(ark.log, "info", "[GeminiTheme] ark.theme.gemini_hakimi v2.0.0 loaded cleanly (stdlib=" ..
+        tostring(ok_ev and ok_lp and ok_tk) .. ")!")
 end

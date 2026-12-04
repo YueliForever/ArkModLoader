@@ -3,7 +3,7 @@
 ArkModLoader 设计了 Mod 分类、连接域名检测、权限检查、安全模式与 `.amod` 签名校验等机制，用于在支持离线与社区服扩展的同时，尽量降低影响官方服务器或游戏稳定性的风险。
 
 ::: warning 内部测试风险提示
-当前版本（`2.1.0-alpha`）仍处于内部测试阶段，隔离规则与 Hook 拦截依赖目标版本的绑定命中情况，可能存在覆盖不全或边界缺陷。请勿在重要官方账号环境下测试改谱、变速或自定义游玩类 Mod。
+当前版本（`2.2.0-alpha`）仍处于内部测试阶段，隔离规则与 Hook 拦截依赖目标版本的绑定命中情况，可能存在覆盖不全或边界缺陷。请勿在重要官方账号环境下测试改谱、变速或自定义游玩类 Mod。
 :::
 
 ---
@@ -43,7 +43,7 @@ Mod 可在 `mod.json` 的 `type` 字段声明自身类别（若运行期触发 `
 
 ---
 
-## 三、15 项权限能力 (`permissions`)
+## 三、16 项权限能力 (`permissions`)
 
 受限 API 要求 Mod 在 `mod.json` 中声明对应权限并通过授权检查，未授权时返回 `nil` 及错误信息：
 
@@ -64,14 +64,16 @@ Mod 可在 `mod.json` 的 `type` 字段声明自身类别（若运行期触发 `
 | `platform_ui` | `ARK_CAP_PLATFORM_UI` | 调用 Android 原生弹窗、表单与提示 |
 | `file_import` | `ARK_CAP_FILE_IMPORT` | 调用系统文件选择器（SAF）与 ZIP 解压导入 |
 | `community_server` | `ARK_CAP_COMMUNITY_SERVER` | 管理社区服务器档案与下载非官方资源 |
+| `engine_reflect` | `ARK_CAP_ENGINE_REFLECT` | 白名单受控引擎反射（`ark.reflect`）；写字段、变更调用与虚函数 Hook 强锁离线沙箱、不可逆 `NOT SAVED` 与 `*.lowiro.com` 物理阻断 |
 
 ---
 
 ## 四、Lua 沙箱、安全模式与安装回滚
 
 ### 1. Lua 5.4.7 隔离边界
-- 每个 Mod 使用独立 `_ENV` 全局表，`ark.*` 以只读代理方式暴露。
+- 每个 Mod 使用独立 `_ENV` 全局表，`ark.*` 以只读代理方式暴露；内置标准库 `require("ark_stdlib.*")` 以纯文本隔离加载并递归加挂只读代理表（禁止直接写与 `rawset`），绝不穿透至宿主文件系统。
 - 默认移除 `os`、`io`、`package`、`debug`、`dofile`、`loadfile` 等危险标准库；持久化读写通过 `ark.storage.*` 完成（拦截路径穿越 `..`、符号链接及 `.so`/ELF/DEX 文件）。
+- `ark.reflect` 仅暴露 `ArkBind` 编译期白名单元数据（`UserData`、`ScorePolicy`、`HttpClient` 等 `reflect(forbidden)` 类在代码生成期即彻底剔除，且托管 `ReflectRef` 永不泄露裸内存地址）；任何写入、变更调用或虚函数 Hook 均强锁离线沙箱、不可逆 `NOT SAVED` 与 `*.lowiro.com` 物理阻断。
 - 单次脚本调用设置 **500,000 指令上限**，避免死循环长时间阻塞主线程。
 
 ### 2. 崩溃隔离与安全模式 (`CrashGuard`)

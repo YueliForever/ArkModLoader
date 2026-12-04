@@ -1,3 +1,9 @@
+-- Practice Mode v2.x: declarative mod.json settings + ark_stdlib (practice_kit/layout_presets/theme_kit)
+-- + ark.node-ids + ark.ui.fields + typed ark.dispatch RPC (`ark.practice:get_range`).
+local ok_pk, practice_kit = pcall(require, "ark_stdlib.practice_kit")
+local ok_lp, layout_presets = pcall(require, "ark_stdlib.layout_presets")
+local ok_tk, theme_kit = pcall(require, "ark_stdlib.theme_kit")
+
 local prefix = "ark.practice."
 local enabled = prefix .. "enabled"
 local category = "features"
@@ -243,7 +249,13 @@ local function open_native_panel()
 
     -- Hide the stock PauseOverlay subtree while the practice overlay is open so
     -- the 3D track & notes stay unobstructed behind our translucent dark scrim.
-    if ark.ui.find_child_recursive and ark.ui.get_parent then
+    -- Prefer semantic `ark.node-ids` (`ark:pause/root`) before falling back to name lookup.
+    local pause_root = (ok_lp and layout_presets.find_slot)
+        and layout_presets.find_slot("ark:pause/root", root, 0) or 0
+    if pause_root ~= 0 and pause_root ~= root and ark.ui.set_visible then
+        ark.ui.set_visible(pause_root, false)
+        hidden_pause_node = pause_root
+    elseif ark.ui.find_child_recursive and ark.ui.get_parent then
         local pt = ark.ui.find_child_recursive(root, "pauseText")
         if pt and pt ~= 0 then
             local p = ark.ui.get_parent(pt)
@@ -255,7 +267,12 @@ local function open_native_panel()
     end
 
     local ox, oy, vw, vh = 0, 0, 1280, 720
-    if ark.ui.get_visible_rect then
+    if ok_lp and layout_presets.safe_rect and ark.ui.get_visible_rect then
+        local sr = layout_presets.safe_rect(0)
+        if sr.width > 0 and sr.height > 0 then
+            ox, oy, vw, vh = sr.x, sr.y, sr.width, sr.height
+        end
+    elseif ark.ui.get_visible_rect then
         local rx, ry, rw, rh = ark.ui.get_visible_rect()
         if rw and rh and rw > 0 and rh > 0 then
             ox, oy, vw, vh = rx, ry, rw, rh
@@ -586,6 +603,11 @@ ark.events.on_scene_enter(function(name, node)
     end
     root = node
     length_ms = 0
+    if ok_tk and theme_kit.scene_state then
+        local scene_bag = theme_kit.scene_state(node, "practice")
+        scene_bag.active = true
+        scene_bag.rate = range.rate
+    end
     built_state.rate = range.rate
     built_state.speed_hold = range.speed_hold
     ark.game.set_not_saved(true)
@@ -702,3 +724,17 @@ ark.events.on_scene_enter(function(name)
         if ark.game and ark.game.set_note_hide_before_ms then ark.game.set_note_hide_before_ms(nil) end
     end
 end)
+
+-- Export typed cross-mod RPC via `ark.dispatch` so HUD/replay mods can inspect active practice settings.
+if ok_pk and practice_kit.export_range_rpc and ark.dispatch and ark.dispatch.register then
+    practice_kit.export_range_rpc("ark.practice:get_range", function()
+        return {
+            active = (root ~= 0),
+            a_ms = range.a,
+            b_ms = range.b,
+            rate = range.rate,
+            loop = range.loop,
+            speed_hold = range.speed_hold,
+        }
+    end)
+end

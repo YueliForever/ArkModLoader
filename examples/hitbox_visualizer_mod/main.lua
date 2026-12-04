@@ -1,5 +1,8 @@
--- 音符判定框显示示例 Mod（只读 HUD 覆盖层）
+-- 音符判定框显示示例 Mod（v2.x 范式：声明式配置 + ark_stdlib + ark.ui.fields + Event v2 预过滤）
 -- 通过 C++ 批量绘制接口（ark.game.draw_hitboxes）实时投影绘制活跃音符逻辑判定盒与地面轨道区。
+
+local ok_ev, std_ev = pcall(require, "ark_stdlib.event_helpers")
+local ok_tk, theme_kit = pcall(require, "ark_stdlib.theme_kit")
 
 -- 原生设置页注册（ark.settings）
 ark.settings.add_category("hitbox_vis", "判定框", 45)
@@ -11,7 +14,7 @@ ark.settings.add_slider("hitbox_vis.lookahead", "hitbox_vis", "提前预览窗�
     "在判定时间前预览短音符的范围（长条与蛇按起始时间显示）",
     0, 200, 120)
 
--- Per-Mod Private 2-Level Config UI (ark.mod_settings -> ModManager "配置")
+-- Sync declarative mod.json settings (ark.mod_settings) with native settings page
 local syncing_settings = false
 if ark.mod_settings then
     ark.mod_settings.add_category("display", "显示开关", 10)
@@ -49,58 +52,82 @@ if ark.mod_settings then
     ark.settings.on_change("hitbox_vis.lookahead", function(_, _, val) sync_float("hitbox_vis.lookahead", "lookahead", false, val) end)
 end
 
-local draw_node = 0
-local scene_root = 0
-local reported_frame = false
-local reported_draw = false
+local active_root = 0
+local fallback_state = {}
 
-local function attach_overlay()
-    if scene_root == 0 or draw_node ~= 0 then return end
-    local ui = ark.game.get_ui_layer()
-    if not ark.ui.is_valid(ui) then return end
-    draw_node = ark.ui.create_draw_node(ui, -12)
-    ark.log(draw_node == 0 and "warn" or "debug",
-        string.format("GameScene overlay: root=%d hud=%d draw=%d", scene_root, ui, draw_node))
+local function get_overlay_state(root)
+    if ok_tk and theme_kit.scene_state then
+        return theme_kit.scene_state(root, "hitbox_vis")
+    end
+    return fallback_state
 end
 
-ark.events.on_scene_enter(function(scene_name, root)
-    if scene_name ~= "GameScene" then return end
-    scene_root = root
-    draw_node = 0
-    reported_frame = false
-    reported_draw = false
+local function attach_overlay()
+    if active_root == 0 then return nil end
+    local st = get_overlay_state(active_root)
+    if st.draw_node and st.draw_node ~= 0 then return st end
+    local ui = ark.game.get_ui_layer()
+    if not ark.ui.is_valid(ui) then return st end
+    st.draw_node = ark.ui.create_draw_node(ui, -12)
+    ark.log(st.draw_node == 0 and "warn" or "debug",
+        string.format("GameScene overlay: root=%d hud=%d draw=%d", active_root, ui, st.draw_node))
+    return st
+end
+
+local function on_game_enter(_, root)
+    active_root = root
+    local st = get_overlay_state(root)
+    st.draw_node = 0
+    st.reported_frame = false
+    st.reported_draw = false
     attach_overlay()
-end)
+end
 
-ark.events.on_scene_init(function(scene_name, root)
-    if scene_name == "GameScene" and root == scene_root then attach_overlay() end
-end)
+local function on_game_init(_, root)
+    if root == active_root then attach_overlay() end
+end
 
-ark.events.on_scene_exit(function(scene_name, root)
-    if scene_name == "GameScene" and root == scene_root then
-        scene_root = 0
-        draw_node = 0
+local function on_game_exit(_, root)
+    if root == active_root then
+        local st = get_overlay_state(root)
+        st.draw_node = 0
+        if ok_tk and theme_kit.clear_scene_state then theme_kit.clear_scene_state(root) end
+        active_root = 0
     end
-end)
+end
 
-ark.events.on_frame(function(_dt)
-    attach_overlay()
-    if draw_node == 0 or not ark.ui.is_valid(draw_node) then return end
-    if not reported_frame then
-        reported_frame = true
+local function on_frame(_dt)
+    local st = attach_overlay()
+    if not st or not st.draw_node or st.draw_node == 0 or not ark.ui.is_valid(st.draw_node) then return end
+    if not st.reported_frame then
+        st.reported_frame = true
         ark.log("debug", "Received GameScene frame")
     end
     if ark.settings.get_option("hitbox_vis.enabled") ~= 1 then
-        ark.ui.draw_clear(draw_node)
+        ark.ui.draw_clear(st.draw_node)
         return
     end
     local lookahead = math.floor(ark.settings.get_float("hitbox_vis.lookahead") or 120)
     local show_lanes = (ark.settings.get_option("hitbox_vis.lanes") == 1)
-    local drawn = ark.game.draw_hitboxes(draw_node, 100, lookahead, 1.5, show_lanes)
-    if drawn > 0 and not reported_draw then
-        reported_draw = true
+    local drawn = ark.game.draw_hitboxes(st.draw_node, 100, lookahead, 1.5, show_lanes)
+    if drawn > 0 and not st.reported_draw then
+        st.reported_draw = true
         ark.log("debug", string.format("Submitted %d hitbox outlines", drawn))
     end
-end)
+end
 
-ark.log("debug", "Hitbox overlay loaded")
+if ok_ev and std_ev.on_scene then
+    std_ev.on_scene("GameScene", {
+        on_enter = on_game_enter,
+        on_init = on_game_init,
+        on_exit = on_game_exit,
+    }, { priority = 40 })
+    std_ev.on_game_frame(on_frame, { priority = 40 })
+else
+    ark.events.on_scene_enter(function(name, root) if name == "GameScene" then on_game_enter(name, root) end end)
+    ark.events.on_scene_init(function(name, root) if name == "GameScene" then on_game_init(name, root) end end)
+    ark.events.on_scene_exit(function(name, root) if name == "GameScene" then on_game_exit(name, root) end end)
+    ark.events.on_frame(on_frame)
+end
+
+ark.log("debug", "Hitbox overlay v2 loaded")

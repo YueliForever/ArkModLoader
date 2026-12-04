@@ -3,20 +3,30 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/vcall_dispatcher.hpp"
 
 namespace ark::bindings::reflection {
 
-enum class Access { ReadOnly, ReadWriteOffline, Forbidden };
-enum class VirtualSignature : uint16_t {
-    Signature1, // int32()
-    Signature2, // void(const Vec2&)
+enum class Access : uint8_t { ReadOnly, ReadWriteOffline };
+struct VirtualSlot {
+    size_t index;
+    core::VCallSignature vcall_signature;
+    Access access;
+    std::string_view name, signature, profile_key;
 };
-struct VirtualSlot { size_t index; VirtualSignature signature; std::string_view name, profile_key; };
 using OffsetResolver = std::optional<size_t> (*)(const core::BindingProfile&, std::string_view);
-struct Field { std::string_view name, type, key; Access access; OffsetResolver resolve; };
+struct Field {
+    std::string_view name, type, key, target_rtti;
+    Access access;
+    OffsetResolver resolve;
+};
 struct Class {
     uint32_t id;
     std::string_view name, rtti, length_key;
@@ -36,44 +46,80 @@ inline constexpr std::array<const char*, 0> kBases0{};
 inline constexpr std::array<VirtualSlot, 0> kSlots0{{
 }};
 inline constexpr std::array<Field, 1> kFields0{{
-    {"refCount", "uint32", "CocosNodeOffsets.RefCount", Access::ReadOnly, resolve_offset},
+    {"refCount", "uint32", "CocosNodeOffsets.RefCount", "", Access::ReadOnly, resolve_offset},
 }};
 inline constexpr std::array<const char*, 1> kBases1{"N7cocos2d3RefE"};
-inline constexpr std::array<VirtualSlot, 2> kSlots1{{
-    {6, VirtualSignature::Signature1, "getLocalZOrder", "CocosNodeSlots.GetLocalZOrder"},
-    {19, VirtualSignature::Signature2, "setPosition", "CocosNodeSlots.SetPosition"},
+inline constexpr std::array<VirtualSlot, 20> kSlots1{{
+    {3, core::VCallSignature::Void_This_Int, Access::ReadWriteOffline, "setLocalZOrder", "void(int32)", "CocosNodeSlots.SetLocalZOrder"},
+    {6, core::VCallSignature::Int_This, Access::ReadOnly, "getLocalZOrder", "int32()", "CocosNodeSlots.GetLocalZOrder"},
+    {10, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "setScaleX", "void(float)", "CocosNodeSlots.SetScaleX"},
+    {11, core::VCallSignature::Float_This, Access::ReadOnly, "getScaleX", "float()", "CocosNodeSlots.GetScaleX"},
+    {12, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "setScaleY", "void(float)", "CocosNodeSlots.SetScaleY"},
+    {13, core::VCallSignature::Float_This, Access::ReadOnly, "getScaleY", "float()", "CocosNodeSlots.GetScaleY"},
+    {19, core::VCallSignature::Void_This_Ptr, Access::ReadWriteOffline, "setPosition", "void(const Vec2&)", "CocosNodeSlots.SetPosition"},
+    {23, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "setPositionX", "void(float)", "CocosNodeSlots.SetPositionX"},
+    {24, core::VCallSignature::Float_This, Access::ReadOnly, "getPositionX", "float()", "CocosNodeSlots.GetPositionX"},
+    {25, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "setPositionY", "void(float)", "CocosNodeSlots.SetPositionY"},
+    {26, core::VCallSignature::Float_This, Access::ReadOnly, "getPositionY", "float()", "CocosNodeSlots.GetPositionY"},
+    {42, core::VCallSignature::Void_This_Bool, Access::ReadWriteOffline, "setVisible", "void(bool)", "CocosNodeSlots.SetVisible"},
+    {43, core::VCallSignature::Bool_This, Access::ReadOnly, "isVisible", "bool()", "CocosNodeSlots.IsVisible"},
+    {44, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "setRotation", "void(float)", "CocosNodeSlots.SetRotation"},
+    {45, core::VCallSignature::Float_This, Access::ReadOnly, "getRotation", "float()", "CocosNodeSlots.GetRotation"},
+    {72, core::VCallSignature::Ptr_This, Access::ReadOnly, "getParent", "void*()", "CocosNodeSlots.GetParent"},
+    {83, core::VCallSignature::Int_This, Access::ReadOnly, "getTag", "int32()", "CocosNodeSlots.GetTag"},
+    {84, core::VCallSignature::Void_This_Int, Access::ReadWriteOffline, "setTag", "void(int32)", "CocosNodeSlots.SetTag"},
+    {140, core::VCallSignature::Uint8_This, Access::ReadOnly, "getOpacity", "uint8()", "CocosNodeSlots.GetOpacity"},
+    {142, core::VCallSignature::Void_This_Uint8, Access::ReadWriteOffline, "setOpacity", "void(uint8)", "CocosNodeSlots.SetOpacity"},
 }};
-inline constexpr std::array<Field, 2> kFields1{{
-    {"tag", "int32", "CocosNodeOffsets.Tag", Access::ReadOnly, resolve_offset},
-    {"parent", "void*", "CocosNodeOffsets.Parent", Access::ReadOnly, resolve_offset},
+inline constexpr std::array<Field, 20> kFields1{{
+    {"scaleX", "float", "CocosNodeOffsets.ScaleX", "", Access::ReadWriteOffline, resolve_offset},
+    {"scaleY", "float", "CocosNodeOffsets.ScaleY", "", Access::ReadWriteOffline, resolve_offset},
+    {"scaleZ", "float", "CocosNodeOffsets.ScaleZ", "", Access::ReadWriteOffline, resolve_offset},
+    {"position", "Vec2", "CocosNodeOffsets.Position", "", Access::ReadWriteOffline, resolve_offset},
+    {"positionZ", "float", "CocosNodeOffsets.PositionZ", "", Access::ReadWriteOffline, resolve_offset},
+    {"skewX", "float", "CocosNodeOffsets.SkewX", "", Access::ReadWriteOffline, resolve_offset},
+    {"skewY", "float", "CocosNodeOffsets.SkewY", "", Access::ReadWriteOffline, resolve_offset},
+    {"anchorPoint", "Vec2", "CocosNodeOffsets.AnchorPoint", "", Access::ReadWriteOffline, resolve_offset},
+    {"contentSize", "Vec2", "CocosNodeOffsets.ContentSize", "", Access::ReadWriteOffline, resolve_offset},
+    {"parent", "void*", "CocosNodeOffsets.Parent", "N7cocos2d4NodeE", Access::ReadOnly, resolve_offset},
+    {"tag", "int32", "CocosNodeOffsets.Tag", "", Access::ReadWriteOffline, resolve_offset},
+    {"name", "GameStdString", "CocosNodeOffsets.Name", "", Access::ReadOnly, resolve_offset},
+    {"visible", "bool", "CocosNodeOffsets.Visible", "", Access::ReadWriteOffline, resolve_offset},
+    {"displayedOpacity", "uint8", "CocosNodeOffsets.DisplayedOpacity", "", Access::ReadOnly, resolve_offset},
+    {"realOpacity", "uint8", "CocosNodeOffsets.RealOpacity", "", Access::ReadWriteOffline, resolve_offset},
+    {"displayedColor", "Color3B", "CocosNodeOffsets.DisplayedColor", "", Access::ReadOnly, resolve_offset},
+    {"realColor", "Color3B", "CocosNodeOffsets.RealColor", "", Access::ReadWriteOffline, resolve_offset},
+    {"cascadeColor", "bool", "CocosNodeOffsets.CascadeColor", "", Access::ReadWriteOffline, resolve_offset},
+    {"cascadeOpacity", "bool", "CocosNodeOffsets.CascadeOpacity", "", Access::ReadWriteOffline, resolve_offset},
+    {"cameraMask", "uint16", "CocosNodeOffsets.CameraMask", "", Access::ReadWriteOffline, resolve_offset},
 }};
-inline constexpr std::array<const char*, 0> kBases2{};
-inline constexpr std::array<VirtualSlot, 0> kSlots2{{
+inline constexpr std::array<const char*, 2> kBases2{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
+inline constexpr std::array<VirtualSlot, 3> kSlots2{{
+    {119, core::VCallSignature::Void_This_Float, Access::ReadWriteOffline, "update", "void(float)", "GameplaySeams.GameSceneUpdateSlot"},
+    {162, core::VCallSignature::Void_This_Bool, Access::ReadWriteOffline, "setPaused", "void(bool)", "GameplaySeams.GameSceneSetPausedSlot"},
+    {164, core::VCallSignature::Bool_This, Access::ReadOnly, "isFinished", "bool()", "GameplaySeams.GameSceneIsFinishedSlot"},
 }};
-inline constexpr std::array<Field, 0> kFields2{{
+inline constexpr std::array<Field, 9> kFields2{{
+    {"gameMode", "int32", "GameplaySeams.GameSceneGameModeOffset", "", Access::ReadOnly, resolve_offset},
+    {"difficulty", "int32", "GameplaySeams.GameSceneDifficultyOffset", "", Access::ReadOnly, resolve_offset},
+    {"gaugeType", "int32", "GameplaySeams.GameSceneGaugeTypeOffset", "", Access::ReadOnly, resolve_offset},
+    {"trackLayer", "void*", "GameplaySeams.GameSceneTrackLayerOffset", "N7cocos2d4NodeE", Access::ReadOnly, resolve_offset},
+    {"backgroundLayer", "void*", "GameplaySeams.GameSceneBackgroundLayerOffset", "N7cocos2d4NodeE", Access::ReadOnly, resolve_offset},
+    {"uiLayer", "void*", "GameplaySeams.GameSceneUILayerOffset", "N7cocos2d4NodeE", Access::ReadOnly, resolve_offset},
+    {"isFinished", "bool", "GameplaySeams.GameSceneIsFinishedOffset", "", Access::ReadOnly, resolve_offset},
+    {"isPaused", "bool", "GameplaySeams.GameSceneIsPausedOffset", "", Access::ReadOnly, resolve_offset},
+    {"overrideSpeedInt", "int32", "GameplaySeams.GameSceneOverrideSpeedIntOffset", "", Access::ReadWriteOffline, resolve_offset},
 }};
-inline constexpr std::array<const char*, 0> kBases3{};
+inline constexpr std::array<const char*, 2> kBases3{"N7cocos2d4NodeE", "N7cocos2d3RefE"};
 inline constexpr std::array<VirtualSlot, 0> kSlots3{{
 }};
 inline constexpr std::array<Field, 0> kFields3{{
 }};
-inline constexpr std::array<const char*, 0> kBases4{};
-inline constexpr std::array<VirtualSlot, 0> kSlots4{{
-}};
-inline constexpr std::array<Field, 0> kFields4{{
-}};
-inline constexpr std::array<const char*, 0> kBases5{};
-inline constexpr std::array<VirtualSlot, 0> kSlots5{{
-}};
-inline constexpr std::array<Field, 0> kFields5{{
-}};
-inline constexpr std::array<Class, 6> kClasses{{
+inline constexpr std::array<Class, 4> kClasses{{
     {279844598u, "cocos2d::Ref", "N7cocos2d3RefE", "", Access::ReadOnly, kBases0, kSlots0, kFields0},
-    {3968553630u, "cocos2d::Node", "N7cocos2d4NodeE", "CocosNodeSlots.ExpectedSlotCount", Access::ReadOnly, kBases1, kSlots1, kFields1},
-    {3330186341u, "GameScene", "GameScene", "GameplaySeams.GameSceneExpectedSlots", Access::ReadOnly, kBases2, kSlots2, kFields2},
+    {3968553630u, "cocos2d::Node", "N7cocos2d4NodeE", "CocosNodeSlots.ExpectedSlotCount", Access::ReadWriteOffline, kBases1, kSlots1, kFields1},
+    {3330186341u, "GameScene", "GameScene", "GameplaySeams.GameSceneExpectedSlots", Access::ReadWriteOffline, kBases2, kSlots2, kFields2},
     {598122073u, "SettingsLayerV2", "SettingsLayerV2", "", Access::ReadOnly, kBases3, kSlots3, kFields3},
-    {717129186u, "UserData", "UserData", "", Access::Forbidden, kBases4, kSlots4, kFields4},
-    {2427212815u, "ScorePolicy", "ScorePolicy", "", Access::Forbidden, kBases5, kSlots5, kFields5},
 }};
 
 } // namespace ark::bindings::reflection

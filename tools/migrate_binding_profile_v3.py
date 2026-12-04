@@ -28,10 +28,10 @@ def migrate_profile(profile: dict, bindings: Bindings | None = None) -> dict:
         if cls.access == "forbidden":
             continue
         length = slots.get(cls.length_key)
-        highest_slot = max((slots.get(key, default) for default, _, _, key in cls.slots), default=-1)
+        highest_slot = max((slots.get(slot.profile_key, slot.index) for slot in cls.slots), default=-1)
         if isinstance(length, int) and length > highest_slot and length:
             lengths[cls.rtti] = length
-        types.update((key, ctype) for ctype, _, key, _ in cls.fields if key in offsets)
+        types.update((fld.profile_key, fld.ctype) for fld in cls.fields if fld.profile_key in offsets)
     requirements = {
         key: "inline" for key in bindings.inline
         if key in symbols and not symbols[key].get("disabled", False)

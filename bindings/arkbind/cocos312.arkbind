@@ -180,11 +180,47 @@ class cocos2d::Ref [rtti("N7cocos2d3RefE"), reflect(ro)] {
     field uint32 refCount @ key("CocosNodeOffsets.RefCount") [ro];
 }
 
-class cocos2d::Node [rtti("N7cocos2d4NodeE"), reflect(ro), vtable_len("CocosNodeSlots.ExpectedSlotCount"), base("N7cocos2d3RefE")] {
-    vslot 6 getLocalZOrder() -> int32 @ key("CocosNodeSlots.GetLocalZOrder");
-    vslot 19 setPosition(const Vec2& position) -> void @ key("CocosNodeSlots.SetPosition");
-    field int32 tag @ key("CocosNodeOffsets.Tag") [ro];
-    field void* parent @ key("CocosNodeOffsets.Parent") [ro];
+class cocos2d::Node [rtti("N7cocos2d4NodeE"), reflect(rw_offline), vtable_len("CocosNodeSlots.ExpectedSlotCount"), base("N7cocos2d3RefE")] {
+    vslot 3 setLocalZOrder(int32 zOrder) -> void @ key("CocosNodeSlots.SetLocalZOrder") [rw_offline];
+    vslot 6 getLocalZOrder() -> int32 @ key("CocosNodeSlots.GetLocalZOrder") [ro];
+    vslot 10 setScaleX(float scaleX) -> void @ key("CocosNodeSlots.SetScaleX") [rw_offline];
+    vslot 11 getScaleX() -> float @ key("CocosNodeSlots.GetScaleX") [ro];
+    vslot 12 setScaleY(float scaleY) -> void @ key("CocosNodeSlots.SetScaleY") [rw_offline];
+    vslot 13 getScaleY() -> float @ key("CocosNodeSlots.GetScaleY") [ro];
+    vslot 19 setPosition(const Vec2& position) -> void @ key("CocosNodeSlots.SetPosition") [rw_offline];
+    vslot 23 setPositionX(float x) -> void @ key("CocosNodeSlots.SetPositionX") [rw_offline];
+    vslot 24 getPositionX() -> float @ key("CocosNodeSlots.GetPositionX") [ro];
+    vslot 25 setPositionY(float y) -> void @ key("CocosNodeSlots.SetPositionY") [rw_offline];
+    vslot 26 getPositionY() -> float @ key("CocosNodeSlots.GetPositionY") [ro];
+    vslot 42 setVisible(bool visible) -> void @ key("CocosNodeSlots.SetVisible") [rw_offline];
+    vslot 43 isVisible() -> bool @ key("CocosNodeSlots.IsVisible") [ro];
+    vslot 44 setRotation(float rotation) -> void @ key("CocosNodeSlots.SetRotation") [rw_offline];
+    vslot 45 getRotation() -> float @ key("CocosNodeSlots.GetRotation") [ro];
+    vslot 72 getParent() -> void* @ key("CocosNodeSlots.GetParent") [ro];
+    vslot 83 getTag() -> int32 @ key("CocosNodeSlots.GetTag") [ro];
+    vslot 84 setTag(int32 tag) -> void @ key("CocosNodeSlots.SetTag") [rw_offline];
+    vslot 140 getOpacity() -> uint8 @ key("CocosNodeSlots.GetOpacity") [ro];
+    vslot 142 setOpacity(uint8 opacity) -> void @ key("CocosNodeSlots.SetOpacity") [rw_offline];
+    field float scaleX @ key("CocosNodeOffsets.ScaleX") [rw_offline];
+    field float scaleY @ key("CocosNodeOffsets.ScaleY") [rw_offline];
+    field float scaleZ @ key("CocosNodeOffsets.ScaleZ") [rw_offline];
+    field Vec2 position @ key("CocosNodeOffsets.Position") [rw_offline];
+    field float positionZ @ key("CocosNodeOffsets.PositionZ") [rw_offline];
+    field float skewX @ key("CocosNodeOffsets.SkewX") [rw_offline];
+    field float skewY @ key("CocosNodeOffsets.SkewY") [rw_offline];
+    field Vec2 anchorPoint @ key("CocosNodeOffsets.AnchorPoint") [rw_offline];
+    field Vec2 contentSize @ key("CocosNodeOffsets.ContentSize") [rw_offline];
+    field void* parent @ key("CocosNodeOffsets.Parent") [ro, target("N7cocos2d4NodeE")];
+    field int32 tag @ key("CocosNodeOffsets.Tag") [rw_offline];
+    field GameStdString name @ key("CocosNodeOffsets.Name") [ro];
+    field bool visible @ key("CocosNodeOffsets.Visible") [rw_offline];
+    field uint8 displayedOpacity @ key("CocosNodeOffsets.DisplayedOpacity") [ro];
+    field uint8 realOpacity @ key("CocosNodeOffsets.RealOpacity") [rw_offline];
+    field Color3B displayedColor @ key("CocosNodeOffsets.DisplayedColor") [ro];
+    field Color3B realColor @ key("CocosNodeOffsets.RealColor") [rw_offline];
+    field bool cascadeColor @ key("CocosNodeOffsets.CascadeColor") [rw_offline];
+    field bool cascadeOpacity @ key("CocosNodeOffsets.CascadeOpacity") [rw_offline];
+    field uint16 cameraMask @ key("CocosNodeOffsets.CameraMask") [rw_offline];
 }
 
 constants node_abi CocosNodeOffsets guarded {

@@ -167,6 +167,15 @@ public:
      */
     [[nodiscard]] bool should_exclude_from_cloud_sync(std::string_view song_id) const override;
 
+    /* Controlled engine reflection offline guard: requires ARK_SANDBOX_OFFLINE, latches NOT SAVED
+     * permanently for the runtime session, and hard-blocks official *.lowiro.com traffic. */
+    [[nodiscard]] bool is_reflect_isolation_latched() const override;
+    [[nodiscard]] bool should_block_official_http_request(std::string_view target_url) const override;
+    bool enforce_offline_reflect_guard(std::string_view mod_id,
+                                       std::string_view action,
+                                       bool require_native_hooks,
+                                       std::string* out_error = nullptr) override;
+
     /* Safe Custom-Song SQLite Purge & Durable Retry Queue (NEVER touches official song IDs) */
     void set_purge_queue_path(std::string file_path);
     bool queue_custom_song_score_purge(const std::vector<std::string>& song_ids,
@@ -237,6 +246,7 @@ private:
     std::string active_song_id_;
     std::set<std::string> session_reasons_;
     bool force_not_saved_ = false;
+    bool reflect_isolation_latched_ = false;
     std::string purge_queue_path_;
     std::set<std::string> pending_purges_;
 };

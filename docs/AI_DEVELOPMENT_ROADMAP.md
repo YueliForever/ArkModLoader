@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.1.0-alpha`。开发与验收记录见 WP-2.1.0。
+> **当前工作区**：`2.2.0-alpha`。开发与验收记录见 WP-2.2.0（路线图中 `v2.2.0` 仅设 `WP-2.2.0-A` 与 `WP-2.2.0-B` 两个工作包）。
 
 ---
 
@@ -67,9 +67,9 @@ AI 代理在各版本迭代中必须遵守下表定义的兼容契约：
 ```mermaid
 flowchart LR
     V140["v1.4.0-alpha ✓<br/>WP-1.3.2 + WP-1.5.0<br/>可靠性 · 去 RWX · Auto-Adapt · ark CLI"] --> V150["v1.5.0-alpha ✓<br/>WP-1.4.0<br/>逃生门 · node-ids · 布局 · 声明式设置 · 模块化管理器"]
-    V150 --> V200["v2.0.0<br/>双端统一 AOT 静态桥接<br/>ArkBind DSL + Schema v3"]
-    V200 --> V210["v2.1.0<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
-    V210 --> V220["v2.2.0<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
+    V150 --> V200["v2.0.0-alpha ✓<br/>双端统一 AOT 静态桥接<br/>ArkBind DSL + Schema v3"]
+    V200 --> V210["v2.1.0-alpha ✓<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
+    V210 --> V220["v2.2.0-alpha ✓<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
     V220 --> V230["v2.3.0<br/>玩法事务闭环 · 2.5×保调<br/>搭档桥接 · 移动端纹理/帧预算"]
     V230 --> V240["v2.4.0<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
     V240 --> V250["v2.5.0<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
@@ -393,6 +393,19 @@ flowchart LR
 - **前置依赖**：`WP-2.0.0-B` + `WP-2.1.0-A/B/C`。
 - **兼容性契约**：既有 `ark.*` Lua 接口签名 100% 保持；6 个 `examples/` 升级示范新范式，[test_legacy_mods.cpp](../tests/test_legacy_mods.cpp) 持续回归旧写法。
 
+#### 2026-12-03 工作区记录（`2.2.0-alpha`）
+
+| 工作包 | 实现与范围 |
+| --- | --- |
+| WP-2.2.0-A | 新增 `engine_reflect`（`ARK_CAP_ENGINE_REFLECT = 1u << 15` / `ark.CAP_ENGINE_REFLECT`）与 `sdk/idl/reflect.yaml`（`ark.reflect.{classes,describe,wrap,hook_vmethod,unhook}`，`auto_gate: true`）。`arkbind_codegen.py` 在编译期彻底移除 `Access::Forbidden` 并排除所有 `reflect(forbidden)` 类（`UserData`、`ScorePolicy`、`HttpClient` 等），扩展 `cocos2d::Ref` / `cocos2d::Node` / `GameScene` / `SettingsLayerV2` 白名单字段与虚槽签名（含 `Float_This` 等 5 个新 `VCallSignature`）。`ReflectRef` 锁定 metatable、零裸地址暴露、代次防 ABA 校验；任何 `set`、非只读 `call` 或 `hook_vmethod` 经 `OnlineSyncIsolator::enforce_offline_reflect_guard` 强制要求 `ARK_SANDBOX_OFFLINE`、不可逆锁存 `NOT SAVED` 并物理阻断全部 `*.lowiro.com` 请求；Mod 卸载自动回收 Shadow VTable 并还原原 `vptr`。 |
+| WP-2.2.0-B | 新增内嵌纯 Lua 5.4 只读标准库 `runtime/lua_stdlib/`（`init`、`event_helpers`、`layout_presets`、`ui_components`、`theme_kit`、`practice_kit`）及确定性打包脚本 `tools/pack_lua_stdlib.py`（接入 `check_generated_artifacts.py` 第 11 项门禁）；`LuaSandboxEnv` 拦截 `require("ark_stdlib.*")` 仅以纯文本加载并递归加挂只读代理表（禁止写与 `rawset`）。`audit_sdk_static.py` 冻结 `runtime/` 内核模块上限 `<= 27` 并新增反射编译期红线与 `ark_stdlib` 完整性门禁。全部 6 个 `examples/` 示例升级至 `2.0.0` v2.x 范式（声明式 `settings`、`ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 及 `ark.theme.gemini_hakimi` 声明式 `.plist` 精灵图集），`test_legacy_mods.cpp` 持续全绿。 |
+
+验收记录（2026-12-03）
+
+- Windows `host-win64` 构建与全量 CTest 170 项通过（含 WP-2.2.0 新增 4 项反射/安全隔离/`ark_stdlib`/6 示例专项及全部 `test_legacy_mods` 回归），`host-win64-kernel` 精简内核构建与测试通过。
+- `audit_sdk_static.py` 5 域全通过（含内核 `<= 27` 与反射红线门禁）、`check_generated_artifacts.py` 11 项门禁全通过、Python 工具单测 31 项全通过、Wiki VitePress 构建通过。
+- `android-arm64` 与 `ios-arm64-cross` 交叉编译及 `verify-loader` 校验通过（真机运行标为待验证）。
+
 #### `WP-2.2.0-A`：白名单驱动的受控引擎反射层（`ark.reflect`）
 - **涉及文件**：
   - 新增 `runtime/lua_projection/reflect_lua_bind.cpp` 与 `sdk/idl/reflect.yaml`
@@ -523,7 +536,7 @@ flowchart LR
 
 ## 2.6 开发启动指引
 
-当前开发版为 `2.1.0-alpha`。在完成本里程碑的平台验收后，按 `WP-2.2.0-A`、`WP-2.2.0-B` 的顺序扩展受控反射和 `ark_stdlib`。
+当前开发版为 `2.2.0-alpha`。下一里程碑按 `WP-2.3.0-A`、`WP-2.3.0-B`、`WP-2.3.0-C` 推进玩法资格快照/预览事务/2.50×保调、搭档世界步数契约桥接与移动端纹理内存/120Hz 帧预算治理。
 
 ### `v2.0.0` 历史落地顺序
 
@@ -544,7 +557,7 @@ flowchart LR
 
 每完成一个 Milestone，AI 代理在交付前必须按序核对：
 1. [ ] 新增/修改的第三方源码已录入 `third_party/SBOM.json` 与 `third_party/VENDOR_LEDGER.md`，Windows 与 Linux 字节哈希一致。
-2. [ ] `python -B tools/check_generated_artifacts.py` 全部 10 项门禁输出 `[PASS]`。
+2. [ ] `python -B tools/check_generated_artifacts.py` 全部 11 项门禁输出 `[PASS]`。
 3. [ ] `python -B tools/audit_sdk_static.py` 返回 `0`（无越层 include、无裸偏移、无断裂文档链接）。
 4. [ ] `python -B -m unittest discover -s tools -p test_tools_suite.py` 全部通过。
 5. [ ] `ctest --preset host-win64 --parallel 8 --output-on-failure` 全部通过，且新增功能或修复缺陷均附带**可独立触发原 Bug 的回归测试用例**。

@@ -306,7 +306,19 @@ layout CourseModeLayout course_mode {
     size_t parallel_result_expected_slots slot CourseModeSeams.ParallelResultExpectedSlots;
 }
 
-class GameScene [rtti("GameScene"), reflect(ro), vtable_len("GameplaySeams.GameSceneExpectedSlots")] {
+class GameScene [rtti("GameScene"), reflect(rw_offline), vtable_len("GameplaySeams.GameSceneExpectedSlots"), base("N7cocos2d4NodeE")] {
+    vslot 119 update(float dt) -> void @ key("GameplaySeams.GameSceneUpdateSlot") [rw_offline];
+    vslot 162 setPaused(bool paused) -> void @ key("GameplaySeams.GameSceneSetPausedSlot") [rw_offline];
+    vslot 164 isFinished() -> bool @ key("GameplaySeams.GameSceneIsFinishedSlot") [ro];
+    field int32 gameMode @ key("GameplaySeams.GameSceneGameModeOffset") [ro];
+    field int32 difficulty @ key("GameplaySeams.GameSceneDifficultyOffset") [ro];
+    field int32 gaugeType @ key("GameplaySeams.GameSceneGaugeTypeOffset") [ro];
+    field void* trackLayer @ key("GameplaySeams.GameSceneTrackLayerOffset") [ro, target("N7cocos2d4NodeE")];
+    field void* backgroundLayer @ key("GameplaySeams.GameSceneBackgroundLayerOffset") [ro, target("N7cocos2d4NodeE")];
+    field void* uiLayer @ key("GameplaySeams.GameSceneUILayerOffset") [ro, target("N7cocos2d4NodeE")];
+    field bool isFinished @ key("GameplaySeams.GameSceneIsFinishedOffset") [ro];
+    field bool isPaused @ key("GameplaySeams.GameSceneIsPausedOffset") [ro];
+    field int32 overrideSpeedInt @ key("GameplaySeams.GameSceneOverrideSpeedIntOffset") [rw_offline];
 }
 
 constants targets GameplaySeams {

@@ -10,7 +10,7 @@
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.
-- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (47 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
+- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (48 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 4 | **4** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **172/789** functions (21.8%) referenced across `mods_builtin/` + `examples/`; **14/47** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **173/794** functions (21.8%) referenced across `mods_builtin/` + `examples/`; **14/48** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -74,6 +74,7 @@
 | `ark.song_select` | `lua_services` | 23 | 2/23 (9%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.play` | `lua_services` | 6 | 0/6 (0%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.results` | `lua_services` | 5 | 1/5 (20%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
+| `ark.reflect` | `reflect` | 5 | 0/5 (0%) | **422** | 422 | 51 | 55 | 12 | 0 | 15 | `isolation`, `ui_bridge` |
 | `ark.gfx` | `graphics_media` | 21 | 0/21 (0%) | **419** | 1902 | 47 | 56 | 21 | 0 | 17 | `gfx`, `ui_bridge` |
 | `ark.fx` | `ui_tree` | 11 | 5/11 (45%) | **393** | 447 | 47 | 56 | 4 | 0 | 14 | `touch`, `ui_bridge` |
 | `ark.ui.tree` | `ui_tree` | 26 | 3/26 (12%) | **368** | 368 | 43 | 55 | 4 | 0 | 13 | `ui_bridge` |
@@ -111,7 +112,7 @@
 | `ark.diagnostics` | `diagnostics` | 6 | 0/6 (0%) | **0** | 663 | 0 | 0 | 0 | 0 | 0 | `ark.diagnostics` |
 | `ark.events` | `core` | 6 | 6/6 (100%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark` | `core` | 4 | 3/4 (75%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
-| `ark.dispatch` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
+| `ark.dispatch` | `core` | 2 | 1/2 (50%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 | `ark.json` | `core` | 2 | 0/2 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `script_host` |
 
 ## 4. C-ABI Tables (v2.0) Ranked by Binding Cost
@@ -209,6 +210,7 @@
 - `ark.song_select` (`lua_services`, 2/23 = 9% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
 - `ark.play` (`lua_services`, 0/6 = 0% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
 - `ark.results` (`lua_services`, 1/5 = 20% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
+- `ark.reflect` (`reflect`, 0/5 = 0% used, direct cost=**422**, transitive=**422**, offsets=51, churned=15)
 - `ark.gfx` (`graphics_media`, 0/21 = 0% used, direct cost=**419**, transitive=**1902**, offsets=47, churned=17)
 - `ark.ui.tree` (`ui_tree`, 3/26 = 12% used, direct cost=**368**, transitive=**368**, offsets=43, churned=13)
 - `ark.input_pipeline` (`input_pipeline`, 0/14 = 0% used, direct cost=**362**, transitive=**1896**, offsets=57, churned=9)

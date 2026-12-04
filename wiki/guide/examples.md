@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **6 个示例 Mod**，可用于测试加载器基础能力或作为编写 Lua Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器同样处于 `2.1.0-alpha` 内部测试状态，在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
+> 提示：这些示例 Mod 与加载器同样处于 `2.2.0-alpha` 内部测试状态，已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -23,7 +23,7 @@
 - **矢量绘制**：使用 `ark.ui.create_draw_node()` 与 `ark.ui.draw_solid_rect()` 绘制底板、判定区间和最近击打刻度。
 - **判定事件**：监听 `ark.events.on_note_judged(function(event, stats) ... end)` 获取 `event.delta_ms`、`event.judge_type` 与 `stats.unstable_rate`。
 - **拖拽校准**：通过 `ark.game.spawn_sandbox({ blank = true, suppress_finish = true })` 与 `ark.ui.register_drag_rect()` 实现位置拖拽，写入 `ark.storage` 持久化。
-- **配置入口**：同时演示了原生设置页注入（`ark.settings`）和 Mod 管理器配置页（`ark.mod_settings`）。
+- **配置入口与 v2.x 范式**：使用 `mod.json` 声明式 `settings`（`show_ur` / `bg_alpha`）配合 `ark_stdlib.{event_helpers,layout_presets,theme_kit}` 实现 Safe Area 钳制、`ark.ui.fields` 场景状态与 Event v2 订阅。
 
 ---
 
@@ -33,7 +33,7 @@
 
 **主要参考点**：
 - **C++ 批量绘制接口**：挂载 `DrawNode` 到 `ark.game.get_ui_layer()`，每帧调用 `ark.game.draw_hitboxes(draw_node, 100, lookahead, 1.5, show_lanes)` 减少 Lua 端逐帧分配。
-- **配置同步**：演示了 `ark.settings` 与 `ark.mod_settings` 之间带防重入标志的双向同步，支持开关判定盒、轨道区以及调整 0–200ms 预览窗口。
+- **配置同步与 v2.x 范式**：使用 `mod.json` 声明式 `settings`（`enabled` / `lanes` / `lookahead`）配合 `ark_stdlib.{event_helpers,theme_kit}` 实现 Event v2 预过滤、`ark.ui.fields` 场景状态管理，支持开关判定盒、轨道区以及调整 0–200ms 预览窗口。
 - **生命周期清理**：使用 `ark.ui.is_valid()` 检查句柄并在 `on_scene_exit` 清空引用。
 
 ---
@@ -56,7 +56,7 @@
 - **离线沙箱与 `NOT SAVED`**：时间轴和变速功能仅在离线沙箱下工作，启用后锁存 `NOT SAVED`。
 - **分段练习**。优先用 `ark.game.prepare_segment()` 设置预备段和早期音符屏蔽。流速保持需要重建谱面时，示例通过 `ark.game.restart_at()` 重新载入。`ark.game.set_timing_policy()` 可启用倍速下的设备延迟校准和平滑音频同步。
 - **暂停界面面板**。`ark.ui.push_modal(id, opts)` 会请求取消底层活跃触点，`on_back_key` 用于关闭面板。时间轴通过 `ark.audio.extract_waveform()` 异步绘制波形，练习期间用 `ark.audio.set_pitch_preserve()` 保持音高。
-- **原生练习控制**。`ark.game.set_no_fail(true)` 启用 No-Fail。其他离线练习器可按需使用 `ark.game.set_judgement_suppressed()` 独立屏蔽计分、打击特效和音效，或用 `ark.game.quit_to_song_select()` 返回选曲。使用 `ark.game.seek()` 可重置 Arc 网格和长条状态。[玩法、时间轴与输入](/api/lua-gameplay)
+- **v2.x 范式集成**：通过 `mod.json` 声明式 `settings`、`ark_stdlib.{practice_kit,layout_presets,theme_kit}` 复用时间格式化/A–B 钳制/Safe Area 计算，优先挂载 `ark:pause/root` 语义节点与 `ark.ui.fields` 状态，并经 `ark.dispatch` 注册 `ark.practice:get_range` 只读 RPC 通道供其他 Mod 查询当前练习区间。
 
 ---
 
@@ -69,7 +69,7 @@
 **默认曲包行为与配置项**：
 - **曲包位置与免登录游玩**：默认曲包 ID 与显示名称均为 `custom`，配置 `after_pack_id = "base"` 且 `is_extend_pack = false`，默认固定排在 **Arcaea（`base`）曲包之后**；配合运行时对非官方自定义曲包/曲目的 `UserData::isPackOwned`、`UserData::isPackOwnedByPtr` 与 `UserData::isSongOwned` 判定，曲包与曲目均无锁图标、**无需登录即可直接游玩**（与官方付费内容严格隔离）。
 - **自定义曲包图片导入**。在设置页或 Mod 管理器中选择 PNG/JPG 后，示例优先调用 `ark.catalog.set_pack_cover()` 更新封面，旧版宿主可通过 VFS 挂载。选择「恢复默认曲包图片」会清除当前封面并复用 `base` 封面。
-- **收藏功能删除曲目开关**：配置项「使用收藏功能删除曲目」（`ark.custom_importer.favorite_delete`，**默认关闭**）开启后，在自定义曲包（`custom`）内点击收藏按钮将弹出删除确认框，关闭时恢复普通收藏行为。
+- **收藏功能删除曲目开关与 v2.x 范式**：配置项「使用收藏功能删除曲目」（`favorite_delete`，**默认关闭**）迁移至 `mod.json` 声明式 `settings`，配合 `ark_stdlib.{layout_presets,event_helpers}` 实现 Safe Area 弹窗适配并经 `ark.dispatch` 暴露 `ark.custom_importer:status` RPC 状态查询。
 
 ---
 
@@ -81,4 +81,4 @@
 - **主题与本地化覆写**：结合 `asset_root` 优先级 VFS 贴图覆写、`ark.theme.register()` / `ark.theme.activate()` 与 `ark.i18n.set()`，支持在「满血极其猫」与「优雅星穹」两套文案风格间实时切换，无需重启游戏。[UI、图形特效与立绘](/api/lua-ui-graphics)
 - **动态搭档 Live-Art 驱动**：通过 `ark.live_art.bind_background_character(0, spec)` 为主菜单搭档容器绑定分层动态立绘（呼吸起伏、微摆、陀螺仪视差、眨眼帧切换与星芒光环），在通常/觉醒/静态立绘间实时切换，并演示 `ark.ui.tree` 纯 Lua 兜底动画。
 - **原声互动语音与音频解析**：利用 `ark.audio.add_sfx_resolver()` + `ark.audio.play_sfx_file()` 挂载自定义 WAV 语音库，配合 `ark.mod_settings.add_slider()` 提供 `0.0–3.0` 超额增益音量调节与连击点击彩蛋。[音频、VFS 与存储设置](/api/lua-audio-storage)
-- **选曲实时锐评与场景/弹窗协同**：通过 `ark.song_select.on_selection_changed()` 与 `ark.song_select.get_selection()` 实时响应曲目与 `PAST` / `PRESENT` / `FUTURE` / `BEYOND` / `ETERNAL` 难度切换；演示 `ark.ui.csb.on_load("Character", ...)`、`ark.ui.on_pause_overlay()`，以及基于实时场景树子节点与 `ark.mod_settings.is_config_open()` 的主菜单挂件弹窗自动遮蔽（避免底层按钮穿透）。
+- **选曲实时锐评、声明式图集与场景协同**：通过 `mod.json` 声明式 `settings`（全部 7 项配置）与 `spritesheets.gemini_ui_atlas`（将 Q 版表情与星芒按钮打包为 Cocos2d-x `.plist` 图集），结合 `ark_stdlib.{event_helpers,layout_presets,theme_kit}`、`ark:main-menu/bottom-actions` 语义锚点、Safe Area 与 `ark.ui.fields` 场景状态；同时通过 `ark.song_select.on_selection_changed()` 与 `ark.song_select.get_selection()` 实时响应曲目与难度切换，并演示 `ark.ui.csb.on_load("Character", ...)`、`ark.ui.on_pause_overlay()` 与弹窗自动遮蔽。

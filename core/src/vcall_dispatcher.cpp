@@ -54,7 +54,8 @@ R typed_thunk(void* instance, Args... args) {
             return reinterpret_cast<R (*)(void*, Args...)>(original)(instance, forwarded...);
         }, unpacked);
     }
-    if constexpr (!std::is_void_v<R>) return decode<R>(frame.return_gpr[0]);
+    if constexpr (std::is_same_v<R, float>) return decode<R>(frame.return_fpr[0]);
+    else if constexpr (!std::is_void_v<R>) return decode<R>(frame.return_gpr[0]);
 }
 
 template <typename R, typename... Args, size_t... Slots>
@@ -101,6 +102,11 @@ void* vcall_thunk(size_t slot, VCallSignature signature) noexcept {
         case VCallSignature::Void_This_Ptr_Int: return static_thunk<void, void*, int32_t>(slot);
         case VCallSignature::Void_This_Float_Float: return static_thunk<void, float, float>(slot);
         case VCallSignature::Int_This: return static_thunk<int32_t>(slot);
+        case VCallSignature::Float_This: return static_thunk<float>(slot);
+        case VCallSignature::Void_This_Bool: return static_thunk<void, bool>(slot);
+        case VCallSignature::Void_This_Int: return static_thunk<void, int32_t>(slot);
+        case VCallSignature::Uint8_This: return static_thunk<uint8_t>(slot);
+        case VCallSignature::Void_This_Uint8: return static_thunk<void, uint8_t>(slot);
         default: return nullptr;
     }
 #endif

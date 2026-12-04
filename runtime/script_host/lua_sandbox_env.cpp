@@ -1,6 +1,7 @@
 #include "script_host/lua_sandbox_env.hpp"
 
 #include "ark/core/manifest.hpp"
+#include "lua_stdlib_bundle.hpp"
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "script_host/native_lua_bridge_adapter.hpp"
@@ -141,6 +142,28 @@ bool is_path_strictly_inside_root(const std::filesystem::path& root_canon,
     return t_it != target_canon.end();
 }
 
+void push_readonly_table_proxy(lua_State* L, int backing_idx, const char* meta_tag);
+
+void push_readonly_stdlib_value(lua_State* L, int val_idx, int depth = 0) {
+    if (depth > 8 || !lua_istable(L, val_idx)) {
+        lua_pushvalue(L, val_idx);
+        return;
+    }
+    luaL_checkstack(L, 12, "ark_stdlib proxy stack overflow");
+    const int src = lua_absindex(L, val_idx);
+    lua_newtable(L);
+    const int backing = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, src) != 0) {
+        lua_pushvalue(L, -2);
+        push_readonly_stdlib_value(L, -2, depth + 1);
+        lua_rawset(L, backing);
+        lua_pop(L, 1);
+    }
+    push_readonly_table_proxy(L, backing, lua_bind::kReadOnlyProxyMetaTag);
+    lua_remove(L, backing);
+}
+
 int lua_sandbox_require(lua_State* L) {
     size_t name_len = 0;
     const char* raw_cstr = luaL_checklstring(L, 1, &name_len);
@@ -176,6 +199,51 @@ int lua_sandbox_require(lua_State* L) {
         return luaL_error(L, "require('%s'): circular module dependency detected", raw_cstr);
     }
     lua_pop(L, 1);
+
+    /* Embedded read-only standard library namespace (`ark_stdlib` / `ark_stdlib.*`).
+     * Never falls through to host filesystem or mod script root. */
+    if (rel == "ark_stdlib" || rel.starts_with("ark_stdlib/")) {
+        const auto* mod = find_lua_stdlib_module(rel);
+        if (!mod || !mod->source) {
+            return luaL_error(L, "require('%s'): unknown ark_stdlib module", raw_cstr);
+        }
+        lua_pushlstring(L, rel.data(), rel.size());
+        lua_pushboolean(L, 1);
+        lua_rawset(L, loading_upval);
+
+        const std::string chunk_name = "@" + rel + ".lua";
+        if (luaL_loadbufferx(L, mod->source, mod->size, chunk_name.c_str(), "t") != LUA_OK) {
+            lua_pushlstring(L, rel.data(), rel.size());
+            lua_pushnil(L);
+            lua_rawset(L, loading_upval);
+            return lua_error(L);
+        }
+        lua_pushvalue(L, env_upval);
+        if (!lua_setupvalue(L, -2, 1)) {
+            lua_pop(L, 1);
+        }
+        if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+            lua_pushlstring(L, rel.data(), rel.size());
+            lua_pushnil(L);
+            lua_rawset(L, loading_upval);
+            return lua_error(L);
+        }
+        lua_pushlstring(L, rel.data(), rel.size());
+        lua_pushnil(L);
+        lua_rawset(L, loading_upval);
+
+        if (lua_isnil(L, -1)) {
+            lua_pop(L, 1);
+            lua_pushboolean(L, 1);
+        } else if (lua_istable(L, -1)) {
+            push_readonly_stdlib_value(L, -1);
+            lua_remove(L, -2);
+        }
+        lua_pushlstring(L, rel.data(), rel.size());
+        lua_pushvalue(L, -2);
+        lua_rawset(L, loaded_upval);
+        return 1;
+    }
 
     const std::string root_str = id->host->mod_script_root(id->mod_id);
     if (root_str.empty()) {

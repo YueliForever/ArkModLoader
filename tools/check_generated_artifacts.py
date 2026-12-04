@@ -34,6 +34,7 @@ GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("repo_metrics", ("tools/gen_repo_stats.py", "--check")),
     ("api_binding_cost_graph", ("tools/gen_api_binding_cost_graph.py", "--check")),
     ("arkbind", ("tools/arkbind_codegen.py", "--check")),
+    ("lua_stdlib", ("tools/pack_lua_stdlib.py", "--check")),
 )
 
 

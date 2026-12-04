@@ -63,6 +63,7 @@ void register_root(ILuaBindingRegistrar& reg) {
         lua_pushinteger(L_, static_cast<lua_Integer>(ARK_CAP_FILE_IMPORT));      lua_setfield(L_, ark_idx, "CAP_FILE_IMPORT");
         lua_pushinteger(L_, static_cast<lua_Integer>(ARK_CAP_TIMELINE_CONTROL)); lua_setfield(L_, ark_idx, "CAP_TIMELINE_CONTROL");
         lua_pushinteger(L_, static_cast<lua_Integer>(ARK_CAP_COMMUNITY_SERVER)); lua_setfield(L_, ark_idx, "CAP_COMMUNITY_SERVER");
+        lua_pushinteger(L_, static_cast<lua_Integer>(ARK_CAP_ENGINE_REFLECT));   lua_setfield(L_, ark_idx, "CAP_ENGINE_REFLECT");
     });
 }
 
