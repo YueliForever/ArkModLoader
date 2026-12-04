@@ -236,10 +236,11 @@ void NotePipelineService::set_pre_render_arc_hook(PreRenderArcHook cb) {
     pre_render_arc_hook_ = std::move(cb);
 }
 
-void NotePipelineService::rebase_render_visibility(void* render_note, bool visible) {
+void NotePipelineService::rebase_render_state(void* render_note, bool visible, std::optional<uint8_t> opacity) {
     std::lock_guard lock(mutex_);
     if (const auto it = saved_render_baselines_.find(render_note); it != saved_render_baselines_.end()) {
         it->second.visible = visible;
+        if (opacity) it->second.opacity = *opacity;
     }
 }
 

@@ -4,7 +4,7 @@
 
 local M = {}
 
-M.FALLBACK_VERSION     = "2.6.2-alpha"
+M.FALLBACK_VERSION     = "2.6.3-alpha"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"

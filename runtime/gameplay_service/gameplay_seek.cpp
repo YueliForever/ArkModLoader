@@ -757,7 +757,18 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
             if (const auto render_note = nv.render_note()) {
                 const bool visible = !consumed && nv.group_hidden() == 0;
                 render_note.set_visible_field(visible);
-                if (note_pipeline_) note_pipeline_->rebase_render_visibility(render_note.raw(), visible);
+
+                std::optional<uint8_t> restored_opacity;
+                if (kind == NoteKind::Arc && !consumed && target_ms <= start &&
+                    bindings::LogicArcNoteView(note, b).void_type() == 0) {
+                    // Restore the constructor's opacity because the native update can retain a miss fade.
+                    constexpr uint8_t kSolidArcInitialOpacity = 225;
+                    restored_opacity = kSolidArcInitialOpacity;
+                    if (render_note.opacity() != kSolidArcInitialOpacity) {
+                        render_note.set_opacity(kSolidArcInitialOpacity);
+                    }
+                }
+                if (note_pipeline_) note_pipeline_->rebase_render_state(render_note.raw(), visible, restored_opacity);
             }
             if (consumed && !replay_seek) continue;
             // Rewind judgement while preserving the chart's input-enable flag.
