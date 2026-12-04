@@ -2,6 +2,8 @@
 
 #include "script_host/lua_script_host.hpp"
 
+#include <algorithm>
+
 extern "C" {
 #include "lauxlib.h"
 #include "lua.h"
@@ -9,7 +11,8 @@ extern "C" {
 
 namespace ark::runtime {
 
-void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::string owner_mod_id) {
+void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
+                                          int32_t priority, core::EventFilter filter, bool intercept) {
     const size_t idx = static_cast<size_t>(slot);
     if (idx >= event_channels_.size()) return;
     auto& ch = event_channels_[idx];
@@ -18,7 +21,14 @@ void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::
     auto entry = std::make_shared<LuaEventEntry>();
     entry->ref = ref;
     entry->owner_mod_id = std::move(owner_mod_id);
-    next->push_back(std::move(entry));
+    entry->priority = priority;
+    entry->filter = std::move(filter);
+    entry->intercept = intercept;
+    entry->filtered = !entry->filter.empty();
+    entry->result_requested = intercept || idl::lua_event_descriptor(slot).returns_veto_bool;
+    const auto pos = std::upper_bound(next->begin(), next->end(), priority,
+                                     [](int32_t p, const auto& e) { return p > e->priority; });
+    next->insert(pos, std::move(entry));
     ch.snapshot = std::move(next);
 }
 
@@ -42,14 +52,14 @@ bool LuaEventDispatcher::has_payload_pusher_locked(idl::LuaEventSlot slot) const
 bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
                                        idl::LuaEventSlot slot,
                                        RawArgPusher push_args,
-                                       void* push_ctx) {
+                                       void* push_ctx, const core::EventKeys& keys) {
     const size_t idx = static_cast<size_t>(slot);
     if (idx >= event_channels_.size()) return true;
     const auto& desc = idl::lua_event_descriptor(slot);
 
     std::vector<std::pair<std::string, std::string>> errors;
     LuaScriptHost::ModErrorCallback err_cb;
-    bool allow = true;
+    core::EventDelivery delivery;
     {
         std::lock_guard lock(host.vm_mutex());
         const auto snap = event_channels_[idx].snapshot;
@@ -57,12 +67,13 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
         if (!L || !snap || snap->empty()) return true;
         err_cb = host.error_callback();
         const auto vm_tok = host.vm_token();
-        const int nresults = desc.returns_veto_bool ? 1 : 0;
         for (const auto& entry : *snap) {
             L = host.vm_state();
             if (!L || host.vm_token() != vm_tok || !entry->alive.load(std::memory_order_acquire)) {
                 continue;
             }
+            if (entry->filtered && !entry->filter.matches(keys)) continue;
+            const int nresults = entry->result_requested ? 1 : 0;
             LuaScriptHost::ScopedModExecution exec(&host, entry->owner_mod_id, desc.phase_name, desc.is_frame);
             lua_rawgeti(L, LUA_REGISTRYINDEX, entry->ref);
             if (push_args) {
@@ -77,23 +88,30 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
                          std::string(desc.lua_name) + " callback error (" + entry->owner_mod_id + "): " + emsg);
                 lua_pop(L, 1);
                 errors.emplace_back(entry->owner_mod_id, std::move(emsg));
-            } else if (desc.returns_veto_bool) {
-                if (lua_isboolean(L, -1) && lua_toboolean(L, -1) == 0) {
-                    allow = false;
+            } else if (nresults != 0) {
+                ArkEventResult result = ARK_EVENT_PROPAGATE;
+                if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+                    result = ARK_EVENT_CANCEL_DEFAULT;
+                } else if (entry->intercept && lua_isinteger(L, -1)) {
+                    const auto flags = lua_tointeger(L, -1);
+                    if (flags >= 0 && flags <= ARK_EVENT_STOP_AND_CANCEL_DEFAULT) {
+                        result = static_cast<ArkEventResult>(flags);
+                    }
                 }
                 lua_pop(L, 1);
+                if (!delivery.add(result)) break;
             }
         }
     }
     if (err_cb) {
         for (const auto& [mid, emsg] : errors) err_cb(mid, emsg, false);
     }
-    return allow;
+    return delivery.allows_default();
 }
 
 bool LuaEventDispatcher::dispatch_payload(LuaScriptHost& host,
                                           idl::LuaEventSlot slot,
-                                          const void* payload) {
+                                          const void* payload, const core::EventKeys& keys) {
     struct PayloadCtx {
         LuaEventDispatcher* self;
         idl::LuaEventSlot slot;
@@ -134,7 +152,7 @@ bool LuaEventDispatcher::dispatch_payload(LuaScriptHost& host,
                 }
             }
         },
-        &ctx);
+        &ctx, keys);
 }
 
 void LuaEventDispatcher::prune_mod_locked(lua_State* L, std::string_view mod_id) {

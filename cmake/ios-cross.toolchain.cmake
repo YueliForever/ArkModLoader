@@ -127,6 +127,8 @@ else()
 endif()
 
 set(_ios_triple "arm64-apple-ios${IOS_DEPLOYMENT_TARGET}")
+set(CMAKE_ASM_COMPILER "${IOS_CROSS_CLANG}" CACHE FILEPATH "" FORCE)
+set(CMAKE_ASM_COMPILER_TARGET "${_ios_triple}")
 set(CMAKE_C_COMPILER_TARGET "${_ios_triple}")
 set(CMAKE_CXX_COMPILER_TARGET "${_ios_triple}")
 set(CMAKE_OBJCXX_COMPILER_TARGET "${_ios_triple}")

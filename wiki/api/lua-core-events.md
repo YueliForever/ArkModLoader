@@ -1,6 +1,6 @@
 # Lua SDK：核心、事件与场景
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **7 个命名空间 / 52 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **8 个命名空间 / 54 个 Lua 函数**。
 
 涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。
 
@@ -14,6 +14,7 @@
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
 | [`ark.mods`](#arkmods) | 9 | `0.5` | Cross-mod Lua API export/require and ModBus pub/sub events |
+| [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 
 ## 常用代码示例
@@ -135,6 +136,17 @@ Cross-mod Lua API export/require and ModBus pub/sub events *（引入版本：`0
 | `ark.mods.on_event` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.mods.off_event` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.mods.is_loaded` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+
+---
+
+## `ark.dispatch`
+
+Synchronous JSON request and response between Mods *（引入版本：`2.1`，所属契约域：`core`，共 2 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.dispatch.register` | `(channel: string, handler: function, opts?: table) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.register_handler` | - |
+| `ark.dispatch.call` | `(channel: string, payload: any, opts?: table) -> any, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.call` | - |
 
 ---
 

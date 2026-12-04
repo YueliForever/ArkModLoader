@@ -332,7 +332,11 @@ ARK_STATIC_ASSERT(offsetof(ArkGraphicsMediaAPI, get_capabilities_status) == 200,
 
 ARK_STATIC_ASSERT(sizeof(ArkAxisLayoutSpec) == 40, "ArkAxisLayoutSpec size lock");
 ARK_STATIC_ASSERT(sizeof(ArkAnchorLayoutSpec) == 24, "ArkAnchorLayoutSpec size lock");
-ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 512, "ArkUiTreeAPI v1.3 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 528, "ArkUiTreeAPI v1.4 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkDispatchAPI) == 32, "ArkDispatchAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkEventV2API) == 32, "ArkEventV2API v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 32, "ArkShadowVTableAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkVCallFrame) == 184, "ArkVCallFrame size lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, unregister_mod) == 176, "ArkUiTreeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_visible_rect) == 184, "ArkUiTreeAPI v1.1 get_visible_rect offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, remove_handle_node) == 248, "ArkUiTreeAPI v1.1 tail offset lock");
@@ -340,6 +344,8 @@ ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, create_container_handle) == 256, "ArkUi
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, fx_move) == 440, "ArkUiTreeAPI v1.2 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_by_id) == 448, "ArkUiTreeAPI v1.3 get_by_id offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, update_layout) == 504, "ArkUiTreeAPI v1.3 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_or_create_field_blob) == 512, "ArkUiTreeAPI v1.4 field offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, erase_field_blob) == 520, "ArkUiTreeAPI v1.4 tail offset lock");
 
 ARK_STATIC_ASSERT(sizeof(ArkLiveArtAPI) == 96, "ArkLiveArtAPI v1.1 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkLiveArtAPI, unregister_mod) == 56, "ArkLiveArtAPI v1.0 tail offset lock");

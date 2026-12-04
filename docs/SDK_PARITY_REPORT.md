@@ -6,14 +6,14 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `464` (`210` mapped to Lua = **45.3%**; `254` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `786` (`180` mapped directly to C-ABI = **22.9%**; `606` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `475` (`210` mapped to Lua = **44.2%**; `265` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `789` (`182` mapped directly to C-ABI = **23.1%**; `607` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
 | Domain | C-ABI Table | C Methods | C→Lua Mapped | Lua Functions | Lua→C Mapped |
 |---|---|---:|---:|---:|---:|
-| [`core`](../sdk/idl/core.yaml) | `ArkHostAPI` | 18 | 5 | 82 | 18 |
+| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 5 | 84 | 20 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
 | [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 16 | 0 | 0 | 0 |
@@ -26,7 +26,7 @@
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 21 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 19 | 11 | 34 | 11 |
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 18 | 6 | 14 | 6 |
-| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 63 | 38 | 177 | 28 |
+| [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 65 | 38 | 178 | 28 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 25 | 15 | 39 | 15 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 20 | 6 |
@@ -45,9 +45,9 @@
 
 ### Domain: `core` — Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
 
-- **C-ABI Table**: `ArkHostAPI` (5/18 methods mapped to Lua)
-  - Native/C-only (13): `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `import_mod_api`, `unexport_mod_api`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`
-- **Lua Functions**: 18/82 mapped directly to C-ABI methods
+- **C-ABI Table**: `ArkEventV2API` (5/27 methods mapped to Lua)
+  - Native/C-only (22): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `import_mod_api`, `unexport_mod_api`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
+- **Lua Functions**: 20/84 mapped directly to C-ABI methods
 
 ### Domain: `host_vfs` — Layered Host Virtual File System Overlay Service (ark:vfs)
 
@@ -115,9 +115,9 @@
 
 ### Domain: `ui_tree` — Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 
-- **C-ABI Table**: `ArkUiTreeAPI` (38/63 methods mapped to Lua)
-  - Native/C-only (25): `is_csb_hook_installed`, `get_running_scene`, `inspect_node`, `find_by_path`, `find_by_tag`, `find_by_rtti`, `reparent_node`, `create_node`, `unregister_csb_callback`, `unregister_mod`, `set_handle_position`, `create_container_handle`, `is_handle_visible`, `set_handle_skew`, `set_handle_transform_3d`, `get_handle_children`, `raw_node_of`, `owner_scene_of`, `wrap_mod_node`, `wrap_borrowed_node`, `add_child_raw`, `start_tween`, `cancel_tween`, `fx_fade`, `fx_move`
-- **Lua Functions**: 28/177 mapped directly to C-ABI methods
+- **C-ABI Table**: `ArkUiTreeAPI` (38/65 methods mapped to Lua)
+  - Native/C-only (27): `is_csb_hook_installed`, `get_running_scene`, `inspect_node`, `find_by_path`, `find_by_tag`, `find_by_rtti`, `reparent_node`, `create_node`, `unregister_csb_callback`, `unregister_mod`, `set_handle_position`, `create_container_handle`, `is_handle_visible`, `set_handle_skew`, `set_handle_transform_3d`, `get_handle_children`, `raw_node_of`, `owner_scene_of`, `wrap_mod_node`, `wrap_borrowed_node`, `add_child_raw`, `start_tween`, `cancel_tween`, `fx_fade`, `fx_move`, `get_or_create_field_blob`, `erase_field_blob`
+- **Lua Functions**: 28/178 mapped directly to C-ABI methods
 
 ### Domain: `graphics_media` — GLSL Shaders, Framebuffer Passes, Video & SpecialScene Timeline
 

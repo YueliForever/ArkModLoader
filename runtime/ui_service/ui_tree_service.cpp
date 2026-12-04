@@ -106,6 +106,7 @@ UiTreeService::UiTreeService(CocosBridge* ui, core::ILogger* logger)
 }
 
 UiTreeService::~UiTreeService() {
+    fields_.clear();
     unbind();
 }
 
@@ -495,6 +496,19 @@ void UiTreeService::init_exported_api_table() {
         return svc && svc->layout_ && svc->layout_->update_layout(container_handle);
     };
 
+    const auto ui_tree_get_or_create_field_blob = [](uint64_t handle, const char* owner, const char* key,
+            size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy,
+            void* context) -> void* {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        return svc && owner && key ? svc->get_or_create_field(handle, owner, key, size, alignment,
+                                                               construct, destroy, context) : nullptr;
+    };
+    const auto ui_tree_erase_field_blob = [](uint64_t handle, const char* owner, const char* key) -> bool {
+        auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        return svc && svc->ui_ && owner && key &&
+               svc->fields_.erase({svc->ui_->raw_node_of(handle), handle}, owner, key);
+    };
+
     exported_api_ = idl::make_ArkUiTreeAPI(
         ui_tree_is_ready,
         ui_tree_is_csb_hook_installed,
@@ -558,13 +572,16 @@ void UiTreeService::init_exported_api_table() {
         ui_tree_set_anchor_layout,
         ui_tree_set_anchor_layout_child,
         ui_tree_clear_layout,
-        ui_tree_update_layout);
+        ui_tree_update_layout,
+        ui_tree_get_or_create_field_blob,
+        ui_tree_erase_field_blob);
 }
 
 bool UiTreeService::bind_host(const core::IBinaryImage& image,
                               const core::RttiResolver& rtti,
                               core::ModBus* mod_bus) {
     bindings_.set_from_image(image);
+    native_rtti_ = image.supports_native_game_abi() ? &rtti : nullptr;
     using F = bindings::CocosFactorySignatures;
     core::SignatureResolver sig(image);
     auto v = [&](const core::VerifiedEntry& e) -> uintptr_t {
@@ -682,25 +699,51 @@ ArkNodeHandle UiTreeService::get_running_scene_handle() const {
     return scene ? ui_->wrap_borrowed_node(scene, scene) : kInvalidNodeHandle;
 }
 
+uintptr_t UiTreeService::canonical_vptr(const void* node) const {
+    return shadow_ ? reinterpret_cast<uintptr_t>(shadow_->original_vtable(const_cast<void*>(node))) : read_vptr(node);
+}
+
+bool UiTreeService::track_node_lifetime(void* node) {
+    if (!node || !ui_) return false;
+    if (!native_rtti_) return true; // Host node ops explicitly report invalidation.
+    if (!shadow_) return false;
+    const auto cls = identify_rtti_class(node);
+    const auto* resolved = native_rtti_->find_class(cls);
+    if (!resolved || !native_rtti_->is_derived_from(cls, "N7cocos2d4NodeE")) return false;
+    return shadow_->track(node, {reinterpret_cast<void**>(resolved->vtable_vaddr), resolved->vfunc_count(), true},
+                          [ui = ui_](void* raw) { ui->on_native_node_destroyed(raw); });
+}
+
+void UiTreeService::track_class_node(void* node) {
+    if (native_rtti_ && shadow_ && shadow_->has_class_hooks(shadow_->original_vtable(node))) {
+        (void)track_node_lifetime(node);
+    }
+}
+
+void UiTreeService::track_existing_class_nodes() {
+    if (!ui_) return;
+    for (auto* node : ui_->live_nodes()) track_class_node(node);
+}
+
 std::string UiTreeService::identify_rtti_class(const void* cocos_node) const {
-    const uintptr_t vt = read_vptr(cocos_node);
+    const uintptr_t vt = canonical_vptr(cocos_node);
     if (vt == 0) return {};
     auto it = vtable_to_class_.find(vt);
     return it != vtable_to_class_.end() ? it->second : std::string{};
 }
 
 bool UiTreeService::is_widget_node(const void* cocos_node) const {
-    const uintptr_t vt = read_vptr(cocos_node);
+    const uintptr_t vt = canonical_vptr(cocos_node);
     return vt != 0 && widget_vtables_.count(vt) > 0;
 }
 
 bool UiTreeService::is_layout_node(const void* cocos_node) const {
-    const uintptr_t vt = read_vptr(cocos_node);
+    const uintptr_t vt = canonical_vptr(cocos_node);
     return vt != 0 && layout_vtables_.count(vt) > 0;
 }
 
 bool UiTreeService::is_text_node(const void* cocos_node) const {
-    const uintptr_t vt = read_vptr(cocos_node);
+    const uintptr_t vt = canonical_vptr(cocos_node);
     return vt != 0 && text_vtables_.count(vt) > 0;
 }
 
@@ -1363,6 +1406,7 @@ bool UiTreeService::unregister_csb_patch(std::string_view mod_id, uint64_t handl
 
 size_t UiTreeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
+    fields_.unload(mod_id);
     std::lock_guard lock(mutex_);
     const size_t before = csb_patches_.size();
     std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id; });
@@ -1750,6 +1794,9 @@ std::optional<UiHitTestResult> UiTreeService::hit_test_node(float design_x,
 
 void UiTreeService::on_scene_will_exit(void* scene_ptr) {
     if (!scene_ptr) return;
+    if (ui_) fields_.invalidate_if([&](ArkNodeHandle node) {
+        return !ui_->is_persistent_node(node) && ui_->owner_scene_of(node) == scene_ptr;
+    });
     std::lock_guard lock(mutex_);
     if (auto sit = scene_node_ids_.find(scene_ptr); sit != scene_node_ids_.end()) {
         for (const auto& [nid, raw] : sit->second) {
@@ -1757,6 +1804,27 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
         }
         scene_node_ids_.erase(sit);
     }
+}
+
+void* UiTreeService::get_or_create_field(ArkNodeHandle handle, std::string_view owner, std::string_view key,
+                                         size_t size, size_t alignment, NodeFieldsStore::Construct construct,
+                                         NodeFieldsStore::Destroy destroy, void* context, bool lua) {
+    if (!ui_) return nullptr;
+    const NodeFieldsStore::Node node{ui_->raw_node_of(handle), handle};
+    if (!track_node_lifetime(node.raw)) return nullptr;
+    void* data = fields_.get_or_create(node, owner, key, size, alignment, construct, destroy, context, lua);
+    // A constructor can invalidate the handle before its field is published.
+    if (data && ui_->raw_node_of(handle) != node.raw) {
+        fields_.invalidate(node);
+        return nullptr;
+    }
+    return data;
+}
+
+void UiTreeService::on_node_invalidated(ArkNodeHandle handle, void* raw_node) {
+    if (shadow_) shadow_->detach(raw_node);
+    fields_.invalidate({raw_node, handle});
+    on_raw_node_invalidated(raw_node);
 }
 
 void UiTreeService::on_raw_node_invalidated(void* raw_node) {

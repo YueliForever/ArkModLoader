@@ -1,6 +1,6 @@
 # C-ABI v2.0：运行时服务接口表 (11 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 296 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 298 个 C 方法**。
 
 ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务接口表，涵盖玩法遥测、3D 几何、谱面管线、曲库、输入管线、UI 树、图形媒体、平台桥接、本地化/主题、综合运行时服务与沙箱网络。
 
@@ -13,7 +13,7 @@ ArkModLoader 模块化运行时宿主通过 ModBus 导出的 11 张领域服务�
 | [`ArkChartPipelineAPI`](#arkchartpipelineapi) | `ark_chart_pipeline_api.h` | `ark:chart_pipeline` | `1.1` | 24 |
 | [`ArkLiveCatalogAPI`](#arklivecatalogapi) | `ark_live_catalog_api.h` | `ark:live_catalog` | `1.2` | 19 |
 | [`ArkInputPipelineAPI`](#arkinputpipelineapi) | `ark_input_pipeline_api.h` | `ark:input_pipeline` | `1.2` | 18 |
-| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.3` | 63 |
+| [`ArkUiTreeAPI`](#arkuitreeapi) | `ark_ui_tree_api.h` | `ark:ui_tree` | `1.4` | 65 |
 | [`ArkGraphicsMediaAPI`](#arkgraphicsmediaapi) | `ark_graphics_media_api.h` | `ark:graphics_media` | `1.1` | 25 |
 | [`ArkPlatformBridgeAPI`](#arkplatformbridgeapi) | `ark_platform_bridge_api.h` | `ark:platform_bridge` | `1.4` | 25 |
 | [`ArkI18nThemeAPI`](#arki18nthemeapi) | `ark_i18n_theme_api.h` | `ark:i18n_theme` | `1.0` | 11 |
@@ -906,11 +906,11 @@ typedef struct ArkReplayJudgeEvent {
 ## `ArkUiTreeAPI`
 
 - **头文件**：`sdk/c_api/ark_ui_tree_api.h`
-- **版本**：`v1.3`
+- **版本**：`v1.4`
 - **说明**：Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
 - **ModBus 发现**：`host->import_mod_api("ark", "ui_tree", min_ver, &exp)`
 
-### 方法列表（63 项）
+### 方法列表（65 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -977,6 +977,8 @@ typedef struct ArkReplayJudgeEvent {
 | `set_anchor_layout_child` | `bool` | `uint64_t container_handle, uint64_t child_handle, uint8_t anchor, float offset_x, float offset_y` | `ark.ui.set_anchor_layout_child` |
 | `clear_layout` | `bool` | `uint64_t container_handle` | `ark.ui.clear_layout` |
 | `update_layout` | `bool` | `uint64_t container_handle` | `ark.ui.update_layout` |
+| `get_or_create_field_blob` | `void*` | `uint64_t node, const char* owner_mod_id, const char* key, size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy, void* context` | - |
+| `erase_field_blob` | `bool` | `uint64_t node, const char* owner_mod_id, const char* key` | - |
 
 ### `ark_ui_tree_api.h` 结构体定义（5 项）
 
@@ -1094,7 +1096,7 @@ typedef struct ArkAnchorLayoutSpec {
 | :--- | :--- |
 | `ARK_UI_TREE_API_MOD_ID` | `"ark"` |
 | `ARK_UI_TREE_API_NAME` | `"ui_tree"` |
-| `ARK_UI_TREE_API_VERSION` | `0x00010003u` |
+| `ARK_UI_TREE_API_VERSION` | `0x00010004u` |
 
 ---
 

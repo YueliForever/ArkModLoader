@@ -154,6 +154,12 @@ public:
     static RuntimeHost* active_instance() noexcept;
 
 private:
+    void export_shadow_vtable_api();
+    bool can_modify_virtual_calls() const;
+    uint64_t register_shadow_hook(const ArkModContext* ctx, uint64_t node, const char* class_name,
+                                  const char* slot_name, int32_t priority, ArkVCallCallback callback,
+                                  void* user_data, bool whole_class);
+
     void wire_script_and_hot_reload();
     void load_first_party_extensions();
     void sync_capability_graph_to_host();

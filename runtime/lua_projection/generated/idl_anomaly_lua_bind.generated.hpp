@@ -51,10 +51,7 @@ static int lua_anomaly_set_policy(lua_State* L) {
 static int lua_anomaly_on_event(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::AnomalyEvent, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::AnomalyEvent);
     return 0;
 }
 
@@ -95,10 +92,7 @@ static int lua_anomaly_unregister_specialscene(lua_State* L) {
 static int lua_anomaly_on_specialscene_action(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (host) {
-        lua_pushvalue(L, 1);
-        host->subscribe_lua_event(idl::LuaEventSlot::SpecialSceneAction, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));
-    }
+    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::SpecialSceneAction);
     return 0;
 }
 

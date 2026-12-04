@@ -1207,6 +1207,15 @@ def render_luals_meta_from_idl(modules: List[Dict[str, Any]]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def c_api_table_metadata(header: Dict[str, Any], table: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], str]:
+    version = str(table.get("version", header.get("version", "1.0")))
+    if header.get("is_core_header") and not table.get("api_name"):
+        return None, None, version
+    mod_id = str(table.get("mod_id", header.get("mod_id", "ark")))
+    api_name = str(table.get("api_name", header.get("api_name", "")))
+    return mod_id, api_name, version
+
+
 def render_api_reference_from_idl(manifest: Dict[str, Any], modules: List[Dict[str, Any]]) -> str:
     namespaces, root_constants, fn_stabilities, fn_c_equiv = _idl_to_lua_meta(modules)
     sorted_paths = sorted(namespaces.keys(), key=gen_lua_api_docs._ns_sort_key)
@@ -1218,11 +1227,11 @@ def render_api_reference_from_idl(manifest: Dict[str, Any], modules: List[Dict[s
         if not c_api:
             continue
         hdr = c_api["header"]
-        ver = str(c_api.get("version", "1.0"))
-        bus_id = "core" if c_api.get("is_core_header") else f'{c_api.get("mod_id", "ark")}:{c_api.get("api_name", "")}'
         for decl in c_api.get("declarations", []):
             if decl.get("kind") == "api_table":
-                c_tables.append((decl["name"], hdr, bus_id, ver, len(decl.get("methods", []))))
+                mod_id, api_name, version = c_api_table_metadata(c_api, decl)
+                bus_id = f"{mod_id}:{api_name}" if api_name is not None else "core"
+                c_tables.append((decl["name"], hdr, bus_id, version, len(decl.get("methods", []))))
     total_c_fns = sum(t[4] for t in c_tables)
 
     stab_counts = {"stable": 0, "experimental": 0, "deprecated": 0}

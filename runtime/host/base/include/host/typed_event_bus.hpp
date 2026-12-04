@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "ark/core/event_result.hpp"
+
 namespace ark::runtime {
 
 /* Domain-neutral engine frame-phase lifecycle events */
@@ -80,11 +82,14 @@ public:
     static constexpr size_t kFastSlotCapacity = 64u;
 
     using ErasedFn = void (*)();
+    using LegacyInvoke = void (*)(void*, const void*, ErasedFn);
+    using ResultInvoke = ArkEventResult (*)(void*, const void*, ErasedFn);
 
     struct DispatchEntry {
         uint64_t id = 0;
         int32_t priority = 0;
-        void (*invoke)(void*, const void*, ErasedFn) = nullptr;
+        bool intercepts = false;
+        ErasedFn invoke = nullptr;
         void* ctx = nullptr;
         ErasedFn raw_fn = nullptr;
         std::shared_ptr<void> owned_state;
@@ -92,6 +97,7 @@ public:
 
     struct DispatchTable {
         std::vector<DispatchEntry> entries;
+        bool intercepts = false;
     };
 
 private:
@@ -100,18 +106,31 @@ private:
         std::atomic<size_t> count{0};
         std::shared_ptr<const DispatchTable> table;
 
-        size_t publish_erased(const void* event_ptr) const {
-            if (count.load(std::memory_order_acquire) == 0u) return 0u;
+        core::EventDelivery publish_erased(const void* event_ptr) const {
+            if (count.load(std::memory_order_acquire) == 0u) return {};
             std::shared_ptr<const DispatchTable> snap;
             {
                 std::lock_guard lock(mutex);
                 snap = table;
             }
-            if (!snap || snap->entries.empty()) return 0u;
-            for (const auto& entry : snap->entries) {
-                entry.invoke(entry.ctx, event_ptr, entry.raw_fn);
+            if (!snap) return {};
+            if (!snap->intercepts) {
+                for (const auto& entry : snap->entries) {
+                    reinterpret_cast<LegacyInvoke>(entry.invoke)(entry.ctx, event_ptr, entry.raw_fn);
+                }
+                return {snap->entries.size(), ARK_EVENT_PROPAGATE};
             }
-            return snap->entries.size();
+            core::EventDelivery delivery;
+            for (const auto& entry : snap->entries) {
+                if (entry.intercepts) {
+                    const auto result = reinterpret_cast<ResultInvoke>(entry.invoke)(entry.ctx, event_ptr, entry.raw_fn);
+                    if (!delivery.add(result)) break;
+                } else {
+                    reinterpret_cast<LegacyInvoke>(entry.invoke)(entry.ctx, event_ptr, entry.raw_fn);
+                    ++delivery.count;
+                }
+            }
+            return delivery;
         }
     };
 
@@ -144,7 +163,10 @@ public:
             return slot_ ? slot_->count.load(std::memory_order_acquire) : 0u;
         }
         size_t publish(const EventT& event) const {
-            return slot_ ? slot_->publish_erased(&event) : 0u;
+            return publish_v2(event).count;
+        }
+        core::EventDelivery publish_v2(const EventT& event) const {
+            return slot_ ? slot_->publish_erased(&event) : core::EventDelivery{};
         }
 
     private:
@@ -164,13 +186,19 @@ public:
         if (detail::is_empty_callable(callback)) return {};
 
         auto state = std::make_shared<Decayed>(std::forward<Fn>(callback));
-        const auto invoker = [](void* raw_ctx, const void* raw_ev, ErasedFn) {
-            (*static_cast<Decayed*>(raw_ctx))(*static_cast<const EventT*>(raw_ev));
+        constexpr bool intercepts = std::is_same_v<std::invoke_result_t<Decayed&, const EventT&>, ArkEventResult>;
+        using Return = std::conditional_t<intercepts, ArkEventResult, void>;
+        const auto invoker = +[](void* raw_ctx, const void* raw_ev, ErasedFn) -> Return {
+            auto& fn = *static_cast<Decayed*>(raw_ctx);
+            const auto& event = *static_cast<const EventT*>(raw_ev);
+            if constexpr (intercepts) return fn(event);
+            else fn(event);
         };
         const size_t tid = detail::event_type_id<EventT>();
         auto& slot = slot_for(tid);
         const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
-        insert_entry(slot, DispatchEntry{id, priority, invoker, state.get(), nullptr, std::move(state)});
+        insert_entry(slot, DispatchEntry{id, priority, intercepts, reinterpret_cast<ErasedFn>(invoker),
+                                         state.get(), nullptr, std::move(state)});
         return SubscriptionHandle{tid, id};
     }
 
@@ -184,11 +212,12 @@ public:
         const size_t tid = detail::event_type_id<EventT>();
         auto& slot = slot_for(tid);
         const uint64_t id = next_id_.fetch_add(1, std::memory_order_relaxed);
-        const auto invoker = [](void* raw_ctx, const void* raw_ev, ErasedFn erased_fn) {
+        const auto invoker = +[](void* raw_ctx, const void* raw_ev, ErasedFn erased_fn) {
             const auto typed = reinterpret_cast<TypedFn>(erased_fn);
             typed(raw_ctx, *static_cast<const EventT*>(raw_ev));
         };
-        insert_entry(slot, DispatchEntry{id, priority, invoker, ctx, reinterpret_cast<ErasedFn>(fn), {}});
+        insert_entry(slot, DispatchEntry{id, priority, false, reinterpret_cast<ErasedFn>(invoker),
+                                         ctx, reinterpret_cast<ErasedFn>(fn), {}});
         return SubscriptionHandle{tid, id};
     }
 
@@ -206,6 +235,10 @@ public:
             next->entries.end());
         if (next->entries.size() == before) return false;
         const size_t after = next->entries.size();
+        if (next->intercepts) {
+            next->intercepts = std::any_of(next->entries.begin(), next->entries.end(),
+                                           [](const DispatchEntry& entry) { return entry.intercepts; });
+        }
         slot->table = (after == 0u) ? nullptr : std::move(next);
         slot->count.store(after, std::memory_order_release);
         return true;
@@ -213,8 +246,13 @@ public:
 
     template <typename EventT>
     size_t publish(const EventT& event) const {
+        return publish_v2(event).count;
+    }
+
+    template <typename EventT>
+    core::EventDelivery publish_v2(const EventT& event) const {
         const ChannelSlot* slot = find_slot_const(detail::event_type_id<EventT>());
-        return slot ? slot->publish_erased(&event) : 0u;
+        return slot ? slot->publish_erased(&event) : core::EventDelivery{};
     }
 
     template <typename EventT>
@@ -267,6 +305,7 @@ private:
         auto next = slot.table ? std::make_shared<DispatchTable>(*slot.table)
                                : std::make_shared<DispatchTable>();
         const int32_t priority = entry.priority;
+        next->intercepts |= entry.intercepts;
         next->entries.push_back(std::move(entry));
         if (next->entries.size() > 1 && next->entries[next->entries.size() - 2].priority < priority) {
             std::stable_sort(next->entries.begin(), next->entries.end(),

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <new>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -27,6 +28,7 @@
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
 #include "ark_net_api.h"
+#include "ark_ui_tree_api.h"
 
 #if defined(_WIN32)
 #define ARK_SDK_PLUGIN_EXPORT extern "C" __declspec(dllexport)
@@ -94,6 +96,35 @@ struct ApiTraits<ArkNetAPI> {
     static constexpr const char* kName = ARK_NET_API_NAME;
     static constexpr uint32_t kMinVersion = ARK_NET_API_VERSION;
 };
+
+template <>
+struct ApiTraits<ArkDispatchAPI> {
+    static constexpr const char* kModId = "ark";
+    static constexpr const char* kName = "dispatch";
+    static constexpr uint32_t kMinVersion = ARK_DISPATCH_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkShadowVTableAPI> {
+    static constexpr const char* kModId = "ark";
+    static constexpr const char* kName = "shadow_vtable";
+    static constexpr uint32_t kMinVersion = ARK_SHADOW_VTABLE_API_VERSION;
+};
+
+template <>
+struct ApiTraits<ArkEventV2API> {
+    static constexpr const char* kModId = "ark";
+    static constexpr const char* kName = "event_v2";
+    static constexpr uint32_t kMinVersion = ARK_EVENT_V2_API_VERSION;
+};
+
+[[nodiscard]] constexpr uint32_t dispatch_signature_hash(std::string_view signature) noexcept {
+    uint32_t hash = 2166136261u;
+    for (unsigned char byte : signature) {
+        hash = (hash ^ byte) * 16777619u;
+    }
+    return hash;
+}
 
 template <typename Table>
 [[nodiscard]] inline const Table* import_api(const ArkHostAPI* host,
@@ -1140,3 +1171,43 @@ private:
 };
 
 } // namespace ark::sdk
+
+namespace ark {
+
+// The Mod must use a distinct key for each native type. Borrowed pointers are
+// valid on the GL thread until erase, node invalidation, or Mod unload.
+template <typename T>
+class Fields {
+public:
+    Fields(const ArkUiTreeAPI* api, std::string mod_id, std::string key)
+        : api_(api), owner_(std::move(mod_id)), key_(std::move(key)) {}
+
+    [[nodiscard]] T* get_or_create(uint64_t node) const {
+        static_assert(std::is_nothrow_destructible_v<T>);
+        if (!ARK_API_HAS_FIELD(api_, ArkUiTreeAPI, get_or_create_field_blob) ||
+            !api_->get_or_create_field_blob) return nullptr;
+        const auto construct = [](void* storage, void*) -> bool {
+            try {
+                new (storage) T{};
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
+        const auto destroy = [](void* storage) { static_cast<T*>(storage)->~T(); };
+        return static_cast<T*>(api_->get_or_create_field_blob(
+            node, owner_.c_str(), key_.c_str(), sizeof(T), alignof(T), construct, destroy, nullptr));
+    }
+
+    bool erase(uint64_t node) const {
+        return ARK_API_HAS_FIELD(api_, ArkUiTreeAPI, erase_field_blob) && api_->erase_field_blob &&
+               api_->erase_field_blob(node, owner_.c_str(), key_.c_str());
+    }
+
+private:
+    const ArkUiTreeAPI* api_;
+    std::string owner_;
+    std::string key_;
+};
+
+} // namespace ark

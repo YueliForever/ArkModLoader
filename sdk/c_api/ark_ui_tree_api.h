@@ -14,7 +14,10 @@ extern "C" {
 
 #define ARK_UI_TREE_API_MOD_ID "ark"
 #define ARK_UI_TREE_API_NAME "ui_tree"
-#define ARK_UI_TREE_API_VERSION 0x00010003u
+#define ARK_UI_TREE_API_VERSION 0x00010004u
+
+typedef bool (*ArkNodeFieldConstruct)(void* storage, void* context);
+typedef void (*ArkNodeFieldDestroy)(void* storage);
 
 typedef struct ArkUiVisibleRect {
     float origin_x;
@@ -170,6 +173,8 @@ typedef struct ArkUiTreeAPI {
     bool (*set_anchor_layout_child)(uint64_t container_handle, uint64_t child_handle, uint8_t anchor, float offset_x, float offset_y);
     bool (*clear_layout)(uint64_t container_handle);
     bool (*update_layout)(uint64_t container_handle);
+    void* (*get_or_create_field_blob)(uint64_t node, const char* owner_mod_id, const char* key, size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy, void* context);
+    bool (*erase_field_blob)(uint64_t node, const char* owner_mod_id, const char* key);
 } ArkUiTreeAPI;
 
 #ifdef __cplusplus

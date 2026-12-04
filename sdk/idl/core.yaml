@@ -140,6 +140,58 @@ c_api:
       name: ARK_INVALID_SCENE_HANDLE
       value: "((ArkSceneHandle)0u)"
     - kind: enum
+      name: ArkEventResult
+      values:
+        - name: ARK_EVENT_PROPAGATE
+          value: "0"
+        - name: ARK_EVENT_STOP
+          value: "1 << 0"
+        - name: ARK_EVENT_CANCEL_DEFAULT
+          value: "1 << 1"
+        - name: ARK_EVENT_STOP_AND_CANCEL_DEFAULT
+          value: "3"
+    - kind: struct
+      name: ArkVCallFrame
+      fields:
+        - name: gpr
+          type: uint64_t
+          array: "8"
+        - name: fpr
+          type: uint64_t
+          array: "8"
+        - name: indirect_result
+          type: uint64_t
+        - name: return_gpr
+          type: uint64_t
+          array: "2"
+        - name: return_fpr
+          type: uint64_t
+          array: "4"
+    - kind: macro
+      name: ARK_SHADOW_VTABLE_API_VERSION
+      value: "0x00010000u"
+    - kind: callback
+      name: ArkVCallCallback
+      return_type: ArkEventResult
+      params: "ArkVCallFrame* frame, void* user_data"
+    - kind: api_table
+      name: ArkShadowVTableAPI
+      mod_id: ark
+      api_name: shadow_vtable
+      version: "1.0"
+      methods:
+        - name: hook_instance_vslot
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data"
+          doc: "Hook a whitelisted ArkBind member on a live node in Offline Sandbox."
+        - name: hook_class_vslot
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data"
+          doc: "Hook a whitelisted ArkBind member for all tracked objects of the verified class of node."
+        - name: unhook
+          return_type: bool
+          params: "const ArkModContext* ctx, uint64_t handle"
+    - kind: enum
       name: ArkLogLevel
       values:
         - name: ARK_LOG_TRACE
@@ -641,6 +693,71 @@ c_api:
       name: ArkModInitFn
       return_type: bool
       params: "const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out_meta"
+    - kind: macro
+      name: ARK_DISPATCH_API_VERSION
+      value: "0x00010000u"
+    - kind: macro
+      name: ARK_EVENT_V2_API_VERSION
+      value: "0x00010000u"
+    - kind: enum
+      name: ArkDispatchStatus
+      values:
+        - name: ARK_DISPATCH_OK
+          value: "0"
+        - name: ARK_DISPATCH_NOT_FOUND
+          value: "1"
+        - name: ARK_DISPATCH_SIGNATURE_MISMATCH
+          value: "2"
+        - name: ARK_DISPATCH_INVALID_ARGUMENT
+          value: "3"
+        - name: ARK_DISPATCH_HANDLER_ERROR
+          value: "4"
+        - name: ARK_DISPATCH_RECURSION_LIMIT
+          value: "5"
+    - kind: callback
+      name: ArkDispatchReply
+      return_type: bool
+      params: "const char* json, size_t size, void* context"
+    - kind: callback
+      name: ArkDispatchHandler
+      return_type: ArkDispatchStatus
+      params: "const char* json, size_t size, ArkDispatchReply reply, void* reply_context, void* user_data"
+    - kind: api_table
+      name: ArkDispatchAPI
+      mod_id: ark
+      api_name: dispatch
+      version: "1.0"
+      methods:
+        - name: register_handler
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, const char* channel, uint32_t signature_hash, ArkDispatchHandler handler, void* user_data"
+          doc: "Register a synchronous JSON endpoint owned by the caller. A nonzero signature_hash is a 32-bit FNV-1a hash. Channel must start with the caller's Mod ID followed by a colon."
+        - name: unregister_handler
+          return_type: bool
+          params: "const ArkModContext* ctx, uint64_t handle"
+        - name: call
+          return_type: ArkDispatchStatus
+          params: "const ArkModContext* ctx, const char* channel, uint32_t signature_hash, const char* json, size_t size, ArkDispatchReply reply, void* reply_context"
+          doc: "Synchronously call a Mod endpoint with JSON. Input and reply data are borrowed for the duration of each callback."
+    - kind: callback
+      name: ArkModEventV2Callback
+      return_type: ArkEventResult
+      params: "const char* topic, const char* sender, const char* json, void* user_data"
+    - kind: api_table
+      name: ArkEventV2API
+      mod_id: ark
+      api_name: event_v2
+      version: "1.0"
+      methods:
+        - name: subscribe
+          return_type: uint64_t
+          params: "const ArkModContext* ctx, const char* topic, int32_t priority, const char* topic_prefix, ArkModEventV2Callback callback, void* user_data"
+        - name: unsubscribe
+          return_type: bool
+          params: "const ArkModContext* ctx, uint64_t handle"
+        - name: publish
+          return_type: ArkEventResult
+          params: "const ArkModContext* ctx, const char* topic, const char* json"
     - kind: callback
       name: ArkModShutdownFn
       return_type: void
@@ -944,6 +1061,34 @@ lua:
           stability: stable
           auto_gate: false
           c_equiv: ArkHostLifecycleAPI.subscribe_frame_tick
+    - path: dispatch
+      since: "2.1"
+      doc: "Synchronous JSON request and response between Mods"
+      source_files:
+        - runtime/script_host/bindings/lua_bind_json.cpp
+      c_abi_table: ArkDispatchAPI
+      registrations:
+        - id: dispatch
+          source: runtime/script_host/bindings/lua_bind_json.cpp
+      functions:
+        - name: register
+          c_fn: lua_dispatch_register
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          signature: "(channel: string, handler: function, opts?: table) -> boolean"
+          c_equiv: ArkDispatchAPI.register_handler
+        - name: call
+          c_fn: lua_dispatch_call
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          signature: "(channel: string, payload: any, opts?: table) -> any, string?"
+          c_equiv: ArkDispatchAPI.call
     - path: json
       since: "0.6"
       doc: "Safe bounded JSON encoder and decoder"

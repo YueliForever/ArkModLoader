@@ -7,6 +7,7 @@ int lua_ui_register_scroll_rect(lua_State* L);
 int lua_ui_register_drag_rect(lua_State* L);
 int lua_ui_create_button(lua_State* L);
 int lua_ui_create_native_button(lua_State* L);
+int lua_ui_fields(lua_State* L);
 
 [[maybe_unused]] inline void encode_platform_key_event(lua_State* L, const PlatformKeyEvent& value) {
     lua_createtable(L, 0, 6);
@@ -1386,6 +1387,7 @@ static void idl_register_ui(ILuaBindingRegistrar& reg) {
         {"get_bar_progress", lua_ui_get_bar_progress, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"remove", lua_ui_remove, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"is_valid", lua_ui_is_valid, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
+        {"fields", lua_ui_fields, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(node: integer) -> table|nil", "2.1", "Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads.", false, LuaApiStability::Stable},
         {"set_pos", lua_ui_set_pos, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"get_pos", lua_ui_get_pos, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},
         {"set_scale", lua_ui_set_scale, ARK_CAP_HUD_OVERLAY, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.1", nullptr, false, LuaApiStability::Stable},

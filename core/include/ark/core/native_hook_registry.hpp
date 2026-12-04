@@ -13,6 +13,7 @@
 
 #include "ark/core/hal.hpp"
 #include "ark/core/signature_resolver.hpp"
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark_api.h"
 
 namespace ark::core {
@@ -69,6 +70,7 @@ public:
     [[nodiscard]] bool is_inline_hooking_available() const noexcept;
     [[nodiscard]] bool is_vtable_hooking_available() const noexcept;
     [[nodiscard]] bool is_code_patching_available() const noexcept;
+    [[nodiscard]] ShadowVTableManager& shadow_vtables() noexcept { return shadow_vtables_; }
     bool replace_code_words(std::span<const CodeWordChange> changes);
 
     /**
@@ -179,6 +181,7 @@ private:
     IHookBackend* backend_ = nullptr;
     ILogger* logger_ = nullptr;
     std::atomic<bool> inline_enabled_{true};
+    ShadowVTableManager shadow_vtables_;
 
     mutable std::mutex mutex_;
     uint64_t next_handle_ = 1;

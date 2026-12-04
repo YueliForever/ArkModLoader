@@ -143,6 +143,9 @@ public:
     [[nodiscard]] INativeLuaBridge* native_lua_bridge() const noexcept {
         return native_lua_bridge_.load(std::memory_order_acquire);
     }
+    void set_native_mod_cleanup(std::function<void(std::string_view)> cleanup) {
+        native_mod_cleanup_ = std::move(cleanup);
+    }
     void set_native_event_bridge(INativeEventBridge* bridge) noexcept {
         native_event_bridge_.store(bridge, std::memory_order_release);
     }
@@ -208,6 +211,7 @@ private:
         uint32_t capabilities = ARK_CAP_NONE;
         ArkModShutdownFn shutdown = nullptr;
     };
+    std::function<void(std::string_view)> native_mod_cleanup_;
     mutable std::mutex native_mods_mutex_;
     std::vector<NativeMod> native_mods_;
     ServiceInstanceSlot<ArkLoader>::Guard active_slot_guard_;

@@ -33,6 +33,10 @@
           "raw": "ARK_API_MAKE_VERSION(ARK_API_VERSION_MAJOR, ARK_API_VERSION_MINOR)",
           "value": 131072
         },
+        "ARK_DISPATCH_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        },
         "ARK_EVENT_TAG_MOD_UNLOADED": {
           "raw": "0x414D554Cu",
           "value": 1095587148
@@ -49,6 +53,10 @@
           "raw": "\"ark.sandbox_changed\"",
           "value": "ark.sandbox_changed"
         },
+        "ARK_EVENT_V2_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        },
         "ARK_INVALID_LUA_CALLBACK_REF": {
           "raw": "((ArkLuaCallbackRef)0u)",
           "value": null
@@ -60,9 +68,27 @@
         "ARK_INVALID_SCENE_HANDLE": {
           "raw": "((ArkSceneHandle)0u)",
           "value": null
+        },
+        "ARK_SHADOW_VTABLE_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
         }
       },
       "enums": {
+        "ArkAotBridgeKind": [
+          {
+            "name": "ARK_AOT_BRIDGE_NONE",
+            "value": 0
+          },
+          {
+            "name": "ARK_AOT_BRIDGE_MACHO",
+            "value": 1
+          },
+          {
+            "name": "ARK_AOT_BRIDGE_ELF",
+            "value": 2
+          }
+        ],
         "ArkCapabilityFlags": [
           {
             "name": "ARK_CAP_NONE",
@@ -127,6 +153,50 @@
           {
             "name": "ARK_CAP_COMMUNITY_SERVER",
             "value": 16384
+          }
+        ],
+        "ArkDispatchStatus": [
+          {
+            "name": "ARK_DISPATCH_OK",
+            "value": 0
+          },
+          {
+            "name": "ARK_DISPATCH_NOT_FOUND",
+            "value": 1
+          },
+          {
+            "name": "ARK_DISPATCH_SIGNATURE_MISMATCH",
+            "value": 2
+          },
+          {
+            "name": "ARK_DISPATCH_INVALID_ARGUMENT",
+            "value": 3
+          },
+          {
+            "name": "ARK_DISPATCH_HANDLER_ERROR",
+            "value": 4
+          },
+          {
+            "name": "ARK_DISPATCH_RECURSION_LIMIT",
+            "value": 5
+          }
+        ],
+        "ArkEventResult": [
+          {
+            "name": "ARK_EVENT_PROPAGATE",
+            "value": 0
+          },
+          {
+            "name": "ARK_EVENT_STOP",
+            "value": 1
+          },
+          {
+            "name": "ARK_EVENT_CANCEL_DEFAULT",
+            "value": 2
+          },
+          {
+            "name": "ARK_EVENT_STOP_AND_CANCEL_DEFAULT",
+            "value": 3
           }
         ],
         "ArkHookKind": [
@@ -255,6 +325,8 @@
         ]
       },
       "typedefs": {
+        "ArkDispatchHandler": "ArkDispatchStatus (*)(const char*, size_t, ArkDispatchReply, void*, void*)",
+        "ArkDispatchReply": "bool (*)(const char*, size_t, void*)",
         "ArkFrameTickCallback": "void (*)(float, void*)",
         "ArkLuaCallContext": "struct ArkLuaCallContext",
         "ArkLuaCallbackRef": "uint64_t",
@@ -272,14 +344,116 @@
         "ArkModBinaryEventCallback": "void (*)(const ArkModBinaryEvent*, void*)",
         "ArkModBusCallback": "void (*)(const char*, const char*, const char*, void*)",
         "ArkModContext": "struct ArkModContext",
+        "ArkModEventV2Callback": "ArkEventResult (*)(const char*, const char*, const char*, void*)",
         "ArkModInitFn": "bool (*)(const ArkModContext*, const ArkHostAPI*, const ArkModMetadata**)",
         "ArkModShutdownFn": "void (*)(void)",
         "ArkNativeLuaFn": "bool (*)(ArkLuaCallContext*, const char*, const ArkValue*, size_t, void*)",
         "ArkRttiClassVisitor": "bool (*)(const char*, const ArkRttiClassInfo*, void*)",
         "ArkSceneCallback": "void (*)(const ArkSceneEventInfo*, void*)",
-        "ArkSceneHandle": "uint64_t"
+        "ArkSceneHandle": "uint64_t",
+        "ArkVCallCallback": "ArkEventResult (*)(ArkVCallFrame*, void*)"
       },
       "structs": {
+        "ArkAotBridgeStatus": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "kind",
+              "type": "ArkAotBridgeKind"
+            },
+            {
+              "name": "bridge_abi_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "inline_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "gate_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "immediate_count",
+              "type": "uint32_t"
+            }
+          ]
+        },
+        "ArkBindingClassMetadata": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "class_id",
+              "type": "uint32_t"
+            },
+            {
+              "name": "vtable_length",
+              "type": "uint32_t"
+            },
+            {
+              "name": "rtti_name",
+              "type": "const char*"
+            },
+            {
+              "name": "base_rtti_names",
+              "type": "const char* const*"
+            },
+            {
+              "name": "base_count",
+              "type": "size_t"
+            }
+          ]
+        },
+        "ArkDispatchAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "register_handler",
+              "type": "uint64_t (*)(const ArkModContext*, const char*, uint32_t, ArkDispatchHandler, void*)"
+            },
+            {
+              "name": "unregister_handler",
+              "type": "bool (*)(const ArkModContext*, uint64_t)"
+            },
+            {
+              "name": "call",
+              "type": "ArkDispatchStatus (*)(const ArkModContext*, const char*, uint32_t, const char*, size_t, ArkDispatchReply, void*)"
+            }
+          ]
+        },
+        "ArkEventV2API": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "subscribe",
+              "type": "uint64_t (*)(const ArkModContext*, const char*, int32_t, const char*, ArkModEventV2Callback, void*)"
+            },
+            {
+              "name": "unsubscribe",
+              "type": "bool (*)(const ArkModContext*, uint64_t)"
+            },
+            {
+              "name": "publish",
+              "type": "ArkEventResult (*)(const ArkModContext*, const char*, const char*)"
+            }
+          ]
+        },
         "ArkHookResult": {
           "is_api_table": false,
           "fields": [
@@ -653,6 +827,31 @@
             }
           ]
         },
+        "ArkShadowVTableAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "hook_instance_vslot",
+              "type": "uint64_t (*)(const ArkModContext*, uint64_t, const char*, const char*, int32_t, ArkVCallCallback, void*)"
+            },
+            {
+              "name": "hook_class_vslot",
+              "type": "uint64_t (*)(const ArkModContext*, uint64_t, const char*, const char*, int32_t, ArkVCallCallback, void*)"
+            },
+            {
+              "name": "unhook",
+              "type": "bool (*)(const ArkModContext*, uint64_t)"
+            }
+          ]
+        },
         "ArkStringView": {
           "is_api_table": false,
           "fields": [
@@ -663,6 +862,31 @@
             {
               "name": "length",
               "type": "size_t"
+            }
+          ]
+        },
+        "ArkVCallFrame": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "gpr",
+              "type": "uint64_t[8]"
+            },
+            {
+              "name": "fpr",
+              "type": "uint64_t[8]"
+            },
+            {
+              "name": "indirect_result",
+              "type": "uint64_t"
+            },
+            {
+              "name": "return_gpr",
+              "type": "uint64_t[2]"
+            },
+            {
+              "name": "return_fpr",
+              "type": "uint64_t[4]"
             }
           ]
         },
@@ -872,12 +1096,14 @@
           "value": "chart_pipeline"
         },
         "ARK_CHART_PIPELINE_API_VERSION": {
-          "raw": "((1u << 16) | 0u)",
-          "value": 65536
+          "raw": "((1u << 16) | 1u)",
+          "value": 65537
         }
       },
       "enums": {},
       "typedefs": {
+        "ArkAffPreprocessFn": "bool (*)(const char*, size_t, ArkAffWriteFn, void*, void*)",
+        "ArkAffWriteFn": "bool (*)(const char*, size_t, void*)",
         "ArkChartLifetimeFn": "void (*)(void*, void*)",
         "ArkLogicPostBuildFn": "void (*)(void*, void*, uint32_t, void*)",
         "ArkLogicPreBuildFn": "void (*)(void*, void*, uint32_t, void*)",
@@ -885,6 +1111,7 @@
         "ArkNativeNoteParserFn": "void* (*)(void*, const char*, const ArkTokenStreamOps*, void*)",
         "ArkNoteOpacityFn": "float (*)(void*, int32_t, uint8_t, void*)",
         "ArkRenderArcTapBuiltFn": "void (*)(void*, void*, void*, void*)",
+        "ArkSkyRangesFn": "size_t (*)(const char*, int32_t, ArkChartTimeRange*, size_t, void*)",
         "ArkTimingGroupAttrFn": "void (*)(void*, int32_t, const char*, ArkTimingGroupProps*, void*)"
       },
       "structs": {
@@ -986,6 +1213,27 @@
             {
               "name": "destroy_synthetic_ast",
               "type": "void (*)(void*)"
+            },
+            {
+              "name": "register_aff_preprocessor",
+              "type": "uint64_t (*)(const char*, int32_t, ArkAffPreprocessFn, void*)"
+            },
+            {
+              "name": "register_sky_ranges",
+              "type": "uint64_t (*)(const char*, ArkSkyRangesFn, void*)"
+            }
+          ]
+        },
+        "ArkChartTimeRange": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "start_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "end_ms",
+              "type": "int32_t"
             }
           ]
         },
@@ -1090,6 +1338,112 @@
         }
       }
     },
+    "ark_diagnostics_api.h": {
+      "macros": {
+        "ARK_DIAGNOSTICS_API_MOD_ID": {
+          "raw": "\"ark\"",
+          "value": "ark"
+        },
+        "ARK_DIAGNOSTICS_API_NAME": {
+          "raw": "\"diagnostics\"",
+          "value": "diagnostics"
+        },
+        "ARK_DIAGNOSTICS_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        }
+      },
+      "enums": {},
+      "typedefs": {},
+      "structs": {
+        "ArkDiagnosticsAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "get_status",
+              "type": "bool (*)(ArkDiagnosticsStatus*)"
+            },
+            {
+              "name": "record_section",
+              "type": "bool (*)(const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "export_logs",
+              "type": "bool (*)(char*, size_t, char*, size_t)"
+            },
+            {
+              "name": "configure_uploader",
+              "type": "bool (*)(const char*, const char*, bool, char*, size_t)"
+            },
+            {
+              "name": "trigger_upload_now",
+              "type": "bool (*)(char*, size_t)"
+            },
+            {
+              "name": "queue_crash_report",
+              "type": "bool (*)(const char*, char*, size_t, char*, size_t)"
+            }
+          ]
+        },
+        "ArkDiagnosticsStatus": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "pending_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "auto_upload",
+              "type": "uint8_t"
+            },
+            {
+              "name": "previous_crash_detected",
+              "type": "uint8_t"
+            },
+            {
+              "name": "safe_mode",
+              "type": "uint8_t"
+            },
+            {
+              "name": "upload_in_flight",
+              "type": "uint8_t"
+            },
+            {
+              "name": "session_id",
+              "type": "char[40]"
+            },
+            {
+              "name": "previous_session_id",
+              "type": "char[40]"
+            },
+            {
+              "name": "server_url",
+              "type": "char[256]"
+            },
+            {
+              "name": "upload_state",
+              "type": "char[256]"
+            },
+            {
+              "name": "last_export_path",
+              "type": "char[512]"
+            }
+          ]
+        }
+      }
+    },
     "ark_gameplay_api.h": {
       "macros": {
         "ARK_GAMEPLAY_API_MOD_ID": {
@@ -1101,8 +1455,8 @@
           "value": "gameplay"
         },
         "ARK_GAMEPLAY_API_VERSION": {
-          "raw": "0x00010004u",
-          "value": 65540
+          "raw": "0x00010005u",
+          "value": 65541
         },
         "ARK_GAMEPLAY_TAG_ACTIVE_ENTER": {
           "raw": "0x41474145u",
@@ -1285,6 +1639,18 @@
             {
               "name": "set_judgement_suppressed",
               "type": "bool (*)(bool, bool, bool)"
+            },
+            {
+              "name": "get_gauge_context",
+              "type": "bool (*)(ArkGameplayGaugeContext*)"
+            },
+            {
+              "name": "set_next_launch_gauge_override",
+              "type": "bool (*)(const ArkGameplayGaugeContext*)"
+            },
+            {
+              "name": "clear_gauge_override",
+              "type": "void (*)(void)"
             }
           ]
         },
@@ -1369,6 +1735,43 @@
             {
               "name": "snapshot",
               "type": "ArkGameplaySnapshot"
+            }
+          ]
+        },
+        "ArkGameplayGaugeContext": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "partner_id",
+              "type": "int32_t"
+            },
+            {
+              "name": "scene_gauge_type",
+              "type": "int32_t"
+            },
+            {
+              "name": "effective_gauge_type",
+              "type": "int32_t"
+            },
+            {
+              "name": "gauge_visual",
+              "type": "int32_t"
+            },
+            {
+              "name": "skill_sealed",
+              "type": "int8_t"
+            },
+            {
+              "name": "skill_active",
+              "type": "int8_t"
+            },
+            {
+              "name": "valid",
+              "type": "uint8_t"
+            },
+            {
+              "name": "_pad0",
+              "type": "uint8_t"
             }
           ]
         },
@@ -2590,8 +2993,8 @@
           "value": "binding"
         },
         "ARK_HOST_BINDING_API_VERSION": {
-          "raw": "0x00010000u",
-          "value": 65536
+          "raw": "0x00010001u",
+          "value": 65537
         }
       },
       "enums": {},
@@ -2635,6 +3038,51 @@
             {
               "name": "restore_code_patch",
               "type": "bool (*)(const ArkModContext*, const char*)"
+            },
+            {
+              "name": "query_class_metadata",
+              "type": "bool (*)(const ArkModContext*, const char*, ArkBindingClassMetadata*)"
+            }
+          ]
+        }
+      }
+    },
+    "ark_host_binding_meta_api.h": {
+      "macros": {
+        "ARK_HOST_BINDING_META_API_MOD_ID": {
+          "raw": "\"ark\"",
+          "value": "ark"
+        },
+        "ARK_HOST_BINDING_META_API_NAME": {
+          "raw": "\"binding_meta\"",
+          "value": "binding_meta"
+        },
+        "ARK_HOST_BINDING_META_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        }
+      },
+      "enums": {},
+      "typedefs": {},
+      "structs": {
+        "ArkHostBindingMetaAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "get_aot_bridge_status",
+              "type": "bool (*)(ArkAotBridgeStatus*)"
+            },
+            {
+              "name": "query_class_metadata",
+              "type": "bool (*)(const ArkModContext*, const char*, ArkBindingClassMetadata*)"
             }
           ]
         }
@@ -2651,8 +3099,8 @@
           "value": "hook"
         },
         "ARK_HOST_HOOK_API_VERSION": {
-          "raw": "0x00010000u",
-          "value": 65536
+          "raw": "0x00010001u",
+          "value": 65537
         }
       },
       "enums": {},
@@ -2728,6 +3176,10 @@
             {
               "name": "is_code_patching_available",
               "type": "bool (*)(void)"
+            },
+            {
+              "name": "get_aot_bridge_status",
+              "type": "bool (*)(ArkAotBridgeStatus*)"
             }
           ]
         }
@@ -3119,8 +3571,8 @@
           "value": "input_pipeline"
         },
         "ARK_INPUT_PIPELINE_API_VERSION": {
-          "raw": "((1u << 16) | 1u)",
-          "value": 65537
+          "raw": "((1u << 16) | 2u)",
+          "value": 65538
         }
       },
       "enums": {},
@@ -3352,6 +3804,63 @@
             {
               "name": "set_game_input_blocked",
               "type": "bool (*)(const char*, bool, bool)"
+            },
+            {
+              "name": "start_replay_playback",
+              "type": "bool (*)(const char*, const ArkReplayJudgeEvent*, size_t, int32_t)"
+            },
+            {
+              "name": "seek_replay_playback",
+              "type": "bool (*)(const char*, int32_t)"
+            },
+            {
+              "name": "stop_replay_playback",
+              "type": "bool (*)(const char*)"
+            }
+          ]
+        },
+        "ArkReplayJudgeEvent": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "time_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "note_time_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "delta_ms",
+              "type": "int32_t"
+            },
+            {
+              "name": "judge_type",
+              "type": "int32_t"
+            },
+            {
+              "name": "early_late",
+              "type": "int32_t"
+            },
+            {
+              "name": "note_kind",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint8_t[3]"
+            },
+            {
+              "name": "lane",
+              "type": "int32_t"
+            },
+            {
+              "name": "x",
+              "type": "float"
+            },
+            {
+              "name": "y",
+              "type": "float"
             }
           ]
         },
@@ -4728,14 +5237,16 @@
           "value": "platform_bridge"
         },
         "ARK_PLATFORM_BRIDGE_API_VERSION": {
-          "raw": "0x00010002u",
-          "value": 65538
+          "raw": "0x00010004u",
+          "value": 65540
         }
       },
       "enums": {},
       "typedefs": {
         "ArkDialogResultFn": "void (*)(uint64_t, int32_t, const char*, void*)",
         "ArkImageResultFn": "void (*)(uint64_t, int32_t, int32_t, int32_t, uint64_t, const char*, void*)",
+        "ArkPackageUpdateProgressFn": "void (*)(uint64_t, uint32_t, const char*, void*)",
+        "ArkPackageUpdateResultFn": "void (*)(uint64_t, int32_t, const char*, const char*, void*)",
         "ArkPickerResultFn": "void (*)(uint64_t, int32_t, const char*, const char*, void*)"
       },
       "structs": {
@@ -4798,6 +5309,79 @@
             {
               "name": "reserved",
               "type": "uint8_t[7]"
+            }
+          ]
+        },
+        "ArkHostAppInfo": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "reserved0",
+              "type": "uint32_t"
+            },
+            {
+              "name": "pid",
+              "type": "int64_t"
+            },
+            {
+              "name": "available_storage_bytes",
+              "type": "uint64_t"
+            },
+            {
+              "name": "can_request_package_installs",
+              "type": "uint8_t"
+            },
+            {
+              "name": "has_static_bridge",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved1",
+              "type": "uint8_t[6]"
+            },
+            {
+              "name": "platform",
+              "type": "char[32]"
+            },
+            {
+              "name": "arch",
+              "type": "char[32]"
+            },
+            {
+              "name": "package_id",
+              "type": "char[128]"
+            },
+            {
+              "name": "original_bundle_id",
+              "type": "char[128]"
+            },
+            {
+              "name": "app_version",
+              "type": "char[64]"
+            },
+            {
+              "name": "app_build",
+              "type": "char[64]"
+            },
+            {
+              "name": "source_path",
+              "type": "char[512]"
+            },
+            {
+              "name": "signing_cert_sha256",
+              "type": "char[65]"
+            },
+            {
+              "name": "reserved2",
+              "type": "uint8_t[7]"
+            },
+            {
+              "name": "data_root",
+              "type": "char[512]"
             }
           ]
         },
@@ -4973,6 +5557,38 @@
             {
               "name": "render_placeholder_cover",
               "type": "uint64_t (*)(const char*, const ArkPlaceholderCoverSpec*, ArkImageResultFn, void*)"
+            },
+            {
+              "name": "ed25519_verify_hex",
+              "type": "int32_t (*)(const char*, const char*, size_t, const char*)"
+            },
+            {
+              "name": "get_host_app_info",
+              "type": "int32_t (*)(ArkHostAppInfo*)"
+            },
+            {
+              "name": "copy_text_to_clipboard",
+              "type": "int32_t (*)(const char*, size_t, char*, size_t)"
+            },
+            {
+              "name": "share_file",
+              "type": "int32_t (*)(const char*, const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "open_url",
+              "type": "int32_t (*)(const char*, char*, size_t)"
+            },
+            {
+              "name": "collect_platform_diagnostics",
+              "type": "int32_t (*)(const char*, int64_t, int64_t, int64_t, int32_t*, char*, size_t)"
+            },
+            {
+              "name": "repackage_and_install_update",
+              "type": "uint64_t (*)(const char*, const char*, ArkPackageUpdateProgressFn, ArkPackageUpdateResultFn, void*)"
+            },
+            {
+              "name": "get_safe_area_insets",
+              "type": "int32_t (*)(ArkSafeAreaInsets*)"
             }
           ]
         },
@@ -4998,6 +5614,27 @@
             {
               "name": "staging_root",
               "type": "char[256]"
+            }
+          ]
+        },
+        "ArkSafeAreaInsets": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "top",
+              "type": "float"
+            },
+            {
+              "name": "bottom",
+              "type": "float"
+            },
+            {
+              "name": "left",
+              "type": "float"
+            },
+            {
+              "name": "right",
+              "type": "float"
             }
           ]
         }
@@ -5265,8 +5902,8 @@
           "value": "runtime_services"
         },
         "ARK_RUNTIME_SERVICES_API_VERSION": {
-          "raw": "0x00010004u",
-          "value": 65540
+          "raw": "0x00010006u",
+          "value": 65542
         }
       },
       "enums": {},
@@ -5279,6 +5916,55 @@
         "ArkVoidCallback": "void (*)(void*)"
       },
       "structs": {
+        "ArkCrashStatusSnapshot": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "consecutive_crashes",
+              "type": "int32_t"
+            },
+            {
+              "name": "last_crash_signal",
+              "type": "int32_t"
+            },
+            {
+              "name": "quarantined_count",
+              "type": "uint32_t"
+            },
+            {
+              "name": "safe_mode",
+              "type": "uint8_t"
+            },
+            {
+              "name": "safe_mode_exit_scheduled",
+              "type": "uint8_t"
+            },
+            {
+              "name": "targeted_quarantine_applied",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint8_t[5]"
+            },
+            {
+              "name": "last_culprit_mod",
+              "type": "char[128]"
+            },
+            {
+              "name": "last_crash_phase",
+              "type": "char[64]"
+            },
+            {
+              "name": "safe_mode_reason",
+              "type": "char[256]"
+            }
+          ]
+        },
         "ArkLocalCustomSongInfo": {
           "is_api_table": false,
           "fields": [
@@ -5552,6 +6238,34 @@
             {
               "name": "audio_set_bgm_source_override",
               "type": "bool (*)(const char*, const char*, int32_t, float, const char*)"
+            },
+            {
+              "name": "manager_get_crash_status",
+              "type": "bool (*)(ArkCrashStatusSnapshot*)"
+            },
+            {
+              "name": "manager_install_profile_package",
+              "type": "bool (*)(const char*, char*, size_t)"
+            },
+            {
+              "name": "manager_import_mod_archive",
+              "type": "bool (*)(const char*, const char*, uint32_t*, char*, size_t)"
+            },
+            {
+              "name": "manager_reload_all",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "settings_ui_refresh",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "settings_ui_go_back",
+              "type": "bool (*)(void)"
+            },
+            {
+              "name": "settings_ui_close",
+              "type": "bool (*)(void)"
             }
           ]
         }
@@ -5729,17 +6443,113 @@
           "value": "ui_tree"
         },
         "ARK_UI_TREE_API_VERSION": {
-          "raw": "0x00010002u",
-          "value": 65538
+          "raw": "0x00010004u",
+          "value": 65540
         }
       },
       "enums": {},
       "typedefs": {
         "ArkCsbLoadCallback": "void (*)(const char*, void*, void*)",
+        "ArkNodeFieldConstruct": "bool (*)(void*, void*)",
+        "ArkNodeFieldDestroy": "void (*)(void*)",
         "ArkTweenCompleteFn": "void (*)(void*)",
         "ArkUiButtonClickFn": "void (*)(void*)"
       },
       "structs": {
+        "ArkAnchorLayoutSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "default_anchor",
+              "type": "uint8_t"
+            },
+            {
+              "name": "flags",
+              "type": "uint8_t"
+            },
+            {
+              "name": "reserved",
+              "type": "uint8_t[2]"
+            },
+            {
+              "name": "margin_top",
+              "type": "float"
+            },
+            {
+              "name": "margin_bottom",
+              "type": "float"
+            },
+            {
+              "name": "margin_left",
+              "type": "float"
+            },
+            {
+              "name": "margin_right",
+              "type": "float"
+            }
+          ]
+        },
+        "ArkAxisLayoutSpec": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "axis",
+              "type": "uint8_t"
+            },
+            {
+              "name": "main_align",
+              "type": "uint8_t"
+            },
+            {
+              "name": "cross_align",
+              "type": "uint8_t"
+            },
+            {
+              "name": "flags",
+              "type": "uint8_t"
+            },
+            {
+              "name": "gap",
+              "type": "float"
+            },
+            {
+              "name": "padding_left",
+              "type": "float"
+            },
+            {
+              "name": "padding_right",
+              "type": "float"
+            },
+            {
+              "name": "padding_top",
+              "type": "float"
+            },
+            {
+              "name": "padding_bottom",
+              "type": "float"
+            },
+            {
+              "name": "max_main_extent",
+              "type": "float"
+            },
+            {
+              "name": "default_child_w",
+              "type": "float"
+            },
+            {
+              "name": "default_child_h",
+              "type": "float"
+            }
+          ]
+        },
         "ArkTweenHandleSpec": {
           "is_api_table": false,
           "fields": [
@@ -6152,6 +6962,46 @@
             {
               "name": "fx_move",
               "type": "uint64_t (*)(uint64_t, float, float, float, uint32_t)"
+            },
+            {
+              "name": "get_by_id",
+              "type": "uint64_t (*)(const char*, uint64_t)"
+            },
+            {
+              "name": "set_node_id",
+              "type": "bool (*)(uint64_t, const char*)"
+            },
+            {
+              "name": "get_node_id",
+              "type": "size_t (*)(uint64_t, char*, size_t)"
+            },
+            {
+              "name": "set_axis_layout",
+              "type": "bool (*)(uint64_t, const ArkAxisLayoutSpec*)"
+            },
+            {
+              "name": "set_anchor_layout",
+              "type": "bool (*)(uint64_t, const ArkAnchorLayoutSpec*)"
+            },
+            {
+              "name": "set_anchor_layout_child",
+              "type": "bool (*)(uint64_t, uint64_t, uint8_t, float, float)"
+            },
+            {
+              "name": "clear_layout",
+              "type": "bool (*)(uint64_t)"
+            },
+            {
+              "name": "update_layout",
+              "type": "bool (*)(uint64_t)"
+            },
+            {
+              "name": "get_or_create_field_blob",
+              "type": "void* (*)(uint64_t, const char*, const char*, size_t, size_t, ArkNodeFieldConstruct, ArkNodeFieldDestroy, void*)"
+            },
+            {
+              "name": "erase_field_blob",
+              "type": "bool (*)(uint64_t, const char*, const char*)"
             }
           ]
         },
@@ -6173,6 +7023,140 @@
             {
               "name": "height",
               "type": "float"
+            }
+          ]
+        }
+      }
+    },
+    "ark_updater_api.h": {
+      "macros": {
+        "ARK_UPDATER_API_MOD_ID": {
+          "raw": "\"ark\"",
+          "value": "ark"
+        },
+        "ARK_UPDATER_API_NAME": {
+          "raw": "\"updater\"",
+          "value": "updater"
+        },
+        "ARK_UPDATER_API_VERSION": {
+          "raw": "0x00010000u",
+          "value": 65536
+        }
+      },
+      "enums": {},
+      "typedefs": {},
+      "structs": {
+        "ArkUpdaterAPI": {
+          "is_api_table": true,
+          "fields": [
+            {
+              "name": "api_version",
+              "type": "uint32_t"
+            },
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "get_status",
+              "type": "bool (*)(ArkUpdaterStatus*)"
+            },
+            {
+              "name": "configure",
+              "type": "bool (*)(const char*, const char*, const char*, const char*, char*, size_t)"
+            },
+            {
+              "name": "configure_android_signing",
+              "type": "bool (*)(const char*, const char*, const char*, bool, char*, size_t)"
+            },
+            {
+              "name": "check_for_updates",
+              "type": "bool (*)(char*, size_t)"
+            },
+            {
+              "name": "verify_manifest_blob",
+              "type": "bool (*)(const char*, size_t, const char*, char*, size_t)"
+            },
+            {
+              "name": "apply_update",
+              "type": "bool (*)(bool, char*, size_t)"
+            },
+            {
+              "name": "cleanup_temp_packages",
+              "type": "uint32_t (*)(void)"
+            }
+          ]
+        },
+        "ArkUpdaterStatus": {
+          "is_api_table": false,
+          "fields": [
+            {
+              "name": "struct_size",
+              "type": "uint32_t"
+            },
+            {
+              "name": "progress_percent",
+              "type": "uint32_t"
+            },
+            {
+              "name": "current_version_code",
+              "type": "uint32_t"
+            },
+            {
+              "name": "available_version_code",
+              "type": "uint32_t"
+            },
+            {
+              "name": "update_available",
+              "type": "uint8_t"
+            },
+            {
+              "name": "busy",
+              "type": "uint8_t"
+            },
+            {
+              "name": "requires_native_repack",
+              "type": "uint8_t"
+            },
+            {
+              "name": "safe_mode",
+              "type": "uint8_t"
+            },
+            {
+              "name": "state",
+              "type": "char[64]"
+            },
+            {
+              "name": "platform",
+              "type": "char[32]"
+            },
+            {
+              "name": "current_version",
+              "type": "char[64]"
+            },
+            {
+              "name": "available_version",
+              "type": "char[64]"
+            },
+            {
+              "name": "manifest_url",
+              "type": "char[256]"
+            },
+            {
+              "name": "mirror_url",
+              "type": "char[256]"
+            },
+            {
+              "name": "ios_handoff",
+              "type": "char[32]"
+            },
+            {
+              "name": "last_message",
+              "type": "char[512]"
+            },
+            {
+              "name": "last_output_path",
+              "type": "char[512]"
             }
           ]
         }

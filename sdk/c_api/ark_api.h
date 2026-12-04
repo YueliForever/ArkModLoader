@@ -26,6 +26,34 @@ typedef uint64_t ArkSceneHandle;
 
 #define ARK_INVALID_SCENE_HANDLE ((ArkSceneHandle)0u)
 
+typedef enum ArkEventResult {
+    ARK_EVENT_PROPAGATE = 0,
+    ARK_EVENT_STOP = 1 << 0,
+    ARK_EVENT_CANCEL_DEFAULT = 1 << 1,
+    ARK_EVENT_STOP_AND_CANCEL_DEFAULT = 3
+} ArkEventResult;
+
+typedef struct ArkVCallFrame {
+    uint64_t gpr[8];
+    uint64_t fpr[8];
+    uint64_t indirect_result;
+    uint64_t return_gpr[2];
+    uint64_t return_fpr[4];
+} ArkVCallFrame;
+
+#define ARK_SHADOW_VTABLE_API_VERSION 0x00010000u
+
+typedef ArkEventResult (*ArkVCallCallback)(ArkVCallFrame* frame, void* user_data);
+
+typedef struct ArkShadowVTableAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    uint64_t (*hook_instance_vslot)(const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data);
+    uint64_t (*hook_class_vslot)(const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data);
+    bool (*unhook)(const ArkModContext* ctx, uint64_t handle);
+} ArkShadowVTableAPI;
+
 typedef enum ArkLogLevel {
     ARK_LOG_TRACE = 0,
     ARK_LOG_DEBUG = 1,
@@ -297,6 +325,42 @@ typedef struct ArkHostAPI {
 
 typedef uint32_t (*ArkModApiVersionFn)(void);
 typedef bool (*ArkModInitFn)(const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out_meta);
+
+#define ARK_DISPATCH_API_VERSION 0x00010000u
+#define ARK_EVENT_V2_API_VERSION 0x00010000u
+
+typedef enum ArkDispatchStatus {
+    ARK_DISPATCH_OK = 0,
+    ARK_DISPATCH_NOT_FOUND = 1,
+    ARK_DISPATCH_SIGNATURE_MISMATCH = 2,
+    ARK_DISPATCH_INVALID_ARGUMENT = 3,
+    ARK_DISPATCH_HANDLER_ERROR = 4,
+    ARK_DISPATCH_RECURSION_LIMIT = 5
+} ArkDispatchStatus;
+
+typedef bool (*ArkDispatchReply)(const char* json, size_t size, void* context);
+typedef ArkDispatchStatus (*ArkDispatchHandler)(const char* json, size_t size, ArkDispatchReply reply, void* reply_context, void* user_data);
+
+typedef struct ArkDispatchAPI {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    uint64_t (*register_handler)(const ArkModContext* ctx, const char* channel, uint32_t signature_hash, ArkDispatchHandler handler, void* user_data);
+    bool (*unregister_handler)(const ArkModContext* ctx, uint64_t handle);
+    ArkDispatchStatus (*call)(const ArkModContext* ctx, const char* channel, uint32_t signature_hash, const char* json, size_t size, ArkDispatchReply reply, void* reply_context);
+} ArkDispatchAPI;
+
+typedef ArkEventResult (*ArkModEventV2Callback)(const char* topic, const char* sender, const char* json, void* user_data);
+
+typedef struct ArkEventV2API {
+    uint32_t api_version;
+    uint32_t struct_size;
+
+    uint64_t (*subscribe)(const ArkModContext* ctx, const char* topic, int32_t priority, const char* topic_prefix, ArkModEventV2Callback callback, void* user_data);
+    bool (*unsubscribe)(const ArkModContext* ctx, uint64_t handle);
+    ArkEventResult (*publish)(const ArkModContext* ctx, const char* topic, const char* json);
+} ArkEventV2API;
+
 typedef void (*ArkModShutdownFn)(void);
 
 #ifdef __cplusplus

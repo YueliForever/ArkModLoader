@@ -483,7 +483,7 @@ size_t NativeHookRegistry::unregister_mod(std::string_view owner_mod_id) {
             }
         }
     }
-    size_t removed = 0;
+    size_t removed = shadow_vtables_.unregister_mod(owner_mod_id);
     for (uint64_t h : to_remove) {
         if (unhook(h)) ++removed;
     }
@@ -496,6 +496,7 @@ size_t NativeHookRegistry::unregister_mod(std::string_view owner_mod_id) {
 }
 
 void NativeHookRegistry::shutdown_all() {
+    shadow_vtables_.clear();
     std::lock_guard lock(mutex_);
     for (auto& [key, chain] : vtable_chains_) {
         (void)key;

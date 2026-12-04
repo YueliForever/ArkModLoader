@@ -129,6 +129,12 @@ void LuaModInteropRegistry::prune_mod(lua_State* L,
         }
     }
 
+    std::erase_if(dispatch_registrations_, [&](const DispatchRegistration& endpoint) {
+        if (endpoint.owner != mod_id) return false;
+        if (mod_bus) mod_bus->unregister_dispatch(endpoint.handle, endpoint.owner);
+        return true;
+    });
+
     mod_event_subs_.erase(
         std::remove_if(mod_event_subs_.begin(), mod_event_subs_.end(),
                        [&](const ModBusLuaSub& s) {
@@ -154,6 +160,12 @@ void LuaModInteropRegistry::clear_all(core::ModBus* mod_bus) {
             }
         }
     }
+    if (mod_bus) {
+        for (const auto& endpoint : dispatch_registrations_) {
+            mod_bus->unregister_dispatch(endpoint.handle, endpoint.owner);
+        }
+    }
+    dispatch_registrations_.clear();
     mod_event_subs_.clear();
     exported_lua_apis_.clear();
 }

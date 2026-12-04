@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: ui_tree
-  version: "1.3"
+  version: "1.4"
   declarations:
     - kind: macro
       name: ARK_UI_TREE_API_MOD_ID
@@ -23,7 +23,15 @@ c_api:
       value: "\"ui_tree\""
     - kind: macro
       name: ARK_UI_TREE_API_VERSION
-      value: "0x00010003u"
+      value: "0x00010004u"
+    - kind: callback
+      name: ArkNodeFieldConstruct
+      return_type: bool
+      params: "void* storage, void* context"
+    - kind: callback
+      name: ArkNodeFieldDestroy
+      return_type: void
+      params: "void* storage"
     - kind: struct
       name: ArkUiVisibleRect
       fields:
@@ -422,6 +430,14 @@ c_api:
           return_type: bool
           params: "uint64_t container_handle"
           lua_equiv: ark.ui.update_layout
+        - name: get_or_create_field_blob
+          return_type: "void*"
+          params: "uint64_t node, const char* owner_mod_id, const char* key, size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy, void* context"
+          doc: "GL-thread node-local storage. The key identifies one native type per Mod. Successful construction is paired with destruction at node invalidation or Mod unload."
+        - name: erase_field_blob
+          return_type: bool
+          params: "uint64_t node, const char* owner_mod_id, const char* key"
+          doc: "GL-thread removal of an existing native field."
 lua:
   codecs:
     encoders:
@@ -1111,6 +1127,17 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
           c_equiv: ArkUiTreeAPI.is_handle_valid
+        - name: fields
+          c_fn: lua_ui_fields
+          capability: ARK_CAP_HUD_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "2.1"
+          stability: stable
+          auto_gate: false
+          source_file: runtime/lua_projection/ui_fx_lua_bind.cpp
+          signature: "(node: integer) -> table|nil"
+          doc: "Get the calling Mod's state table for a live node handle. The host releases its reference when the node is invalidated or the Mod unloads."
         - name: set_pos
           bind:
             service: IUiBridgePort

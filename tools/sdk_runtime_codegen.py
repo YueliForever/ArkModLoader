@@ -938,10 +938,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
             f"static int {callback}(lua_State* L) {{",
             "    auto* host = lua_bind::get_host(L);",
             "    luaL_checktype(L, 1, LUA_TFUNCTION);",
-            "    if (host) {",
-            "        lua_pushvalue(L, 1);",
-            f"        host->subscribe_lua_event(idl::LuaEventSlot::{slot}, luaL_ref(L, LUA_REGISTRYINDEX), lua_bind::caller_mod_id(L));",
-            "    }",
+            f"    if (host) lua_bind::subscribe_host_event(L, *host, idl::LuaEventSlot::{slot});",
             "    return 0;", "}", "",
         ]
     service = binding.get("service")

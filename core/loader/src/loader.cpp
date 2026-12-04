@@ -70,6 +70,7 @@ void ArkLoader::cleanup_mod_resources(uint64_t owner_id,
     if (auto* ev_bridge = native_event_bridge_.load(std::memory_order_acquire)) {
         ev_bridge->remove_subscriptions_for_owner(owner_id);
     }
+    if (native_mod_cleanup_) native_mod_cleanup_(mod_id);
     code_patches_.release_for_mod(mod_id);
     vfs_.unmount_mod(mod_id);
     for (const auto& scoped : scoped_vfs_owners) {

@@ -2,14 +2,20 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.0.0-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.0.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、786 个函数、16 个根常量
-- **原生 C-ABI（`v2.0`）**：26 张接口表、464 个 C 函数、108 个结构体、16 个枚举
+::: warning 内部测试版说明（`2.1.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.1.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：47 个命名空间、789 个函数、16 个根常量
+- **原生 C-ABI（`v2.0`）**：29 张接口表、475 个 C 函数、127 个结构体、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.1.0-alpha 节点字段、Event v2 与 Dispatch
+
+- `ark.ui.fields(node)` 为每个 Mod 提供与节点生命周期绑定的 Lua 表。C++20 SDK 提供 `ark::Fields<T>`。
+- `ark.events` 支持优先级、事件字段过滤与传播控制。`ark.dispatch` 与 `ArkDispatchAPI` 支持原生和 Lua Mod 之间的同步 JSON 请求。
+- `ArkShadowVTableAPI` 提供离线沙箱中 ArkBind 白名单虚方法的实例与类级挂钩。
 
 ### 2.0.0-alpha 双端 AOT 静态桥接 ABI v2、ArkBind / Schema v3 与只读元数据导出
 
@@ -86,7 +92,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.0.0-alpha"
+local ver = ark.get_version()         -- "2.1.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

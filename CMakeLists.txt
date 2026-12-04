@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.0.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.1.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -153,6 +153,8 @@ add_library(ark_fabric STATIC
     core/src/crash_breadcrumb.cpp
     core/src/crypto.cpp
     core/src/hook_chain.cpp
+    core/src/shadow_vtable_manager.cpp
+    core/src/vcall_dispatcher.cpp
     core/src/manifest.cpp
     core/src/mod_bus.cpp
     core/src/native_hook_registry.cpp
@@ -161,6 +163,11 @@ add_library(ark_fabric STATIC
     core/src/trace_marker.cpp
     core/src/vfs.cpp
 )
+
+if(ANDROID OR IOS)
+    enable_language(ASM)
+    target_sources(ark_fabric PRIVATE core/src/arm64_vcall_thunk.S)
+endif()
 
 target_include_directories(ark_fabric
     PUBLIC
@@ -596,6 +603,9 @@ endif()
 if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK_EXT_PLAY)
     ark_add_test_suite(ark_test_core_hooks
         tests/test_hooks.cpp
+    )
+    ark_add_test_suite(ark_test_shadow_vtable_and_events_v2
+        tests/test_shadow_vtable_and_events_v2.cpp
     )
     ark_add_test_suite(ark_test_audio_catalog
         tests/test_audio.cpp

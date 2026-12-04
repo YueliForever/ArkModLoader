@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/event_result.hpp"
 #include "ark/core/hal.hpp"
 #include "ark_api.h"
 
@@ -41,6 +42,9 @@ public:
                                              std::string_view payload_json)>;
 
     using BinaryEventCallback = std::function<void(const ArkModBinaryEvent& event)>;
+
+    using EventV2Callback = std::function<ArkEventResult(std::string_view, std::string_view, std::string_view)>;
+    using DispatchHandler = std::function<ArkDispatchStatus(std::string_view, std::string&)>;
 
     explicit ModBus(ILogger* logger = nullptr);
 
@@ -79,6 +83,17 @@ public:
                    std::string_view topic,
                    std::string_view payload_json) const;
 
+    uint64_t subscribe_v2(std::string_view owner, std::string_view topic, int32_t priority,
+                          EventFilter filter, EventV2Callback callback);
+    EventDelivery publish_v2(std::string_view sender, std::string_view topic, std::string_view json) const;
+
+    void set_dispatch_thread_check(std::function<bool()> can_call);
+    uint64_t register_dispatch(std::string_view owner, std::string_view channel,
+                               uint32_t signature_hash, DispatchHandler handler);
+    bool unregister_dispatch(uint64_t handle, std::string_view owner);
+    ArkDispatchStatus call_dispatch(std::string_view channel, uint32_t signature_hash,
+                                    std::string_view payload, std::string& response) const;
+
     /* High-Frequency Zero-JSON Binary Event Channel (re-entrancy safe) */
     uint64_t subscribe_binary(std::string_view subscriber_mod_id,
                               std::string_view topic,
@@ -115,7 +130,16 @@ private:
         uint64_t handle = 0;
         std::string subscriber_mod_id;
         std::string topic;
-        EventCallback callback;
+        int32_t priority = 0;
+        EventFilter filter;
+        EventV2Callback callback;
+    };
+
+    struct DispatchRegistration {
+        uint64_t handle;
+        std::string owner;
+        uint32_t signature_hash;
+        DispatchHandler handler;
     };
 
     struct BinarySubscription {
@@ -136,6 +160,8 @@ private:
     std::unordered_map<std::string, std::unique_ptr<StoredApi>> native_apis_;
     std::vector<Subscription> subscriptions_;
     std::vector<BinarySubscription> binary_subscriptions_;
+    std::unordered_map<std::string, std::shared_ptr<const DispatchRegistration>> dispatch_;
+    std::function<bool()> dispatch_thread_check_;
     uint64_t next_sub_handle_ = 1;
 };
 

@@ -1,5 +1,6 @@
 #include "host/runtime_host.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <unordered_set>
@@ -9,6 +10,7 @@
 #include "ark/core/trace_marker.hpp"
 #include "builtin_mod_bundle.hpp"
 #include "game/embedded_profile_source.hpp"
+#include "generated/reflection_descriptors.generated.hpp"
 #include "game/platform_bindings.hpp"
 #include "game/resolved_bindings.hpp"
 #include "host/kernel_modules.hpp"
@@ -20,6 +22,7 @@
 #include "mod_discovery/hot_reload_manager.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "safety_service/crash_guard.hpp"
+#include "sandbox_service/isolation_port.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "storage_service/mod_storage_port.hpp"
 #include "storage_service/settings_port.hpp"
@@ -167,6 +170,9 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
 
     main_thread_ = std::make_unique<MainThreadDispatcher>(
         MainThreadDispatcher::kDefaultMaxQueueSize, logger_raw_);
+    loader_->mod_bus().set_dispatch_thread_check([this] {
+        return main_thread_ && main_thread_->is_main_thread();
+    });
     loader_facets_ = std::make_unique<core::LoaderCoreFacets>(*loader_);
     modules_.bind_core_facets(loader_facets_->bundle());
 
@@ -195,6 +201,10 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     runtime_ctx_.on_gl_ready = [this]() { handle_gl_ready(); };
 
     active_slot_guard_.bind(this);
+    export_shadow_vtable_api();
+    loader_->set_native_mod_cleanup([this](std::string_view mod_id) {
+        if (auto* ui = modules_.service<UiTreeService>()) ui->unregister_mod(mod_id);
+    });
 
     // 1.5. Bind runtime-side C-ABI scene/frame event projection to TypedEventBus.
     c_abi_events_.bind(modules_.events(), &loader_->scene_handles());
@@ -355,7 +365,10 @@ void RuntimeHost::shutdown() {
     unload_first_party_extensions();
     modules_.shutdown();
 
-    if (loader_) loader_->set_native_lua_bridge(nullptr);
+    if (loader_) {
+        loader_->set_native_lua_bridge(nullptr);
+        loader_->set_native_mod_cleanup({});
+    }
     lua_host_.reset();
     if (loader_) loader_->shutdown();
     modules_.clear();
@@ -364,6 +377,88 @@ void RuntimeHost::shutdown() {
     runtime_ctx_ = {};
     started_ = false;
     boot_marked_stable_ = false;
+}
+
+bool RuntimeHost::can_modify_virtual_calls() const {
+    if (!loader_ || !main_thread_ || !main_thread_->is_main_thread() || loader_->is_safe_mode() ||
+        loader_->sandbox_mode() != ARK_SANDBOX_OFFLINE) return false;
+    const auto* isolation = modules_.service<ISandboxIsolationPort>();
+    if (!isolation) return false;
+    const auto status = isolation->runtime_status();
+    return status.sandbox_mode == ARK_SANDBOX_OFFLINE && status.http_send_guard_hooked &&
+           status.normal_submit_hooked && status.result_builders_hooked != 0;
+}
+
+uint64_t RuntimeHost::register_shadow_hook(const ArkModContext* ctx, uint64_t node, const char* class_name,
+                                           const char* slot_name, int32_t priority, ArkVCallCallback callback,
+                                           void* user_data, bool whole_class) {
+    if (!class_name || !slot_name || !callback || !can_modify_virtual_calls()) return 0;
+    const auto owner = loader_->contexts().resolve(ctx);
+    if (!owner || !(owner->capabilities & ARK_CAP_NATIVE_HOOK)) return 0;
+    const auto profile = image_raw_->binding_profile();
+    auto* ui = modules_.service<UiTreeService>();
+    auto* bridge = modules_.service<IUiBridgePort>();
+    if (!profile || !ui || !bridge || !image_raw_->supports_native_game_abi()) return 0;
+
+    namespace metadata = bindings::reflection;
+    const auto cls = std::find_if(metadata::kClasses.begin(), metadata::kClasses.end(),
+                                  [&](const auto& entry) { return entry.name == class_name ||
+                                                                 entry.rtti == class_name; });
+    if (cls == metadata::kClasses.end() || cls->access == metadata::Access::Forbidden) return 0;
+    const auto member = std::find_if(cls->slots.begin(), cls->slots.end(),
+                                     [&](const auto& entry) { return entry.name == slot_name; });
+    if (member == cls->slots.end()) return 0;
+    auto* raw = bridge->raw_node_of(node);
+    const auto* resolved = loader_->resolver().find_class(cls->rtti);
+    if (!raw || !resolved || ui->identify_rtti_class(raw) != cls->rtti) return 0;
+    const auto length = profile->class_vtable_lengths.find(std::string(cls->rtti));
+    const auto slot = profile->vtable_slots.find(std::string(member->profile_key));
+    if (length == profile->class_vtable_lengths.end() || slot == profile->vtable_slots.end() ||
+        length->second != resolved->vfunc_count() || slot->second >= length->second) return 0;
+
+    const auto sig = member->signature == metadata::VirtualSignature::Signature1
+        ? core::VCallSignature::Int_This : core::VCallSignature::Void_This_Ptr;
+    if (!ui->track_node_lifetime(raw)) return 0;
+    auto& shadow = loader_->hook_registry().shadow_vtables();
+    auto handler = [this, callback, user_data](ArkVCallFrame& frame) {
+        if (!can_modify_virtual_calls()) return ARK_EVENT_PROPAGATE;
+        modules_.service<ISandboxIsolationPort>()->mark_session_modified("shadow_vtable");
+        return callback(&frame, user_data);
+    };
+    const core::ShadowVTableManager::Target target{
+        reinterpret_cast<void**>(resolved->vtable_vaddr), length->second, true};
+    const uint64_t handle = whole_class
+        ? shadow.hook_class_vslot(owner->mod_id, target, slot->second, sig, priority, std::move(handler))
+        : shadow.hook_instance_vslot(owner->mod_id, raw, slot->second, sig, priority, std::move(handler));
+    if (handle) {
+        if (whole_class) ui->track_existing_class_nodes();
+        modules_.service<ISandboxIsolationPort>()->mark_session_modified("shadow_vtable");
+    }
+    return handle;
+}
+
+void RuntimeHost::export_shadow_vtable_api() {
+    static const ArkShadowVTableAPI api{
+        .api_version = ARK_SHADOW_VTABLE_API_VERSION,
+        .struct_size = sizeof(ArkShadowVTableAPI),
+        .hook_instance_vslot = [](const ArkModContext* ctx, uint64_t node, const char* cls,
+                                  const char* slot, int32_t priority, ArkVCallCallback callback, void* user) {
+            auto* host = active_instance();
+            return host ? host->register_shadow_hook(ctx, node, cls, slot, priority, callback, user, false) : 0u;
+        },
+        .hook_class_vslot = [](const ArkModContext* ctx, uint64_t node, const char* cls,
+                               const char* slot, int32_t priority, ArkVCallCallback callback, void* user) {
+            auto* host = active_instance();
+            return host ? host->register_shadow_hook(ctx, node, cls, slot, priority, callback, user, true) : 0u;
+        },
+        .unhook = [](const ArkModContext* ctx, uint64_t id) {
+            auto* host = active_instance();
+            if (!host || !host->main_thread_ || !host->main_thread_->is_main_thread()) return false;
+            auto owner = host->loader_->contexts().resolve(ctx);
+            return owner && host->loader_->hook_registry().shadow_vtables().unhook(id, owner->mod_id);
+        },
+    };
+    (void)loader_->mod_bus().export_native_api("ark", "shadow_vtable", api.api_version, &api, api.struct_size);
 }
 
 void RuntimeHost::handle_director_frame(float dt) {
@@ -637,13 +732,21 @@ void RuntimeHost::wire_script_and_hot_reload() {
     host_subs_.subscribe<SceneInitEvent>(
         modules_.events(),
         [this](const SceneInitEvent& ev) {
-            if (lua_host_) lua_host_->dispatch_scene_init(ev.scene.name, ev.scene.root);
+            if (lua_host_) {
+                const auto* ui = modules_.service<UiTreeService>();
+                lua_host_->dispatch_scene_init(ev.scene.name, ev.scene.root,
+                                             ui ? ui->get_node_id(ev.scene.root) : std::string{});
+            }
         },
         event_priority::kSceneInitLuaProjection);
     host_subs_.subscribe<PostSceneEnterEvent>(
         modules_.events(),
         [this](const PostSceneEnterEvent& ev) {
-            if (lua_host_) lua_host_->dispatch_scene_enter(ev.scene.name, ev.scene.root);
+            if (lua_host_) {
+                const auto* ui = modules_.service<UiTreeService>();
+                lua_host_->dispatch_scene_enter(ev.scene.name, ev.scene.root,
+                                             ui ? ui->get_node_id(ev.scene.root) : std::string{});
+            }
             if (crash_guard_ && !boot_marked_stable_ && !crash_guard_->in_safe_mode() &&
                 (ev.scene.name == "MainMenuScene" || ev.scene.name == "SongSelectScene")) {
                 boot_marked_stable_ = true;
@@ -654,7 +757,11 @@ void RuntimeHost::wire_script_and_hot_reload() {
     host_subs_.subscribe<SceneExitPreEvent>(
         modules_.events(),
         [this](const SceneExitPreEvent& ev) {
-            if (lua_host_) lua_host_->dispatch_scene_exit(ev.scene.name, ev.scene.root);
+            if (lua_host_) {
+                const auto* ui = modules_.service<UiTreeService>();
+                lua_host_->dispatch_scene_exit(ev.scene.name, ev.scene.root,
+                                             ui ? ui->get_node_id(ev.scene.root) : std::string{});
+            }
         },
         event_priority::kSceneExitPreLuaProjection);
     host_subs_.subscribe<SandboxChangedEvent>(
