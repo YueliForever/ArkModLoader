@@ -33,6 +33,7 @@
 #include "gameplay_service/gameplay_timing_service.hpp"
 #include "generated/reflection_descriptors.generated.hpp"
 #include "host/runtime_host.hpp"
+#include "note_pipeline/note_pipeline_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "ui_service/cocos_bridge.hpp"
@@ -564,6 +565,12 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     gctx.bind_auxiliary_services(&audio, nullptr);
     gctx.bind_timing(&timing);
 
+    NotePipelineService note_pipeline;
+    gctx.bind_note_pipeline(&note_pipeline);
+    note_pipeline.add_render_transform("test.arc_opacity", 0, [](RenderTransformContext& ctx) {
+        ctx.alpha *= 0.8f;
+    });
+
     // Negative AudioOffset (-120ms) rig
     SyntheticGameplayRig rig(10000, -120);
 
@@ -601,6 +608,7 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     seek_bindings->gameplay.logic_arc_started_offset = G::kLogicArcStartedOffset;
     seek_bindings->gameplay.logic_arc_end_handled_offset = G::kLogicArcEndHandledOffset;
     gctx.set_bindings(seek_bindings);
+    note_pipeline.set_bindings(seek_bindings);
 
     std::vector<uint8_t> arc_group(0x20), track_layer(0x400);
     const std::array<void*, 1> timing_groups{arc_group.data()};
@@ -678,7 +686,12 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     node_vtable[bindings::CocosNodeSlots::kSetVisible] = reinterpret_cast<void*>(+[](void* node, bool visible) {
         static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kVisible] = visible;
     });
+    const size_t opacity_offset = bindings::CocosNodeOffsets::kRealOpacity;
+    node_vtable[bindings::CocosNodeSlots::kSetOpacity] = reinterpret_cast<void*>(+[](void* node, uint8_t opacity) {
+        static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = opacity;
+    });
     std::vector<uint8_t> render_arc(0x400), arc_body(0x400), arc_segment(0x400), late_segment(0x400), arc_marker(0x400);
+    render_arc[opacity_offset] = 225;
     for (auto* node : {&render_arc, &arc_body, &arc_segment, &late_segment, &arc_marker}) {
         put_val<void*>(*node, 0, node_vtable.data());
     }
@@ -784,8 +797,14 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     ARK_CHECK(gctx.suppresses_judgement(GameplayContext::JudgementGate::Burst, rig.score_buf.data()));
     ARK_CHECK(gctx.suppresses_judgement(GameplayContext::JudgementGate::HitSfx, rig.score_buf.data()));
 
-    // The initial mesh and native touch ownership both have to survive repeated A-B seeks.
+    // Simulate the native miss fade and the mod transform on successive passes through B.
     for (int pass = 0; pass < 2; ++pass) {
+        put_val<int32_t>(rig.timeline_buf, G::kTimelineOverrideMsOffset, 12000 - 120);
+        note_pipeline.handle_native_render_update(StockNoteKind::Arc, render_arc.data(), 12000,
+            +[](void* node, int32_t) {
+                static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = 146;
+            });
+        ARK_CHECK(render_arc[opacity_offset] == 117);
         put_val(arc_segment, G::kArcSegmentStartPositionOffset, bindings::RawVec3{0.0f, 0.0f, -70.0f});
         arc_segment[visible_offset] = 0;
         arc_marker[visible_offset] = 1;
@@ -799,6 +818,10 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
         arc_chain[G::kLogicArcGroupLockFlag0Offset] = 1;
         put_val<float>(arc_chain, G::kLogicArcGroupLockExpireMsOffset, 12000.0f);
         ARK_CHECK(gctx.prepare_segment(5000, opts));
+        ARK_CHECK(render_arc[opacity_offset] == 225);
+        // The native pre-start update skips the opacity write, then the mod reapplies its transform.
+        note_pipeline.handle_native_render_update(StockNoteKind::Arc, render_arc.data(), 3000, nullptr);
+        ARK_CHECK(render_arc[opacity_offset] == 180);
         ARK_CHECK(get_val<bindings::RawVec3>(arc_segment, G::kArcSegmentStartPositionOffset).z == original_start.z);
         ARK_CHECK(arc_segment[visible_offset] == 1 && arc_marker[visible_offset] == 0);
         ARK_CHECK(render_arc[G::kRenderArcForceClipOffset] == 0);
@@ -830,7 +853,9 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     ARK_CHECK(get_val<int32_t>(track_layer, G::kTrackLayerRenderTimeMsOffset) == 1000);
     ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 0 && pt_judged(arc_pts, 2) == 0);
     ARK_CHECK(std::fabs(get_val<float>(rig.game_buf, G::kGameEnwidenCamFactorOffset) - 1.5f) < 1e-4f);
+    render_arc[opacity_offset] = 146;
     ARK_CHECK(gctx.cancel_preview(11950).ok);
+    ARK_CHECK(render_arc[opacity_offset] == 146);
     ARK_CHECK(get_val<int32_t>(track_layer, G::kTrackLayerRenderTimeMsOffset) == 11950);
     ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && pt_judged(arc_pts, 2) == 1);
 

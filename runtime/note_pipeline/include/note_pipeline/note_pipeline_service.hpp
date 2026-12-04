@@ -62,7 +62,7 @@ public:
     [[nodiscard]] bool render_hooks_installed() const noexcept { return render_hooks_installed_; }
     void set_post_render_note_hook(PostRenderNoteHook cb) override;
     void set_pre_render_arc_hook(PreRenderArcHook cb) override;
-    void rebase_render_visibility(void* render_note, bool visible) override;
+    void rebase_render_state(void* render_note, bool visible, std::optional<uint8_t> opacity) override;
     void handle_native_render_update(StockNoteKind kind, void* render_note, int32_t time_ms,
                                      void (*orig)(void*, int32_t));
 

@@ -176,7 +176,8 @@ public:
     [[nodiscard]] virtual const NotePipelineVTables& vtables() const noexcept = 0;
     virtual void set_pre_render_arc_hook(PreRenderArcHook cb) = 0;
     virtual void set_post_render_note_hook(PostRenderNoteHook cb) = 0;
-    virtual void rebase_render_visibility(void* render_note, bool visible) = 0;
+    virtual void rebase_render_state(void* render_note, bool visible,
+                                     std::optional<uint8_t> opacity) = 0;
     virtual bool install_long_note_hooks(const core::RttiResolver& resolver,
                                          core::NativeHookRegistry& hook_registry,
                                          LongNoteContinuationHandler continuation_cb,
