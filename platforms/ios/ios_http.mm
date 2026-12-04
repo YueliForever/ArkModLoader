@@ -73,7 +73,7 @@ struct HopState {
     std::ofstream ofs;
     core::crypto::Sha256 sha;
     size_t mem_limit = runtime::NetService::kMaxBodyBytes;
-    uint64_t disk_limit = runtime::NetService::kDefaultMaxDownloadBytes;
+    uint64_t disk_limit = runtime::NetService::kMaxDownloadBytes;
     std::chrono::steady_clock::time_point last_progress_tp{};
     uint64_t last_progress_bytes = 0;
     dispatch_semaphore_t done_sem = nullptr;
@@ -330,9 +330,7 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
             state.mem_limit = std::clamp<size_t>(
                 request.max_body_bytes == 0 ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
                 1024u, 64u << 20);
-            state.disk_limit = request.max_body_bytes == 0
-                                   ? runtime::NetService::kDefaultMaxDownloadBytes
-                                   : static_cast<uint64_t>(request.max_body_bytes);
+            state.disk_limit = runtime::NetService::download_limit(request.max_body_bytes);
             state.last_progress_tp = std::chrono::steady_clock::now();
             state.done_sem = dispatch_semaphore_create(0);
 

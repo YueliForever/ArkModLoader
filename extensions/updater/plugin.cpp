@@ -30,6 +30,7 @@ namespace fs = std::filesystem;
 constexpr const char* kModId = "ark.updater";
 constexpr const char* kStorageBucket = "ark.updater";
 constexpr std::string_view kManifestSigDomain = "ARK-RELEASE-MANIFEST-V1\n";
+constexpr uint32_t kMaxArtifactDownloadBytes = 128u << 20;
 
 StandaloneUpdaterExtension* g_ext = nullptr;
 
@@ -912,6 +913,10 @@ bool StandaloneUpdaterExtension::parse_and_stage_manifest_locked(std::string_vie
             return false;
         }
         if (!artifact_matches_host(a)) continue;
+        if (a.size > kMaxArtifactDownloadBytes) {
+            if (out_err) *out_err = "Artifact exceeds the download size limit: " + a.id;
+            return false;
+        }
         if (a.layer == "native_apk" || a.layer == "native_ipa") {
             if (a.target_path.empty() || a.target_path.find("..") != std::string::npos) {
                 if (out_err) *out_err = "Invalid native artifact target_path: " + a.id;
@@ -1104,6 +1109,8 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
     spec.follow_redirects = 1;
     spec.max_redirects = 4;
     spec.total_timeout_ms = 180000;
+    // Older hosts otherwise apply their in-memory default to disk downloads.
+    spec.max_body_bytes = art.size == 0 ? kMaxArtifactDownloadBytes : static_cast<uint32_t>(art.size);
     spec.download_path = art.staged_file.c_str();
     spec.expected_sha256 = art.sha256.c_str();
 

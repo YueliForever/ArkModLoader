@@ -92,7 +92,11 @@ struct CommunityServerProfile {
 class NetService {
 public:
     static constexpr size_t kMaxBodyBytes = 16u << 20;            /* 16 MiB default for in-memory HTTP responses */
-    static constexpr uint64_t kDefaultMaxDownloadBytes = 512ull << 20; /* 512 MiB default for streaming disk downloads */
+    static constexpr size_t kMaxDownloadBytes = 128u << 20;
+
+    [[nodiscard]] static constexpr size_t download_limit(size_t requested) noexcept {
+        return requested != 0 && requested < kMaxDownloadBytes ? requested : kMaxDownloadBytes;
+    }
     static constexpr size_t kMaxNativeDiagnostics = 64;
     static constexpr size_t kMaxBackendRoutesPerMod = 16;
     /* Outermost HttpClient::send hook priority: must run BEFORE OnlineSyncIsolator (1000)
