@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://arkmodloader.local/schemas/binding_profile.schema.json",
-  "title": "ArkModLoader Multi-Build-ID Binding Profile (Schema v2)",
+  "title": "ArkModLoader Multi-Build-ID Binding Profile (Schemas v2 and v3)",
   "description": "Validates verified game binary binding profiles under bindings/profiles/*.profile.json.",
   "type": "object",
   "required": [
@@ -19,10 +19,21 @@
     "code_patches"
   ],
   "additionalProperties": false,
+  "if": { "properties": { "schema_version": { "const": 3 } } },
+  "then": { "required": ["class_vtable_lengths", "field_type_signatures", "aot_bridge_requirements"] },
+  "else": {
+    "not": {
+      "anyOf": [
+        { "required": ["class_vtable_lengths"] },
+        { "required": ["field_type_signatures"] },
+        { "required": ["aot_bridge_requirements"] }
+      ]
+    }
+  },
   "properties": {
     "schema_version": {
       "type": "integer",
-      "const": 2
+      "enum": [2, 3]
     },
     "profile_id": {
       "type": "string",
@@ -54,6 +65,18 @@
     "platform_symbols": {
       "type": "object",
       "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "class_vtable_lengths": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "field_type_signatures": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "aot_bridge_requirements": {
+      "type": "object",
+      "additionalProperties": { "enum": ["inline", "gate", "movz_w", "ldr64"] }
     },
     "vtable_slots": {
       "type": "object",

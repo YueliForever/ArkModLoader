@@ -12,7 +12,7 @@ Automates evidence collection and validation for docs/GAME_VERSION_UPGRADE_SOP.m
        - `migration_report.json`
        - `MIGRATION_REPORT.md` (human-reviewable SOP checklist)
        - `<profile_id>.profile.draft.json` (Schema v2 draft, unresolved marked disabled)
-  2. `finalize`: Validates a human-reviewed Schema v2 `.profile.json` live against
+  2. `finalize`: Validates a human-reviewed Schema v2/v3 `.profile.json` live against
      the target `.so` (Build-ID, 16B prologues, zero RVA collision, inline safety,
      `code_patches` words, RTTI targets), generates a zero-proprietary-byte `.facts.json`
      snapshot, and optionally builds & cryptographically verifies a signed
@@ -507,8 +507,8 @@ def analyze_binary_in_memory(
     """Run full cross-version RTTI/vtable/symbol/layout analysis purely in memory (zero file writes)."""
     base_profile = json.loads(base_profile_path.read_text(encoding="utf-8"))
     require_reviewed_profile(base_profile)
-    if int(base_profile.get("schema_version", 0)) != 2:
-        raise ValueError(f"Base profile {base_profile_path} must use schema_version 2")
+    if base_profile.get("schema_version") not in (2, 3):
+        raise ValueError(f"Base profile {base_profile_path} must use schema_version 2 or 3")
 
     new_elf = function_indexes[1].elf if function_indexes else open_binary_analyzer(new_so)
     new_build_id = new_elf.get_build_id().lower()
@@ -1020,7 +1020,7 @@ def auto_adapt_binary(
     check_exact_match: bool = True,
 ) -> AutoAdaptResult:
     """
-    Generate a fail-closed Schema v2 `auto-<short_id>.profile.json` purely in memory for an
+    Generate a fail-closed Schema v3 `auto-<short_id>.profile.json` purely in memory for an
     unknown Android ELF or iOS Mach-O game binary.
 
     - Exact match in `profiles_dir` (when `base_profile_path` is omitted) returns immediately.
@@ -1190,6 +1190,9 @@ def auto_adapt_binary(
             sanitized_patches[pname] = pentry if ok_patch else {"disabled": True, "sites": sites}
         adapted_profile["code_patches"] = sanitized_patches
 
+    from migrate_binding_profile_v3 import migrate_profile
+
+    adapted_profile = migrate_profile(adapted_profile)
     syms_final = adapted_profile.get("symbols", {})
     relocated_cnt = sum(1 for v in syms_final.values() if isinstance(v, dict) and not v.get("disabled"))
     disabled_cnt = len(syms_final) - relocated_cnt
@@ -1466,8 +1469,8 @@ def finalize_upgrade(
         raise ValueError("Review the migration draft and save it as a .profile.json before finalizing")
     profile = json.loads(profile_path.read_text(encoding="utf-8"))
     require_reviewed_profile(profile)
-    if int(profile.get("schema_version", 0)) != 2:
-        raise ValueError("Profile schema_version must be 2")
+    if profile.get("schema_version") not in (2, 3):
+        raise ValueError("Profile schema_version must be 2 or 3")
 
     cp_errs = validate_code_patches_section(profile, profile_path.name)
     if cp_errs:
@@ -2003,7 +2006,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     p_aa.add_argument("--binary", required=True, type=pathlib.Path, help="Target libcocos2dcpp.so or decrypted iOS Arc-mobile")
     p_aa.add_argument("--out", type=pathlib.Path, default=None, help="Output profile JSON path (default: ./auto-<short_id>.profile.json)")
-    p_aa.add_argument("--base-profile", type=pathlib.Path, default=None, help="Optional baseline Schema v2 profile")
+    p_aa.add_argument("--base-profile", type=pathlib.Path, default=None, help="Optional baseline Schema v2/v3 profile")
     p_aa.add_argument("--old-binary", type=pathlib.Path, default=None, help="Optional baseline binary for function-body matching")
     p_aa.add_argument("--profiles-dir", type=pathlib.Path, default=None, help="Optional directory containing reviewed profiles")
     p_aa.add_argument("--game-version", default="", help="Informational game version label")
@@ -2015,7 +2018,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_bench.add_argument("--auto-reference", action="store_true", help="Test reference selection and consensus with each target held out")
 
     p_fin = sub.add_parser("finalize", help="Verify reviewed profile live against ELF, emit .facts.json & optional signed .amod")
-    p_fin.add_argument("--profile", required=True, type=pathlib.Path, help="Reviewed Schema v2 .profile.json")
+    p_fin.add_argument("--profile", required=True, type=pathlib.Path, help="Reviewed Schema v2/v3 .profile.json")
     p_fin.add_argument("--so", required=True, type=pathlib.Path, help="Target libcocos2dcpp.so")
     p_fin.add_argument("--base-profile", default=DEFAULT_PROFILE_JSON, type=pathlib.Path, help="Source profile for known RVA aliases")
     p_fin.add_argument("--out-facts", type=pathlib.Path, help="Output zero-proprietary-byte .facts.json path")

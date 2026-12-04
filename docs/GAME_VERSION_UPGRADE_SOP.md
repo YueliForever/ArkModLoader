@@ -23,6 +23,12 @@
 
 Android ARM64 启动时遇到没有匹配 Profile 的 GNU Build-ID，会按已登记的种子扫描并在配置的 `profiles/` 目录保存 `android-arm64-<完整-build-id>.profile.draft.json`。草稿记录通过签名检查的候选符号，未能确定的符号和所有代码补丁标记为禁用。结构体偏移、数据 RVA 和虚表槽位留空。重复启动会保留已保存的草稿。当前 Profile 缺少代码补丁时，相关 API 返回不可用。
 
+### Android AOT 静态桥接
+
+`ark_patcher.py patch --aot-bridge auto` 在 APK 打包时使用 Build-ID 对应的已审核或 `--auto-adapt` 生成的 Profile。使用 `on` 将桥接设为打包条件，使用 `off` 生成传统 APK。检查输出中的 inline、gate 和立即数位点计数，再用 `llvm-readelf -l` 确认新 RX/RW 段的对齐为 `0x4000`，且程序头表位于可加载段内。加载器产物仍使用 `ark_patcher.py verify-loader` 验证。
+
+设备验证时，在 Android 日志和 SDK 桥接状态中确认已识别 Build-ID，再验证设置菜单、谱面载入与离线分数隔离。使用旧 APK 重跑同一流程，可以同时覆盖原有运行时回退。
+
 `tools/upgrade_game_version.py` 可对离线 Android ELF 运行更完整的 RTTI 差异、符号重定位和补丁验真。已有种子的符号须满足原有签名和锚点，唯一的 16 字节匹配只记录为候选。生成器按目标 ELF 节的虚拟地址转换读取位置，并从 `GameScene` 次虚表提取委托候选。
 
 省略 `--old-so` 和 `--base-profile` 时，工具从本地已登记的 Profile 和 ELF 对中选择参照，排除目标 Build-ID，优先采用独立证据通过项最多的版本，再按 RTTI 差异排序。工具使用 `.eh_frame_hdr` 和实际 FDE 验证函数边界，再比较整段函数以及调用关系、动态符号、字符串引用或虚表槽。无法区分的克隆会留待复核。匹配结果写入 `MIGRATION_REPORT.md`，其中包含数据 RVA 恢复情况与启动时的模块绑定预检。
@@ -107,7 +113,7 @@ python tools/upgrade_game_version.py finalize `
 
 ### Step 4：生成 Profile、更新跨版本重定位种子与非专有事实快照
 
-1. 写入 `bindings/profiles/android-arm64-<build_id[:8]>.profile.json`（Schema v2，16 字节序言直接从目标 `.so` 读取）。
+1. 写入 `bindings/profiles/android-arm64-<build_id[:8]>.profile.json`。16 字节序言直接从目标 `.so` 读取，审核完成后运行 `python -B tools/migrate_binding_profile_v3.py --in-place <profile.json>`。
 2. 验证全部内联 Hook 目标满足 `>= 16B` 安全序言（前 3 条指令无 `RET`/`B`/`BR`）并通过 `Arm64TrampolineBuilder::build`。
 3. 校验 `relocation` 种子在基线与新版本二进制上均唯一命中。
 4. 生成非专有事实快照：
@@ -144,4 +150,10 @@ python tools/amod_packager.py pack-profile `
   --out dist/ark.profile.android-arm64-<short_id>-1.0.0.amod
 ```
 
-客户端通过 `ark.manager.install_profile(path)`（或直接导入 `.amod` 归档）完成 Ed25519 + SHA-256 + Schema v2 目标一致性核验并原子写入 `<profiles_dir>/<profile_id>.profile.json`，重启后即刻以已验证布局（`verified_layout = true`）全量恢复能力图。
+客户端通过 `ark.manager.install_profile(path)`（或直接导入 `.amod` 归档）完成 Ed25519、SHA-256 与 Schema v2/v3 目标一致性核验并原子写入 `<profiles_dir>/<profile_id>.profile.json`。重启后以已验证布局（`verified_layout = true`）恢复相应能力。
+
+### ArkBind 绑定声明
+
+在 `bindings/arkbind/{cocos312,gameplay,ui_game,systems}.arkbind` 中维护布局、原生视图字段、反射访问级别和 AOT 位点。运行 `python -B tools/arkbind_codegen.py` 更新 C++ 布局和视图、反射描述以及双端打包清单。然后运行 `python -B tools/migrate_binding_profile_v3.py --in-place` 同步五份内置 Profile 的元数据。Schema v2 外部 Profile 可继续加载。
+
+`layout` 将 C++ 字段与 Profile 键关联，`view` 生成沿用 `NativeViewBase` 内存访问的类型化访问器，`class` 声明 RTTI、虚槽签名、继承链和字段访问级别。Schema v3 只补充可从当前声明和已审核布局推导出的信息。已有符号、虚槽、偏移、数据 RVA 与门控条目仍来自各目标二进制的 Profile。

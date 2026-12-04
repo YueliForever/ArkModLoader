@@ -41,52 +41,22 @@ public:
     using NativeViewBase::NativeViewBase;
 
     // Direct field accessors (profile-driven offsets)
-    [[nodiscard]] uint32_t ref_count() const noexcept { return read<uint32_t>(layout().ref_count_offset); }
-    [[nodiscard]] RawVec3 rotation_3d() const noexcept { return read<RawVec3>(layout().rotation_3d_offset); }
-    [[nodiscard]] float scale_x_field() const noexcept { return read<float>(layout().scale_x_offset); }
-    [[nodiscard]] float scale_y_field() const noexcept { return read<float>(layout().scale_y_offset); }
-    [[nodiscard]] float scale_z_field() const noexcept { return read<float>(layout().scale_z_offset); }
-    [[nodiscard]] RawVec2 position_field() const noexcept { return read<RawVec2>(layout().position_offset); }
-    [[nodiscard]] float position_z_field() const noexcept { return read<float>(layout().position_z_offset); }
-    [[nodiscard]] float skew_x_field() const noexcept { return read<float>(layout().skew_x_offset); }
-    [[nodiscard]] float skew_y_field() const noexcept { return read<float>(layout().skew_y_offset); }
-    [[nodiscard]] RawVec2 anchor_in_points_field() const noexcept { return read<RawVec2>(layout().anchor_in_points_offset); }
-    [[nodiscard]] RawVec2 anchor_point_field() const noexcept { return read<RawVec2>(layout().anchor_point_offset); }
-    [[nodiscard]] RawVec2 content_size_field() const noexcept { return read<RawVec2>(layout().content_size_offset); }
-    [[nodiscard]] void* children_ptr_field() const noexcept { return read<void*>(layout().children_ptr_offset); }
-    [[nodiscard]] void* parent_field() const noexcept { return read<void*>(layout().parent_offset); }
-    [[nodiscard]] int32_t tag_field() const noexcept { return read<int32_t>(layout().tag_offset); }
+#include "generated/views/CocosNodeView.generated.hpp"
     [[nodiscard]] GameStdString* name_ptr() const noexcept { return at<GameStdString>(layout().name_offset); }
     [[nodiscard]] std::optional<std::string_view> name_field_view() const noexcept {
         return detail::read_game_string_view(ptr_, layout().name_offset, 256);
     }
-    [[nodiscard]] void* gl_program_state() const noexcept { return read<void*>(layout().gl_program_state_offset); }
     void set_gl_program_state(void* state) const noexcept { write<void*>(layout().gl_program_state_offset, state); }
     [[nodiscard]] bool visible_field() const noexcept { return read<uint8_t>(layout().visible_offset) != 0; }
     void set_visible_field(bool v) const noexcept { write<uint8_t>(layout().visible_offset, v ? 1u : 0u); }
     [[nodiscard]] bool ignore_anchor_point_field() const noexcept {
         return read<uint8_t>(layout().ignore_anchor_point_offset) != 0;
     }
-    [[nodiscard]] uint8_t displayed_opacity_field() const noexcept {
-        return read<uint8_t>(layout().displayed_opacity_offset);
-    }
-    [[nodiscard]] uint8_t real_opacity_field() const noexcept {
-        return read<uint8_t>(layout().real_opacity_offset);
-    }
-    [[nodiscard]] RawColor3B displayed_color_field() const noexcept {
-        return read<RawColor3B>(layout().displayed_color_offset);
-    }
-    [[nodiscard]] RawColor3B real_color_field() const noexcept {
-        return read<RawColor3B>(layout().real_color_offset);
-    }
     [[nodiscard]] bool cascade_color_field() const noexcept {
         return read<uint8_t>(layout().cascade_color_offset) != 0;
     }
     [[nodiscard]] bool cascade_opacity_field() const noexcept {
         return read<uint8_t>(layout().cascade_opacity_offset) != 0;
-    }
-    [[nodiscard]] uint16_t camera_mask_field() const noexcept {
-        return read<uint16_t>(layout().camera_mask_offset);
     }
 
     // Virtual calls (profile-driven vtable slots)
@@ -531,17 +501,7 @@ class GLViewView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] float surface_width() const noexcept { return read<float>(layout().surface_width_offset); }
-    [[nodiscard]] float surface_height() const noexcept { return read<float>(layout().surface_height_offset); }
-    [[nodiscard]] float design_width() const noexcept { return read<float>(layout().design_width_offset); }
-    [[nodiscard]] float design_height() const noexcept { return read<float>(layout().design_height_offset); }
-    [[nodiscard]] float viewport_x() const noexcept { return read<float>(layout().viewport_x_offset); }
-    [[nodiscard]] float viewport_y() const noexcept { return read<float>(layout().viewport_y_offset); }
-    [[nodiscard]] float viewport_width() const noexcept { return read<float>(layout().viewport_width_offset); }
-    [[nodiscard]] float viewport_height() const noexcept { return read<float>(layout().viewport_height_offset); }
-    [[nodiscard]] float scale_x() const noexcept { return read<float>(layout().scale_x_offset); }
-    [[nodiscard]] float scale_y() const noexcept { return read<float>(layout().scale_y_offset); }
-    [[nodiscard]] int32_t resolution_policy() const noexcept { return read<int32_t>(layout().resolution_policy_offset); }
+#include "generated/views/GLViewView.generated.hpp"
 
     [[nodiscard]] const RawVec2* get_design_resolution_size() const {
         auto fn = vslot<const RawVec2* (*)(void*)>(layout().get_design_resolution_size_slot);
@@ -561,19 +521,9 @@ public:
     [[nodiscard]] GLViewView open_gl_view() const noexcept {
         return GLViewView(read<void*>(layout().open_gl_view_offset), bindings());
     }
-    [[nodiscard]] void* running_scene() const noexcept { return read<void*>(layout().running_scene_offset); }
-    [[nodiscard]] void* next_scene() const noexcept { return read<void*>(layout().next_scene_offset); }
+#include "generated/views/DirectorView.generated.hpp"
     void set_next_scene(void* s) const noexcept { write<void*>(layout().next_scene_offset, s); }
-    [[nodiscard]] uint8_t send_cleanup_to_scene() const noexcept {
-        return read<uint8_t>(layout().send_cleanup_to_scene_offset);
-    }
     void set_send_cleanup_to_scene(uint8_t v) const noexcept { write<uint8_t>(layout().send_cleanup_to_scene_offset, v); }
-    [[nodiscard]] void** scenes_stack_begin() const noexcept {
-        return read<void**>(layout().scenes_stack_begin_offset);
-    }
-    [[nodiscard]] void** scenes_stack_end() const noexcept {
-        return read<void**>(layout().scenes_stack_end_offset);
-    }
     void set_scenes_stack_end(void** end) const noexcept { write<void**>(layout().scenes_stack_end_offset, end); }
 
 private:
@@ -634,9 +584,7 @@ class CocosTouchView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
 
-    [[nodiscard]] int32_t id() const noexcept { return read<int32_t>(bindings().gameplay.cocos_touch_id_offset); }
-    [[nodiscard]] float point_x() const noexcept { return read<float>(bindings().gameplay.cocos_touch_point_x_offset); }
-    [[nodiscard]] float point_y() const noexcept { return read<float>(bindings().gameplay.cocos_touch_point_y_offset); }
+#include "generated/views/CocosTouchView.generated.hpp"
 };
 
 class CocosSpriteView : public CocosNodeView {

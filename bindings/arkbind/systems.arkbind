@@ -1,0 +1,359 @@
+// Keep the aggregate member order used by existing native views.
+layout_order app_delegate file_utils cocos_node cocos_widget director gl_view draw_node camera audio gameplay song_select live_catalog online_isolation native_menu http_client story partner course_mode;
+
+layout AppDelegateLayout app_delegate {
+    size_t did_finish_launching_slot slot AppDelegateSlots.ApplicationDidFinishLaunching;
+    size_t did_enter_background_slot slot AppDelegateSlots.ApplicationDidEnterBackground;
+    size_t will_enter_foreground_slot slot AppDelegateSlots.ApplicationWillEnterForeground;
+    size_t init_gl_context_attrs_slot slot AppDelegateSlots.InitGLContextAttrs;
+    size_t expected_slot_count slot AppDelegateSlots.ExpectedSlotCount;
+}
+
+layout FileUtilsLayout file_utils {
+    size_t purge_cached_entries_slot slot FileUtilsSlots.PurgeCachedEntries;
+    size_t get_string_from_file_slot slot FileUtilsSlots.GetStringFromFile;
+    size_t get_data_from_file_slot slot FileUtilsSlots.GetDataFromFile;
+    size_t get_contents_slot slot FileUtilsSlots.GetContents;
+    size_t get_file_data_slot slot FileUtilsSlots.GetFileData;
+    size_t full_path_for_filename_slot slot FileUtilsSlots.FullPathForFilename;
+    size_t get_writable_path_slot slot FileUtilsSlots.GetWritablePath;
+    size_t is_absolute_path_slot slot FileUtilsSlots.IsAbsolutePath;
+    size_t init_slot slot FileUtilsSlots.Init;
+    size_t is_file_exist_internal_slot slot FileUtilsSlots.IsFileExistInternal;
+    size_t is_directory_exist_internal_slot slot FileUtilsSlots.IsDirectoryExistInternal;
+    size_t expected_slot_count slot FileUtilsSlots.ExpectedSlotCount;
+}
+
+layout AudioLayout audio {
+    uintptr_t game_manager_global_rva rva AudioManagerOffsets.GameManagerGlobalRva;
+    size_t audio_manager_field_offset offset AudioManagerOffsets.AudioManagerFieldOffset;
+    size_t audio_provider_field_offset offset AudioManagerOffsets.AudioProviderFieldOffset;
+    size_t audio_provider_channel_group_offset offset AudioManagerOffsets.AudioProviderChannelGroupOff;
+    int default_click_sfx_id initial 13 constant AudioManagerOffsets::kDefaultClickSfxId;
+    size_t fmod_channel_vector_offset offset FmodProviderBgmAbi.ChannelVector;
+    size_t fmod_channel_record_size offset FmodProviderBgmAbi.ChannelRecordSize;
+    size_t fmod_channel_in_record_offset offset FmodProviderBgmAbi.ChannelInRecord;
+    size_t fmod_get_position_code_offset offset FmodProviderBgmAbi.GetPositionCodeOff;
+    size_t fmod_scheduled_voice_vector_offset offset FmodProviderBgmAbi.ScheduledVoiceVector = 0 when profile;
+    size_t fmod_scheduled_voice_record_size offset FmodProviderBgmAbi.ScheduledVoiceRecordSize = 0 when profile;
+    size_t fmod_scheduled_voice_sound_offset offset FmodProviderBgmAbi.ScheduledVoiceSound = 0 when profile;
+    size_t fmod_scheduled_voice_channel_offset offset FmodProviderBgmAbi.ScheduledVoiceChannel = 0 when profile;
+    std::array<uint8_t, 28> fmod_get_position_code copy FmodProviderBgmAbi::kGetPositionCode;
+}
+
+layout OnlineIsolationLayout online_isolation {
+    uintptr_t game_manager_singleton_rva rva OnlineIsolationSignatures.GameManagerSingletonRva;
+    size_t game_manager_score_manager_offset offset OnlineIsolationSignatures.GameManagerScoreManagerOffset;
+    size_t score_manager_db_offset offset OnlineIsolationSignatures.ScoreManagerDbOffset;
+    size_t score_manager_scores_vec_offset offset OnlineIsolationSignatures.ScoreManagerScoresVecOffset;
+    size_t score_manager_clears_vec_offset offset OnlineIsolationSignatures.ScoreManagerClearsVecOffset;
+    size_t score_manager_shadow_size offset OnlineIsolationSignatures.ScoreManagerShadowSize;
+    size_t result_scene_holder_offset offset OnlineIsolationSignatures.ResultSceneHolderOffset;
+    size_t result_holder_data_offset offset OnlineIsolationSignatures.ResultHolderDataOffset;
+    size_t result_data_song_id_offset offset OnlineIsolationSignatures.ResultDataSongIdOffset;
+    size_t result_data_not_saved_offset offset OnlineIsolationSignatures.ResultDataNotSavedOffset;
+    std::array<uintptr_t, 9> result_upload_check_return_rvas rva_array OnlineIsolationSignatures.ResultUploadCheckReturnRvas;
+}
+
+layout HttpClientLayout http_client {
+    size_t request_type_offset offset HttpClientOffsets.RequestTypeOffset;
+    size_t request_url_offset offset HttpClientOffsets.RequestUrlOffset;
+    size_t response_request_offset offset HttpClientOffsets.ResponseRequestOffset;
+    size_t response_succeed_offset offset HttpClientOffsets.ResponseSucceedOffset;
+    size_t response_code_offset offset HttpClientOffsets.ResponseCodeOffset;
+}
+
+class UserData [rtti("UserData"), reflect(forbidden)] {
+    method isPackOwned(void* self, const GameStdString* id) -> bool @ symbol("UserData::isPackOwned") [aot_inline];
+}
+class ScorePolicy [rtti("ScorePolicy"), reflect(forbidden)] {
+}
+
+aot_inline "ChartCompile::parse_ast";
+aot_inline "ChartCompile::aff_parse";
+aot_inline "ChartCompile::ast_destroy";
+aot_inline "ChartCompile::chart_destroy";
+aot_inline "ChartCompile::parse_statement";
+aot_inline "ChartCompile::parse_note";
+aot_inline "ChartCompile::parse_group";
+aot_inline "ChartCompile::string_split";
+aot_inline "ChartCompile::logic_factory";
+aot_inline "ChartCompile::get_or_create_arc_group";
+aot_inline "ChartCompile::render_factory";
+aot_inline "ChartCompile::render_arctap_ctor";
+aot_inline "ChartCompile::arc_mesh_init";
+aot_inline "ChartCompile::arc_material";
+aot_inline "ChartCompile::arctap_position";
+aot_inline "Song::getAffPath";
+aot_inline "Song::getJacketPath";
+aot_inline "Song::getAudioPath";
+aot_inline "Song::getDifficulty";
+aot_inline "SongDifficulty::isUnlocked";
+aot_inline "Song::isUnlocked";
+aot_inline "UserData::isPackOwnedByPtr";
+aot_inline "UserData::isSongOwned";
+aot_inline "SongSelectionCell::onFavoriteClick";
+aot_inline "SongSelectionCell::setSong";
+aot_inline "SongListLayer::updateSongList";
+aot_inline "SongListLayer::~SongListLayer";
+aot_inline "Pack::imagePath";
+aot_inline "SongDatabase::packSongs";
+aot_inline "SongSelectScene::onPackClick";
+aot_inline "ScoreState::registerJudge";
+aot_inline "ScoreState::registerMiss";
+aot_inline "NoteBurstRenderer::emitJudgement";
+aot_inline "NoteBurstRenderer::emitSustain";
+aot_inline "AudioManager::playSfx";
+aot_inline "RenderArcNote::clipMesh";
+aot_inline "GameTimeline::updateClock";
+aot_inline "GameScene::relaunch";
+aot_inline "LogicChart::create";
+aot_inline "InputPipeline::touch_start";
+aot_inline "InputPipeline::touch_move_active";
+aot_inline "InputPipeline::continuous_update";
+aot_inline "InputPipeline::arctap_hit_check";
+aot_inline "cocos2d::network::HttpClient::processResponse";
+aot_inline "cocos2d::network::HttpClient::send";
+aot_inline "ScorePolicy::online_eligible";
+aot_inline "ScorePolicy::normal_submit";
+aot_inline "ScorePolicy::world_submit";
+aot_inline "ScorePolicy::beyond_submit";
+aot_inline "ScorePolicy::breached_submit";
+aot_inline "ScorePolicy::parallel_submit";
+aot_inline "ScorePolicy::linkplay_submit";
+aot_inline "ScorePolicy::parallel_linkplay_submit";
+aot_inline "ScorePolicy::cloud_scores";
+aot_inline "ScorePolicy::cloud_clears";
+aot_inline "ResultPanel::build_normal";
+aot_inline "ResultPanel::build_alt1";
+aot_inline "ResultPanel::build_alt2";
+aot_inline "ResultPanel::build_alt3";
+aot_inline "ResultPanel::build_alt4";
+aot_inline "SettingsLayerTabContent::create";
+aot_inline "SettingsLayerV2::create";
+aot_inline "SettingsLayerV2::addTabTitle";
+aot_inline "SettingsLayerV2::appendPage";
+aot_inline "PauseLayer::createOverlay";
+aot_inline "CSLoader::createNode";
+aot_inline "Cocos2dxAccelerometer::onSensorChanged";
+code_patch_gate "ChartCompile.authored_arctap_gate";
+code_patch_gate "ChartCompile.camera_control_gate";
+code_patch_gate "ChartCompile.scenecontrol_gate";
+code_patch_gate "StoryProgress.hide_locked_entries";
+
+baseline "74c3213a586506c8178cce7b5e21e6abe2cc01df";
+
+constants targets CoreTargetNames {
+    std::string_view kAppDelegate = "AppDelegate";
+    std::string_view kCocosApplication = "N7cocos2d11ApplicationE";
+    std::string_view kCocosDirector = "N7cocos2d19DisplayLinkDirectorE";
+    std::string_view kCocosGLViewImpl = "N7cocos2d10GLViewImplE";
+    std::string_view kCocosFileUtils = "N7cocos2d9FileUtilsE";
+    std::string_view kFileUtilsAndroid = "N7cocos2d16FileUtilsAndroidE";
+    std::string_view kMoFileReader = "N9moFileLib21moFileReaderSingletonE";
+    std::string_view kBinLocalizationManager = "N10cocostudio22BinLocalizationManagerE";
+    std::string_view kStartScene = "StartScene";
+    std::string_view kMainMenuScene = "MainMenuScene";
+    std::string_view kTopBar = "TopBar";
+    std::string_view kSettingsLayerV2 = "SettingsLayerV2";
+    std::string_view kSongSelectScene = "SongSelectScene";
+    std::string_view kSongListLayer = "SongListLayer";
+    std::string_view kPackListLayer = "PackListLayer";
+    std::string_view kSelectedSongLayer = "SelectedSongLayer";
+    std::string_view kSongSelectionCell = "SongSelectionCell";
+    std::string_view kPackSelectionCell = "PackSelectionCell";
+    std::string_view kNormalGameResultScene = "NormalGameResultScene";
+    std::string_view kCourseGameResultScene = "CourseGameResultScene";
+    std::string_view kWorldGameResultScene = "WorldGameResultScene";
+    std::string_view kHiddenSongIntroLayer = "HiddenSongIntroLayer";
+    std::string_view kFinaleSongIntroLayer = "FinaleSongIntroLayer";
+    std::string_view kPartnerSelectDialog = "PartnerSelectDialog";
+    std::string_view kPartnerSelectListView = "PartnerSelectListView";
+    std::string_view kPartnerSelectExpanded = "PartnerSelectExpandedViewLayer";
+    std::string_view kBackgroundCharacter = "BackgroundCharacter";
+    std::string_view kCharacter = "Character";
+    std::string_view kCharacterAbility = "CharacterAbility";
+    std::string_view kCutinEffectLayer = "CutinEffectLayer";
+    std::string_view kStorySceneV2 = "StorySceneV2";
+    std::string_view kStoryLayerV2 = "StoryLayerV2";
+    std::string_view kStoryActSelectionLayer = "StoryActSelectionLayer";
+    std::string_view kStoryActOverviewLayer = "StoryActOverviewLayer";
+    std::string_view kStoryAct = "StoryAct";
+    std::string_view kStoryEntry = "StoryEntry";
+    std::string_view kStoryEntryNode = "StoryEntryNode";
+    std::string_view kStoryPathV2 = "StoryPathV2";
+    std::string_view kStoryProgressNode = "StoryProgressNode";
+    std::string_view kStoryTitleButton = "StoryTitleButton";
+    std::string_view kStoryV2CharaDialog = "StoryV2CharaDialog";
+    std::string_view kCharaV2StoryCell = "CharaV2StoryCell";
+    std::string_view kVNScene = "VNScene";
+    std::string_view kVNScript = "VNScript";
+    std::string_view kChapterSelectScene = "ChapterSelectScene";
+    std::string_view kMapSelectScene = "MapSelectScene";
+    std::string_view kMapScene = "MapScene";
+    std::string_view kCourseSelectScene = "CourseSelectScene";
+    std::string_view kCourseCardNode = "CourseCardNode";
+    std::string_view kCourseDetails = "CourseDetails";
+    std::string_view kOngoingCourseState = "OngoingCourseState";
+    std::string_view kParallelEventLayer = "ParallelEventLayer";
+    std::string_view kParallelGameResultScene = "ParallelGameResultScene";
+    std::string_view kAudioManager = "AudioManager";
+    std::string_view kGameScene = "GameScene";
+    std::string_view kGameModel = "GameModel";
+    std::string_view kGameTimeline = "GameTimeline";
+    std::string_view kScoreState = "ScoreState";
+    std::string_view kLogicChart = "LogicChart";
+    std::string_view kTrackLayer = "TrackLayer";
+    std::string_view kTrackBase = "TrackBase";
+    std::string_view kUILayer = "UILayer";
+    std::string_view kPauseLayer = "PauseLayer";
+    std::string_view kBackgroundLayer = "BackgroundLayer";
+    std::string_view kBackgroundImage = "BackgroundImage";
+    std::string_view kVisualControlHandler = "GameSceneVisualControlHandler";
+    std::string_view kLogicCameraControl = "LogicCameraControl";
+    std::string_view kLogicSceneControl = "LogicSceneControl";
+    std::string_view kSpecialScenePrefix = "SpecialScene";
+}
+
+constants targets AppDelegateSlots guarded {
+    size_t kApplicationDidFinishLaunching = 2;
+    size_t kApplicationDidEnterBackground = 3;
+    size_t kApplicationWillEnterForeground = 4;
+    size_t kInitGLContextAttrs = 6;
+    size_t kExpectedSlotCount = 13;
+}
+
+constants targets FileUtilsSlots guarded {
+    size_t kPurgeCachedEntries = 2;
+    size_t kGetStringFromFile = 5;
+    size_t kGetDataFromFile = 6;
+    size_t kGetContents = 7;
+    size_t kGetFileData = 8;
+    size_t kFullPathForFilename = 10;
+    size_t kGetWritablePath = 19;
+    size_t kIsAbsolutePath = 36;
+    size_t kInit = 44;
+    size_t kIsFileExistInternal = 46;
+    size_t kIsDirectoryExistInternal = 47;
+    size_t kExpectedSlotCount = 53;
+}
+
+constants targets OnlineIsolationSignatures {
+    symbol kOnlineEligible "ScorePolicy::online_eligible";
+    symbol kCloudScores "ScorePolicy::cloud_scores";
+    symbol kCloudClears "ScorePolicy::cloud_clears";
+    symbol kReloadScoreRows "ScorePolicy::reload_score_rows";
+    symbol kRebuildScoreObjects "ScorePolicy::rebuild_score_objects";
+    symbol kNormalSubmit "ScorePolicy::normal_submit";
+    symbol kNormalOffline "ScorePolicy::normal_offline";
+    symbol kParallelSubmit "ScorePolicy::parallel_submit";
+    symbol kParallelOffline "ScorePolicy::parallel_offline";
+    symbol kBeyondSubmit "ScorePolicy::beyond_submit";
+    symbol kBeyondOffline "ScorePolicy::beyond_offline";
+    symbol kWorldSubmit "ScorePolicy::world_submit";
+    symbol kWorldOffline "ScorePolicy::world_offline";
+    symbol kBreachedSubmit "ScorePolicy::breached_submit";
+    symbol kBreachedOffline "ScorePolicy::breached_offline";
+    symbol kParallelLinkPlaySubmit "ScorePolicy::parallel_linkplay_submit";
+    symbol kParallelLinkPlayOffline "ScorePolicy::parallel_linkplay_offline";
+    symbol kLinkPlaySubmit "ScorePolicy::linkplay_submit";
+    symbol kLinkPlayOffline "ScorePolicy::linkplay_offline";
+    std::array<core::VerifiedEntry, 7> kResultSubmits = { kNormalSubmit, kParallelSubmit, kBeyondSubmit, kWorldSubmit, kBreachedSubmit, kParallelLinkPlaySubmit, kLinkPlaySubmit };
+    std::array<core::VerifiedEntry, 7> kResultOfflines = { kNormalOffline, kParallelOffline, kBeyondOffline, kWorldOffline, kBreachedOffline, kParallelLinkPlayOffline, kLinkPlayOffline };
+    symbol kResultBuilderNormal "ResultPanel::build_normal";
+    symbol kResultBuilderAlt1 "ResultPanel::build_alt1";
+    symbol kResultBuilderAlt2 "ResultPanel::build_alt2";
+    symbol kResultBuilderAlt3 "ResultPanel::build_alt3";
+    symbol kResultBuilderAlt4 "ResultPanel::build_alt4";
+    std::array<core::VerifiedEntry, 5> kResultBuilders = { kResultBuilderNormal, kResultBuilderAlt1, kResultBuilderAlt2, kResultBuilderAlt3, kResultBuilderAlt4 };
+    guard
+    uintptr_t kGameManagerSingletonRva = 0x19EB9A8;
+    size_t    kGameManagerScoreManagerOffset = 0x30;
+    size_t    kScoreManagerDbOffset = 0x00;
+    size_t    kScoreManagerScoresVecOffset = 0x108;
+    size_t    kScoreManagerClearsVecOffset = 0x120;
+    size_t    kScoreManagerShadowSize = 336;
+    size_t    kResultSceneHolderOffset = 0x2E8;
+    size_t    kResultHolderDataOffset = 0x18;
+    size_t    kResultDataSongIdOffset = 0x38;
+    size_t    kResultDataNotSavedOffset = 0xAC;
+    std::array<uintptr_t, 9> kResultUploadCheckReturnRvas = { 0x1337EB0, 0x1338244, 0x0E97EC4, 0x17FD3A0, 0x184CE74, 0x109B0AC, 0x0B14C80, 0x0FA02A4, 0x1660FFC };
+    endguard
+}
+
+constants targets HttpClientOffsets guarded {
+    size_t kRequestTypeOffset = 0x0C;
+    size_t kRequestUrlOffset = 0x10;
+    size_t kResponseRequestOffset = 0x10;
+    size_t kResponseSucceedOffset = 0x18;
+    size_t kResponseCodeOffset = 0x50;
+}
+
+constants targets HttpClientSignatures {
+    symbol kSend "cocos2d::network::HttpClient::send";
+    symbol kProcessResponse "cocos2d::network::HttpClient::processResponse";
+}
+
+constants targets LiveCatalogOffsets guarded {
+    uintptr_t kGameManagerSingletonRva = 0x019EB9A8;
+    size_t kGameManagerCatalogueOffset = 0x20;
+    size_t kTempCatalogueSize = 176;
+    size_t kSongsOrderVectorOffset = 0x00;
+    size_t kSongsByIdTreeOffset = 0x18;
+    size_t kSongsByIdxTreeOffset = 0x30;
+    size_t kPacksOrderVectorOffset = 0x48;
+    size_t kPacksByIdTreeOffset = 0x60;
+    size_t kFavoritesByIdTreeOffset = 0x90;
+    size_t kPackOrdinalOffset = 0x00;
+    size_t kPackIdOffset = 0x08;
+    size_t kSongIdOffset = 0x00;
+    size_t kSongIdxOffset = 0x18;
+    int32_t kSongNoIndexSentinel = -5005522;
+    size_t kSongBgOffset = 0x100;
+    size_t kSongBgInverseOffset = 0x118;
+    size_t kSongPackPtrOffset = 0x190;
+    size_t kSongDiffPtrsOffset = 0x228;
+    size_t kSongDiffPresentOffset = 0x250;
+    size_t kDiffUnlockPtrOffset = 0x00;
+    size_t kUnlockObjectSize = 104;
+    size_t kDiffBgOffset = 0x88;
+    size_t kDiffBgInverseOffset = 0xA0;
+    size_t kDiffRatingClassOffset = 0x124;
+    size_t kSongListStateHandleOffset = 2344;
+    size_t kSongListSelectedPackOffset = 72;
+    size_t kCellRatingClassOffset = 0x4C8;
+    size_t kCellSongPtrOffset = 0x4D0;
+    size_t kCellFlagLockedOffset = 0x4F0;
+    size_t kFavoriteClosureCellOffset = 0x08;
+}
+
+constants targets LiveCatalogSignatures {
+    symbol kPackParser "SongDatabase::parsePacklist";
+    symbol kCatalogueCtor "SongDatabase::SongDatabase";
+    symbol kPackIdInsert "SongDatabase::packsById::insert";
+    symbol kFileUtilsGetInstance "cocos2d::FileUtils::getInstance";
+    symbol kSongParser "SongDatabase::parseSonglist";
+    symbol kSongIdInsert "SongDatabase::songsById::insert";
+    symbol kRbTreeBalance "std::__tree_balance_after_insert";
+    symbol kClearIdTree "SongDatabase::songsById::destroy";
+    symbol kClearIdxTree "SongDatabase::songsByIdx::destroy";
+    symbol kAffPath "Song::getAffPath";
+    symbol kPackImagePath "Pack::imagePath";
+    symbol kPackSongs "SongDatabase::packSongs";
+    symbol kPackClick "SongSelectScene::onPackClick";
+    symbol kJacketPath "Song::getJacketPath";
+    symbol kAudioPath "Song::getAudioPath";
+    symbol kSongGetDifficulty "Song::getDifficulty";
+    symbol kDiffUnlocked "SongDifficulty::isUnlocked";
+    symbol kSongUnlocked "Song::isUnlocked";
+    symbol kPackOwned "UserData::isPackOwned";
+    symbol kPackOwnedByPtr "UserData::isPackOwnedByPtr";
+    symbol kSongOwned "UserData::isSongOwned";
+    symbol kFavoriteClick "SongSelectionCell::onFavoriteClick";
+    symbol kFavoriteAdd "SongDatabase::addFavorite";
+    symbol kFavoriteRemove "SongDatabase::removeFavorite";
+    symbol kCellUpdate "SongSelectionCell::setSong";
+    symbol kUnlockCtor "SongUnlockCondition::SongUnlockCondition";
+    symbol kListUpdate "SongListLayer::updateSongList";
+    symbol kListDestroy "SongListLayer::~SongListLayer";
+}

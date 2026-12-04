@@ -4,7 +4,7 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `25` versioned tables, `460` C functions
+- **C-ABI Version**: `v2.0` (frozen) — `26` versioned tables, `464` C functions
 - **Lua SDK**: `46` namespaces (including root `ark`), `786` functions (`686` stable / `85` experimental / `15` deprecated), `16` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
@@ -14,8 +14,9 @@
 | `ArkHostAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `core` | `2.0` | 18 |
 | `ArkHostVfsAPI` | [`ark_host_vfs_api.h`](../sdk/c_api/ark_host_vfs_api.h) | `ark:vfs` | `1.2` | 11 |
 | `ArkHostLifecycleAPI` | [`ark_host_lifecycle_api.h`](../sdk/c_api/ark_host_lifecycle_api.h) | `ark:lifecycle` | `1.0` | 7 |
-| `ArkHostHookAPI` | [`ark_host_hook_api.h`](../sdk/c_api/ark_host_hook_api.h) | `ark:hook` | `1.0` | 15 |
-| `ArkHostBindingAPI` | [`ark_host_binding_api.h`](../sdk/c_api/ark_host_binding_api.h) | `ark:binding` | `1.0` | 7 |
+| `ArkHostHookAPI` | [`ark_host_hook_api.h`](../sdk/c_api/ark_host_hook_api.h) | `ark:hook` | `1.1` | 16 |
+| `ArkHostBindingAPI` | [`ark_host_binding_api.h`](../sdk/c_api/ark_host_binding_api.h) | `ark:binding` | `1.1` | 8 |
+| `ArkHostBindingMetaAPI` | [`ark_host_binding_meta_api.h`](../sdk/c_api/ark_host_binding_meta_api.h) | `ark:binding_meta` | `1.0` | 2 |
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.5` | 28 |

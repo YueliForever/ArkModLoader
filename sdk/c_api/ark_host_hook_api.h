@@ -21,7 +21,7 @@ extern "C" {
 
 #define ARK_HOST_HOOK_API_MOD_ID "ark"
 #define ARK_HOST_HOOK_API_NAME "hook"
-#define ARK_HOST_HOOK_API_VERSION 0x00010000u
+#define ARK_HOST_HOOK_API_VERSION 0x00010001u
 
 typedef struct ArkHostHookAPI {
     uint32_t api_version;
@@ -42,6 +42,7 @@ typedef struct ArkHostHookAPI {
     bool (*is_vtable_hooking_available)(void);
     bool (*is_inline_hooking_available)(void);
     bool (*is_code_patching_available)(void);
+    bool (*get_aot_bridge_status)(ArkAotBridgeStatus* out_status);
 } ArkHostHookAPI;
 
 #ifdef __cplusplus

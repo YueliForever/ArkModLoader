@@ -105,6 +105,34 @@ class ToolsSelfTestSuite(unittest.TestCase):
     def test_check_generated_artifacts_self_test(self) -> None:
         self._assert_tool_ok("tools/check_generated_artifacts.py", "--self-test")
 
+    def test_arkbind_v3_migration_preserves_profile_maps(self) -> None:
+        import json
+
+        from arkbind_codegen import DOMAINS, SOURCE, read_sources
+        from migrate_binding_profile_v3 import METADATA_KEYS, migrate_profile
+
+        model = read_sources()
+        for path in sorted((REPO_ROOT / "bindings/profiles").glob("*.profile.json")):
+            stored = json.loads(path.read_bytes())
+            original = {key: value for key, value in stored.items() if key not in METADATA_KEYS}
+            original["schema_version"] = 2
+            self.assertEqual(migrate_profile(original, model), stored)
+            self.assertEqual(migrate_profile(stored, model), stored)
+        with tempfile.TemporaryDirectory() as tmp:
+            declarations = pathlib.Path(tmp)
+            for domain in DOMAINS:
+                source = SOURCE / f"{domain}.arkbind"
+                content = source.read_text(encoding="utf-8")
+                if domain == "systems":
+                    content = content.replace(
+                        'class UserData [rtti("UserData"), reflect(forbidden)] {',
+                        'class UserData [rtti("UserData"), reflect(forbidden)] {\n'
+                        '    field int32 test @ key("UserData.test") [ro];',
+                    )
+                (declarations / source.name).write_text(content, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "forbidden class"):
+                read_sources(declarations)
+
     def test_function_ranges_cross_check_fde_extent(self) -> None:
         frame_addr, header_addr, text_addr = 0x4000, 0x5000, 0x7000
         cie = b"\0\0\0\0\x01zR\0\x01\x7c\x1e\x01\x1b"
@@ -660,6 +688,7 @@ class ToolsSelfTestSuite(unittest.TestCase):
             aot_info = macho_ipa.inspect_ipa(out_aot_ipa)
             sb = aot_info["static_bridge"]
             self.assertTrue(sb["present"])
+            self.assertEqual(sb["version"], 2)
             self.assertEqual(sb["inline_count"], 2)
             self.assertEqual(sb["gate_count"], 1)
             self.assertEqual(sb["imm_count"], 2)
@@ -678,6 +707,46 @@ class ToolsSelfTestSuite(unittest.TestCase):
                 macho_ipa.inject_static_bridge_into_macho(
                     patched_exe, macho_ipa.load_static_bridge_plan_from_profile(synth_prof)
                 )
+
+    def test_elf_aot_bridge_relocates_program_headers(self) -> None:
+        from patcher import aot_bridge_emitter as emitter
+        from patcher import ark_patcher
+        from patcher import elf_aot_bridge as elf
+
+        source = bytearray(0x4000)
+        build_id = bytes(range(1, 21))
+        ident = b"\x7fELF\x02\x01\x01" + bytes(9)
+        elf.ELF_HEADER.pack_into(source, 0, ident, 3, 183, 1, 0, 64, 0, 0, 64, 56, 3, 0, 0, 0)
+        note_offset = 64 + 3 * 56
+        note = struct.pack("<III4s20s", 4, 20, 3, b"GNU\x00", build_id)
+        headers = (
+            elf.Segment(elf.PT_PHDR, elf.PF_R, 64, 64, 64, 168, 168, 8),
+            elf.Segment(elf.PT_LOAD, elf.PF_R | elf.PF_X, 0, 0, 0, len(source), len(source), 0x4000),
+            elf.Segment(elf.PT_NOTE, elf.PF_R, note_offset, note_offset, note_offset, len(note), len(note), 4),
+        )
+        source[64:note_offset] = b"".join(ph.pack() for ph in headers)
+        source[note_offset:note_offset + len(note)] = note
+        prologue = struct.pack("<I", 0xD503201F)
+        source[0x1000:0x1004] = prologue
+        plan = emitter.StaticBridgePlan(
+            "test", build_id.hex(), [emitter.StaticInlineSpec("test", 0x1000, prologue)],
+        )
+        patched = ark_patcher.inject_static_bridge_into_elf(bytes(source), plan)
+        inspected = elf.inspect_elf(patched)
+        self.assertEqual(inspected.build_id, build_id)
+        self.assertEqual(inspected.headers[1:3], list(headers[1:]))
+        self.assertEqual(inspected.loads[1].flags, elf.PF_R | elf.PF_X)
+        writable = inspected.loads[2]
+        self.assertEqual(writable.flags, elf.PF_R | elf.PF_W)
+        self.assertEqual(inspected.headers[0].offset, struct.unpack_from("<Q", patched, 32)[0])
+        self.assertTrue(writable.covers(inspected.headers[0].vaddr, inspected.headers[0].filesz))
+        self.assertIsNotNone(inspected.bridge)
+        self.assertEqual(emitter.read_bridge_header(patched[writable.offset:]), (2, 1, 0, 0, build_id))
+        with self.assertRaisesRegex(ValueError, "already"):
+            elf.inject_static_bridge_into_elf(patched, plan)
+        plan.expected_uuid = "00" * 20
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            elf.inject_static_bridge_into_elf(bytes(source), plan)
 
     def test_android_manifest_aml_rename_and_release_packager(self) -> None:
         sys.path.insert(0, str(REPO_ROOT / "tools" / "patcher"))

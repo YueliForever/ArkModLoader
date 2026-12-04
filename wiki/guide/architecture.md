@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `1.5.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
+> 注：本项目处于 `2.0.0-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配与免越狱 IPA 注入打包流程（待真机全面验证）。
 
 ## 一、四层单向依赖结构
 
@@ -10,14 +10,14 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  生态层：用户 Lua Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展 · C++ Mod  │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (46 NS / 770 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (46 NS / 786 API) │ C-ABI v2.0 + ark_sdk_cpp │
 │              LuaScriptHost (Lua 5.4.7 纯 ANSI C)   │ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
 │  27 个内核模块 · 27 个接口 Port · CapabilityGraph · MainThreadDispatcher      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  版本适配层 (bindings/)：ark_arcaea_bindings                                  │
-│  Build-ID BindingProfile · ResolvedBindings · Native Views · GameStdString │
+│  ArkBind 生成布局与视图 · Schema v3 BindingProfile · ResolvedBindings        │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  核心底层库 (core/)：ark_loader (编排/句柄表/补丁) + ark_fabric (通用原语)      │
 │  RttiResolver · SignatureResolver · Arm64Trampoline · HookRegistry · VFS   │
@@ -43,7 +43,10 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ### 2. 签名校验与 Hook 链 (`SignatureResolver` & `NativeHookRegistry`)
 - **序言校验**：非虚函数绑定项（`VerifiedEntry`）记录 16 字节预期序言或掩码，安装前比对目标地址字节；不匹配时跳过挂钩并降级对应功能。
-- **挂钩优先级与 iOS W^X 安全（VTable + AOT 静态桥接）**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式。在免越狱 iOS 上，`IosHookBackend` 始终支持通过 Mach `vm_protect(VM_PROT_READ | VM_PROT_WRITE)`（回退 `VM_PROT_COPY`）修补数据页虚表槽；当主程序经 `ark_patcher.py patch-ipa` 离线注入 **AOT 静态桥接段**（位于 `__LINKEDIT` 之前、16KB 页对齐的 `__ARK_TEXT` `r-x` 静态分派桩段与 `__ARK_DATA` `rw-` 原子控制表段，`core/include/ark/core/ios_static_bridge.hpp`）时，`IosHookBackend` 自动启用 `InlineCode`（`hook_inline_indirect`）与 `replace_code_words`，所有内联 Hook 链切换、4 处门控补丁与 3 处 `NativeMenuService` 动态立即数重定位均通过读写 `__ARK_DATA` 原子槽完成，全程不写入任何可执行代码页、不申请 RWX 内存、无需 dyld rebase 修正；`MachOBinaryImage` 同步覆写 `read_pristine_code()` 与 `read_effective_code_word()` 以向 `SignatureResolver`/`NativeHookRegistry`/`CodePatchService` 透明还原原始序言。若未注入静态桥接段，运行时自动无痛回退至纯 VTable 模式。
+- **挂钩优先级与双端 AOT 静态桥接（VTable + ABI v2 静态桥接）**：按 `ShadowVTable > VTableSlot > GotPlt > InlineCode` 选择方式。核心静态桥接格式已统一至共享头文件 `core/include/ark/core/aot_static_bridge.hpp`（**ABI v2**，由 `tools/patcher/aot_bridge_emitter.py` 生成）：
+  - **Android ELF64**：`ark_patcher.py patch --aot-bridge auto|on|off` 可通过 `elf_aot_bridge.py` 为命中核验或 `--auto-adapt` 生成的 Profile 注入 16KB（`0x4000`）页对齐的 RX + RW `PT_LOAD` 段与 `PT_NOTE`（`NT_ARK_BRIDGE` / `"ARK\0"`）描述符；`AndroidElfBinaryImage` 与 `AndroidHookBackend` 在检测到有效桥接段后通过原子读写表执行内联与门控，否则自动回退至独立匿名页单向冻结跳板。
+  - **iOS Mach-O（免越狱 W^X）**：`IosHookBackend` 始终支持通过 Mach `vm_protect(VM_PROT_READ | VM_PROT_WRITE)`（回退 `VM_PROT_COPY`）修补数据页虚表槽；当主程序经 `ark_patcher.py patch-ipa` 离线注入 `__ARK_TEXT`（`r-x`）与 `__ARK_DATA`（`rw-`）段时（同时兼容旧版 ABI v1 静态桥接表），`IosHookBackend` 自动启用 `InlineCode`（`hook_inline_indirect`）与 `replace_code_words`，所有内联 Hook 链切换、4 处门控补丁与 3 处 `NativeMenuService` 动态立即数重定位均通过读写 `__ARK_DATA` 原子槽完成，全程不写入可执行代码页、不申请 RWX 内存、无需 dyld rebase 修正；`MachOBinaryImage` 同步覆写 `read_pristine_code()` 与 `read_effective_code_word()` 以还原原始序言。若未注入静态桥接段，运行时自动无痛回退至纯 VTable 模式。
+  - **运行时状态查询**：C-ABI 原生扩展可通过 `ark:binding_meta`（`ArkHostBindingMetaAPI`）或 `ark:hook` v1.1 的 `get_aot_bridge_status()` 查询当前生效的桥接类型（`NONE` / `MACHO` / `ELF`）、ABI 版本与位点计数。
 - **AArch64 内联跳板 (`Arm64TrampolineBuilder`)**：Android 平台需要内联 Hook 时生成 16 字节跳转与间接分派桩，对原始序言中常见的 `ADRP`、`ADR`、`B`、`BL`、`CBZ`/`CBNZ`、`TBZ`/`TBNZ` 指令做重定位。
 - **多 Hook 串联**：支持多个模块按优先级挂载到同一 Hook 点，并在卸载时摘除。
 
@@ -65,9 +68,10 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
 
-1. **Schema v2 `BindingProfile`**：目前每份档案包含 201 个命名符号（RVA + 16B 序言）、169 个虚表槽、346 个结构体偏移、数据 RVA 及 `code_patches` 位点描述。
-2. **只读 `ResolvedBindings`**：启动时按 `.so` 的 Build-ID（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案）构建解析结果。
-3. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段，配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
+1. **ArkBind 声明式代码生成（`bindings/arkbind/*.arkbind`）**：`cocos312.arkbind`、`gameplay.arkbind`、`ui_game.arkbind`、`systems.arkbind` 四份声明通过 `python tools/arkbind_codegen.py` 单源生成 `bindings/generated/` 下的 `abi_layout.generated.hpp`、`targets.generated.hpp`、`node_abi.generated.hpp`、`resolved_bindings.generated.{hpp,cpp}`、`views/*.generated.hpp`、`reflection_descriptors.generated.hpp`、`binding_profile_keys.generated.json` 以及 `tools/patcher/generated/aot_bridge_manifest.generated.json`；并支持经 `ark:binding_meta` / `ark:binding` v1.1 的 `query_class_metadata()` 在运行期只读查询类反射与虚表长度元数据。
+2. **Schema v3 `BindingProfile`**：每份内置档案保留 201 个命名符号（RVA + 16B 序言）、169 个虚表槽、346 个结构体偏移、数据 RVA 及 `code_patches` 位点描述，并补充 ArkBind `class_vtable_lengths`、`field_type_signatures` 与 `aot_bridge_requirements` 元数据（可通过 `tools/migrate_binding_profile_v3.py` 迁移与校验）。外部 Schema v2 档案仍可加载。
+3. **只读 `ResolvedBindings`**：启动时按 `.so` / `Arc-mobile` 的 Build-ID / `LC_UUID`（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案与打包期 `ark_profiles/`）构建解析结果。
+4. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段（字段由 `bindings/generated/views/*.generated.hpp` 生成），配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
 
 ---
 
@@ -89,11 +93,11 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ## 五、双端 SDK 与 IDL (`sdk/`)
 
-公开接口集中在 `sdk/idl/*.yaml`（26 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
+公开接口集中在 `sdk/idl/*.yaml`（27 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（25 个文件） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（27 个文件，含 26 张接口表与 `ark_abi_assertions.h`） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
 | 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码与 ModBus 适配器 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |
 | 参考文档 | `docs/API_REFERENCE.md`、`docs/SDK_PARITY_REPORT.md` | 本 Wiki API 页面同样从该 IDL 同步生成 |

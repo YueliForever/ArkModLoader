@@ -1,0 +1,39 @@
+domain: host_binding_meta
+summary: "Read-only binding class and static bridge metadata (ark:binding_meta)"
+stability: stable
+c_api:
+  header: ark_host_binding_meta_api.h
+  guard: ARK_HOST_BINDING_META_API_H
+  includes:
+    - stdbool.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: binding_meta
+  version: "1.0"
+  doc: |-
+    Import using `host->import_mod_api("ark", "binding_meta", ARK_HOST_BINDING_META_API_VERSION, &exp)`.
+    Class names and base name arrays are read-only and valid for the process lifetime.
+    A successful bridge status query reports ARK_AOT_BRIDGE_NONE on platforms with no active bridge.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_BINDING_META_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_BINDING_META_API_NAME
+      value: "\"binding_meta\""
+    - kind: macro
+      name: ARK_HOST_BINDING_META_API_VERSION
+      value: "0x00010000u"
+    - kind: api_table
+      name: ArkHostBindingMetaAPI
+      methods:
+        - name: get_aot_bridge_status
+          return_type: bool
+          params: "ArkAotBridgeStatus* out_status"
+        - name: query_class_metadata
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* rtti_name, ArkBindingClassMetadata* out_metadata"
+lua:
+  namespaces: []

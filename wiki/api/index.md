@@ -1,15 +1,21 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`1.3.1-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 IDL 中的当前定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、770 个函数、16 个根常量
-- **原生 C-ABI（`v2.0`）**：25 张接口表、451 个 C 函数、117 个结构体、16 个枚举
+::: warning 内部测试版说明（`2.0.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.0.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、786 个函数、16 个根常量
+- **原生 C-ABI（`v2.0`）**：26 张接口表、464 个 C 函数、108 个结构体、16 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.0.0-alpha 双端 AOT 静态桥接 ABI v2、ArkBind / Schema v3 与只读元数据导出
+
+- **双端 AOT 静态桥接 ABI v2**：`core/include/ark/core/aot_static_bridge.hpp` 统一双端静态桥接格式，Android APK 打包新增 `--aot-bridge auto|on|off`（命中核验或 `--auto-adapt` 生成的 Profile 时写入 16KB 对齐的 RX/RW 段与 `PT_NOTE`），iOS 继续兼容读取旧版 ABI v1 静态桥接表。
+- **ArkBind 与 Schema v3 档案**：`bindings/arkbind/*.arkbind` 单源生成布局、强类型视图字段、反射元数据与 AOT 位点清单；5 份内嵌 `BindingProfile` 迁移至 Schema v3（外部 Schema v2 档案保持兼容）。
+- **只读绑定与桥接元数据 C-ABI**：新增只读 [`ArkHostBindingMetaAPI`](/api/c-abi-host#arkhostbindingmetaapi)（`ark:binding_meta` `v1.0`，`get_aot_bridge_status` / `query_class_metadata`），并在 [`ArkHostHookAPI`](/api/c-abi-host#arkhosthookapi)（升级至 `v1.1`）与 [`ArkHostBindingAPI`](/api/c-abi-host#arkhostbindingapi)（升级至 `v1.1`）中追加等效查询方法，同步更新 `sdk/cpp/ark_sdk.hpp` 与 `ArkAotBridgeKind` / `ArkAotBridgeStatus` / `ArkBindingClassMetadata` 类型定义。
 
 ### 1.3.1-alpha 启用第一方扩展配置与游玩/回放缺陷修复
 
@@ -54,7 +60,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一�
 | 文档页面 | 涵盖内容 |
 | :--- | :--- |
 | [C-ABI v2.0 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
-| [宿主内核接口表 (7 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
+| [宿主内核接口表 (8 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
 | [运行时服务接口表 (11 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
 | [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
@@ -80,7 +86,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（26 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "1.3.1-alpha"
+local ver = ark.get_version()         -- "2.0.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

@@ -92,6 +92,28 @@ typedef struct ArkRttiClassInfo {
     size_t vfunc_count;
 } ArkRttiClassInfo;
 
+typedef enum ArkAotBridgeKind {
+    ARK_AOT_BRIDGE_NONE = 0,
+    ARK_AOT_BRIDGE_MACHO = 1,
+    ARK_AOT_BRIDGE_ELF = 2
+} ArkAotBridgeKind;
+
+typedef struct ArkAotBridgeStatus {
+    ArkAotBridgeKind kind;
+    uint32_t bridge_abi_version;
+    uint32_t inline_count;
+    uint32_t gate_count;
+    uint32_t immediate_count;
+} ArkAotBridgeStatus;
+
+typedef struct ArkBindingClassMetadata {
+    uint32_t class_id;
+    uint32_t vtable_length;
+    const char* rtti_name;
+    const char* const* base_rtti_names;
+    size_t base_count;
+} ArkBindingClassMetadata;
+
 typedef enum ArkHookKind {
     ARK_HOOK_VTABLE_SLOT = 0,
     ARK_HOOK_INLINE = 1

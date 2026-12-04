@@ -2,8 +2,8 @@
 """Sync detailed ArkModLoader Wiki API pages from single-source SDK IDL (`sdk/idl/*.yaml`).
 
 Generates VitePress-safe Chinese/bilingual API documentation pages under `wiki/api/`:
-  - 7 grouped Lua 5.4 SDK reference pages (all 44 namespaces, 720 functions)
-  - 3 grouped C-ABI v2.0 reference pages (all 23 tables, 397 methods, 98 structs, 16 enums)
+  - 7 grouped Lua 5.4 SDK reference pages (all 46 namespaces, 786 functions)
+  - 3 grouped C-ABI v2.0 reference pages (all 26 tables, 464 methods)
   - 1 unified domain event catalog page (all 23 IDL events)
 
 Usage:
@@ -84,7 +84,7 @@ LUA_PAGE_GROUPS: List[Dict[str, Any]] = [
         "file": "lua-core-events.md",
         "title": "Lua SDK：核心、事件与场景",
         "intro": "涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。",
-        "namespaces": ["", "events", "scenes", "registry", "hooks", "mods", "json"],
+        "namespaces": ["", "events", "scenes", "registry", "hooks", "mods", "dispatch", "json"],
         "example": """```lua
 -- 查询加载器版本与宿主能力状态
 ark.log("info", "Loader version: " .. ark.get_version() .. ", build_id: " .. ark.get_build_id())
@@ -214,14 +214,15 @@ end)
 C_ABI_PAGE_GROUPS: List[Dict[str, Any]] = [
     {
         "file": "c-abi-host.md",
-        "title": "C-ABI v2.0：宿主内核接口表 (7 表)",
-        "intro": "ArkModLoader 核心层导出的 7 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、原生-Lua 桥接与字符串能力表。",
+        "title": "C-ABI v2.0：宿主内核接口表 (8 表)",
+        "intro": "ArkModLoader 核心层导出的 8 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。",
         "domains": [
             "core",
             "host_vfs",
             "host_lifecycle",
             "host_hook",
             "host_binding",
+            "host_binding_meta",
             "host_lua_bridge",
             "capabilities",
         ],

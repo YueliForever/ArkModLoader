@@ -241,9 +241,10 @@ std::optional<BindingProfile> BindingProfile::parse_json(std::string_view json_t
     }
     BindingProfile p;
     const auto* schema = root.find("schema_version");
-    if (!schema || !schema->is_num() || std::get<double>(schema->v) != p.schema_version) {
-        return reject("Unsupported binding profile schema_version (expected 2)");
+    if (!schema || !schema->is_num() || (std::get<double>(schema->v) != 2 && std::get<double>(schema->v) != 3)) {
+        return reject("Unsupported binding profile schema_version (expected 2 or 3)");
     }
+    p.schema_version = static_cast<uint32_t>(std::get<double>(schema->v));
 
     auto read_str = [&](const char* key, std::string& dst) {
         const auto* value = root.find(key);
@@ -349,6 +350,25 @@ std::optional<BindingProfile> BindingProfile::parse_json(std::string_view json_t
     if (!read_uptr_map("data_rvas", p.data_rvas)) return std::nullopt;
     if (!read_str_map("rtti_aliases", p.rtti_aliases)) return std::nullopt;
     if (!read_str_map("platform_symbols", p.platform_symbols)) return std::nullopt;
+    if (p.schema_version == 3) {
+        for (const auto* name : {"class_vtable_lengths", "field_type_signatures", "aot_bridge_requirements"}) {
+            if (!root.find(name)) return reject(std::string("Missing Schema v3 field '") + name + "'");
+        }
+        if (!read_size_map("class_vtable_lengths", p.class_vtable_lengths) ||
+            !read_str_map("field_type_signatures", p.field_type_signatures) ||
+            !read_str_map("aot_bridge_requirements", p.aot_bridge_requirements)) return std::nullopt;
+        for (const auto& [key, count] : p.class_vtable_lengths) {
+            if (key.empty() || count == 0) return reject("Invalid class vtable length: " + key);
+        }
+        for (const auto& [key, type] : p.field_type_signatures) {
+            if (key.empty() || type.empty()) return reject("Invalid field type signature: " + key);
+        }
+        for (const auto& [key, kind] : p.aot_bridge_requirements) {
+            if (key.empty() || (kind != "inline" && kind != "gate" && kind != "movz_w" && kind != "ldr64")) {
+                return reject("Invalid AOT bridge requirement: " + key);
+            }
+        }
+    }
 
     if (const auto* patches = root.find("code_patches")) {
         if (!patches->is_obj()) return reject("Field 'code_patches' must be an object");
@@ -468,6 +488,11 @@ std::string BindingProfile::to_json(bool review_required) const {
     emit_size_map("vtable_slots", vtable_slots);
     emit_size_map("struct_offsets", struct_offsets);
     emit_uptr_map("data_rvas", data_rvas);
+    if (schema_version == 3) {
+        emit_size_map("class_vtable_lengths", class_vtable_lengths);
+        emit_str_map("field_type_signatures", field_type_signatures);
+        emit_str_map("aot_bridge_requirements", aot_bridge_requirements);
+    }
 
     std::vector<std::string> sym_keys;
     sym_keys.reserve(symbols.size());

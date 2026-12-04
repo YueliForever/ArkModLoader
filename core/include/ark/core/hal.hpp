@@ -18,6 +18,7 @@
 namespace ark::core {
 
 struct BindingProfile;
+class StaticBridgeTable;
 
 /**
  * Contiguous view of a binary section mapped in virtual address space (or an offline buffer).
@@ -62,6 +63,7 @@ public:
     [[nodiscard]] virtual std::string build_id() const = 0;
     [[nodiscard]] virtual uintptr_t base_address() const = 0;
     [[nodiscard]] virtual bool supports_native_game_abi() const noexcept { return false; }
+    [[nodiscard]] virtual StaticBridgeTable* aot_bridge() const noexcept { return nullptr; }
 
     [[nodiscard]] virtual std::optional<SectionView> text_section() const = 0;
     [[nodiscard]] virtual std::optional<SectionView> plt_section() const { return std::nullopt; }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 1.5.0 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.0.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -210,7 +210,7 @@ add_library(ark_arcaea_bindings STATIC
     bindings/game/arctap_entry.cpp
     bindings/game/embedded_profile_source.cpp
     bindings/game/platform_bindings.cpp
-    bindings/game/resolved_bindings.cpp
+    bindings/generated/resolved_bindings.generated.cpp
     bindings/cocos312/game_string.cpp
 )
 
@@ -624,6 +624,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_sdk_contracts.cpp
         tests/test_mod_isolation.cpp
         tests/test_binding_profiles.cpp
+        tests/test_aot_static_bridge.cpp
         tests/test_package_trust.cpp
         tests/test_api_extensions.cpp
         tests/test_ux_layout_settings.cpp

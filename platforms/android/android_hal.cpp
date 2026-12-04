@@ -19,12 +19,32 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/arm64_trampoline.hpp"
 #include "ark/core/trace_marker.hpp"
 
 namespace ark::android {
 
 namespace {
+
+constexpr uint32_t kArkBridgeNote = 0x41524B42;
+
+struct BridgeNote {
+    uint64_t text_rva, text_size, data_rva, data_size;
+};
+
+std::optional<BridgeNote> read_bridge_note(const uint8_t* bytes, size_t size) {
+    constexpr size_t kNameSize = 4;
+    if (size != sizeof(Elf64_Nhdr) + kNameSize + sizeof(BridgeNote)) return std::nullopt;
+    Elf64_Nhdr header{};
+    std::memcpy(&header, bytes, sizeof(header));
+    if (header.n_type != kArkBridgeNote || header.n_namesz != kNameSize ||
+        header.n_descsz != sizeof(BridgeNote) ||
+        std::memcmp(bytes + sizeof(header), "ARK", kNameSize) != 0) return std::nullopt;
+    BridgeNote note{};
+    std::memcpy(&note, bytes + sizeof(header) + kNameSize, sizeof(note));
+    return note;
+}
 
 std::string bytes_to_hex(const uint8_t* bytes, size_t len) {
     static constexpr char kHex[] = "0123456789abcdef";
@@ -43,14 +63,14 @@ std::string parse_gnu_build_id(const uint8_t* note_base, size_t note_size) {
         Elf64_Nhdr nhdr{};
         std::memcpy(&nhdr, note_base + off, sizeof(nhdr));
         off += sizeof(Elf64_Nhdr);
-        const size_t name_aligned = (nhdr.n_namesz + 3u) & ~3u;
-        const size_t desc_aligned = (nhdr.n_descsz + 3u) & ~3u;
-        if (off + name_aligned + desc_aligned > note_size) break;
+        const size_t name_aligned = (static_cast<size_t>(nhdr.n_namesz) + 3u) & ~size_t{3};
+        const size_t desc_aligned = (static_cast<size_t>(nhdr.n_descsz) + 3u) & ~size_t{3};
+        if (name_aligned > note_size - off || desc_aligned > note_size - off - name_aligned) break;
 
         const char* name_ptr = reinterpret_cast<const char*>(note_base + off);
         const uint8_t* desc_ptr = note_base + off + name_aligned;
-        if (nhdr.n_type == NT_GNU_BUILD_ID && nhdr.n_namesz >= 4 &&
-            std::memcmp(name_ptr, "GNU", 3) == 0) {
+        if (nhdr.n_type == NT_GNU_BUILD_ID && nhdr.n_namesz == 4 &&
+            nhdr.n_descsz > 0 && nhdr.n_descsz <= 32 && std::memcmp(name_ptr, "GNU", 4) == 0) {
             return bytes_to_hex(desc_ptr, nhdr.n_descsz);
         }
         off += name_aligned + desc_aligned;
@@ -128,7 +148,23 @@ public:
     std::string image_name() const override { return resolved_name_.empty() ? target_soname_ : resolved_name_; }
     std::string build_id() const override { return build_id_; }
     uintptr_t base_address() const override { return base_addr_; }
-    bool supports_native_game_abi() const noexcept override { return base_addr_ != 0; }
+    bool supports_native_game_abi() const noexcept override { return base_addr_ != 0 && !invalid_bridge_; }
+    core::StaticBridgeTable* aot_bridge() const noexcept override {
+        return static_bridge_ && static_bridge_->valid() ? static_bridge_.get() : nullptr;
+    }
+
+    bool read_pristine_code(uintptr_t address, uint8_t* bytes, size_t length) const override {
+        if (!IBinaryImage::read_pristine_code(address, bytes, length)) return false;
+        if (const auto* bridge = aot_bridge()) bridge->overlay_pristine_code(address, bytes, length);
+        return true;
+    }
+
+    std::optional<uint32_t> read_effective_code_word(uintptr_t address) const override {
+        if (const auto* bridge = aot_bridge()) {
+            if (auto word = bridge->read_effective_code_word(address)) return word;
+        }
+        return IBinaryImage::read_effective_code_word(address);
+    }
 
     std::optional<core::SectionView> text_section() const override {
         return text_.valid() ? std::optional<core::SectionView>(text_) : std::nullopt;
@@ -232,6 +268,8 @@ private:
         uintptr_t relro_start = 0, relro_end = 0;
         std::vector<std::pair<uintptr_t, uintptr_t>> readable_loads;
         std::vector<std::pair<uintptr_t, uintptr_t>> notes;
+        std::vector<Elf64_Phdr> loads;
+        std::optional<BridgeNote> bridge;
 
         [[nodiscard]] bool readable(uintptr_t start, uintptr_t end) const {
             return std::ranges::any_of(readable_loads, [&](const auto& range) {
@@ -257,13 +295,9 @@ private:
             const uintptr_t seg_end = seg_start + static_cast<uintptr_t>(ph.p_memsz);
 
             if (ph.p_type == PT_LOAD) {
+                q->loads.push_back(ph);
                 if ((ph.p_flags & PF_R) != 0) q->readable_loads.emplace_back(seg_start, seg_end);
-                if ((ph.p_flags & PF_X) != 0) {
-                    q->rx_start = seg_start;
-                    q->rx_end = seg_end;
-                    q->rx_file_size = static_cast<size_t>(std::min(ph.p_filesz, ph.p_memsz));
-                    q->rx_readable = (ph.p_flags & PF_R) != 0;
-                } else if ((ph.p_flags & PF_W) == 0 && (ph.p_flags & PF_R) != 0) {
+                if ((ph.p_flags & (PF_W | PF_X)) == 0 && (ph.p_flags & PF_R) != 0) {
                     q->ro_start = seg_start;
                     q->ro_end = seg_end;
                 }
@@ -276,6 +310,20 @@ private:
             } else if (ph.p_type == PT_NOTE && seg_end > seg_start) {
                 q->notes.emplace_back(seg_start, seg_end);
             }
+        }
+        for (const auto& [start, end] : q->notes) {
+            if (q->readable(start, end)) {
+                if (auto bridge = read_bridge_note(reinterpret_cast<const uint8_t*>(start), end - start)) {
+                    q->bridge = bridge;
+                }
+            }
+        }
+        for (const auto& ph : q->loads) {
+            if ((ph.p_flags & PF_X) == 0 || (q->bridge && ph.p_vaddr == q->bridge->text_rva)) continue;
+            q->rx_start = q->base + ph.p_vaddr;
+            q->rx_end = q->rx_start + ph.p_memsz;
+            q->rx_file_size = static_cast<size_t>(std::min(ph.p_filesz, ph.p_memsz));
+            q->rx_readable = (ph.p_flags & PF_R) != 0;
         }
         return 1; // Stop iteration
     }
@@ -291,10 +339,11 @@ private:
         dl_handle_ = dlopen(resolved_name_.c_str(), RTLD_NOLOAD | RTLD_NOW);
 
         const uint8_t* text_bytes = nullptr;
-        const size_t text_size = q.rx_readable ? q.rx_end - q.rx_start : q.rx_file_size;
+        const bool read_mapped_text = q.rx_readable && !q.bridge;
+        const size_t text_size = read_mapped_text ? q.rx_end - q.rx_start : q.rx_file_size;
         if (q.rx_start != 0 && text_size != 0) {
-            text_bytes = q.rx_readable ? reinterpret_cast<const uint8_t*>(q.rx_start)
-                                      : xom_text_.map(resolved_name_, q.rx_start, text_size);
+            text_bytes = read_mapped_text ? reinterpret_cast<const uint8_t*>(q.rx_start)
+                                          : xom_text_.map(resolved_name_, q.rx_start, text_size);
         }
         const auto rx_section = [&](std::string name, uintptr_t start, uintptr_t end) {
             if (!text_bytes || start < q.rx_start || start >= end || end - q.rx_start > text_size) {
@@ -307,6 +356,27 @@ private:
             const auto* bytes = q.readable(start, end) ? reinterpret_cast<const uint8_t*>(start) : note.data;
             if (bytes) build_id_ = parse_gnu_build_id(bytes, end - start);
             if (!build_id_.empty()) break;
+        }
+        if (q.bridge) {
+            const auto& note = *q.bridge;
+            const auto mapped = [&](uint64_t rva, uint64_t size, uint32_t flags) {
+                return size && rva <= UINTPTR_MAX - base_addr_ && size <= UINTPTR_MAX - base_addr_ - rva &&
+                       std::ranges::any_of(q.loads, [&](const Elf64_Phdr& ph) {
+                           return ph.p_vaddr == rva && ph.p_filesz >= size && ph.p_memsz >= size &&
+                                  ph.p_align >= 0x4000 && (ph.p_flags & (PF_R | PF_W | PF_X)) == flags;
+                       });
+            };
+            invalid_bridge_ = true;
+            if (!build_id_.empty() && mapped(note.text_rva, note.text_size, PF_R | PF_X) &&
+                mapped(note.data_rva, note.data_size, PF_R | PF_W)) {
+                auto bridge = std::make_unique<core::StaticBridgeTable>();
+                auto* bytes = reinterpret_cast<void*>(base_addr_ + note.data_rva);
+                if (bridge->bind(base_addr_, bytes, note.data_size, build_id_, core::kStaticBridgeElf) &&
+                    bridge->text_rva() == note.text_rva && bridge->text_size() == note.text_size) {
+                    static_bridge_ = std::move(bridge);
+                    invalid_bridge_ = false;
+                }
+            }
         }
 
         const uintptr_t text_end = q.rx_start + text_size;
@@ -337,6 +407,8 @@ private:
     std::string resolved_name_;
     std::string build_id_;
     uintptr_t base_addr_ = 0;
+    std::unique_ptr<core::StaticBridgeTable> static_bridge_;
+    bool invalid_bridge_ = false;
     void* dl_handle_ = nullptr;
     ReadOnlyLoadSegment xom_text_;
     core::SectionView rodata_;
@@ -390,6 +462,12 @@ public:
     bool replace_code_words(std::span<const core::CodeWordChange> changes) override {
         if (changes.empty() || !page_size_) return false;
         std::lock_guard lock(mutex_);
+        if (auto* bridge = image_ ? image_->aot_bridge() : nullptr) {
+            const size_t covered = std::ranges::count_if(changes, [&](const auto& change) {
+                return bridge->read_effective_code_word(change.address).has_value();
+            });
+            if (covered != 0) return covered == changes.size() && bridge->replace_code_words(changes);
+        }
         const uintptr_t self_page =
             reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) & ~(static_cast<uintptr_t>(page_size_) - 1u);
         std::vector<uintptr_t> pages;
@@ -431,6 +509,10 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (auto* bridge = image_ ? image_->aot_bridge() : nullptr) {
+            if (bridge->covers_inline(target_addr)) return install_bridge_hook(*bridge, target_fn, head_slot);
+            if (overlaps_bridge(*bridge, target_addr)) return {};
+        }
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
         if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
@@ -502,6 +584,18 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (auto* bridge = image_ ? image_->aot_bridge() : nullptr) {
+            if (bridge->covers_inline(target_addr)) {
+                auto slot = std::make_unique<std::atomic<void*>>(nullptr);
+                auto* head = slot.get();
+                owned_bridge_slots_.push_back(std::move(slot));
+                const auto handle = install_bridge_hook(*bridge, target_fn, head);
+                if (handle.id) head->store(replacement_fn, std::memory_order_release);
+                else owned_bridge_slots_.pop_back();
+                return handle;
+            }
+            if (overlaps_bridge(*bridge, target_addr)) return {};
+        }
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
         if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
@@ -564,15 +658,43 @@ public:
                 mprotect(reinterpret_cast<void*>(page_start), ps, PROT_READ);
             }
         } else if (it->second.strategy == core::HookStrategy::InlineCode) {
-            patch_code_bytes(it->second.inline_target,
-                             it->second.saved_bytes.data(),
-                             it->second.saved_bytes.size());
+            if (it->second.bridge) {
+                if (!it->second.bridge->clear_inline_slot(it->second.inline_target)) return false;
+            } else {
+                patch_code_bytes(it->second.inline_target,
+                                 it->second.saved_bytes.data(),
+                                 it->second.saved_bytes.size());
+            }
         }
         records_.erase(it);
         return true;
     }
 
 private:
+    static bool overlaps_bridge(const core::StaticBridgeTable& bridge, uintptr_t start) {
+        for (size_t offset = 0; offset < core::Arm64TrampolineBuilder::kPatchBytes; offset += 4) {
+            if (bridge.read_effective_code_word(start + offset)) return true;
+        }
+        return false;
+    }
+
+    core::HookHandle install_bridge_hook(core::StaticBridgeTable& bridge, void* target,
+                                        std::atomic<void*>* head) {
+        if (std::ranges::any_of(records_, [&](const auto& item) {
+                return item.second.inline_target == target;
+            })) return {};
+        const auto trampoline = bridge.install_inline_indirect(target, head);
+        if (!trampoline) return {};
+        const uint64_t id = next_id_++;
+        HookRecord record;
+        record.strategy = core::HookStrategy::InlineCode;
+        record.inline_target = target;
+        record.trampoline = *trampoline;
+        record.bridge = &bridge;
+        records_.emplace(id, record);
+        return {id, core::HookStrategy::InlineCode, *trampoline};
+    }
+
     static void replace_code_words_self_anchor() noexcept {}
 
     bool read_target_prologue(void* target_fn, uint8_t* out, size_t len) const noexcept {
@@ -645,6 +767,7 @@ private:
         void* original = nullptr;
         void* inline_target = nullptr;
         void* trampoline = nullptr;
+        core::StaticBridgeTable* bridge = nullptr;
         std::array<uint8_t, core::Arm64TrampolineBuilder::kPatchBytes> saved_bytes{};
     };
 
@@ -653,6 +776,8 @@ private:
     std::mutex mutex_;
     std::unordered_map<uint64_t, HookRecord> records_;
     std::vector<void*> trampoline_pages_;
+    // Keep published slots alive for any stub that sampled the slot before unhook.
+    std::vector<std::unique_ptr<std::atomic<void*>>> owned_bridge_slots_;
     uint64_t next_id_ = 1;
 };
 

@@ -1913,6 +1913,7 @@ void test_layered_host_api_and_extensible_capabilities() {
     cfg.base_files_dir = tmp.generic_string();
     cfg.auto_provision_builtin_manager = false;
     cfg.image = std::make_unique<DummyBinaryImage>();
+    auto* metadata_image = cfg.image.get();
     cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
     cfg.logger = std::make_unique<ConsoleLogger>();
     cfg.storage = std::make_unique<TempDirectoryStorage>(tmp);
@@ -1928,12 +1929,21 @@ void test_layered_host_api_and_extensible_capabilities() {
     const auto* lc_api = ark::sdk::import_api<ArkHostLifecycleAPI>(host_api);
     const auto* hook_api = ark::sdk::import_api<ArkHostHookAPI>(host_api);
     const auto* bind_api = ark::sdk::import_api<ArkHostBindingAPI>(host_api);
+    const auto* meta_api = ark::sdk::import_api<ArkHostBindingMetaAPI>(host_api);
     const auto* lua_api = ark::sdk::import_api<ArkHostLuaBridgeAPI>(host_api);
     const auto* caps_api = ark::sdk::import_api<ArkCapabilitiesAPI>(host_api);
     ARK_CHECK(vfs_api && vfs_api->struct_size == sizeof(ArkHostVfsAPI));
     ARK_CHECK(lc_api && lc_api->struct_size == sizeof(ArkHostLifecycleAPI));
     ARK_CHECK(hook_api && hook_api->struct_size == sizeof(ArkHostHookAPI));
     ARK_CHECK(bind_api && bind_api->struct_size == sizeof(ArkHostBindingAPI));
+    ARK_CHECK(meta_api && ARK_API_HAS_FIELD(meta_api, ArkHostBindingMetaAPI, query_class_metadata));
+    ARK_CHECK(ARK_API_HAS_FIELD(hook_api, ArkHostHookAPI, get_aot_bridge_status));
+    ArkAotBridgeStatus bridge_status{};
+    ARK_CHECK(meta_api->get_aot_bridge_status(&bridge_status));
+    ARK_CHECK(bridge_status.kind == ARK_AOT_BRIDGE_NONE && bridge_status.inline_count == 0);
+    ARK_CHECK(!hook_api->get_aot_bridge_status(nullptr));
+    ArkBindingClassMetadata class_metadata{};
+    ARK_CHECK(!meta_api->query_class_metadata(nullptr, "N7cocos2d4NodeE", &class_metadata));
     ARK_CHECK(lua_api && lua_api->struct_size == sizeof(ArkHostLuaBridgeAPI));
     ARK_CHECK(caps_api && caps_api->struct_size == sizeof(ArkCapabilitiesAPI));
     ARK_CHECK(ark_c11_layered_host_abi_smoke_check(vfs_api, lc_api, hook_api, bind_api, lua_api, caps_api) ==
@@ -1946,6 +1956,16 @@ void test_layered_host_api_and_extensible_capabilities() {
         false,
         {"demo_ext.cap.custom_shader", ARK_CAP_ID_VFS_OVERLAY});
     ARK_CHECK(ctx != nullptr);
+    const auto* baseline_profile = loader->profile_source()->baseline_profile();
+    ARK_CHECK(baseline_profile && baseline_profile->schema_version == 3);
+    auto metadata_profile = std::make_shared<BindingProfile>(*baseline_profile);
+    metadata_profile->build_id = metadata_image->build_id();
+    metadata_image->set_binding_profile(metadata_profile);
+    ARK_CHECK(meta_api->query_class_metadata(ctx, "N7cocos2d4NodeE", &class_metadata));
+    ARK_CHECK(class_metadata.vtable_length == baseline_profile->class_vtable_lengths.at("N7cocos2d4NodeE"));
+    ARK_CHECK(class_metadata.base_count == 1 && std::string_view(class_metadata.base_rtti_names[0]) == "N7cocos2d3RefE");
+    ARK_CHECK(!bind_api->query_class_metadata(ctx, "UserData", &class_metadata));
+    ARK_CHECK(!bind_api->query_class_metadata(ctx, "ScorePolicy", &class_metadata));
     ARK_CHECK(caps_api->get_legacy_capability_mask(ctx) == (ARK_CAP_NATIVE_HOOK | ARK_CAP_VFS_OVERLAY));
     ARK_CHECK(caps_api->has_mod_capability_id(ctx, "native_hook"));
     ARK_CHECK(caps_api->has_mod_capability_id(ctx, ARK_CAP_ID_VFS_OVERLAY));

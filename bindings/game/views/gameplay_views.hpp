@@ -609,9 +609,7 @@ public:
     [[nodiscard]] CocosTouchView touch() const noexcept {
         return CocosTouchView(read<void*>(bindings().gameplay.game_active_touch_ptr_offset), bindings());
     }
-    [[nodiscard]] uint8_t alive() const noexcept {
-        return read<uint8_t>(bindings().gameplay.game_active_touch_alive_offset);
-    }
+#include "generated/views/ActiveTouchRecordView.generated.hpp"
     void set_alive(uint8_t v) const noexcept {
         write<uint8_t>(bindings().gameplay.game_active_touch_alive_offset, v);
     }
@@ -783,10 +781,7 @@ class UILayerView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
 
-    [[nodiscard]] void* song_ptr() const noexcept { return read<void*>(bindings().gameplay.ui_layer_song_offset); }
-    [[nodiscard]] int32_t difficulty() const noexcept {
-        return read<int32_t>(bindings().gameplay.ui_layer_difficulty_offset);
-    }
+#include "generated/views/UILayerView.generated.hpp"
     [[nodiscard]] CocosWidgetView pause_button() const noexcept {
         return CocosWidgetView(read<void*>(bindings().gameplay.ui_layer_pause_button_offset), bindings());
     }

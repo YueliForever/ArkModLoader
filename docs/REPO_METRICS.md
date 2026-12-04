@@ -11,7 +11,7 @@
 | Runtime kernel modules | **27** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **27** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
-| SDK IDL domains | **26** | `sdk/idl/manifest.yaml` |
+| SDK IDL domains | **27** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **23** / **108** / **16** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
@@ -40,8 +40,8 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **161** across **17** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **28**
+- **Per-test CTest registrations**: **162** across **17** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **30**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
@@ -49,7 +49,7 @@
 | `UxLayoutSettings` | 6 |
 | `api_extensions` | 7 |
 | `audio_catalog` | 7 |
-| `binding_profiles` | 13 |
+| `binding_profiles` | 14 |
 | `configuration` | 4 |
 | `core_hooks` | 14 |
 | `extensions` | 8 |

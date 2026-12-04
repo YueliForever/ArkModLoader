@@ -11,6 +11,7 @@ Runs every single-source generator `--check` gate across ArkModLoader in one det
   7. JSON Schemas & vendor SBOM integrity (`tools/validate_schemas.py --check`)
   8. Repository metrics snapshot (`tools/gen_repo_stats.py --check`)
   9. API -> Binding maintenance cost graph (`tools/gen_api_binding_cost_graph.py --check`)
+ 10. ArkBind declarations and generated artifacts (`tools/arkbind_codegen.py --check`)
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("schemas_and_sbom", ("tools/validate_schemas.py", "--check")),
     ("repo_metrics", ("tools/gen_repo_stats.py", "--check")),
     ("api_binding_cost_graph", ("tools/gen_api_binding_cost_graph.py", "--check")),
+    ("arkbind", ("tools/arkbind_codegen.py", "--check")),
 )
 
 

@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/binding_profile.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/manifest.hpp"
@@ -571,11 +572,47 @@ HostApiExporter::HostApiExporter() {
         auto* self = ArkLoader::active_instance();
         return self && self->hook_registry().is_code_patching_available();
     };
+    host_hook_api_.get_aot_bridge_status = [](ArkAotBridgeStatus* out) -> bool {
+        if (!out) return false;
+        *out = {};
+        const auto* self = ArkLoader::active_instance();
+        if (!self) return false;
+        const auto* image = self->image();
+        const auto* bridge = image ? image->aot_bridge() : nullptr;
+        if (!bridge || !bridge->valid()) return true;
+        out->kind = bridge->platform() == kStaticBridgeElf ? ARK_AOT_BRIDGE_ELF : ARK_AOT_BRIDGE_MACHO;
+        out->bridge_abi_version = bridge->version();
+        out->inline_count = static_cast<uint32_t>(bridge->inline_count());
+        out->gate_count = static_cast<uint32_t>(bridge->gate_count());
+        out->immediate_count = static_cast<uint32_t>(bridge->imm_count());
+        return true;
+    };
 
     /* Layered Host ModBus Service 4: ark:binding (ArkHostBindingAPI) */
     host_binding_api_ = {};
     host_binding_api_.api_version = ARK_HOST_BINDING_API_VERSION;
     host_binding_api_.struct_size = sizeof(ArkHostBindingAPI);
+
+    host_binding_api_.query_class_metadata = [](const ArkModContext* ctx, const char* rtti,
+                                              ArkBindingClassMetadata* out) -> bool {
+        if (!out) return false;
+        *out = {};
+        auto* self = ArkLoader::active_instance();
+        if (!self || !rtti || !rtti[0] || !self->contexts().resolve(ctx)) return false;
+        const auto* source = self->profile_source();
+        const auto* image = self->image();
+        if (!source || !image) return false;
+        const auto profile = image->binding_profile();
+        if (!profile || profile->build_id.empty() || profile->build_id != image->build_id()) return false;
+        return source->query_class_metadata(*profile, rtti, *out);
+    };
+
+    host_binding_meta_api_ = {
+        ARK_HOST_BINDING_META_API_VERSION,
+        sizeof(ArkHostBindingMetaAPI),
+        host_hook_api_.get_aot_bridge_status,
+        host_binding_api_.query_class_metadata,
+    };
 
     host_binding_api_.has_verified_binding_profile = []() -> bool {
         auto* self = ArkLoader::active_instance();
@@ -934,6 +971,9 @@ void HostApiExporter::export_layered_tables(ModBus& mod_bus) const {
     (void)mod_bus.export_native_api(
         ARK_HOST_BINDING_API_MOD_ID, ARK_HOST_BINDING_API_NAME,
         host_binding_api_.api_version, &host_binding_api_, host_binding_api_.struct_size);
+    (void)mod_bus.export_native_api(
+        ARK_HOST_BINDING_META_API_MOD_ID, ARK_HOST_BINDING_META_API_NAME,
+        host_binding_meta_api_.api_version, &host_binding_meta_api_, host_binding_meta_api_.struct_size);
     (void)mod_bus.export_native_api(
         ARK_HOST_LUA_BRIDGE_API_MOD_ID, ARK_HOST_LUA_BRIDGE_API_NAME,
         host_lua_bridge_api_.api_version, &host_lua_bridge_api_, host_lua_bridge_api_.struct_size);

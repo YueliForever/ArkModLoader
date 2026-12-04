@@ -15,7 +15,7 @@ c_api:
     - ark_api.h
   mod_id: ark
   api_name: binding
-  version: "1.0"
+  version: "1.1"
   doc: |-
     Layered Host Binding Profile & Code-Patch ModBus service (`"ark"`, `"binding"`, ADR-004).
     Discovered via `host->import_mod_api("ark", "binding", ARK_HOST_BINDING_API_VERSION, &exp)`.
@@ -28,7 +28,7 @@ c_api:
       value: "\"binding\""
     - kind: macro
       name: ARK_HOST_BINDING_API_VERSION
-      value: "0x00010000u"
+      value: "0x00010001u"
     - kind: api_table
       name: ArkHostBindingAPI
       methods:
@@ -53,5 +53,8 @@ c_api:
         - name: restore_code_patch
           return_type: bool
           params: "const ArkModContext* ctx, const char* patch_key"
+        - name: query_class_metadata
+          return_type: bool
+          params: "const ArkModContext* ctx, const char* rtti_name, ArkBindingClassMetadata* out_metadata"
 lua:
   namespaces: []

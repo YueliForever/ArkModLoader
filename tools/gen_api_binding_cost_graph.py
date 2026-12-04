@@ -5,7 +5,7 @@ Correlates ArkModLoader's single-source contracts to quantify the game version-a
 maintenance cost of every kernel module, standalone extension, Lua namespace (682 functions),
 and C-ABI table (22 headers):
   1. `bindings/profiles/*.profile.json` — full binding universe + empirical cross-version churn
-  2. `bindings/game/{targets.hpp,resolved_bindings.cpp,views/*.hpp}` — symbol & typed View provenance
+  2. `bindings/generated/` and `bindings/game/views/` — symbol and typed View provenance
   3. `runtime/**/module.yaml` + `extensions/*/mod.json` — declared `required_binding_keys` & DAG
   4. `sdk/idl/*.yaml` — authoritative Lua namespaces, C-ABI tables, stability tiers
   5. `mods_builtin/` + `examples/` — empirical Lua & C-ABI usage coverage
@@ -35,6 +35,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import mini_yaml  # noqa: E402
+from check_c_abi import collect_snapshot_from_dir  # noqa: E402
 from gen_binding_profile import binding_declarations  # noqa: E402
 from gen_module_topology import discover_and_validate_manifests  # noqa: E402
 
@@ -174,7 +175,7 @@ def _compute_profile_universe_and_churn(
             universe["rtti"].add(str(alias_val))
 
     # Also include CoreTargetNames & VNScript RTTI targets from targets.hpp
-    targets_txt = strip_cpp_comments((ROOT / "bindings" / "game" / "targets.hpp").read_text(encoding="utf-8"))
+    targets_txt = strip_cpp_comments((ROOT / "bindings/generated/targets.generated.hpp").read_text(encoding="utf-8"))
     for m in re.finditer(r'static\s+constexpr\s+std::string_view\s+k\w+\s*=\s*"([^"]+)"', targets_txt):
         val = m.group(1)
         if not val.endswith("Prefix") and len(val) >= 3 and " " not in val and val != "74c3213a586506c8178cce7b5e21e6abe2cc01df":
@@ -189,7 +190,7 @@ def _compute_profile_universe_and_churn(
 def _parse_resolved_bindings_map() -> dict[tuple[str, str], str]:
     """Map (ResolvedBindings section, field_name) -> 'kind:ProfileKey'."""
     rb_text = strip_cpp_comments(
-        (ROOT / "bindings" / "game" / "resolved_bindings.cpp").read_text(encoding="utf-8")
+        (ROOT / "bindings/generated/resolved_bindings.generated.cpp").read_text(encoding="utf-8")
     )
     aliases: dict[str, str] = {}
     for m in re.finditer(r"auto&\s+(\w+)\s*=\s*b\.(\w+)\s*;", rb_text):
@@ -241,7 +242,13 @@ def _parse_views_provenance(
     view_method_returns: dict[str, dict[str, str]] = {}
 
     for vp in sorted((ROOT / "bindings" / "game" / "views").glob("*.hpp")):
-        txt = strip_cpp_comments(vp.read_text(encoding="utf-8"))
+        expanded = re.sub(
+            r'^#include "(generated/views/\w+\.generated\.hpp)"$',
+            lambda match: (ROOT / "bindings" / match[1]).read_text(encoding="utf-8"),
+            vp.read_text(encoding="utf-8"),
+            flags=re.M,
+        )
+        txt = strip_cpp_comments(expanded)
         for cm in re.finditer(r"class\s+(\w+View)\b(?:\s*:\s*public\s+(\w+))?\s*\{", txt):
             cls, base = cm.group(1), cm.group(2)
             body, _ = _extract_brace_body(txt, cm.end() - 1)
@@ -637,13 +644,10 @@ def build_cost_graph() -> dict[str, Any]:
     c_abi_usage = _scan_mod_c_abi_usage()
 
     idl_manifest = mini_yaml.load_yaml((ROOT / "sdk" / "idl" / "manifest.yaml").read_text(encoding="utf-8"))
-    c_abi_ver = str(idl_manifest.get("c_abi_version", "2.0"))
-    lock_path = ROOT / "sdk" / "c_api" / f"abi_v{c_abi_ver}.lock.json"
-    lock_headers = (
-        json.loads(lock_path.read_text(encoding="utf-8")).get("headers") or {}
-        if lock_path.is_file()
-        else {}
-    )
+    snapshot, abi_errors = collect_snapshot_from_dir(ROOT / "sdk/c_api")
+    if abi_errors:
+        raise ValueError("\n".join(abi_errors))
+    abi_headers = snapshot["headers"]
     lua_namespaces_report: list[dict[str, Any]] = []
     c_abi_report: list[dict[str, Any]] = []
 
@@ -660,10 +664,9 @@ def build_cost_graph() -> dict[str, Any]:
             api_name = str(c_api.get("api_name", ""))
             table_id = f"{mod_id}:{api_name}" if (mod_id and api_name) else hdr
             backing = list(HOST_C_ABI_BACKING.get(table_id, HOST_C_ABI_BACKING.get(hdr, ())))
-            # Read exact API method count from the frozen C-ABI lockfile
+            # Count current fields, including append-only additions since the ABI lock.
             fn_count = 0
-            hdr_lock = lock_headers.get(hdr) or {}
-            for sname, sinfo in (hdr_lock.get("structs") or {}).items():
+            for sname, sinfo in (abi_headers[hdr].get("structs") or {}).items():
                 if str(sname).endswith("API") and isinstance(sinfo, dict):
                     flds = sinfo.get("fields") or []
                     fn_count += sum(
@@ -863,8 +866,9 @@ def render_markdown(graph: dict[str, Any]) -> str:
         f"`code_patch=+{CHURN_BONUS['code_patch']}`, `struct_offset=+{CHURN_BONUS['struct_offset']}`, "
         f"`vtable_slot=+{CHURN_BONUS['vtable_slot']}`.",
         "- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), "
-        "`bindings/game/{targets.hpp,resolved_bindings.cpp,views/*.hpp}` (typed View method attribution), "
-        "`sdk/idl/*.yaml` (44 Lua namespaces, 22 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.",
+        "`bindings/generated/` and `bindings/game/views/` (typed View method attribution), "
+        f"`sdk/idl/*.yaml` ({len(graph['lua_namespaces'])} Lua namespaces, {len(graph['c_abi_tables'])} C-ABI headers), "
+        "and `mods_builtin/` + `examples/` Lua call sites.",
         "",
         "| Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |",
         "| :--- | ---: | ---: |",
@@ -1034,7 +1038,7 @@ def render_markdown(graph: dict[str, Any]) -> str:
 def run_self_test() -> int:
     graph = build_cost_graph()
     assert len(graph["lua_namespaces"]) == 46, f"Expected 46 Lua namespaces, got {len(graph['lua_namespaces'])}"
-    assert len(graph["c_abi_tables"]) == 25, f"Expected 25 C-ABI tables, got {len(graph['c_abi_tables'])}"
+    assert len(graph["c_abi_tables"]) == 26, f"Expected 26 C-ABI tables, got {len(graph['c_abi_tables'])}"
     total_fns = sum(n["function_count"] for n in graph["lua_namespaces"])
     assert total_fns >= 650, f"Unexpectedly low Lua function count: {total_fns}"
     # Gameplay must rank as the highest-cost component due to GameplaySeams offsets + churn

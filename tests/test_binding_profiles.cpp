@@ -2659,7 +2659,9 @@ void test_ios_static_bridge_table_and_parity() {
         blob.hdr.imm_count = 2;
         blob.hdr.text_rva = 0x200;
         blob.hdr.text_size = 0x100;
-        std::memcpy(blob.hdr.target_uuid, kTestUuid, 16);
+        blob.hdr.bridge_flags = kStaticBridgeMachO;
+        blob.hdr.target_build_id_len = sizeof(kTestUuid);
+        std::memcpy(blob.hdr.target_build_id, kTestUuid, sizeof(kTestUuid));
 
         blob.inl.head_slot_ptr = 0;
         blob.inl.target_rva = 0x40;

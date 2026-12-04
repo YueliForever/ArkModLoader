@@ -78,6 +78,10 @@ os_log_type_t level_to_os_log_type(ArkLogLevel level) noexcept {
 
 class MachOBinaryImage final : public core::IBinaryImage {
 public:
+    core::StaticBridgeTable* aot_bridge() const noexcept override {
+        return static_bridge_ && static_bridge_->valid() ? static_bridge_.get() : nullptr;
+    }
+
     explicit MachOBinaryImage(std::shared_ptr<core::StaticBridgeTable> static_bridge)
         : static_bridge_(std::move(static_bridge)) {
         discover_main_executable();
@@ -468,13 +472,13 @@ std::shared_ptr<core::StaticBridgeTable> discover_ios_static_bridge() {
 
     unsigned long sz = 0;
     uint8_t* data_ptr = getsectiondata(header, "__ARK_DATA", "__ark_bridge", &sz);
-    if (!data_ptr || sz < sizeof(core::ArkStaticBridgeHeader)) {
+    if (!data_ptr || sz < sizeof(core::ArkStaticBridgeHeaderV1)) {
         return nullptr;
     }
 
     auto table = std::make_shared<core::StaticBridgeTable>();
     const std::string uuid = extract_macho_uuid(header);
-    if (!table->bind(reinterpret_cast<uintptr_t>(header), data_ptr, static_cast<size_t>(sz), uuid)) {
+    if (!table->bind(reinterpret_cast<uintptr_t>(header), data_ptr, static_cast<size_t>(sz), uuid, core::kStaticBridgeMachO)) {
         os_log_error(OS_LOG_DEFAULT,
                      "[ArkModLoader/iOS] Found __ARK_DATA,__ark_bridge (%lu B) but header validation failed",
                      sz);

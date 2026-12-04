@@ -1,5 +1,7 @@
 #pragma once
 
+#include "generated/abi_layout.generated.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -118,7 +120,11 @@ struct alignas(8) GameStdString {
     }
 };
 
-static_assert(sizeof(GameStdString) == 24, "GameStdString must be exactly 24 bytes on 64-bit ABI");
+#if defined(__APPLE__) && defined(__MACH__)
+static_assert(sizeof(GameStdString) == kLibcxxString.apple_size);
+#else
+static_assert(sizeof(GameStdString) == kLibcxxString.android_size);
+#endif
 
 /**
  * Allocator-safe bridge that constructs/mutates GameStdString instances using the host game's

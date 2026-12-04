@@ -4,7 +4,7 @@
 
 ::: warning 内部测试与 AI 协作声明
 - 声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成；可能存在表述不准确、代码 BUG、乱七八糟的无用代码或 AI 幻觉等问题，欢迎合作改善。
-- 当前对应版本：**ArkModLoader `1.5.0-alpha`（内部测试版）**，代码、绑定档案与接口仍在调整中，不保证稳定可用。
+- 当前对应版本：**ArkModLoader `2.0.0-alpha`（内部测试版）**，代码、绑定档案与接口仍在调整中，不保证稳定可用。
 :::
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与社区生态学习，与 **lowiro** 无任何官方关联。
@@ -18,16 +18,16 @@
 
 **ArkModLoader** 是面向 **Arcaea**（引擎：Cocos2d-x 3.12 + Cocos Studio `.csb` + FMOD + moFileLib `.mo`）的进程内 Mod 加载器与双端 SDK 实验框架。
 
-- **Android `arm64-v8a`**：当前主要开发与真机测试目标（免 Root，通过重打包注入）。
+- **Android `arm64-v8a`**：当前主要开发与真机测试目标（免 Root，通过重打包注入，支持与 iOS 共享的 **AOT 静态桥接 ABI v2** 注入 16KB 对齐 RX/RW ELF 段）。
 - **iOS `arm64`**：**Alpha 适配完成（待真机验证）**，采用免越狱 W^X 安全 VTable Hook + **7.3.1 AOT 静态桥接（`__ARK_TEXT` RX + `__ARK_DATA` RW）** 架构，提供原生 macOS 编译与 Windows/Linux 交叉编译支持，并可通过 `ark_patcher.py patch-ipa` 直接注入未加密 `.ipa` 生成待签名安装包。
 
 ### 设计方向
 
 相比直接修改 `libcocos2dcpp.so` 字节或手工改 Smali，本项目希望把二进制适配、Hook 管理、脚本沙箱与具体 Mod 逻辑拆分开：
 
-- **游戏内管理**：内置 `ark.mod_manager`（v1.1.0）面板，提供 Mod 与第一方扩展列表、启停、热重载、权限查看、各扩展与单 Mod 配置页、第一方扩展显隐控制以及启动崩溃时的安全模式提示。
-- **双端开发接口**：支持 **Lua 5.4.7 脚本 Mod**（46 个命名空间 / 770 个函数，修改脚本可热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.0 / 25 张接口表 / 451 个方法），并生成 LuaLS 类型补全文件。
-- **多版本绑定管理**：通过 GNU Build-ID 绑定档案（`BindingProfile`）集中管理符号与偏移，尝试降低随游戏更新时的迁移工作量。
+- **游戏内管理**：内置 `ark.mod_manager`（v1.2.0）面板，提供 Mod 与第一方扩展列表、启停、热重载、权限查看、各扩展与单 Mod 配置页、第一方扩展显隐控制以及启动崩溃时的安全模式提示。
+- **双端开发接口**：支持 **Lua 5.4.7 脚本 Mod**（46 个命名空间 / 786 个函数，修改脚本可热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.0 / 26 张接口表 / 464 个方法，含只读 `ark:binding_meta`），并生成 LuaLS 类型补全文件。
+- **多版本绑定管理**：使用 `bindings/arkbind/*.arkbind` 单源生成布局与视图字段，并通过 **Schema v3** GNU Build-ID / `LC_UUID` 绑定档案（`BindingProfile`，兼容外部 Schema v2）集中管理符号、偏移与 AOT 位点需求，降低随游戏更新时的迁移工作量。
 
 ---
 
@@ -46,9 +46,9 @@
 
 ---
 
-## 当前内嵌的绑定档案（Android & iOS）
+## 当前内嵌的绑定档案（Android & iOS，Schema v3）
 
-启动时加载器会读取 Android `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `Arc-mobile` 的 Mach-O `LC_UUID`，并匹配 `bindings/profiles/*.profile.json`：
+启动时加载器会读取 Android `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `Arc-mobile` 的 Mach-O `LC_UUID`，并匹配 `bindings/profiles/*.profile.json`（内置 5 份档案均已迁移至 Schema v3，运行时继续兼容外部 Schema v2）：
 
 | Profile ID | 对应版本 | 目标架构 | 已核验符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |

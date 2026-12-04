@@ -10,7 +10,7 @@
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.
-- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/game/{targets.hpp,resolved_bindings.cpp,views/*.hpp}` (typed View method attribution), `sdk/idl/*.yaml` (44 Lua namespaces, 22 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
+- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), `bindings/generated/` and `bindings/game/views/` (typed View method attribution), `sdk/idl/*.yaml` (46 Lua namespaces, 26 C-ABI headers), and `mods_builtin/` + `examples/` Lua call sites.
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
@@ -37,24 +37,24 @@
 | `timing` | `kernel` | **133** | 931 | 4 | 1 | 23 | 0 | 0 | 0 | 4 |
 | `telemetry` | `kernel` | **96** | 464 | 2 | 2 | 16 | 0 | 0 | 1 | 3 |
 | `scene_lifecycle` | `kernel` | **78** | 439 | 10 | 1 | 7 | 0 | 0 | 19 | 2 |
-| `gfx` | `kernel` | **69** | 1903 | 21 | 4 | 5 | 0 | 0 | 0 | 5 |
-| `ark.story` | `extension` | **56** | 2063 | 0 | 8 | 3 | 0 | 1 | 3 | 2 |
+| `gfx` | `kernel` | **69** | 1902 | 21 | 4 | 5 | 0 | 0 | 0 | 5 |
+| `ark.story` | `extension` | **56** | 2062 | 0 | 8 | 3 | 0 | 1 | 3 | 2 |
 | `touch` | `kernel` | **55** | 447 | 0 | 1 | 10 | 0 | 0 | 1 | 1 |
 | `isolation` | `kernel` | **54** | 54 | 8 | 0 | 8 | 0 | 0 | 0 | 2 |
 | `audio` | `kernel` | **50** | 467 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
 | `song_select` | `kernel` | **48** | 1906 | 1 | 0 | 5 | 0 | 0 | 4 | 2 |
 | `catalog` | `kernel` | **45** | 242 | 0 | 0 | 9 | 0 | 0 | 0 | 0 |
 | `net` | `kernel` | **27** | 72 | 2 | 0 | 5 | 0 | 0 | 0 | 0 |
-| `ark.partners` | `extension` | **15** | 1991 | 0 | 6 | 0 | 0 | 0 | 1 | 1 |
-| `anomaly` | `kernel` | **13** | 67 | 0 | 2 | 1 | 0 | 0 | 1 | 1 |
-| `ark.live_art` | `extension` | **3** | 2009 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
+| `ark.partners` | `extension` | **15** | 1990 | 0 | 6 | 0 | 0 | 0 | 1 | 1 |
+| `anomaly` | `kernel` | **12** | 66 | 0 | 2 | 1 | 0 | 0 | 0 | 1 |
+| `ark.live_art` | `extension` | **3** | 2008 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |
 | `i18n_theme` | `kernel` | **2** | 1908 | 0 | 0 | 0 | 0 | 0 | 2 | 0 |
 | `storage` | `kernel` | **2** | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `director_tick` | `kernel` | **1** | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 | `lifecycle_hooks` | `kernel` | **1** | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
-| `ark.modes` | `extension` | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `ark.replay` | `extension` | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `ark.world` | `extension` | **0** | 1980 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ark.modes` | `extension` | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ark.replay` | `extension` | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| `ark.world` | `extension` | **0** | 1979 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `ark.diagnostics` | `extension` | **0** | 663 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `ark.updater` | `extension` | **0** | 591 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `platform_bridge` | `kernel` | **0** | 54 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -74,7 +74,7 @@
 | `ark.song_select` | `lua_services` | 23 | 2/23 (9%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.play` | `lua_services` | 6 | 0/6 (0%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.results` | `lua_services` | 5 | 1/5 (20%) | **463** | 1906 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
-| `ark.gfx` | `graphics_media` | 21 | 0/21 (0%) | **419** | 1903 | 47 | 56 | 21 | 0 | 17 | `gfx`, `ui_bridge` |
+| `ark.gfx` | `graphics_media` | 21 | 0/21 (0%) | **419** | 1902 | 47 | 56 | 21 | 0 | 17 | `gfx`, `ui_bridge` |
 | `ark.fx` | `ui_tree` | 11 | 5/11 (45%) | **393** | 447 | 47 | 56 | 4 | 0 | 14 | `touch`, `ui_bridge` |
 | `ark.ui.tree` | `ui_tree` | 26 | 3/26 (12%) | **368** | 368 | 43 | 55 | 4 | 0 | 13 | `ui_bridge` |
 | `ark.ui.csb` | `ui_tree` | 4 | 1/4 (25%) | **368** | 368 | 43 | 55 | 4 | 0 | 13 | `ui_bridge` |
@@ -86,24 +86,24 @@
 | `ark.unlocks` | `chart_pipeline` | 5 | 0/5 (0%) | **99** | 242 | 17 | 0 | 8 | 0 | 2 | `catalog`, `isolation` |
 | `ark.aff` | `chart_pipeline` | 2 | 1/2 (50%) | **99** | 242 | 17 | 0 | 8 | 0 | 2 | `catalog`, `isolation` |
 | `ark.charts` | `chart_pipeline` | 1 | 0/1 (0%) | **99** | 242 | 17 | 0 | 8 | 0 | 2 | `catalog`, `isolation` |
-| `ark.story` | `story_vn` | 44 | 0/44 (0%) | **56** | 2063 | 3 | 8 | 0 | 1 | 2 | `ark.story` |
+| `ark.story` | `story_vn` | 44 | 0/44 (0%) | **56** | 2062 | 3 | 8 | 0 | 1 | 2 | `ark.story` |
 | `ark.platform` | `platform_bridge` | 24 | 7/24 (29%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `platform_bridge`, `storage` |
 | `ark.vfs` | `core` | 13 | 4/13 (31%) | **54** | 54 | 8 | 0 | 8 | 0 | 2 | `data`, `isolation`, `vfs` |
 | `ark.net` | `net` | 19 | 0/19 (0%) | **27** | 72 | 5 | 0 | 2 | 0 | 0 | `net` |
-| `ark.partners` | `partners` | 15 | 2/15 (13%) | **15** | 1991 | 0 | 6 | 0 | 0 | 1 | `ark.partners` |
-| `ark.anomaly` | `gameplay` | 5 | 0/5 (0%) | **13** | 67 | 1 | 2 | 0 | 0 | 1 | `anomaly` |
-| `ark.anim` | `live_art` | 15 | 0/15 (0%) | **3** | 2009 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
-| `ark.live_art` | `live_art` | 15 | 3/15 (20%) | **3** | 2009 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
+| `ark.partners` | `partners` | 15 | 2/15 (13%) | **15** | 1990 | 0 | 6 | 0 | 0 | 1 | `ark.partners` |
+| `ark.anomaly` | `gameplay` | 5 | 0/5 (0%) | **12** | 66 | 1 | 2 | 0 | 0 | 1 | `anomaly` |
+| `ark.anim` | `live_art` | 15 | 0/15 (0%) | **3** | 2008 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
+| `ark.live_art` | `live_art` | 15 | 3/15 (20%) | **3** | 2008 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
 | `ark.storage` | `platform_bridge` | 15 | 4/15 (27%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
 | `ark.i18n` | `i18n_theme` | 11 | 3/11 (27%) | **2** | 1908 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark.theme` | `i18n_theme` | 9 | 2/9 (22%) | **2** | 1908 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark.history` | `lua_services` | 8 | 0/8 (0%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
 | `ark.profile` | `lua_services` | 4 | 0/4 (0%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
-| `ark.modes` | `modes` | 33 | 0/33 (0%) | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
+| `ark.modes` | `modes` | 33 | 0/33 (0%) | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark.manager` | `core` | 29 | 18/29 (62%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `mod_discovery`, `safety` |
-| `ark.replay` | `replay` | 27 | 0/27 (0%) | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
+| `ark.replay` | `replay` | 27 | 0/27 (0%) | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
 | `ark.ipc` | `lua_services` | 18 | 1/18 (6%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ipc` |
-| `ark.world` | `story_vn` | 18 | 0/18 (0%) | **0** | 1980 | 0 | 0 | 0 | 0 | 0 | `ark.world` |
+| `ark.world` | `story_vn` | 18 | 0/18 (0%) | **0** | 1979 | 0 | 0 | 0 | 0 | 0 | `ark.world` |
 | `ark.hooks` | `core` | 10 | 0/10 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
 | `ark.mods` | `core` | 9 | 0/9 (0%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `data`, `mod_discovery` |
 | `ark.registry` | `core` | 9 | 1/9 (11%) | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `registry` |
@@ -118,30 +118,31 @@
 | C-ABI Table | Header | Methods | Direct Cost | Transitive Cost | Offsets | VTables | Symbols | Patches | Churned | Backing Component(s) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
 | `ark:geometry` | `ark_geometry_api.h` | 16 | **1379** | 1864 | 182 | 29 | 58 | 3 | 78 | `gameplay`, `chart_pipeline` |
-| `ark:gameplay` | `ark_gameplay_api.h` | 25 | **1294** | 1877 | 183 | 38 | 42 | 0 | 76 | `gameplay`, `telemetry`, `timing`, `note_pipeline`, `anomaly` |
-| `ark:ui_tree` | `ark_ui_tree_api.h` | 55 | **544** | 1967 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
-| `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 22 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
-| `ark:input_pipeline` | `ark_input_pipeline_api.h` | 15 | **224** | 1896 | 41 | 4 | 8 | 0 | 1 | `input_pipeline`, `touch` |
+| `ark:gameplay` | `ark_gameplay_api.h` | 28 | **1293** | 1876 | 183 | 38 | 42 | 0 | 76 | `gameplay`, `telemetry`, `timing`, `note_pipeline`, `anomaly` |
+| `ark:ui_tree` | `ark_ui_tree_api.h` | 63 | **544** | 1967 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
+| `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 24 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
+| `ark:input_pipeline` | `ark_input_pipeline_api.h` | 18 | **224** | 1896 | 41 | 4 | 8 | 0 | 1 | `input_pipeline`, `touch` |
 | `ark:live_catalog` | `ark_live_catalog_api.h` | 19 | **179** | 750 | 28 | 1 | 28 | 0 | 3 | `live_catalog`, `catalog` |
-| `ark:runtime_services` | `ark_runtime_services_api.h` | 48 | **97** | 591 | 19 | 0 | 2 | 0 | 0 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |
+| `ark:runtime_services` | `ark_runtime_services_api.h` | 55 | **97** | 591 | 19 | 0 | 2 | 0 | 0 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |
 | `ark:lifecycle` | `ark_host_lifecycle_api.h` | 7 | **79** | 440 | 7 | 1 | 10 | 0 | 2 | `ark_loader`, `scene_lifecycle`, `director_tick` |
-| `ark:graphics_media` | `ark_graphics_media_api.h` | 25 | **69** | 1903 | 5 | 4 | 21 | 0 | 5 | `gfx` |
-| `ark:story_vn` | `ark_story_vn_api.h` | 12 | **56** | 2063 | 3 | 8 | 0 | 1 | 2 | `ark.story` |
-| `ark:partners` | `ark_partner_api.h` | 11 | **15** | 1991 | 0 | 6 | 0 | 0 | 1 | `ark.partners` |
-| `ark:live_art` | `ark_live_art_api.h` | 11 | **3** | 2009 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
-| `ark:platform_bridge` | `ark_platform_bridge_api.h` | 17 | **2** | 56 | 0 | 0 | 2 | 0 | 0 | `platform_bridge`, `storage` |
+| `ark:graphics_media` | `ark_graphics_media_api.h` | 25 | **69** | 1902 | 5 | 4 | 21 | 0 | 5 | `gfx` |
+| `ark:story_vn` | `ark_story_vn_api.h` | 12 | **56** | 2062 | 3 | 8 | 0 | 1 | 2 | `ark.story` |
+| `ark:partners` | `ark_partner_api.h` | 11 | **15** | 1990 | 0 | 6 | 0 | 0 | 1 | `ark.partners` |
+| `ark:live_art` | `ark_live_art_api.h` | 11 | **3** | 2008 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
+| `ark:platform_bridge` | `ark_platform_bridge_api.h` | 25 | **2** | 56 | 0 | 0 | 2 | 0 | 0 | `platform_bridge`, `storage` |
 | `ark:i18n_theme` | `ark_i18n_theme_api.h` | 11 | **2** | 1908 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark:lua_bridge` | `ark_host_lua_bridge_api.h` | 19 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `script_host` |
-| `ark:replay` | `ark_replay_api.h` | 18 | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
+| `ark:replay` | `ark_replay_api.h` | 18 | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.replay` |
 | `ark_api.h` | `ark_api.h` | 18 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
-| `ark:hook` | `ark_host_hook_api.h` | 15 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `registry` |
-| `ark:modes` | `ark_modes_api.h` | 14 | **0** | 2012 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
+| `ark:hook` | `ark_host_hook_api.h` | 16 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `registry` |
+| `ark:modes` | `ark_modes_api.h` | 14 | **0** | 2011 | 0 | 0 | 0 | 0 | 0 | `ark.modes` |
 | `ark:net` | `ark_net_api.h` | 12 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 | `ark:vfs` | `ark_host_vfs_api.h` | 11 | **0** | 54 | 0 | 0 | 0 | 0 | 0 | `ark_loader`, `vfs` |
+| `ark:binding` | `ark_host_binding_api.h` | 8 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
 | `ark:capabilities` | `ark_capabilities_api.h` | 8 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
-| `ark:binding` | `ark_host_binding_api.h` | 7 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | `ark_loader` |
-| `ark:diagnostics` | `ark_diagnostics_api.h` | 0 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
-| `ark:updater` | `ark_updater_api.h` | 0 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ark:updater` | `ark_updater_api.h` | 7 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ark:diagnostics` | `ark_diagnostics_api.h` | 6 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
+| `ark:binding_meta` | `ark_host_binding_meta_api.h` | 2 | **0** | 0 | 0 | 0 | 0 | 0 | 0 | — |
 
 ## 5. Struct-Offset Concentration & Reduction Targets (Inputs for M12.6 & M12.10)
 
@@ -207,22 +208,22 @@
 - `ark.song_select` (`lua_services`, 2/23 = 9% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
 - `ark.play` (`lua_services`, 0/6 = 0% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
 - `ark.results` (`lua_services`, 1/5 = 20% used, direct cost=**463**, transitive=**1906**, offsets=57, churned=15)
-- `ark.gfx` (`graphics_media`, 0/21 = 0% used, direct cost=**419**, transitive=**1903**, offsets=47, churned=17)
+- `ark.gfx` (`graphics_media`, 0/21 = 0% used, direct cost=**419**, transitive=**1902**, offsets=47, churned=17)
 - `ark.ui.tree` (`ui_tree`, 3/26 = 12% used, direct cost=**368**, transitive=**368**, offsets=43, churned=13)
 - `ark.input_pipeline` (`input_pipeline`, 0/14 = 0% used, direct cost=**362**, transitive=**1896**, offsets=57, churned=9)
 - `ark.chart_pipeline` (`chart_pipeline`, 0/13 = 0% used, direct cost=**354**, transitive=**491**, offsets=37, churned=11)
 - `ark.notes` (`gameplay`, 0/5 = 0% used, direct cost=**141**, transitive=**141**, offsets=16, churned=8)
 - `ark.unlocks` (`chart_pipeline`, 0/5 = 0% used, direct cost=**99**, transitive=**242**, offsets=17, churned=2)
 - `ark.charts` (`chart_pipeline`, 0/1 = 0% used, direct cost=**99**, transitive=**242**, offsets=17, churned=2)
-- `ark.story` (`story_vn`, 0/44 = 0% used, direct cost=**56**, transitive=**2063**, offsets=3, churned=2)
+- `ark.story` (`story_vn`, 0/44 = 0% used, direct cost=**56**, transitive=**2062**, offsets=3, churned=2)
 - `ark.net` (`net`, 0/19 = 0% used, direct cost=**27**, transitive=**72**, offsets=5, churned=0)
-- `ark.partners` (`partners`, 2/15 = 13% used, direct cost=**15**, transitive=**1991**, offsets=0, churned=1)
-- `ark.anim` (`live_art`, 0/15 = 0% used, direct cost=**3**, transitive=**2009**, offsets=0, churned=0)
-- `ark.live_art` (`live_art`, 3/15 = 20% used, direct cost=**3**, transitive=**2009**, offsets=0, churned=0)
+- `ark.partners` (`partners`, 2/15 = 13% used, direct cost=**15**, transitive=**1990**, offsets=0, churned=1)
+- `ark.anim` (`live_art`, 0/15 = 0% used, direct cost=**3**, transitive=**2008**, offsets=0, churned=0)
+- `ark.live_art` (`live_art`, 3/15 = 20% used, direct cost=**3**, transitive=**2008**, offsets=0, churned=0)
 - `ark.theme` (`i18n_theme`, 2/9 = 22% used, direct cost=**2**, transitive=**1908**, offsets=0, churned=0)
-- `ark.modes` (`modes`, 0/33 = 0% used, direct cost=**0**, transitive=**2012**, offsets=0, churned=0)
-- `ark.replay` (`replay`, 0/27 = 0% used, direct cost=**0**, transitive=**2012**, offsets=0, churned=0)
-- `ark.world` (`story_vn`, 0/18 = 0% used, direct cost=**0**, transitive=**1980**, offsets=0, churned=0)
+- `ark.modes` (`modes`, 0/33 = 0% used, direct cost=**0**, transitive=**2011**, offsets=0, churned=0)
+- `ark.replay` (`replay`, 0/27 = 0% used, direct cost=**0**, transitive=**2011**, offsets=0, churned=0)
+- `ark.world` (`story_vn`, 0/18 = 0% used, direct cost=**0**, transitive=**1979**, offsets=0, churned=0)
 
 ### 5.4 Profile Offsets With Zero Direct Runtime/Extension Consumers (55)
 

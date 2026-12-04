@@ -21,7 +21,7 @@ extern "C" {
 
 #define ARK_HOST_BINDING_API_MOD_ID "ark"
 #define ARK_HOST_BINDING_API_NAME "binding"
-#define ARK_HOST_BINDING_API_VERSION 0x00010000u
+#define ARK_HOST_BINDING_API_VERSION 0x00010001u
 
 typedef struct ArkHostBindingAPI {
     uint32_t api_version;
@@ -34,6 +34,7 @@ typedef struct ArkHostBindingAPI {
     bool (*has_code_patch)(const ArkModContext* ctx, const char* patch_key);
     bool (*apply_code_patch)(const ArkModContext* ctx, const char* patch_key);
     bool (*restore_code_patch)(const ArkModContext* ctx, const char* patch_key);
+    bool (*query_class_metadata)(const ArkModContext* ctx, const char* rtti_name, ArkBindingClassMetadata* out_metadata);
 } ArkHostBindingAPI;
 
 #ifdef __cplusplus

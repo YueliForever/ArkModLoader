@@ -60,11 +60,29 @@ python tools/upgrade_game_version.py finalize `
   --profile bindings/profiles/android-arm64-<short_id>.profile.json `
   --so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so
 
+# 若从 Schema v2 升级或变更了 bindings/arkbind/*.arkbind，同步生成并迁移 Schema v3 元数据
+python tools/arkbind_codegen.py
+python tools/migrate_binding_profile_v3.py --in-place bindings/profiles/android-arm64-<short_id>.profile.json
+
 python tools/gen_repo_stats.py
 python tools/audit_sdk_static.py --require-so
 python tools/check_generated_artifacts.py
 ```
 
-### Step 4：宿主机测试与真机验证
+### Step 4：Android AOT 静态桥接校验与真机验证
 
-运行 `ctest --preset host-win64`、`cmake --build --preset android-arm64` 及真机测试脚本 `tools/run_device_sdk_suite.py`，在目标设备上确认冷启动、菜单、打歌暂停/恢复、扩展模块和离线 `NOT SAVED` 隔离均正常。
+在 APK 打包阶段，可通过 `--aot-bridge auto`（或设 `on` 强制校验、`off` 生成传统 APK）为命中已核验或 `--auto-adapt` 生成的 Profile 注入共享 ABI v2 的 Android ELF AOT 静态桥接段：
+
+```powershell
+python tools/patcher/ark_patcher.py patch `
+  --apk <input.apk> `
+  --loader build/android-arm64/libarkloader.so `
+  --aot-bridge auto `
+  --out build/out-patched.apk `
+  --keystore <debug.keystore> --alias androiddebugkey --pass android
+
+# 校验新增 RX/RW PT_LOAD 段的对齐为 0x4000 且程序头表位于可加载段内
+llvm-readelf -l <patched_libcocos2dcpp.so>
+```
+
+运行 `ctest --preset host-win64`、`cmake --build --preset android-arm64` 及真机测试脚本 `tools/run_device_sdk_suite.py`，在 Android 日志与 SDK 桥接状态（`get_aot_bridge_status()`）中确认已识别 Build-ID 与桥接位点计数，再验证设置菜单、谱面载入、扩展模块和离线 `NOT SAVED` 隔离均正常。
