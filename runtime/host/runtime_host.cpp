@@ -14,6 +14,7 @@
 #include "game/platform_bindings.hpp"
 #include "game/resolved_bindings.hpp"
 #include "host/kernel_modules.hpp"
+#include "host/reflect_host_port.hpp"
 #include "host/registry_port.hpp"
 #include "host/runtime_services_port.hpp"
 #include "host/script_debug_port.hpp"
@@ -41,6 +42,85 @@ void default_ensure_dir(const std::string& path) {
     std::error_code ec;
     std::filesystem::create_directories(path, ec);
 }
+
+class RuntimeReflectHostPort final : public IReflectHostPort {
+public:
+    RuntimeReflectHostPort(core::IBinaryImage* image,
+                           core::ArkLoader* loader,
+                           MainThreadDispatcher* main_thread,
+                           ModuleRegistry* modules)
+        : image_(image), loader_(loader), main_thread_(main_thread), modules_(modules) {}
+
+    std::shared_ptr<const core::BindingProfile> binding_profile() const override {
+        return image_ ? image_->binding_profile() : nullptr;
+    }
+
+    const core::RttiResolver* rtti_resolver() const override {
+        return loader_ ? &loader_->resolver() : nullptr;
+    }
+
+    core::ShadowVTableManager* shadow_vtables() const override {
+        return loader_ ? &loader_->hook_registry().shadow_vtables() : nullptr;
+    }
+
+    bool is_main_thread() const override {
+        return main_thread_ && main_thread_->is_main_thread();
+    }
+
+    bool is_safe_mode() const override {
+        return !loader_ || loader_->is_safe_mode();
+    }
+
+    bool supports_native_game_abi() const override {
+        return image_ && image_->supports_native_game_abi();
+    }
+
+    std::string identify_rtti_class(const void* obj) const override {
+        if (!obj || !modules_) return {};
+        const auto* ui = modules_->service<UiTreeService>();
+        return ui ? ui->identify_rtti_class(obj) : std::string{};
+    }
+
+    bool track_object_lifetime(void* obj,
+                               std::string_view expected_rtti,
+                               void*** out_orig_vtable,
+                               size_t* out_vtable_slots) override {
+        if (!obj || !modules_ || !loader_) return false;
+        auto* ui = modules_->service<UiTreeService>();
+        const auto profile = binding_profile();
+        if (!ui || !profile) return false;
+        const auto* resolved = loader_->resolver().find_class(expected_rtti);
+        const auto len_it = profile->class_vtable_lengths.find(std::string(expected_rtti));
+        if (!resolved || len_it == profile->class_vtable_lengths.end() ||
+            len_it->second != resolved->vfunc_count()) {
+            return false;
+        }
+        if (!ui->track_node_lifetime(obj)) return false;
+        if (out_orig_vtable) *out_orig_vtable = reinterpret_cast<void**>(resolved->vtable_vaddr);
+        if (out_vtable_slots) *out_vtable_slots = len_it->second;
+        return true;
+    }
+
+    void track_existing_class_objects() override {
+        if (modules_) {
+            if (auto* ui = modules_->service<UiTreeService>()) {
+                ui->track_existing_class_nodes();
+            }
+        }
+    }
+
+    void on_mod_unloaded(std::string_view mod_id) override {
+        if (loader_ && !mod_id.empty()) {
+            (void)loader_->hook_registry().shadow_vtables().unregister_mod(mod_id);
+        }
+    }
+
+private:
+    core::IBinaryImage* image_ = nullptr;
+    core::ArkLoader* loader_ = nullptr;
+    MainThreadDispatcher* main_thread_ = nullptr;
+    ModuleRegistry* modules_ = nullptr;
+};
 
 } // namespace
 
@@ -370,6 +450,7 @@ void RuntimeHost::shutdown() {
         loader_->set_native_mod_cleanup({});
     }
     lua_host_.reset();
+    reflect_port_.reset();
     if (loader_) loader_->shutdown();
     modules_.clear();
     loader_facets_.reset();
@@ -404,7 +485,7 @@ uint64_t RuntimeHost::register_shadow_hook(const ArkModContext* ctx, uint64_t no
     const auto cls = std::find_if(metadata::kClasses.begin(), metadata::kClasses.end(),
                                   [&](const auto& entry) { return entry.name == class_name ||
                                                                  entry.rtti == class_name; });
-    if (cls == metadata::kClasses.end() || cls->access == metadata::Access::Forbidden) return 0;
+    if (cls == metadata::kClasses.end()) return 0;
     const auto member = std::find_if(cls->slots.begin(), cls->slots.end(),
                                      [&](const auto& entry) { return entry.name == slot_name; });
     if (member == cls->slots.end()) return 0;
@@ -416,8 +497,7 @@ uint64_t RuntimeHost::register_shadow_hook(const ArkModContext* ctx, uint64_t no
     if (length == profile->class_vtable_lengths.end() || slot == profile->vtable_slots.end() ||
         length->second != resolved->vfunc_count() || slot->second >= length->second) return 0;
 
-    const auto sig = member->signature == metadata::VirtualSignature::Signature1
-        ? core::VCallSignature::Int_This : core::VCallSignature::Void_This_Ptr;
+    const auto sig = member->vcall_signature;
     if (!ui->track_node_lifetime(raw)) return 0;
     auto& shadow = loader_->hook_registry().shadow_vtables();
     auto handler = [this, callback, user_data](ArkVCallFrame& frame) {
@@ -500,6 +580,9 @@ void RuntimeHost::wire_script_and_hot_reload() {
     cfg.build_id = loader_->diagnostics().build_id;
     cfg.loader_version = ARK_LOADER_VERSION;
     lua_host_ = std::make_unique<LuaScriptHost>(std::move(cfg));
+    reflect_port_ = std::make_unique<RuntimeReflectHostPort>(
+        image_raw_, loader_.get(), main_thread_.get(), &modules_);
+    modules_.provide_port<IReflectHostPort>(reflect_port_.get());
     modules_.provide_service(lua_host_.get());
     modules_.provide_port<IScriptDebugPort>(lua_host_.get());
     if (loader_) {

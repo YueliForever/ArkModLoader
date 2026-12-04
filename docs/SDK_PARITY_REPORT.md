@@ -7,7 +7,7 @@
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
 - **Total C-ABI Table Methods**: `475` (`210` mapped to Lua = **44.2%**; `265` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `789` (`182` mapped directly to C-ABI = **23.1%**; `607` Lua-only ergonomics & kernel services)
+- **Total Lua SDK Functions**: `794` (`182` mapped directly to C-ABI = **22.9%**; `612` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -39,6 +39,7 @@
 | [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 19 | 12 |
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 6 | 6 | 6 | 6 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
+| [`reflect`](../sdk/idl/reflect.yaml) | - | 0 | 0 | 5 | 0 |
 | [`lua_services`](../sdk/idl/lua_services.yaml) | - | 0 | 0 | 99 | 5 |
 
 ## Domain Breakdown
@@ -187,6 +188,11 @@
 
 - **C-ABI Table**: `ArkUpdaterAPI` (7/7 methods mapped to Lua)
 - **Lua Functions**: 7/7 mapped directly to C-ABI methods
+
+### Domain: `reflect` — Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)
+
+- **C-ABI Table**: *(Lua-primary kernel services — no C-ABI ModBus table yet)*
+- **Lua Functions**: 0/5 mapped directly to C-ABI methods
 
 ### Domain: `lua_services` — Lua-Primary Kernel Services (Audio, IPC, Song Select, Scenes, History)
 

@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `475` C functions
-- **Lua SDK**: `47` namespaces (including root `ark`), `789` functions (`689` stable / `85` experimental / `15` deprecated), `16` root constants
+- **Lua SDK**: `48` namespaces (including root `ark`), `794` functions (`694` stable / `85` experimental / `15` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -104,6 +104,7 @@
 | [`ark.platform`](#arkplatform) | 24 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
+| [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
 | [`ark.replay`](#arkreplay) | 27 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
@@ -141,6 +142,7 @@
 | `ark.CAP_FILE_IMPORT` | `integer` |
 | `ark.CAP_TIMELINE_CONTROL` | `integer` |
 | `ark.CAP_COMMUNITY_SERVER` | `integer` |
+| `ark.CAP_ENGINE_REFLECT` | `integer` |
 
 ## `ark`
 
@@ -826,6 +828,18 @@ Offline player profile display state *(since `0.2`)*
 | `ark.profile.set_display_name` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
 | `ark.profile.get_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
 | `ark.profile.set_partner` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
+
+## `ark.reflect`
+
+Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. *(since `2.2`)*
+
+| Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
+|---|---|---|---|---|---|---|---|
+| `ark.reflect.classes` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `() -> string[]` — List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time) |
+| `ark.reflect.describe` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `any` | `2.2` | - | `(class_name: string) -> table?, string?` — Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name |
+| `ark.reflect.wrap` | `stable` | `standard` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer, expected_class?: string) -> userdata?, string?` — Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call) |
+| `ark.reflect.hook_vmethod` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(target: userdata\|integer, method_name: string, opts_or_cb: table\|function, cb?: function) -> integer?, string?` — Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload) |
+| `ark.reflect.unhook` | `stable` | `offline` | `ARK_CAP_ENGINE_REFLECT` | `main_gl` | `2.2` | - | `(handle: integer) -> boolean` — Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain |
 
 ## `ark.registry`
 

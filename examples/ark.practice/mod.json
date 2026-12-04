@@ -2,12 +2,23 @@
   "manifest_version": 2,
   "id": "ark.practice",
   "name": "练习模式",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "author": "ArkModLoader",
   "description": "提供离线 A–B 区间循环、进场预滚、倍速调节与流速保持，并在暂停界面提供调节面板。开启后整局不计成绩。",
   "loader_api": "^1.2.0",
   "type": "FUN",
   "sandbox": true,
   "entry_script": "main.lua",
-  "permissions": ["timeline_control", "platform_ui", "hud_overlay", "audio_control"]
+  "permissions": ["timeline_control", "platform_ui", "hud_overlay", "audio_control"],
+  "settings": {
+    "enabled": {
+      "type": "enum",
+      "title": "练习模式",
+      "description": "开启后在暂停界面显示 A-B 循环 / 倍速 / 流速保持面板，整局不计成绩",
+      "category": "general",
+      "options": ["关闭", "打开"],
+      "default": 0,
+      "order": 10
+    }
+  }
 }

@@ -239,6 +239,8 @@ c_api:
           value: "1u << 13"
         - name: ARK_CAP_COMMUNITY_SERVER
           value: "1u << 14"
+        - name: ARK_CAP_ENGINE_REFLECT
+          value: "1u << 15"
     - kind: enum
       name: ArkSandboxMode
       values:
@@ -920,6 +922,8 @@ lua:
     - name: CAP_TIMELINE_CONTROL
       type: integer
     - name: CAP_COMMUNITY_SERVER
+      type: integer
+    - name: CAP_ENGINE_REFLECT
       type: integer
   namespaces:
     - path: ""

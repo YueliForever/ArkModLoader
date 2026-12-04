@@ -26,6 +26,8 @@ sources:
   - runtime/lua_projection/note_pipeline_lua_bind.cpp
   - runtime/lua_projection/pause_ui_lua_bind.cpp
   - runtime/lua_projection/platform_lua_bind.cpp
+  - runtime/lua_projection/reflect_engine.cpp
+  - runtime/lua_projection/reflect_lua_bind.cpp
   - runtime/lua_projection/registry_hooks_lua_bind.cpp
   - runtime/lua_projection/scenes_lua_bind.cpp
   - runtime/lua_projection/settings_lua_bind.cpp

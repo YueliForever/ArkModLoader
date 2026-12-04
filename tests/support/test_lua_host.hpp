@@ -20,6 +20,7 @@
 #include "gameplay_service/gameplay_timing_service.hpp"
 #include "graphics_service/graphics_media_service.hpp"
 #include "history_service/history_service.hpp"
+#include "host/reflect_host_port.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "i18n_theme_service/i18n_theme_service.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
@@ -94,6 +95,7 @@ struct TestLuaBindings {
     ark::runtime::NetService* net = nullptr;
     ark::runtime::HotReloadManager* manager = nullptr;
     ark::runtime::CrashGuard* crash_guard = nullptr;
+    ark::runtime::IReflectHostPort* reflect_host = nullptr;
     ark::core::ILogger* logger = nullptr;
     ArkSandboxMode sandbox_mode = ARK_SANDBOX_STANDARD;
     size_t max_vm_memory_bytes = 64u * 1024u * 1024u;
@@ -207,6 +209,7 @@ public:
         if (b.ipc) provide_service(b.ipc);
         if (b.platform_bridge) provide_service(b.platform_bridge);
         if (b.net) provide_service(b.net);
+        if (b.reflect_host) provide_service<ark::runtime::IReflectHostPort>(b.reflect_host);
         set_flag("gameplay_camera_available", b.gameplay_camera_available);
         set_flag("track_lanes_available", b.track_lanes_available);
         set_flag("track_mesh_3d_available", b.track_mesh_3d_available.value_or(b.track_lanes_available));

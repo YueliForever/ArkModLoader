@@ -6,6 +6,17 @@
 
 ---
 
+## [2.2.0-alpha] — 2026-12-03
+
+- **白名单驱动受控引擎反射（`WP-2.2.0-A`）**：
+  - 新增 `ark.reflect` 命名空间（`classes` / `describe` / `wrap` / `hook_vmethod` / `unhook`）与 `engine_reflect` / `ARK_CAP_ENGINE_REFLECT` 权限位及 `ark.CAP_ENGINE_REFLECT` 根常量。
+  - `tools/arkbind_codegen.py` 在编译期彻底排除全部 `reflect(forbidden)` 类（`UserData`、`ScorePolicy`、`cocos2d::network::HttpClient` 等）并移除 `Access::Forbidden` 运行时枚举；静态审计新增反射红线门禁。
+  - `ReflectRef` 托管对象严禁暴露裸指针地址、锁定 metatable 并带代次防 ABA 校验；`set`、非只读 `call` 与 `hook_vmethod` 在宿主层强制要求 `ARK_SANDBOX_OFFLINE`，立即锁存不可逆 `NOT SAVED` 并激活 `OnlineSyncIsolator` 物理阻断所有 `*.lowiro.com` 请求；Mod 卸载时自动回收 Shadow VTable 并完整还原原 `vptr`。
+- **内置只读标准库 `ark_stdlib`、内核模块冻结与 6 示例 v2.x 升级（`WP-2.2.0-B`）**：
+  - 新增 `runtime/lua_stdlib/`（`init`、`event_helpers`、`layout_presets`、`ui_components`、`theme_kit`、`practice_kit`）及确定性打包工具 `tools/pack_lua_stdlib.py`（接入 `check_generated_artifacts.py` 第 11 项门禁），沙盒 `require("ark_stdlib.*")` 以纯文本隔离加载并递归加挂只读代理表。
+  - `tools/audit_sdk_static.py` 新增 `runtime/` 内核模块数量冻结门禁（上限 `<= 27`）。
+  - 全部 6 个 `examples/` 示例 Mod 升级至 `2.0.0` 新范式（声明式 `mod.json` `settings`、`ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 及 `ark.theme.gemini_hakimi` 声明式 `.plist` 精灵图集），同时 `tests/test_legacy_mods.cpp` 持续保持 100% 回归通过。
+
 ## [2.1.0-alpha] — 2026-12-03
 
 - WP-2.1.0-A 增加共享 Shadow VTable、静态 ARM64 虚调用转发和虚析构解绑。`ark:shadow_vtable` 在离线隔离就绪时开放 ArkBind 白名单方法。

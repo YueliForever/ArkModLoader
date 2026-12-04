@@ -1406,6 +1406,7 @@ bool UiTreeService::unregister_csb_patch(std::string_view mod_id, uint64_t handl
 
 size_t UiTreeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
+    if (shadow_) (void)shadow_->unregister_mod(mod_id);
     fields_.unload(mod_id);
     std::lock_guard lock(mutex_);
     const size_t before = csb_patches_.size();

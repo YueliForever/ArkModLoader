@@ -58,6 +58,7 @@ VALID_PERMISSIONS = {
     "platform_ui",
     "file_import",
     "community_server",
+    "engine_reflect",
 }
 
 SEMVER_RANGE_CLAUSE_RE = re.compile(
@@ -551,6 +552,13 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         fail(errors, f"Module manifest validation errors: {'; '.join(spec_errs[:4])}")
         return
     by_id = {s.id: s for s in ordered_specs}
+    kernel_specs = [s for s in ordered_specs if s.kind == "kernel"]
+    if len(kernel_specs) > 27:
+        fail(
+            errors,
+            f"Thin-mechanism kernel module freeze violated: {len(kernel_specs)} kernel modules exceed <= 27 ceiling "
+            f"(build new high-level policies in runtime/lua_stdlib/ or extensions/)",
+        )
     mod_disc = by_id.get("mod_discovery")
     if not mod_disc or mod_disc.layer != "infra" or "registry" in mod_disc.all_depends:
         fail(errors, "mod_discovery must remain in layer 'infra' with zero dependency on kernel 'registry'")
@@ -656,6 +664,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
             rel = p.relative_to(ROOT).as_posix()
             for inc in re.findall(r'^\s*#\s*include\s*"([^"]+)"', p.read_text(encoding="utf-8"), re.M):
                 if inc in ("lua_script_host.hpp", "lua_bind_common.hpp", "lua_bindings.hpp",
+                           "lua_stdlib_bundle.hpp",
                            "generated/idl_lua_bind_json.generated.hpp", "generated/idl_lua_bind_root.generated.hpp") or inc.startswith(allowed_sh_prefixes):
                     continue
                 sh_leaks.append(f"{rel}: {inc}")
@@ -1196,6 +1205,36 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
         fail(errors, f"Ambient Lua mod identity leaked in runtime/script_host/: {', '.join(ambient_leaks)}")
     else:
         ok("Lua sandbox isolation: 0 ambient active_mod_id_/active_priority_/ScopedModContext in runtime/script_host/")
+
+    # 1b. Compile-time reflection whitelist redline & embedded ark_stdlib integrity
+    before = len(errors)
+    refl_hdr = ROOT / "bindings/generated/reflection_descriptors.generated.hpp"
+    sys_arkbind = ROOT / "bindings/arkbind/systems.arkbind"
+    refl_cpp = ROOT / "runtime/lua_projection/reflect_engine.cpp"
+    if not refl_hdr.is_file() or not sys_arkbind.is_file() or not refl_cpp.is_file():
+        fail(errors, "Missing reflection_descriptors.generated.hpp, systems.arkbind, or reflect_engine.cpp")
+    else:
+        refl_txt = refl_hdr.read_text(encoding="utf-8")
+        for forbidden_tok in ("Access::Forbidden", "UserData", "ScorePolicy", "HttpClient", "isPackOwned", "isSongOwned", "lowiro.com"):
+            if forbidden_tok in refl_txt:
+                fail(errors, f"Compile-time reflection redline violated: '{forbidden_tok}' present in reflection_descriptors.generated.hpp")
+        sys_txt = sys_arkbind.read_text(encoding="utf-8")
+        for req_forbid in (
+            'class UserData [rtti("UserData"), reflect(forbidden)]',
+            'class ScorePolicy [rtti("ScorePolicy"), reflect(forbidden)]',
+            'class cocos2d::network::HttpClient [rtti("N7cocos2d7network10HttpClientE"), reflect(forbidden)]',
+        ):
+            if req_forbid not in sys_txt:
+                fail(errors, f"systems.arkbind missing explicit forbidden declaration: {req_forbid}")
+        rcpp_txt = refl_cpp.read_text(encoding="utf-8")
+        for req_guard in ("ARK_CAP_ENGINE_REFLECT", "ARK_SANDBOX_OFFLINE", "enforce_offline_reflect_guard"):
+            if req_guard not in rcpp_txt:
+                fail(errors, f"reflect_engine.cpp missing mandatory guard token '{req_guard}'")
+    stdlib_proc = _run_tool([str(ROOT / "tools" / "pack_lua_stdlib.py"), "--check"])
+    if stdlib_proc.returncode != 0:
+        fail(errors, f"Embedded ark_stdlib gate failed: {(stdlib_proc.stderr or stdlib_proc.stdout).strip()}")
+    if len(errors) == before:
+        ok("Whitelist reflection redline & embedded ark_stdlib: 0 forbidden classes in metadata, offline isolator guard & stdlib bundle verified")
 
     # 2. Single JSON parser & unified atomic persistence (7/7)
     before = len(errors)

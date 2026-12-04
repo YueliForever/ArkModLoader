@@ -1,0 +1,67 @@
+# ArkModLoader SDK Contract IDL — Domain: reflect
+# Authoritative source for whitelist-driven controlled engine reflection (`ark.reflect`).
+
+domain: reflect
+summary: "Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)"
+stability: stable
+lua:
+  namespaces:
+    - path: reflect
+      since: "2.2"
+      doc: "Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation."
+      source_files:
+        - runtime/lua_projection/reflect_lua_bind.cpp
+      registrations:
+        - id: reflect
+          source: runtime/lua_projection/reflect_lua_bind.cpp
+      functions:
+        - name: classes
+          c_fn: lua_reflect_classes
+          capability: ARK_CAP_ENGINE_REFLECT
+          auto_gate: true
+          tier: standard
+          thread: any
+          since: "2.2"
+          stability: stable
+          signature: "() -> string[]"
+          doc: "List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time)"
+        - name: describe
+          c_fn: lua_reflect_describe
+          capability: ARK_CAP_ENGINE_REFLECT
+          auto_gate: true
+          tier: standard
+          thread: any
+          since: "2.2"
+          stability: stable
+          signature: "(class_name: string) -> table?, string?"
+          doc: "Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name"
+        - name: wrap
+          c_fn: lua_reflect_wrap
+          capability: ARK_CAP_ENGINE_REFLECT
+          auto_gate: true
+          tier: standard
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "(handle: integer, expected_class?: string) -> userdata?, string?"
+          doc: "Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call)"
+        - name: hook_vmethod
+          c_fn: lua_reflect_hook_vmethod
+          capability: ARK_CAP_ENGINE_REFLECT
+          auto_gate: true
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "(target: userdata|integer, method_name: string, opts_or_cb: table|function, cb?: function) -> integer?, string?"
+          doc: "Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload)"
+        - name: unhook
+          c_fn: lua_reflect_unhook
+          capability: ARK_CAP_ENGINE_REFLECT
+          auto_gate: true
+          tier: offline
+          thread: main_gl
+          since: "2.2"
+          stability: stable
+          signature: "(handle: integer) -> boolean"
+          doc: "Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain"

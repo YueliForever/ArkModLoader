@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-internal%20alpha-f59e0b.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-2.1.0--alpha-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-2.2.0--alpha-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Alpha)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host)
@@ -43,7 +43,7 @@
 
 ## 安全准则与免责声明
 
-> **内部测试提示**：本项目当前处于 **`2.1.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
+> **内部测试提示**：本项目当前处于 **`2.2.0-alpha` 内部测试阶段**，代码与文档仍在持续迭代中，部分功能尚未经过充分真机验证，可能存在崩溃、接口变动、文档与实现不一致或未预期的边界缺陷，请勿视为稳定可用版本。
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
 2. 本项目**不提供**任何绕过官方付费曲包、搭档、剧情、体力或 DRM / IAP 校验的功能，设计上也不允许将改谱、变速、自制曲等非官方游玩记录提交至官方服务器（`*.lowiro.com`）。
@@ -77,6 +77,7 @@
 | **内容扩展模块** | 8 个独立编译的第一方扩展：展示组（`live_art`、`world`、`partners`、`story`）、游玩组（`modes`、`replay`）以及**可选网络运维组**（`diagnostics`、`updater`），全部通过公开 C-ABI 与宿主通信 |
 | **音频与虚拟文件系统** | 按优先级与作用域挂载的 VFS 路径覆写、FMOD 音效路径解析回调（可用于修复部分特殊天键音频路径） |
 | **脚本隔离与故障保护** | 每 Mod 独立 Lua `_ENV`、50 万指令执行上限、启动崩溃面包屑（`CrashBreadcrumb` + `CrashGuard`）、安全模式与事务化安装回滚机制 |
+| **受控反射与标准库** | `ark.reflect` 白名单驱动受控引擎反射与 Shadow VTable 虚函数钩子（`engine_reflect` 权限，写/Hook 强锁离线沙箱 + 不可逆 `NOT SAVED` + `*.lowiro.com` 阻断）；内置只读 `ark_stdlib`（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`） |
 | **内置工具与调试** | 内置基础游戏内 Mod 管理面板（`ark.mod_manager`）、本地回环 JSON-RPC 2.0 IPC 与实验性 VSCode Lua DAP 调试适配脚本、Ed25519 签名 `.amod` 打包脚本 |
 
 ---
@@ -238,10 +239,10 @@ flowchart TB
 ArkModLoader/
 ├── core/                  # 核心底层库：ark_fabric（Hook/RTTI/签名/跳板/VFS/ModBus/加密）与 ark_loader
 ├── bindings/              # Arcaea 版本适配层：ArkBind 声明 (arkbind/)、生成布局与视图 (generated/)、Schema v3 Build-ID Profiles
-├── runtime/               # 27 个模块化运行时服务、module.yaml 拓扑声明、Lua 5.4 宿主与投影层
+├── runtime/               # 27 个模块化运行时服务（冻结上限 27）、module.yaml 拓扑、Lua 5.4 宿主、内嵌 ark_stdlib 与投影层
 ├── extensions/            # 8 个独立 C-ABI 第一方扩展（live_art / world / partners / story / modes / replay / diagnostics / updater）
 ├── mods_builtin/          # 内置 Mod（ark.mod_manager 游戏内管理界面与字体资源）
-├── examples/              # 6 个示例 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题）
+├── examples/              # 6 个 v2.x 示范 Mod（判定条、判定框、修复特殊天键音频、练习模式、自制曲导入、极其星穹主题）
 ├── platforms/             # 平台适配代码（Android JNI/HAL/HTTP/Bootstrap；iOS Mach-O/W^X/UIKit/NSURLSession/Bootstrap）
 ├── sdk/                   # 双端 SDK：idl/*.yaml 单源定义、c_api/*.h、cpp/ark_sdk.hpp、lua_meta/ark.meta.lua
 ├── schemas/               # 5 份 JSON Schema (Draft 2020-12) 契约文件
@@ -251,7 +252,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：2.1.0-alpha）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：2.2.0-alpha）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 

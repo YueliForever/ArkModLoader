@@ -1,15 +1,21 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.1.0-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.1.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：47 个命名空间、789 个函数、16 个根常量
+::: warning 内部测试版说明（`2.2.0-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.2.0-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+- **Lua SDK（`loader_api 1.2.0`）**：48 个命名空间、794 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
 - **原生 C-ABI（`v2.0`）**：29 张接口表、475 个 C 函数、127 个结构体、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.2.0-alpha 受控引擎反射 (`ark.reflect`)、内置 `ark_stdlib` 与薄机制内核冻结
+
+- **`ark.reflect` 白名单反射与 Shadow VTable 钩子**：新增 `engine_reflect`（`ARK_CAP_ENGINE_REFLECT` / `ark.CAP_ENGINE_REFLECT`）权限与 `ark.reflect.{classes,describe,wrap,hook_vmethod,unhook}`；编译期彻底排除所有 `reflect(forbidden)` 类（`UserData` / `ScorePolicy` / `HttpClient`），托管 `ReflectRef` 不暴露裸指针地址；任何字段写入、变更方法调用或虚函数 Hook 均强锁 `ARK_SANDBOX_OFFLINE` + 不可逆 `NOT SAVED` + `OnlineSyncIsolator` 物理阻断 `*.lowiro.com`。
+- **内置只读 `ark_stdlib`**：沙盒 `require("ark_stdlib.*")` 提供 `event_helpers`、`layout_presets`、`ui_components`、`theme_kit`、`practice_kit` 五个纯 Lua 组合库及主入口 `ark_stdlib`（递归只读代理保护）；内核 `runtime/` 模块数量冻结于 `<= 27`。
+- **6 个 `examples/` 示例升级**：全部示例升级至 `2.0.0` v2.x 范式（声明式 `mod.json` `settings`、`ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 及 `.plist` 图集）。
 
 ### 2.1.0-alpha 节点字段、Event v2 与 Dispatch
 
@@ -53,7 +59,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一�
 
 | 文档页面 | 包含命名空间 | 说明 |
 | :--- | :--- | :--- |
-| [核心、事件与场景](/api/lua-core-events) | `ark`, `ark.events`, `ark.scenes`, `ark.registry`, `ark.hooks`, `ark.mods`, `ark.json` | 版本与沙箱查询、生命周期事件、场景句柄、反射、Hook 仲裁、跨 Mod 通信、JSON |
+| [核心、事件与场景](/api/lua-core-events) | `ark`, `ark.events`, `ark.scenes`, `ark.registry`, `ark.hooks`, `ark.mods`, `ark.dispatch`, `ark.reflect`, `ark.json` | 版本与沙箱查询、生命周期事件、场景句柄、注册表自省、Hook 仲裁、跨 Mod 通信、受控引擎反射、JSON |
 | [玩法、时间轴与输入](/api/lua-gameplay) | `ark.game`, `ark.play`, `ark.results`, `ark.input_pipeline`, `ark.anomaly` | 打歌遥测、Seek/倍速/A-B 练习、3D 轨道与相机、判定框绘制、输入手势、异常演出 |
 | [曲库、谱面与自定义音符](/api/lua-charts-notes) | `ark.catalog`, `ark.charts`, `ark.aff`, `ark.chart_pipeline`, `ark.notes`, `ark.song_select`, `ark.unlocks` | 自制曲注册、AFF AST 读写、4 阶段谱面编译钩子、自定义音符、选曲视图控制 |
 | [UI、图形特效与立绘](/api/lua-ui-graphics) | `ark.ui`, `ark.ui.csb`, `ark.ui.tree`, `ark.gfx`, `ark.fx`, `ark.live_art`, `ark.anim`, `ark.theme`, `ark.i18n` | Cocos2d-x 节点与 DrawNode、CSB 补丁、GLSL 着色器、Tween 动效、动态立绘、主题与 `.mo` 本地化 |
@@ -92,7 +98,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（27 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.1.0-alpha"
+local ver = ark.get_version()         -- "2.2.0-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 
@@ -129,3 +135,4 @@ local meta = ark.registry.api_metadata("ark.game", "stable")
 | `ark.CAP_FILE_IMPORT` | `integer` | 权限位标志：`file_import` |
 | `ark.CAP_TIMELINE_CONTROL` | `integer` | 权限位标志：`timeline_control` |
 | `ark.CAP_COMMUNITY_SERVER` | `integer` | 权限位标志：`community_server` |
+| `ark.CAP_ENGINE_REFLECT` | `integer` | 权限位标志：`engine_reflect`（白名单引擎反射；写入/Hook 强锁离线沙箱与 `NOT SAVED`） |

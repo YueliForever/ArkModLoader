@@ -40,7 +40,7 @@ layout PartnerLayout partner {
     size_t ability_get_drain_interval_slot slot PartnerAbilitySeams.AbilityGetDrainIntervalSlot;
 }
 
-class SettingsLayerV2 [rtti("SettingsLayerV2"), reflect(ro)] {
+class SettingsLayerV2 [rtti("SettingsLayerV2"), reflect(ro), base("N7cocos2d4NodeE")] {
 }
 
 imm_reloc(movz_w) "NativeMenuOffsets.AutoCalAudioIdxWordRva";

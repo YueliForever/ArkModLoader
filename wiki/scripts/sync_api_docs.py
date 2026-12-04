@@ -45,6 +45,7 @@ CAP_SHORT_NAMES: Dict[str, str] = {
     "ARK_CAP_PLATFORM_UI": "`platform_ui`",
     "ARK_CAP_FILE_IMPORT": "`file_import`",
     "ARK_CAP_COMMUNITY_SERVER": "`community_server`",
+    "ARK_CAP_ENGINE_REFLECT": "`engine_reflect`",
 }
 
 # Supplementary signature & Chinese description fallbacks for IDL entries without inline signature/doc
@@ -85,7 +86,7 @@ LUA_PAGE_GROUPS: List[Dict[str, Any]] = [
         "file": "lua-core-events.md",
         "title": "Lua SDK：核心、事件与场景",
         "intro": "涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。",
-        "namespaces": ["", "events", "scenes", "registry", "hooks", "mods", "dispatch", "json"],
+        "namespaces": ["", "events", "scenes", "registry", "hooks", "mods", "dispatch", "reflect", "json"],
         "example": """```lua
 -- 查询加载器版本与宿主能力状态
 ark.log("info", "Loader version: " .. ark.get_version() .. ", build_id: " .. ark.get_build_id())

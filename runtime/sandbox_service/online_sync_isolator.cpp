@@ -211,9 +211,13 @@ void hooked_http_send(void* client, void* request) {
     if (iso && request) {
         const bindings::HttpRequestView req(request, st.bindings.get());
         const int32_t req_type = req.request_type();
-        if (auto url_sv = req.url_view();
-            url_sv && !url_sv->empty() && OnlineSyncIsolator::is_score_upload_http_request(req_type, *url_sv)) {
-            if (iso->should_block_http_score_upload(*url_sv, t_result_song_id)) {
+        if (auto url_sv = req.url_view(); url_sv && !url_sv->empty()) {
+            if (iso->should_block_official_http_request(*url_sv)) {
+                iso->log_isolation_event("http_official_reflect_blocked", url_sv->substr(0, url_sv->find_first_of("?#")));
+                return;
+            }
+            if (OnlineSyncIsolator::is_score_upload_http_request(req_type, *url_sv) &&
+                iso->should_block_http_score_upload(*url_sv, t_result_song_id)) {
                 iso->log_isolation_event("http_send_blocked", url_sv->substr(0, url_sv->find_first_of("?#")));
                 return;
             }
@@ -837,7 +841,10 @@ void OnlineSyncIsolator::begin_gameplay_session_for_scene(void* scene_ptr) {
     active_song_id_.clear();
     t_result_song_id.clear();
     session_reasons_.clear();
-    force_not_saved_ = false;
+    force_not_saved_ = reflect_isolation_latched_;
+    if (reflect_isolation_latched_) {
+        session_reasons_.insert("engine_reflect:latched");
+    }
 }
 
 void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* scene_ptr) {
@@ -846,7 +853,10 @@ void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* 
     if (!continuing_pre_init) {
         session_scene_ = scene_ptr;
         session_reasons_.clear();
-        force_not_saved_ = false;
+        force_not_saved_ = reflect_isolation_latched_;
+        if (reflect_isolation_latched_) {
+            session_reasons_.insert("engine_reflect:latched");
+        }
     }
     if (!song_id.empty() || !continuing_pre_init) {
         active_song_id_ = std::string(song_id);
@@ -894,10 +904,10 @@ void OnlineSyncIsolator::set_force_not_saved(bool force) {
     if (force) {
         force_not_saved_ = true;
         session_reasons_.insert("explicit_not_saved");
-    } else if (session_reasons_.empty() &&
+    } else if (!reflect_isolation_latched_ && session_reasons_.empty() &&
                (active_song_id_.empty() || protected_songs_.count(active_song_id_) == 0 ||
                 custom_song_policy_ == CustomSongScorePolicy::LocalOnly || local_score_songs_.contains(active_song_id_))) {
-        // Only allow clearing if no gameplay mutation occurred
+        // Only allow clearing if no gameplay or reflection mutation occurred
         force_not_saved_ = false;
     }
 }
@@ -920,8 +930,8 @@ std::vector<std::string> OnlineSyncIsolator::modification_reasons() const {
 bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id) const {
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
-    // Automated play (Autoplay / Replay playback) ALWAYS forces NOT SAVED, even in Community Mode!
-    if (has_automated_play_reason(session_reasons_)) {
+    // Controlled engine reflection mutations and automated play ALWAYS force NOT SAVED!
+    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
         return true;
     }
     const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
@@ -974,8 +984,8 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
     }
 
     std::lock_guard lock(mutex_);
-    // Automated play (Autoplay / Replay playback) ALWAYS blocks online score submission!
-    if (has_automated_play_reason(session_reasons_)) {
+    // Controlled engine reflection mutations and automated play ALWAYS block online score submission!
+    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
         return true;
     }
     const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
@@ -1017,8 +1027,8 @@ bool OnlineSyncIsolator::should_block_http_score_upload(std::string_view target_
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     const auto sb_mode = sandbox_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
-    // Automated play (Autoplay / Replay playback) ALWAYS blocks score upload HTTP traffic!
-    if (has_automated_play_reason(session_reasons_)) {
+    // Controlled engine reflection mutations and automated play ALWAYS block score upload HTTP traffic!
+    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
         return true;
     }
 
@@ -1068,6 +1078,9 @@ bool OnlineSyncIsolator::should_exclude_from_cloud_sync(std::string_view song_id
     if (song_id.empty()) return false;
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
+    if (reflect_isolation_latched_) {
+        return true;
+    }
     if (protected_songs_.find(std::string(song_id)) == protected_songs_.end()) {
         return false;
     }
@@ -1075,6 +1088,52 @@ bool OnlineSyncIsolator::should_exclude_from_cloud_sync(std::string_view song_id
         community_policy_.allow_cloud_sync_custom_songs) {
         return false;
     }
+    return true;
+}
+
+bool OnlineSyncIsolator::is_reflect_isolation_latched() const {
+    std::lock_guard lock(mutex_);
+    return reflect_isolation_latched_;
+}
+
+bool OnlineSyncIsolator::should_block_official_http_request(std::string_view target_url) const {
+    if (target_url.empty() || !is_official_server_url(target_url)) {
+        return false;
+    }
+    std::lock_guard lock(mutex_);
+    return reflect_isolation_latched_;
+}
+
+bool OnlineSyncIsolator::enforce_offline_reflect_guard(std::string_view mod_id,
+                                                       std::string_view action,
+                                                       bool require_native_hooks,
+                                                       std::string* out_error) {
+    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+        if (out_error) {
+            *out_error = "engine reflection mutation requires ARK_SANDBOX_OFFLINE";
+        }
+        return false;
+    }
+    std::string reason = "engine_reflect:";
+    reason.append(mod_id.empty() ? "unknown" : mod_id);
+    if (!action.empty()) {
+        reason.push_back(':');
+        reason.append(action);
+    }
+    {
+        std::lock_guard lock(mutex_);
+        if (require_native_hooks &&
+            !(http_send_guard_hooked_ && normal_submit_hooked_ && result_builders_hooked_ != 0)) {
+            if (out_error) {
+                *out_error = "OnlineSyncIsolator native isolation hooks are not active";
+            }
+            return false;
+        }
+        reflect_isolation_latched_ = true;
+        force_not_saved_ = true;
+        session_reasons_.insert(reason);
+    }
+    log_isolation_event("engine_reflect_offline_lock", reason);
     return true;
 }
 

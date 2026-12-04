@@ -39,7 +39,7 @@ public:
     bool query_class_metadata(const core::BindingProfile& profile, std::string_view rtti,
                               ArkBindingClassMetadata& metadata) const override {
         const auto cls = std::ranges::find(reflection::kClasses, rtti, &reflection::Class::rtti);
-        if (cls == reflection::kClasses.end() || cls->access == reflection::Access::Forbidden) return false;
+        if (cls == reflection::kClasses.end()) return false;
         size_t length = profile.vtable_slot(cls->length_key, 0);
         if (profile.schema_version == 3) {
             const auto found = profile.class_vtable_lengths.find(std::string(rtti));

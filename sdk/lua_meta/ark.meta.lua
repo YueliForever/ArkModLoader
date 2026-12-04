@@ -19,6 +19,7 @@
 ---@field CAP_FILE_IMPORT integer
 ---@field CAP_TIMELINE_CONTROL integer
 ---@field CAP_COMMUNITY_SERVER integer
+---@field CAP_ENGINE_REFLECT integer
 ---@field aff ark.aff
 ---@field anim ark.anim
 ---@field anomaly ark.anomaly
@@ -49,6 +50,7 @@
 ---@field platform ark.platform
 ---@field play ark.play
 ---@field profile ark.profile
+---@field reflect ark.reflect
 ---@field registry ark.registry
 ---@field replay ark.replay
 ---@field results ark.results
@@ -2616,6 +2618,46 @@ function ark.profile.get_partner(...) end
 ---@param ... any
 ---@return any
 function ark.profile.set_partner(...) end
+
+---Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. (since 2.2)
+---@class ark.reflect
+ark.reflect = {}
+
+---List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time)
+---[stability=stable, tier=standard, thread=any, since=2.2, cap=ARK_CAP_ENGINE_REFLECT]
+---@return string[]
+function ark.reflect.classes() end
+
+---Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name
+---[stability=stable, tier=standard, thread=any, since=2.2, cap=ARK_CAP_ENGINE_REFLECT]
+---@param class_name string
+---@return table?
+---@return string?
+function ark.reflect.describe(class_name) end
+
+---Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call)
+---[stability=stable, tier=standard, thread=main_gl, since=2.2, cap=ARK_CAP_ENGINE_REFLECT]
+---@param handle integer
+---@param expected_class? string
+---@return userdata?
+---@return string?
+function ark.reflect.wrap(handle, expected_class) end
+
+---Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload)
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_ENGINE_REFLECT]
+---@param target userdata|integer
+---@param method_name string
+---@param opts_or_cb table|function
+---@param cb? function
+---@return integer?
+---@return string?
+function ark.reflect.hook_vmethod(target, method_name, opts_or_cb, cb) end
+
+---Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain
+---[stability=stable, tier=offline, thread=main_gl, since=2.2, cap=ARK_CAP_ENGINE_REFLECT]
+---@param handle integer
+---@return boolean
+function ark.reflect.unhook(handle) end
 
 ---Typed descriptor registry, HostProfile, and API metadata introspection (since 0.2)
 ---@class ark.registry

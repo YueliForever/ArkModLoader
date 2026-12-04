@@ -34,4 +34,5 @@ modules:
   - net.yaml
   - diagnostics.yaml
   - updater.yaml
+  - reflect.yaml
   - lua_services.yaml

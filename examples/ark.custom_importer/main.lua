@@ -1,3 +1,7 @@
+-- Custom Chart Importer v2.x: declarative mod.json settings + ark_stdlib Safe Area modal + ark.dispatch RPC.
+local ok_lp, layout_presets = pcall(require, "ark_stdlib.layout_presets")
+local ok_ev, std_ev = pcall(require, "ark_stdlib.event_helpers")
+
 local namespace = "ark.custom_importer"
 local pack = "custom"
 local default_pack_cover_vpath = "vfs://songs/pack/1080_select_base.png"
@@ -78,9 +82,11 @@ local function open_cocos_modal(title, body, button_specs)
     local scene_root = resolve_ui_scene_root()
     if scene_root == 0 then return false end
     local ox, oy, vw, vh = ui.get_visible_rect()
-    local cx, cy = ox + vw * 0.5, oy + vh * 0.5
-    local card_w = math.min(vw * 0.78, 760)
-    local card_h = math.min(vh * 0.76, 460)
+    local sr = (ok_lp and layout_presets.safe_rect) and layout_presets.safe_rect(12)
+        or { x = ox, y = oy, width = vw, height = vh, cx = ox + vw * 0.5, cy = oy + vh * 0.5 }
+    local cx, cy = sr.cx, sr.cy
+    local card_w = math.min(sr.width * 0.78, 760)
+    local card_h = math.min(sr.height * 0.76, 460)
     local container = ui.create_draw_node(scene_root, 960)
     if not container or container == 0 then return false end
     if ui.set_anchor then ui.set_anchor(container, 0, 0) end
@@ -1087,3 +1093,15 @@ ark.events.on_frame(function()
     catalog.refresh_song_list()
     if #notices > 0 then alert(table.concat(notices, "\n")) end
 end)
+
+-- Export typed cross-mod RPC exposing imported custom song inventory to sibling mods.
+if ok_ev and std_ev.register_rpc and ark.dispatch and ark.dispatch.register then
+    std_ev.register_rpc("ark.custom_importer:status", function()
+        return {
+            pack = pack,
+            ready = ready,
+            busy = busy,
+            favorite_delete = is_favorite_delete_enabled(),
+        }
+    end)
+end

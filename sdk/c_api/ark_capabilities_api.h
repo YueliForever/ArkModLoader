@@ -38,6 +38,7 @@ extern "C" {
 #define ARK_CAP_ID_PLATFORM_UI "ark.cap.platform_ui"
 #define ARK_CAP_ID_FILE_IMPORT "ark.cap.file_import"
 #define ARK_CAP_ID_COMMUNITY_SERVER "ark.cap.community_server"
+#define ARK_CAP_ID_ENGINE_REFLECT "ark.cap.engine_reflect"
 
 typedef bool (*ArkCapabilityIdVisitor)(const char* capability_id, void* user_data);
 

@@ -95,6 +95,16 @@ public:
                                                               std::string_view song_id = {}) const = 0;
     [[nodiscard]] virtual bool should_exclude_from_cloud_sync(std::string_view song_id) const = 0;
 
+    /* Controlled engine reflection offline isolation guard (WP-2.2.0-A):
+     * Atomically verifies ARK_SANDBOX_OFFLINE (and native isolation hooks when requested),
+     * latches NOT SAVED, and hard-blocks official *.lowiro.com online sync. */
+    [[nodiscard]] virtual bool is_reflect_isolation_latched() const = 0;
+    [[nodiscard]] virtual bool should_block_official_http_request(std::string_view target_url) const = 0;
+    virtual bool enforce_offline_reflect_guard(std::string_view mod_id,
+                                               std::string_view action,
+                                               bool require_native_hooks,
+                                               std::string* out_error = nullptr) = 0;
+
     virtual bool purge_custom_song_scores(const std::vector<std::string>& song_ids,
                                           std::string* out_error = nullptr) = 0;
     virtual size_t flush_pending_score_purges(std::string* out_error = nullptr) = 0;

@@ -75,6 +75,9 @@ c_api:
     - kind: macro
       name: ARK_CAP_ID_COMMUNITY_SERVER
       value: "\"ark.cap.community_server\""
+    - kind: macro
+      name: ARK_CAP_ID_ENGINE_REFLECT
+      value: "\"ark.cap.engine_reflect\""
     - kind: callback
       name: ArkCapabilityIdVisitor
       return_type: bool

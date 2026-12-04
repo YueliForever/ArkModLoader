@@ -148,6 +148,7 @@ typedef enum ArkCapabilityFlags {
     ARK_CAP_PLATFORM_UI = 1u << 12,
     ARK_CAP_FILE_IMPORT = 1u << 13,
     ARK_CAP_COMMUNITY_SERVER = 1u << 14,
+    ARK_CAP_ENGINE_REFLECT = 1u << 15,
 } ArkCapabilityFlags;
 ```
 

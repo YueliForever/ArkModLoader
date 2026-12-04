@@ -72,6 +72,7 @@ constexpr CapTableEntry kCapTable[] = {
     {ARK_CAP_PLATFORM_UI,      "platform_ui",      "ark.cap.platform_ui"},
     {ARK_CAP_FILE_IMPORT,      "file_import",      "ark.cap.file_import"},
     {ARK_CAP_COMMUNITY_SERVER, "community_server", "ark.cap.community_server"},
+    {ARK_CAP_ENGINE_REFLECT,   "engine_reflect",   "ark.cap.engine_reflect"},
 };
 
 bool is_lower_snake_segment(std::string_view seg) noexcept {

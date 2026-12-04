@@ -1,6 +1,6 @@
 # Lua SDK：核心、事件与场景
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **8 个命名空间 / 54 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **9 个命名空间 / 59 个 Lua 函数**。
 
 涵盖运行时基础信息（版本号、Build-ID、沙箱状态）、生命周期与帧事件订阅、场景对象与句柄管理、注册表自省、Hook 仲裁、跨 Mod 通信以及安全 JSON 编解码。
 
@@ -15,6 +15,7 @@
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
 | [`ark.mods`](#arkmods) | 9 | `0.5` | Cross-mod Lua API export/require and ModBus pub/sub events |
 | [`ark.dispatch`](#arkdispatch) | 2 | `2.1` | Synchronous JSON request and response between Mods |
+| [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
 | [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
 
 ## 常用代码示例
@@ -147,6 +148,20 @@ Synchronous JSON request and response between Mods *（引入版本：`2.1`，�
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
 | `ark.dispatch.register` | `(channel: string, handler: function, opts?: table) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.register_handler` | - |
 | `ark.dispatch.call` | `(channel: string, payload: any, opts?: table) -> any, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkDispatchAPI.call` | - |
+
+---
+
+## `ark.reflect`
+
+Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. *（引入版本：`2.2`，所属契约域：`reflect`，共 5 个函数）*
+
+| 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
+| `ark.reflect.classes` | `() -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `engine_reflect` | `any` | - | List all compile-time whitelisted engine classes available for reflection (security-sensitive classes are omitted at compile time) |
+| `ark.reflect.describe` | `(class_name: string) -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `engine_reflect` | `any` | - | Inspect whitelisted reflection metadata (fields, methods, access tiers, base chain) for a class by C++ or RTTI name |
+| `ark.reflect.wrap` | `(handle: integer, expected_class?: string) -> userdata?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `engine_reflect` | `main_gl` | - | Wrap a live generation-checked node handle into a managed ReflectRef userdata (zero raw pointer exposure; exposes :is_valid, :class_name, :rtti, :get, :set, :call) |
+| `ark.reflect.hook_vmethod` | `(target: userdata\|integer, method_name: string, opts_or_cb: table\|function, cb?: function) -> integer?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-offline">offline</span> | `engine_reflect` | `main_gl` | - | Install a Shadow VTable hook on a whitelisted virtual method in Offline Sandbox (latches NOT SAVED, hard-blocks *.lowiro.com, auto-restores vptr on mod unload) |
+| `ark.reflect.unhook` | `(handle: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | <span class="ark-badge ark-badge-offline">offline</span> | `engine_reflect` | `main_gl` | - | Remove a previously installed ark.reflect.hook_vmethod hook owned by the calling mod and restore the original vtable when no hooks remain |
 
 ---
 

@@ -61,6 +61,7 @@ function(ark_define_infra_libraries)
         CMAKE_TARGET ark_script_host
         LAYER INFRA
         INCLUDES runtime/script_host/include
+        PRIVATE_GENERATED_INCLUDE
         SOURCES
             runtime/script_host/lua_vm_core.cpp
             runtime/script_host/lua_sandbox_env.cpp
@@ -73,6 +74,8 @@ function(ark_define_infra_libraries)
             runtime/script_host/native_lua_bridge.cpp
             runtime/script_host/bindings/lua_bind_root.cpp
             runtime/script_host/bindings/lua_bind_json.cpp
+        GENERATED_SOURCES ARK_LUA_STDLIB_BUNDLE_CPP
+        CODEGEN_DEPENDENCIES ark_lua_stdlib_bundle
         PUBLIC_DEPENDS host_base
         DEPENDS data
         PUBLIC_LINKS lua54
@@ -450,6 +453,8 @@ function(ark_define_composition_libraries)
             runtime/lua_projection/note_pipeline_lua_bind.cpp
             runtime/lua_projection/pause_ui_lua_bind.cpp
             runtime/lua_projection/platform_lua_bind.cpp
+            runtime/lua_projection/reflect_engine.cpp
+            runtime/lua_projection/reflect_lua_bind.cpp
             runtime/lua_projection/registry_hooks_lua_bind.cpp
             runtime/lua_projection/scenes_lua_bind.cpp
             runtime/lua_projection/settings_lua_bind.cpp

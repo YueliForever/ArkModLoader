@@ -68,6 +68,7 @@ VALID_CAPABILITIES = {
     "ARK_CAP_PLATFORM_UI",
     "ARK_CAP_FILE_IMPORT",
     "ARK_CAP_COMMUNITY_SERVER",
+    "ARK_CAP_ENGINE_REFLECT",
 }
 
 TIER_TO_CPP = {
@@ -266,6 +267,13 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "summary": "First-Party Ed25519-Verified Community Self-Updater & On-Device Repackager (ark.updater)",
         "c_header": "ark_updater_api.h",
         "lua_namespaces": ["updater"],
+        "stability": "stable",
+    },
+    {
+        "domain": "reflect",
+        "summary": "Whitelist-Driven Controlled Engine Reflection & Shadow VTable Hooks (ark.reflect)",
+        "c_header": None,
+        "lua_namespaces": ["reflect"],
         "stability": "stable",
     },
     {

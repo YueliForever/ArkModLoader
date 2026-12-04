@@ -138,7 +138,8 @@ struct ModManifest {
         ARK_CAP_COMMUNITY_SERVER |
         ARK_CAP_FILE_IMPORT |
         ARK_CAP_TIMELINE_CONTROL |
-        ARK_CAP_LOCAL_IPC;
+        ARK_CAP_LOCAL_IPC |
+        ARK_CAP_ENGINE_REFLECT;
 
     std::string id;
     std::string name;

@@ -68,6 +68,8 @@ class UserData [rtti("UserData"), reflect(forbidden)] {
 }
 class ScorePolicy [rtti("ScorePolicy"), reflect(forbidden)] {
 }
+class cocos2d::network::HttpClient [rtti("N7cocos2d7network10HttpClientE"), reflect(forbidden)] {
+}
 
 aot_inline "ChartCompile::parse_ast";
 aot_inline "ChartCompile::aff_parse";

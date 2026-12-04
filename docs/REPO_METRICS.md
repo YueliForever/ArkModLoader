@@ -11,11 +11,11 @@
 | Runtime kernel modules | **27** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **27** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
-| SDK IDL domains | **27** | `sdk/idl/manifest.yaml` |
+| SDK IDL domains | **28** | `sdk/idl/manifest.yaml` |
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **26** / **127** / **19** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **47** / **789** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **48** / **794** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **15** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -40,8 +40,8 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **166** across **18** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **30**
+- **Per-test CTest registrations**: **170** across **19** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **31**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
 | CTest Suite | Registered Tests |
@@ -64,6 +64,7 @@
 | `sdk_contracts` | 10 |
 | `ui_ipc` | 13 |
 | `wp210` | 4 |
+| `wp220` | 4 |
 
 ## Formal JSON Schemas (`schemas/`)
 
