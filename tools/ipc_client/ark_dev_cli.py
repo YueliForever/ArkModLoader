@@ -22,13 +22,119 @@ import argparse
 import json
 import os
 import pathlib
+import select
+import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 from typing import Any, Dict, List, Optional
 
 PROTOCOL_VERSION = "1.0"
+
+
+def watch_files(root: pathlib.Path) -> dict[str, bytes]:
+    files = {}
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if any(part.startswith(".") for part in relative.parts) or not path.is_file():
+            continue
+        if relative.as_posix() != "mod.json" and path.suffix not in {".lua", ".plist"}:
+            continue
+        if path.is_symlink() or any((root / parent).is_symlink() for parent in relative.parents):
+            raise ValueError(f"Symlink in watched Mod: {relative.as_posix()}")
+        with path.open("rb") as stream:
+            contents = stream.read(768 * 1024 + 1)
+        if len(contents) > 768 * 1024:
+            raise ValueError(f"Watched file exceeds 768 KiB: {relative.as_posix()}")
+        files[relative.as_posix()] = contents
+    return files
+
+
+def run_watch(args: argparse.Namespace, token: str | None) -> int:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+    import validate_schemas
+
+    root = args.watch.resolve(strict=True)
+    if not root.is_dir() or not token:
+        raise ValueError("--watch requires a Mod directory and an IPC pairing token")
+    if not 0.1 <= args.interval <= 10:
+        raise ValueError("--interval must be between 0.1 and 10 seconds")
+    compiler = args.luac or shutil.which("luac5.4") or shutil.which("luac")
+    if not compiler:
+        raise ValueError("Lua 5.4 compiler required (use --luac to select it)")
+    version = subprocess.run([compiler, "-v"], capture_output=True, timeout=10, check=True)
+    if b"Lua 5.4" not in version.stdout + version.stderr:
+        raise ValueError("--luac must point to Lua 5.4")
+
+    schema = validate_schemas.load_schema("schemas/mod.manifest.schema.json")
+    synced: dict[str, bytes] = {}
+    mod_id = None
+    last_error = None
+    client = ArkJsonRpcClient(args.host, args.port, token=token)
+    try:
+        while True:
+            try:
+                files = watch_files(root)
+                if not files.get("mod.json"):
+                    raise ValueError("Missing mod.json")
+                if files == synced:
+                    time.sleep(args.interval)
+                    continue
+                manifest = json.loads(files["mod.json"].decode("utf-8"))
+                errors = validate_schemas.validate_instance(manifest, schema)
+                if errors:
+                    raise ValueError("mod.json: " + "; ".join(errors))
+                entry = manifest.get("entry_script", "")
+                if manifest.get("native_entry") or not entry.endswith(".lua") or entry not in files:
+                    raise ValueError("Expected a Lua entry_script inside the watched Mod directory")
+                if mod_id is not None and manifest["id"] != mod_id:
+                    raise ValueError("Mod ID changed during watch; restart the watcher to pair with a new scope")
+                for path, contents in sorted(files.items()):
+                    if path.endswith(".lua") and synced.get(path) != contents:
+                        checked = subprocess.run([compiler, "-p", "-"], input=contents, capture_output=True, timeout=10)
+                        if checked.returncode:
+                            raise ValueError(f"{path}: {checked.stderr.decode(errors='replace').strip()}")
+                changes = [{"path": path, "hex": contents.hex()} for path, contents in sorted(files.items())
+                           if synced.get(path) != contents]
+                changes.extend({"path": path, "hex": None} for path in sorted(synced.keys() - files.keys()))
+                if len(changes) > 512 or sum(len(change["hex"] or "") + len(change["path"]) * 6 + 32
+                                               for change in changes) > 1900 * 1024:
+                    raise ValueError("Delta exceeds the IPC frame limit (1.85 MiB encoded, 512 files)")
+                mod_id = manifest["id"]
+                if not client.connected:
+                    client.token = resolve_pairing_token(args.token, args.token_file)
+                    reply = client.handshake("ark-dev-watch", mod_scope=[mod_id])
+                    if "error" in reply:
+                        client.close()
+                        raise ValueError(reply["error"]["message"])
+                reply = client.call("dev.sync", {"mod_id": mod_id, "changes": changes})
+                if "error" in reply:
+                    if reply["error"].get("code") == -32004:
+                        client.close()
+                    raise ValueError(reply["error"]["message"])
+                synced = files
+                last_error = None
+                result = reply["result"]
+                if reload_error := result.get("reload_error"):
+                    print(f"[WATCH] {mod_id}: files saved, reload failed: {reload_error}", file=sys.stderr, flush=True)
+                elif mod_id not in result.get("reloaded", []):
+                    print(f"[WATCH] {mod_id}: files saved, Mod is inactive", file=sys.stderr, flush=True)
+                else:
+                    print(f"[OK] {mod_id}: synchronized and reloaded {len(changes)} file(s)", flush=True)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                if isinstance(exc, (OSError, RuntimeError)):
+                    client.close()
+                if str(exc) != last_error:
+                    print(f"[WATCH] {exc}", file=sys.stderr, flush=True)
+                    last_error = str(exc)
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        client.close()
 
 
 def resolve_pairing_token(
@@ -77,12 +183,17 @@ class ArkJsonRpcClient:
             self._sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
             self._sock.settimeout(self.timeout)
 
+    @property
+    def connected(self) -> bool:
+        return self._sock is not None
+
     def close(self) -> None:
         if self._sock is not None:
             try:
                 self._sock.close()
             finally:
                 self._sock = None
+                self._rx_buf.clear()
 
     def __enter__(self) -> "ArkJsonRpcClient":
         self.connect()
@@ -104,6 +215,23 @@ class ArkJsonRpcClient:
             if not chunk:
                 raise RuntimeError("IPC connection closed by ArkModLoader")
             self._rx_buf.extend(chunk)
+
+    def poll_notifications(self) -> None:
+        if self._sock is None:
+            return
+        if select.select([self._sock], [], [], 0)[0]:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("IPC connection closed by ArkModLoader")
+            self._rx_buf.extend(chunk)
+        while b"\n" in self._rx_buf:
+            end = self._rx_buf.index(b"\n")
+            line = bytes(self._rx_buf[:end]).strip()
+            del self._rx_buf[:end + 1]
+            if line:
+                msg = json.loads(line)
+                if "id" not in msg:
+                    self.notifications.append(msg)
 
     def call(self, method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         self.connect()
@@ -298,6 +426,9 @@ def main(argv: List[str]) -> int:
         help="Optional paired mod scope(s) to request during ark.handshake (repeatable)",
     )
     ap.add_argument("--self-test", action="store_true", help="Run offline loopback protocol self-test")
+    ap.add_argument("--watch", type=pathlib.Path, metavar="MOD_DIR", help="Preflight and sync a Lua Mod")
+    ap.add_argument("--luac", help="Path to Lua 5.4 luac")
+    ap.add_argument("--interval", type=float, default=0.5, help="Watch interval in seconds")
     sub = ap.add_subparsers(dest="cmd")
 
     sub.add_parser("handshake")
@@ -327,11 +458,18 @@ def main(argv: List[str]) -> int:
     args = ap.parse_args(argv)
     if args.self_test:
         return run_self_test()
+    tok = resolve_pairing_token(args.token, args.token_file)
+    if args.watch:
+        if args.cmd:
+            ap.error("--watch cannot be combined with an RPC command")
+        try:
+            return run_watch(args, tok)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            ap.error(str(exc))
     if not args.cmd:
         ap.print_help()
         return 2
 
-    tok = resolve_pairing_token(args.token, args.token_file)
     with ArkJsonRpcClient(args.host, args.port, token=tok, mod_scope=args.mod_scope) as client:
         if args.cmd == "repl":
             return run_repl(client, args.mod)

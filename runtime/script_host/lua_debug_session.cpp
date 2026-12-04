@@ -23,22 +23,6 @@ std::string normalize_debug_source(std::string_view src) {
     return out;
 }
 
-bool debug_source_matches(std::string_view runtime_src, std::string_view bp_src) noexcept {
-    if (runtime_src.empty() || bp_src.empty()) return false;
-    if (runtime_src == bp_src) return true;
-    if (bp_src.size() > runtime_src.size() &&
-        bp_src[bp_src.size() - runtime_src.size() - 1] == '/' &&
-        bp_src.ends_with(runtime_src)) {
-        return true;
-    }
-    if (runtime_src.size() > bp_src.size() &&
-        runtime_src[runtime_src.size() - bp_src.size() - 1] == '/' &&
-        runtime_src.ends_with(bp_src)) {
-        return true;
-    }
-    return false;
-}
-
 } // namespace
 
 std::string LuaDebugSession::format_lua_value_safe(lua_State* L, int idx) {
@@ -201,13 +185,8 @@ void LuaDebugSession::handle_line_hook_locked(lua_State* L,
     if (!lua_getinfo(L, "Sl", ar) || ar->currentline <= 0) return;
 
     const std::string src = normalize_debug_source(ar->source ? ar->source : "");
-    bool matched_bp = false;
-    for (const auto& [bp_src, lines] : debug_breakpoints_) {
-        if (lines.count(ar->currentline) > 0 && debug_source_matches(src, bp_src)) {
-            matched_bp = true;
-            break;
-        }
-    }
+    const auto breakpoint = debug_breakpoints_.find(src);
+    const bool matched_bp = breakpoint != debug_breakpoints_.end() && breakpoint->second.contains(ar->currentline);
     const bool matched_step = debug_step_requested_;
     if (!matched_bp && !matched_step) return;
 

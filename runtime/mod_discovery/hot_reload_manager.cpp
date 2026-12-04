@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "ark/core/crash_breadcrumb.hpp"
+#include "ark/core/crypto.hpp"
 #include "ark/core/result.hpp"
 #include "data/amod_package.hpp"
 #include "data/atomic_document_store.hpp"
@@ -42,11 +43,18 @@ bool has_archive_extension(const fs::path& p) {
     return has_zip_extension(p) || data::AmodPackageVerifier::has_amod_extension(p);
 }
 
-data::AmodTrustStore build_trust_store(const std::vector<AmodTrustedPublisher>& pubs) {
+std::optional<data::AmodTrustStore> build_trust_store(const std::vector<AmodTrustedPublisher>& pubs,
+                                                     std::string_view base_dir,
+                                                     std::string& error) {
     data::AmodTrustStore store;
     for (const auto& p : pubs) {
         store.add_key(data::AmodTrustedKey{
             p.key_id, p.publisher, p.public_key_hex, p.allow_native_code, p.allow_binding_profiles});
+    }
+    if (!base_dir.empty()) {
+        const fs::path root(base_dir);
+        if (!store.load_keyring(root / "amod_trust.json", error) ||
+            !store.load_revocations(root / "amod_revocations.json", error)) return std::nullopt;
     }
     return store;
 }
@@ -159,7 +167,8 @@ class InstallTransaction {
 public:
     explicit InstallTransaction(fs::path root) : root_(std::move(root)) {}
 
-    PersistenceResult stage(const HotReloadConfig& config) {
+    PersistenceResult stage(const HotReloadConfig& config,
+                            const std::function<std::string(const fs::path&)>& prepare = {}) {
         std::error_code ec;
         do {
             dir_ = root_ / (".ark_tx_" + std::to_string(next_archive_stage_seq()));
@@ -187,9 +196,12 @@ public:
                     error = "staging callback failed";
                 }
             } else {
-                fs::copy(item.src_dir, item.staged_dir, fs::copy_options::recursive, ec);
+                auto options = fs::copy_options::recursive;
+                if (prepare) options |= fs::copy_options::skip_symlinks;
+                fs::copy(item.src_dir, item.staged_dir, options, ec);
                 if (ec) error = ec.message();
             }
+            if (error.empty() && prepare) error = prepare(item.staged_dir);
             if (!error.empty() || !fs::is_regular_file(item.staged_dir / "mod.json", ec)) {
                 return io_failure("Failed to copy mod '" + item.id + "': " +
                                   (error.empty() ? "staged mod.json missing" : error));
@@ -541,7 +553,8 @@ AmodInspectSummary HotReloadManager::verify_amod_package(std::string_view amod_p
         std::lock_guard lock(mutex_);
         pubs_copy = trusted_publishers_;
     }
-    const auto store = build_trust_store(pubs_copy);
+    const auto store = build_trust_store(pubs_copy, effective_base_files_dir(), out.error);
+    if (!store) return out;
     const fs::path stage_parent = !b_.import_dir.empty()
                                       ? fs::path(b_.import_dir)
                                       : (!b_.mods_root_dir.empty() ? fs::path(b_.mods_root_dir)
@@ -555,7 +568,7 @@ AmodInspectSummary HotReloadManager::verify_amod_package(std::string_view amod_p
     vopts.require_trusted_signature = require_trusted || b_.require_trusted_amod_signatures;
     vopts.extract_payload = false;
 
-    const auto vres = data::AmodPackageVerifier::verify_package(fs::path(amod_path), stage_dir, &store, vopts);
+    const auto vres = data::AmodPackageVerifier::verify_package(fs::path(amod_path), stage_dir, &*store, vopts);
     out.ok = vres.ok;
     out.signature_valid = vres.signature_valid;
     out.signed_by_trusted_key = vres.signed_by_trusted_key;
@@ -607,7 +620,8 @@ ProfileInstallSummary HotReloadManager::install_profile_package(std::string_view
         std::lock_guard lock(mutex_);
         pubs_copy = trusted_publishers_;
     }
-    const auto store = build_trust_store(pubs_copy);
+    const auto store = build_trust_store(pubs_copy, effective_base_files_dir(), out.error);
+    if (!store) return out;
     const fs::path stage_parent = !b_.import_dir.empty()
                                       ? fs::path(b_.import_dir)
                                       : profiles_root;
@@ -622,7 +636,7 @@ ProfileInstallSummary HotReloadManager::install_profile_package(std::string_view
     iopts.expected_build_id = std::string(expected_build_id);
 
     const auto ires = data::AmodProfileInstaller::install_profile_package(
-        fs::path(amod_path), profiles_root, stage_dir, &store, iopts);
+        fs::path(amod_path), profiles_root, stage_dir, &*store, iopts);
     out.ok = ires.ok;
     out.requires_restart = ires.requires_restart;
     out.profile_id = ires.profile_id;
@@ -1497,6 +1511,134 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     return summary;
 }
 
+SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, const core::json::JsonArray& changes) {
+    SingleReloadResult result;
+    if (changes.empty() || changes.size() > 512 || in_safe_mode() || b_.mods_root_dir.empty()) {
+        result.error = "Invalid file count or Mod sync unavailable";
+        return result;
+    }
+    const auto valid_path = [](std::string_view text) {
+        if (text.empty() || text.size() > 240 || text.back() == '/' || text.find("//") != text.npos ||
+            text.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-") != text.npos) {
+            return false;
+        }
+        const fs::path path(text);
+        if (path.is_absolute()) return false;
+        for (const auto& part : path) {
+            const auto name = part.generic_string();
+            if (name.empty() || name.front() == '.' || name.back() == '.') return false;
+            auto stem = name.substr(0, name.find('.'));
+            std::ranges::transform(stem, stem.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul" ||
+                (stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+                 stem.back() >= '0' && stem.back() <= '9')) return false;
+        }
+        return text == "mod.json" || path.extension() == ".lua" || path.extension() == ".plist";
+    };
+    std::unique_lock install_lock(install_mutex_);
+    if (!recover_interrupted_installs_locked()) {
+        result.error = "A previous installation needs recovery before Mod sync";
+        return result;
+    }
+    std::error_code ec;
+    const auto root = fs::canonical(b_.mods_root_dir, ec);
+    if (ec) {
+        result.error = "Cannot resolve Mods directory";
+        return result;
+    }
+    fs::path target;
+    {
+        std::lock_guard lock(mutex_);
+        const auto found = std::ranges::find(mods_, mod_id, &ModRuntimeState::id);
+        if (found == mods_.end() || found->protected_mod || found->is_native_binary ||
+            mod_id == kBuiltinModManagerId || active_native_mods_.contains(std::string(mod_id))) {
+            result.error = "Mod sync requires an installed user Lua Mod";
+            return result;
+        }
+        target = fs::canonical(found->mod_dir, ec);
+    }
+    if (ec || !is_strictly_inside_root(target, root) || target.filename().generic_string() != mod_id) {
+        result.error = "Device Mod directory must be named after its Mod ID";
+        return result;
+    }
+    for (fs::recursive_directory_iterator it(target, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto status = it->symlink_status(ec);
+        if (ec || (!fs::is_directory(status) && !fs::is_regular_file(status))) {
+            result.error = "Mod sync requires a directory of regular files";
+            return result;
+        }
+    }
+    if (ec) {
+        result.error = "Cannot scan installed Mod directory";
+        return result;
+    }
+    InstallTransaction transaction(root);
+    InstallBatchItem item;
+    item.id = mod_id;
+    item.src_dir = target;
+    item.dst_dir = target;
+    transaction.items.push_back(std::move(item));
+    const auto staged = transaction.stage(b_, [&](const fs::path& stage) -> std::string {
+        std::unordered_set<std::string> paths;
+        for (const auto& change : changes) {
+            const auto* value = change.find("path");
+            const std::string path = value ? value->as_str() : std::string{};
+            const auto* hex = change.find("hex");
+            auto folded_path = path;
+            std::ranges::transform(folded_path, folded_path.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (!valid_path(path) || !paths.insert(std::move(folded_path)).second || !hex) return "Invalid file delta";
+
+            const auto dest = stage / path;
+            if (hex->is_null() && path != "mod.json") {
+                if (fs::is_directory(dest, ec) || (ec && ec != std::errc::no_such_file_or_directory)) {
+                    return "Deleted file path is not a file";
+                }
+                fs::remove(dest, ec);
+                if (ec) return "Cannot remove staged file";
+                continue;
+            }
+            if (!hex->is_str()) return "File delta must supply hex data or null";
+            const std::string encoded = hex->as_str();
+            if (encoded.size() % 2 || encoded.size() > 1536 * 1024) return "Invalid delta size";
+            std::string bytes(encoded.size() / 2, '\0');
+            if (!core::crypto::hex_decode(encoded, reinterpret_cast<uint8_t*>(bytes.data()), bytes.size())) {
+                return "Invalid hex in file delta";
+            }
+            fs::create_directories(dest.parent_path(), ec);
+            if (ec || !data::atomic_write_file(dest, bytes)) return "Cannot write staged file";
+        }
+        std::string document;
+        if (!data::read_file_bytes(stage / "mod.json", document)) return "Cannot read staged mod.json";
+        const auto candidate = ModScanner::parse_manifest_json(document, stage.generic_string());
+        if (!candidate || candidate->manifest.id != mod_id || candidate->manifest.is_native_entry()) {
+            return "Staged manifest must describe the same Lua Mod";
+        }
+        const auto entry = fs::path(candidate->manifest.entry_script);
+        if (!valid_path(entry.lexically_relative(stage).generic_string()) || entry.extension() != ".lua" ||
+            !contained_path(entry, stage) || !fs::is_regular_file(entry, ec)) return "Invalid Lua entry script";
+        const auto assets = fs::weakly_canonical(candidate->manifest.asset_root, ec);
+        if (ec || (!assets.empty() && assets != stage && !is_strictly_inside_root(assets, stage))) {
+            return "Asset root must stay inside the Mod directory";
+        }
+        return {};
+    });
+    if (!staged.ok()) {
+        result.error = staged.error().context;
+        return result;
+    }
+    const auto swapped = transaction.swap(b_);
+    if (!swapped.ok()) {
+        const auto restored = transaction.rollback();
+        result.error = restored.ok() ? swapped.error().context : restored.error().context;
+        return result;
+    }
+    (void)transaction.cleanup();
+    install_lock.unlock();
+    result = reload_mod(mod_id);
+    result.files_committed = true;
+    return result;
+}
+
 SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
     SingleReloadResult result{};
     if (mod_id.empty()) {
@@ -2238,12 +2380,13 @@ ArchiveImportResult HotReloadManager::import_mod_archive(std::string_view zip_pa
             std::lock_guard lock(mutex_);
             pubs_copy = trusted_publishers_;
         }
-        const auto store = build_trust_store(pubs_copy);
+        const auto store = build_trust_store(pubs_copy, effective_base_files_dir(), result.error);
+        if (!store) return result;
         data::AmodVerifyOptions vopts;
         vopts.loader_api_version = b_.loader_api_version;
         vopts.require_trusted_signature = b_.require_trusted_amod_signatures;
         vopts.extract_payload = true;
-        const auto vres = data::AmodPackageVerifier::verify_package(src_zip, outer_dir, &store, vopts);
+        const auto vres = data::AmodPackageVerifier::verify_package(src_zip, outer_dir, &*store, vopts);
         if (!vres.ok) {
             result.error = vres.error.empty() ? "Signed .amod verification failed" : vres.error;
             return result;
@@ -3235,76 +3378,75 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
                            : fs::path(dest_zip_path);
 
     std::vector<ZipWriteEntry> entries;
-    std::error_code ec;
+    using core::json::JsonArray;
+    using core::json::JsonObject;
+    using core::json::JsonVal;
+    const auto add = [&](std::string name, JsonObject object) {
+        entries.push_back(ZipWriteEntry{.archive_path = std::move(name), .source_file = {},
+            .inline_bytes = core::json::serialize(JsonVal{std::move(object)}), .is_inline = true});
+    };
 
-    const fs::path logs_dir = base_dir / "logs";
-    if (fs::is_directory(logs_dir, ec)) {
-        SecureZipWriter::collect_directory_entries(
-            logs_dir, "logs", entries,
-            [](std::string_view rel_posix) {
-                return !rel_posix.ends_with(".zip");
-            });
-    }
-
-    const fs::path cache_dir = base_dir / "cache";
-    if (fs::is_directory(cache_dir, ec)) {
-        for (const auto* fname : {"boot_sentinel.dat", "quarantine.dat", "last_crash.dat",
-                                  "force_safe_mode.flag", "disable_recent_mod.flag"}) {
-            const fs::path f = cache_dir / fname;
-            if (fs::is_regular_file(f, ec)) {
-                ZipWriteEntry e;
-                e.archive_path = std::string("cache/") + fname;
-                e.source_file = f;
-                entries.push_back(std::move(e));
-            }
-        }
-    }
-
-    if (!b_.state_file_path.empty() && fs::is_regular_file(fs::path(b_.state_file_path), ec)) {
-        ZipWriteEntry e;
-        e.archive_path = "state/mods_state.dat";
-        e.source_file = fs::path(b_.state_file_path);
-        entries.push_back(std::move(e));
-    }
-
-    const fs::path cfg_path = base_dir / "settings.cfg";
-    if (fs::is_regular_file(cfg_path, ec)) {
-        ZipWriteEntry e;
-        e.archive_path = "config/settings.cfg";
-        e.source_file = cfg_path;
-        entries.push_back(std::move(e));
-    }
-
-    core::json::JsonArray mods_arr;
+    std::unordered_map<std::string, size_t> anonymous_ids;
+    JsonArray mods;
     {
         std::lock_guard lock(mutex_);
         for (const auto& m : mods_) {
-            core::json::JsonObject mo;
-            mo.emplace_back("id", core::json::JsonVal{m.id});
-            mo.emplace_back("version", core::json::JsonVal{m.version});
-            mo.emplace_back("enabled", core::json::JsonVal{m.enabled});
-            mo.emplace_back("loaded", core::json::JsonVal{m.loaded});
-            mo.emplace_back("quarantined", core::json::JsonVal{m.quarantined});
-            if (!m.last_error.empty()) {
-                mo.emplace_back("last_error", core::json::JsonVal{m.last_error});
-            }
-            mods_arr.emplace_back(core::json::JsonVal{std::move(mo)});
+            const size_t index = anonymous_ids.try_emplace(m.id, anonymous_ids.size() + 1).first->second;
+            mods.emplace_back(JsonVal{JsonObject{
+                {"mod_index", JsonVal{static_cast<double>(index)}}, {"enabled", JsonVal{m.enabled}},
+                {"loaded", JsonVal{m.loaded}}, {"quarantined", JsonVal{m.quarantined}},
+                {"has_error", JsonVal{!m.last_error.empty()}},
+            }});
         }
     }
+    add("ARK_DIAGNOSTICS_MANIFEST.json", {{"format", JsonVal{std::string("ark_diagnostics_bundle")}},
+        {"schema_version", JsonVal{2.0}}, {"created_at_utc", JsonVal{format_utc_iso8601()}},
+        {"loader_api", JsonVal{b_.loader_api_version.to_string()}}, {"mods", JsonVal{std::move(mods)}}});
 
-    core::json::JsonObject diag;
-    diag.emplace_back("format", core::json::JsonVal{std::string("ark_diagnostics_bundle")});
-    diag.emplace_back("schema_version", core::json::JsonVal{1.0});
-    diag.emplace_back("created_at_utc", core::json::JsonVal{format_utc_iso8601()});
-    diag.emplace_back("loader_api", core::json::JsonVal{b_.loader_api_version.to_string()});
-    diag.emplace_back("safe_mode", core::json::JsonVal{in_safe_mode()});
-    diag.emplace_back("mods", core::json::JsonVal{std::move(mods_arr)});
+    const auto crash = b_.crash_guard ? b_.crash_guard->status() : BootGuardStatus{};
+    add("boot_and_crash.json", {{"safe_mode", JsonVal{crash.safe_mode}},
+        {"consecutive_crashes", JsonVal{static_cast<double>(crash.consecutive_crashes)}},
+        {"last_signal", JsonVal{static_cast<double>(crash.last_crash_signal)}},
+        {"targeted_quarantine", JsonVal{crash.targeted_quarantine_applied}}});
 
-    ZipWriteEntry diag_entry;
-    diag_entry.archive_path = "ARK_DIAGNOSTICS_MANIFEST.json";
-    diag_entry.inline_bytes = core::json::serialize(core::json::JsonVal{std::move(diag)});
-    diag_entry.is_inline = true;
-    entries.insert(entries.begin(), std::move(diag_entry));
+    const auto snapshot = b_.published_capabilities ? b_.published_capabilities->load() : nullptr;
+    const auto graph = snapshot ? *snapshot : (b_.module_registry ? b_.module_registry->capability_graph() : CapabilityGraph{});
+    JsonArray modules;
+    for (const auto& module : graph.modules) {
+        modules.emplace_back(JsonVal{JsonObject{
+            {"module", JsonVal{module.module_id}},
+            {"state", JsonVal{std::string(module_activation_state_name(module.state))}},
+            {"required", JsonVal{static_cast<double>(module.required_bindings_total)}},
+            {"satisfied", JsonVal{static_cast<double>(module.required_bindings_satisfied)}},
+        }});
+    }
+    JsonArray capabilities;
+    for (const auto& c : graph.capability_statuses) {
+        capabilities.emplace_back(JsonVal{JsonObject{{"capability", JsonVal{c.capability}},
+            {"module", JsonVal{c.owner_module_id}}, {"active", JsonVal{c.active}},
+            {"binding_coverage", JsonVal{c.coverage_ratio()}}}});
+    }
+    add("capability_graph.json", {{"enforced", JsonVal{graph.binding_enforcement_active}},
+        {"binding_coverage", JsonVal{graph.binding_coverage_ratio}}, {"modules", JsonVal{std::move(modules)}},
+        {"capabilities", JsonVal{std::move(capabilities)}}});
+    add("binding_report.json", b_.binding_diagnostics ? b_.binding_diagnostics() : JsonObject{});
+
+    auto metrics = b_.script_engine ? b_.script_engine->list_mod_metrics() : std::vector<ModResourceMetrics>{};
+    std::ranges::sort(metrics, [](const auto& a, const auto& b) {
+        if (a.max_call_time_us != b.max_call_time_us) return a.max_call_time_us > b.max_call_time_us;
+        return a.mod_id < b.mod_id;
+    });
+    JsonArray top;
+    for (const auto& m : metrics) {
+        if (top.size() == 5) break;
+        if (m.callback_count == 0) continue;
+        const size_t index = anonymous_ids.try_emplace(m.mod_id, anonymous_ids.size() + 1).first->second;
+        top.emplace_back(JsonVal{JsonObject{{"mod_index", JsonVal{static_cast<double>(index)}},
+            {"callback_count", JsonVal{static_cast<double>(m.callback_count)}},
+            {"max_call_time_us", JsonVal{static_cast<double>(m.max_call_time_us)}},
+            {"total_time_us", JsonVal{static_cast<double>(m.total_time_us)}}}});
+    }
+    add("mod_callback_metrics.json", {{"top", JsonVal{std::move(top)}}});
 
     const auto zres = SecureZipWriter::create_from_entries(out_zip.generic_string(), entries);
     out.ok = zres.ok;

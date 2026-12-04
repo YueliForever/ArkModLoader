@@ -456,7 +456,45 @@ def pack_amod(
     return package_doc
 
 
-def verify_amod(amod_path: Path, expected_pubkey_hex: str = "") -> Dict[str, Any]:
+def read_revocations(path: Path | None) -> tuple[set[str], set[str]]:
+    if path is None:
+        return set(), set()
+    with path.open("rb") as stream:
+        raw = stream.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+        raise ValueError("AMOD revocations exceed size limit")
+    doc = json.loads(raw)
+    if not isinstance(doc, dict) or isinstance(doc.get("schema_version"), bool) or doc.get("schema_version") != 1:
+        raise ValueError("Invalid local AMOD revocations (expected schema version 1)")
+    ids, keys = doc.get("key_ids"), doc.get("public_keys")
+    if not isinstance(ids, list) or not all(isinstance(item, str) and 0 < len(item.encode()) <= 128 for item in ids):
+        raise ValueError("Invalid revoked key_ids")
+    if not isinstance(keys, list) or not all(
+        isinstance(item, str) and len(item) == 64 and all(c in "0123456789abcdefABCDEF" for c in item) for item in keys
+    ):
+        raise ValueError("Invalid revoked public_keys")
+    return set(ids), {item.lower() for item in keys}
+
+
+def read_public_keyring(paths: list[Path]) -> dict[str, str]:
+    keys = {}
+    for path in paths:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        key_id, public_key = doc["key_id"], doc["public_key"].lower()
+        if not key_id or len(public_key) != 64 or any(c not in "0123456789abcdef" for c in public_key):
+            raise ValueError("Invalid AMOD public key document")
+        if keys.setdefault(key_id, public_key) != public_key:
+            raise ValueError(f"Conflicting public keys for key_id {key_id!r}")
+    return keys
+
+
+def verify_amod(
+    amod_path: Path, expected_pubkey_hex: str = "", *, trusted_keys: dict[str, str] | None = None,
+    revocations: Path | None = None,
+) -> Dict[str, Any]:
+    revoked_ids, revoked_keys = read_revocations(revocations)
+    if trusted_keys:
+        revoked_keys.update(trusted_keys[key_id].lower() for key_id in revoked_ids if key_id in trusted_keys)
     with zipfile.ZipFile(amod_path, "r") as zf:
         names = set(zf.namelist())
         if "AMOD-META/package.json" not in names or "AMOD-META/signature.json" not in names:
@@ -466,6 +504,13 @@ def verify_amod(amod_path: Path, expected_pubkey_hex: str = "") -> Dict[str, Any
         if sig_doc.get("algorithm") != "ed25519":
             raise ValueError("Unsupported signature algorithm")
         pub_hex = str(sig_doc["public_key"]).lower()
+        key_id = sig_doc.get("key_id")
+        if not isinstance(key_id, str) or not key_id:
+            raise ValueError("Missing signing key_id")
+        if key_id in revoked_ids or pub_hex in revoked_keys:
+            raise ValueError("AMOD signing key is locally revoked")
+        if trusted_keys is not None and trusted_keys.get(key_id, "").lower() != pub_hex:
+            raise ValueError("Public key does not match trusted keyring entry")
         if expected_pubkey_hex and pub_hex != expected_pubkey_hex.lower():
             raise ValueError("Public key does not match trusted publisher key")
         if sig_doc.get("package_sha256", "").lower() != sha256_bytes(pkg_bytes):
@@ -474,6 +519,8 @@ def verify_amod(amod_path: Path, expected_pubkey_hex: str = "") -> Dict[str, Any
             raise ValueError("Ed25519 signature verification failed")
 
         pkg_doc = json.loads(pkg_bytes.decode("utf-8"))
+        if pkg_doc.get("key_id") != key_id:
+            raise ValueError("Signing key_id does not match signed metadata")
         files_map = pkg_doc.get("files", {})
         payload_names = {n for n in names if not n.startswith("AMOD-META/") and not n.endswith("/")}
         if payload_names != set(files_map.keys()):
@@ -648,6 +695,22 @@ def run_self_test() -> int:
         verified = verify_amod(amod_file, expected_pubkey_hex=pub_doc["public_key"])
         assert verified["id"] == "ark.sample_ext"
 
+        next_priv, next_pub = cmd_keygen("ark-test-2", "ark.official", tmp / "keys", allow_native=True)
+        rotated_file = tmp / "rotated.amod"
+        pack_amod(mod_dir, rotated_file, json.loads(next_priv.read_bytes()), publisher="ark.official")
+        keyring = read_public_keyring([pub_p, next_pub])
+        assert verify_amod(amod_file, trusted_keys=keyring)["key_id"] == "ark-test-1"
+        assert verify_amod(rotated_file, trusted_keys=keyring)["key_id"] == "ark-test-2"
+        deny = tmp / "amod_revocations.json"
+        deny.write_text('{"schema_version":1,"key_ids":["ark-test-1"],"public_keys":[]}', encoding="utf-8")
+        try:
+            verify_amod(amod_file, trusted_keys=keyring, revocations=deny)
+        except ValueError as error:
+            assert "locally revoked" in str(error)
+        else:
+            raise AssertionError("Revoked AMOD signing key accepted")
+        assert verify_amod(rotated_file, trusted_keys=keyring, revocations=deny)["key_id"] == "ark-test-2"
+
         # Tamper detection: corrupt a byte in main.lua inside a copy
         tampered = tmp / "tampered.amod"
         with zipfile.ZipFile(amod_file, "r") as zin, zipfile.ZipFile(tampered, "w") as zout:
@@ -789,7 +852,8 @@ def main(argv: List[str]) -> int:
 
     p_ver = sub.add_parser("verify")
     p_ver.add_argument("amod", type=Path)
-    p_ver.add_argument("--pubkey", type=Path, default=None)
+    p_ver.add_argument("--pubkey", type=Path, action="append", help="Trusted public key JSON (repeatable)")
+    p_ver.add_argument("--revocations", type=Path, help="Local AMOD revocations JSON")
 
     p_idx = sub.add_parser("index")
     p_idx.add_argument("--packages-dir", type=Path, required=True)
@@ -857,10 +921,8 @@ def main(argv: List[str]) -> int:
         )
         return 0
     if args.cmd == "verify":
-        pub_hex = ""
-        if args.pubkey:
-            pub_hex = str(json.loads(args.pubkey.read_text(encoding="utf-8"))["public_key"])
-        pkg = verify_amod(args.amod, expected_pubkey_hex=pub_hex)
+        keys = read_public_keyring(args.pubkey) if args.pubkey else None
+        pkg = verify_amod(args.amod, trusted_keys=keys, revocations=args.revocations)
         print(json.dumps(pkg, indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "index":

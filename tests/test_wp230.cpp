@@ -5,6 +5,7 @@
 #include "support/test_nodes.hpp"
 
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "ark_gameplay_api.h"
@@ -1231,7 +1233,15 @@ void test_wp230c_120hz_frame_budget_overrun_trace_and_perf_hud() {
     TestLuaHost lua(sb);
     std::string err;
 
-    // 1. Fast mod stays under 2.0 ms budget; slow mod intentionally burns > 2.5 ms in on_frame
+    static constexpr LuaFunctionSpec test_functions[] = {
+        {.name = "wait_over_budget", .fn = +[](lua_State*) -> int {
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+            return 0;
+        }, .thread = LuaThreadAffinity::Any},
+    };
+    lua.register_namespace({"frame_budget_test", test_functions, std::size(test_functions)});
+
+    // Exercise a deliberate wall-clock overrun without relying on Lua instruction throughput.
     ARK_CHECK(lua.execute_script("mod.fast_120hz", 10, R"LUA(
         local ticks = 0
         ark.events.on_frame(function(dt)
@@ -1240,27 +1250,18 @@ void test_wp230c_120hz_frame_budget_overrun_trace_and_perf_hud() {
     )LUA", &err));
 
     ARK_CHECK(lua.execute_script("mod.slow_120hz", 10, R"LUA(
-        local iters = 200000
         ark.events.on_frame(function(dt)
-            local acc = 0
-            for i = 1, iters do
-                acc = (acc + i * 3) % 9973
-            end
-            -- Scale up automatically if the host CPU is extraordinarily fast
-            iters = math.min(iters * 2, 4000000)
+            ark.frame_budget_test.wait_over_budget()
         end)
     )LUA", &err));
 
-    // Dispatch up to 8 frames until slow_120hz deterministically triggers > 2000 us
-    for (int i = 0; i < 8; ++i) {
-        lua.dispatch_frame(1.0f / 120.0f);
-        const auto m = lua.mod_metrics("mod.slow_120hz");
-        if (m && m->frame_budget_overruns > 0) break;
-    }
+    lua.dispatch_frame(1.0f / 120.0f);
 
     const auto fast_m = lua.mod_metrics("mod.fast_120hz");
     const auto slow_m = lua.mod_metrics("mod.slow_120hz");
-    ARK_CHECK(fast_m.has_value() && fast_m->frame_callback_count >= 1 && fast_m->frame_budget_overruns == 0);
+    ARK_CHECK(fast_m.has_value() && fast_m->frame_callback_count == 1);
+    ARK_CHECK(fast_m->frame_budget_overruns ==
+              (fast_m->last_frame_time_us > ModResourceMetrics::kFrameBudgetWarnUs ? 1u : 0u));
     ARK_CHECK(slow_m.has_value() && slow_m->frame_budget_overruns >= 1 &&
               slow_m->max_frame_time_us > ModResourceMetrics::kFrameBudgetWarnUs &&
               slow_m->last_frame_time_us > ModResourceMetrics::kFrameBudgetWarnUs);

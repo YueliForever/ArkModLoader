@@ -1290,7 +1290,8 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
     bridge_txt = (ROOT / "runtime/ipc_service/ipc_bridge_service.cpp").read_text(encoding="utf-8")
     for tok in (
         '"ark.handshake"', '"ark.eval"', '"ark.metrics"', '"dap.setBreakpoints"',
-        '"dap.stackTrace"', '"dap.variables"', "constant_time_equals", "is_client_authenticated", "source_matches_mod_scope",
+        '"dap.stackTrace"', '"dap.variables"', '"dev.sync"', '"ui.dump_tree"', '"events.trace_snapshot"',
+        "constant_time_equals", "is_client_authenticated", "canonical_scoped_source",
     ):
         if tok not in rpc_txt:
             fail(errors, f"ipc_jsonrpc.cpp missing required IPC/auth contract '{tok}'")

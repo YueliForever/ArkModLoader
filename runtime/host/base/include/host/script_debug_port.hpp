@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "host/script_engine.hpp"
@@ -66,6 +67,7 @@ public:
     virtual std::vector<int> set_debug_breakpoints(std::string_view source,
                                                    const std::vector<int>& lines) = 0;
     virtual void clear_debug_breakpoints(std::string_view source = {}) = 0;
+    [[nodiscard]] virtual std::unordered_map<std::string, std::vector<int>> list_debug_breakpoints() const { return {}; }
     virtual void request_debug_step(bool enable = true) = 0;
     virtual void set_debug_stop_callback(DebugStopCallback cb) = 0;
     [[nodiscard]] virtual std::optional<ScriptDebugStopEvent> last_debug_stop() const = 0;

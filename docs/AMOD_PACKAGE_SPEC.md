@@ -66,6 +66,16 @@ ark.replay-1.0.0.amod
 
 ---
 
+### 本地信任锚轮换与吊销
+
+在加载器数据根目录配置 `amod_trust.json`。`schema_version` 为 `1`，`keys` 是 `keygen` 输出的 `.pub.json` 对象数组。每个条目包含 `key_id`、`publisher`、`public_key`，可设置 `allow_native_code` 和 `allow_binding_profiles`，缺省为 `false`。新增密钥使用新 `key_id`，迁移窗口内保留两代公钥。使用相同 ID 配置彼此冲突的密钥条目会使验证失败。
+
+在同一目录放置 `amod_revocations.json`，格式为 `{"schema_version":1,"key_ids":[],"public_keys":[]}`。`key_ids` 填写已吊销的 ID，`public_keys` 填写已知泄露公钥的 64 位十六进制值。已登记的 ID 被吊销时，其公钥也会被拒绝。保留泄露公钥条目可在旧信任锚被移除后继续拒绝该公钥。导入、检查和 Profile 安装每次读取本地文件，解析失败时拒绝本次验证。吊销影响之后的验证与安装，处理已安装的包需要在管理器中卸载或更新对应 Mod。
+
+```powershell
+ark verify example.amod --pubkey publisher-v1.pub.json --pubkey publisher-v2.pub.json --revocations amod_revocations.json
+```
+
 ## 3. 仓库索引格式 (`repo_schema: 1`)
 
 ```json

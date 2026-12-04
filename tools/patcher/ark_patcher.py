@@ -323,12 +323,18 @@ def prepare_android_so_auto_adapt(
     )
     arcname = f"{APK_BUNDLED_PROFILES_DIR}/{adapted.profile_filename}"
     raw_bytes = (json.dumps(adapted.profile, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    relocation = adapted.report.get("symbol_relocation", {}).get("symbols", {})
+    disabled_reasons = {name: entry["disabled_reason"] for name, entry in relocation.items()
+                        if "disabled_reason" in entry}
     print(
         f"[AUTO-ADAPT] Generated {adapted.profile_filename} for unknown Android Build-ID {build_id} "
         f"(base={adapted.base_profile_id}, relocated={adapted.relocated_symbols}/{adapted.total_symbols}, "
         f"disabled={adapted.disabled_symbols}, slots={adapted.recovered_vtable_slots}, "
         f"offsets={adapted.recovered_struct_offsets}, code_patches={adapted.verified_code_patches})"
     )
+    for name, reason in disabled_reasons.items():
+        if "ambiguous" in reason:
+            print(f"[AUTO-ADAPT] Disabled {name}: {reason}")
     return (
         arcname,
         raw_bytes,
@@ -340,6 +346,7 @@ def prepare_android_so_auto_adapt(
             "base_profile_id": adapted.base_profile_id,
             "relocated_symbols": adapted.relocated_symbols,
             "disabled_symbols": adapted.disabled_symbols,
+            "disabled_reasons": disabled_reasons,
             "total_symbols": adapted.total_symbols,
             "recovered_vtable_slots": adapted.recovered_vtable_slots,
             "recovered_struct_offsets": adapted.recovered_struct_offsets,

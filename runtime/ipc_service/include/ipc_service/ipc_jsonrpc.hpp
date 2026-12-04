@@ -52,6 +52,8 @@ public:
     };
 
     using CustomRpcHandler = std::function<RpcCallResult(uint64_t client_id, const core::json::JsonVal& params)>;
+    using DeveloperRpcHandler = std::function<RpcCallResult(std::string_view method,
+        std::string_view mod_id, const core::json::JsonVal& params)>;
 
     IpcJsonRpcRouter() = default;
     ~IpcJsonRpcRouter();
@@ -60,6 +62,7 @@ public:
     IpcJsonRpcRouter& operator=(const IpcJsonRpcRouter&) = delete;
 
     void bind_script_host(IScriptDebugPort* host, IpcBridgeService* bridge);
+    void bind_developer_tools(DeveloperRpcHandler handler);
 
     /* Per-session pairing token, developer-mode gate & paired mod-scope isolation */
     void set_session_token(std::string token);
@@ -117,6 +120,7 @@ private:
     std::unordered_set<std::string> allowed_dev_mod_scopes_;
     std::unordered_map<uint64_t, ClientSession> authenticated_clients_;
     std::unordered_map<std::string, CustomEntry> custom_methods_;
+    DeveloperRpcHandler developer_tools_;
 };
 
 } // namespace ark::runtime

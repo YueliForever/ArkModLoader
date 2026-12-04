@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.3.0-alpha`。`WP-2.3.0` 全部四个工作包（`WP-2.3.0-A` / `B` / `C` / `D`）已完成并验收，下一里程碑为 `v2.4.0`。
+> **当前工作区**：`2.4.0-alpha`。`WP-2.4.0-A/B/C` 已实现。移动设备上的无线配对和实时 Inspector 实测单独记录。
 
 ---
 
@@ -71,7 +71,7 @@ flowchart LR
     V200 --> V210["v2.1.0-alpha ✓<br/>Shadow VTable 通用挂钩<br/>m_fields · Event v2 · Dispatch"]
     V210 --> V220["v2.2.0-alpha ✓<br/>薄机制内核 · ark.reflect<br/>ark_stdlib · 示例升级"]
     V220 --> V230["v2.3.0-alpha ✓<br/>玩法事务 · 2.5×保调 · 搭档桥接<br/>纹理/帧预算 · Lua内核破坏性瘦身"]
-    V230 --> V240["v2.4.0<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
+    V230 --> V240["v2.4.0-alpha<br/>ark dev 无线热调 · 远程 Inspector<br/>重定位 2.0 · 信任链轮换"]
     V240 --> V250["v2.5.0<br/>纯解释态 Wasm (W^X)<br/>C++20/Rust 免重签热重载"]
     V250 --> V300["v3.0.0<br/>Android 0400 只读 DCL<br/>iOS CS_DEBUGGED 自适应"]
 ```
@@ -491,6 +491,20 @@ flowchart LR
 - **定位与目标**：在引入 Wasm 之前将端到端开发、真机调试、自动跨版本适配与签名供应链升级到工业级成熟度，让 Lua / C++ / 未来 Wasm 作者共享同一套零摩擦工具链。
 - **前置依赖**：`WP-2.0.0-B` + `WP-2.1.0-C`。
 
+#### 2026-12-03 工作区记录（`2.4.0-alpha`）
+
+| 工作包 | 实现与验收证据 |
+| --- | --- |
+| `WP-2.4.0-A` | `ark dev --watch` 通过配对会话提交 Lua、清单和 `.plist` 增量，设备端复用安装事务与 `reload_mod`。内置管理器授权指定 Mod，远程 Inspector 与 DAP 使用该会话。操作步骤见 [真机 Lua 调试指南](VSCODE_DEBUGGING.md)。 |
+| `WP-2.4.0-B` | 联合评分接入 ArkBind RTTI 继承元数据、虚表邻居、字符串与浮点引用和 ARM64 控制流。合成 ELF 数据集正确恢复 24/24 项，6/6 个双候选项均被禁用。迁移报告保留 `disabled_reason`。 |
+| `WP-2.4.0-C` | 包检查、导入与 Profile 安装读取本地 [Ed25519 信任锚与吊销列表](AMOD_PACKAGE_SPEC.md#本地信任锚轮换与吊销)。诊断 ZIP v2 导出结构化启动/崩溃状态、CapabilityGraph 快照、ArkBind Profile 与 AOT 覆盖报告以及前五个耗时 Mod 的匿名回调统计。 |
+
+自动化验收覆盖 SDK 静态审计、11 项生成物门禁、31 项 Python 工具测试、7 项离线工具链测试、Windows Release 的 177 项 CTest，以及 Android arm64 和 iOS arm64 交叉构建与双端 `verify-loader`。Wiki 渲染构建通过。
+
+Windows 验收中复现了旧版 120Hz 性能用例的偶发失败。该用例改用可控耗时的测试回调，保留对超预算计数、TraceMarker 和 HUD 的检查。定向用例连续 12 次通过，随后全套 Host CTest 通过。
+
+真机验收待执行，范围包括 Android 无线 ADB 与 iOS 开发转发、增量推送后的 Lua 模块断点、节点命中及高亮。
+
 #### `WP-2.4.0-A`：`ark dev` 无线实时热重载、远程节点检查器与 DAP 2.0
 - **涉及文件**：[ark_cli.py](../tools/ark_cli.py)、[ark_dev_cli.py](../tools/ipc_client/ark_dev_cli.py)、[ark_dap_adapter.py](../tools/ipc_client/ark_dap_adapter.py)、`runtime/ipc_service/`。
 - **实现要求**：
@@ -561,7 +575,7 @@ flowchart LR
 
 ## 2.6 开发启动指引
 
-当前开发版为 `2.3.0-alpha`。`WP-2.3.0`（A/B/C/D）已全部交付，下一里程碑按 `WP-2.4.0-A`、`WP-2.4.0-B`、`WP-2.4.0-C` 推进 `ark dev` 无线实时热重载与远程 Inspector、基于 `ArkBind` 语义指纹的跨版本重定位 2.0，以及 Ed25519 多公钥轮换与诊断包 2.0。
+当前开发版为 `2.4.0-alpha`。按上述工作区记录验收 `WP-2.4.0-A/B/C`。后续里程碑 `v2.5.0` 依赖无线热重载与开发调试链路。
 
 ### `v2.0.0` 历史落地顺序
 

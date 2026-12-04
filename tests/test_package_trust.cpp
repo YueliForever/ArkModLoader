@@ -514,6 +514,7 @@ void test_signed_amod_package_and_repository_index() {
     // 4. HotReloadManager `.amod` import + Lua `ark.manager.verify_amod`
     {
         HotReloadConfig hrc;
+        hrc.base_files_dir = tmp.generic_string();
         hrc.mods_root_dir = (tmp / "mods").generic_string();
         hrc.import_dir = (tmp / "import").generic_string();
         hrc.state_file_path = (tmp / "mods_state.dat").generic_string();
@@ -540,6 +541,26 @@ void test_signed_amod_package_and_repository_index() {
             "local r = ark.manager.verify_amod('" + escaped_path + "', true)\n"
             "assert(r.ok and r.signature_valid and r.signed_by_trusted_key and r.id == 'demo.signed_lua')\n",
             &lerr));
+
+        const fs::path rotated = tmp / "rotated.amod";
+        ARK_CHECK(build_signed_amod(rotated, "demo.signed_lua", "1.0.0", "^1.0.0", "ark-official-v2",
+            "ark.official", untrusted_seed, {{"mod.json", lua_manifest}, {"main.lua", "return 2\n"}}, {"hud_overlay"}));
+        ARK_CHECK(data::atomic_write_file(tmp / "amod_trust.json",
+            std::string(R"({"schema_version":1,"keys":[{"key_id":"ark-official-v2","publisher":"ark.official","public_key":")") +
+            kVectors[1].pub_hex + R"("}]})"));
+        ARK_CHECK(mgr.verify_amod_package(lua_amod.generic_string(), true).ok);
+        ARK_CHECK(mgr.verify_amod_package(rotated.generic_string(), true).ok);
+        const auto revoked = tmp / "amod_revocations.json";
+        ARK_CHECK(data::atomic_write_file(revoked, R"({"schema_version":1,"key_ids":["ark-official-v1"],"public_keys":[]})"));
+        const auto rejected = mgr.verify_amod_package(lua_amod.generic_string());
+        ARK_CHECK(!rejected.ok && rejected.error.find("revoked") != std::string::npos);
+        ARK_CHECK(mgr.verify_amod_package(rotated.generic_string(), true).ok);
+        const fs::path relabeled = tmp / "relabeled.amod";
+        ARK_CHECK(build_signed_amod(relabeled, "demo.signed_lua", "1.0.0", "^1.0.0", "different-id",
+            "ark.official", official_seed, {{"mod.json", lua_manifest}, {"main.lua", "return 1\n"}}, {"hud_overlay"}));
+        ARK_CHECK(!mgr.verify_amod_package(relabeled.generic_string()).ok);
+        ARK_CHECK(data::atomic_write_file(revoked, R"({"schema_version":99})"));
+        ARK_CHECK(!mgr.verify_amod_package(rotated.generic_string()).ok);
     }
 
     // 5. Signed Repository Index v1: Ed25519 verification, dependency install plan & *.lowiro.com red line

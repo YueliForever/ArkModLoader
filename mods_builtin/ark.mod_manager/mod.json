@@ -9,5 +9,5 @@
   "asset_root": "assets",
   "entry_script": "main.lua",
   "experimental_apis": true,
-  "permissions": ["vfs_overlay", "hud_overlay", "file_import", "platform_ui"]
+  "permissions": ["vfs_overlay", "hud_overlay", "file_import", "platform_ui", "local_ipc"]
 }

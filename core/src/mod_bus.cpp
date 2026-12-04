@@ -205,6 +205,20 @@ void ModBus::set_dispatch_thread_check(std::function<bool()> can_call) {
     dispatch_thread_check_ = std::move(can_call);
 }
 
+std::vector<ModBus::EventListenerInfo> ModBus::event_listeners(std::string_view owner,
+                                                              std::string_view topic) const {
+    std::vector<EventListenerInfo> result;
+    std::lock_guard lock(mutex_);
+    for (const auto& sub : subscriptions_) {
+        if (result.size() == 256) break;
+        if (sub.subscriber_mod_id != owner) continue;
+        if (!topic.empty() && ((sub.topic != topic && sub.topic != "*") ||
+                               !sub.filter.matches({.topic = topic}))) continue;
+        result.push_back({sub.handle, sub.topic, sub.priority, sub.filter.topic_prefix});
+    }
+    return result;
+}
+
 uint64_t ModBus::register_dispatch(std::string_view owner, std::string_view channel,
                                   uint32_t signature_hash, DispatchHandler handler) {
     if (!is_valid_name(owner) || !is_valid_name(channel) || !handler ||

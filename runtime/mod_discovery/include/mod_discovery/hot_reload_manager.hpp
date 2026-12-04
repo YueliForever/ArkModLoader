@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "ark/core/hal.hpp"
+#include "ark/core/json.hpp"
 #include "ark/core/manifest.hpp"
 #include "ark/core/result.hpp"
 #include "ark/core/vfs.hpp"
@@ -144,6 +145,7 @@ struct HotReloadConfig {
     std::function<std::vector<core::ProvidedDependency>()> query_host_dependencies;
     std::function<void()> purge_vfs_cache;
     std::function<void()> on_capability_graph_changed;
+    std::function<core::json::JsonObject()> binding_diagnostics;
     /* Optional per-mod teardown hook for lightweight standalone tests without a full ModuleRegistry. */
     std::function<void(std::string_view mod_id)> on_mod_unload;
     std::function<void(std::string_view mod_id, std::string_view asset_root)> on_mod_assets_mounted;
@@ -160,6 +162,7 @@ struct HotReloadConfig {
 
     core::VirtualFileSystem* vfs = nullptr;
     ModuleRegistry* module_registry = nullptr;
+    const CapabilitySnapshot* published_capabilities = nullptr;
     IRegistryPort* registry_port = nullptr;
     MainThreadDispatcher* main_thread = nullptr;
     IScriptEngine* script_engine = nullptr;
@@ -174,6 +177,7 @@ struct SingleReloadResult {
     std::vector<std::string> unaffected_ids; /* unrelated live user mods left untouched */
     ArkSandboxMode effective_sandbox = ARK_SANDBOX_STANDARD;
     std::string error;
+    bool files_committed = false;
 };
 
 struct ArchiveImportResult {
@@ -222,6 +226,7 @@ public:
     /* Isolated single-mod hot reload: tears down and reloads ONLY target_mod_id and
      * its transitive dependent closure, leaving all unrelated running user mods live. */
     SingleReloadResult reload_mod(std::string_view mod_id);
+    SingleReloadResult sync_dev_files(std::string_view mod_id, const core::json::JsonArray& changes);
 
     bool set_mod_enabled(std::string_view mod_id, bool enabled, std::string* out_error = nullptr);
     bool grant_mod_permissions(std::string_view mod_id,

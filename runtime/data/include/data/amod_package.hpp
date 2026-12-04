@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ark/core/manifest.hpp"
@@ -50,11 +51,16 @@ public:
     void add_key(AmodTrustedKey key);
     bool remove_key(std::string_view key_id);
     [[nodiscard]] std::optional<AmodTrustedKey> find(std::string_view key_id) const;
+    [[nodiscard]] bool load_keyring(const std::filesystem::path& path, std::string& error);
+    [[nodiscard]] bool load_revocations(const std::filesystem::path& path, std::string& error);
+    [[nodiscard]] bool is_revoked(std::string_view key_id, std::string_view public_key_hex) const;
     [[nodiscard]] bool empty() const noexcept { return keys_.empty(); }
     [[nodiscard]] size_t size() const noexcept { return keys_.size(); }
 
 private:
     std::unordered_map<std::string, AmodTrustedKey> keys_;
+    std::unordered_set<std::string> revoked_ids_;
+    std::unordered_set<std::string> revoked_public_keys_;
 };
 
 struct AmodFileDigest {

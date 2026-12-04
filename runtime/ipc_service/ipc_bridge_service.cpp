@@ -625,6 +625,8 @@ bool IpcBridgeService::stop_server(std::string_view requester_mod_id) {
     }
 
     rpc_router_.set_session_token({});
+    rpc_router_.set_developer_mode(false);
+    rpc_router_.set_allowed_dev_mod_scopes({});
     remove_pairing_token_file();
 
     {
