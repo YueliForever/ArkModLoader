@@ -340,6 +340,10 @@ bool GameplayContext::perform_chart_hot_swap(void* scene,
                                              std::string_view aff_text,
                                              float effective_scroll_speed,
                                              std::string* out_error) {
+    if (isolator_ && isolator_->is_playfield_controlled()) {
+        if (out_error) *out_error = "A scene controller owns the active chart";
+        return false;
+    }
     if (chart_rebuild_active_.test_and_set(std::memory_order_acquire)) {
         if (out_error) *out_error = "A chart rebuild is already in progress";
         return false;
@@ -693,6 +697,7 @@ ChartEditResult GameplayContext::apply_chart_batch(const std::vector<ChartMutati
 ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
                                                   uint64_t expected_revision,
                                                   void* expected_root) {
+    if (isolator_ && isolator_->is_playfield_controlled()) return {false, chart_revision(), "A scene controller owns the active chart"};
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return {false, chart_revision(), "Scroll speed override requires ARK_SANDBOX_OFFLINE"};
     }
@@ -761,6 +766,7 @@ ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
 ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_base,
                                                        uint64_t expected_revision,
                                                        void* expected_root) {
+    if (isolator_ && isolator_->is_playfield_controlled()) return {false, chart_revision(), "A scene controller owns the active chart"};
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return {false, chart_revision(), "bpm_base override requires ARK_SANDBOX_OFFLINE"};
     }

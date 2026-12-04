@@ -1,6 +1,6 @@
 # ArkModLoader Mod 作者入门
 
-> 提示：ArkModLoader 当前处于 `2.6.0-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` 复用内置只读标准库；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
+> 提示：ArkModLoader 当前处于 `2.6.2-alpha` 内部测试阶段，SDK 行为与部分边缘接口仍可能调整。Lua Mod 可直接 `require("ark_stdlib.event_helpers")` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit` 复用内置只读标准库；跨端高性能算力可优先选用纯解释态 [Wasm Mod](WASM_MODS.md)。
 
 仓库提供了 Lua、WebAssembly（C++20 / Rust）与 C++ 原生模板。Lua 与 Wasm Mod 均支持免重签部署与无线热重载（`ark dev --watch`）；C++ 模板使用公开的 `ark_sdk_cpp`，适合需要原生 C-ABI 的 Mod。
 
@@ -25,6 +25,12 @@ adb logcat -s "ArkModLoader/LuaHost:I"
 ```
 
 可以将 [`ark.meta.lua`](../sdk/lua_meta/ark.meta.lua) 加入 LuaLS 的 `workspace.library` 以获取补全。请查阅 [API 参考](API_REFERENCE.md) 中的 `Stability`、`Capability` 和线程要求。模板仅使用基础接口且无需申请权限；添加受限功能时，请在 `permissions` 中声明相应能力并做好未授权或能力降级处理。实验接口需要显式设置 `experimental_apis: true`（参见 [Lua API 稳定性约定](adr/ADR-003-lua-api-stability-policy.md)）。
+
+### 自定义扩展界面
+
+- 用 `ark.replay.get_playback_state()` 读取进度、分数和触控轨迹，用 `ark.replay.get_judgement_counts()` 读取七类判定的累计数量。可调用 `ark.replay.set_judgement_hud_enabled(false)` 隐藏内置顶部统计，再通过 `ark.ui` 绘制自己的界面。
+- 用 `ark.replay.get_ghost_pace()` 读取 PB 幽灵数据，或用 `ark.replay.on_ghost_update(callback)` 订阅变化。关闭 `set_ghost_hud_enabled` 后，幽灵计算和订阅继续工作。
+- 用 `ark.modes.is_modifier_enabled(id)` 读开关，`ark.modes.set_modifier_enabled(id, enabled, false)` 改开关。第三个参数设为 `false` 时保留其他正在运行的修改器，并在冲突时返回错误。参数通过 `get_modifier_config` 和 `set_modifier_config` 读写，快捷按钮可订阅 `on_modifiers_changed` 更新状态。Lua 接口设置当前运行值，跨启动的偏好由调用方保存。改谱类修改器在下次构建谱面时生效。
 
 ## C++
 

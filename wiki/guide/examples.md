@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **6 个 Lua 示例 Mod** 与 **1 个 WebAssembly 示例 Mod（`ark.wasm_visualizer`）**，可用于测试加载器基础能力或作为编写 Lua / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器同样处于 `2.6.0-alpha` 内部测试状态，6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
+> 提示：这些示例 Mod 与加载器同样处于 `2.6.2-alpha` 内部测试状态，6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）；在不同设备分辨率或新版本游戏上可能仍存在 UI 适配或功能边界问题。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |

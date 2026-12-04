@@ -538,7 +538,27 @@ void test_axis_anchor_layout_safe_area_and_zero_overlap() {
     ARK_CHECK(std::fabs(tl_pos->x - 110.0f) < 0.5f);
     ARK_CHECK(std::fabs(tl_pos->y - 654.0f) < 0.5f);
 
-    // 3. Multi-Mod Zero-Overlap in `ark:main-menu/bottom-actions` + Idempotent auto_scale!
+    // 3. Multi-Mod Zero-Overlap in `ark:main-menu/bottom-actions`, Early onEnter + CSB Non-Duplication & Idempotent auto_scale!
+    // 3a. Simulate Arcaea's actual lifecycle where MainMenuScene::onEnter() runs BEFORE MainMenuScene::init():
+    // fallback bar must already sit past customizeButton's native [23.7..146.3] footprint, and loading
+    // MainMenu.csb must NOT overwrite `ark:main-menu/root` or spawn a duplicate bar inside the CSB layer.
+    ui_tree.inject_scene_node_ids("MainMenuScene", root);
+    const ArkNodeHandle early_bar = ui_tree.get_by_id("ark:main-menu/bottom-actions", root);
+    ARK_CHECK(early_bar != kInvalidNodeHandle);
+    const auto early_bar_pos = bridge.get_position(early_bar);
+    ARK_CHECK(early_bar_pos.has_value() && early_bar_pos->x >= 147.0f);
+
+    MockNode* csb_layer = ops_raw->alloc_node("Layer");
+    MockNode* solo_btn = ops_raw->alloc_node("soloButton");
+    ops_raw->add_child(csb_layer, solo_btn, 0);
+    csb_layer->named_children["soloButton"] = solo_btn;
+    ui_tree.inject_csb_node_ids("layouts/mainmenu/MainMenu.csb", csb_layer, scene);
+    ARK_CHECK(ui_tree.get_by_id("ark:main-menu/root", root) == root);
+    ARK_CHECK(ui_tree.get_by_id("ark:main-menu/bottom-actions", root) == early_bar);
+    ARK_CHECK(csb_layer->children.size() == 1); // No duplicate bar created inside MainMenu.csb!
+    ops_raw->add_child(scene, csb_layer, 0);
+
+    // 3b. Now simulate MainMenuScene::init() completing with customizeButton added after onEnter.
     MockNode* cust = ops_raw->alloc_node("customizeButton");
     cust->size = {122.67f, 90.0f};
     cust->pos = {85.0f, 80.0f};
@@ -547,7 +567,18 @@ void test_axis_anchor_layout_safe_area_and_zero_overlap() {
     ui_tree.inject_scene_node_ids("MainMenuScene", root);
 
     const ArkNodeHandle bar = ui_tree.get_by_id("ark:main-menu/bottom-actions", root);
-    ARK_CHECK(bar != kInvalidNodeHandle);
+    ARK_CHECK(bar != kInvalidNodeHandle && bar == early_bar);
+    const auto bar_pos = bridge.get_position(bar);
+    ARK_CHECK(bar_pos.has_value() && std::fabs(bar_pos->x - 147.335f) < 0.5f && std::fabs(bar_pos->y - 80.0f) < 0.5f);
+
+    // 3c. Explicit set_scale() after child creation must be respected by subsequent update_layout()!
+    ArkNodeHandle custom_scaled = bridge.create_sprite("mod.scaled", bar, "img/1080/ark_mod_manager/mod_manager_button.png", 0);
+    bridge.set_content_size(custom_scaled, 184.0f, 135.0f);
+    bridge.set_scale(custom_scaled, 0.6667f, 0.6667f);
+    ARK_CHECK(layout.update_layout(bar));
+    const auto kept_scale = bridge.get_scale(custom_scaled);
+    ARK_CHECK(kept_scale.has_value() && std::fabs(kept_scale->x - 0.6667f) < 1e-3f && std::fabs(kept_scale->y - 0.6667f) < 1e-3f);
+    ARK_CHECK(bridge.remove_node(custom_scaled));
 
     std::vector<ArkNodeHandle> mod_buttons;
     for (int i = 0; i < 6; ++i) {

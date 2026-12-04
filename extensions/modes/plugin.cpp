@@ -583,6 +583,13 @@ const ArkModesAPI kModesApi = {
     &capi_get_active_course_run,
     &capi_unregister_mod,
     &capi_visit_active_modifiers,
+    [](const char* const* ids, size_t count, const ArkReplayModifierConfig* config, size_t config_count) {
+        auto* svc = g_ext.load(std::memory_order_acquire);
+        return svc && svc->begin_replay_modifiers(ids, count, config, config_count);
+    },
+    [] {
+        if (auto* svc = g_ext.load(std::memory_order_acquire)) svc->end_replay_modifiers();
+    },
 };
 
 constexpr ArkModMetadata kMetadata{
@@ -910,13 +917,9 @@ bool StandaloneModesExtension::chart_aff_preprocess_cb(const char* aff_text,
     bool want_s_random = false;
     {
         std::lock_guard lock(self->mutex_);
-        auto check = [&](const char* id) {
-            auto it = self->modifiers_.find(id);
-            return it != self->modifiers_.end() && it->second.enabled;
-        };
-        want_mirror = check("ark:mirror");
-        want_random = check("ark:random_lanes");
-        want_s_random = check("ark:s_random");
+        want_mirror = self->effective_modifier_enabled_locked("ark:mirror");
+        want_random = self->effective_modifier_enabled_locked("ark:random_lanes");
+        want_s_random = self->effective_modifier_enabled_locked("ark:s_random");
     }
     if (!want_mirror && !want_random && !want_s_random) return false;
 
@@ -934,7 +937,8 @@ size_t StandaloneModesExtension::chart_sky_flip_ranges_cb(const char* /*song_id*
     auto* self = static_cast<StandaloneModesExtension*>(ud);
     if (!self || !out_ranges || max_ranges == 0) return 0;
     if (self->sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return 0;
-    if (!self->is_modifier_enabled("ark:sky_flip")) return 0;
+    std::lock_guard lock(self->mutex_);
+    if (!self->effective_modifier_enabled_locked("ark:sky_flip")) return 0;
     out_ranges[0] = ArkChartTimeRange{0, std::numeric_limits<int32_t>::max()};
     return 1;
 }
@@ -2040,7 +2044,7 @@ ModifierToggleResult StandaloneModesExtension::set_modifier_enabled(std::string_
             }
         }
         std::sort(active_after.begin(), active_after.end());
-        need_reapply_gameplay = gameplay_active_;
+        need_reapply_gameplay = gameplay_active_ && !replay_modifiers_;
         res.ok = true;
     }
 
@@ -2081,7 +2085,7 @@ bool StandaloneModesExtension::set_modifier_config(std::string_view modifier_id,
         auto it = modifiers_.find(std::string(modifier_id));
         if (it == modifiers_.end()) return fail(out_error, "unknown modifier id");
         it->second.config[std::string(key)] = std::string(value);
-        if (gameplay_active_ && it->second.enabled) {
+        if (gameplay_active_ && !replay_modifiers_ && it->second.enabled) {
             reapply = true;
             for (const auto& [_, st] : modifiers_) {
                 if (st.enabled) active_states.push_back(st);
@@ -2106,6 +2110,55 @@ std::optional<std::string> StandaloneModesExtension::get_modifier_config(std::st
     return kit->second;
 }
 
+bool StandaloneModesExtension::begin_replay_modifiers(const char* const* ids, size_t count,
+                                                     const ArkReplayModifierConfig* config, size_t config_count) {
+    if ((count && !ids) || (config_count && !config) || count > 64 || config_count > 256 ||
+        sandbox_mode() != ARK_SANDBOX_OFFLINE) return false;
+    {
+        std::lock_guard lock(mutex_);
+        if (replay_modifiers_ || (active_run_ && active_run_->active)) return false;
+        std::vector<ModifierState> recorded;
+        for (size_t i = 0; i < count; ++i) {
+            if (!ids[i]) return false;
+            const auto it = modifiers_.find(ids[i]);
+            if (it == modifiers_.end() || !it->second.spec.builtin) continue;
+            if (std::ranges::any_of(recorded, [&](const auto& state) { return state.spec.id == ids[i]; })) continue;
+            ModifierState state = it->second;
+            state.enabled = true;
+            state.config = state.spec.default_config;
+            for (size_t j = 0; j < config_count; ++j) {
+                const auto& item = config[j];
+                if (!item.modifier_id || !item.key || !item.value || state.spec.id != item.modifier_id) continue;
+                if (auto setting = state.config.find(item.key); setting != state.config.end()) {
+                    setting->second = item.value;
+                }
+            }
+            recorded.push_back(std::move(state));
+        }
+        replay_modifiers_ = std::move(recorded);
+    }
+    sync_chart_compile_modifiers();
+    return true;
+}
+
+void StandaloneModesExtension::end_replay_modifiers() {
+    {
+        std::lock_guard lock(mutex_);
+        if (!replay_modifiers_) return;
+        replay_modifiers_.reset();
+    }
+    clear_builtin_gameplay_modifiers();
+    sync_chart_compile_modifiers();
+}
+
+bool StandaloneModesExtension::effective_modifier_enabled_locked(std::string_view id) const {
+    if (replay_modifiers_) {
+        return std::ranges::any_of(*replay_modifiers_, [&](const auto& state) { return state.spec.id == id; });
+    }
+    const auto it = modifiers_.find(std::string(id));
+    return it != modifiers_.end() && it->second.enabled;
+}
+
 void StandaloneModesExtension::sync_chart_compile_modifiers() {
     if (!chart_pipeline_) return;
     const bool offline = (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE);
@@ -2115,10 +2168,7 @@ void StandaloneModesExtension::sync_chart_compile_modifiers() {
     uint64_t cur_sky = 0;
     {
         std::lock_guard lock(mutex_);
-        auto is_on = [&](const char* id) {
-            auto it = modifiers_.find(id);
-            return it != modifiers_.end() && it->second.enabled;
-        };
+        auto is_on = [&](const char* id) { return effective_modifier_enabled_locked(id); };
         want_aff = offline && (is_on("ark:mirror") || is_on("ark:random_lanes") || is_on("ark:s_random"));
         want_sky = offline && is_on("ark:sky_flip");
         cur_aff = aff_preprocessor_handle_;
@@ -2305,8 +2355,12 @@ void StandaloneModesExtension::on_gameplay_enter(uint64_t root, std::string_view
     {
         std::lock_guard lock(mutex_);
         gameplay_active_ = true;
-        for (const auto& [_, st] : modifiers_) {
-            if (st.enabled) active_mods.push_back(st);
+        if (replay_modifiers_) {
+            active_mods = *replay_modifiers_;
+        } else {
+            for (const auto& [_, st] : modifiers_) {
+                if (st.enabled) active_mods.push_back(st);
+            }
         }
         if (active_run_ && active_run_->active &&
             active_run_->stage_index >= 0 &&

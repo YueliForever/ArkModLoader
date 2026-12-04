@@ -61,7 +61,9 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::manager_reload_all) manager_reload_all,
     decltype(ArkRuntimeServicesAPI::settings_ui_refresh) settings_ui_refresh,
     decltype(ArkRuntimeServicesAPI::settings_ui_go_back) settings_ui_go_back,
-    decltype(ArkRuntimeServicesAPI::settings_ui_close) settings_ui_close) noexcept {
+    decltype(ArkRuntimeServicesAPI::settings_ui_close) settings_ui_close,
+    decltype(ArkRuntimeServicesAPI::pause_add_timeline_button) pause_add_timeline_button,
+    decltype(ArkRuntimeServicesAPI::pause_remove_timeline_button) pause_remove_timeline_button) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -120,6 +122,8 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .settings_ui_refresh = settings_ui_refresh,
         .settings_ui_go_back = settings_ui_go_back,
         .settings_ui_close = settings_ui_close,
+        .pause_add_timeline_button = pause_add_timeline_button,
+        .pause_remove_timeline_button = pause_remove_timeline_button,
     };
 }
 

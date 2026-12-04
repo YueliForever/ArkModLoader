@@ -14,6 +14,7 @@ ARM64_PAGE_SIZE = emitter.ARM64_PAGE_SIZE
 
 ELF_HEADER = struct.Struct("<16sHHIQQQIHHHHHH")
 PROGRAM_HEADER = struct.Struct("<II6Q")
+SECTION_HEADER_SIZE = 64
 NOTE_HEADER = struct.Struct("<III")
 BRIDGE_NOTE = struct.Struct("<4Q")
 PT_LOAD, PT_PHDR, PT_NOTE = 1, 6, 4
@@ -47,18 +48,34 @@ class ElfImage:
     loads: list[Segment]
     build_id: bytes
     bridge: tuple[int, int, int, int] | None
+    shoff: int = 0
+    shentsize: int = 0
+    shnum: int = 0
 
 
 def inspect_elf(data: bytes) -> ElfImage:
     if len(data) < ELF_HEADER.size:
         raise ValueError("Truncated ELF64 header")
-    ident, kind, machine, version, _, phoff, _, _, ehsize, phentsize, phnum, *_ = ELF_HEADER.unpack_from(data)
+    (
+        ident, kind, machine, version, _, phoff, shoff, _,
+        ehsize, phentsize, phnum, shentsize, shnum, _,
+    ) = ELF_HEADER.unpack_from(data)
     if ident[:7] != b"\x7fELF\x02\x01\x01" or (kind, machine, version) != (3, 183, 1):
         raise ValueError("Static bridge requires little-endian ELF64 AArch64 ET_DYN")
     if (ehsize, phentsize) != (ELF_HEADER.size, PROGRAM_HEADER.size) or not 0 < phnum < 0xFFFF:
         raise ValueError("Invalid ELF program header dimensions")
     if phoff < ehsize or phoff + phentsize * phnum > len(data):
         raise ValueError("Truncated ELF program header table")
+    sh_count = shnum
+    if shoff != 0:
+        if shentsize != SECTION_HEADER_SIZE or shoff < ehsize or shoff + shentsize > len(data):
+            raise ValueError("Invalid or truncated ELF section header table")
+        if sh_count == 0:
+            sh_count = struct.unpack_from("<Q", data, shoff + 32)[0]
+        if sh_count == 0 or shoff + sh_count * shentsize > len(data):
+            raise ValueError("Truncated ELF section header table")
+    elif sh_count != 0:
+        raise ValueError("ELF declares section headers with zero e_shoff")
     headers = [Segment(*PROGRAM_HEADER.unpack_from(data, phoff + phentsize * i)) for i in range(phnum)]
     loads = [ph for ph in headers if ph.kind == PT_LOAD]
     if not loads or loads[0].offset != 0:
@@ -96,7 +113,30 @@ def inspect_elf(data: bytes) -> ElfImage:
                 if bridge is not None or descsz != BRIDGE_NOTE.size:
                     raise ValueError("Invalid or duplicate ARK bridge note")
                 bridge = BRIDGE_NOTE.unpack(desc)
-    return ElfImage(headers, loads, build_id, bridge)
+    return ElfImage(headers, loads, build_id, bridge, shoff, shentsize, sh_count)
+
+
+def fmod_provider_bridge_plan(data: bytes) -> emitter.StaticBridgePlan:
+    """The provider has its own Build ID and executable layout."""
+    build_id = inspect_elf(data).build_id.hex()
+    layouts = {
+        "ef19d6307f18286567af4d01bf1c720cc9a80e3e": (0x38BD0, 0x46D7C, 0x3291C, 0x3528C),
+        "14df5a0accf2a324176d4e544ba3105cade5ce62": (0x33704, 0x3A780, 0x3DC28, 0x3C8A8),
+        "315690e5e5a9d6834d35fe967a45264b8fca445d": (0x2D994, 0x35044, 0x35D5C, 0x44678),
+    }
+    rvas = layouts.get(build_id)
+    if rvas is None:
+        raise ValueError(f"Unsupported libfmodProvider.so Build ID {build_id}")
+    entries = (
+        ("loadBGM", "ff0304d1fd7b0aa9fc6f0ba9fa670ca9"),
+        ("playBGM", "ffc301d1fd7b03a9f72300f9f65705a9"),
+        ("preloadSFXInternal", "ffc302d1fd7b07a9f85f08a9f65709a9"),
+        ("loadAndScheduleSfxOnMainBGM", "ff8303d1fd7b08a9fc6f09a9fa670aa9"),
+    )
+    return emitter.StaticBridgePlan("android-fmod-provider", build_id, [
+        emitter.StaticInlineSpec(name, rva, bytes.fromhex(prefix))
+        for (name, prefix), rva in zip(entries, rvas)
+    ])
 
 
 def inject_static_bridge_into_elf(data: bytes, plan: emitter.StaticBridgePlan) -> bytes:
@@ -135,6 +175,8 @@ def inject_static_bridge_into_elf(data: bytes, plan: emitter.StaticBridgePlan) -
     if phnum >= 0xFFFF:
         raise ValueError("ELF program header count exceeds the supported limit")
     data_size = phoff + phsize - data_offset
+    sh_table = data[image.shoff : image.shoff + image.shnum * image.shentsize] if image.shoff else b""
+    new_shoff = 0
 
     def segment(kind, flags, offset, address, size, alignment):
         return Segment(kind, flags, offset, address, address, size, size, alignment)
@@ -151,6 +193,15 @@ def inject_static_bridge_into_elf(data: bytes, plan: emitter.StaticBridgePlan) -
     out.extend(note)
     out.extend(bytes(phoff - len(out)))
     out.extend(b"".join(ph.pack() for ph in headers))
+    # Relocate the section header table after all appended PT_LOAD segments and
+    # relocated program headers so ELF loaders that require file-backed segments
+    # to precede e_shoff (such as Intel Houdini on x86_64 Android emulators)
+    # accept the instrumented library cleanly.
+    if sh_table:
+        new_shoff = emitter.align_up(len(out), 8)
+        out.extend(bytes(new_shoff - len(out)))
+        out.extend(sh_table)
+        struct.pack_into("<Q", out, 40, new_shoff)
     struct.pack_into("<Q", out, 32, phoff)
     struct.pack_into("<H", out, 56, phnum)
     for rva, branch in payload.branches.items():
@@ -158,8 +209,11 @@ def inject_static_bridge_into_elf(data: bytes, plan: emitter.StaticBridgePlan) -
     result = bytes(out)
     checked = inspect_elf(result)
     if checked != replace(image, headers=headers, loads=[*image.loads, text, writable],
-                          bridge=(text_vaddr, len(payload.text), data_vaddr, payload.data_used)):
+                          bridge=(text_vaddr, len(payload.text), data_vaddr, payload.data_used),
+                          shoff=new_shoff):
         raise RuntimeError("Static bridge ELF headers failed validation")
+    if new_shoff and (any(ph.offset + ph.filesz > new_shoff for ph in checked.loads) or phoff + phsize > new_shoff):
+        raise RuntimeError("Static bridge segment extends past relocated ELF section headers")
     if emitter.read_bridge_header(payload.data) is None or not writable.covers(phaddr, phsize):
         raise RuntimeError("Static bridge data layout failed validation")
     return result

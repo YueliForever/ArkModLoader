@@ -4,14 +4,17 @@
 #include <cmath>
 #include <compare>
 #include <cstring>
+#include <functional>
 #include <numbers>
 #include <unordered_map>
+#include <unordered_set>
 #include <limits>
 #include <map>
 #include <set>
 #include <span>
 #include <utility>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "game/platform_bindings.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/timing_port.hpp"
@@ -82,8 +85,17 @@ void GameplayContext::bind_rewind_runtime(const core::IBinaryImage& image,
     if (auto addr = sig.verify_entry(S::kDirectorReplaceScene)) {
         native_director_replace_ = reinterpret_cast<decltype(native_director_replace_)>(*addr);
     }
+    if (auto addr = sig.verify_entry(bindings::CustomSceneFactorySignatures::kDirectorPushScene)) {
+        native_director_push_ = reinterpret_cast<decltype(native_director_push_)>(*addr);
+    }
     if (auto addr = sig.verify_entry(S::kGameModelSetPaused)) {
         native_game_model_set_paused_ = reinterpret_cast<decltype(native_game_model_set_paused_)>(*addr);
+    }
+    if (auto addr = sig.verify_entry(S::kGameModelRefreshActiveNotes)) {
+        native_refresh_active_notes_ = reinterpret_cast<decltype(native_refresh_active_notes_)>(*addr);
+    }
+    if (auto addr = sig.verify_entry(S::kLogicColorReleaseTouch)) {
+        bind_arc_color_release_touch(reinterpret_cast<ArcColorReleaseTouchFn>(*addr));
     }
 }
 
@@ -172,7 +184,9 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
     const bindings::GameSceneView sv(scene, b);
     const bindings::GameModelView gm(game, b);
     const auto vh = sv.visual_handler();
-    const bool vh_matched = vh && (vh_vt == 0 || vh.vtable_ptr() == vh_vt);
+    const bool vh_matched =
+        vh && (vh_vt == 0 ||
+               reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(vh.raw())) == vh_vt);
     void* cam_ctrl = gm.camera_controller().raw();
     if (!cam_ctrl && vh_matched) {
         cam_ctrl = vh.camera_controller().raw();
@@ -182,7 +196,7 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
     std::vector<void*> sc_events;
     for (void* note : notes) {
         if (!note) continue;
-        const auto vt = bindings::LogicNoteView(note, b).vtable_ptr();
+        const auto vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(note));
         if (cam_vt != 0 && vt == cam_vt) {
             cam_events.push_back(note);
         } else if (sc_vt != 0 && vt == sc_vt) {
@@ -240,9 +254,7 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
     auto set_group_hidden = [&](int32_t group_id, bool hidden) {
         if (native_set_group_hidden && chart) {
             native_set_group_hidden(chart.raw(), group_id, hidden);
-            return;
-        }
-        if (chart && group_id >= 0) {
+        } else if (chart && group_id >= 0) {
             auto* tg_begin = chart.timing_groups_begin();
             auto* tg_end = chart.timing_groups_end();
             if (valid_stride_range(tg_begin, tg_end, sizeof(void*), 4096)) {
@@ -254,23 +266,18 @@ void GameplayContext::rewind_camera_and_scene_controls(void* scene,
         }
         for (void* n : notes) {
             const bindings::LogicNoteView nv(n, b);
-            if (nv && nv.timing_group_idx() == group_id) {
+            if (nv && nv.timing_group_idx() == group_id && classify_logic_note(n) != NoteKind::Unknown) {
                 nv.set_group_hidden(hidden ? 1 : 0);
             }
         }
     };
 
-    if (chart) {
-        auto* tg_begin = chart.timing_groups_begin();
-        auto* tg_end = chart.timing_groups_end();
-        if (valid_stride_range(tg_begin, tg_end, sizeof(void*), 4096)) {
-            for (auto it = tg_begin; it != tg_end; ++it) {
-                if (*it) bindings::TimingGroupAttrView(*it, b).set_hidden(false);
-            }
+    std::unordered_set<int32_t> animated_groups;
+    for (void* ev : sc_events) {
+        const bindings::LogicSceneControlView control(ev, b);
+        if (control.control_type() == 4 && animated_groups.insert(control.timing_group_idx()).second) {
+            set_group_hidden(control.timing_group_idx(), false);
         }
-    }
-    for (void* n : notes) {
-        if (n) bindings::LogicNoteView(n, b).set_group_hidden(0);
     }
 
     if (!sc_events.empty()) {
@@ -372,13 +379,18 @@ void GameplayContext::capture_arc_mesh_start(void* render) {
     const bindings::RenderNoteView view(render, b);
     void* logic = view.logic_note();
     if (!logic) return;
-    std::lock_guard lock(mutex_);
-    const auto existing = arc_mesh_starts_.find(render);
-    if (existing != arc_mesh_starts_.end() && existing->second.logic_note == logic &&
-        existing->second.revision == chart_revision_) return;
-    if (arc_mesh_starts_.size() >= 32768) return;
     const auto segments = arc_mesh_segments(view);
     if (segments.empty()) return;
+    std::lock_guard lock(mutex_);
+    const auto existing = arc_mesh_starts_.find(render);
+    if (existing != arc_mesh_starts_.end()) {
+        const auto& saved = existing->second;
+        if (saved.logic_note == logic && saved.revision == chart_revision_ &&
+            std::ranges::equal(segments, saved.segments, {}, std::identity{},
+                               [](const auto& entry) { return entry.first; })) return;
+    } else if (arc_mesh_starts_.size() >= 32768) {
+        return;
+    }
     ArcMeshStart start{logic, chart_revision_, {}};
     start.segments.reserve(segments.size());
     for (auto* node : segments) {
@@ -396,22 +408,50 @@ bool GameplayContext::rewind_arc_mesh(void* render, void* logic) {
     if (segments.empty()) return false;
     std::lock_guard lock(mutex_);
     const auto it = arc_mesh_starts_.find(render);
-    if (it == arc_mesh_starts_.end() || it->second.logic_note != logic || it->second.revision != chart_revision_ ||
-        it->second.segments.size() != segments.size()) return false;
-    const auto& original = it->second.segments;
-    for (size_t i = 0; i < segments.size(); ++i) {
-        if (segments[i] != original[i].first) return false;
+    if (it != arc_mesh_starts_.end() && it->second.logic_note == logic && it->second.revision == chart_revision_ &&
+        std::ranges::equal(segments, it->second.segments, {}, std::identity{}, [](const auto& entry) { return entry.first; })) {
+        for (const auto& [node, start] : it->second.segments) set_arc_segment_start_(node, &start);
     }
-    for (const auto& [node, start] : original) {
-        set_arc_segment_start_(node, &start);
-        bindings::CocosNodeView(node, b).set_visible(true);
+    // RenderArcNote::update can hide a segment without ever calling clipMesh.
+    for (auto* node : segments) bindings::CocosNodeView(node, b).set_visible(true);
+    return true;
+}
+
+bool GameplayContext::refresh_note_render_window(void* scene, void* game, int32_t target_ms) {
+    const auto& b = bindings_.get();
+    const bindings::GameModelView gm(game, b);
+    const auto chart = gm.logic_chart();
+    if (!chart || !b.gameplay.timing_group_render_end_ms_offset) return false;
+    const auto groups = chart.timing_groups_begin();
+    const auto groups_end = chart.timing_groups_end();
+    const auto begin_addr = reinterpret_cast<uintptr_t>(groups);
+    const auto end_addr = reinterpret_cast<uintptr_t>(groups_end);
+    if (!begin_addr || end_addr <= begin_addr || (end_addr - begin_addr) % sizeof(void*) != 0 ||
+        (end_addr - begin_addr) / sizeof(void*) > 4096) return false;
+
+    size_t reactivated = 0;
+    for (auto it = groups; it != groups_end; ++it) {
+        if (bindings::TimingGroupAttrView(*it, b).restore_render_activity(target_ms)) ++reactivated;
     }
+    if (logger_ && reactivated) {
+        logger_->log(ARK_LOG_DEBUG, "GameplayContext", "Reactivated " + std::to_string(reactivated) +
+                     " timing groups at " + std::to_string(target_ms) + " ms");
+    }
+    bindings::GameSceneView(scene, b).track_layer().set_render_time_ms(target_ms);
+    // Update just the native render candidates and their depths. The normal tick also processes input,
+    // judgement and camera events, which would change gameplay while the pause preview is open.
+    const auto timing_begin = reinterpret_cast<uintptr_t>(chart.timing_vecs_begin());
+    const auto timing_end = reinterpret_cast<uintptr_t>(chart.timing_vecs_end());
+    if (!native_refresh_active_notes_ || !timing_begin || timing_end <= timing_begin ||
+        (timing_end - timing_begin) % sizeof(void*) != 0 || timing_end - timing_begin > end_addr - begin_addr) return false;
+    native_refresh_active_notes_(game);
     return true;
 }
 
 void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
                                                        int32_t target_ms,
-                                                       const std::vector<void*>& notes) {
+                                                       const std::vector<void*>& notes,
+                                                       bool replay_seek) {
     const auto& b = bindings_.get();
     auto valid_stride_range = [](const void* begin, const void* end, size_t stride, size_t max_count) {
         const auto first = reinterpret_cast<uintptr_t>(begin);
@@ -420,8 +460,9 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
                (last - first) % stride == 0 && (last - first) / stride <= max_count;
     };
 
-    // 1. Reset Hold & Arc hold-state flags and JudgePoint ticks >= target_ms
+    // Restore long-note state and the locks of each connected Arc chain.
     size_t restored_meshes = 0;
+    std::unordered_set<void*> reset_arc_chains;
     for (void* note : notes) {
         if (!note) continue;
         const NoteKind kind = classify_logic_note(note);
@@ -429,18 +470,22 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
         const bindings::LogicLongNoteView lnv(note, b);
         const int32_t start = lnv.start_time_ms();
         const int32_t end = std::max(start, lnv.end_time_ms());
-        if (const auto render = lnv.render_note(); render) {
-            if (kind == NoteKind::Arc) {
-                render.arc_head_node().set_visible(false);
-                if (end >= target_ms && rewind_arc_mesh(render.raw(), note)) ++restored_meshes;
-            }
-            if (kind == NoteKind::Hold && end < target_ms) {
-                render.set_visible_field(false);
-                render.set_visible(false);
+        if (kind == NoteKind::Arc) {
+            const auto arc = bindings::LogicArcNoteView(note, b);
+            if (const auto chain = arc.arc_group(); chain && reset_arc_chains.insert(chain.raw()).second) {
+                chain.reset_lock();
             }
         }
         if (kind == NoteKind::Hold) lnv.set_hold_touched_flag(0);
         if (end < target_ms) continue;
+
+        if (kind == NoteKind::Arc) {
+            bindings::LogicArcNoteView(note, b).reset_advance_flags();
+            if (const auto render = lnv.render_note()) {
+                render.clear_arc_force_clip();
+                if (rewind_arc_mesh(render.raw(), note)) ++restored_meshes;
+            }
+        }
 
         lnv.set_held_flag0(0);
         lnv.set_held_flag1(0);
@@ -452,8 +497,9 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
         if (valid_stride_range(jp_begin, jp_end, stride, 4096)) {
             const size_t count = static_cast<size_t>(jp_end - jp_begin) / stride;
             for (size_t idx = 0; idx < count; ++idx) {
-                if (lnv.judge_point_time(idx) >= target_ms) {
-                    lnv.set_judge_point_judged(idx, 0);
+                const bool past = lnv.judge_point_time(idx) < target_ms;
+                if (replay_seek || !past) {
+                    lnv.set_judge_point_judged(idx, past ? 1 : 0);
                 }
             }
         }
@@ -463,22 +509,20 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
         logger_->log(ARK_LOG_DEBUG, "GameplayContext", "Rewound " + std::to_string(restored_meshes) + " Arc meshes");
     }
     const bindings::GameModelView gm(game, b);
-    // 2. Reset LogicArcGroup lock/highlight/holding state
+    // LogicChart's color table is separate from the connected LogicArcGroup chains on individual arcs.
+    // Release registered owners through the native helper before clearing the per-color cooldown.
     if (const auto chart = gm.logic_chart()) {
-        auto* ag_begin = chart.arc_groups_begin();
-        auto* ag_end = chart.arc_groups_end();
-        if (valid_stride_range(ag_begin, ag_end, sizeof(void*), 4096)) {
-            for (auto it = ag_begin; it != ag_end; ++it) {
-                const bindings::LogicArcGroupView grp(*it, b);
-                if (!grp) continue;
-                grp.set_lock_flag0(0);
-                grp.set_lock_flag1(0);
-                grp.set_lock_flag2(0);
-                grp.set_lock_expire_ms(-1);
-                grp.set_touched_frame(0);
-                grp.set_holding(0);
-                grp.set_highlight_timer(-1);
-                grp.set_last_touch_ms(0);
+        auto* colors = chart.arc_colors_begin();
+        auto* colors_end = chart.arc_colors_end();
+        if (valid_stride_range(colors, colors_end, sizeof(void*), 4096)) {
+            for (auto it = colors; it != colors_end; ++it) {
+                const bindings::LogicColorView color(*it, b);
+                if (!color) continue;
+                const auto touch_owner = color.touch_owner();
+                if (touch_owner != -1 && native_arc_color_release_touch_) {
+                    native_arc_color_release_touch_(color.raw(), touch_owner, target_ms);
+                }
+                color.reset_contact_state();
             }
         }
     }
@@ -503,7 +547,9 @@ void GameplayContext::reset_score_state_full(void* score_state) {
         std::lock_guard lock(mutex_);
         ss_vt = score_state_vt_;
     }
-    const bool native_ss = (ss_vt != 0 && ss.vtable_ptr() == ss_vt);
+    const bool native_ss =
+        (ss_vt != 0 &&
+         reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(score_state)) == ss_vt);
     const float reset_hp =
         native_ss ? std::clamp(ss.initial_hp(), 0.0f, 100.0f) : 100.0f;
 
@@ -519,6 +565,7 @@ void GameplayContext::reset_score_state_full(void* score_state) {
     ss.set_max_pure_shadow(0);
     ss.set_pure_shadow(0);
     ss.set_far_shadow(0);
+    ss.set_lost_shadow(0);
     ss.set_far_late(0);
     ss.set_far_early(0);
     ss.set_pure_late(0);
@@ -575,13 +622,40 @@ std::optional<std::vector<void*>> GameplayContext::collect_chart_notes(void* gam
 }
 
 void GameplayContext::track_chart_notes(void* scene) {
-    if (!note_pipeline_ || active_scene() != scene) return;
+    if ((!note_pipeline_ && !set_arc_segment_start_) || active_scene() != scene) return;
     if (auto notes = collect_chart_notes(bindings::GameSceneView(scene, bindings_.get()).game_model().raw())) {
-        note_pipeline_->track_chart_notes(scene, *notes);
+        if (note_pipeline_) note_pipeline_->track_chart_notes(scene, *notes);
+        if (set_arc_segment_start_ && sandbox_mode() == ARK_SANDBOX_OFFLINE && is_gameplay_thread()) {
+            for (auto* note : *notes) {
+                if (classify_logic_note(note) != NoteKind::Arc) continue;
+                const auto render = bindings::LogicArcNoteView(note, bindings_.get()).render_note();
+                capture_arc_mesh_start(render.raw());
+            }
+        }
     }
 }
 
 bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset_score) {
+    return seek_to_ms_impl(target_ms, reset_notes, reset_score, false, nullptr);
+}
+
+bool GameplayContext::seek_replay_to_ms(int32_t target_ms, const ArkReplaySeekState* state,
+                                        std::span<const ArkReplayJudgeEvent> boundary_events) {
+    if (!is_gameplay_thread()) return false;
+    if (state) {
+        const int32_t counts[] = {state->combo, state->max_combo, state->max_pure, state->pure, state->far,
+                                 state->lost, state->pure_early, state->pure_late, state->far_early, state->far_late};
+        if (state->score < 0 || state->score > 50000000 || !std::isfinite(state->hp) ||
+            std::ranges::any_of(counts, [](int32_t n) { return n < 0 || n > 65536; })) return false;
+    }
+    return seek_to_ms_impl(target_ms, true, true, true, state, boundary_events);
+}
+
+bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool reset_score, bool replay_seek,
+                                      const ArkReplaySeekState* state,
+                                      std::span<const ArkReplayJudgeEvent> boundary_events,
+                                      bool restore_scene_controls) {
+    if (replay_seek != (isolator_ && isolator_->is_playfield_controlled())) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked seek_to_ms(): requires ARK_SANDBOX_OFFLINE");
         return false;
@@ -595,6 +669,7 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
     if (!gm) return false;
     const auto timeline = gm.timeline();
     if (!timeline || !audio_) return false;
+    const bool rewinding = target_ms < timeline.effective_time_ms();
 
     std::optional<std::vector<void*>> notes;
     if (reset_notes) {
@@ -602,7 +677,7 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
         if (!notes) return false;
     }
     void* score_state = reset_score ? gm.score_state().raw() : nullptr;
-    if (reset_score && !score_state) return false;
+    if (reset_score && (!score_state || b.gameplay.score_state_lost_shadow_offset == 0)) return false;
 
     const bool steady_clock = timeline.use_override() != 0;
     const int32_t offset_ms = timeline.audio_offset_ms();
@@ -649,31 +724,99 @@ bool GameplayContext::seek_to_ms(int32_t target_ms, bool reset_notes, bool reset
     if (gm.is_paused()) {
         timeline.set_paused_time_base(preroll ? target_ms : start_chart_ms);
     }
+    if (rewinding) audio_->clear_gameplay_hit_sfx_history();
+    if (timing_) timing_->note_timeline_seeked(target_ms);
 
     if (notes) {
+        bool previewing;
         {
             std::lock_guard lock(mutex_);
             custom_hold_activated_.clear();
+            active_fingers_.clear();
+            previewing = preview_active_;
         }
+        if (!previewing && restore_scene_controls) rewind_camera_and_scene_controls(scene, gm.raw(), target_ms, *notes);
+        const int32_t rewind_ms = target_ms + (replay_seek && target_ms < std::numeric_limits<int32_t>::max());
         for (void* note : *notes) {
-            if (tap_vt_ != 0 && classify_logic_note(note) == NoteKind::Unknown) continue;
+            const auto kind = classify_logic_note(note);
+            if ((replay_seek || tap_vt_ != 0) && kind == NoteKind::Unknown) continue;
             const bindings::LogicNoteView nv(note, b);
             const auto start = nv.start_time_ms();
             const auto end = std::max(start, nv.end_time_ms());
-            if (end < target_ms) continue;
-            nv.set_missed_flag(0);
-            nv.set_judged_flag(0);
-            nv.set_judge_result(-1);
-            nv.set_active_flag(0);
-            if (const auto render_note = nv.render_note()) {
-                render_note.set_visible_field(true);
+            bool consumed = end < rewind_ms;
+            if (replay_seek && (kind == NoteKind::Tap || kind == NoteKind::ArcTap || kind == NoteKind::Flick)) {
+                const auto pos = nv.start_pos();
+                const auto match = std::ranges::find_if(boundary_events, [&](const auto& ev) {
+                    return ev.note_kind == static_cast<uint8_t>(kind) && ev.note_time_ms == start &&
+                           (!pos || ev.lane < 0 || std::abs(pos.lane() - ev.lane) < 0.5f) &&
+                           (!pos || kind != NoteKind::ArcTap ||
+                            (std::abs(pos.x() - ev.x) < 0.01f && std::abs(pos.y() - ev.y) < 0.01f));
+                });
+                if (match != boundary_events.end()) consumed = match->time_ms <= target_ms;
             }
+            if (const auto render_note = nv.render_note()) {
+                const bool visible = !consumed && nv.group_hidden() == 0;
+                render_note.set_visible_field(visible);
+                if (note_pipeline_) note_pipeline_->rebase_render_visibility(render_note.raw(), visible);
+            }
+            if (consumed && !replay_seek) continue;
+            // Rewind judgement while preserving the chart's input-enable flag.
+            nv.set_missed_flag(0);
+            nv.set_judged_flag(consumed ? 1 : 0);
+            nv.set_judge_result(-1);
         }
-        rewind_long_notes_and_arc_groups(gm.raw(), target_ms, *notes);
-        rewind_camera_and_scene_controls(scene, gm.raw(), target_ms, *notes);
+        rewind_long_notes_and_arc_groups(gm.raw(), rewind_ms, *notes, replay_seek);
+        if (timing_) {
+            const auto logic_chart = gm.logic_chart() ? gm.logic_chart() : sv.logic_chart();
+            timing_->apply_note_cutoff_to_logic_chart(logic_chart.raw());
+        }
+        const bool refreshed_native_window = refresh_note_render_window(scene, gm.raw(), target_ms);
+        for (void* note : *notes) {
+            const auto kind = classify_logic_note(note);
+            if (kind == NoteKind::Unknown) continue;
+            const bindings::LogicNoteView nv(note, b);
+            const auto render = nv.render_note();
+            if (!render) continue;
+            if (kind == NoteKind::Arc) {
+                // The cap lives under TrackLayer, outside the RenderArcNote subtree.
+                render.arc_cap_sprite().set_visible(false);
+            }
+            // RenderNote::update needs the progress Z for the new reference time.
+            if (!refreshed_native_window && b.verified_layout && std::max(nv.start_time_ms(), nv.end_time_ms()) >= rewind_ms &&
+                nv.judged_flag() == 0 && nv.group_hidden() == 0 &&
+                (kind == NoteKind::Arc || kind == NoteKind::ArcTap)) {
+                if (const auto depth = track_depth_at(nv.start_time_ms(), nv.timing_group_idx(), target_ms)) {
+                    if (*depth > static_cast<float>(INT32_MIN) && *depth < static_cast<float>(INT32_MAX)) {
+                        nv.set_progress_z(static_cast<int32_t>(*depth));
+                        render.update_vcall(target_ms);
+                    }
+                }
+            }
+            if (timing_) timing_->apply_note_visibility_cutoff(render.raw(), note);
+        }
     }
     if (score_state) {
         reset_score_state_full(score_state);
+        if (state) {
+            const bindings::ScoreStateView ss(score_state, b);
+            ss.set_score(state->score);
+            ss.set_score_shadow(state->score / 3);
+            ss.set_combo(state->combo);
+            ss.set_max_combo(std::max(state->combo, state->max_combo));
+            ss.set_hp(std::clamp(state->hp, 0.0f, 100.0f));
+            ss.set_max_pure(state->max_pure);
+            ss.set_max_pure_shadow(state->max_pure / 6);
+            ss.set_pure(state->pure);
+            ss.set_pure_shadow(state->pure / 5);
+            ss.set_far(state->far);
+            ss.set_far_shadow(state->far * 2);
+            ss.set_lost(state->lost);
+            ss.set_lost_shadow(state->lost * 6);
+            ss.set_pure_early(state->pure_early);
+            ss.set_pure_late(state->pure_late);
+            ss.set_far_early(state->far_early);
+            ss.set_far_late(state->far_late);
+        }
         if (telemetry_) telemetry_->reset_telemetry(gm.is_paused());
     }
 
@@ -716,35 +859,25 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
 
     const float rate = timing_ ? timing_->clock_rate() : 1.0f;
     const int32_t origin = timeline.audio_start_chart_ms();
+    // The steady clock can hold BGM at zero while the chart clock runs below -3000.
+    // Keep all three real seconds near A=0 even when the chart runs faster than 1x.
     const int32_t min_allowed = timeline.use_override() && timeline.music_start_offset()
-        ? std::min(-3000, origin)
+        ? std::numeric_limits<int32_t>::min()
         : origin;
     const int32_t seek_target = compute_segment_lead_start_ms(start_ms, opts.lead_real_ms, rate, min_allowed);
 
-    if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
-        return false;
-    }
+    const int32_t old_a = timing_ ? timing_->note_hide_before_ms() : std::numeric_limits<int32_t>::min();
+    const int32_t old_b = timing_ ? timing_->note_hide_after_ms() : std::numeric_limits<int32_t>::max();
     if (timing_) {
         (void)timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min());
         (void)timing_->set_note_hide_after_ms(opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max()));
-        if (opts.suppress_until_start || opts.strict_end_ms.has_value()) {
-            void* lc = gm.logic_chart().raw();
-            if (!lc) lc = sv.logic_chart().raw();
-            if (lc) {
-                timing_->apply_note_cutoff_to_logic_chart(lc);
-            }
-            if (auto notes = collect_chart_notes(gm.raw())) {
-                for (void* n : *notes) {
-                    if (!n) continue;
-                    const bindings::LogicNoteView nv(n, b);
-                    if (nv.judged_flag() != 0 && nv.group_hidden() != 0) {
-                        if (const auto rn = nv.render_note()) {
-                            rn.set_visible_field(false);
-                        }
-                    }
-                }
-            }
+    }
+    if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
+        if (timing_) {
+            (void)timing_->set_note_hide_before_ms(old_a);
+            (void)timing_->set_note_hide_after_ms(old_b);
         }
+        return false;
     }
 
     if (opts.freeze_enwiden) {
@@ -757,7 +890,8 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
             if (sc_vt != 0) {
                 std::vector<void*> sc_events;
                 for (void* n : *notes) {
-                    if (n && bindings::LogicNoteView(n, b).vtable_ptr() == sc_vt) {
+                    if (n &&
+                        reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(n)) == sc_vt) {
                         sc_events.push_back(n);
                     }
                 }
@@ -816,6 +950,12 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     }
     if (isolator_) {
         isolator_->mark_session_modified("prepare_segment");
+    }
+    if (logger_) {
+        logger_->log(ARK_LOG_INFO, "GameplayContext",
+                     "Prepared segment: A=" + std::to_string(start_ms) +
+                         ", lead_start=" + std::to_string(seek_target) +
+                         ", rate=" + std::to_string(rate));
     }
     return true;
 }
@@ -889,6 +1029,7 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
         preview_latest_id_ = effective_preview_id;
     }
     res.preview_id = effective_preview_id;
+    if (timing_) timing_->set_previewing_notes(true);
 
     // Ensure GameModel stays paused and audio stays paused throughout preview.
     const auto& b = bindings_.get();
@@ -960,13 +1101,13 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
         return res;
     }
 
-    int32_t target_restore = 0;
-    bool had_preview = false;
+    auto target_restore = restore_ms;
     bool was_frozen = false;
+    bool previewing = false;
     {
         std::lock_guard lock(mutex_);
-        had_preview = preview_active_;
-        target_restore = restore_ms.value_or(had_preview ? preview_return_ms_ : current_time_ms());
+        previewing = preview_active_;
+        if (previewing && !target_restore) target_restore = preview_return_ms_;
         was_frozen = preview_was_frozen_;
         res.preview_id = preview_latest_id_;
         preview_active_ = false;
@@ -975,8 +1116,9 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
         preview_last_settled_ms_ = 0;
         preview_was_frozen_ = false;
     }
+    if (timing_) timing_->set_previewing_notes(false);
 
-    if (!had_preview && !restore_ms.has_value()) {
+    if (!target_restore) {
         res.ok = true;
         res.settled_ms = current_time_ms();
         res.audio_paused = true;
@@ -988,22 +1130,27 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
     void* scene = active_scene();
     const bindings::GameSceneView sv(scene, b);
     const auto gm = sv ? sv.game_model() : bindings::GameModelView(nullptr, b);
+    const bool keep_paused = sv && sv.is_paused();
     if (gm) gm.set_is_paused(true);
 
-    const bool ok = seek_to_ms(target_restore, /*reset_notes=*/true, /*reset_score=*/false);
+    const bool ok = seek_to_ms_impl(*target_restore, /*reset_notes=*/true, /*reset_score=*/false,
+                                   /*replay_seek=*/false, nullptr, {}, /*restore_scene_controls=*/!previewing);
     if (gm) gm.set_is_paused(true);
     if (was_frozen) {
-        (void)set_time_frozen(true, target_restore);
+        (void)set_time_frozen(true, *target_restore);
     } else if (is_time_frozen()) {
         (void)set_time_frozen(false);
         if (gm) gm.set_is_paused(true);
     }
-    if (audio_) (void)audio_->set_bgm_paused(true, 0);
+    if (!was_frozen && gm) gm.set_is_paused(keep_paused);
+    const auto timeline = gm.timeline();
+    const bool pause_audio = was_frozen || keep_paused || (timeline && !timeline.audio_started());
+    if (audio_) (void)audio_->set_bgm_paused(pause_audio, 0);
 
     // Irreversible NOT SAVED remains latched even after cancelling preview!
     res.ok = ok;
     res.settled_ms = current_time_ms();
-    res.audio_paused = true;
+    res.audio_paused = pause_audio;
     res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
     if (!ok) {
         res.error_code = "restore_failed";
@@ -1013,6 +1160,7 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
 }
 
 bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
+    if (frozen && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_time_frozen(): requires ARK_SANDBOX_OFFLINE");
         return false;
@@ -1052,6 +1200,7 @@ bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
 }
 
 bool GameplayContext::set_finish_suppressed(bool suppressed) {
+    if (suppressed && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_finish_suppressed(): requires ARK_SANDBOX_OFFLINE");
         return false;
@@ -1082,7 +1231,8 @@ void GameplayContext::install_blank_sandbox_exit_ui(void* scene) {
         std::lock_guard lock(mutex_);
         ui_vt = ui_layer_vt_;
     }
-    if (ui_vt != 0 && ui_layer.vtable_ptr() == ui_vt) {
+    if (ui_vt != 0 &&
+        reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(ui_layer.raw())) == ui_vt) {
         if (const auto pause_btn = ui_layer.pause_button(); pause_btn && native_pause_layout_) {
             pause_btn.set_visible(false);
             pause_btn.set_enabled(false);
@@ -1187,8 +1337,37 @@ void GameplayContext::remove_blank_sandbox_exit_ui(void* /*scene*/, bool restore
 }
 
 bool GameplayContext::exit_sandbox() {
-    void* scene = active_scene();
+    void* scene = nullptr;
+    void* origin = nullptr;
+    decltype(native_director_get_) director_get = nullptr;
+    decltype(native_ref_release_) ref_release = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        scene = active_scene_;
+        if (pushed_blank_sandbox_ && scene == pushed_blank_sandbox_->game_scene) {
+            origin = pushed_blank_sandbox_->origin_scene;
+            director_get = native_director_get_;
+            ref_release = native_ref_release_;
+        }
+    }
     if (!scene || !is_blank_sandbox_mode()) return false;
+    if (director_get && ref_release) {
+        if (void* director = director_get()) {
+            const bindings::DirectorView dir(director, bindings_.get());
+            // Loading may enter GameScene before it owns the Director stack top.
+            if (dir.running_scene() != scene || dir.next_scene()) return false;
+            void** begin = dir.scenes_stack_begin();
+            void** end = dir.scenes_stack_end();
+            if (begin && end && end - begin >= 2 && end[-1] == scene && end[-2] == origin) {
+                dir.set_scenes_stack_end(end - 1);
+                dir.set_send_cleanup_to_scene(1);
+                dir.set_next_scene(end[-2]);
+                if (audio_) (void)audio_->unload_bgm(0);
+                ref_release(scene);
+                return true;
+            }
+        }
+    }
     return bindings::GameSceneView(scene, bindings_.get()).try_quit_requested_vcall(false);
 }
 
@@ -1272,7 +1451,8 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
 
 bool GameplayContext::launch_native_game_scene(void* song_ptr,
                                                int32_t difficulty,
-                                               std::string* out_error) const {
+                                               std::string* out_error,
+                                               bool blank) {
     if (!song_ptr) {
         if (out_error) *out_error = "Carrier Song* could not be resolved";
         return false;
@@ -1282,6 +1462,8 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     decltype(native_loading_create_) loading_create = nullptr;
     decltype(native_director_get_) director_get = nullptr;
     decltype(native_director_replace_) director_replace = nullptr;
+    decltype(native_director_push_) director_push = nullptr;
+    decltype(native_ref_release_) ref_release = nullptr;
     {
         std::lock_guard lock(mutex_);
         op_new = native_op_new_;
@@ -1289,6 +1471,8 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
         loading_create = native_loading_create_;
         director_get = native_director_get_;
         director_replace = native_director_replace_;
+        director_push = native_director_push_;
+        ref_release = native_ref_release_;
     }
     if (!op_new || !gs_ctor || !loading_create || !director_get || !director_replace) {
         if (out_error) *out_error = "Standalone GameScene native launcher signatures unavailable on this host";
@@ -1299,19 +1483,41 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
         if (out_error) *out_error = "cocos2d::Director instance is null";
         return false;
     }
+    void* origin = nullptr;
+    if (blank) {
+        const bindings::DirectorView dir(director, bindings_.get());
+        void** begin = dir.scenes_stack_begin();
+        void** end = dir.scenes_stack_end();
+        origin = dir.running_scene();
+        if (!director_push || !ref_release || !begin || !end || end <= begin ||
+            !origin || end[-1] != origin || dir.next_scene()) {
+            if (out_error) *out_error = "Cannot preserve the current scene for the blank sandbox";
+            return false;
+        }
+    }
     void* gs_mem = op_new(bindings_.get().gameplay.game_scene_size_bytes);
     if (!gs_mem) {
         if (out_error) *out_error = "Failed to allocate native GameScene";
         return false;
     }
     const int32_t clamped_diff = std::clamp(difficulty, 0, 4);
-    gs_ctor(gs_mem, song_ptr, clamped_diff, 0, 0, 0, 0, nullptr, 1, 0, nullptr, 0, 0, 100);
+    gs_ctor(gs_mem, song_ptr, clamped_diff, 0, 0, 0, 0, nullptr, 1, 0, nullptr,
+            0, /*seal_skill=*/blank, 100);
     void* transition_scene = loading_create(gs_mem, 0);
     if (!transition_scene) {
+        // GameScene's constructor already queued the object in the autorelease pool.
         if (out_error) *out_error = "GameLoadingScene::create returned null";
         return false;
     }
-    director_replace(director, transition_scene);
+    if (blank) {
+        {
+            std::lock_guard lock(mutex_);
+            pushed_blank_sandbox_ = PushedBlankSandbox{gs_mem, transition_scene, origin};
+        }
+        director_push(director, transition_scene);
+    } else {
+        director_replace(director, transition_scene);
+    }
     return true;
 }
 
@@ -1379,6 +1585,10 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
     SandboxLauncherFn launcher;
     {
         std::lock_guard lock(mutex_);
+        if (pushed_blank_sandbox_) {
+            if (out_error) *out_error = "A blank sandbox is already loading";
+            return false;
+        }
         pending_sandbox_ = opts;
         launcher = sandbox_launcher_;
     }
@@ -1390,7 +1600,7 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
     }
 
     if (isolator_) isolator_->mark_session_modified("spawn_sandbox");
-    if (!launcher(opts.song_id, opts.difficulty, out_error)) {
+    if (!launcher(opts.song_id, opts.difficulty, opts.blank, out_error)) {
         std::lock_guard lock(mutex_);
         pending_sandbox_.reset();
         return false;
@@ -1402,10 +1612,33 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
 
 bool GameplayContext::tick_pending_sandbox() {
     std::optional<SandboxLaunchOptions> opts;
+    std::optional<PushedBlankSandbox> launch;
+    decltype(native_director_get_) director_get = nullptr;
+    void* scene = nullptr;
     {
         std::lock_guard lock(mutex_);
-        if (!active_scene_) return false;
+        scene = active_scene_;
         opts = pending_sandbox_;
+        if (!scene && pushed_blank_sandbox_) {
+            launch = pushed_blank_sandbox_;
+            director_get = native_director_get_;
+        }
+    }
+    if (!scene) {
+        if (launch && director_get) {
+            const bindings::DirectorView dir(director_get(), bindings_.get());
+            const auto is_launch_scene = [&](void* candidate) {
+                return candidate == launch->loading_scene || candidate == launch->game_scene;
+            };
+            if (!is_launch_scene(dir.running_scene()) && !is_launch_scene(dir.next_scene())) {
+                std::lock_guard lock(mutex_);
+                if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene == launch->game_scene) {
+                    pushed_blank_sandbox_.reset();
+                    pending_sandbox_.reset();
+                }
+            }
+        }
+        return false;
     }
     if (!opts) {
         try_auto_compile_custom_aff();
@@ -1416,9 +1649,8 @@ bool GameplayContext::tick_pending_sandbox() {
         pending_sandbox_.reset();
         return false;
     }
-    // Wait until GameScene has initialized GameModel + UILayer (or apply once available)
-    void* scene = active_scene();
-    if (!scene || !bindings::GameSceneView(scene, bindings_.get()).game_model()) return false;
+    // Loading may attach the GameScene before GameModel is available.
+    if (!bindings::GameSceneView(scene, bindings_.get()).game_model()) return false;
     if (apply_sandbox_options_on_active_scene(*opts)) {
         std::lock_guard lock(mutex_);
         pending_sandbox_.reset();

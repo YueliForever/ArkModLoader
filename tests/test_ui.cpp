@@ -189,7 +189,9 @@ void test_scene_lifecycle_and_settings_registry() {
     using Fn = void (*)(void*);
     g_orig_init_calls = g_orig_enter_calls = g_orig_exit_calls = g_orig_cleanup_calls = 0;
 
+    ARK_CHECK(!lifecycle.is_scene_initialized(&fake_scene));
     ARK_CHECK(reinterpret_cast<InitFn>(gs_vt[CocosNodeSlots::kInit])(&fake_scene));
+    ARK_CHECK(lifecycle.is_scene_initialized(&fake_scene));
     ARK_CHECK(g_orig_init_calls == 1);
     ARK_CHECK(init_root != kInvalidNodeHandle && bridge.is_valid(created_overlay));
 
@@ -204,9 +206,15 @@ void test_scene_lifecycle_and_settings_registry() {
     ARK_CHECK(fx.active_count() == 0);
     ARK_CHECK(bridge.is_valid(created_overlay));
 
+    enter_root = kInvalidNodeHandle;
+    reinterpret_cast<Fn>(gs_vt[CocosNodeSlots::kOnEnter])(&fake_scene);
+    ARK_CHECK(g_orig_init_calls == 1 && g_orig_enter_calls == 2);
+    ARK_CHECK(enter_root == init_root && lifecycle.is_scene_initialized(&fake_scene));
+
     // cleanup() invalidates handles BEFORE Cocos ~Node() without manual removeFromParent (detach_calls == 0)
     reinterpret_cast<Fn>(gs_vt[CocosNodeSlots::kCleanup])(&fake_scene);
     ARK_CHECK(g_orig_cleanup_calls == 1);
+    ARK_CHECK(!lifecycle.is_scene_initialized(&fake_scene));
     ARK_CHECK(!bridge.is_valid(created_overlay));
     ARK_CHECK(ops_raw->detach_calls == 0);
 

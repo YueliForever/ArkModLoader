@@ -12,6 +12,7 @@
 #include <set>
 #include <utility>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "registry_service/registry_port.hpp"
 
 namespace ark::runtime {
@@ -30,6 +31,7 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
         judgement_gates_.store(0, std::memory_order_release);
         if (telemetry_) telemetry_->set_finish_suppressed(active_scene(), false);
         std::lock_guard lock(mutex_);
+        pending_sandbox_.reset();
         preview_active_ = false;
         preview_latest_id_ = 0;
         preview_return_ms_ = 0;
@@ -49,7 +51,12 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
     if (previous) detach_game_scene(previous);
     {
         std::lock_guard lock(mutex_);
+        if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene != game_scene) {
+            pushed_blank_sandbox_.reset();
+            pending_sandbox_.reset();
+        }
         active_scene_ = game_scene;
+        scene_init_completed_ = false;
         if (game_scene) {
             ++scene_generation_;
             chart_identity_ = {std::string(song_id), difficulty};
@@ -91,6 +98,11 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         if (!game_scene || active_scene_ == game_scene) {
             detached = active_scene_;
             active_scene_ = nullptr;
+            if (pushed_blank_sandbox_ && detached == pushed_blank_sandbox_->game_scene) {
+                pushed_blank_sandbox_.reset();
+                pending_sandbox_.reset();
+            }
+            scene_init_completed_ = false;
             original_no_fail_.reset();
             judgement_gates_.store(0, std::memory_order_release);
             arc_mesh_starts_.clear();
@@ -159,7 +171,10 @@ GameplayChartIdentity GameplayContext::resolve_chart_identity_locked() const {
     const auto& b = bindings_.get();
     const uintptr_t ui_vtable = ui_layer_vt_;
     const auto hud = bindings::GameSceneView(active_scene_, b).ui_layer();
-    if (!hud || !ui_vtable || hud.vtable_ptr() != ui_vtable) return {};
+    if (!hud || !ui_vtable ||
+        reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(hud.raw())) != ui_vtable) {
+        return {};
+    }
     const auto song = bindings::SongView(hud.song_ptr(), b);
     if (!song) return {};
 
@@ -261,6 +276,7 @@ ArkNodeHandle GameplayContext::track_layer_handle() const {
 }
 
 bool GameplayContext::set_hp(float new_hp) {
+    if (isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) {
             logger_->log(ARK_LOG_WARN, "GameplayContext",
@@ -290,6 +306,7 @@ bool GameplayContext::add_hp(float delta_hp) {
 }
 
 bool GameplayContext::end_game(bool track_lost) {
+    if (isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) {
             logger_->log(ARK_LOG_WARN, "GameplayContext",
@@ -319,6 +336,7 @@ bool GameplayContext::end_game(bool track_lost) {
 }
 
 bool GameplayContext::set_no_fail(bool enabled) {
+    if (enabled && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
     const bindings::GameSceneView scene(active_scene(), bindings_.get());
     const auto native_flag = scene.no_fail();
@@ -354,6 +372,7 @@ bool GameplayContext::set_not_saved(bool force_not_saved) {
 }
 
 bool GameplayContext::set_judgement_suppressed(bool judge, bool burst, bool hit_sfx) {
+    if ((judge || burst || hit_sfx) && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
     const auto mask = static_cast<uint8_t>(
         (judge ? static_cast<uint8_t>(JudgementGate::Score) : 0) |
@@ -369,18 +388,19 @@ bool GameplayContext::suppresses_judgement(JudgementGate gate, const void* score
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread()) return false;
     const bool explicit_gate =
         (judgement_gates_.load(std::memory_order_acquire) & static_cast<uint8_t>(gate)) != 0;
+    const bindings::GameSceneView scene(active_scene(), bindings_.get());
+    const auto game = scene.game_model();
     bool past_strict_b = false;
     if (!explicit_gate && timing_) {
         const int32_t cutoff_b = timing_->note_hide_after_ms();
         if (cutoff_b != std::numeric_limits<int32_t>::max()) {
-            const int32_t cur_ms = timing_->clock_hooked() ? timing_->chart_time_ms() : current_time_ms();
-            past_strict_b = (cur_ms > cutoff_b);
+            const auto timeline = game.timeline();
+            past_strict_b = timeline && timeline.effective_time_ms() > cutoff_b;
         }
     }
     if (!explicit_gate && !past_strict_b) return false;
     if (!score) return true;
-    const auto scene = bindings::GameSceneView(active_scene(), bindings_.get());
-    return scene.game_model().score_state().raw() == score;
+    return game.score_state().raw() == score;
 }
 
 uint64_t GameplayContext::scene_generation() const noexcept {
@@ -411,12 +431,14 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
     GameplayEligibilitySnapshot snap{};
     void* scene = nullptr;
     std::optional<GameplaySessionMode> test_mode;
+    bool init_completed = false;
     {
         std::lock_guard lock(mutex_);
         scene = active_scene_;
         snap.scene_generation = scene_generation_;
         snap.chart_revision = chart_revision_;
         test_mode = test_session_mode_override_;
+        init_completed = scene_init_completed_;
     }
 
     snap.active = (scene != nullptr);
@@ -441,10 +463,18 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
     const auto& b = bindings_.get();
     const bindings::GameSceneView sv(scene, b);
     const bool finished = sv.is_finished();
+    const bool has_game_model = static_cast<bool>(sv.game_model());
+    // Arcaea's GameLoadingScene invokes GameScene::onEnter() before GameScene::init()
+    // constructs GameModel, while GameScene::GameScene() has already populated song_ptr_,
+    // special_modifier_, and game_mode_. Classify pre-init scenes from those constructor
+    // fields so practice mods attaching on on_scene_enter work cleanly, while still
+    // requiring a live GameModel for preview_eligible and marking post-init missing
+    // GameModel as Degraded.
+    const bool pre_init_constructed = !has_game_model && !init_completed && sv.song_ptr() != nullptr;
 
     if (test_mode.has_value()) {
         snap.mode = *test_mode;
-    } else if (!sv.game_model()) {
+    } else if (!has_game_model && !pre_init_constructed) {
         snap.mode = GameplaySessionMode::Degraded;
     } else if (sv.special_modifier() != nullptr) {
         snap.mode = GameplaySessionMode::SpecialScene;
@@ -460,6 +490,11 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
     }
     snap.mode_name = mode_to_str(snap.mode);
 
+    if (isolator_ && isolator_->is_playfield_controlled()) {
+        snap.deny_code = "playfield_controlled";
+        snap.deny_reason = "A scene controller owns this chart and timeline";
+        return snap;
+    }
     if (finished) {
         snap.deny_code = "scene_finished";
         snap.deny_reason = "Gameplay session has already finished";
@@ -477,7 +512,7 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
         return snap;
     }
 
-    snap.preview_eligible = true;
+    snap.preview_eligible = has_game_model || test_mode.has_value();
     if (isolator_ && !snap.isolation_ready) {
         snap.deny_code = "isolation_unavailable";
         snap.deny_reason = "Native result isolation hooks are incomplete";
@@ -668,8 +703,26 @@ void GameplayContext::on_before_game_scene_init(void* game_scene) {
     }
 }
 
+void GameplayContext::mark_game_scene_initialized(void* game_scene) {
+    if (!game_scene) return;
+    bool reapply_no_fail = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (active_scene_ != game_scene) return;
+        scene_init_completed_ = true;
+        reapply_no_fail = original_no_fail_.has_value();
+    }
+    if (reapply_no_fail && sandbox_mode() == ARK_SANDBOX_OFFLINE) {
+        const bindings::GameSceneView sv(game_scene, bindings_.get());
+        if (sv && !sv.is_finished()) {
+            sv.set_no_fail_flag(true);
+        }
+    }
+}
+
 void GameplayContext::on_after_game_scene_init(void* game_scene) {
     if (!game_scene) return;
+    mark_game_scene_initialized(game_scene);
     bool had_override = false;
     {
         std::lock_guard lock(mutex_);

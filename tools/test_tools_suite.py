@@ -744,6 +744,26 @@ class ToolsSelfTestSuite(unittest.TestCase):
         self.assertEqual(emitter.read_bridge_header(patched[writable.offset:]), (2, 1, 0, 0, build_id))
         with self.assertRaisesRegex(ValueError, "already"):
             elf.inject_static_bridge_into_elf(patched, plan)
+
+        # Verify ELFs with section headers relocate e_shoff past all appended PT_LOADs & PHDRs
+        sh_source = bytearray(source)
+        orig_shoff = len(sh_source)
+        sh_table = bytearray(2 * 64)
+        struct.pack_into("<IIQQQQIIQQ", sh_table, 64, 1, 1, 6, 0x1000, 0x1000, 4, 0, 0, 4, 0)
+        sh_source.extend(sh_table)
+        elf.ELF_HEADER.pack_into(sh_source, 0, ident, 3, 183, 1, 0, 64, orig_shoff, 0, 64, 56, 3, 64, 2, 0)
+        sh_patched = ark_patcher.inject_static_bridge_into_elf(bytes(sh_source), plan)
+        sh_inspected = elf.inspect_elf(sh_patched)
+        new_shoff = struct.unpack_from("<Q", sh_patched, 40)[0]
+        self.assertEqual(sh_inspected.shoff, new_shoff)
+        self.assertEqual(sh_inspected.shnum, 2)
+        self.assertGreater(new_shoff, orig_shoff)
+        self.assertTrue(all(ph.offset + ph.filesz <= new_shoff for ph in sh_inspected.loads))
+        self.assertLessEqual(
+            sh_inspected.headers[0].offset + sh_inspected.headers[0].filesz, new_shoff
+        )
+        self.assertEqual(sh_patched[new_shoff : new_shoff + len(sh_table)], bytes(sh_table))
+
         plan.expected_uuid = "00" * 20
         with self.assertRaisesRegex(ValueError, "identity mismatch"):
             elf.inject_static_bridge_into_elf(bytes(source), plan)

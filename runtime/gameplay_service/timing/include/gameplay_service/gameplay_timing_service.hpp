@@ -70,7 +70,11 @@ public:
                                                                 int64_t since_last_sync_ms,
                                                                 bool smooth_audio_sync) noexcept;
     void apply_note_cutoff_to_logic_chart(void* logic_chart) const override;
-    void apply_note_visibility_cutoff(void* render_note, void* logic_note, uint8_t note_kind = 255) const;
+    void apply_note_visibility_cutoff(void* render_note, void* logic_note, uint8_t note_kind = 255) const override;
+    void set_previewing_notes(bool previewing) override {
+        previewing_notes_.store(previewing, std::memory_order_release);
+    }
+    void note_timeline_seeked(int32_t chart_time_ms) override;
 
     void handle_clock_update_post(void* clock);
     void handle_relaunch_pre(void* scene, int32_t restart);
@@ -103,6 +107,7 @@ private:
     std::atomic<bool> preserve_scroll_speed_{false};
     std::atomic<int32_t> note_hide_before_ms_{INT32_MIN};
     std::atomic<int32_t> note_hide_after_ms_{INT32_MAX};
+    std::atomic<bool> previewing_notes_{false};
     std::atomic<int32_t> chart_time_ms_{-3000};
     std::atomic<int64_t> last_real_ms_{0};
     std::atomic<int64_t> last_smooth_sync_ms_{0};

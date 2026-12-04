@@ -615,6 +615,7 @@ bool url_matches_origin_prefix(std::string_view url, std::string_view prefix) no
 
 bool is_automated_play_reason(std::string_view reason) noexcept {
     return reason == "input_pipeline_autoplay" ||
+           reason == "input_pipeline_controller" ||
            reason == "replay:playback" ||
            reason == "modes:autoplay" ||
            reason.find("autoplay") != std::string_view::npos ||
@@ -1108,6 +1109,10 @@ bool OnlineSyncIsolator::enforce_offline_reflect_guard(std::string_view mod_id,
                                                        std::string_view action,
                                                        bool require_native_hooks,
                                                        std::string* out_error) {
+    if (!allows_playfield_mutation(mod_id)) {
+        if (out_error) *out_error = "A scene controller owns the active playfield";
+        return false;
+    }
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (out_error) {
             *out_error = "engine reflection mutation requires ARK_SANDBOX_OFFLINE";

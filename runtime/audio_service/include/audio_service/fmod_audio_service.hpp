@@ -255,6 +255,7 @@ public:
     [[nodiscard]] int32_t get_bgm_position(int channel = 0) override;
     bool set_bgm_position(int32_t pos_ms, int channel = 0) override;
     bool seek_gameplay_bgm(int32_t pos_ms) override;
+    void clear_gameplay_hit_sfx_history() override;
     bool play_sfx_file(std::string_view path, bool loop = false, float volume = 1.0f) override;
     bool stop_sfx_file(std::string_view path) override;
     bool preload_sfx_file(std::string_view path) override;

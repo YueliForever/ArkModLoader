@@ -46,6 +46,7 @@ public:
     void remove_listener(uint64_t id);
 
     [[nodiscard]] size_t hooked_scene_count() const;
+    [[nodiscard]] bool is_scene_initialized(void* scene) const;
 
     [[nodiscard]] static void* current_init_scene() noexcept;
 

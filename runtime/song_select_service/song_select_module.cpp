@@ -74,14 +74,14 @@ public:
         }
         if (gameplay_ctx_ && ctx.bindings && ctx.bindings->verified_layout) {
             gameplay_ctx_->set_sandbox_launcher(
-                [this](std::string_view song_id, int32_t difficulty, std::string* out_err) -> bool {
-                    if (song_select_service_ && song_select_service_->is_scene_active()) {
+                [this](std::string_view song_id, int32_t difficulty, bool blank, std::string* out_err) -> bool {
+                    if (!blank && song_select_service_ && song_select_service_->is_scene_active()) {
                         return song_select_service_->launch_song(song_id, difficulty, 0, out_err);
                     }
                     void* song_ptr = song_select_service_
                         ? song_select_service_->resolve_native_song(song_id)
                         : nullptr;
-                    return gameplay_ctx_ && gameplay_ctx_->launch_native_game_scene(song_ptr, difficulty, out_err);
+                    return gameplay_ctx_ && gameplay_ctx_->launch_native_game_scene(song_ptr, difficulty, out_err, blank);
                 });
         }
         ctx.publish->provide_service(song_select_service_.get());
@@ -90,14 +90,13 @@ public:
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (ev.scene.name == "SongSelectScene" && song_select_service_ && ev.scene.scene) {
-                    song_select_service_->attach_scene(ev.scene.scene, ev.scene.root);
-                    song_select_service_->mark_scene_initialized(ev.scene.scene);
+                    song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, true);
                 }
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (!song_select_service_) return;
                 if (ev.scene.name == "SongSelectScene" && ev.scene.scene) {
-                    song_select_service_->attach_scene(ev.scene.scene, ev.scene.root);
+                    song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, ev.scene.initialized);
                 } else if (is_result_scene(ev.scene.name) && ev.scene.scene) {
                     song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root);
                 } else if (ev.scene.name == "HiddenSongIntroLayer" || ev.scene.name == "FinaleSongIntroLayer") {

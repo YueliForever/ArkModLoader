@@ -19,6 +19,7 @@
 #include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +35,7 @@
 namespace ark_replay_ext {
 
 inline constexpr uint32_t kMinSupportedFormatVersion = 1;
-inline constexpr uint32_t kFormatVersion = 2;
+inline constexpr uint32_t kFormatVersion = 3;
 inline constexpr size_t kMaxTouchSamples = 250000;
 inline constexpr size_t kMaxJudgeSamples = 65536;
 inline constexpr uint64_t kInvalidNodeHandle = 0;
@@ -82,6 +83,32 @@ struct ReplayCheckpoint {
     int32_t lost = 0;
 };
 
+struct ReplayModifierConfig {
+    std::string modifier_id;
+    std::string key;
+    std::string value;
+};
+
+using JudgementCounts = std::array<int32_t, 7>;
+
+struct ReplayJudgementPrefix {
+    JudgementCounts counts{};
+    int32_t max_combo = 0;
+};
+
+struct JudgementCountsSnapshot {
+    bool active = false;
+    bool playback = false;
+    int32_t time_ms = 0;
+    int32_t late_lost = 0;
+    int32_t late_far = 0;
+    int32_t late_pure = 0;
+    int32_t pure = 0;
+    int32_t early_pure = 0;
+    int32_t early_far = 0;
+    int32_t early_lost = 0;
+};
+
 struct ReplaySummary {
     uint32_t format_version = kFormatVersion;
     std::string replay_id;
@@ -91,6 +118,8 @@ struct ReplaySummary {
     int32_t duration_ms = 0;
     uint64_t chart_revision = 0;
     std::vector<std::string> active_modifiers;
+    std::vector<ReplayModifierConfig> modifier_config;
+    bool not_saved = false;
     int32_t total_score = 0;
     int32_t ex_score = 0;
     int32_t max_combo = 0;
@@ -189,7 +218,8 @@ public:
                                                 const ArkGameplaySnapshot* final_state = nullptr,
                                                 bool has_telemetry = false,
                                                 double mean_delta_ms = 0.0,
-                                                double unstable_rate = 0.0);
+                                                double unstable_rate = 0.0,
+                                                bool not_saved = false);
     [[nodiscard]] std::vector<ReplaySummary> list_replays(std::string_view song_id_filter = {},
                                                           int32_t difficulty_filter = -1) const;
     [[nodiscard]] std::optional<ReplayData> load_replay(std::string_view replay_id,
@@ -213,6 +243,9 @@ public:
     bool set_free_camera_pose(const FreeCameraPose& pose, std::string* out_error = nullptr);
     [[nodiscard]] bool get_playback_snapshot(ArkReplayPlaybackSnapshot* out) const;
     [[nodiscard]] ReplayPlaybackState playback_state() const;
+    [[nodiscard]] JudgementCountsSnapshot judgement_counts() const;
+    void set_judgement_hud_enabled(bool enabled);
+    [[nodiscard]] bool is_judgement_hud_enabled() const noexcept { return judgement_hud_enabled_.load(); }
 
     /* Ghost / PB pace comparison */
     void set_auto_pb_ghost(bool en) noexcept;
@@ -270,6 +303,8 @@ private:
     void apply_free_camera_unlocked(bool active, const FreeCameraPose& pose);
     void destroy_ghost_hud();
     void ensure_and_update_ghost_hud(const ArkGhostPaceSnapshot& pace);
+    void update_judgement_hud();
+    void destroy_judgement_hud();
 
     [[nodiscard]] bool save_replay_locked(const ReplayData& data);
     void load_pb_index_locked();
@@ -290,6 +325,8 @@ private:
 
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
     std::atomic<bool> auto_record_{false};
+    std::atomic<bool> save_not_saved_{false};
+    std::atomic<bool> judgement_hud_enabled_{true};
     std::atomic<bool> auto_pb_ghost_{false};
     std::atomic<bool> ghost_hud_enabled_{true};
 
@@ -312,6 +349,8 @@ private:
     bool playback_free_camera_ = false;
     bool playback_applied_driver_ = false;
     bool playback_applied_gauge_override_ = false;
+    bool playback_applied_modes_ = false;
+    int32_t pending_playback_seek_ms_ = 0;
     FreeCameraPose free_camera_pose_{};
     std::string playback_owner_mod_;
     ReplayData playback_data_{};
@@ -321,6 +360,12 @@ private:
     std::unordered_map<int64_t, ReplayActiveTouch> playback_active_touches_;
     ReplayPlaybackState playback_state_{};
     ArkReplayPlaybackSnapshot playback_snap_{};
+    std::vector<ReplayJudgementPrefix> playback_prefix_;
+    JudgementCounts live_judgements_{};
+    uint64_t judgement_hud_ = kInvalidNodeHandle;
+    uint64_t judgement_label_ = kInvalidNodeHandle;
+    uint64_t pause_timeline_button_ = 0;
+    std::optional<JudgementCounts> last_hud_counts_;
 
     std::string selected_replay_id_;
     std::vector<std::unique_ptr<ReplayRowBinding>> replay_list_bindings_;

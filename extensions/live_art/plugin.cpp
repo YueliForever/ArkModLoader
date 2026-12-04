@@ -1393,7 +1393,7 @@ void StandaloneLiveArtExtension::process_pending_background_attachments() {
                     if (sc.retry_ticks <= 30 || (sc.retry_ticks % 15) == 0) {
                         todo.push_back(sc);
                     }
-                } else if (sc.retry_ticks < 90) {
+                } else if (sc.retry_ticks < 180) {
                     ++sc.retry_ticks;
                     todo.push_back(sc);
                 }

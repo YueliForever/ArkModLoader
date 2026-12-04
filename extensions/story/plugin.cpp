@@ -54,6 +54,7 @@ using VnCmdExecuteFn = void (*)(void* self, void* vn_scene, void* finish_cb);
 
 struct VnCmdSlotEntry {
     std::atomic<uintptr_t> vtable_addr{0};
+    std::atomic<uintptr_t> typeinfo_addr{0};
     std::atomic<void* const*> next_slot{nullptr};
     std::atomic<VnCmdExecuteFn> orig_fn{nullptr};
     std::atomic<const char*> class_name{nullptr};
@@ -67,17 +68,20 @@ struct VnCmdNextTable {
         const size_t n = count.exchange(0, std::memory_order_acq_rel);
         for (size_t i = 0; i < std::min(n, kMaxVnCmdClasses); ++i) {
             entries[i].vtable_addr.store(0, std::memory_order_relaxed);
+            entries[i].typeinfo_addr.store(0, std::memory_order_relaxed);
             entries[i].next_slot.store(nullptr, std::memory_order_relaxed);
             entries[i].orig_fn.store(nullptr, std::memory_order_relaxed);
             entries[i].class_name.store(nullptr, std::memory_order_relaxed);
         }
     }
 
-    void insert(uintptr_t vtable_addr, void* const* next_slot, VnCmdExecuteFn orig, const char* name) noexcept {
+    void insert(uintptr_t vtable_addr, uintptr_t typeinfo_addr, void* const* next_slot,
+                VnCmdExecuteFn orig, const char* name) noexcept {
         if (!vtable_addr || (!orig && !next_slot)) return;
         const size_t cur = count.load(std::memory_order_acquire);
         for (size_t i = 0; i < std::min(cur, kMaxVnCmdClasses); ++i) {
             if (entries[i].vtable_addr.load(std::memory_order_relaxed) == vtable_addr) {
+                entries[i].typeinfo_addr.store(typeinfo_addr, std::memory_order_release);
                 entries[i].next_slot.store(next_slot, std::memory_order_release);
                 entries[i].orig_fn.store(orig, std::memory_order_release);
                 entries[i].class_name.store(name, std::memory_order_release);
@@ -90,6 +94,7 @@ struct VnCmdNextTable {
             return;
         }
         entries[idx].class_name.store(name, std::memory_order_relaxed);
+        entries[idx].typeinfo_addr.store(typeinfo_addr, std::memory_order_relaxed);
         entries[idx].next_slot.store(next_slot, std::memory_order_release);
         entries[idx].orig_fn.store(orig, std::memory_order_release);
         entries[idx].vtable_addr.store(vtable_addr, std::memory_order_release);
@@ -98,11 +103,27 @@ struct VnCmdNextTable {
     const VnCmdSlotEntry* find(uintptr_t vtable_addr) const noexcept {
         if (!vtable_addr) return nullptr;
         const size_t n = std::min(count.load(std::memory_order_acquire), kMaxVnCmdClasses);
+        bool any_typeinfo = false;
         for (size_t i = 0; i < n; ++i) {
             if (entries[i].vtable_addr.load(std::memory_order_acquire) == vtable_addr) {
                 return &entries[i];
             }
+            if (entries[i].typeinfo_addr.load(std::memory_order_relaxed) != 0) any_typeinfo = true;
         }
+#if !defined(_MSC_VER)
+        if (any_typeinfo) {
+            const uintptr_t ti = reinterpret_cast<const uintptr_t*>(vtable_addr)[-1];
+            if (ti != 0) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (entries[i].typeinfo_addr.load(std::memory_order_acquire) == ti) {
+                        return &entries[i];
+                    }
+                }
+            }
+        }
+#else
+        (void)any_typeinfo;
+#endif
         return nullptr;
     }
 };
@@ -628,6 +649,7 @@ size_t StandaloneStoryExtension::install_native_vn_commands() {
         auto reg = sdk_.hook_vtable(slot_addr, reinterpret_cast<void*>(&hooked_vn_command_execute), 100);
         if (reg) {
             g_vn_cmd_table.insert(info.vtable_addr,
+                                  info.typeinfo_addr,
                                   reg.next_fn_slot(),
                                   reinterpret_cast<VnCmdExecuteFn>(reg.original_fn()),
                                   cls_name);

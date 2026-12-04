@@ -14,7 +14,7 @@ extern "C" {
 
 #define ARK_INPUT_PIPELINE_API_MOD_ID "ark"
 #define ARK_INPUT_PIPELINE_API_NAME "input_pipeline"
-#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 2u)
+#define ARK_INPUT_PIPELINE_API_VERSION ((1u << 16) | 3u)
 
 typedef struct ArkActiveFingerSample {
     int32_t touch_id;
@@ -84,6 +84,21 @@ typedef void (*ArkContinuousTickFn)(void* game_model, int32_t clock_ms, void* us
 typedef void (*ArkGestureTriggeredFn)(void* game_model, void* logic_note, int32_t touch_id, int32_t clock_ms, int32_t delta_ms, void* user_data);
 typedef bool (*ArkDynamicAreaEvalFn)(void* logic_note, int32_t clock_ms, ArkDynamicAreaBounds* out_bounds, void* user_data);
 
+typedef struct ArkReplaySeekState {
+    int32_t score;
+    int32_t combo;
+    int32_t max_combo;
+    int32_t max_pure;
+    int32_t pure;
+    int32_t far;
+    int32_t lost;
+    float hp;
+    int32_t pure_early;
+    int32_t pure_late;
+    int32_t far_early;
+    int32_t far_late;
+} ArkReplaySeekState;
+
 typedef struct ArkInputPipelineAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -106,6 +121,8 @@ typedef struct ArkInputPipelineAPI {
     bool (*start_replay_playback)(const char* mod_id, const ArkReplayJudgeEvent* events, size_t count, int32_t start_ms);
     bool (*seek_replay_playback)(const char* mod_id, int32_t target_ms);
     bool (*stop_replay_playback)(const char* mod_id);
+    bool (*restore_replay_playback)(const char* mod_id, int32_t target_ms, const ArkReplaySeekState* state);
+    bool (*set_playfield_participants)(const char* owner_mod_id, const char* const* participants, size_t count);
 } ArkInputPipelineAPI;
 
 #ifdef __cplusplus

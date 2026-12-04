@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/system_properties.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -38,6 +39,27 @@ struct sigaction g_prev_sigbus{};
 struct sigaction g_prev_sigfpe{};
 uint8_t g_alt_stack[SIGSTKSZ]{};
 
+#if defined(__aarch64__)
+void write_crash_registers(int fd, const siginfo_t* info, const void* context) noexcept {
+    if (!context) return;
+    const auto& regs = static_cast<const ucontext_t*>(context)->uc_mcontext;
+    char report[128];
+    char* next = report;
+    auto append_hex = [&](const char* key, uintptr_t value) {
+        while (*key) *next++ = *key++;
+        for (int shift = 60; shift >= 0; shift -= 4) {
+            *next++ = "0123456789abcdef"[(value >> shift) & 0xf];
+        }
+        *next++ = '\n';
+    };
+    if (info && info->si_code > 0) append_hex("address=0x", reinterpret_cast<uintptr_t>(info->si_addr));
+    append_hex("pc=0x", regs.pc);
+    append_hex("lr=0x", regs.regs[30]);
+    append_hex("sp=0x", regs.sp);
+    (void)write(fd, report, static_cast<size_t>(next - report));
+}
+#endif
+
 void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
     if (g_crash_marker_path[0] != '\0') {
         int fd = open(g_crash_marker_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -47,6 +69,9 @@ void ark_crash_signal_handler(int sig, siginfo_t* info, void* uctx) {
             if (len > 0) {
                 (void)write(fd, report, len);
             }
+#if defined(__aarch64__)
+            write_crash_registers(fd, info, uctx);
+#endif
             close(fd);
         }
     }
@@ -197,13 +222,28 @@ runtime::RuntimeHostConfig make_android_runtime_config(
     cfg.supports_private_native_dcl = !internal_files_dir.empty();
     cfg.read_bundled_profiles = &read_android_apk_bundled_profiles;
     cfg.native_bridge = is_running_under_native_bridge();
+    auto dynamic_inline_gate = std::make_shared<std::atomic<bool>>(true);
     cfg.image = create_elf_binary_image("libcocos2dcpp.so");
-    cfg.hook_backend = create_android_hook_backend(cfg.image.get());
+    const auto* image_ptr = cfg.image.get();
+    cfg.hook_backend = create_android_hook_backend(image_ptr, dynamic_inline_gate);
     cfg.logger = create_android_logger();
     cfg.storage = create_android_storage(base_files_dir);
     cfg.ensure_dir = &ensure_android_dir;
     cfg.install_crash_signal_handler = &install_posix_crash_guard;
-    cfg.probe_inline_hooks = &probe_inline_hooks_runtime;
+    cfg.probe_inline_hooks = [image_ptr, dynamic_inline_gate](ark::core::IHookBackend& backend,
+                                                              ark::core::ILogger* logger) {
+        const bool dynamic_ok = probe_inline_hooks_runtime(backend, logger);
+        dynamic_inline_gate->store(dynamic_ok, std::memory_order_release);
+        if (image_ptr && image_ptr->aot_bridge() != nullptr) {
+            if (logger) {
+                logger->log(ARK_LOG_INFO, "Bootstrap",
+                            std::string("AOT static bridge active on libcocos2dcpp.so (dynamic_mprotect=") +
+                                (dynamic_ok ? "1" : "0") + "); inline hooks enabled");
+            }
+            return true;
+        }
+        return dynamic_ok;
+    };
     cfg.http_transport = make_http_transport(vm);
     cfg.platform_adapters.set<runtime::PlatformBridgeBinder>(
         runtime::kPlatformBridgeBinderKey,

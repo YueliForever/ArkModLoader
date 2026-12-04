@@ -6,6 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "game/targets.hpp"
 
 namespace ark::runtime {
@@ -73,7 +74,7 @@ void hooked_anomaly_tick(void* modifier, float dt) {
     st.tick_calls.fetch_add(1, std::memory_order_relaxed);
     if (!modifier) return;
 
-    void** vptr = *reinterpret_cast<void***>(modifier);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTickFn orig = nullptr;
     std::string cname;
     AnomalyPolicy pol = AnomalyPolicy::Passthrough;
@@ -116,7 +117,7 @@ void hooked_anomaly_trigger(void* modifier) {
     st.trigger_calls.fetch_add(1, std::memory_order_relaxed);
     if (!modifier) return;
 
-    void** vptr = *reinterpret_cast<void***>(modifier);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTriggerFn orig = nullptr;
     std::string cname;
     AnomalyPolicy pol = AnomalyPolicy::Passthrough;
@@ -312,7 +313,7 @@ std::string AnomalyHookService::inspect_active_modifier(const void* game_scene) 
     void* modifier = bindings::GameSceneView(game_scene, bindings_.get()).special_modifier();
     if (!modifier) return {};
 
-    void** vptr = *reinterpret_cast<void***>(modifier);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     std::lock_guard lock(state().mutex);
     auto it = state().vptr_map.find(vptr);
     return it == state().vptr_map.end() ? "<unregistered>" : it->second.class_name;

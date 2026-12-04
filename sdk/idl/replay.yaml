@@ -193,6 +193,7 @@ lua:
           - [integer, duration_ms, duration_ms]
           - [integer, chart_revision, chart_revision]
           - [string_array, active_modifiers, active_modifiers]
+          - [bool, not_saved, not_saved]
           - [integer, total_score, total_score]
           - [integer, ex_score, ex_score]
           - [integer, max_combo, max_combo]
@@ -489,6 +490,51 @@ lua:
                 - - [integer, id, touch_id]
                   - [number, x, x]
                   - [number, y, y]
+        - name: get_judgement_counts
+          c_fn: lua_replay_get_judgement_counts
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: judgement_counts
+            result: record
+            fields:
+              - [bool, active, active]
+              - [bool, playback, playback]
+              - [integer, time_ms, time_ms]
+              - [integer, late_lost, late_lost]
+              - [integer, late_far, late_far]
+              - [integer, late_pure, late_pure]
+              - [integer, pure, pure]
+              - [integer, early_pure, early_pure]
+              - [integer, early_far, early_far]
+              - [integer, early_lost, early_lost]
+        - name: set_judgement_hud_enabled
+          c_fn: lua_replay_set_judgement_hud_enabled
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: set_judgement_hud_enabled
+            args: [[bool, 1, false]]
+            result: void
+        - name: is_judgement_hud_enabled
+          c_fn: lua_replay_is_judgement_hud_enabled
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "1.2"
+          stability: stable
+          auto_gate: false
+          bind:
+            method: is_judgement_hud_enabled
+            result: bool
         - name: set_auto_pb_ghost
           c_fn: lua_replay_set_auto_pb_ghost
           capability: ARK_CAP_NONE

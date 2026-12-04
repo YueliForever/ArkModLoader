@@ -35,6 +35,7 @@ zipfile.ZIP64_LIMIT = 0xFFFFFFFE
 
 APK_BUNDLED_PROFILES_DIR = "assets/ark_profiles"
 GAME_SO_ARCNAME = "lib/arm64-v8a/libcocos2dcpp.so"
+FMOD_PROVIDER_ARCNAME = "lib/arm64-v8a/libfmodProvider.so"
 
 _PATCHER_DIR = Path(__file__).resolve().parent
 _TOOLS_DIR = _PATCHER_DIR.parent
@@ -50,7 +51,7 @@ from android_manifest import (  # noqa: E402
     rewrite_arsc_package_name,
 )
 from aot_bridge_emitter import load_static_bridge_plan_from_profile_dict  # noqa: E402
-from elf_aot_bridge import inject_static_bridge_into_elf  # noqa: E402
+from elf_aot_bridge import fmod_provider_bridge_plan, inject_static_bridge_into_elf  # noqa: E402
 from macho_ipa import (  # noqa: E402
     cmd_inspect_ipa,
     cmd_patch_ipa,
@@ -858,6 +859,18 @@ def cmd_patch(
                     print(f"[ERROR] Android static bridge: {exc}", file=sys.stderr)
                     return 1
                 print(f"[AOT] Keeping original Android game library: {exc}")
+
+            if GAME_SO_ARCNAME in inject_map:
+                try:
+                    with zipfile.ZipFile(apk_path) as source:
+                        provider = source.read(FMOD_PROVIDER_ARCNAME)
+                    provider_plan = fmod_provider_bridge_plan(provider)
+                    provider_so = tmp / "libfmodProvider.so"
+                    provider_so.write_bytes(inject_static_bridge_into_elf(provider, provider_plan))
+                    inject_map[FMOD_PROVIDER_ARCNAME] = provider_so
+                    print(f"[AOT] FMOD provider static bridge: {len(provider_plan.inline_targets)} inline")
+                except (ValueError, OSError, KeyError) as exc:
+                    print(f"[AOT] Keeping original FMOD provider: {exc}")
 
         repackage_apk_zip(
             apk_path,

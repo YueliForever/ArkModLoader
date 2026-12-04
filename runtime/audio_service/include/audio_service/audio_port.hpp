@@ -47,6 +47,7 @@ public:
     [[nodiscard]] virtual int32_t get_bgm_position(int channel = 0) = 0;
     virtual bool set_bgm_position(int32_t pos_ms, int channel = 0) = 0;
     virtual bool seek_gameplay_bgm(int32_t pos_ms) = 0;
+    virtual void clear_gameplay_hit_sfx_history() {}
 
     virtual bool play_sfx_file(std::string_view path, bool loop = false, float volume = 1.0f) = 0;
     virtual bool stop_sfx_file(std::string_view path) = 0;

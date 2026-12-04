@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `487` C functions
-- **Lua SDK**: `46` namespaces (including root `ark`), `764` functions (`679` stable / `85` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `493` C functions
+- **Lua SDK**: `46` namespaces (including root `ark`), `767` functions (`682` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -26,16 +26,16 @@
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |
 | `ArkChartPipelineAPI` | [`ark_chart_pipeline_api.h`](../sdk/c_api/ark_chart_pipeline_api.h) | `ark:chart_pipeline` | `1.1` | 24 |
 | `ArkLiveCatalogAPI` | [`ark_live_catalog_api.h`](../sdk/c_api/ark_live_catalog_api.h) | `ark:live_catalog` | `1.2` | 19 |
-| `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.2` | 18 |
+| `ArkInputPipelineAPI` | [`ark_input_pipeline_api.h`](../sdk/c_api/ark_input_pipeline_api.h) | `ark:input_pipeline` | `1.3` | 20 |
 | `ArkUiTreeAPI` | [`ark_ui_tree_api.h`](../sdk/c_api/ark_ui_tree_api.h) | `ark:ui_tree` | `1.5` | 70 |
 | `ArkGraphicsMediaAPI` | [`ark_graphics_media_api.h`](../sdk/c_api/ark_graphics_media_api.h) | `ark:graphics_media` | `1.1` | 25 |
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.4` | 25 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.6` | 55 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.7` | 57 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
 | `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.1` | 14 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
-| `ArkModesAPI` | [`ark_modes_api.h`](../sdk/c_api/ark_modes_api.h) | `ark:modes` | `1.0` | 14 |
+| `ArkModesAPI` | [`ark_modes_api.h`](../sdk/c_api/ark_modes_api.h) | `ark:modes` | `1.0` | 16 |
 | `ArkReplayAPI` | [`ark_replay_api.h`](../sdk/c_api/ark_replay_api.h) | `ark:replay` | `1.0` | 18 |
 | `ArkNetAPI` | [`ark_net_api.h`](../sdk/c_api/ark_net_api.h) | `ark:net` | `1.0` | 12 |
 | `ArkDiagnosticsAPI` | [`ark_diagnostics_api.h`](../sdk/c_api/ark_diagnostics_api.h) | `ark:diagnostics` | `1.0` | 6 |
@@ -103,7 +103,7 @@
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
 | [`ark.registry`](#arkregistry) | 9 | `0.2` | Typed descriptor registry, HostProfile, and API metadata introspection |
-| [`ark.replay`](#arkreplay) | 27 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
+| [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 | [`ark.results`](#arkresults) | 5 | `0.2` | Independent Results scene snapshot and return routing |
 | [`ark.scenes`](#arkscenes) | 10 | `0.2` | Active scene stack inspection, custom scene types, and scene/cache lifecycle controls |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
@@ -818,6 +818,9 @@ Replay recording, playback, rewind, and ghost pace comparison *(since `0.6`)*
 | `ark.replay.set_free_camera` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_free_camera` |  |
 | `ark.replay.set_free_camera_pose` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.replay.get_playback_state` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.get_playback_snapshot` |  |
+| `ark.replay.get_judgement_counts` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
+| `ark.replay.set_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
+| `ark.replay.is_judgement_hud_enabled` | `stable` | `standard` | - | `main_gl` | `1.2` | - |  |
 | `ark.replay.set_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_auto_pb_ghost` |  |
 | `ark.replay.is_auto_pb_ghost` | `stable` | `standard` | - | `main_gl` | `0.6` | - |  |
 | `ark.replay.set_ghost_hud_enabled` | `stable` | `standard` | - | `main_gl` | `0.6` | `ArkReplayAPI.set_ghost_hud_enabled` |  |

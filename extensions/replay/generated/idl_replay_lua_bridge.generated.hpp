@@ -379,7 +379,7 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
 } // namespace idl_bridge
 
 [[maybe_unused]] inline ArkLuaTableHandle encode_replay_summary(const ArkHostLuaBridgeAPI* lua, ArkLuaCallContext* call, const ReplaySummary& value) {
-    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 21);
+    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 22);
     if (tbl != ARK_INVALID_LUA_TABLE_HANDLE) {
         idl_bridge::set_field_int(lua, call, tbl, "format_version", static_cast<int64_t>(value.format_version));
         idl_bridge::set_field_str(lua, call, tbl, "replay_id", value.replay_id);
@@ -389,6 +389,7 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
         idl_bridge::set_field_int(lua, call, tbl, "duration_ms", static_cast<int64_t>(value.duration_ms));
         idl_bridge::set_field_int(lua, call, tbl, "chart_revision", static_cast<int64_t>(value.chart_revision));
         idl_bridge::set_field_table(lua, call, tbl, "active_modifiers", idl_bridge::encode_string_array(lua, call, value.active_modifiers));
+        idl_bridge::set_field_bool(lua, call, tbl, "not_saved", static_cast<bool>(value.not_saved));
         idl_bridge::set_field_int(lua, call, tbl, "total_score", static_cast<int64_t>(value.total_score));
         idl_bridge::set_field_int(lua, call, tbl, "ex_score", static_cast<int64_t>(value.ex_score));
         idl_bridge::set_field_int(lua, call, tbl, "max_combo", static_cast<int64_t>(value.max_combo));
@@ -694,6 +695,52 @@ static bool lua_replay_get_playback_state(ArkLuaCallContext* call, const char* c
     return true;
 }
 
+static bool lua_replay_get_judgement_counts(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    const auto value = ext->judgement_counts();
+    const ArkLuaTableHandle tbl = lua->lua_create_table(call, 0, 10);
+    if (tbl != ARK_INVALID_LUA_TABLE_HANDLE) {
+        idl_bridge::set_field_bool(lua, call, tbl, "active", static_cast<bool>(value.active));
+        idl_bridge::set_field_bool(lua, call, tbl, "playback", static_cast<bool>(value.playback));
+        idl_bridge::set_field_int(lua, call, tbl, "time_ms", static_cast<int64_t>(value.time_ms));
+        idl_bridge::set_field_int(lua, call, tbl, "late_lost", static_cast<int64_t>(value.late_lost));
+        idl_bridge::set_field_int(lua, call, tbl, "late_far", static_cast<int64_t>(value.late_far));
+        idl_bridge::set_field_int(lua, call, tbl, "late_pure", static_cast<int64_t>(value.late_pure));
+        idl_bridge::set_field_int(lua, call, tbl, "pure", static_cast<int64_t>(value.pure));
+        idl_bridge::set_field_int(lua, call, tbl, "early_pure", static_cast<int64_t>(value.early_pure));
+        idl_bridge::set_field_int(lua, call, tbl, "early_far", static_cast<int64_t>(value.early_far));
+        idl_bridge::set_field_int(lua, call, tbl, "early_lost", static_cast<int64_t>(value.early_lost));
+    }
+    idl_bridge::push_table(lua, call, tbl);
+    return true;
+}
+
+static bool lua_replay_set_judgement_hud_enabled(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext) return true;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    (void)lua;
+    const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, false);
+    ext->set_judgement_hud_enabled(arg1);
+    return true;
+}
+
+static bool lua_replay_is_judgement_hud_enabled(ArkLuaCallContext* call, const char* caller_mod,
+                       const ArkValue* args, size_t argc, void* ud) {
+    (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
+    auto* ext = active_extension();
+    if (!ext || !ext->lua_bridge()) return false;
+    const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
+    idl_bridge::push_bool(lua, call, static_cast<bool>(ext->is_judgement_hud_enabled()));
+    return true;
+}
+
 static bool lua_replay_set_auto_pb_ghost(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
@@ -856,6 +903,9 @@ static bool idl_register_replay(const ArkModContext* ctx, const ArkHostLuaBridge
         {"set_free_camera", lua_replay_set_free_camera, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"set_free_camera_pose", lua_replay_set_free_camera_pose, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"get_playback_state", lua_replay_get_playback_state, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"get_judgement_counts", lua_replay_get_judgement_counts, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "1.2", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"set_judgement_hud_enabled", lua_replay_set_judgement_hud_enabled, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "1.2", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
+        {"is_judgement_hud_enabled", lua_replay_is_judgement_hud_enabled, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "1.2", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"set_auto_pb_ghost", lua_replay_set_auto_pb_ghost, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"is_auto_pb_ghost", lua_replay_is_auto_pb_ghost, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},
         {"set_ghost_hud_enabled", lua_replay_set_ghost_hud_enabled, nullptr, ARK_CAP_NONE, ARK_LUA_TIER_STANDARD, ARK_LUA_THREAD_MAIN_GL, ARK_LUA_STABILITY_STABLE, nullptr, "0.6", nullptr, false, {0, 0, 0, 0, 0, 0, 0}},

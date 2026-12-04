@@ -25,7 +25,7 @@ c_api:
       value: "0x00010001u"
     - kind: macro
       name: ARK_MODES_API_VERSION
-      value: ARK_MODES_API_MODIFIER_VISITOR_VERSION
+      value: "0x00010002u"
     - kind: callback
       name: ArkActiveModifierVisitor
       return_type: void
@@ -95,6 +95,12 @@ c_api:
           array: "128"
         - name: current_difficulty
           type: int32_t
+    - kind: struct
+      name: ArkReplayModifierConfig
+      fields:
+        - {name: modifier_id, type: "const char*"}
+        - {name: key, type: "const char*"}
+        - {name: value, type: "const char*"}
     - kind: api_table
       name: ArkModesAPI
       methods:
@@ -147,6 +153,12 @@ c_api:
         - name: visit_active_modifiers
           return_type: void
           params: "ArkActiveModifierVisitor visitor, void* user_data"
+        - name: begin_replay_modifiers
+          return_type: bool
+          params: "const char* const* modifiers, size_t count, const ArkReplayModifierConfig* config, size_t config_count"
+        - name: end_replay_modifiers
+          return_type: void
+          params: void
 lua:
   codecs:
     encoders:

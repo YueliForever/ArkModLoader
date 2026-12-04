@@ -30,6 +30,7 @@ public:
     bool track(void* instance, Target target, OnDestroy&& on_destroy = {});
     bool detach(void* instance);
     [[nodiscard]] void** original_vtable(void* instance) const;
+    [[nodiscard]] static void** canonical_vtable(const void* instance);
     [[nodiscard]] bool has_class_hooks(void** vtable) const;
     uint64_t hook_instance_vslot(std::string_view owner, void* instance, size_t slot,
                                 VCallSignature signature, int32_t priority, Callback&& callback);

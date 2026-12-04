@@ -231,6 +231,9 @@ public:
     [[nodiscard]] std::vector<ModifierState> list_modifiers(std::optional<ArkModifierCategory> filter = std::nullopt) const;
     [[nodiscard]] std::optional<ModifierState> get_modifier(std::string_view modifier_id) const;
     [[nodiscard]] std::vector<std::string> active_modifier_ids() const;
+    bool begin_replay_modifiers(const char* const* ids, size_t count,
+                                const ArkReplayModifierConfig* config, size_t config_count);
+    void end_replay_modifiers();
     [[nodiscard]] bool is_modifier_enabled(std::string_view modifier_id) const;
     [[nodiscard]] bool has_gameplay_affecting_modifiers() const;
     [[nodiscard]] std::vector<std::string> list_conflicts_for(std::string_view modifier_id) const;
@@ -288,6 +291,7 @@ private:
     void seed_builtin_modifiers();
     void register_mod_settings();
     void sync_chart_compile_modifiers();
+    bool effective_modifier_enabled_locked(std::string_view id) const;
     void clear_chart_compile_modifiers();
     bool modifiers_conflict_locked(const ModifierSpec& a, const ModifierSpec& b) const;
     std::vector<ResolvedCourseStage> resolve_course_stages(const CourseSpec& spec, uint64_t seed) const;
@@ -343,6 +347,7 @@ private:
 
     std::unordered_map<std::string, CourseSpec> courses_;
     std::unordered_map<std::string, ModifierState> modifiers_;
+    std::optional<std::vector<ModifierState>> replay_modifiers_;
     std::unordered_map<std::string, std::unique_ptr<SettingToggleBinding>> setting_bindings_;
     std::vector<std::unique_ptr<SettingToggleBinding>> builtin_setting_bindings_;
 

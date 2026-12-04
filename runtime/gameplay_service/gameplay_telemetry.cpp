@@ -147,7 +147,14 @@ void populate_note_event(const void* game_scene,
         ev.lane = pos.lane();
     }
 
-    ev.hit_time_ms = read_game_scene_time_ms(game_scene, b).value_or(0);
+    const auto hit_time = read_game_scene_time_ms(game_scene, b);
+    ev.hit_time_ms = hit_time.value_or(0);
+    using C = bindings::GameplayConstants;
+    if (judge_type == C::kJudgeLost && early_late == C::kEarlyLateNone) {
+        // The native miss callback carries no direction. ArcTap can miss before its scheduled time.
+        ev.early_late = ev.note_kind == NoteKind::ArcTap && hit_time && *hit_time < ev.note_time_ms
+            ? C::kEarlyLateEarly : C::kEarlyLateLate;
+    }
 
     // Point notes (Tap / ArcTap / Flick) have note_end_ms == note_time_ms;
     // Hold / Arc ticks have note_end_ms > note_time_ms and carry no single-hit timing delta.
@@ -155,7 +162,7 @@ void populate_note_event(const void* game_scene,
                                 ev.note_kind == NoteKind::ArcTap ||
                                 ev.note_kind == NoteKind::Flick ||
                                 (ev.note_kind == NoteKind::Unknown && ev.note_end_ms == ev.note_time_ms));
-    if (is_point_note && judge_type != bindings::GameplayConstants::kJudgeLost) {
+    if (is_point_note && hit_time && (judge_type != C::kJudgeLost || ev.early_late == C::kEarlyLateEarly)) {
         const int32_t raw_delta = ev.hit_time_ms - ev.note_time_ms;
         if (raw_delta >= -500 && raw_delta <= 500) {
             ev.delta_ms = raw_delta;

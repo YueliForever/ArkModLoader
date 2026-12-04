@@ -283,6 +283,7 @@ BootGuardStatus CrashGuard::begin_boot() {
     std::string signal_culprit;
     std::string signal_phase;
     int32_t signal_num = 0;
+    std::string signal_registers;
     {
         const auto crash_path = std::filesystem::path(crash_marker_path());
         const auto doc = data::load_versioned_document(crash_path, "last_crash", /*current_schema_version=*/1);
@@ -322,6 +323,12 @@ BootGuardStatus CrashGuard::begin_boot() {
                             if (k == "mod_id") signal_culprit = v;
                             else if (k == "phase") signal_phase = v;
                             else if (k == "signal") signal_num = static_cast<int32_t>(std::atoi(v.c_str()));
+                            else if ((k == "address" || k == "pc" || k == "lr" || k == "sp") &&
+                                     v.size() == 18 && v.starts_with("0x") &&
+                                     v.find_first_not_of("0123456789abcdef", 2) == std::string::npos &&
+                                     signal_registers.size() < 96) {
+                                signal_registers += " " + k + "=" + v;
+                            }
                         }
                     } else if (first_line == "native_signal_crash") {
                         // Pre- unattributed marker: never create a bogus quarantine entry
@@ -337,6 +344,9 @@ BootGuardStatus CrashGuard::begin_boot() {
         }
     }
 
+    if (logger_ && !signal_registers.empty()) {
+        logger_->log(ARK_LOG_WARN, "CrashGuard", "Recovered native crash registers:" + signal_registers);
+    }
     const std::string culprit = !signal_culprit.empty() ? signal_culprit : active_loading_mod_;
     const std::string phase = !signal_phase.empty()
                                   ? signal_phase

@@ -977,6 +977,115 @@ local function sync_mainmenu_modal_visibility()
     end
 end
 
+local function is_songselect_overlay_hidden()
+    if state.active_scene ~= "songselect" then return false, "" end
+    if ark.settings and ark.settings.is_config_open then
+        local ok, open = safe_call(ark.settings.is_config_open)
+        if ok and open then return true, "settings" end
+    end
+    local alive = {}
+    local any_modal = false
+    for i = 1, #state.modal_nodes do
+        local mh = state.modal_nodes[i]
+        if is_valid_node(mh) then
+            table.insert(alive, mh)
+            if is_node_actually_visible(mh) then any_modal = true end
+        end
+    end
+    state.modal_nodes = alive
+    if any_modal then return true, "tracked_modal" end
+
+    -- Inspect SongSelectScene subtree (depth <= 2): in Arcaea, Pack Select (PackListLayer)
+    -- lives inside SongSelectScene rather than pushing a separate Scene. Hide SongSelect-only
+    -- overlays (commentary ticker & bottom-left star button) whenever PackListLayer is visible
+    -- on-screen, SelectedSongLayer is hidden/offscreen, or a native dialog is open.
+    if is_valid_node(state.scene_root) and ark.ui and ark.ui.tree and ark.ui.tree.children and ark.ui.tree.inspect then
+        local _, _, vw, vh = get_vis()
+        local saw_selected_song = false
+        local selected_song_shown = false
+        local function check_on_screen(info)
+            if info.visible == false or (tonumber(info.opacity) or 255) <= 0 then return false end
+            local x = tonumber(info.x) or 0
+            local y = tonumber(info.y) or 0
+            if math.abs(x) > vw * 1.15 or math.abs(y) > vh * 1.15 then return false end
+            return true
+        end
+        local queue = { { h = state.scene_root, depth = 0 } }
+        local head = 1
+        while head <= #queue do
+            local item = queue[head]
+            head = head + 1
+            local ok_c, children = safe_call(ark.ui.tree.children, item.h)
+            if ok_c and type(children) == "table" then
+                for i = 1, #children do
+                    local ch = children[i]
+                    if is_valid_node(ch) then
+                        local ok_i, info = safe_call(ark.ui.tree.inspect, ch)
+                        if ok_i and type(info) == "table" then
+                            local rtti = tostring(info.rtti or ""):lower()
+                            if rtti:find("packlist") or rtti:find("packchoice") or rtti:find("packselect") then
+                                if check_on_screen(info) then
+                                    return true, "pack_select:" .. tostring(info.rtti or "")
+                                end
+                            elseif rtti:find("selectedsong") then
+                                saw_selected_song = true
+                                if check_on_screen(info) then
+                                    selected_song_shown = true
+                                end
+                            elseif item.depth == 0 and rtti ~= "" and
+                                not rtti:find("cocos2d") and not rtti:find("songselect") and
+                                not rtti:find("songlist") and not rtti:find("topbar") and
+                                not rtti:find("backgroundcharacter") then
+                                if check_on_screen(info) and (
+                                    rtti:find("dialog") or rtti:find("settings") or rtti:find("partner") or
+                                    rtti:find("filter") or rtti:find("network") or rtti:find("popup") or
+                                    rtti:find("download") or rtti:find("mission") or rtti:find("friend")
+                                ) then
+                                    return true, "child:" .. tostring(info.rtti or "?")
+                                end
+                            end
+                            if item.depth < 1 and (tonumber(info.child_count) or 0) > 0 and
+                               info.visible ~= false and (tonumber(info.opacity) or 255) > 0 then
+                                table.insert(queue, { h = ch, depth = item.depth + 1 })
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if saw_selected_song and not selected_song_shown then
+            return true, "selected_song_hidden"
+        end
+    end
+    return false, ""
+end
+
+local function sync_songselect_overlay_visibility()
+    if state.active_scene ~= "songselect" then return end
+    local hidden, reason = is_songselect_overlay_hidden()
+    if hidden == state.modal_hidden then return end
+    state.modal_hidden = hidden
+    local show = not hidden
+    if ark.log then
+        pcall(ark.log, "info", string.format("[GeminiTheme] SongSelect overlay_hidden=%s reason=%s", tostring(hidden), tostring(reason or "")))
+    end
+    if is_valid_node(state.overlay.star_btn) then
+        safe_call(ark.ui.set_visible, state.overlay.star_btn, show)
+    end
+    local show_ticker = show and (cfg.song_commentary == 0)
+    if is_valid_node(state.overlay.ticker_bg) then
+        safe_call(ark.ui.set_visible, state.overlay.ticker_bg, show_ticker)
+    end
+    if is_valid_node(state.overlay.ticker_lbl) then
+        safe_call(ark.ui.set_visible, state.overlay.ticker_lbl, show_ticker)
+    end
+    if hidden then
+        if is_valid_node(state.overlay.bubble_bg) then safe_call(ark.ui.set_visible, state.overlay.bubble_bg, false) end
+        if is_valid_node(state.overlay.bubble_lbl) then safe_call(ark.ui.set_visible, state.overlay.bubble_lbl, false) end
+        state.bubble_hide_at = -1.0
+    end
+end
+
 local function log_mainmenu_tree_once(root)
     if state.logged_mm_tree then return end
     if not (ark.ui and ark.ui.tree and ark.ui.tree.children and ark.ui.tree.inspect and ark.log) then return end
@@ -1376,7 +1485,7 @@ local function register_settings_ui()
     safe_call(ark.settings.on_change, "song_commentary", function(_, opt)
         cfg.song_commentary = tonumber(opt) or 0
         save_storage()
-        local vis = (cfg.song_commentary == 0)
+        local vis = (cfg.song_commentary == 0) and (not state.modal_hidden)
         if is_valid_node(state.overlay.ticker_bg) then safe_call(ark.ui.set_visible, state.overlay.ticker_bg, vis) end
         if is_valid_node(state.overlay.ticker_lbl) then safe_call(ark.ui.set_visible, state.overlay.ticker_lbl, vis) end
     end)
@@ -1430,16 +1539,24 @@ local function ensure_scene_mounted(scene_name, root, source)
         if state.active_scene == "mainmenu" then
             table.insert(state.modal_nodes, root)
             sync_mainmenu_modal_visibility()
+        elseif state.active_scene == "songselect" then
+            table.insert(state.modal_nodes, root)
+            sync_songselect_overlay_visibility()
         end
         return
     end
 
-    -- Track other native modal sublayers (SettingsLayerV2, DialogLayerV2, etc.) when MainMenu is open
+    -- Track other native modal sublayers (SettingsLayerV2, DialogLayerV2, etc.) when MainMenu/SongSelect is open
     if not PRIMARY_SCENES[kind] then
         local sl = tostring(scene_name or ""):lower()
-        if state.active_scene == "mainmenu" and (sl:find("dialog") or sl:find("settings") or sl:find("network")) then
-            table.insert(state.modal_nodes, root)
-            sync_mainmenu_modal_visibility()
+        if sl:find("dialog") or sl:find("settings") or sl:find("network") or sl:find("filter") then
+            if state.active_scene == "mainmenu" then
+                table.insert(state.modal_nodes, root)
+                sync_mainmenu_modal_visibility()
+            elseif state.active_scene == "songselect" then
+                table.insert(state.modal_nodes, root)
+                sync_songselect_overlay_visibility()
+            end
         end
         return
     end
@@ -1578,17 +1695,24 @@ if ark.events and ark.events.on_frame then
                 state.modal_check_accum = 0.0
                 sync_mainmenu_modal_visibility()
             end
-        elseif state.active_scene == "songselect" and cfg.song_commentary == 0 then
-            state.song_poll_accum = state.song_poll_accum + step
-            if state.song_poll_accum >= 0.25 then
-                state.song_poll_accum = 0.0
-                if ark.song_select and ark.song_select.get_selection then
-                    local ok_s, sel = safe_call(ark.song_select.get_selection)
-                    if ok_s and type(sel) == "table" then
-                        local sid = tostring(sel.song_id or "")
-                        local diff = tonumber(sel.difficulty)
-                        if (sid ~= "" and sid ~= state.last_song_id) or (diff ~= nil and diff ~= state.last_diff) then
-                            update_songselect_ticker(sid, diff)
+        elseif state.active_scene == "songselect" then
+            state.modal_check_accum = state.modal_check_accum + step
+            if state.modal_check_accum >= 0.10 then
+                state.modal_check_accum = 0.0
+                sync_songselect_overlay_visibility()
+            end
+            if cfg.song_commentary == 0 then
+                state.song_poll_accum = state.song_poll_accum + step
+                if state.song_poll_accum >= 0.25 then
+                    state.song_poll_accum = 0.0
+                    if ark.song_select and ark.song_select.get_selection then
+                        local ok_s, sel = safe_call(ark.song_select.get_selection)
+                        if ok_s and type(sel) == "table" then
+                            local sid = tostring(sel.song_id or "")
+                            local diff = tonumber(sel.difficulty)
+                            if (sid ~= "" and sid ~= state.last_song_id) or (diff ~= nil and diff ~= state.last_diff) then
+                                update_songselect_ticker(sid, diff)
+                            end
                         end
                     end
                 end

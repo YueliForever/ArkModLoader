@@ -15,7 +15,7 @@
 | Converged C-ABI version | **v2.0** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **26** / **132** / **19** | `sdk/c_api/abi_v2.0.lock.json` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **46** / **764** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **46** / **767** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **16** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 201 | 169 | 346 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 201 | 169 | 346 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` | 201 | 169 | 346 | 4 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 201 | 169 | 346 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 201 | 169 | 346 | 4 |
+| `android-arm64-74c3213a` | `6.x-baseline` | 203 | 169 | 355 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 203 | 169 | 355 | 4 |
+| `android-arm64-bddf7389` | `7.3.1c` | 203 | 169 | 355 | 4 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 203 | 169 | 355 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 203 | 169 | 355 | 4 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 

@@ -275,6 +275,20 @@ bool abi_settings_ui_close() {
     return f && f->settings_ui_ops().close && f->settings_ui_ops().close(f->settings_ui_ops().ctx);
 }
 
+uint64_t abi_pause_add_timeline_button(const char* mod, const char* item, const char* title,
+                                       ArkPauseTimelineQueryFn query, ArkPauseTimelineSeekFn seek, void* ud) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && f->settings_ui_ops().add_timeline_button && mod && item && title && query && seek
+        ? f->settings_ui_ops().add_timeline_button(f->settings_ui_ops().ctx, mod, item, title, query, seek, ud)
+        : 0;
+}
+
+bool abi_pause_remove_timeline_button(const char* mod, uint64_t handle) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    return f && f->settings_ui_ops().remove_timeline_button && mod &&
+           f->settings_ui_ops().remove_timeline_button(f->settings_ui_ops().ctx, mod, handle);
+}
+
 bool abi_catalog_get_local_custom_song(const char* song_id, ArkLocalCustomSongInfo* out_info) {
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     return f && f->catalog_ops().get_local_custom_song &&
@@ -519,7 +533,9 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_manager_reload_all,
         abi_settings_ui_refresh,
         abi_settings_ui_go_back,
-        abi_settings_ui_close);
+        abi_settings_ui_close,
+        abi_pause_add_timeline_button,
+        abi_pause_remove_timeline_button);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {

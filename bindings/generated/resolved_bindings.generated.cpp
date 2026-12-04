@@ -217,6 +217,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.audio.game_manager_global_rva = rva("AudioManagerOffsets.GameManagerGlobalRva", AudioManagerOffsets::kGameManagerGlobalRva);
     b.audio.audio_manager_field_offset = off("AudioManagerOffsets.AudioManagerFieldOffset", AudioManagerOffsets::kAudioManagerFieldOffset);
     b.audio.audio_provider_field_offset = off("AudioManagerOffsets.AudioProviderFieldOffset", AudioManagerOffsets::kAudioProviderFieldOffset);
+    if (b.verified_layout && profile) b.audio.hit_sfx_history_offset = off("AudioManagerOffsets.HitSfxHistoryOffset", 0);
+    if (b.verified_layout && profile) b.audio.hold_sfx_history_offset = off("AudioManagerOffsets.HoldSfxHistoryOffset", 0);
     b.audio.audio_provider_channel_group_offset = off("AudioManagerOffsets.AudioProviderChannelGroupOff", AudioManagerOffsets::kAudioProviderChannelGroupOff);
     b.audio.default_click_sfx_id = AudioManagerOffsets::kDefaultClickSfxId;
     b.audio.fmod_channel_vector_offset = off("FmodProviderBgmAbi.ChannelVector", FmodProviderBgmAbi::kChannelVector);
@@ -333,6 +335,8 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_chart_timing_grp_begin_offset = off("GameplaySeams.LogicChartTimingGrpBeginOffset", GameplaySeams::kLogicChartTimingGrpBeginOffset);
     b.gameplay.logic_chart_timing_grp_end_offset = off("GameplaySeams.LogicChartTimingGrpEndOffset", GameplaySeams::kLogicChartTimingGrpEndOffset);
     b.gameplay.timing_group_hidden_flag_offset = off("GameplaySeams.TimingGroupHiddenFlagOffset", GameplaySeams::kTimingGroupHiddenFlagOffset);
+    if (b.verified_layout && profile) b.gameplay.timing_group_render_end_ms_offset = off("GameplaySeams.TimingGroupRenderEndMsOffset", 0);
+    if (b.verified_layout && profile) b.gameplay.track_layer_render_time_ms_offset = off("GameplaySeams.TrackLayerRenderTimeMsOffset", 0);
     b.gameplay.logic_chart_arc_groups_begin_offset = off("GameplaySeams.LogicChartArcGroupsBeginOffset", GameplaySeams::kLogicChartArcGroupsBeginOffset);
     b.gameplay.logic_chart_arc_groups_end_offset = off("GameplaySeams.LogicChartArcGroupsEndOffset", GameplaySeams::kLogicChartArcGroupsEndOffset);
     b.gameplay.logic_chart_max_note_ms_offset = off("GameplaySeams.LogicChartMaxNoteMsOffset", GameplaySeams::kLogicChartMaxNoteMsOffset);
@@ -382,16 +386,16 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_arc_group_lock_flag1_offset = off("GameplaySeams.LogicArcGroupLockFlag1Offset", GameplaySeams::kLogicArcGroupLockFlag1Offset);
     b.gameplay.logic_arc_group_lock_flag2_offset = off("GameplaySeams.LogicArcGroupLockFlag2Offset", GameplaySeams::kLogicArcGroupLockFlag2Offset);
     b.gameplay.logic_arc_group_lock_expire_ms_offset = off("GameplaySeams.LogicArcGroupLockExpireMsOffset", GameplaySeams::kLogicArcGroupLockExpireMsOffset);
-    b.gameplay.logic_arc_group_touched_frame_offset = off("GameplaySeams.LogicArcGroupTouchedFrameOffset", GameplaySeams::kLogicArcGroupTouchedFrameOffset);
-    b.gameplay.logic_arc_group_holding_offset = off("GameplaySeams.LogicArcGroupHoldingOffset", GameplaySeams::kLogicArcGroupHoldingOffset);
-    b.gameplay.logic_arc_group_highlight_timer_offset = off("GameplaySeams.LogicArcGroupHighlightTimerOff", GameplaySeams::kLogicArcGroupHighlightTimerOff);
-    b.gameplay.logic_arc_group_last_touch_ms_offset = off("GameplaySeams.LogicArcGroupLastTouchMsOffset", GameplaySeams::kLogicArcGroupLastTouchMsOffset);
+    b.gameplay.logic_color_touched_frame_offset = off("GameplaySeams.LogicArcGroupTouchedFrameOffset", GameplaySeams::kLogicArcGroupTouchedFrameOffset);
+    b.gameplay.logic_color_conflict_flag_offset = off("GameplaySeams.LogicArcGroupHoldingOffset", GameplaySeams::kLogicArcGroupHoldingOffset);
     b.gameplay.logic_camera_control_dur_ms_offset = off("GameplaySeams.LogicCameraControlDurMsOffset", GameplaySeams::kLogicCameraControlDurMsOffset);
     b.gameplay.logic_scene_control_type_offset = off("GameplaySeams.LogicSceneControlTypeOffset", GameplaySeams::kLogicSceneControlTypeOffset);
     b.gameplay.logic_scene_control_param1_offset = off("GameplaySeams.LogicSceneControlParam1Offset", GameplaySeams::kLogicSceneControlParam1Offset);
     b.gameplay.logic_scene_control_param2_offset = off("GameplaySeams.LogicSceneControlParam2Offset", GameplaySeams::kLogicSceneControlParam2Offset);
     b.gameplay.logic_arc_void_type_offset = off("GameplaySeams.LogicArcVoidTypeOffset", GameplaySeams::kLogicArcVoidTypeOffset);
     b.gameplay.logic_arc_color_state_offset = off( "GameplaySeams.LogicArcColorStateOffset", b.gameplay.logic_arc_void_type_offset + (GameplaySeams::kLogicArcColorStateOffset - GameplaySeams::kLogicArcVoidTypeOffset));
+    if (b.verified_layout && profile) b.gameplay.logic_arc_started_offset = off("GameplaySeams.LogicArcStartedOffset", 0);
+    if (b.verified_layout && profile) b.gameplay.logic_arc_end_handled_offset = off("GameplaySeams.LogicArcEndHandledOffset", 0);
     b.gameplay.logic_arc_start_y_factor_offset = off("GameplaySeams.LogicArcStartYFactorOffset", GameplaySeams::kLogicArcStartYFactorOffset);
     b.gameplay.logic_arc_end_y_factor_offset = off("GameplaySeams.LogicArcEndYFactorOffset", GameplaySeams::kLogicArcEndYFactorOffset);
     b.gameplay.logic_arc_touch_point_offset = off("GameplaySeams.LogicArcTouchPointOffset", GameplaySeams::kLogicArcTouchPointOffset);
@@ -402,6 +406,9 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.logic_arctap_world_pos_offset = off("GameplaySeams.LogicArcTapWorldPosOffset", GameplaySeams::kLogicArcTapWorldPosOffset);
     b.gameplay.arc_color_state_red_timer_offset = off("GameplaySeams.ArcColorStateRedTimerOffset", GameplaySeams::kArcColorStateRedTimerOffset);
     b.gameplay.arc_color_state_red_start_offset = off("GameplaySeams.ArcColorStateRedStartOffset", GameplaySeams::kArcColorStateRedStartOffset);
+    if (b.verified_layout && profile) b.gameplay.arc_color_touch_owner_offset = off("GameplaySeams.ArcColorTouchOwnerOffset", 0);
+    if (b.verified_layout && profile) b.gameplay.arc_color_release_time_offset = off("GameplaySeams.ArcColorReleaseTimeOffset", 0);
+    if (b.verified_layout && profile) b.gameplay.arc_color_touch_claimed_offset = off("GameplaySeams.ArcColorTouchClaimedOffset", 0);
     b.gameplay.note_pos_x_offset = off("GameplaySeams.NotePosXOffset", GameplaySeams::kNotePosXOffset);
     b.gameplay.note_pos_y_offset = off("GameplaySeams.NotePosYOffset", GameplaySeams::kNotePosYOffset);
     b.gameplay.note_pos_lane_offset = off("GameplaySeams.NotePosLaneOffset", GameplaySeams::kNotePosLaneOffset);
@@ -412,6 +419,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.render_note_update_pos_slot = slot("GameplaySeams.RenderNoteUpdatePosSlot", GameplaySeams::kRenderNoteUpdatePosSlot);
     b.gameplay.render_note_update_slot = slot("GameplaySeams.RenderNoteUpdateSlot", GameplaySeams::kRenderNoteUpdateSlot);
     b.gameplay.render_arc_enable_clip_slot = slot("GameplaySeams.RenderArcEnableClipSlot", GameplaySeams::kRenderArcEnableClipSlot);
+    if (b.verified_layout && profile) b.gameplay.render_arc_force_clip_offset = off("GameplaySeams.RenderArcForceClipOffset", 0);
     b.gameplay.render_note_judge_x_offset = off("GameplaySeams.RenderNoteJudgeXOffset", GameplaySeams::kRenderNoteJudgeXOffset);
     b.gameplay.render_note_judge_y_offset = off("GameplaySeams.RenderNoteJudgeYOffset", GameplaySeams::kRenderNoteJudgeYOffset);
     b.gameplay.render_note_logic_note_offset = off("GameplaySeams.RenderNoteLogicNoteOffset", GameplaySeams::kRenderNoteLogicNoteOffset);
@@ -452,6 +460,7 @@ ResolvedBindings build_resolved(const core::BindingProfile* profile,
     b.gameplay.score_state_pure_shadow_offset = off("GameplaySeams.GameStatePureShadowOffset", GameplaySeams::kGameStatePureShadowOffset);
     b.gameplay.score_state_far_shadow_offset = off("GameplaySeams.GameStateFarShadowOffset", GameplaySeams::kGameStateFarShadowOffset);
     b.gameplay.score_state_far_late_offset = off("GameplaySeams.GameStateFarLateOffset", GameplaySeams::kGameStateFarLateOffset);
+    b.gameplay.score_state_lost_shadow_offset = off("GameplaySeams.GameStateLostShadowOffset", (b.gameplay.score_state_far_shadow_offset > 0 && b.gameplay.score_state_far_late_offset - b.gameplay.score_state_far_shadow_offset == 2 * sizeof(int32_t) ? b.gameplay.score_state_far_shadow_offset + sizeof(int32_t) : size_t{0}));
     b.gameplay.score_state_far_early_offset = off("GameplaySeams.GameStateFarEarlyOffset", GameplaySeams::kGameStateFarEarlyOffset);
     b.gameplay.score_state_pure_late_offset = off("GameplaySeams.GameStatePureLateOffset", GameplaySeams::kGameStatePureLateOffset);
     b.gameplay.score_state_pure_early_offset = off("GameplaySeams.GameStatePureEarlyOffset", GameplaySeams::kGameStatePureEarlyOffset);

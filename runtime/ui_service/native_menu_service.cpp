@@ -988,6 +988,14 @@ void NativeMenuService::on_pause_overlay_exit(void* overlay) {
     }
 }
 
+ArkNodeHandle NativeMenuService::pause_overlay_root() const {
+    std::lock_guard lock(mutex_);
+    if (!ui_ || !active_pause_overlay_) return kInvalidNodeHandle;
+    const bindings::PauseOverlayView overlay(active_pause_overlay_, bindings_.get());
+    void* root = overlay.overlay_root().raw();
+    return root ? ui_->wrap_borrowed_node(root, active_pause_overlay_) : kInvalidNodeHandle;
+}
+
 void NativeMenuService::on_gameplay_exit() {
     blank_sandbox_mode_.store(false, std::memory_order_release);
     on_pause_overlay_exit(nullptr);

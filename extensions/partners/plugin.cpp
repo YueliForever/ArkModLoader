@@ -31,6 +31,7 @@ using DrainIntervalFn = float (*)(void* self);
 
 struct VtableNextEntry {
     uintptr_t vtable_vaddr = 0;
+    uintptr_t typeinfo_addr = 0;
     void* const* next_slot = nullptr;
 };
 
@@ -43,10 +44,10 @@ struct VtableNextTable {
         return count.load(std::memory_order_relaxed) < kMaxAbilityVtables;
     }
 
-    void add(uintptr_t vt, void* const* slot) noexcept {
+    void add(uintptr_t vt, uintptr_t typeinfo, void* const* slot) noexcept {
         const size_t idx = count.load(std::memory_order_relaxed);
         if (idx >= kMaxAbilityVtables) return;
-        entries[idx] = VtableNextEntry{vt, slot};
+        entries[idx] = VtableNextEntry{vt, typeinfo, slot};
         count.store(idx + 1, std::memory_order_release);
     }
 
@@ -54,12 +55,32 @@ struct VtableNextTable {
     Fn lookup(void* self) const noexcept {
         if (!self) return nullptr;
         const uintptr_t vt = *reinterpret_cast<const uintptr_t*>(self);
+        if (vt == 0) return nullptr;
         const size_t n = count.load(std::memory_order_acquire);
+        bool any_typeinfo = false;
         for (size_t i = 0; i < n; ++i) {
             if (entries[i].vtable_vaddr == vt && entries[i].next_slot) {
                 return reinterpret_cast<Fn>(*entries[i].next_slot);
             }
+            if (entries[i].typeinfo_addr != 0) any_typeinfo = true;
         }
+#if !defined(_MSC_VER)
+        // ShadowVTableManager clones the Itanium ABI prefix (vtable[-1] == typeinfo*).
+        // If a v2 mod attached a shadow vtable to this CharacterAbility instance, match
+        // via its preserved typeinfo pointer so the original virtual method is still called.
+        if (any_typeinfo) {
+            const uintptr_t ti = reinterpret_cast<const uintptr_t*>(vt)[-1];
+            if (ti != 0) {
+                for (size_t i = 0; i < n; ++i) {
+                    if (entries[i].typeinfo_addr == ti && entries[i].next_slot) {
+                        return reinterpret_cast<Fn>(*entries[i].next_slot);
+                    }
+                }
+            }
+        }
+#else
+        (void)any_typeinfo;
+#endif
         return nullptr;
     }
 };
@@ -399,7 +420,7 @@ void StandalonePartnersExtension::install_vtable_hooks() {
                     auto** va = reinterpret_cast<void**>(info->vtable_addr + idx * sizeof(void*));
                     auto reg = c->self->sdk_.hook_vtable(va, detour, 10);
                     if (!reg) return false;
-                    tbl.add(info->vtable_addr, reg.next_fn_slot());
+                    tbl.add(info->vtable_addr, info->typeinfo_addr, reg.next_fn_slot());
                     c->self->hooks_.push_back(std::move(reg));
                     return true;
                 };
@@ -524,7 +545,17 @@ void StandalonePartnersExtension::on_scene_enter_cb(const ArkSceneEventInfo* ev,
     if (!self || !ev || !ev->scene_name || ev->root_node_handle == kInvalidNodeHandle) return;
     if (!is_partner_display_scene(ev->scene_name)) return;
     if (!self->selected_custom_partner_id().empty()) {
-        (void)self->apply_native_display(ev->root_node_handle, -1);
+        if (self->apply_native_display(ev->root_node_handle, -1)) {
+            std::lock_guard lock(self->display_mutex_);
+            self->pending_display_root_ = kInvalidNodeHandle;
+            self->pending_display_retry_ticks_ = 0;
+        } else {
+            // Arcaea fires onEnter() ~1s before scene init() constructs child labels;
+            // schedule bounded per-frame retries until init() populates the display tree.
+            std::lock_guard lock(self->display_mutex_);
+            self->pending_display_root_ = ev->root_node_handle;
+            self->pending_display_retry_ticks_ = 0;
+        }
     }
 }
 
@@ -532,6 +563,14 @@ void StandalonePartnersExtension::on_scene_exit_cb(const ArkSceneEventInfo* ev, 
     auto* self = static_cast<StandalonePartnersExtension*>(ud);
     if (!self || !ev || !ev->scene_name) return;
     if (!is_partner_display_scene(ev->scene_name)) return;
+    {
+        std::lock_guard lock(self->display_mutex_);
+        if (ev->root_node_handle == kInvalidNodeHandle ||
+            self->pending_display_root_ == ev->root_node_handle) {
+            self->pending_display_root_ = kInvalidNodeHandle;
+            self->pending_display_retry_ticks_ = 0;
+        }
+    }
     (void)self->restore_native_display();
 }
 
@@ -1222,6 +1261,31 @@ void StandalonePartnersExtension::on_frame_tick(float dt) {
         }
     }
     if (clear_cutin) clear_cutin_nodes();
+
+    uint64_t retry_display_root = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(display_mutex_);
+        if (pending_display_root_ != kInvalidNodeHandle) {
+            ++pending_display_retry_ticks_;
+            if (pending_display_retry_ticks_ > 180) {
+                pending_display_root_ = kInvalidNodeHandle;
+                pending_display_retry_ticks_ = 0;
+            } else if (pending_display_retry_ticks_ <= 30 || (pending_display_retry_ticks_ % 5) == 0) {
+                retry_display_root = pending_display_root_;
+            }
+        }
+    }
+    if (retry_display_root != kInvalidNodeHandle) {
+        if (!ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->is_handle_valid(retry_display_root) ||
+            selected_custom_partner_id().empty() || apply_native_display(retry_display_root, -1)) {
+            std::lock_guard lock(display_mutex_);
+            if (pending_display_root_ == retry_display_root) {
+                pending_display_root_ = kInvalidNodeHandle;
+                pending_display_retry_ticks_ = 0;
+            }
+        }
+    }
+
     if (!in_gameplay_.load(std::memory_order_acquire)) return;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return;
 

@@ -136,6 +136,7 @@ private:
         AxisLayoutSpec axis{};
         AnchorLayoutSpec anchor{};
         std::unordered_map<ArkNodeHandle, Vec2f> baseline_scales;
+        std::unordered_map<ArkNodeHandle, Vec2f> last_applied_scales;
         std::unordered_map<ArkNodeHandle, AnchorChildConstraint> anchor_children;
     };
 

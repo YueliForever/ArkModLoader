@@ -64,6 +64,7 @@ public:
     [[nodiscard]] virtual uintptr_t base_address() const = 0;
     [[nodiscard]] virtual bool supports_native_game_abi() const noexcept { return false; }
     [[nodiscard]] virtual StaticBridgeTable* aot_bridge() const noexcept { return nullptr; }
+    [[nodiscard]] virtual StaticBridgeTable* aot_bridge_for_address(uintptr_t) const { return aot_bridge(); }
 
     [[nodiscard]] virtual std::optional<SectionView> text_section() const = 0;
     [[nodiscard]] virtual std::optional<SectionView> plt_section() const { return std::nullopt; }

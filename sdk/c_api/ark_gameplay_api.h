@@ -92,6 +92,8 @@ typedef struct ArkGameplayTouchSampleEvent {
     float design_y;
 } ArkGameplayTouchSampleEvent;
 
+#define ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED 0x0001u
+
 typedef struct ArkGameplayExitEvent {
     uint64_t root_node_handle;
     ArkGameplaySnapshot final_state;

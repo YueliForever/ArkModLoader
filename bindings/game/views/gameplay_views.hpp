@@ -82,6 +82,15 @@ public:
     void set_hidden(bool v) const noexcept {
         write<uint8_t>(bindings().gameplay.timing_group_hidden_flag_offset, v ? 1u : 0u);
     }
+    bool restore_render_activity(int32_t chart_ms) const noexcept {
+        const auto end_offset = bindings().gameplay.timing_group_render_end_ms_offset;
+        if (!ptr_ || !end_offset) return false;
+        // GameModel retires the first byte after the group's render deadline.
+        const bool active = chart_ms <= read<int32_t>(end_offset);
+        const bool reactivated = active && !read<uint8_t>(0);
+        write<uint8_t>(0, active ? 1u : 0u);
+        return reactivated;
+    }
 };
 
 class RenderNoteView : public CocosNodeView {
@@ -105,13 +114,15 @@ public:
         return CocosNodeView(read<void*>(gl().render_arc_mesh_child_offset), bindings());
     }
     [[nodiscard]] CocosNodeView arc_head_node() const noexcept {
-        return CocosNodeView(read<void*>(gl().render_arc_head_node_offset), bindings());
+        const auto off = gl().render_arc_head_node_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
     }
     [[nodiscard]] CocosNodeView arctap_model() const noexcept {
         return CocosNodeView(read<void*>(gl().render_arctap_model_offset), bindings());
     }
     [[nodiscard]] CocosNodeView arc_cap_sprite() const noexcept {
-        return CocosNodeView(read<void*>(gl().render_arc_cap_sprite_offset), bindings());
+        const auto off = gl().render_arc_cap_sprite_offset;
+        return CocosNodeView(off ? read<void*>(off) : nullptr, bindings());
     }
     [[nodiscard]] CocosNodeView arctap_ground_shadow() const noexcept {
         return CocosNodeView(read<void*>(gl().render_arctap_ground_shadow_offset), bindings());
@@ -139,6 +150,10 @@ public:
         if (!fn) return false;
         fn(ptr_);
         return true;
+    }
+
+    void clear_arc_force_clip() const noexcept {
+        if (const auto offset = gl().render_arc_force_clip_offset) write<uint8_t>(offset, 0);
     }
 
 private:
@@ -269,33 +284,42 @@ public:
     void set_lock_flag1(uint8_t v) const noexcept { write<uint8_t>(gl().logic_arc_group_lock_flag1_offset, v); }
     [[nodiscard]] uint8_t lock_flag2() const noexcept { return read<uint8_t>(gl().logic_arc_group_lock_flag2_offset); }
     void set_lock_flag2(uint8_t v) const noexcept { write<uint8_t>(gl().logic_arc_group_lock_flag2_offset, v); }
-    [[nodiscard]] int32_t lock_expire_ms() const noexcept {
-        return read<int32_t>(gl().logic_arc_group_lock_expire_ms_offset);
-    }
-    void set_lock_expire_ms(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_group_lock_expire_ms_offset, v); }
     [[nodiscard]] float lock_expire_ms_f() const noexcept {
         return read<float>(gl().logic_arc_group_lock_expire_ms_offset);
     }
     void set_lock_expire_ms_f(float v) const noexcept { write<float>(gl().logic_arc_group_lock_expire_ms_offset, v); }
-    [[nodiscard]] uint8_t touched_frame() const noexcept {
-        return read<uint8_t>(gl().logic_arc_group_touched_frame_offset);
+    void reset_lock() const noexcept {
+        set_lock_flag0(0);
+        set_lock_flag1(0);
+        set_lock_flag2(0);
+        set_lock_expire_ms_f(0.0f);
     }
-    void set_touched_frame(uint8_t v) const noexcept { write<uint8_t>(gl().logic_arc_group_touched_frame_offset, v); }
-    [[nodiscard]] uint8_t holding() const noexcept { return read<uint8_t>(gl().logic_arc_group_holding_offset); }
-    void set_holding(uint8_t v) const noexcept { write<uint8_t>(gl().logic_arc_group_holding_offset, v); }
-    [[nodiscard]] int32_t highlight_timer() const noexcept {
-        return read<int32_t>(gl().logic_arc_group_highlight_timer_offset);
-    }
-    void set_highlight_timer(int32_t v) const noexcept {
-        write<int32_t>(gl().logic_arc_group_highlight_timer_offset, v);
-    }
-    [[nodiscard]] int32_t last_touch_ms() const noexcept {
-        return read<int32_t>(gl().logic_arc_group_last_touch_ms_offset);
-    }
-    void set_last_touch_ms(int32_t v) const noexcept { write<int32_t>(gl().logic_arc_group_last_touch_ms_offset, v); }
 
 private:
     [[nodiscard]] const ResolvedBindings::GameplayLayout& gl() const noexcept { return bindings().gameplay; }
+};
+
+class LogicColorView : public NativeViewBase {
+public:
+    using NativeViewBase::NativeViewBase;
+
+    [[nodiscard]] int32_t touch_owner() const noexcept {
+        const auto offset = bindings().gameplay.arc_color_touch_owner_offset;
+        return ptr_ && offset ? read<int32_t>(offset) : -1;
+    }
+    void clear_red_tint() const noexcept {
+        const auto& gl = bindings().gameplay;
+        if (gl.arc_color_state_red_timer_offset) write<int32_t>(gl.arc_color_state_red_timer_offset, -1);
+        if (gl.arc_color_state_red_start_offset) write<int32_t>(gl.arc_color_state_red_start_offset, -1);
+    }
+    void reset_contact_state() const noexcept {
+        const auto& gl = bindings().gameplay;
+        if (gl.arc_color_touch_claimed_offset) write<uint8_t>(gl.arc_color_touch_claimed_offset, 0);
+        if (gl.arc_color_release_time_offset) write<int32_t>(gl.arc_color_release_time_offset, -1);
+        if (gl.logic_color_touched_frame_offset) write<uint8_t>(gl.logic_color_touched_frame_offset, 0);
+        if (gl.logic_color_conflict_flag_offset) write<uint8_t>(gl.logic_color_conflict_flag_offset, 0);
+        clear_red_tint();
+    }
 };
 
 class LogicArcNoteView : public LogicLongNoteView {
@@ -315,14 +339,11 @@ public:
     }
     [[nodiscard]] void* color_state() const noexcept { return read<void*>(gl().logic_arc_color_state_offset); }
     void clear_color_red_tint() const noexcept {
-        void* cs = color_state();
-        if (!cs) return;
-        if (gl().arc_color_state_red_timer_offset != 0) {
-            detail::write_mem<int32_t>(cs, gl().arc_color_state_red_timer_offset, -1);
-        }
-        if (gl().arc_color_state_red_start_offset != 0) {
-            detail::write_mem<int32_t>(cs, gl().arc_color_state_red_start_offset, -1);
-        }
+        LogicColorView(color_state(), bindings()).clear_red_tint();
+    }
+    void reset_advance_flags() const noexcept {
+        if (const auto offset = gl().logic_arc_started_offset) write<uint8_t>(offset, 0);
+        if (const auto offset = gl().logic_arc_end_handled_offset) write<uint8_t>(offset, 0);
     }
     [[nodiscard]] void* const* arctaps_begin() const noexcept {
         return read<void* const*>(gl().logic_arc_arctaps_begin_offset);
@@ -389,10 +410,10 @@ public:
     [[nodiscard]] void** timing_groups_end() const noexcept {
         return read<void**>(gl().logic_chart_timing_grp_end_offset);
     }
-    [[nodiscard]] void** arc_groups_begin() const noexcept {
+    [[nodiscard]] void** arc_colors_begin() const noexcept {
         return read<void**>(gl().logic_chart_arc_groups_begin_offset);
     }
-    [[nodiscard]] void** arc_groups_end() const noexcept {
+    [[nodiscard]] void** arc_colors_end() const noexcept {
         return read<void**>(gl().logic_chart_arc_groups_end_offset);
     }
     [[nodiscard]] int32_t max_note_ms() const noexcept { return read<int32_t>(gl().logic_chart_max_note_ms_offset); }
@@ -575,6 +596,7 @@ public:
     void set_pure_shadow(int32_t v) const noexcept { write<int32_t>(gl().score_state_pure_shadow_offset, v); }
     [[nodiscard]] int32_t far_shadow() const noexcept { return read<int32_t>(gl().score_state_far_shadow_offset); }
     void set_far_shadow(int32_t v) const noexcept { write<int32_t>(gl().score_state_far_shadow_offset, v); }
+    void set_lost_shadow(int32_t v) const noexcept { write<int32_t>(gl().score_state_lost_shadow_offset, v); }
     [[nodiscard]] int32_t far_late() const noexcept { return read<int32_t>(gl().score_state_far_late_offset); }
     void set_far_late(int32_t v) const noexcept { write<int32_t>(gl().score_state_far_late_offset, v); }
     [[nodiscard]] int32_t far_early() const noexcept { return read<int32_t>(gl().score_state_far_early_offset); }
@@ -737,6 +759,10 @@ private:
 class TrackLayerView : public CocosNodeView {
 public:
     using CocosNodeView::CocosNodeView;
+
+    void set_render_time_ms(int32_t time_ms) const noexcept {
+        if (const auto offset = bindings().gameplay.track_layer_render_time_ms_offset) write<int32_t>(offset, time_ms);
+    }
 
     [[nodiscard]] CameraControllerView camera_controller() const noexcept {
         return CameraControllerView(read<void*>(gl().track_layer_camera_offset), bindings());

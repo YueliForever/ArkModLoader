@@ -359,6 +359,15 @@ ark.events.on_scene_exit(function(scene_name, root)
         if state.panel_open and (root == 0 or state.panel_host_root == root) then
             panel.close_panel()
         end
+        -- Scene exit clears TouchRouter registrations even when the Director retains the scene.
+        if root == state.entry_scene_root and state.entry_btn_id ~= 0 then
+            ark.ui.unregister_button(state.entry_btn_id)
+            state.entry_btn_id = 0
+            for _, h in ipairs({state.entry_normal, state.entry_pressed}) do
+                if h ~= 0 and ark.ui.is_valid(h) then ark.ui.remove(h) end
+            end
+            state.entry_normal, state.entry_pressed = 0, 0
+        end
     elseif scene_name == "SettingsLayerV2" then
         if state.panel_open and (root == 0 or state.panel_host_root == state.settings_root or state.panel_host_root == root) then
             panel.close_panel()

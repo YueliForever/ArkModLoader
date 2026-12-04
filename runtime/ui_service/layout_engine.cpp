@@ -178,6 +178,7 @@ void LayoutEngine::on_node_invalidated(ArkNodeHandle node) {
     layouts_.erase(node);
     for (auto& [cid, entry] : layouts_) {
         entry.baseline_scales.erase(node);
+        entry.last_applied_scales.erase(node);
         entry.anchor_children.erase(node);
     }
 }
@@ -202,6 +203,7 @@ bool LayoutEngine::apply_axis_layout_locked(ArkNodeHandle container, ManagedLayo
     std::vector<ArkNodeHandle> all_children = ui_.get_children(container);
     std::unordered_set<ArkNodeHandle> live_set(all_children.begin(), all_children.end());
     std::erase_if(entry.baseline_scales, [&](const auto& kv) { return !live_set.contains(kv.first); });
+    std::erase_if(entry.last_applied_scales, [&](const auto& kv) { return !live_set.contains(kv.first); });
 
     struct ChildMetrics {
         ArkNodeHandle handle = kInvalidNodeHandle;
@@ -221,11 +223,18 @@ bool LayoutEngine::apply_axis_layout_locked(ArkNodeHandle container, ManagedLayo
         if (!ui_.is_valid(ch)) continue;
         if (spec.ignore_invisible && !ui_.is_visible(ch).value_or(true)) continue;
 
+        const Vec2f cur_sc = ui_.get_scale(ch).value_or(Vec2f{1.0f, 1.0f});
+        const Vec2f san_sc{sanitize_scale(cur_sc.x), sanitize_scale(cur_sc.y)};
         auto sc_it = entry.baseline_scales.find(ch);
+        auto applied_it = entry.last_applied_scales.find(ch);
+        const bool externally_rescaled =
+            applied_it != entry.last_applied_scales.end() &&
+            (std::fabs(san_sc.x - applied_it->second.x) > 1e-3f ||
+             std::fabs(san_sc.y - applied_it->second.y) > 1e-3f);
         if (sc_it == entry.baseline_scales.end()) {
-            const Vec2f cur_sc = ui_.get_scale(ch).value_or(Vec2f{1.0f, 1.0f});
-            sc_it = entry.baseline_scales.emplace(
-                ch, Vec2f{sanitize_scale(cur_sc.x), sanitize_scale(cur_sc.y)}).first;
+            sc_it = entry.baseline_scales.emplace(ch, san_sc).first;
+        } else if (externally_rescaled) {
+            sc_it->second = san_sc;
         }
         const Vec2f csz = ui_.get_content_size(ch).value_or(Vec2f{0.0f, 0.0f});
         const Vec2f anc = ui_.get_anchor(ch).value_or(Vec2f{0.5f, 0.5f});
@@ -395,6 +404,7 @@ bool LayoutEngine::apply_axis_layout_locked(ArkNodeHandle container, ManagedLayo
             const float sx = items[i].base_sx * scale_factor;
             const float sy = items[i].base_sy * scale_factor;
             (void)ui_.set_scale(items[i].handle, sx, sy);
+            entry.last_applied_scales[items[i].handle] = Vec2f{sx, sy};
             items[i].eff_w = items[i].content_w * std::abs(sx);
             items[i].eff_h = items[i].content_h * std::abs(sy);
             scaled_item_sum += is_row ? items[i].eff_w : items[i].eff_h;

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <unordered_set>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/vfs.hpp"
 #include "cocos312/game_string.hpp"
 #include "cocos312/node_abi.hpp"
@@ -166,10 +167,14 @@ public:
         return csb_create_(&gs);
     }
 
+    static uintptr_t canonical_vptr(const void* node) noexcept {
+        return reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(node));
+    }
+
     bool is_main_menu_scene(const void* node) const override {
         if (!node) return false;
         if (main_menu_scene_vt_ == 0) return false;
-        return *static_cast<const uintptr_t*>(node) == main_menu_scene_vt_;
+        return canonical_vptr(node) == main_menu_scene_vt_;
     }
 
     void* create_label(std::string_view text) override {
@@ -205,7 +210,7 @@ public:
 
     bool set_text(void* node, std::string_view text) override {
         if (!node || !text_set_string_) return false;
-        if (text_vt_ && *static_cast<const uintptr_t*>(node) != text_vt_) return false;
+        if (text_vt_ && canonical_vptr(node) != text_vt_) return false;
         if (contains_non_ascii_utf8(text)) {
             apply_cjk_font_if_needed(node, false);
         }
@@ -216,7 +221,7 @@ public:
     }
 
     std::optional<std::string> get_text(void* node) override {
-        if (!node || !text_get_string_ || !text_vt_ || *static_cast<const uintptr_t*>(node) != text_vt_) {
+        if (!node || !text_get_string_ || !text_vt_ || canonical_vptr(node) != text_vt_) {
             return std::nullopt;
         }
         const auto* value = text_get_string_(node);
@@ -225,7 +230,7 @@ public:
 
     bool set_sprite_texture(void* node, std::string_view texture_path) override {
         if (!node || texture_path.empty()) return false;
-        const auto vtable = *static_cast<const uintptr_t*>(node);
+        const auto vtable = canonical_vptr(node);
         const bool is_sprite =
             sprite_set_texture_ &&
             ((sprite_vt_ && vtable == sprite_vt_) ||
@@ -250,7 +255,7 @@ public:
             frame.w <= 0.0f || frame.h <= 0.0f) {
             return false;
         }
-        const auto vtable = *static_cast<const uintptr_t*>(node);
+        const auto vtable = canonical_vptr(node);
         const bool is_sprite =
             (sprite_vt_ && vtable == sprite_vt_) ||
             (deformable_sprite_vt_ && vtable == deformable_sprite_vt_);

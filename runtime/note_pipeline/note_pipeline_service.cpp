@@ -231,6 +231,18 @@ void NotePipelineService::set_post_render_note_hook(PostRenderNoteHook cb) {
     post_render_note_hook_ = std::move(cb);
 }
 
+void NotePipelineService::set_pre_render_arc_hook(PreRenderArcHook cb) {
+    std::lock_guard lock(mutex_);
+    pre_render_arc_hook_ = std::move(cb);
+}
+
+void NotePipelineService::rebase_render_visibility(void* render_note, bool visible) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = saved_render_baselines_.find(render_note); it != saved_render_baselines_.end()) {
+        it->second.visible = visible;
+    }
+}
+
 void NotePipelineService::handle_native_render_update(StockNoteKind kind,
                                                       void* render_note,
                                                       int32_t time_ms,
@@ -266,8 +278,10 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
 
     // 1. Restore any previous-frame scale/rotation/visibility overrides before native update runs
     std::optional<SavedRenderBaseline> prev;
+    PreRenderArcHook pre_arc;
     {
         std::lock_guard lock(mutex_);
+        if (kind == StockNoteKind::Arc) pre_arc = pre_render_arc_hook_;
         if (auto it = saved_render_baselines_.find(render_note); it != saved_render_baselines_.end()) {
             prev = it->second;
             saved_render_baselines_.erase(it);
@@ -291,6 +305,7 @@ void NotePipelineService::handle_native_render_update(StockNoteKind kind,
     }
 
     // 2. Run native RenderNote::update(timeMs)
+    if (pre_arc) pre_arc(render_note);
     if (orig) orig(render_note, time_ms);
 
     // 3. Fast path: skip transform snapshot if no global transforms and note has no custom metadata

@@ -6,16 +6,16 @@
   "arch": "arm64-v8a",
   "build_id": "831159a0f34cdb35295c9c190968ac75686ed23c",
   "baseline_elf_sha256": "96aba65cdb0c6a34c9b9777ebb2722cddaf66e1d9e8d60ffca22cb6e3069d782",
-  "layout_digest_sha256": "2f1e8da8fbf90168e923598bea4f1df5813fe14d84235313e0b44a1c1229ff1d",
+  "layout_digest_sha256": "412a09ec735508a272b4bff5c9e957ec76a8291e08dc70bb1c233453aafe818a",
   "counts": {
     "total_rtti_classes": 1082,
     "special_scene_count": 30,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 201,
+    "profile_symbols": 203,
     "code_patches": 4,
     "vtable_slots": 169,
-    "struct_offsets": 346,
+    "struct_offsets": 355,
     "data_rvas": 23,
     "inline_hooked_entries": 10,
     "relocation_seeds": 3
@@ -698,6 +698,11 @@
       "prologue_sha256": "b8f3f645edf4b9faca005f19badf7f04e9f4733ce60299b0ad13dc9aeea61b15",
       "inline_safe": true
     },
+    "GameModel::refreshActiveNotes": {
+      "rva": "0x1a28748",
+      "prologue_sha256": "eef194cf3b182470c19323c71be64e619ecd613e45982ff44d172f8103918d8e",
+      "inline_safe": true
+    },
     "GameModel::seek": {
       "rva": "0xe55404",
       "prologue_sha256": "0665a38b42f9729d19105e935872f5da709742763f4aa265b4bf6bca5c13bc01",
@@ -880,6 +885,11 @@
     },
     "LogicChart::setTimingGroupHidden": {
       "rva": "0xddfa7c",
+      "prologue_sha256": "01d21dd84c45f826f89d5746a9bf3478923640c4f490181ff752b3a1b6862202",
+      "inline_safe": true
+    },
+    "LogicColor::releaseTouch": {
+      "rva": "0xaf03bc",
       "prologue_sha256": "01d21dd84c45f826f89d5746a9bf3478923640c4f490181ff752b3a1b6862202",
       "inline_safe": true
     },

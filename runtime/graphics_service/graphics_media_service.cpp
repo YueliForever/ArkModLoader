@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "cocos312/game_string.hpp"
 #include "cocos312/node_abi.hpp"
@@ -572,8 +573,7 @@ bool GraphicsMediaService::set_screen_uniform_texture(std::string_view u, std::s
 
 bool GraphicsMediaService::set_sprite_quad_vertices(void* cocos_sprite, const ArkQuadVertex3D verts[4]) const {
     if (!cocos_sprite || !verts || (sprite_vt_ == 0 && deformable_sprite_vt_ == 0)) return false;
-    uintptr_t vt = 0;
-    std::memcpy(&vt, cocos_sprite, sizeof(vt));
+    const uintptr_t vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(cocos_sprite));
     if ((sprite_vt_ == 0 || vt != sprite_vt_) &&
         (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
         return false;
@@ -591,8 +591,7 @@ bool GraphicsMediaService::set_sprite_quad_vertices(void* cocos_sprite, const Ar
 
 bool GraphicsMediaService::get_sprite_quad_vertices(void* cocos_sprite, ArkQuadVertex3D out_verts[4]) const {
     if (!cocos_sprite || !out_verts || (sprite_vt_ == 0 && deformable_sprite_vt_ == 0)) return false;
-    uintptr_t vt = 0;
-    std::memcpy(&vt, cocos_sprite, sizeof(vt));
+    const uintptr_t vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(cocos_sprite));
     if ((sprite_vt_ == 0 || vt != sprite_vt_) &&
         (deformable_sprite_vt_ == 0 || vt != deformable_sprite_vt_)) {
         return false;

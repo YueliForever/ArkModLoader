@@ -88,7 +88,7 @@ public:
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
             const auto delegate = lookup_delegate(name);
             const RuntimeSceneEvent ev{name, scene_ptr, root,
-                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn)};
+                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn), true};
             if (events_) events_->publish(SceneInitEvent{ev});
         });
 
@@ -96,7 +96,8 @@ public:
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
             const auto delegate = lookup_delegate(name);
             const bool active_game = scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn);
-            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game};
+            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game,
+                                       scene_lifecycle_->is_scene_initialized(scene_ptr)};
             if (events_) {
                 events_->publish(SceneEnterEvent{ev});
                 events_->publish(PostSceneEnterEvent{ev});
