@@ -608,55 +608,6 @@ bool write_uncompressed_rgba_png(const std::string& dst_path,
     return true;
 }
 
-bool probe_image_dimensions(const std::string& path, uint32_t& out_w, uint32_t& out_h, std::string* out_error) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs.is_open()) {
-        if (out_error) *out_error = "Source image does not exist";
-        return false;
-    }
-    uint8_t head[24]{};
-    ifs.read(reinterpret_cast<char*>(head), sizeof(head));
-    const size_t got = static_cast<size_t>(ifs.gcount());
-    if (got >= 24 && head[0] == 0x89u && head[1] == 'P' && head[2] == 'N' && head[3] == 'G' &&
-        head[12] == 'I' && head[13] == 'H' && head[14] == 'D' && head[15] == 'R') {
-        out_w = (static_cast<uint32_t>(head[16]) << 24) | (static_cast<uint32_t>(head[17]) << 16) |
-                (static_cast<uint32_t>(head[18]) << 8) | static_cast<uint32_t>(head[19]);
-        out_h = (static_cast<uint32_t>(head[20]) << 24) | (static_cast<uint32_t>(head[21]) << 16) |
-                (static_cast<uint32_t>(head[22]) << 8) | static_cast<uint32_t>(head[23]);
-        return out_w > 0 && out_h > 0;
-    }
-    if (got >= 2 && head[0] == 0xFFu && head[1] == 0xD8u) {
-        ifs.clear();
-        ifs.seekg(2, std::ios::beg);
-        uint8_t marker[2]{};
-        while (ifs.read(reinterpret_cast<char*>(marker), 2)) {
-            if (marker[0] != 0xFFu) break;
-            while (marker[1] == 0xFFu) {
-                if (!ifs.get(reinterpret_cast<char&>(marker[1]))) break;
-            }
-            const uint8_t m = marker[1];
-            if (m == 0xD9u || m == 0xDAu) break;
-            uint8_t len_buf[2]{};
-            if (!ifs.read(reinterpret_cast<char*>(len_buf), 2)) break;
-            const uint16_t seg_len = static_cast<uint16_t>((len_buf[0] << 8) | len_buf[1]);
-            if (seg_len < 2) break;
-            if ((m >= 0xC0u && m <= 0xC3u) || (m >= 0xC5u && m <= 0xC7u) ||
-                (m >= 0xC9u && m <= 0xCBu) || (m >= 0xCDu && m <= 0xCFu)) {
-                uint8_t sof[5]{};
-                if (seg_len >= 7 && ifs.read(reinterpret_cast<char*>(sof), 5)) {
-                    out_h = static_cast<uint32_t>((sof[1] << 8) | sof[2]);
-                    out_w = static_cast<uint32_t>((sof[3] << 8) | sof[4]);
-                    return out_w > 0 && out_h > 0;
-                }
-                break;
-            }
-            ifs.seekg(static_cast<std::streamoff>(seg_len - 2), std::ios::cur);
-        }
-    }
-    if (out_error) *out_error = "Unsupported or corrupt image header (expected PNG or JPEG)";
-    return false;
-}
-
 ImageProcessResult render_placeholder_cover_host(const PlaceholderCoverSpec& spec) {
     ImageProcessResult res;
     const int32_t w = std::clamp(spec.width > 0 ? spec.width : 272, 16, 4096);
@@ -695,45 +646,6 @@ ImageProcessResult render_placeholder_cover_host(const PlaceholderCoverSpec& spe
     res.ok = true;
     res.width = w;
     res.height = h;
-    res.bytes = bytes;
-    return res;
-}
-
-ImageProcessResult process_image_host_fallback(const ImageProcessSpec& spec) {
-    ImageProcessResult res;
-    if (spec.width < 16 || spec.width > 4096 || spec.height < 16 || spec.height > 4096) {
-        res.error = "Target image dimensions must be between 16 and 4096";
-        return res;
-    }
-    uint32_t src_w = 0, src_h = 0;
-    std::string err;
-    if (!probe_image_dimensions(spec.src_path, src_w, src_h, &err)) {
-        res.error = std::move(err);
-        return res;
-    }
-    const uint64_t cap = std::clamp<uint64_t>(spec.max_input_pixels == 0 ? 33554432ull : spec.max_input_pixels,
-                                              256ull, 67108864ull);
-    const uint64_t total_px = static_cast<uint64_t>(src_w) * static_cast<uint64_t>(src_h);
-    if (total_px > cap) {
-        res.error = "Source image pixel count exceeds max_input_pixels safety limit";
-        return res;
-    }
-    const RgbaColor bg = parse_hex_color(spec.bg_color, {24, 24, 36, 255});
-    std::vector<uint8_t> rgba(static_cast<size_t>(spec.width) * static_cast<size_t>(spec.height) * 4u);
-    for (size_t i = 0; i < rgba.size(); i += 4) {
-        rgba[i + 0] = bg.r;
-        rgba[i + 1] = bg.g;
-        rgba[i + 2] = bg.b;
-        rgba[i + 3] = bg.a;
-    }
-    uint64_t bytes = 0;
-    if (!write_uncompressed_rgba_png(spec.dst_path, spec.width, spec.height, rgba, &bytes, &err)) {
-        res.error = std::move(err);
-        return res;
-    }
-    res.ok = true;
-    res.width = spec.width;
-    res.height = spec.height;
     res.bytes = bytes;
     return res;
 }
@@ -1421,7 +1333,8 @@ uint64_t PlatformBridgeService::process_image(std::string owner_mod_id,
         obj.emplace_back("max_input_pixels", core::json::JsonVal{static_cast<double>(spec.max_input_pixels)});
         fn(req_id, core::json::serialize(core::json::JsonVal{std::move(obj)}));
     } else {
-        auto result = process_image_host_fallback(spec);
+        ImageProcessResult result;
+        result.error = "UNSUPPORTED: image processing backend unavailable";
         post_image_result(req_id, std::move(result));
     }
     return req_id;

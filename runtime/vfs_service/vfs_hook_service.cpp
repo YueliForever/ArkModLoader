@@ -419,6 +419,27 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
     return std::nullopt;
 }
 
+std::optional<std::string> VfsHookService::resolve_mod_private_asset(
+    std::string_view mod_id, std::string_view rel_path) const {
+    if (mod_id.empty() || rel_path.empty()) return std::nullopt;
+    std::string clean(rel_path);
+    for (char& c : clean) {
+        if (c == '\\') c = '/';
+    }
+    while (!clean.empty() && clean.front() == '/') clean.erase(clean.begin());
+    const std::string prefix = std::string(mod_id) + "/";
+    if (clean.starts_with(prefix)) {
+        return resolve_host_path(clean);
+    }
+    if (clean.starts_with("assets/")) {
+        clean.erase(0, 7);
+        if (clean.starts_with(prefix)) {
+            return resolve_host_path(clean);
+        }
+    }
+    return resolve_host_path(prefix + clean);
+}
+
 bool VfsHookService::purge_game_path_cache() {
     void* inst = file_utils_instance_.load(std::memory_order_acquire);
     if (!inst || !purge_cached_entries_fn_) return false;

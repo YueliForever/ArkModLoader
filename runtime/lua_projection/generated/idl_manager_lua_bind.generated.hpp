@@ -132,10 +132,16 @@ static int lua_manager_set_enabled(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = host ? host->service<HotReloadManager>() : nullptr;
     if (!service) {
-        lua_pushboolean(L, static_cast<bool>(false));
+        lua_pushboolean(L, false);
         return 1;
     }
-    lua_pushboolean(L, static_cast<bool>(service->set_mod_enabled(arg1, arg2)));
+    std::string error;
+    const bool ok = service->set_mod_enabled(arg1, arg2, &error);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
     return 1;
 }
 
@@ -323,10 +329,11 @@ static int lua_manager_grant_permissions(lua_State* L) {
         lua_pushliteral(L, "Permission consent can only be granted by ark.mod_manager");
         return 2;
     }
-    const bool ok = service->grant_mod_permissions(arg1, arg2, arg3);
+    std::string error;
+    const bool ok = service->grant_mod_permissions(arg1, arg2, arg3, &error);
     lua_pushboolean(L, ok);
     if (!ok) {
-        lua_pushliteral(L, "Mod not found or protected");
+        lua_pushlstring(L, error.data(), error.size());
         return 2;
     }
     return 1;
@@ -347,10 +354,11 @@ static int lua_manager_revoke_permissions(lua_State* L) {
         lua_pushliteral(L, "Permission consent can only be revoked by ark.mod_manager");
         return 2;
     }
-    const bool ok = service->revoke_mod_permissions(arg1, arg2);
+    std::string error;
+    const bool ok = service->revoke_mod_permissions(arg1, arg2, &error);
     lua_pushboolean(L, ok);
     if (!ok) {
-        lua_pushliteral(L, "Mod not found or protected");
+        lua_pushlstring(L, error.data(), error.size());
         return 2;
     }
     return 1;

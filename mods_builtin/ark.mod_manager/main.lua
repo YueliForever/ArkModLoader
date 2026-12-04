@@ -946,6 +946,13 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
             or (is_primary_tog and "primary" or "secondary")
         local tog_font = (confirming_consent or needs_consent or m.incompatible_api) and 0.48 or 0.58
 
+        local function grant_and_enable()
+            local ok, err = ark.manager.grant_permissions(mod_id, nil, false)
+            if ok then ok, err = ark.manager.set_enabled(mod_id, true) end
+            state.status_text = ok and (mod_name .. " 已授权并启用")
+                or ("授权启用 " .. mod_name .. " 失败" .. (err and (" · " .. err) or ""))
+        end
+
         local function on_toggle()
             state.pending_delete_id = nil
             if m.incompatible_api then
@@ -965,11 +972,7 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
                         mod_name, mod_id, format_pending_permissions(pending_perms))
                     ark.platform.show_confirm("高危权限授权确认", body, "同意授权", "拒绝", function(accepted)
                         if accepted then
-                            local g_ok = ark.manager.grant_permissions(mod_id, nil, false)
-                            local e_ok = g_ok and ark.manager.set_enabled(mod_id, true)
-                            state.status_text = e_ok
-                                and (mod_name .. " 已授权并启用")
-                                or ("授权启用 " .. mod_name .. " 失败")
+                            grant_and_enable()
                         else
                             state.status_text = "已拒绝 " .. mod_name .. " 的高危权限请求"
                         end
@@ -987,23 +990,19 @@ open_panel = function(skip_intro_anim, initial_scroll, host_root_override)
                     return
                 end
                 state.pending_consent_id = nil
-                local g_ok = ark.manager.grant_permissions(mod_id, nil, false)
-                local e_ok = g_ok and ark.manager.set_enabled(mod_id, true)
-                state.status_text = e_ok
-                    and (mod_name .. " 已授权并启用")
-                    or ("授权启用 " .. mod_name .. " 失败")
+                grant_and_enable()
                 update_entry_badge()
                 rebuild_panel(true)
                 return
             end
             state.pending_consent_id = nil
-            local ok = ark.manager.set_enabled(mod_id, m.quarantined and true or target_en)
+            local ok, err = ark.manager.set_enabled(mod_id, m.quarantined and true or target_en)
             if ok and target_en and m.risk_warning and type(m.risk_reason) == "string" and m.risk_reason ~= "" then
                 state.status_text = "风险提醒: " .. m.risk_reason
             else
                 state.status_text = ok
                     and (mod_name .. (target_en and " 已启用并热重载" or " 已禁用并卸载"))
-                    or ("无法更改 " .. mod_name .. " 状态")
+                    or ("无法更改 " .. mod_name .. " 状态" .. (err and (" · " .. err) or ""))
             end
             update_entry_badge()
             rebuild_panel(true)

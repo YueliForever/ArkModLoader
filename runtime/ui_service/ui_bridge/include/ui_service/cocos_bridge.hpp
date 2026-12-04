@@ -45,6 +45,15 @@ public:
         (void)texture_path;
         return false;
     }
+    virtual bool preload_sprite_frames(std::string_view plist_path) {
+        (void)plist_path;
+        return false;
+    }
+    virtual bool apply_sprite_atlas_frame(void* sprite, const SpriteAtlasFrame& frame) {
+        (void)sprite;
+        (void)frame;
+        return false;
+    }
     virtual void* create_ui_button(std::string_view normal_tex, std::string_view pressed_tex) {
         (void)normal_tex;
         (void)pressed_tex;
@@ -200,6 +209,11 @@ public:
                                 ArkNodeHandle parent,
                                 std::string_view texture_path,
                                 int z_order = 0) override;
+
+    size_t register_mod_spritesheets(std::string_view mod_id, std::string_view asset_root) override;
+    void unregister_mod_spritesheets(std::string_view mod_id) override;
+    [[nodiscard]] std::optional<SpriteAtlasFrame> find_sprite_frame(
+        std::string_view frame_name, std::string_view mod_id = {}) const override;
 
     ArkNodeHandle create_native_button(std::string_view mod_id,
                                        ArkNodeHandle parent,
@@ -420,6 +434,7 @@ private:
     ArkNodeHandle active_scene_root_ = kInvalidNodeHandle;
     std::string active_scene_name_;
     bindings::BindingsHolder bindings_{};
+    std::unordered_map<std::string, SpriteAtlasFrame> sprite_frames_;
 };
 
 } // namespace ark::runtime

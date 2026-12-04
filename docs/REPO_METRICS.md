@@ -40,7 +40,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **148** across **16** suites
+- **Per-test CTest registrations**: **155** across **16** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **27**
 - **libFuzzer untrusted-input targets**: **6** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest`)
 
@@ -48,14 +48,14 @@
 | :--- | :---: |
 | `api_extensions` | 7 |
 | `audio_catalog` | 7 |
-| `binding_profiles` | 12 |
+| `binding_profiles` | 13 |
 | `configuration` | 4 |
 | `core_hooks` | 14 |
-| `extensions` | 7 |
+| `extensions` | 8 |
 | `gameplay_charts` | 8 |
 | `hook_contracts` | 3 |
-| `mod_isolation` | 7 |
-| `mods_sandbox` | 20 |
+| `mod_isolation` | 9 |
+| `mods_sandbox` | 23 |
 | `ops_extensions` | 5 |
 | `package_trust` | 5 |
 | `runtime_contracts` | 22 |

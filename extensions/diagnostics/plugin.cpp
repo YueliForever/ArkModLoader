@@ -258,6 +258,8 @@ std::string StandaloneDiagnosticsExtension::generate_hex_id() {
 
 bool StandaloneDiagnosticsExtension::initialize(const ArkModContext* ctx, const ArkHostAPI* host) {
     if (!ctx || !host || !ARK_API_HAS_FIELD(host, ArkHostAPI, import_mod_api)) return false;
+    const char* data_path = host->get_mod_data_dir ? host->get_mod_data_dir(ctx) : nullptr;
+    if (!data_path || !data_path[0]) return false;
     ctx_ = ctx;
     host_ = host;
 
@@ -287,8 +289,6 @@ bool StandaloneDiagnosticsExtension::initialize(const ArkModContext* ctx, const 
         services_ = static_cast<const ArkRuntimeServicesAPI*>(exp.api_table);
     }
 
-    const char* data_path = host->get_mod_data_dir ? host->get_mod_data_dir(ctx) : nullptr;
-    if (!data_path || !data_path[0]) return false;
     data_dir_ = fs::path(data_path);
 
     g_ext = this;
@@ -328,6 +328,7 @@ bool StandaloneDiagnosticsExtension::initialize(const ArkModContext* ctx, const 
 }
 
 void StandaloneDiagnosticsExtension::shutdown() {
+    if (!ctx_) return;
     if (lifecycle_ && frame_sub_ != 0 && lifecycle_->unsubscribe_frame_tick) {
         lifecycle_->unsubscribe_frame_tick(ctx_, frame_sub_);
         frame_sub_ = 0;
@@ -349,6 +350,11 @@ void StandaloneDiagnosticsExtension::shutdown() {
     if (g_ext == this) g_ext = nullptr;
     ctx_ = nullptr;
     host_ = nullptr;
+    lifecycle_ = nullptr;
+    lua_bridge_ = nullptr;
+    platform_ = nullptr;
+    net_ = nullptr;
+    services_ = nullptr;
 }
 
 void StandaloneDiagnosticsExtension::load_persisted_config() {

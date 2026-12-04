@@ -612,7 +612,6 @@ void ModuleRegistry::notify_gl_ready(RuntimeContext& ctx) {
             ctx.summary->boot_timings.phase1_hooked = p1_hooked;
             ctx.summary->boot_timings.phase2_hooked = p2_hooked;
             ctx.summary->boot_timings.phase1_hooks_completed = true;
-            ctx.summary->capability_graph = capability_graph_;
         }
     }
     for (size_t step = 0; step < order_.size(); ++step) {

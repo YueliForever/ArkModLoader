@@ -184,19 +184,20 @@ private:
     using ProcessResponseFn = void (*)(void* client, void* response, char* error_buf);
     using SendFn = void (*)(void* client, void* request);
 
+    struct CompletedDispatch {
+        ResponseCallback callback;
+        NetResponse response;
+    };
+
     struct Pending {
         std::string owner;
         bool routed = false;
         std::optional<NetResponse> response;
         ResponseCallback on_complete;
         std::shared_ptr<std::atomic<bool>> cancel_flag;
-    };
-
-    struct CompletedDispatch {
-        uint64_t id = 0;
-        std::string owner;
-        ResponseCallback cb;
-        NetResponse response;
+        MainThreadDispatcher::CompletionSlot completion_slot;
+        std::weak_ptr<CompletedDispatch> delivery;
+        uint64_t completion_task = 0;
     };
 
     struct Job {
@@ -211,15 +212,13 @@ private:
     void ensure_worker_started_locked();
     void sync_community_routes_locked();
     bool validate_download_path_locked(std::string_view path, std::string& error) const;
-    std::optional<CompletedDispatch> complete_locked(uint64_t id,
-                                                     const NetRequest& request,
-                                                     NetResponse response,
-                                                     double elapsed_ms,
-                                                     bool mocked);
-    void dispatch_to_main_thread(CompletedDispatch dispatch);
+    void complete_locked(uint64_t id, const NetRequest& request, NetResponse response,
+                         double elapsed_ms, bool mocked);
+    bool cancel_pending_locked(Pending& pending);
     void dispatch_progress_to_main_thread(uint64_t id,
                                           std::string owner,
                                           ProgressCallback cb,
+                                          std::shared_ptr<std::atomic<bool>> cancel_flag,
                                           uint64_t bytes_received,
                                           int64_t total_bytes);
     void record_native_response(void* response, double elapsed_ms);

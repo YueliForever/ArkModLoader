@@ -35,6 +35,8 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr char kReplayMagic[8] = {'A', 'R', 'K', 'R', 'E', 'P', '0', '1'};
+constexpr uint32_t kMaxSongIdBytes = 256;
+constexpr uint32_t kMaxModifierIdBytes = 128;
 
 bool fail(std::string* out_error, std::string_view msg) {
     if (out_error) *out_error = std::string(msg);
@@ -177,6 +179,23 @@ std::string pb_key(std::string_view song_id, int32_t difficulty) {
     return std::string(song_id) + "#" + std::to_string(difficulty);
 }
 
+bool replace_replay_file(const fs::path& dst, std::string_view bytes) {
+    auto tmp = dst;
+    tmp += ".tmp";
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    if (!bytes.empty()) out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+
+    std::error_code ec;
+    if (out) {
+        fs::rename(tmp, dst, ec);
+        if (!ec) return true;
+    }
+    fs::remove(tmp, ec);
+    return false;
+}
+
 void write_u8(std::vector<uint8_t>& buf, uint8_t v) { buf.push_back(v); }
 void write_u32(std::vector<uint8_t>& buf, uint32_t v) {
     buf.push_back(static_cast<uint8_t>(v & 0xFFu));
@@ -196,9 +215,22 @@ void write_f32(std::vector<uint8_t>& buf, float v) {
     write_u32(buf, bits);
 }
 void write_str(std::vector<uint8_t>& buf, std::string_view s) {
-    const uint32_t len = static_cast<uint32_t>(std::min<size_t>(s.size(), 65535));
-    write_u32(buf, len);
-    buf.insert(buf.end(), s.begin(), s.begin() + len);
+    write_u32(buf, static_cast<uint32_t>(s.size()));
+    buf.insert(buf.end(), s.begin(), s.end());
+}
+
+bool validate_recording_ids(std::string_view song_id, const std::vector<std::string>& modifiers,
+                            std::string* out_error = nullptr) {
+    if (song_id.empty()) return fail(out_error, "song_id required for replay recording");
+    if (song_id.size() > kMaxSongIdBytes) {
+        return fail(out_error, "song_id exceeds the 256-byte replay limit");
+    }
+    if (std::any_of(modifiers.begin(), modifiers.end(), [](const std::string& id) {
+            return id.size() > kMaxModifierIdBytes;
+        })) {
+        return fail(out_error, "modifier_id exceeds the 128-byte replay limit");
+    }
+    return true;
 }
 
 struct BinReader {
@@ -258,6 +290,10 @@ struct BinReader {
 };
 
 std::vector<uint8_t> serialize_binary(const ReplayData& data) {
+    if (!is_safe_replay_id(data.summary.replay_id) ||
+        !validate_recording_ids(data.summary.song_id, data.summary.active_modifiers)) {
+        return {};
+    }
     std::vector<uint8_t> payload;
     payload.reserve(256 + data.touches.size() * 21 + data.judgements.size() * 45 + data.checkpoints.size() * 36);
     write_u32(payload, kFormatVersion);
@@ -374,7 +410,7 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
         return std::nullopt;
     }
     if (!r.read_str(out.summary.replay_id, 128) ||
-        !r.read_str(out.summary.song_id, 256) ||
+        !r.read_str(out.summary.song_id, kMaxSongIdBytes) ||
         !r.read_i32(out.summary.difficulty) ||
         !r.read_i64(out.summary.recorded_at_unix) ||
         !r.read_i32(out.summary.duration_ms) ||
@@ -395,7 +431,7 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
     out.summary.active_modifiers.reserve(mod_cnt);
     for (uint32_t i = 0; i < mod_cnt; ++i) {
         std::string m;
-        if (!r.read_str(m, 128)) {
+        if (!r.read_str(m, kMaxModifierIdBytes)) {
             fail(out_error, "truncated modifier id in replay");
             return std::nullopt;
         }
@@ -714,6 +750,7 @@ bool StandaloneReplayExtension::set_replays_dir(std::string_view dir, std::strin
     std::lock_guard lock(mutex_);
     if (replays_dir_ != target) {
         replays_dir_ = std::move(target);
+        pending_saves_.clear();
         memory_replays_.clear();
         pb_index_.clear();
         load_pb_index_locked();
@@ -741,7 +778,7 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
                                                 uint64_t chart_revision,
                                                 std::vector<std::string> active_modifiers,
                                                 std::string* out_error) {
-    if (song_id.empty()) return fail(out_error, "song_id required for replay recording");
+    if (!validate_recording_ids(song_id, active_modifiers, out_error)) return false;
     ArkGameplayGaugeContext gctx{};
     gctx.partner_id = -1;
     gctx.scene_gauge_type = -1;
@@ -798,12 +835,24 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
                                                                        double mean_delta_ms,
                                                                        double unstable_rate) {
     ReplayData finished;
+    std::optional<ReplaySummary> retried;
     {
         std::lock_guard lock(mutex_);
-        if (!recording_) return std::nullopt;
-        recording_ = false;
-        finished = std::move(active_rec_);
-        active_rec_ = ReplayData{};
+        if (recording_) {
+            recording_ = false;
+            finished = std::move(active_rec_);
+            active_rec_ = ReplayData{};
+        } else {
+            if (!save_to_disk || pending_saves_.empty()) return std::nullopt;
+            const auto& cached = memory_replays_.at(pending_saves_.front());
+            if (!save_replay_locked(cached)) return std::nullopt;
+            retried = cached.summary;
+            pending_saves_.pop_front();
+        }
+    }
+    if (retried) {
+        notify_replay_recorded_listeners(*retried);
+        return retried;
     }
 
     if (final_state) {
@@ -834,9 +883,13 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
                      });
 
     if (save_to_disk) {
-        (void)save_replay(finished);
         std::lock_guard lock(mutex_);
-        update_pb_if_better_locked(finished.summary);
+        const auto& id = finished.summary.replay_id;
+        auto& cached = memory_replays_.insert_or_assign(id, finished).first->second;
+        if (!save_replay_locked(cached)) {
+            pending_saves_.push_back(id);
+            return std::nullopt;
+        }
     }
     notify_replay_recorded_listeners(finished.summary);
     return finished.summary;
@@ -913,29 +966,25 @@ std::optional<ReplayData> StandaloneReplayExtension::load_replay(std::string_vie
 
 bool StandaloneReplayExtension::delete_replay(std::string_view replay_id) {
     if (!is_safe_replay_id(replay_id)) return false;
-    std::string dir;
-    bool existed = false;
-    {
-        std::lock_guard lock(mutex_);
-        existed = memory_replays_.erase(std::string(replay_id)) > 0;
-        dir = replays_dir_;
-        bool pb_changed = false;
-        for (auto it = pb_index_.begin(); it != pb_index_.end();) {
-            if (it->second.replay_id == replay_id) {
-                it = pb_index_.erase(it);
-                pb_changed = true;
-            } else {
-                ++it;
-            }
-        }
-        if (pb_changed) save_pb_index_locked();
+    std::lock_guard lock(mutex_);
+    auto updated_index = pb_index_;
+    const auto removed_entries = std::erase_if(updated_index, [&](const auto& entry) {
+        return entry.second.replay_id == replay_id;
+    });
+    if (removed_entries > 0) {
+        if (!save_pb_index_locked(updated_index)) return false;
+        pb_index_ = std::move(updated_index);
     }
-    if (!dir.empty()) {
+
+    bool removed_file = false;
+    const std::string id(replay_id);
+    if (!replays_dir_.empty()) {
         std::error_code ec;
-        const fs::path p = fs::path(dir) / (std::string(replay_id) + ".arkrep");
-        if (fs::remove(p, ec)) existed = true;
+        removed_file = fs::remove(fs::path(replays_dir_) / (id + ".arkrep"), ec);
+        if (ec) return false;
     }
-    return existed;
+    std::erase(pending_saves_, id);
+    return memory_replays_.erase(id) > 0 || removed_file;
 }
 
 bool StandaloneReplayExtension::get_pb_replay_id(std::string_view song_id, int32_t difficulty,
@@ -2271,34 +2320,19 @@ void StandaloneReplayExtension::ensure_and_update_ghost_hud(const ArkGhostPaceSn
     }
 }
 
-bool StandaloneReplayExtension::save_replay(const ReplayData& data) {
-    if (!is_safe_replay_id(data.summary.replay_id)) return false;
-    std::string dir;
-    {
-        std::lock_guard lock(mutex_);
-        memory_replays_[data.summary.replay_id] = data;
-        dir = replays_dir_;
+bool StandaloneReplayExtension::save_replay_locked(const ReplayData& data) {
+    std::error_code ec;
+    if (replays_dir_.empty()) return false;
+    fs::create_directories(replays_dir_, ec);
+    if (ec) return false;
+    const auto bytes = serialize_binary(data);
+    if (bytes.empty()) return false;
+    const auto dst = fs::path(replays_dir_) / (data.summary.replay_id + ".arkrep");
+    const std::string_view encoded(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!replace_replay_file(dst, encoded)) {
+        return false;
     }
-    if (!dir.empty()) {
-        std::error_code ec;
-        fs::create_directories(dir, ec);
-        const auto bytes = serialize_binary(data);
-        const fs::path dst = fs::path(dir) / (data.summary.replay_id + ".arkrep");
-        const fs::path tmp = fs::path(dir) / (data.summary.replay_id + ".arkrep.tmp");
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) return false;
-            out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-            if (!out.good()) return false;
-        }
-        fs::rename(tmp, dst, ec);
-        if (ec) {
-            fs::remove(dst, ec);
-            fs::rename(tmp, dst, ec);
-            if (ec) return false;
-        }
-    }
-    return true;
+    return update_pb_if_better_locked(data.summary);
 }
 
 void StandaloneReplayExtension::load_pb_index_locked() {
@@ -2316,40 +2350,32 @@ void StandaloneReplayExtension::load_pb_index_locked() {
         const std::string key = line.substr(0, p1);
         const int32_t score = static_cast<int32_t>(std::strtol(line.substr(p1 + 1, p2 - p1 - 1).c_str(), nullptr, 10));
         const std::string rid = line.substr(p2 + 1);
-        if (!key.empty() && is_safe_replay_id(rid)) {
+        std::error_code ec;
+        if (!key.empty() && is_safe_replay_id(rid) &&
+            fs::is_regular_file(p.parent_path() / (rid + ".arkrep"), ec)) {
             pb_index_[key] = PbEntry{score, rid};
         }
     }
 }
 
-void StandaloneReplayExtension::save_pb_index_locked() const {
-    if (replays_dir_.empty()) return;
-    std::error_code ec;
-    fs::create_directories(replays_dir_, ec);
-    const fs::path dst = fs::path(replays_dir_) / "pb_index.dat";
-    const fs::path tmp = fs::path(replays_dir_) / "pb_index.dat.tmp";
-    {
-        std::ofstream out(tmp, std::ios::out | std::ios::trunc);
-        if (!out.is_open()) return;
-        for (const auto& [k, e] : pb_index_) {
-            out << k << "|" << e.best_score << "|" << e.replay_id << "\n";
-        }
+bool StandaloneReplayExtension::save_pb_index_locked(const std::unordered_map<std::string, PbEntry>& index) const {
+    if (replays_dir_.empty()) return false;
+    std::ostringstream out;
+    for (const auto& [key, entry] : index) {
+        out << key << "|" << entry.best_score << "|" << entry.replay_id << "\n";
     }
-    fs::rename(tmp, dst, ec);
-    if (ec) {
-        fs::remove(dst, ec);
-        fs::rename(tmp, dst, ec);
-    }
+    return out && replace_replay_file(fs::path(replays_dir_) / "pb_index.dat", out.str());
 }
 
-void StandaloneReplayExtension::update_pb_if_better_locked(const ReplaySummary& summary) {
-    if (summary.song_id.empty() || !is_safe_replay_id(summary.replay_id)) return;
+bool StandaloneReplayExtension::update_pb_if_better_locked(const ReplaySummary& summary) {
     const std::string key = pb_key(summary.song_id, summary.difficulty);
     const auto it = pb_index_.find(key);
-    if (it == pb_index_.end() || summary.total_score >= it->second.best_score) {
-        pb_index_[key] = PbEntry{summary.total_score, summary.replay_id};
-        save_pb_index_locked();
-    }
+    if (it != pb_index_.end() && summary.total_score < it->second.best_score) return true;
+    auto updated_index = pb_index_;
+    updated_index[key] = PbEntry{summary.total_score, summary.replay_id};
+    if (!save_pb_index_locked(updated_index)) return false;
+    pb_index_ = std::move(updated_index);
+    return true;
 }
 
 const ArkReplayAPI StandaloneReplayExtension::kReplayApiTable{

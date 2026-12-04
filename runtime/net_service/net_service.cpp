@@ -433,18 +433,18 @@ NetService::NetService(std::string_view config_file,
 }
 
 NetService::~NetService() {
+    alive_->store(false, std::memory_order_release);
     unexport_from_mod_bus();
     uninstall_native_observer();
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
         for (auto& [_, pend] : pending_) {
-            if (pend.cancel_flag) pend.cancel_flag->store(true, std::memory_order_release);
+            (void)cancel_pending_locked(pend);
         }
     }
     wake_.notify_one();
     if (worker_.joinable()) worker_.join();
-    alive_->store(false, std::memory_order_release);
 }
 
 void NetService::bind_main_thread(MainThreadDispatcher* main_thread) noexcept {
@@ -659,9 +659,7 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
         auto_detected_community_ = false;
         if (mode == ARK_NET_MODE_OFFLINE) {
             for (auto& [_, pend] : pending_) {
-                if (pend.routed && pend.cancel_flag) {
-                    pend.cancel_flag->store(true, std::memory_order_release);
-                }
+                if (pend.routed) (void)cancel_pending_locked(pend);
             }
             jobs_.clear();
             std::erase_if(pending_, [](const auto& entry) { return entry.second.routed; });
@@ -838,11 +836,14 @@ void NetService::set_sandbox_mode(ArkSandboxMode mode) {
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     if (mode == ARK_SANDBOX_OFFLINE && net_mode != ARK_NET_MODE_COMMUNITY) {
         for (auto& [_, pend] : pending_) {
-            if (pend.routed && pend.cancel_flag) pend.cancel_flag->store(true, std::memory_order_release);
+            if (pend.routed) (void)cancel_pending_locked(pend);
         }
         jobs_.clear();
         std::erase_if(pending_, [](const auto& entry) { return entry.second.routed; });
     } else if (mode == ARK_SANDBOX_STANDARD && net_mode != ARK_NET_MODE_OFFLINE) {
+        for (auto& [_, pend] : pending_) {
+            if (!pend.routed) (void)cancel_pending_locked(pend);
+        }
         std::erase_if(pending_, [](const auto& entry) { return !entry.second.routed; });
     }
 }
@@ -915,9 +916,18 @@ uint64_t NetService::submit(std::string_view owner,
         error = "invalid endpoint, url, method, headers, path or request body";
         return 0;
     }
-    if ((on_complete || on_progress) && !main_thread_.load(std::memory_order_acquire)) {
+    auto* dispatcher = main_thread_.load(std::memory_order_acquire);
+    if ((on_complete || on_progress) && !dispatcher) {
         error = "MainThreadDispatcher is required for async network callbacks";
         return 0;
+    }
+    MainThreadDispatcher::CompletionSlot completion_slot;
+    if (on_complete) {
+        completion_slot = dispatcher->reserve_completion();
+        if (!completion_slot) {
+            error = "Network completion capacity reached";
+            return 0;
+        }
     }
     const std::string mod_id(owner);
     const bool is_dynamic_url = !request.url.empty();
@@ -927,13 +937,16 @@ uint64_t NetService::submit(std::string_view owner,
         request.cancel_flag = std::make_shared<std::atomic<bool>>(false);
     }
 
-    std::optional<CompletedDispatch> immediate_dispatch;
     uint64_t id = 0;
     {
         std::lock_guard lock(mutex_);
         if (!validate_download_path_locked(request.download_path, error)) {
             return 0;
         }
+        // Delivered and dispatcher-cancelled callbacks release their payload outside this service.
+        std::erase_if(pending_, [](const auto& entry) {
+            return entry.second.completion_task != 0 && entry.second.delivery.expired();
+        });
         if (pending_.size() >= kMaxRequests ||
             std::count_if(pending_.begin(), pending_.end(), [&mod_id](const auto& entry) {
                 return entry.second.owner == mod_id;
@@ -954,7 +967,8 @@ uint64_t NetService::submit(std::string_view owner,
             ensure_worker_started_locked();
             const uint64_t req_id = next_id_++;
             auto cancel = request.cancel_flag;
-            pending_.emplace(req_id, Pending{mod_id, true, std::nullopt, std::move(on_complete), std::move(cancel)});
+            pending_.emplace(req_id, Pending{mod_id, true, std::nullopt, std::move(on_complete),
+                                            std::move(cancel), std::move(completion_slot), {}});
             jobs_.push_back({req_id, mod_id, std::move(target_url), std::move(request), std::move(on_progress)});
             wake_.notify_one();
             return req_id;
@@ -967,8 +981,9 @@ uint64_t NetService::submit(std::string_view owner,
                 return 0;
             }
             const uint64_t req_id = next_id_++;
-            pending_.emplace(req_id, Pending{mod_id, false, std::nullopt, std::move(on_complete), request.cancel_flag});
-            immediate_dispatch = complete_locked(req_id, request, mock->second, 0.0, true);
+            pending_.emplace(req_id, Pending{mod_id, false, std::nullopt, std::move(on_complete),
+                                            request.cancel_flag, std::move(completion_slot), {}});
+            complete_locked(req_id, request, mock->second, 0.0, true);
             return req_id;
         };
 
@@ -1017,9 +1032,6 @@ uint64_t NetService::submit(std::string_view owner,
             return enqueue_live(endpoint->second + request.path);
         }
     }
-    if (immediate_dispatch) {
-        dispatch_to_main_thread(std::move(*immediate_dispatch));
-    }
     return id;
 }
 
@@ -1030,18 +1042,23 @@ bool NetService::cancel_request(std::string_view owner, uint64_t id) {
     if (it == pending_.end() || (!owner.empty() && it->second.owner != owner)) {
         return false;
     }
-    if (it->second.cancel_flag) {
-        it->second.cancel_flag->store(true, std::memory_order_release);
-    }
+    const bool cancelled = cancel_pending_locked(it->second);
     std::erase_if(jobs_, [id](const Job& j) { return j.id == id; });
     pending_.erase(it);
-    return true;
+    return cancelled;
+}
+
+bool NetService::cancel_pending_locked(Pending& pending) {
+    if (pending.cancel_flag) pending.cancel_flag->store(true, std::memory_order_release);
+    if (pending.completion_task == 0) return true;
+    auto* dispatcher = main_thread_.load(std::memory_order_acquire);
+    return dispatcher && dispatcher->cancel(pending.completion_task);
 }
 
 std::optional<NetResponse> NetService::take_response(std::string_view owner, uint64_t id, std::string& state) {
     std::lock_guard lock(mutex_);
     const auto found = pending_.find(id);
-    if (found == pending_.end() || found->second.owner != owner) {
+    if (found == pending_.end() || found->second.owner != owner || found->second.completion_task != 0) {
         state = "unknown_request";
         return std::nullopt;
     }
@@ -1071,9 +1088,7 @@ void NetService::unregister_mod(std::string_view owner) {
     {
         std::lock_guard lock(mutex_);
         for (auto& [_, pend] : pending_) {
-            if (pend.owner == owner && pend.cancel_flag) {
-                pend.cancel_flag->store(true, std::memory_order_release);
-            }
+            if (pend.owner == owner) (void)cancel_pending_locked(pend);
         }
         std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner; });
         std::erase_if(jobs_, [this](const auto& job) { return !pending_.contains(job.id); });
@@ -1185,10 +1200,11 @@ std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view ra
     return rewritten;
 }
 
-std::optional<NetService::CompletedDispatch> NetService::complete_locked(
+void NetService::complete_locked(
     uint64_t id, const NetRequest& request, NetResponse response, double elapsed_ms, bool mocked) {
+    if (stopping_) return;
     const auto pending = pending_.find(id);
-    if (pending == pending_.end()) return std::nullopt;
+    if (pending == pending_.end()) return;
     auto& events = diagnostics_[pending->second.owner];
     if (events.size() == kMaxDiagnosticsPerMod) events.pop_front();
     const std::string diag_ep = request.url.empty() ? request.endpoint : std::string("url");
@@ -1196,43 +1212,39 @@ std::optional<NetService::CompletedDispatch> NetService::complete_locked(
                                       ? request.path.substr(0, request.path.find('?'))
                                       : redact_url(request.url);
     events.push_back({id, diag_ep, request.method, diag_path, response.status, elapsed_ms, mocked});
-    if (pending->second.on_complete) {
-        CompletedDispatch dispatch{
-            id, std::move(pending->second.owner), std::move(pending->second.on_complete),
-            std::move(response)};
-        pending_.erase(pending);
-        return dispatch;
-    }
-    pending->second.response = std::move(response);
-    return std::nullopt;
-}
-
-void NetService::dispatch_to_main_thread(CompletedDispatch dispatch) {
     auto* mt = main_thread_.load(std::memory_order_acquire);
-    if (!mt || !dispatch.cb) return;
-    auto alive = alive_;
-    const std::string owner = dispatch.owner;
-    const uint64_t req_id = dispatch.id;
-    (void)mt->post(
-        [alive = std::move(alive), cb = std::move(dispatch.cb), req_id,
-         resp = std::move(dispatch.response)]() {
-            if (!alive->load(std::memory_order_acquire)) return;
-            cb(req_id, resp);
+    if (!mt || !pending->second.on_complete) {
+        pending->second.response = std::move(response);
+        return;
+    }
+    auto delivery = std::make_shared<CompletedDispatch>(CompletedDispatch{
+        std::move(pending->second.on_complete), std::move(response)});
+    pending->second.delivery = delivery;
+    pending->second.completion_task = mt->post_completion(
+        std::move(pending->second.completion_slot),
+        [alive = alive_, id, delivery = std::move(delivery)]() {
+            if (alive->load(std::memory_order_acquire)) {
+                delivery->callback(id, delivery->response);
+            }
         },
-        owner);
+        pending->second.owner);
+    if (pending->second.completion_task == 0) pending_.erase(pending);
 }
 
 void NetService::dispatch_progress_to_main_thread(uint64_t id,
                                                   std::string owner,
                                                   ProgressCallback cb,
+                                                  std::shared_ptr<std::atomic<bool>> cancel_flag,
                                                   uint64_t bytes_received,
                                                   int64_t total_bytes) {
     auto* mt = main_thread_.load(std::memory_order_acquire);
-    if (!mt || !cb) return;
+    if (!mt || !cb || !alive_->load(std::memory_order_acquire)) return;
     auto alive = alive_;
     (void)mt->post(
-        [alive = std::move(alive), cb = std::move(cb), id, bytes_received, total_bytes]() {
-            if (!alive->load(std::memory_order_acquire)) return;
+        [alive = std::move(alive), cb = std::move(cb), cancel_flag = std::move(cancel_flag),
+         id, bytes_received, total_bytes]() {
+            if (!alive->load(std::memory_order_acquire) ||
+                (cancel_flag && cancel_flag->load(std::memory_order_acquire))) return;
             cb(id, bytes_received, total_bytes);
         },
         owner);
@@ -1258,8 +1270,9 @@ void NetService::worker_loop() {
                 auto owner_copy = job.owner;
                 const uint64_t req_id = job.id;
                 job.request.on_progress = [this, req_id, owner_copy = std::move(owner_copy),
+                                           cancel_flag = job.request.cancel_flag,
                                            cb_copy = std::move(cb_copy)](uint64_t rx, int64_t total) {
-                    dispatch_progress_to_main_thread(req_id, owner_copy, cb_copy, rx, total);
+                    dispatch_progress_to_main_thread(req_id, owner_copy, cb_copy, cancel_flag, rx, total);
                 };
             }
             try {
@@ -1309,7 +1322,7 @@ void NetService::worker_loop() {
                                 response.body.clear();
                                 if (job.on_progress) {
                                     dispatch_progress_to_main_thread(
-                                        job.id, job.owner, job.on_progress,
+                                        job.id, job.owner, job.on_progress, job.request.cancel_flag,
                                         response.bytes_received, static_cast<int64_t>(response.bytes_received));
                                 }
                             }
@@ -1338,13 +1351,9 @@ void NetService::worker_loop() {
             }
         }
         const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
-        std::optional<CompletedDispatch> dispatch;
         {
             std::lock_guard lock(mutex_);
-            dispatch = complete_locked(job.id, job.request, std::move(response), elapsed.count(), false);
-        }
-        if (dispatch) {
-            dispatch_to_main_thread(std::move(*dispatch));
+            complete_locked(job.id, job.request, std::move(response), elapsed.count(), false);
         }
     }
 }

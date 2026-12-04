@@ -259,9 +259,13 @@ private:
     struct DetourSlots;
     struct PendingWaveformJob {
         uint64_t req_id = 0;
-        std::string owner_mod_id;
         WaveformRequest req;
-        WaveformCallback cb;
+    };
+    struct PendingWaveform {
+        std::string owner_mod_id;
+        WaveformCallback callback;
+        MainThreadDispatcher::CompletionSlot completion_slot;
+        uint64_t completion_task = 0;
     };
     struct BgmSourceOverride {
         std::string owner_mod_id;
@@ -281,6 +285,7 @@ private:
     void detach_pitch_dsp_slot(void* channel, std::atomic<void*>& slot) noexcept;
     void ensure_waveform_worker_locked();
     void waveform_worker_loop();
+    void complete_waveform_locked(uint64_t req_id, WaveformResult result);
     MainThreadDispatcher* active_dispatcher() noexcept;
     [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req);
     [[nodiscard]] std::optional<WaveformResult> lookup_waveform_cache(const std::string& key);
@@ -353,7 +358,7 @@ private:
     std::thread waveform_worker_;
     uint64_t next_waveform_req_id_ = 1;
     std::deque<PendingWaveformJob> waveform_queue_;
-    std::unordered_map<uint64_t, std::pair<std::string, WaveformCallback>> pending_waveforms_;
+    std::unordered_map<uint64_t, PendingWaveform> pending_waveforms_;
     std::list<std::pair<std::string, WaveformResult>> waveform_lru_;
     std::unordered_map<std::string, std::list<std::pair<std::string, WaveformResult>>::iterator> waveform_cache_idx_;
 };

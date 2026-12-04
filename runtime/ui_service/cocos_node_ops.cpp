@@ -242,6 +242,45 @@ public:
         return true;
     }
 
+    bool apply_sprite_atlas_frame(void* node, const SpriteAtlasFrame& frame) override {
+        if (!node || !bindings_ || bindings_->gameplay.sprite_quad_offset == 0 ||
+            frame.atlas_width <= 0.0f || frame.atlas_height <= 0.0f ||
+            frame.w <= 0.0f || frame.h <= 0.0f) {
+            return false;
+        }
+        const auto vtable = *static_cast<const uintptr_t*>(node);
+        const bool is_sprite =
+            (sprite_vt_ && vtable == sprite_vt_) ||
+            (deformable_sprite_vt_ && vtable == deformable_sprite_vt_);
+        if (!is_sprite) return false;
+
+        struct SpriteQuadVertex {
+            float x, y, z;
+            uint8_t r, g, b, a;
+            float u, v;
+        };
+        static_assert(sizeof(SpriteQuadVertex) == 24, "Cocos2d-x V3F_C4B_T2F must be 24 bytes");
+
+        void* quad_ptr = bindings::CocosSpriteView(node, *bindings_).quad_ptr();
+        if (!quad_ptr) return false;
+
+        SpriteQuadVertex quad[4]{};
+        std::memcpy(quad, quad_ptr, sizeof(quad));
+        const float u0 = frame.x / frame.atlas_width;
+        const float v0 = frame.y / frame.atlas_height;
+        const float u1 = (frame.x + frame.w) / frame.atlas_width;
+        const float v1 = (frame.y + frame.h) / frame.atlas_height;
+
+        // Cocos2d-x V3F_C4B_T2F_Quad order: tl (0), bl (1), tr (2), br (3).
+        quad[0].x = 0.0f;    quad[0].y = frame.h; quad[0].u = u0; quad[0].v = v0;
+        quad[1].x = 0.0f;    quad[1].y = 0.0f;    quad[1].u = u0; quad[1].v = v1;
+        quad[2].x = frame.w; quad[2].y = frame.h; quad[2].u = u1; quad[2].v = v0;
+        quad[3].x = frame.w; quad[3].y = 0.0f;    quad[3].u = u1; quad[3].v = v1;
+        std::memcpy(quad_ptr, quad, sizeof(quad));
+        set_content_size(node, frame.w, frame.h);
+        return true;
+    }
+
     void* create_ui_button(std::string_view normal_tex, std::string_view pressed_tex) override {
         if (!ui_button_create_ || normal_tex.empty()) return nullptr;
         std::string norm(normal_tex);

@@ -183,7 +183,9 @@ void test_ops_extensions_survive_safe_mode() {
 
     RuntimeHostConfig cfg;
     configure_first_party_extensions(cfg);
-    cfg.open_first_party_extension = make_test_first_party_dso_opener();
+    if (!cfg.open_first_party_extension) {
+        cfg.open_first_party_extension = make_test_first_party_dso_opener();
+    }
     cfg.platform = "host-test";
     cfg.base_files_dir = root.generic_string();
     cfg.auto_provision_builtin_manager = false;
@@ -247,7 +249,9 @@ void test_ops_extensions_survive_safe_mode() {
     {
         RuntimeHostConfig cfg2;
         configure_first_party_extensions(cfg2);
-        cfg2.open_first_party_extension = make_test_first_party_dso_opener();
+        if (!cfg2.open_first_party_extension) {
+            cfg2.open_first_party_extension = make_test_first_party_dso_opener();
+        }
         cfg2.platform = "host-test";
         cfg2.base_files_dir = root.generic_string();
         cfg2.auto_provision_builtin_manager = false;

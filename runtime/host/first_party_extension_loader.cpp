@@ -165,7 +165,6 @@ void RuntimeHost::load_first_party_extensions() {
         candidates = first_party_extensions_;
     }
 
-    auto* registry = modules_.service<IRegistryPort>();
     const uint32_t provided_abi = loader_->host_api().api_version;
     const core::SemVer loader_api_ver = core::ModManifest::current_loader_api_version();
 
@@ -261,7 +260,9 @@ void RuntimeHost::load_first_party_extensions() {
                 continue;
             }
         }
+        if (main_thread_) main_thread_->begin_mod_generation(manifest.id);
         if (!loader_->initialize_first_party_extension(manifest, loaded.init, loaded.shutdown, err)) {
+            if (main_thread_) (void)main_thread_->end_mod_generation(manifest.id);
             const std::string fail_reason = err.empty() ? "Extension init failed" : err;
             unavailable_reasons[manifest.id] = fail_reason;
             modules_.record_external_capability_node(
@@ -280,9 +281,7 @@ void RuntimeHost::load_first_party_extensions() {
         active_ext_ids.insert(manifest.id);
         modules_.record_external_capability_node(
             make_native_extension_capability_node(manifest, preflight, ModuleActivationState::Active));
-        if (registry && !manifest.provided_capabilities.empty()) {
-            registry->add_host_capabilities(manifest.provided_capabilities);
-        }
+        sync_capability_graph_to_host();
         if (logger_raw_) {
             logger_raw_->log(ARK_LOG_INFO, "RuntimeHost",
                              "First-party standalone extension '" + manifest.id + "' initialized via C-ABI v" +
@@ -293,34 +292,68 @@ void RuntimeHost::load_first_party_extensions() {
 }
 
 void RuntimeHost::sync_capability_graph_to_host() {
+    std::lock_guard lock(capability_sync_mutex_);
     modules_.rebuild_capability_graph();
-    summary_.capability_graph = modules_.capability_graph();
-    runtime_ctx_.capability_graph = &modules_.capability_graph();
-
-    const auto& g = summary_.capability_graph;
-    for (const auto& m : g.modules) {
-        if (!m.is_active()) {
-            summary_.set_health(m.module_id, false);
+    auto graph = std::make_shared<CapabilityGraph>(modules_.capability_graph());
+    auto add_host_capability = [&](std::string_view id) {
+        if (!graph->find_capability(id)) {
+            CapabilityStatus status;
+            status.capability = id;
+            status.owner_module_id = "host";
+            status.active = true;
+            graph->capability_statuses.push_back(std::move(status));
+            graph->active_capabilities.emplace_back(id);
         }
-    }
-    const bool has_story = g.has_capability("story") || g.has_capability("story_graph_injection");
-    summary_.set_health("story", has_story);
+    };
 
-    std::vector<std::string> extra_caps;
-    const bool verified_layout = runtime_ctx_.bindings && runtime_ctx_.bindings->verified_layout;
-    if (summary_.health("iso_inline") && g.is_module_active("isolation") &&
-        g.is_module_active("song_select") && verified_layout && g.has_capability("world")) {
-        extra_caps.emplace_back("world_play");
-        if (!summary_.capability_graph.has_capability("world_play")) {
-            summary_.capability_graph.active_capabilities.push_back("world_play");
-            std::sort(summary_.capability_graph.active_capabilities.begin(),
-                      summary_.capability_graph.active_capabilities.end());
-        }
+    static constexpr std::string_view baseline[] = {
+        "registry", "hooks", "scenes", "ui", "fx", "settings", "storage",
+        "history", "profile", "results", "catalog", "aff", "local_ipc",
+        "main_thread_dispatcher", "net_community_mode", "runtime_host_modules",
+        "runtime_binding_profiles", "native_hook_chain", "mod_interop",
+    };
+    for (auto id : baseline) add_host_capability(id);
+    if (runtime_ctx_.native_plugins_available) add_host_capability("native_plugins");
+    if (runtime_ctx_.inline_hooks_available) {
+        add_host_capability("native_hook_inline");
+        add_host_capability("inline_hooks");
     }
 
     if (auto* registry = modules_.service<IRegistryPort>()) {
-        registry->sync_capability_graph(summary_.capability_graph, extra_caps);
+        if (!runtime_ctx_.published_capabilities) {
+            registry->bind_capability_snapshot(capability_snapshot_, [this] { sync_capability_graph_to_host(); });
+        }
+        for (const auto& id : registry->registered_host_capabilities()) {
+            if (id != "world_play") add_host_capability(id);
+        }
     }
+
+    if (!graph->find_capability("world_play")) {
+        CapabilityStatus world_play;
+        world_play.capability = "world_play";
+        world_play.owner_module_id = "host";
+        if (!summary_.health("iso_inline")) world_play.missing_prerequisites.emplace_back("iso_inline");
+        if (!graph->is_module_active("isolation")) world_play.missing_prerequisites.emplace_back("isolation");
+        if (!graph->is_module_active("song_select")) world_play.missing_prerequisites.emplace_back("song_select");
+        if (!runtime_ctx_.bindings || !runtime_ctx_.bindings->verified_layout) {
+            world_play.missing_prerequisites.emplace_back("verified_layout");
+        }
+        if (!graph->has_capability("world")) world_play.missing_prerequisites.emplace_back("world");
+        world_play.active = world_play.missing_prerequisites.empty();
+        if (world_play.active) {
+            graph->active_capabilities.emplace_back("world_play");
+        } else {
+            world_play.reason = "Missing world playback prerequisites";
+            graph->degraded_capabilities.emplace_back("world_play");
+        }
+        graph->capability_statuses.push_back(std::move(world_play));
+    }
+
+    std::ranges::sort(graph->active_capabilities);
+    std::ranges::sort(graph->degraded_capabilities);
+    std::ranges::sort(graph->capability_statuses, {}, &CapabilityStatus::capability);
+    capability_snapshot_->publish(std::move(graph));
+    runtime_ctx_.published_capabilities = capability_snapshot_.get();
 }
 
 void RuntimeHost::unload_first_party_extensions() {

@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ark/core/hal.hpp"
@@ -48,6 +49,8 @@ struct RuntimeHostConfig {
     std::string arch;                 /* Target image architecture, e.g. "arm64-v8a" */
     std::string base_files_dir;
     std::string profiles_dir;         /* Optional external BindingProfile override dir */
+    std::string bundled_profiles_dir; /* Optional patch-time bundled BindingProfile dir (e.g. iOS Frameworks/ark_profiles) */
+    std::function<std::vector<std::pair<std::string, std::string>>()> read_bundled_profiles; /* Optional patch-time bundled BindingProfile reader (e.g. Android APK assets) */
     bool native_bridge = false;
     bool auto_provision_builtin_manager = true;
     bool enforce_binding_coverage = false; /* Force strict required_binding_keys enforcement even on stub images */
@@ -102,7 +105,7 @@ public:
     void wait_for_phase2_diagnostics();
 
     [[nodiscard]] bool is_started() const noexcept { return started_; }
-    [[nodiscard]] const RuntimeHostSummary& summary() const noexcept { return summary_; }
+    [[nodiscard]] RuntimeHostSummary summary() const;
     [[nodiscard]] core::ArkLoader* loader() noexcept { return loader_.get(); }
     [[nodiscard]] const core::ArkLoader* loader() const noexcept { return loader_.get(); }
     [[nodiscard]] ModuleRegistry& module_registry() noexcept { return modules_; }
@@ -164,6 +167,8 @@ private:
 
     RuntimeContext runtime_ctx_{};
     RuntimeHostSummary summary_{};
+    std::shared_ptr<CapabilitySnapshot> capability_snapshot_ = std::make_shared<CapabilitySnapshot>();
+    std::mutex capability_sync_mutex_;
     bool started_ = false;
     bool boot_marked_stable_ = false;
     std::future<void> phase2_diagnostics_future_;

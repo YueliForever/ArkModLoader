@@ -1,7 +1,6 @@
 #include "storage_service/mod_storage_service.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -74,42 +73,56 @@ std::string ModStorageService::file_path_for(std::string_view mod_id) const {
     return p;
 }
 
-void ModStorageService::ensure_loaded_locked(const std::string& mod_id, ModBucket& bucket) const {
-    if (bucket.loaded) return;
-    bucket.loaded = true;
-
-    const std::string path = file_path_for(mod_id);
-    if (path.empty()) return;
+bool ModStorageService::ensure_loaded_locked(const std::string& mod_id, ModBucket& bucket) const {
+    if (bucket.state != LoadState::Unloaded) return bucket.state == LoadState::Loaded;
 
     const std::string ns = "mod_storage." + mod_id;
-    const auto doc = data::load_versioned_document(
-        std::filesystem::path(path), ns, /*current_schema_version=*/1);
-    if (doc.ok() && doc.payload.is_obj()) {
-        for (const auto& [k, v] : *doc.payload.as_obj()) {
-            if (is_valid_key(k) && v.is_str()) {
-                bucket.entries[k] = v.as_str();
+    auto doc = data::load_versioned_document(
+        std::filesystem::path(file_path_for(mod_id)), ns, /*current_schema_version=*/1);
+    switch (doc.status) {
+    case data::DocumentLoadStatus::NotFound:
+        break;
+    case data::DocumentLoadStatus::Ok:
+        if (const auto* object = doc.payload.as_obj()) {
+            for (const auto& [key, value] : *object) {
+                if (is_valid_key(key) && value.is_str()) bucket.entries[key] = value.as_str();
             }
+            break;
         }
-        return;
+        doc.error = "Storage document payload must be an object";
+        [[fallthrough]];
+    case data::DocumentLoadStatus::Corrupted:
+    case data::DocumentLoadStatus::UnsupportedSchema:
+    case data::DocumentLoadStatus::MigrationFailed:
+    case data::DocumentLoadStatus::IoError:
+        bucket.state = LoadState::Failed;
+        if (logger_) {
+            logger_->log(ARK_LOG_ERROR, "ModStorage",
+                         "Failed to load storage document (" + mod_id + "): " + doc.error);
+        }
+        return false;
+    case data::DocumentLoadStatus::LegacyFormat: {
+        std::istringstream legacy(std::move(doc.legacy_bytes));
+        std::string line;
+        while (std::getline(legacy, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos || eq == 0) continue;
+            std::string key = line.substr(0, eq);
+            if (!is_valid_key(key)) continue;
+            bucket.entries[std::move(key)] = unescape_value(std::string_view(line).substr(eq + 1));
+        }
+        break;
     }
-    if (doc.status != data::DocumentLoadStatus::LegacyFormat) return;
-
-    // Seamless fallback for pre- legacy `key=value` files
-    std::ifstream ifs(path);
-    if (!ifs.is_open()) return;
-
-    std::string line;
-    while (std::getline(ifs, line)) {
-        if (line.empty() || line[0] == '#') continue;
-        const size_t eq = line.find('=');
-        if (eq == std::string::npos || eq == 0) continue;
-        std::string key = line.substr(0, eq);
-        if (!is_valid_key(key)) continue;
-        bucket.entries[std::move(key)] = unescape_value(std::string_view(line).substr(eq + 1));
     }
+
+    bucket.state = LoadState::Loaded;
+    return true;
 }
 
 bool ModStorageService::flush_bucket_locked(const std::string& mod_id, ModBucket& bucket) const {
+    if (bucket.state != LoadState::Loaded) return false;
     const std::string path = file_path_for(mod_id);
     if (path.empty()) return false;
 
@@ -142,7 +155,7 @@ bool ModStorageService::set_string(std::string_view mod_id, std::string_view key
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto& bucket = buckets_[id];
-    ensure_loaded_locked(id, bucket);
+    if (!ensure_loaded_locked(id, bucket)) return false;
     bucket.entries[std::string(key)] = std::string(value);
     bucket.dirty = true;
     return true;
@@ -154,7 +167,7 @@ std::optional<std::string> ModStorageService::get_string(std::string_view mod_id
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto& bucket = buckets_[id];
-    ensure_loaded_locked(id, bucket);
+    if (!ensure_loaded_locked(id, bucket)) return std::nullopt;
     auto it = bucket.entries.find(std::string(key));
     if (it == bucket.entries.end()) return std::nullopt;
     return it->second;
@@ -198,7 +211,7 @@ bool ModStorageService::remove_key(std::string_view mod_id, std::string_view key
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto& bucket = buckets_[id];
-    ensure_loaded_locked(id, bucket);
+    if (!ensure_loaded_locked(id, bucket)) return false;
     if (bucket.entries.erase(std::string(key)) > 0) {
         bucket.dirty = true;
         return true;
@@ -210,11 +223,11 @@ bool ModStorageService::clear_mod(std::string_view mod_id) {
     if (!is_valid_mod_id(mod_id)) return false;
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
-    auto& bucket = buckets_[id];
-    bucket.loaded = true;
-    bucket.entries.clear();
-    bucket.dirty = true;
-    return flush_bucket_locked(id, bucket);
+    ModBucket cleared;
+    cleared.state = LoadState::Loaded;
+    if (!flush_bucket_locked(id, cleared)) return false;
+    buckets_[id] = std::move(cleared);
+    return true;
 }
 
 std::unordered_map<std::string, std::string> ModStorageService::list_entries(std::string_view mod_id) const {
@@ -222,7 +235,7 @@ std::unordered_map<std::string, std::string> ModStorageService::list_entries(std
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto& bucket = buckets_[id];
-    ensure_loaded_locked(id, bucket);
+    if (!ensure_loaded_locked(id, bucket)) return {};
     return bucket.entries;
 }
 
@@ -231,7 +244,10 @@ bool ModStorageService::save_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto it = buckets_.find(id);
-    if (it == buckets_.end()) return true;
+    if (it == buckets_.end()) {
+        ModBucket unread;
+        return ensure_loaded_locked(id, unread);
+    }
     return flush_bucket_locked(id, it->second);
 }
 
@@ -240,9 +256,12 @@ bool ModStorageService::load_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
     std::string id(mod_id);
     auto& bucket = buckets_[id];
-    bucket.loaded = false;
-    bucket.entries.clear();
-    ensure_loaded_locked(id, bucket);
+    ModBucket reloaded;
+    if (!ensure_loaded_locked(id, reloaded)) {
+        bucket.state = LoadState::Failed;
+        return false;
+    }
+    bucket = std::move(reloaded);
     return true;
 }
 
@@ -461,43 +480,11 @@ bool ModStorageService::write_file(std::string_view mod_id,
         if (out_error) *out_error = "File path escapes mod private directory";
         return false;
     }
-    if (fs::exists(target, ec) && fs::is_symlink(fs::symlink_status(target, ec))) {
+    if (fs::is_symlink(fs::symlink_status(target, ec))) {
         if (out_error) *out_error = "Refusing to overwrite symlink";
         return false;
     }
-    fs::create_directories(target.parent_path(), ec);
-    if (ec) {
-        if (out_error) *out_error = "Failed to create parent directory";
-        return false;
-    }
-    const fs::path tmp = target.string() + ".ark_tmp";
-    {
-        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
-        if (!ofs.is_open()) {
-            if (out_error) *out_error = "Failed to open temporary file for writing";
-            return false;
-        }
-        if (!data.empty()) {
-            ofs.write(data.data(), static_cast<std::streamsize>(data.size()));
-        }
-        ofs.flush();
-        if (!ofs.good()) {
-            ofs.close();
-            fs::remove(tmp, ec);
-            if (out_error) *out_error = "I/O error writing file";
-            return false;
-        }
-    }
-    fs::rename(tmp, target, ec);
-    if (ec) {
-        fs::copy_file(tmp, target, fs::copy_options::overwrite_existing, ec);
-        fs::remove(tmp, ec);
-        if (ec) {
-            if (out_error) *out_error = "Failed to commit written file";
-            return false;
-        }
-    }
-    return true;
+    return data::atomic_write_file(target, data, out_error);
 }
 
 bool ModStorageService::delete_file(std::string_view mod_id,

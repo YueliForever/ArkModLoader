@@ -32,6 +32,7 @@ enum class DocumentLoadStatus : uint8_t {
     Corrupted = 3,
     UnsupportedSchema = 4,
     MigrationFailed = 5,
+    IoError = 6,
 };
 
 struct DocumentLoadResult {
@@ -41,6 +42,7 @@ struct DocumentLoadResult {
     bool migrated = false;
     core::json::JsonVal payload{};
     std::string error;
+    std::string legacy_bytes;
 
     [[nodiscard]] bool ok() const noexcept { return status == DocumentLoadStatus::Ok; }
 };

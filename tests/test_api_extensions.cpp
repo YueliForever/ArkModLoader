@@ -496,35 +496,24 @@ void test_platform_image_processing_toast_and_key_guard() {
     ARK_CHECK(cover_called && cover_res.ok && cover_res.width == 128 && cover_res.height == 160 && cover_res.bytes > 0u);
     ARK_CHECK(has_png_signature_and_dimensions(placeholder_path, 128, 160));
 
-    // process_image OOM max_input_pixels rejection
+    // Resizing requires a codec backend, even when placeholder rendering is available.
     const fs::path out_small = tmp / "stage" / "resized.png";
-    ImageProcessSpec oom_spec{};
-    oom_spec.src_path = placeholder_path.generic_string();
-    oom_spec.dst_path = out_small.generic_string();
-    oom_spec.width = 64;
-    oom_spec.height = 64;
-    oom_spec.max_input_pixels = 1000u; // 128*160 = 20480 > 1000 -> must fail!
-    ImageProcessResult oom_res{};
-    bool oom_called = false;
-    (void)bridge.process_image("mod.p", oom_spec, [&](uint64_t, const ImageProcessResult& r) {
-        oom_res = r;
-        oom_called = true;
+    ImageProcessSpec resize{};
+    resize.src_path = placeholder_path.generic_string();
+    resize.dst_path = out_small.generic_string();
+    resize.width = 64;
+    resize.height = 64;
+    resize.format = "jpeg";
+    ImageProcessResult image_result{};
+    unsigned image_calls = 0;
+    (void)bridge.process_image("mod.p", resize, [&](uint64_t, const ImageProcessResult& r) {
+        image_result = r;
+        ++image_calls;
     });
     bridge.drain_on_main_thread();
-    ARK_CHECK(oom_called && !oom_res.ok && !oom_res.error.empty());
-
-    // process_image valid resize
-    ImageProcessSpec ok_spec = oom_spec;
-    ok_spec.max_input_pixels = 32'000'000u;
-    ImageProcessResult ok_res{};
-    bool ok_called = false;
-    (void)bridge.process_image("mod.p", ok_spec, [&](uint64_t, const ImageProcessResult& r) {
-        ok_res = r;
-        ok_called = true;
-    });
-    bridge.drain_on_main_thread();
-    ARK_CHECK(ok_called && ok_res.ok && ok_res.width == 64 && ok_res.height == 64);
-    ARK_CHECK(has_png_signature_and_dimensions(out_small, 64, 64));
+    ARK_CHECK(image_calls == 1 && !image_result.ok && image_result.error.starts_with("UNSUPPORTED"));
+    ARK_CHECK(image_result.width == 0 && image_result.height == 0 && image_result.bytes == 0);
+    ARK_CHECK(!fs::exists(out_small));
 
     // Protected hardware keys MUST never be intercepted
     ARK_CHECK(PlatformBridgeService::is_protected_system_key(24));  // VOLUME_UP
@@ -738,7 +727,7 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
     api.dsp_set_parameter_float = [](void* dsp, int, float v) -> int { static_cast<MockDsp*>(dsp)->pitch = v; return 0; };
     api.dsp_release = [](void* dsp) -> int { static_cast<MockDsp*>(dsp)->released = true; return 0; };
 
-    MainThreadDispatcher dispatcher;
+    MainThreadDispatcher dispatcher(1);
     FmodAudioService audio;
     audio.bind_main_thread(&dispatcher);
     audio.bind_api_table(api);
@@ -769,11 +758,14 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
 
     WaveformResult r1{};
     bool done1 = false;
+    ARK_CHECK(dispatcher.post([] {}) != 0);
     ARK_CHECK(audio.extract_waveform("mod.prac", req, [&](uint64_t, const WaveformResult& r) { r1 = r; done1 = true; }) != 0u);
-    for (int i = 0; i < 200 && !done1; ++i) {
-        (void)dispatcher.drain(0);
-        if (!done1) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 0; i < 200 && dispatcher.pending_count() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    ARK_CHECK(dispatcher.pending_count() == 2);
+    ARK_CHECK(dispatcher.drain() == 1 && !done1);
+    ARK_CHECK(dispatcher.drain() == 1 && dispatcher.pending_count() == 0);
     ARK_CHECK(done1 && r1.ok && !r1.cache_hit);
     ARK_CHECK(r1.bins.size() == 32u && r1.sample_rate == 44100 && r1.channels == 2);
     ARK_CHECK(r1.duration_ms >= 990 && r1.duration_ms <= 1010);
@@ -783,8 +775,11 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
     // Second identical request hits LRU cache immediately
     WaveformResult r2{};
     bool done2 = false;
+    ARK_CHECK(dispatcher.post([] {}) != 0);
     ARK_CHECK(audio.extract_waveform("mod.prac", req, [&](uint64_t, const WaveformResult& r) { r2 = r; done2 = true; }) != 0u);
-    (void)dispatcher.drain(0);
+    ARK_CHECK(dispatcher.pending_count() == 2);
+    ARK_CHECK(dispatcher.drain() == 1 && !done2);
+    ARK_CHECK(dispatcher.drain() == 1 && dispatcher.pending_count() == 0);
     ARK_CHECK(done2 && r2.ok && r2.cache_hit && r2.bins.size() == 32u);
 
     // BGM source override matching (exact difficulty beats wildcard -1)

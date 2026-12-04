@@ -651,9 +651,12 @@ ProfileLoadResult BindingProfileLoader::load_for_image(const IBinaryImage& image
                                                        std::string_view profiles_dir,
                                                        ILogger* logger,
                                                        const RttiResolver* rtti,
-                                                       const IProfileSource* source) {
+                                                       const IProfileSource* source,
+                                                       std::string_view bundled_profiles_dir,
+                                                       const BundledProfileReader& bundled_profile_reader) {
     const std::string build_id = image.build_id();
-    auto result = load_for_target(platform, arch, build_id, profiles_dir, logger, source);
+    auto result = load_for_target(platform, arch, build_id, profiles_dir, logger, source,
+                                  bundled_profiles_dir, bundled_profile_reader);
     if (result.exact_build_match) return result;
 
     const auto* baseline = baseline_profile(source);
@@ -737,7 +740,9 @@ ProfileLoadResult BindingProfileLoader::load_for_target(std::string_view platfor
                                                         std::string_view build_id,
                                                         std::string_view profiles_dir,
                                                         ILogger* logger,
-                                                        const IProfileSource* source) {
+                                                        const IProfileSource* source,
+                                                        std::string_view bundled_profiles_dir,
+                                                        const BundledProfileReader& bundled_profile_reader) {
     namespace fs = std::filesystem;
     ProfileLoadResult res{};
     const auto& embedded = load_embedded_profiles(source);
@@ -745,64 +750,88 @@ ProfileLoadResult BindingProfileLoader::load_for_target(std::string_view platfor
         return profile.matches_target(platform, arch, build_id);
     });
 
-    if (!profiles_dir.empty() && !platform.empty() && !arch.empty() && is_build_id(build_id)) {
+    auto try_parse_profile_blob = [&](std::string_view label,
+                                      std::string_view json_text,
+                                      std::string_view source_tag,
+                                      bool merge_embedded) -> bool {
+        std::string error = "File is empty, unreadable, or exceeds 4 MiB";
+        auto parsed = !json_text.empty() ? BindingProfile::parse_json(json_text, &error) : std::nullopt;
+        if (!parsed) {
+            if (logger) {
+                logger->log(ARK_LOG_WARN, "BindingProfile",
+                            "Skipping invalid " + std::string(source_tag) + " profile " +
+                                std::string(label) + ": " + error);
+            }
+            return false;
+        }
+        if (!parsed->matches_target(platform, arch, build_id)) return false;
+
+        if (merge_embedded && match != embedded.end()) {
+            for (const auto& [name, symbol] : match->symbols) {
+                parsed->symbols.try_emplace(name, symbol);
+            }
+            for (const auto& [name, patch] : match->code_patches) {
+                parsed->code_patches.try_emplace(name, patch);
+            }
+            for (const auto& [name, slot] : match->vtable_slots) {
+                parsed->vtable_slots.try_emplace(name, slot);
+            }
+            for (const auto& [name, offset] : match->struct_offsets) {
+                parsed->struct_offsets.try_emplace(name, offset);
+            }
+            for (const auto& [name, rva] : match->data_rvas) {
+                parsed->data_rvas.try_emplace(name, rva);
+            }
+            for (const auto& [name, alias] : match->rtti_aliases) {
+                parsed->rtti_aliases.try_emplace(name, alias);
+            }
+            for (const auto& [name, symbol] : match->platform_symbols) {
+                parsed->platform_symbols.try_emplace(name, symbol);
+            }
+        }
+        parsed->source = std::string(source_tag);
+        res.profile = std::make_shared<const BindingProfile>(std::move(*parsed));
+        res.exact_build_match = true;
+        res.loaded_from_external = true;
+        res.loaded_path = std::string(label);
+        res.diagnostic = "Loaded " + std::string(source_tag) + " binding profile '" + res.profile->profile_id +
+                         "' from " + res.loaded_path;
+        if (logger) logger->log(ARK_LOG_INFO, "BindingProfile", res.diagnostic);
+        return true;
+    };
+
+    auto scan_profile_dir = [&](std::string_view dir_sv,
+                                std::string_view source_tag,
+                                bool merge_embedded) -> bool {
+        if (dir_sv.empty() || platform.empty() || arch.empty() || !is_build_id(build_id)) {
+            return false;
+        }
         std::error_code ec;
-        const fs::path dir(profiles_dir);
+        const fs::path dir(dir_sv);
         std::vector<fs::path> candidates;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code status_error;
-            if (it->is_regular_file(status_error) && it->path().filename().generic_string().ends_with(".profile.json")) {
+            if (it->is_regular_file(status_error) &&
+                it->path().filename().generic_string().ends_with(".profile.json")) {
                 candidates.push_back(it->path());
             }
         }
         std::sort(candidates.begin(), candidates.end());
-
         for (const auto& candidate : candidates) {
             const auto contents = read_file_text(candidate);
-            std::string error = "File is empty, unreadable, or exceeds 4 MiB";
-            auto parsed = contents ? BindingProfile::parse_json(*contents, &error) : std::nullopt;
-            if (!parsed) {
-                if (logger) {
-                    logger->log(ARK_LOG_WARN, "BindingProfile",
-                                "Skipping invalid external profile " + candidate.generic_string() + ": " + error);
-                }
-                continue;
+            if (try_parse_profile_blob(candidate.generic_string(),
+                                       contents ? std::string_view(*contents) : std::string_view{},
+                                       source_tag,
+                                       merge_embedded)) {
+                return true;
             }
-            if (!parsed->matches_target(platform, arch, build_id)) continue;
-
-            if (match != embedded.end()) {
-                for (const auto& [name, symbol] : match->symbols) {
-                    parsed->symbols.try_emplace(name, symbol);
-                }
-                for (const auto& [name, patch] : match->code_patches) {
-                    parsed->code_patches.try_emplace(name, patch);
-                }
-                for (const auto& [name, slot] : match->vtable_slots) {
-                    parsed->vtable_slots.try_emplace(name, slot);
-                }
-                for (const auto& [name, offset] : match->struct_offsets) {
-                    parsed->struct_offsets.try_emplace(name, offset);
-                }
-                for (const auto& [name, rva] : match->data_rvas) {
-                    parsed->data_rvas.try_emplace(name, rva);
-                }
-                for (const auto& [name, alias] : match->rtti_aliases) {
-                    parsed->rtti_aliases.try_emplace(name, alias);
-                }
-                for (const auto& [name, symbol] : match->platform_symbols) {
-                    parsed->platform_symbols.try_emplace(name, symbol);
-                }
-            }
-            parsed->source = "external";
-            res.profile = std::make_shared<const BindingProfile>(std::move(*parsed));
-            res.exact_build_match = true;
-            res.loaded_from_external = true;
-            res.loaded_path = candidate.generic_string();
-            res.diagnostic = "Loaded external binding profile '" + res.profile->profile_id +
-                             "' from " + res.loaded_path;
-            if (logger) logger->log(ARK_LOG_INFO, "BindingProfile", res.diagnostic);
-            return res;
         }
+        return false;
+    };
+
+    // 1. User/signed external override profiles in profiles_dir (highest priority)
+    if (scan_profile_dir(profiles_dir, "external", true)) {
+        return res;
     }
 
     // 2. Match embedded default profiles bundled at build time
@@ -815,7 +844,22 @@ ProfileLoadResult BindingProfileLoader::load_for_target(std::string_view platfor
         return res;
     }
 
-    // 3. No matching profile. Only independently relocated symbols can be added.
+    // 3. Patch-time bundled auto-adapted profiles (iOS Frameworks/ark_profiles, Android assets/ark_profiles)
+    if (scan_profile_dir(bundled_profiles_dir, "bundled", false)) {
+        return res;
+    }
+    if (bundled_profile_reader && !platform.empty() && !arch.empty() && is_build_id(build_id)) {
+        auto blobs = bundled_profile_reader();
+        std::sort(blobs.begin(), blobs.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        for (const auto& [label, json_text] : blobs) {
+            if (try_parse_profile_blob(label, json_text, "bundled", false)) {
+                return res;
+            }
+        }
+    }
+
+    // 4. No matching profile. Only independently relocated symbols can be added.
     auto fallback = std::make_shared<BindingProfile>();
     fallback->profile_id = "unmatched";
     fallback->platform = std::string(platform);
@@ -843,7 +887,7 @@ bool BindingProfileLoader::has_verified_profile(const BindingProfile* profile,
     }
     if (!profile) return false;
     const bool verified_source =
-        profile->source == "embedded" || profile->source == "external";
+        profile->source == "embedded" || profile->source == "external" || profile->source == "bundled";
     return verified_source && profile->build_id == build_id;
 }
 

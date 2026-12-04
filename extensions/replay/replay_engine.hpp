@@ -22,6 +22,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -270,10 +271,10 @@ private:
     void destroy_ghost_hud();
     void ensure_and_update_ghost_hud(const ArkGhostPaceSnapshot& pace);
 
-    bool save_replay(const ReplayData& data);
+    [[nodiscard]] bool save_replay_locked(const ReplayData& data);
     void load_pb_index_locked();
-    void save_pb_index_locked() const;
-    void update_pb_if_better_locked(const ReplaySummary& summary);
+    [[nodiscard]] bool save_pb_index_locked(const std::unordered_map<std::string, PbEntry>& index) const;
+    [[nodiscard]] bool update_pb_if_better_locked(const ReplaySummary& summary);
 
     ark::sdk::HostClient sdk_;
     ark::sdk::ScopedModApiExport api_export_;
@@ -304,6 +305,7 @@ private:
     bool recording_ = false;
     ReplayData active_rec_{};
     std::unordered_map<std::string, ReplayData> memory_replays_;
+    std::deque<std::string> pending_saves_;
     std::unordered_map<std::string, PbEntry> pb_index_;
 
     bool playback_active_ = false;

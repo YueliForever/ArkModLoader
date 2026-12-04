@@ -163,54 +163,33 @@ void RegistryService::set_host_profile(HostProfile profile) {
 }
 
 void RegistryService::add_host_capabilities(const std::vector<std::string>& capabilities) {
-    if (capabilities.empty()) return;
-    std::lock_guard lock(mutex_);
-    for (const auto& cap : capabilities) {
-        if (cap.empty()) continue;
-        if (std::ranges::find(host_profile_.supported_capabilities, cap) ==
-            host_profile_.supported_capabilities.end()) {
-            host_profile_.supported_capabilities.push_back(cap);
+    std::function<void()> refresh;
+    {
+        std::lock_guard lock(mutex_);
+        auto& registered = capability_snapshot_ ? registered_capabilities_ : host_profile_.supported_capabilities;
+        for (const auto& cap : capabilities) {
+            if (cap.empty() || std::ranges::find(registered, cap) != registered.end()) continue;
+            registered.push_back(cap);
+            if (capability_snapshot_) {
+                refresh = on_registration_changed_;
+            } else {
+                std::erase(host_profile_.degraded_capabilities, cap);
+            }
         }
-        std::erase(host_profile_.degraded_capabilities, cap);
     }
+    if (refresh) refresh();
 }
 
-void RegistryService::sync_capability_graph(const CapabilityGraph& graph,
-                                            const std::vector<std::string>& extra_active_capabilities) {
+void RegistryService::bind_capability_snapshot(std::shared_ptr<const CapabilitySnapshot> snapshot,
+                                               std::function<void()> on_registration_changed) {
     std::lock_guard lock(mutex_);
-    host_profile_.binding_enforcement_active = graph.binding_enforcement_active;
-    host_profile_.binding_coverage_ratio = graph.binding_coverage_ratio;
-    host_profile_.total_required_bindings = graph.total_required_bindings;
-    host_profile_.satisfied_required_bindings = graph.satisfied_required_bindings;
-    host_profile_.degraded_modules = graph.degraded_modules;
-    host_profile_.module_capabilities = graph.modules;
-    host_profile_.capability_statuses = graph.capability_statuses;
+    capability_snapshot_ = std::move(snapshot);
+    on_registration_changed_ = std::move(on_registration_changed);
+}
 
-    // Remove any capabilities marked degraded by the latest graph before adding newly active ones.
-    for (const auto& dcap : graph.degraded_capabilities) {
-        std::erase(host_profile_.supported_capabilities, dcap);
-    }
-    auto add_unique = [&](const std::string& cap) {
-        if (cap.empty()) return;
-        if (std::ranges::find(host_profile_.supported_capabilities, cap) ==
-            host_profile_.supported_capabilities.end()) {
-            host_profile_.supported_capabilities.push_back(cap);
-        }
-    };
-    for (const auto& cap : graph.active_capabilities) {
-        add_unique(cap);
-    }
-    for (const auto& cap : extra_active_capabilities) {
-        add_unique(cap);
-    }
-
-    host_profile_.degraded_capabilities.clear();
-    for (const auto& dcap : graph.degraded_capabilities) {
-        if (std::ranges::find(host_profile_.supported_capabilities, dcap) ==
-            host_profile_.supported_capabilities.end()) {
-            host_profile_.degraded_capabilities.push_back(dcap);
-        }
-    }
+std::vector<std::string> RegistryService::registered_host_capabilities() const {
+    std::lock_guard lock(mutex_);
+    return registered_capabilities_;
 }
 
 void RegistryService::set_sandbox_mode(ArkSandboxMode mode) {
@@ -232,12 +211,27 @@ void RegistryService::set_safe_mode(bool safe_mode) {
 
 HostProfile RegistryService::host_profile() const {
     std::lock_guard lock(mutex_);
-    return host_profile_;
+    auto profile = host_profile_;
+    if (const auto graph = capability_snapshot_ ? capability_snapshot_->load() : nullptr) {
+        profile.binding_enforcement_active = graph->binding_enforcement_active;
+        profile.binding_coverage_ratio = graph->binding_coverage_ratio;
+        profile.total_required_bindings = graph->total_required_bindings;
+        profile.satisfied_required_bindings = graph->satisfied_required_bindings;
+        profile.supported_capabilities = graph->active_capabilities;
+        profile.degraded_capabilities = graph->degraded_capabilities;
+        profile.degraded_modules = graph->degraded_modules;
+        profile.module_capabilities = graph->modules;
+        profile.capability_statuses = graph->capability_statuses;
+    }
+    return profile;
 }
 
 bool RegistryService::has_host_capability(std::string_view capability) const {
     if (capability.empty()) return false;
     std::lock_guard lock(mutex_);
+    if (const auto graph = capability_snapshot_ ? capability_snapshot_->load() : nullptr) {
+        return graph->has_capability(capability);
+    }
     return std::ranges::find(host_profile_.supported_capabilities, capability) !=
            host_profile_.supported_capabilities.end();
 }
@@ -245,6 +239,9 @@ bool RegistryService::has_host_capability(std::string_view capability) const {
 bool RegistryService::is_host_module_active(std::string_view module_id) const {
     if (module_id.empty()) return false;
     std::lock_guard lock(mutex_);
+    if (const auto graph = capability_snapshot_ ? capability_snapshot_->load() : nullptr) {
+        return graph->is_module_active(module_id);
+    }
     for (const auto& m : host_profile_.module_capabilities) {
         if (m.module_id == module_id) return m.is_active();
     }

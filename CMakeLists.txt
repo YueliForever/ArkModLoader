@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 1.3.1 LANGUAGES C CXX)
+project(ArkModLoader VERSION 1.4.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
 
 set(CMAKE_C_STANDARD 11)
@@ -14,6 +14,7 @@ option(ARK_BUILD_ARM64_EXEC_TEST "Build standalone AArch64 trampoline execution 
 option(ARK_EXT_PRESENTATION "Build first-party Live Art, Partners, Story/VN and World" ON)
 option(ARK_EXT_PLAY "Build first-party Modes and Replay" ON)
 option(ARK_EXT_OPS "Build first-party Diagnostics and Community Self-Updater" ON)
+option(ARK_MONOLITHIC_BUNDLE "Statically bundle selected first-party extensions into the loader" OFF)
 option(ARK_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer on Clang/GCC host builds" OFF)
 option(ARK_BUILD_FUZZERS "Build Clang libFuzzer targets for untrusted input parsers (ASan + UBSan)" OFF)
 
@@ -294,6 +295,7 @@ if (ANDROID)
     target_link_libraries(arkloader PRIVATE
         ark_runtime
         ark_loader
+        ark_data
         ark_mod_net
         ark_mod_platform_bridge
         log
@@ -311,18 +313,31 @@ if (ANDROID)
 endif()
 
 # -----------------------------------------------------------------------------
-# Standalone C-ABI First-Party Extensions (ZERO kernel/core/bindings headers)
+# First-Party C-ABI Extensions (ZERO kernel/core/bindings headers)
 # Compiled strictly against `ark_sdk_cpp` (`sdk/cpp/` + `sdk/c_api/`) ONLY on ALL platforms.
 # -----------------------------------------------------------------------------
-function(ark_add_standalone_extension target output_name)
-    add_library(${target} SHARED ${ARGN})
-    set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output_name}")
+function(ark_configure_extension_target target)
     target_link_libraries(${target} PRIVATE ark_sdk_cpp)
     target_compile_definitions(${target} PRIVATE ARK_LOADER_VERSION="${ARK_LOADER_VERSION_STRING}")
     if (MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /utf-8)
     else()
         target_compile_options(${target} PRIVATE -fvisibility=hidden -Wall -Wextra -Wpedantic)
+    endif()
+    ark_apply_sanitizers(${target})
+endfunction()
+
+# Host tests retain the standalone libraries so both C-ABI loading paths can be tested.
+set(ARK_HOST_EXTENSION_TESTS OFF)
+if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
+    set(ARK_HOST_EXTENSION_TESTS ON)
+endif()
+
+function(ark_add_standalone_extension target output_name extension_id group_enabled)
+    if (NOT ARK_MONOLITHIC_BUNDLE OR ARK_HOST_EXTENSION_TESTS)
+        add_library(${target} SHARED ${ARGN})
+        set_target_properties(${target} PROPERTIES OUTPUT_NAME "${output_name}")
+        ark_configure_extension_target(${target})
         if (ANDROID)
             target_link_options(${target} PRIVATE -Wl,-z,max-page-size=16384 -Wl,--exclude-libs,ALL)
         elseif (IOS)
@@ -339,7 +354,20 @@ function(ark_add_standalone_extension target output_name)
             )
         endif()
     endif()
-    ark_apply_sanitizers(${target})
+
+    if (ARK_MONOLITHIC_BUNDLE AND group_enabled)
+        set(bundle_target ${target}_bundled)
+        add_library(${bundle_target} STATIC ${ARGN})
+        set_target_properties(${bundle_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        ark_configure_extension_target(${bundle_target})
+        target_compile_definitions(${bundle_target} PRIVATE
+            ark_mod_min_api_version=ark_ext_${extension_id}_min_api_version
+            ark_mod_init=ark_ext_${extension_id}_init
+            ark_mod_shutdown=ark_ext_${extension_id}_shutdown
+        )
+        target_link_libraries(ark_runtime PRIVATE ${bundle_target})
+        set_property(GLOBAL APPEND PROPERTY ARK_BUNDLED_EXTENSION_IDS "${extension_id}")
+    endif()
 endfunction()
 
 if (IOS AND DEFINED ARK_IOS_CROSS_LD64_RULE)
@@ -347,50 +375,65 @@ if (IOS AND DEFINED ARK_IOS_CROSS_LD64_RULE)
     set(CMAKE_CXX_CREATE_SHARED_LIBRARY "${ARK_IOS_CROSS_LD64_RULE}")
 endif()
 
-if (((ANDROID OR IOS) AND ARK_EXT_PRESENTATION) OR (ARK_BUILD_TESTS AND NOT IOS))
-    ark_add_standalone_extension(ark_ext_live_art_plugin ark_live_art_ext
+if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PRESENTATION) OR ARK_HOST_EXTENSION_TESTS)
+    ark_add_standalone_extension(ark_ext_live_art_plugin ark_live_art_ext live_art ${ARK_EXT_PRESENTATION}
         extensions/live_art/plugin.cpp
         extensions/live_art/live_art_lua_bridge.cpp
     )
-    ark_add_standalone_extension(ark_ext_world_plugin ark_world_ext
+    ark_add_standalone_extension(ark_ext_world_plugin ark_world_ext world ${ARK_EXT_PRESENTATION}
         extensions/world/plugin.cpp
         extensions/world/world_lua_bridge.cpp
     )
-    ark_add_standalone_extension(ark_ext_partners_plugin ark_partners_ext
+    ark_add_standalone_extension(ark_ext_partners_plugin ark_partners_ext partners ${ARK_EXT_PRESENTATION}
         extensions/partners/plugin.cpp
         extensions/partners/partners_lua_bridge.cpp
     )
-    ark_add_standalone_extension(ark_ext_story_plugin ark_story_ext
+    ark_add_standalone_extension(ark_ext_story_plugin ark_story_ext story ${ARK_EXT_PRESENTATION}
         extensions/story/plugin.cpp
         extensions/story/story_native_extensions.cpp
         extensions/story/story_lua_bridge.cpp
     )
 endif()
 
-if (((ANDROID OR IOS) AND ARK_EXT_PLAY) OR (ARK_BUILD_TESTS AND NOT IOS))
-    ark_add_standalone_extension(ark_ext_modes_plugin ark_modes_ext
+if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_PLAY) OR ARK_HOST_EXTENSION_TESTS)
+    ark_add_standalone_extension(ark_ext_modes_plugin ark_modes_ext modes ${ARK_EXT_PLAY}
         extensions/modes/plugin.cpp
         extensions/modes/modes_lua_bridge.cpp
     )
-    ark_add_standalone_extension(ark_ext_replay_plugin ark_replay_ext
+    ark_add_standalone_extension(ark_ext_replay_plugin ark_replay_ext replay ${ARK_EXT_PLAY}
         extensions/replay/plugin.cpp
         extensions/replay/replay_lua_bridge.cpp
     )
 endif()
 
-if (((ANDROID OR IOS) AND ARK_EXT_OPS) OR (ARK_BUILD_TESTS AND NOT IOS))
-    ark_add_standalone_extension(ark_ext_diagnostics_plugin ark_diagnostics_ext
+if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_OPS) OR ARK_HOST_EXTENSION_TESTS)
+    ark_add_standalone_extension(ark_ext_diagnostics_plugin ark_diagnostics_ext diagnostics ${ARK_EXT_OPS}
         extensions/diagnostics/plugin.cpp
         extensions/diagnostics/diagnostics_lua_bridge.cpp
     )
-    ark_add_standalone_extension(ark_ext_updater_plugin ark_updater_ext
+    ark_add_standalone_extension(ark_ext_updater_plugin ark_updater_ext updater ${ARK_EXT_OPS}
         extensions/updater/plugin.cpp
         extensions/updater/updater_lua_bridge.cpp
     )
 endif()
 
+if (ARK_MONOLITHIC_BUNDLE)
+    get_property(ark_bundled_ids GLOBAL PROPERTY ARK_BUNDLED_EXTENSION_IDS)
+    list(LENGTH ark_bundled_ids ark_bundled_count)
+    set(ark_bundled_entries "")
+    foreach(extension_id IN LISTS ark_bundled_ids)
+        list(APPEND ark_bundled_entries "ARK_BUNDLED_EXTENSION(${extension_id})")
+    endforeach()
+    list(JOIN ark_bundled_entries " " ark_bundled_entries)
+    target_compile_definitions(ark_runtime PRIVATE
+        ARK_MONOLITHIC_BUNDLE=1
+        ARK_BUNDLED_EXTENSION_COUNT=${ark_bundled_count}
+        "ARK_BUNDLED_EXTENSIONS=${ark_bundled_entries}"
+    )
+endif()
+
 # -----------------------------------------------------------------------------
-# iOS Platform Target -> libarkloader.dylib (+ standalone libark_*_ext.dylib)
+# iOS Platform Target -> libarkloader.dylib (bundled or standalone extensions)
 # -----------------------------------------------------------------------------
 if (IOS)
     enable_language(OBJCXX)

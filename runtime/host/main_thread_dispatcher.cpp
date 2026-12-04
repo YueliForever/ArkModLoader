@@ -3,19 +3,67 @@
 #include <algorithm>
 #include <condition_variable>
 #include <exception>
+#include <iterator>
 #include <memory>
-#include <vector>
 
 namespace ark::runtime {
 
-MainThreadDispatcher::MainThreadDispatcher(size_t max_queue_size, core::ILogger* logger)
+MainThreadDispatcher::MainThreadDispatcher(size_t max_queue_size, core::ILogger* logger,
+                                           UnboundThreadPolicy unbound_policy)
     : max_queue_size_(max_queue_size == 0 ? 1 : max_queue_size),
-      logger_(logger) {}
+      logger_(logger), unbound_policy_(unbound_policy),
+      reserved_completions_(std::make_shared<std::atomic<size_t>>(0)) {}
+
+MainThreadDispatcher::CompletionSlot& MainThreadDispatcher::CompletionSlot::operator=(
+    CompletionSlot&& other) noexcept {
+    if (this != &other) {
+        if (counter_) counter_->fetch_sub(1, std::memory_order_relaxed);
+        counter_ = std::move(other.counter_);
+    }
+    return *this;
+}
+
+MainThreadDispatcher::CompletionSlot::~CompletionSlot() {
+    if (counter_) counter_->fetch_sub(1, std::memory_order_relaxed);
+}
+
+MainThreadDispatcher::CompletionSlot MainThreadDispatcher::reserve_completion() {
+    auto current = reserved_completions_->load(std::memory_order_relaxed);
+    while (current < kMaxReservedCompletions) {
+        if (reserved_completions_->compare_exchange_weak(current, current + 1,
+                                                        std::memory_order_relaxed)) {
+            return CompletionSlot(reserved_completions_);
+        }
+    }
+    return {};
+}
 
 uint64_t MainThreadDispatcher::post(std::function<void()> fn, std::string_view owner_mod_id) {
+    return post_task({}, std::move(fn), owner_mod_id);
+}
+
+uint64_t MainThreadDispatcher::post_completion(CompletionSlot slot, std::function<void()> fn,
+                                                std::string_view owner_mod_id) {
+    if (!slot) return 0;
+    return post_task(std::move(slot), std::move(fn), owner_mod_id);
+}
+
+uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void()> fn,
+                                        std::string_view owner_mod_id) {
     if (!fn) return 0;
     std::lock_guard lock(mutex_);
-    if (queue_.size() >= max_queue_size_) {
+    std::shared_ptr<std::atomic<ModGenerationId>> generation;
+    ModGenerationId generation_id = 0;
+    if (!owner_mod_id.empty()) {
+        const auto found = mod_generations_.find(std::string(owner_mod_id));
+        if (found != mod_generations_.end()) {
+            generation = found->second;
+            generation_id = generation->load(std::memory_order_relaxed);
+            if (generation_id == 0) return 0;
+        }
+    }
+    const bool full = queue_.size() >= max_queue_size_;
+    if (full && !slot) {
         ++dropped_total_;
         if (logger_) {
             logger_->log(ARK_LOG_WARN, "MainThread",
@@ -25,9 +73,31 @@ uint64_t MainThreadDispatcher::post(std::function<void()> fn, std::string_view o
         return 0;
     }
     const uint64_t id = next_id_++;
-    queue_.push_back(PendingTask{id, std::string(owner_mod_id), std::move(fn)});
+    auto& target = full ? deferred_completions_ : queue_;
+    target.emplace_back(id, owner_mod_id, std::move(fn), std::move(slot),
+                        std::move(generation), generation_id);
     ++posted_total_;
     return id;
+}
+
+void MainThreadDispatcher::begin_mod_generation(std::string_view owner_mod_id) {
+    if (owner_mod_id.empty()) return;
+    TaskList dropped;
+    std::lock_guard lock(mutex_);
+    auto& generation = mod_generations_[std::string(owner_mod_id)];
+    if (!generation) generation = std::make_shared<std::atomic<ModGenerationId>>(0);
+    generation->store(next_generation_++, std::memory_order_release);
+    (void)cancel_owner_locked(owner_mod_id, dropped);
+}
+
+size_t MainThreadDispatcher::end_mod_generation(std::string_view owner_mod_id) {
+    if (owner_mod_id.empty()) return 0;
+    TaskList dropped;
+    std::lock_guard lock(mutex_);
+    auto& generation = mod_generations_[std::string(owner_mod_id)];
+    if (generation) generation->store(0, std::memory_order_release);
+    else generation = std::make_shared<std::atomic<ModGenerationId>>(0);
+    return cancel_owner_locked(owner_mod_id, dropped);
 }
 
 void MainThreadDispatcher::bind_current_thread_as_main() noexcept {
@@ -56,7 +126,12 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
         if (out_error) *out_error = "Main-thread task callback is empty";
         return false;
     }
-    if (!has_main_thread() || is_main_thread()) {
+    if (!has_main_thread()) {
+        if (unbound_policy_ == UnboundThreadPolicy::RunInlineForTests) return fn(out_error);
+        if (out_error) *out_error = "Main/GL thread has not been bound";
+        return false;
+    }
+    if (is_main_thread()) {
         return fn(out_error);
     }
 
@@ -130,7 +205,7 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
     drop_guard.reset();
 
     if (task_id == 0) {
-        if (out_error) *out_error = "Main-thread task queue is full";
+        if (out_error) *out_error = "Main-thread task queue is full or the Mod is inactive";
         return false;
     }
 
@@ -156,102 +231,151 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
 
 bool MainThreadDispatcher::cancel(uint64_t task_id) {
     if (task_id == 0) return false;
-    PendingTask dropped;
-    bool removed = false;
-    {
-        std::lock_guard lock(mutex_);
-        const auto it = std::find_if(queue_.begin(), queue_.end(),
+    TaskList dropped;
+    std::lock_guard lock(mutex_);
+    for (auto* tasks : {&queue_, &ready_, &deferred_completions_}) {
+        const auto it = std::find_if(tasks->begin(), tasks->end(),
                                      [task_id](const PendingTask& t) { return t.id == task_id; });
-        if (it != queue_.end()) {
-            dropped = std::move(*it);
-            queue_.erase(it);
+        if (it != tasks->end()) {
+            dropped.splice(dropped.end(), *tasks, it);
             ++cancelled_total_;
-            removed = true;
+            refill_completions_locked();
+            return true;
         }
     }
-    return removed;
+    if (current_task_ && current_task_->id == task_id) {
+        auto pending = TaskState::Pending;
+        if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) {
+            ++cancelled_total_;
+            return true;
+        }
+    }
+    return false;
 }
 
 size_t MainThreadDispatcher::cancel_for_owner(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return 0;
-    std::vector<PendingTask> dropped;
-    {
-        std::lock_guard lock(mutex_);
-        for (auto it = queue_.begin(); it != queue_.end();) {
-            if (it->owner_mod_id == owner_mod_id) {
-                dropped.push_back(std::move(*it));
-                it = queue_.erase(it);
-            } else {
-                ++it;
+    TaskList dropped;
+    std::lock_guard lock(mutex_);
+    return cancel_owner_locked(owner_mod_id, dropped);
+}
+
+size_t MainThreadDispatcher::cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped) {
+    for (auto* tasks : {&queue_, &ready_, &deferred_completions_}) {
+        for (auto it = tasks->begin(); it != tasks->end();) {
+            const auto candidate = it++;
+            if (candidate->owner_mod_id == owner_mod_id) {
+                dropped.splice(dropped.end(), *tasks, candidate);
             }
         }
-        cancelled_total_ += dropped.size();
     }
-    return dropped.size();
+    size_t count = dropped.size();
+    if (current_task_ && current_task_->owner_mod_id == owner_mod_id) {
+        auto pending = TaskState::Pending;
+        if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) ++count;
+    }
+    refill_completions_locked();
+    cancelled_total_ += count;
+    return count;
+}
+
+void MainThreadDispatcher::refill_completions_locked() {
+    while (!deferred_completions_.empty() && queue_.size() < max_queue_size_) {
+        queue_.splice(queue_.end(), deferred_completions_, deferred_completions_.begin());
+    }
 }
 
 size_t MainThreadDispatcher::drain(size_t max_tasks) {
     bind_current_thread_as_main();
-    std::vector<PendingTask> batch;
+    if (!is_main_thread()) return 0;
     {
         std::lock_guard lock(mutex_);
-        if (queue_.empty()) return 0;
+        if (draining_ || queue_.empty()) return 0;
+        draining_ = true;
         const size_t count = (max_tasks == 0) ? queue_.size() : std::min(max_tasks, queue_.size());
-        batch.reserve(count);
-        for (size_t i = 0; i < count; ++i) {
-            batch.push_back(std::move(queue_.front()));
-            queue_.pop_front();
-        }
+        auto last = std::next(queue_.begin(), static_cast<TaskList::difference_type>(count));
+        ready_.splice(ready_.end(), queue_, queue_.begin(), last);
+        refill_completions_locked();
     }
 
+    size_t executed = 0;
     uint64_t caught = 0;
-    for (auto& task : batch) {
-        if (!task.fn) continue;
-        try {
-            task.fn();
-        } catch (const std::exception& ex) {
-            ++caught;
-            if (logger_) {
-                logger_->log(ARK_LOG_ERROR, "MainThread",
-                             "Unhandled exception in queued task #" + std::to_string(task.id) +
-                                 " (owner='" + task.owner_mod_id + "'): " + ex.what());
-            }
-        } catch (...) {
-            ++caught;
-            if (logger_) {
-                logger_->log(ARK_LOG_ERROR, "MainThread",
-                             "Unknown exception in queued task #" + std::to_string(task.id) +
-                                 " (owner='" + task.owner_mod_id + "')");
+    TaskList running;
+    for (;;) {
+        {
+            std::lock_guard lock(mutex_);
+            if (ready_.empty()) break;
+            running.splice(running.end(), ready_, ready_.begin());
+            current_task_ = &running.front();
+        }
+        auto& task = running.front();
+        auto pending = TaskState::Pending;
+        if ((!task.generation || task.generation->load(std::memory_order_acquire) == task.generation_id) &&
+            task.state.compare_exchange_strong(pending, TaskState::Running)) {
+            ++executed;
+            try {
+                task.fn();
+            } catch (const std::exception& ex) {
+                ++caught;
+                if (logger_) {
+                    logger_->log(ARK_LOG_ERROR, "MainThread",
+                                 "Unhandled exception in queued task #" + std::to_string(task.id) +
+                                     " (owner='" + task.owner_mod_id + "'): " + ex.what());
+                }
+            } catch (...) {
+                ++caught;
+                if (logger_) {
+                    logger_->log(ARK_LOG_ERROR, "MainThread",
+                                 "Unknown exception in queued task #" + std::to_string(task.id) +
+                                     " (owner='" + task.owner_mod_id + "')");
+                }
             }
         }
+        {
+            std::lock_guard lock(mutex_);
+            if (task.state.exchange(TaskState::Cancelled) == TaskState::Pending) {
+                ++cancelled_total_;
+            }
+            current_task_ = nullptr;
+        }
+        running.clear();
     }
 
     {
         std::lock_guard lock(mutex_);
-        executed_total_ += batch.size();
+        draining_ = false;
+        executed_total_ += executed;
         exceptions_caught_ += caught;
     }
-    return batch.size();
+    return executed;
 }
 
 void MainThreadDispatcher::clear() {
-    std::deque<PendingTask> dropped;
+    TaskList dropped;
     {
         std::lock_guard lock(mutex_);
-        cancelled_total_ += queue_.size();
-        dropped.swap(queue_);
+        dropped.splice(dropped.end(), queue_);
+        dropped.splice(dropped.end(), ready_);
+        dropped.splice(dropped.end(), deferred_completions_);
+        cancelled_total_ += dropped.size();
+        if (current_task_) {
+            auto pending = TaskState::Pending;
+            if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) {
+                ++cancelled_total_;
+            }
+        }
     }
 }
 
 size_t MainThreadDispatcher::pending_count() const {
     std::lock_guard lock(mutex_);
-    return queue_.size();
+    return queue_.size() + ready_.size() + deferred_completions_.size();
 }
 
 MainThreadTaskStats MainThreadDispatcher::stats() const {
     std::lock_guard lock(mutex_);
     return MainThreadTaskStats{
-        queue_.size(),
+        queue_.size() + ready_.size() + deferred_completions_.size(),
         posted_total_,
         executed_total_,
         cancelled_total_,

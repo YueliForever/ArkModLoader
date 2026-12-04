@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -139,6 +141,23 @@ struct CapabilityGraph {
     [[nodiscard]] bool is_capability_degraded(std::string_view cap) const noexcept {
         return std::ranges::find(degraded_capabilities, cap) != degraded_capabilities.end();
     }
+};
+
+class CapabilitySnapshot {
+public:
+    void publish(std::shared_ptr<const CapabilityGraph> graph) {
+        std::lock_guard lock(mutex_);
+        graph_ = std::move(graph);
+    }
+
+    [[nodiscard]] std::shared_ptr<const CapabilityGraph> load() const {
+        std::lock_guard lock(mutex_);
+        return graph_;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::shared_ptr<const CapabilityGraph> graph_;
 };
 
 } // namespace ark::runtime

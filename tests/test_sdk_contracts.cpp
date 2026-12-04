@@ -415,15 +415,14 @@ void test_declarative_bindings_and_module_self_registration() {
         open_calls = 0;
         gated_calls = 0;
 
-        // Verify compile-time default loader version matches 1.3.1-alpha
-        ARK_CHECK(std::string_view(ARK_LOADER_VERSION) == "1.3.1-alpha");
+        // The Lua default must match the version configured by the build.
         {
             LuaScriptHost default_ver_host(ScriptHostConfig{});
             lua_bind::register_root(default_ver_host);
             std::string ver_err;
-            ARK_CHECK(default_ver_host.execute_script("mod.ver_check", 10, R"LUA(
-                assert(ark.get_version() == "1.3.1-alpha")
-            )LUA", &ver_err));
+            ARK_CHECK(default_ver_host.execute_script(
+                "mod.ver_check", 10, "assert(ark.get_version() == \"" ARK_LOADER_VERSION "\")",
+                &ver_err));
         }
 
         ScriptHostConfig cfg;

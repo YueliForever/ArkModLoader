@@ -81,6 +81,21 @@ struct SliderSpec {
     Color4u8 thumb_color{245, 244, 255, 255};
 };
 
+struct SpriteAtlasFrame {
+    std::string mod_id;
+    std::string frame_name;
+    std::string virtual_plist;
+    std::string virtual_texture;
+    float atlas_width = 0.0f;
+    float atlas_height = 0.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+    float w = 0.0f;
+    float h = 0.0f;
+    float source_w = 0.0f;
+    float source_h = 0.0f;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Generation-Checked Scene/Node UI Bridge (`ui_bridge`).
  */
@@ -120,6 +135,19 @@ public:
                                         ArkNodeHandle parent,
                                         std::string_view texture_path,
                                         int z_order = 0) = 0;
+
+    virtual size_t register_mod_spritesheets(std::string_view mod_id, std::string_view asset_root) {
+        (void)mod_id;
+        (void)asset_root;
+        return 0;
+    }
+    virtual void unregister_mod_spritesheets(std::string_view mod_id) { (void)mod_id; }
+    [[nodiscard]] virtual std::optional<SpriteAtlasFrame> find_sprite_frame(
+        std::string_view frame_name, std::string_view mod_id = {}) const {
+        (void)frame_name;
+        (void)mod_id;
+        return std::nullopt;
+    }
     virtual ArkNodeHandle load_csb(std::string_view mod_id,
                                    ArkNodeHandle parent,
                                    std::string_view csb_path,

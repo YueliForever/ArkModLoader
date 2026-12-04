@@ -22,13 +22,25 @@ import re
 import shutil
 import struct
 import sys
+import tempfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 DEFAULT_AML_BUNDLE_ID = "gem.arc.aml"
+IPA_BUNDLED_PROFILES_SUBDIR = "Frameworks/ark_profiles"
+FIRST_PARTY_EXTENSION_DYLIBS = frozenset(
+    f"libark_{name}_ext.dylib"
+    for name in ("live_art", "world", "partners", "story", "modes", "replay", "diagnostics", "updater")
+)
 _BUNDLE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$")
+
+
+def is_monolithic_loader_dir(loader_dylib: Path) -> bool:
+    """Return True when only libarkloader.dylib is present (no sibling standalone first-party extension .dylibs)."""
+    parent = loader_dylib.parent
+    return not any((parent / name).is_file() for name in FIRST_PARTY_EXTENSION_DYLIBS)
 
 
 def is_valid_ios_bundle_id(bundle_id: str) -> bool:
@@ -744,20 +756,21 @@ class StaticBridgePlan:
     imm_targets: List[StaticImmSpec] = field(default_factory=list)
 
 
-def load_static_bridge_plan_from_profile(
-    profile_path: Path,
+def load_static_bridge_plan_from_profile_dict(
+    prof: Dict[str, Any],
+    *,
+    label: str = "<memory>",
     inline_symbols: Sequence[str] = STATIC_BRIDGE_INLINE_SYMBOLS,
 ) -> StaticBridgePlan:
-    prof = json.loads(profile_path.read_text(encoding="utf-8"))
     if not str(prof.get("platform", "")).startswith("ios"):
-        raise ValueError(f"Profile {profile_path} is not an iOS profile (platform={prof.get('platform')!r})")
+        raise ValueError(f"Profile {label} is not an iOS profile (platform={prof.get('platform')!r})")
 
     symbols = prof.get("symbols", {})
     code_patches = prof.get("code_patches", {})
     data_rvas = prof.get("data_rvas", {})
 
     plan = StaticBridgePlan(
-        profile_id=str(prof.get("profile_id", profile_path.stem)),
+        profile_id=str(prof.get("profile_id", label)),
         expected_uuid=str(prof.get("build_id", "")).lower(),
     )
 
@@ -816,6 +829,47 @@ def load_static_bridge_plan_from_profile(
     plan.gate_targets.sort(key=lambda s: s.target_rva)
     plan.imm_targets.sort(key=lambda s: s.target_rva)
     return plan
+
+
+def load_static_bridge_plan_from_profile(
+    profile_path: Path,
+    inline_symbols: Sequence[str] = STATIC_BRIDGE_INLINE_SYMBOLS,
+) -> StaticBridgePlan:
+    prof = json.loads(profile_path.read_text(encoding="utf-8"))
+    return load_static_bridge_plan_from_profile_dict(
+        prof,
+        label=profile_path.stem,
+        inline_symbols=inline_symbols,
+    )
+
+
+def _auto_adapt_ios_macho(
+    macho_bytes: bytes,
+    *,
+    exec_name: str = "Arc-mobile",
+    game_version: str = "",
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
+) -> Any:
+    """Invoke tools/upgrade_game_version.py's in-memory auto-adapt engine on a decrypted Mach-O."""
+    tools_dir = str(Path(__file__).resolve().parents[1])
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import upgrade_game_version
+
+    with tempfile.TemporaryDirectory(prefix="ark_ios_adapt_") as tmp_str:
+        target_bin = Path(tmp_str) / (exec_name or "Arc-mobile")
+        target_bin.write_bytes(macho_bytes)
+        return upgrade_game_version.auto_adapt_binary(
+            target_bin,
+            base_profile_path=base_profile_path,
+            old_binary=base_binary_path,
+            profiles_dir=profiles_dir,
+            game_version=game_version,
+            use_function_evidence=True,
+            check_exact_match=False,
+        )
 
 
 def find_ios_profile_for_uuid(uuid_hex: str, profiles_dir: Optional[Path] = None) -> Optional[Path]:
@@ -1337,7 +1391,7 @@ def inject_dylib_into_macho(
             if linkedit_cmd_idx is not None:
                 seg_cmd, seg_blob = cmds[linkedit_cmd_idx]
                 seg_mut = bytearray(seg_blob)
-                vmaddr, vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", seg_mut, 24)
+                _vmaddr, _vmsize, fileoff, filesize = struct.unpack_from("<QQQQ", seg_mut, 24)
                 if fileoff <= sig_off <= fileoff + filesize:
                     new_filesize = sig_off - fileoff
                     new_vmsize = _align_up(max(new_filesize, 1), ARM64_PAGE_SIZE)
@@ -1418,6 +1472,12 @@ def inspect_ipa(ipa_path: Path) -> Dict[str, object]:
             for zi in zf.infolist()
             if zi.filename.startswith(fw_prefix) and zi.filename.endswith(".dylib")
         )
+        prof_prefix = f"{app_dir}/{IPA_BUNDLED_PROFILES_SUBDIR}/"
+        bundled_profiles = sorted(
+            zi.filename[len(prof_prefix) :]
+            for zi in zf.infolist()
+            if zi.filename.startswith(prof_prefix) and zi.filename.endswith(".profile.json")
+        )
         has_sig_dir = any(name.startswith(f"{app_dir}/_CodeSignature/") for name in zf.namelist())
         has_sc_info = any(name.startswith(f"{app_dir}/SC_Info/") for name in zf.namelist())
 
@@ -1438,6 +1498,7 @@ def inspect_ipa(ipa_path: Path) -> Dict[str, object]:
             "rpaths": macho.rpaths,
             "injected_dylibs": [d for d in macho.load_dylibs if "@rpath/" in d or "ark" in d.lower()],
             "frameworks_dylibs": frameworks,
+            "bundled_profiles": bundled_profiles,
             "has_code_signature": macho.has_code_signature or has_sig_dir,
             "has_sc_info": has_sc_info,
             "header_free_bytes": macho.header_free_bytes,
@@ -1474,6 +1535,8 @@ def cmd_inspect_ipa(ipa_path: Path) -> int:
     print(f"  LC_RPATH           : {info['rpaths']}")
     print(f"  @rpath/Ark Dylibs  : {info['injected_dylibs']}")
     print(f"  Frameworks/*.dylib : {info['frameworks_dylibs']}")
+    if info.get("bundled_profiles"):
+        print(f"  Bundled Profiles   : {info['bundled_profiles']}")
     sb = info.get("static_bridge", {})
     if isinstance(sb, dict) and sb.get("present"):
         print(
@@ -1506,6 +1569,13 @@ def _write_exec_entry(zout: zipfile.ZipFile, arcname: str, data: bytes, compress
     zout.writestr(zi, data)
 
 
+def _write_file_entry(zout: zipfile.ZipFile, arcname: str, data: bytes, compress_type: int) -> None:
+    zi = zipfile.ZipInfo(arcname)
+    zi.compress_type = compress_type
+    zi.external_attr = (0o100644 << 16)
+    zout.writestr(zi, data)
+
+
 def cmd_patch_ipa(
     ipa_path: Path,
     loader_dylib: Path,
@@ -1518,6 +1588,10 @@ def cmd_patch_ipa(
     enable_static_bridge: bool = True,
     bundle_id: Optional[str] = None,
     keep_bundle_id: bool = False,
+    auto_adapt: bool = False,
+    base_profile_path: Optional[Path] = None,
+    base_binary_path: Optional[Path] = None,
+    profiles_dir: Optional[Path] = None,
 ) -> int:
     if not ipa_path.is_file():
         print(f"[ERROR] Input IPA not found: {ipa_path}", file=sys.stderr)
@@ -1525,13 +1599,39 @@ def cmd_patch_ipa(
     if profile_path is not None and not profile_path.is_file():
         print(f"[ERROR] Binding profile not found: {profile_path}", file=sys.stderr)
         return 1
+    if base_profile_path is not None and not base_profile_path.is_file():
+        print(f"[ERROR] Base profile not found: {base_profile_path}", file=sys.stderr)
+        return 1
+    if base_binary_path is not None and not base_binary_path.is_file():
+        print(f"[ERROR] Base binary not found: {base_binary_path}", file=sys.stderr)
+        return 1
     if keep_bundle_id and bundle_id:
         print("[ERROR] Cannot combine --keep-bundle-id with --bundle-id", file=sys.stderr)
         return 1
     if not verify_loader_macho(loader_dylib, verbose=True):
         print("[ERROR] Loader .dylib verification failed; aborting IPA patch", file=sys.stderr)
         return 1
+
+    monolithic_mode = is_monolithic_loader_dir(loader_dylib)
+    effective_extra_dylibs: List[Path] = []
+    skipped_monolithic: List[str] = []
     for ext in extra_dylibs:
+        if monolithic_mode and not ext.is_file() and ext.name in FIRST_PARTY_EXTENSION_DYLIBS:
+            skipped_monolithic.append(ext.name)
+            continue
+        effective_extra_dylibs.append(ext)
+    if skipped_monolithic:
+        print(
+            f"[MONOLITHIC] Single-binary {loader_dylib.name} detected; "
+            f"skipping {len(skipped_monolithic)} standalone first-party extension .dylib(s)"
+        )
+    elif monolithic_mode and not effective_extra_dylibs:
+        print(
+            f"[MONOLITHIC] Single-binary {loader_dylib.name} mode; "
+            "injecting loader only into Frameworks/"
+        )
+
+    for ext in effective_extra_dylibs:
         if not verify_extension_macho(ext, verbose=True):
             print(f"[ERROR] Extension .dylib verification failed ({ext}); aborting IPA patch", file=sys.stderr)
             return 1
@@ -1568,30 +1668,69 @@ def cmd_patch_ipa(
             )
             print(f"[MACHO] Injected {install_name} into {exec_arc} ({len(orig_macho):,} -> {len(patched_macho):,} B)")
 
+            # Resolve built-in / explicit profile or run patch-time --auto-adapt on unknown UUID
+            macho_meta = inspect_macho(patched_macho)
+            resolved_profile = profile_path or find_ios_profile_for_uuid(
+                macho_meta.uuid, profiles_dir=profiles_dir
+            )
+            inject_extra_bytes: Dict[str, bytes] = {}
+            adapted_profile_dict: Optional[Dict[str, Any]] = None
+            adapted_profile_label = ""
+
+            if resolved_profile is None and auto_adapt:
+                adapted = _auto_adapt_ios_macho(
+                    orig_macho,
+                    exec_name=exec_name,
+                    game_version=str(plist.get("CFBundleShortVersionString", "")),
+                    base_profile_path=base_profile_path,
+                    base_binary_path=base_binary_path,
+                    profiles_dir=profiles_dir,
+                )
+                adapted_profile_dict = adapted.profile
+                adapted_profile_label = adapted.profile_filename
+                prof_arc = f"{app_dir}/{IPA_BUNDLED_PROFILES_SUBDIR}/{adapted.profile_filename}"
+                inject_extra_bytes[prof_arc] = (
+                    json.dumps(adapted.profile, indent=2, ensure_ascii=False) + "\n"
+                ).encode("utf-8")
+                print(
+                    f"[AUTO-ADAPT] Generated {adapted.profile_filename} for unknown iOS UUID {macho_meta.uuid} "
+                    f"(base={adapted.base_profile_id}, relocated={adapted.relocated_symbols}/{adapted.total_symbols}, "
+                    f"disabled={adapted.disabled_symbols}, slots={adapted.recovered_vtable_slots}, "
+                    f"offsets={adapted.recovered_struct_offsets}, code_patches={adapted.verified_code_patches})"
+                )
+
             # Optionally emit AOT Static Bridge (__ARK_TEXT RX + __ARK_DATA RW) for full W^X-safe feature parity
             if enable_static_bridge:
-                macho_meta = inspect_macho(patched_macho)
-                resolved_profile = profile_path or find_ios_profile_for_uuid(macho_meta.uuid)
+                plan: Optional[StaticBridgePlan] = None
+                plan_label = ""
                 if resolved_profile is not None:
                     plan = load_static_bridge_plan_from_profile(resolved_profile)
+                    plan_label = resolved_profile.name
+                elif adapted_profile_dict is not None:
+                    plan = load_static_bridge_plan_from_profile_dict(
+                        adapted_profile_dict, label=adapted_profile_label
+                    )
+                    plan_label = f"{adapted_profile_label} (auto-adapted)"
+
+                if plan is not None:
                     if plan.inline_targets or plan.gate_targets or plan.imm_targets:
                         before_len = len(patched_macho)
                         patched_macho, sb_info = inject_static_bridge_into_macho(patched_macho, plan)
                         print(
-                            f"[BRIDGE] Emitted AOT static bridge from {resolved_profile.name} "
+                            f"[BRIDGE] Emitted AOT static bridge from {plan_label} "
                             f"({before_len:,} -> {len(patched_macho):,} B): "
                             f"inline={sb_info.inline_count}, gates={sb_info.gate_count}, imm={sb_info.imm_count}, "
                             f"__ARK_TEXT={sb_info.text_vmsize:,}B RX, __ARK_DATA={sb_info.data_vmsize:,}B RW"
                         )
                     else:
                         print(
-                            f"[BRIDGE] Profile {resolved_profile.name} defines no static-bridge sites; "
+                            f"[BRIDGE] Profile {plan_label} defines no static-bridge sites; "
                             "keeping VTable-only mode"
                         )
                 else:
                     print(
                         f"[WARN] No iOS binding profile matching UUID {macho_meta.uuid}; "
-                        "emitting VTable-only IPA (pass --profile <path> to enable AOT static bridge)"
+                        "emitting VTable-only IPA (pass --auto-adapt or --profile <path> to enable AOT static bridge)"
                     )
 
             # Rewrite CFBundleIdentifier (default: gem.arc.aml / gem.arc.aml.cn) and ensure Files app sharing
@@ -1645,7 +1784,7 @@ def cmd_patch_ipa(
 
             fw_prefix = f"{app_dir}/Frameworks/"
             inject_dylibs: Dict[str, Path] = {f"{fw_prefix}{loader_dylib.name}": loader_dylib}
-            for ext in extra_dylibs:
+            for ext in effective_extra_dylibs:
                 inject_dylibs[f"{fw_prefix}{ext.name}"] = ext
 
             stripped_count = 0
@@ -1672,7 +1811,7 @@ def cmd_patch_ipa(
                     ):
                         stripped_count += 1
                         continue
-                    if fn in inject_dylibs:
+                    if fn in inject_dylibs or fn in inject_extra_bytes:
                         continue
                     if fn == exec_arc:
                         _write_exec_entry(zout, exec_arc, patched_macho, zipfile.ZIP_DEFLATED)
@@ -1694,6 +1833,10 @@ def cmd_patch_ipa(
                 for arc_name, host_path in inject_dylibs.items():
                     _write_exec_entry(zout, arc_name, host_path.read_bytes(), zipfile.ZIP_DEFLATED)
                     print(f"[INJECT] {arc_name} <- {host_path} ({host_path.stat().st_size:,} B)")
+
+                for arc_name, raw_bytes in sorted(inject_extra_bytes.items()):
+                    _write_file_entry(zout, arc_name, raw_bytes, zipfile.ZIP_DEFLATED)
+                    print(f"[INJECT] {arc_name} <- auto-adapted profile ({len(raw_bytes):,} B)")
 
         if out_ipa.exists():
             out_ipa.unlink()

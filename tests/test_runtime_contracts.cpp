@@ -373,6 +373,24 @@ void test_runtime_host_dispatcher_and_community_net() {
         p1.join();
         p2.join();
         ARK_CHECK(mt_q.drain(0) == 80 && counter.load() == 80);
+
+        MainThreadDispatcher reload_queue;
+        std::vector<int> reload_trace;
+        reload_queue.begin_mod_generation("mod.reload");
+        ARK_CHECK(reload_queue.post([&] {
+            ARK_CHECK(reload_queue.end_mod_generation("mod.reload") == 2);
+            ARK_CHECK(reload_queue.post([&] { reload_trace.push_back(-1); }, "mod.reload") == 0);
+            reload_queue.begin_mod_generation("mod.reload");
+            ARK_CHECK(reload_queue.post([&] { reload_trace.push_back(2); }, "mod.reload") != 0);
+        }, "mod.manager") != 0);
+        ARK_CHECK(reload_queue.post([&] { reload_trace.push_back(-2); }, "mod.reload") != 0);
+        ARK_CHECK(reload_queue.post([&] { reload_trace.push_back(-3); }, "mod.reload") != 0);
+        ARK_CHECK(reload_queue.post([&] { reload_trace.push_back(1); }, "mod.other") != 0);
+        ARK_CHECK(reload_queue.drain(0) == 2);
+        ARK_CHECK(reload_trace == std::vector<int>({1}));
+        ARK_CHECK(reload_queue.drain(0) == 1);
+        ARK_CHECK(reload_trace == std::vector<int>({1, 2}));
+        ARK_CHECK(reload_queue.stats().cancelled_total == 2);
     }
 
     // --- 3. Network Community Mode + OnlineSyncIsolator + Hook Priority + Lua ark.net.* ---
@@ -712,6 +730,17 @@ void test_main_thread_consolidation_and_cycle_breaking() {
     // 1. MainThreadDispatcher::post_and_wait() cross-thread execution, timeout cancel & immediate clear wakeup
     {
         MainThreadDispatcher dispatcher;
+        bool ran_unbound = false;
+        std::string unbound_error;
+        const auto unbound_task = [&](std::string*) { ran_unbound = true; return true; };
+        ARK_CHECK(!dispatcher.post_and_wait(unbound_task, std::chrono::milliseconds(5), {}, &unbound_error));
+        ARK_CHECK(!ran_unbound && unbound_error.find("not been bound") != std::string::npos);
+        ARK_CHECK(dispatcher.pending_count() == 0);
+
+        MainThreadDispatcher inline_tests(1, nullptr, MainThreadDispatcher::UnboundThreadPolicy::RunInlineForTests);
+        ARK_CHECK(inline_tests.post_and_wait(unbound_task));
+        ARK_CHECK(ran_unbound && !inline_tests.has_main_thread());
+
         dispatcher.bind_current_thread_as_main();
         ARK_CHECK(dispatcher.has_main_thread());
         ARK_CHECK(dispatcher.is_main_thread());
@@ -841,6 +870,38 @@ void test_main_thread_consolidation_and_cycle_breaking() {
         ARK_CHECK(!beta_called);
         ARK_CHECK(net_cb_thread == std::this_thread::get_id());
         ARK_CHECK(net_body == "url=https://community.example.org/api/ping");
+
+        MainThreadDispatcher busy(1);
+        NetService crowded_net(net_cfg.string(), [](const std::string&, const NetRequest&) {
+            return NetResponse{202, "queued completion", ""};
+        }, &busy);
+        bool ran_filler = false;
+        ARK_CHECK(busy.post([&] { ran_filler = true; }) != 0);
+        unsigned completions = 0;
+        ARK_CHECK(crowded_net.submit("mod.alpha", NetRequest{"api", "GET", "/busy", ""}, net_err,
+            [&](uint64_t, const NetResponse& resp) {
+                ARK_CHECK(busy.is_main_thread());
+                ARK_CHECK(resp.status == 202 && resp.body == "queued completion");
+                ++completions;
+            }) != 0);
+        for (int i = 0; i < 200 && busy.pending_count() < 2; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(busy.pending_count() == 2 && completions == 0);
+        ARK_CHECK(busy.drain() == 1 && ran_filler && completions == 0);
+        ARK_CHECK(busy.drain() == 1 && completions == 1);
+        ARK_CHECK(busy.drain() == 0);
+
+        crowded_net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        const NetRequest cancel_mock{"api", "GET", "/cancel-busy", ""};
+        ARK_CHECK(crowded_net.register_mock("mod.alpha", cancel_mock, NetResponse{200, "mock", ""}, net_err));
+        ARK_CHECK(busy.post([] {}) != 0);
+        const auto cancel_id = crowded_net.submit("mod.alpha", cancel_mock, net_err,
+            [&](uint64_t, const NetResponse&) { ++completions; });
+        ARK_CHECK(cancel_id != 0 && busy.pending_count() == 2);
+        ARK_CHECK(crowded_net.cancel_request("mod.alpha", cancel_id));
+        ARK_CHECK(busy.drain() == 1 && completions == 1);
+        ARK_CHECK(busy.pending_count() == 0);
 
         // Lua ark.net.request(req, cb) also routes through MainThreadDispatcher!
         net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);

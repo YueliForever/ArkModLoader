@@ -4,16 +4,21 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <functional>
+#include <list>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 
 #include "ark/core/hal.hpp"
 
 namespace ark::runtime {
+
+using ModGenerationId = uint64_t;
 
 struct MainThreadTaskStats {
     size_t pending = 0;
@@ -44,9 +49,30 @@ class MainThreadDispatcher {
 public:
     static constexpr size_t kDefaultMaxQueueSize = 4096;
     static constexpr size_t kDefaultDrainBudget = 256;
+    static constexpr size_t kMaxReservedCompletions = 256;
+
+    enum class UnboundThreadPolicy { Reject, RunInlineForTests };
+
+    class CompletionSlot {
+    public:
+        CompletionSlot() = default;
+        CompletionSlot(const CompletionSlot&) = delete;
+        CompletionSlot& operator=(const CompletionSlot&) = delete;
+        CompletionSlot(CompletionSlot&&) noexcept = default;
+        CompletionSlot& operator=(CompletionSlot&& other) noexcept;
+        ~CompletionSlot();
+        [[nodiscard]] explicit operator bool() const noexcept { return bool(counter_); }
+
+    private:
+        friend class MainThreadDispatcher;
+        explicit CompletionSlot(std::shared_ptr<std::atomic<size_t>> counter)
+            : counter_(std::move(counter)) {}
+        std::shared_ptr<std::atomic<size_t>> counter_;
+    };
 
     explicit MainThreadDispatcher(size_t max_queue_size = kDefaultMaxQueueSize,
-                                  core::ILogger* logger = nullptr);
+                                  core::ILogger* logger = nullptr,
+                                  UnboundThreadPolicy unbound_policy = UnboundThreadPolicy::Reject);
 
     MainThreadDispatcher(const MainThreadDispatcher&) = delete;
     MainThreadDispatcher& operator=(const MainThreadDispatcher&) = delete;
@@ -57,12 +83,21 @@ public:
      */
     uint64_t post(std::function<void()> fn, std::string_view owner_mod_id = {});
 
+    /* Reserve bounded terminal delivery capacity before accepting an async request. */
+    [[nodiscard]] CompletionSlot reserve_completion();
+    /* Full queues defer reserved completions until the next drain frees space. */
+    uint64_t post_completion(CompletionSlot slot, std::function<void()> fn,
+                             std::string_view owner_mod_id = {});
+
+    void begin_mod_generation(std::string_view owner_mod_id);
+    size_t end_mod_generation(std::string_view owner_mod_id);
+
     /**
      * Executes `fn` synchronously on the main/GL thread:
-     *  - If no main thread has been bound yet (e.g., single-threaded host tests before first drain)
-     *    OR the caller is already on the main/GL thread, executes `fn` inline immediately.
-     *  - Otherwise posts `fn` onto this dispatcher and waits up to `timeout` for completion,
-     *    cancelling the queued task on timeout and waking immediately if the dispatcher clears.
+     *  - Executes inline on the bound thread. Before binding, rejects the callback unless
+     *    RunInlineForTests was explicitly selected.
+     *  - Otherwise posts the callback and waits up to `timeout` for it to start. Once it
+     *    starts, waits for it to finish so referenced caller state remains alive.
      */
     bool post_and_wait(std::function<bool(std::string*)> fn,
                        std::chrono::milliseconds timeout = std::chrono::seconds(10),
@@ -78,7 +113,7 @@ public:
     [[nodiscard]] bool is_main_thread() const noexcept;
 
     /**
-     * Cancels a queued task by ID if it has not yet been dequeued for execution.
+     * Cancels a queued task by ID until it begins execution, including within a drain batch.
      */
     bool cancel(uint64_t task_id);
 
@@ -103,18 +138,44 @@ public:
     [[nodiscard]] MainThreadTaskStats stats() const;
 
 private:
+    enum class TaskState { Pending, Running, Cancelled };
     struct PendingTask {
-        uint64_t id = 0;
+        PendingTask(uint64_t task_id, std::string_view owner, std::function<void()> callback,
+                    CompletionSlot completion,
+                    std::shared_ptr<std::atomic<ModGenerationId>> current_generation,
+                    ModGenerationId generation_id)
+            : id(task_id), owner_mod_id(owner), fn(std::move(callback)),
+              completion_slot(std::move(completion)),
+              generation(std::move(current_generation)), generation_id(generation_id) {}
+
+        uint64_t id;
         std::string owner_mod_id;
         std::function<void()> fn;
+        CompletionSlot completion_slot;
+        std::shared_ptr<std::atomic<ModGenerationId>> generation;
+        ModGenerationId generation_id;
+        std::atomic<TaskState> state{TaskState::Pending};
     };
+
+    using TaskList = std::list<PendingTask>;
+    uint64_t post_task(CompletionSlot slot, std::function<void()> fn, std::string_view owner_mod_id);
+    size_t cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped);
+    void refill_completions_locked();
 
     size_t max_queue_size_ = kDefaultMaxQueueSize;
     core::ILogger* logger_ = nullptr;
+    UnboundThreadPolicy unbound_policy_;
     std::atomic<bool> main_thread_known_{false};
     std::thread::id main_thread_id_{};
     mutable std::mutex mutex_;
-    std::deque<PendingTask> queue_;
+    TaskList queue_;
+    TaskList ready_;
+    TaskList deferred_completions_;
+    PendingTask* current_task_ = nullptr;
+    bool draining_ = false;
+    std::unordered_map<std::string, std::shared_ptr<std::atomic<ModGenerationId>>> mod_generations_;
+    ModGenerationId next_generation_ = 1;
+    std::shared_ptr<std::atomic<size_t>> reserved_completions_;
     uint64_t next_id_ = 1;
     uint64_t posted_total_ = 0;
     uint64_t executed_total_ = 0;

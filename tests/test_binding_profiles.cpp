@@ -33,6 +33,7 @@
 #include "ark_abi_assertions.h"
 #include "ark_api.h"
 #include "ark_gameplay_api.h"
+#include "data/zip_archive.hpp"
 #include "ark_input_pipeline_api.h"
 #include "ark_live_art_api.h"
 #include "ark_modes_api.h"
@@ -1291,6 +1292,29 @@ void test_binding_coverage_capability_degradation() {
         ARK_CHECK(!rs_api->registry_is_module_active("timing"));
         ARK_CHECK(!rs_api->registry_is_module_active("chart_pipeline"));
         ARK_CHECK(!rs_api->registry_is_module_active("m96_spy"));
+
+        auto* registry = host.module_registry().service<IRegistryPort>();
+        ARK_CHECK(registry);
+        ARK_CHECK(registry->host_profile().supported_capabilities == summary.capability_graph.active_capabilities);
+        const auto* world_play = summary.capability_graph.find_capability("world_play");
+        ARK_CHECK(world_play && world_play->active == rs_api->registry_has_capability("world_play"));
+
+        // A capability can disappear entirely between module graph rebuilds.
+        for (int phase = 0; phase < 3; ++phase) {
+            const bool available = phase != 1;
+            ModuleCapabilityStatus probe;
+            probe.module_id = "test.snapshot_provider";
+            if (available) probe.active_capabilities.emplace_back("snapshot_probe");
+            host.module_registry().record_external_capability_node(std::move(probe));
+            registry->add_host_capabilities({"snapshot_refresh_" + std::to_string(phase)});
+
+            const auto updated = host.summary();
+            const auto profile = registry->host_profile();
+            ARK_CHECK(updated.has_capability("snapshot_probe") == available);
+            ARK_CHECK(rs_api->registry_has_capability("snapshot_probe") == available);
+            ARK_CHECK(profile.supported_capabilities == updated.capability_graph.active_capabilities);
+            ARK_CHECK((updated.capability_graph.find_capability("snapshot_probe") != nullptr) == available);
+        }
 
         size_t sat = 0, tot = 0;
         const double cov = rs_api->registry_get_binding_coverage(&sat, &tot);
@@ -2821,6 +2845,162 @@ void test_ios_static_bridge_table_and_parity() {
     }
 }
 
+void test_bundled_auto_adapt_profiles_and_apk_zip_reader() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const fs::path root = fs::temp_directory_path() / "ark_test_bundled_auto_adapt_profiles";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    const fs::path user_dir = root / "user_profiles";
+    const fs::path bundled_dir = root / "Frameworks" / "ark_profiles";
+    fs::create_directories(user_dir, ec);
+    fs::create_directories(bundled_dir, ec);
+
+    const std::string bid = "abcdef0123456789abcdef0123456789abcdef01";
+    const std::string bundled_json = R"JSON({
+        "schema_version": 2,
+        "profile_id": "auto-abcdef01",
+        "platform": "ios-arm64",
+        "arch": "arm64",
+        "build_id": "abcdef0123456789abcdef0123456789abcdef01",
+        "game_version": "7.9.0",
+        "symbols": {
+            "GameScene::init": { "rva": "0x12340", "bytes": "ff 83 00 d1 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa" },
+            "Unverified::fn": { "disabled": true }
+        },
+        "vtable_slots": { "CocosNodeSlots.GetTag": 11 },
+        "struct_offsets": { "CocosNodeOffsets.Tag": 360 }
+    })JSON";
+    {
+        std::ofstream ofs(bundled_dir / "auto-abcdef01.profile.json", std::ios::binary);
+        ofs << bundled_json;
+    }
+
+    // 1. Directory-backed bundled profile (iOS Frameworks/ark_profiles) loads when no user/embedded profile matches
+    {
+        const auto res = BindingProfileLoader::load_for_target(
+            "ios-arm64", "arm64", bid, user_dir.generic_string(), nullptr, nullptr,
+            bundled_dir.generic_string());
+        ARK_CHECK(res.exact_build_match);
+        ARK_CHECK(res.profile && res.profile->profile_id == "auto-abcdef01");
+        ARK_CHECK(res.profile->source == "bundled");
+        ARK_CHECK(BindingProfileLoader::has_verified_profile(res.profile.get(), bid));
+        const auto* ok_sym = res.profile->find_symbol("GameScene::init");
+        const auto* dis_sym = res.profile->find_symbol("Unverified::fn");
+        ARK_CHECK(ok_sym && !ok_sym->disabled && ok_sym->rva == 0x12340u);
+        ARK_CHECK(dis_sym && dis_sym->disabled);
+        ARK_CHECK(res.profile->struct_offset("CocosNodeOffsets.Tag", 0u) == 360u);
+    }
+
+    // 2. ZIP-backed bundled profile reader (Android APK assets/ark_profiles/auto-*.profile.json)
+    {
+        auto write_stored_zip = [](const fs::path& zip_path,
+                                   const std::vector<std::pair<std::string, std::string>>& entries) {
+            std::string out;
+            auto put16 = [&](uint16_t v) {
+                out.push_back(static_cast<char>(v & 0xFFu));
+                out.push_back(static_cast<char>((v >> 8) & 0xFFu));
+            };
+            auto put32 = [&](uint32_t v) {
+                for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xFFu));
+            };
+            std::vector<uint32_t> offsets;
+            std::vector<uint32_t> crcs;
+            for (const auto& [name, data] : entries) {
+                offsets.push_back(static_cast<uint32_t>(out.size()));
+                const uint32_t crc = crc32_compute(reinterpret_cast<const uint8_t*>(data.data()), data.size());
+                crcs.push_back(crc);
+                put32(0x04034B50u);
+                put16(20u); put16(0u); put16(0u); put16(0u); put16(0u);
+                put32(crc);
+                put32(static_cast<uint32_t>(data.size()));
+                put32(static_cast<uint32_t>(data.size()));
+                put16(static_cast<uint16_t>(name.size()));
+                put16(0u);
+                out.append(name);
+                out.append(data);
+            }
+            const uint32_t cd_off = static_cast<uint32_t>(out.size());
+            for (size_t i = 0; i < entries.size(); ++i) {
+                const auto& [name, data] = entries[i];
+                put32(0x02014B50u);
+                put16(20u); put16(20u); put16(0u); put16(0u); put16(0u); put16(0u);
+                put32(crcs[i]);
+                put32(static_cast<uint32_t>(data.size()));
+                put32(static_cast<uint32_t>(data.size()));
+                put16(static_cast<uint16_t>(name.size()));
+                put16(0u); put16(0u); put16(0u); put16(0u);
+                put32(0u);
+                put32(offsets[i]);
+                out.append(name);
+            }
+            const uint32_t cd_sz = static_cast<uint32_t>(out.size()) - cd_off;
+            put32(0x06054B50u);
+            put16(0u); put16(0u);
+            put16(static_cast<uint16_t>(entries.size()));
+            put16(static_cast<uint16_t>(entries.size()));
+            put32(cd_sz);
+            put32(cd_off);
+            put16(0u);
+            std::ofstream ofs(zip_path, std::ios::binary | std::ios::trunc);
+            ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+        };
+
+        const std::string android_bid = "fedcba9876543210fedcba9876543210fedcba98";
+        const std::string apk_json = R"JSON({
+            "schema_version": 2,
+            "profile_id": "auto-fedcba98",
+            "platform": "android-arm64",
+            "arch": "arm64-v8a",
+            "build_id": "fedcba9876543210fedcba9876543210fedcba98",
+            "symbols": { "GameScene::init": { "rva": "0x24680", "bytes": "ff 83 00 d1 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa" } }
+        })JSON";
+        const fs::path apk_path = root / "patched.apk";
+        write_stored_zip(apk_path, {
+            {"assets/ark_profiles/auto-fedcba98.profile.json", apk_json},
+            {"assets/other.txt", "ignored"},
+        });
+
+        const auto reader = [&]() {
+            return SecureZipExtractor::read_matching_entries(
+                apk_path.generic_string(), "assets/ark_profiles/", ".profile.json");
+        };
+        const auto res = BindingProfileLoader::load_for_target(
+            "android-arm64", "arm64-v8a", android_bid, user_dir.generic_string(), nullptr, nullptr, {}, reader);
+        ARK_CHECK(res.exact_build_match);
+        ARK_CHECK(res.profile && res.profile->profile_id == "auto-fedcba98");
+        ARK_CHECK(res.profile->source == "bundled");
+        ARK_CHECK(res.loaded_path == "assets/ark_profiles/auto-fedcba98.profile.json");
+    }
+
+    // 3. User/signed external override profile takes priority over bundled profile for the same build_id
+    {
+        const std::string user_override = R"JSON({
+            "schema_version": 2,
+            "profile_id": "user-reviewed-abcdef01",
+            "platform": "ios-arm64",
+            "arch": "arm64",
+            "build_id": "abcdef0123456789abcdef0123456789abcdef01",
+            "symbols": { "GameScene::init": { "rva": "0x99990", "bytes": "ff 83 00 d1 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa" } }
+        })JSON";
+        std::ofstream ofs(user_dir / "user-abcdef01.profile.json", std::ios::binary);
+        ofs << user_override;
+        ofs.close();
+
+        const auto res = BindingProfileLoader::load_for_target(
+            "ios-arm64", "arm64", bid, user_dir.generic_string(), nullptr, nullptr,
+            bundled_dir.generic_string());
+        ARK_CHECK(res.exact_build_match);
+        ARK_CHECK(res.profile && res.profile->profile_id == "user-reviewed-abcdef01");
+        ARK_CHECK(res.profile->source == "external");
+        ARK_CHECK(res.profile->find_symbol("GameScene::init")->rva == 0x99990u);
+    }
+
+    fs::remove_all(root, ec);
+}
+
 ARK_REGISTER_TEST(binding_profiles, test_runtime_binding_profile_loader);
 ARK_REGISTER_TEST(binding_profiles, test_platform_binding_boundary);
 ARK_REGISTER_TEST(binding_profiles, test_typed_native_views_and_profile_driven_layout);
@@ -2833,5 +3013,6 @@ ARK_REGISTER_TEST(binding_profiles, test_vcall_preferred_native_views_over_raw_o
 ARK_REGISTER_TEST(binding_profiles, test_gameplay_capability_granular_degradation);
 ARK_REGISTER_TEST(binding_profiles, test_ios_non_unique_rtti_and_embedded_profiles);
 ARK_REGISTER_TEST(binding_profiles, test_ios_static_bridge_table_and_parity);
+ARK_REGISTER_TEST(binding_profiles, test_bundled_auto_adapt_profiles_and_apk_zip_reader);
 
 } // namespace ark::tests

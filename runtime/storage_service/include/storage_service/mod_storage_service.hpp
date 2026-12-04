@@ -65,13 +65,15 @@ public:
     [[nodiscard]] std::string file_path_for(std::string_view mod_id) const;
 
 private:
+    enum class LoadState { Unloaded, Loaded, Failed };
+
     struct ModBucket {
-        bool loaded = false;
+        LoadState state = LoadState::Unloaded;
         bool dirty = false;
         std::unordered_map<std::string, std::string> entries;
     };
 
-    void ensure_loaded_locked(const std::string& mod_id, ModBucket& bucket) const;
+    [[nodiscard]] bool ensure_loaded_locked(const std::string& mod_id, ModBucket& bucket) const;
     bool flush_bucket_locked(const std::string& mod_id, ModBucket& bucket) const;
 
     std::string root_;

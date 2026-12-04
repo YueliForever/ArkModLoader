@@ -3,11 +3,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "ark/core/hal.hpp"
@@ -104,9 +106,11 @@ public:
     [[nodiscard]] virtual const BindingProfile* baseline_profile() const = 0;
 };
 
+using BundledProfileReader = std::function<std::vector<std::pair<std::string, std::string>>()>;
+
 /**
  * Loads the active BindingProfile for a target `IBinaryImage` from external hot-update JSON
- * files (preferred) or an injected `IProfileSource` (e.g. `ark_arcaea_bindings`).
+ * files (preferred), compile-time embedded profiles, or patch-time bundled auto-adapt profiles.
  * Unmatched Android ARM64 images can generate a draft in the profiles directory.
  */
 class BindingProfileLoader {
@@ -154,14 +158,18 @@ public:
                                             std::string_view profiles_dir = {},
                                             ILogger* logger = nullptr,
                                             const RttiResolver* rtti = nullptr,
-                                            const IProfileSource* source = nullptr);
+                                            const IProfileSource* source = nullptr,
+                                            std::string_view bundled_profiles_dir = {},
+                                            const BundledProfileReader& bundled_profile_reader = {});
 
     static ProfileLoadResult load_for_target(std::string_view platform,
                                              std::string_view arch,
                                              std::string_view build_id,
                                              std::string_view profiles_dir = {},
                                              ILogger* logger = nullptr,
-                                             const IProfileSource* source = nullptr);
+                                             const IProfileSource* source = nullptr,
+                                             std::string_view bundled_profiles_dir = {},
+                                             const BundledProfileReader& bundled_profile_reader = {});
 };
 
 } // namespace ark::core

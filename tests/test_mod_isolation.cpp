@@ -983,6 +983,104 @@ void test_unified_versioned_atomic_persistence() {
     fs::remove_all(tmp, ec);
 }
 
+void test_mod_storage_preserves_unreadable_documents() {
+    using namespace ark::runtime;
+    using namespace ark::runtime::data;
+    namespace fs = std::filesystem;
+
+    const auto root = fs::temp_directory_path() / "ark_storage_preserves_documents";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    ModStorageService storage(root.generic_string());
+    const auto payload = ark::core::json::parse(R"({"key":"original"})");
+    ARK_CHECK(payload.has_value());
+    const auto future = root / "future.dat";
+    const auto corrupt = root / "corrupt.dat";
+    ARK_CHECK(save_versioned_document(future, "mod_storage.future", 2, *payload));
+    ARK_CHECK(save_versioned_document(corrupt, "mod_storage.corrupt", 1, *payload));
+    std::string corrupt_bytes;
+    ARK_CHECK(read_file_bytes(corrupt, corrupt_bytes));
+    const auto pos = corrupt_bytes.find("original");
+    ARK_CHECK(pos != std::string::npos);
+    corrupt_bytes[pos] = 'O';
+    ARK_CHECK(atomic_write_file(corrupt, corrupt_bytes));
+
+    for (const std::string_view id : {"future", "corrupt"}) {
+        const auto path = storage.file_path_for(id);
+        std::string original;
+        ARK_CHECK(read_file_bytes(path, original));
+        ARK_CHECK(!storage.save_mod(id));
+        ARK_CHECK(!storage.load_mod(id));
+        ARK_CHECK(!storage.get_string(id, "key"));
+        ARK_CHECK(!storage.set_string(id, "key", "replacement"));
+        ARK_CHECK(!storage.save_mod(id));
+        ARK_CHECK(storage.save_all());
+        std::string after;
+        ARK_CHECK(read_file_bytes(path, after));
+        ARK_CHECK(after == original);
+    }
+
+    const auto unreadable = root / "unreadable.dat";
+    ARK_CHECK(atomic_write_file(unreadable / "keep.txt", "keep"));
+    const auto document = load_versioned_document(unreadable, "mod_storage.unreadable", 1);
+    ARK_CHECK(document.status == DocumentLoadStatus::IoError);
+    ARK_CHECK(!storage.load_mod("unreadable"));
+    ARK_CHECK(!storage.set_string("unreadable", "key", "replacement"));
+    ARK_CHECK(!storage.save_mod("unreadable"));
+    ARK_CHECK(fs::is_regular_file(unreadable / "keep.txt"));
+
+    const auto legacy = root / "legacy.dat";
+    ARK_CHECK(atomic_write_file(legacy, "key=legacy\\nvalue\r\n"));
+    ARK_CHECK(storage.load_mod("legacy"));
+    ARK_CHECK(storage.get_string("legacy", "key") == "legacy\nvalue");
+    ARK_CHECK(storage.save_mod("legacy"));
+    ARK_CHECK(load_versioned_document(legacy, "mod_storage.legacy", 1).ok());
+    ARK_CHECK(storage.load_mod("new"));
+    ARK_CHECK(storage.set_string("new", "key", "created"));
+    ARK_CHECK(storage.save_all());
+    ModStorageService reopened(root.generic_string());
+    ARK_CHECK(reopened.get_string("new", "key") == "created");
+
+    ARK_CHECK(storage.clear_mod("future"));
+    ARK_CHECK(storage.load_mod("future"));
+    ARK_CHECK(storage.list_entries("future").empty());
+    fs::remove_all(root, ec);
+}
+
+void test_mod_storage_private_file_commit() {
+    using namespace ark::runtime;
+    namespace fs = std::filesystem;
+
+    const auto root = fs::temp_directory_path() / "ark_storage_private_file_commit";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    ModStorageService storage(root.generic_string());
+    constexpr auto owner = "demo.storage";
+    constexpr auto filename = "state.bin";
+    ARK_CHECK(storage.write_file(owner, filename, "old"));
+    ARK_CHECK(storage.write_file(owner, filename, "new"));
+    ARK_CHECK(storage.read_file(owner, filename) == "new");
+
+    ARK_CHECK(storage.write_file(owner, "directory/keep.txt", "keep"));
+    std::string error;
+    ARK_CHECK(!storage.write_file(owner, "directory", "discard", &error));
+    ARK_CHECK(!error.empty());
+    ARK_CHECK(storage.read_file(owner, "directory/keep.txt") == "keep");
+
+    const std::string first(256 * 1024, 'a');
+    const std::string second(256 * 1024, 'b');
+    bool first_written = false;
+    bool second_written = false;
+    std::thread first_writer([&] { first_written = storage.write_file(owner, filename, first); });
+    std::thread second_writer([&] { second_written = storage.write_file(owner, filename, second); });
+    first_writer.join();
+    second_writer.join();
+    ARK_CHECK(first_written && second_written);
+    const auto saved = storage.read_file(owner, filename);
+    ARK_CHECK(saved == first || saved == second);
+    fs::remove_all(root, ec);
+}
+
 void test_per_mod_resource_accounting_and_crash_attribution() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -1592,6 +1690,8 @@ ARK_REGISTER_TEST(mod_isolation, test_lua_per_mod_env_readonly_ark_and_upvalue_i
 ARK_REGISTER_TEST(mod_isolation, test_single_mod_hot_reload_and_vm_memory_guard);
 ARK_REGISTER_TEST(mod_isolation, test_manifest_v2_and_permission_consent);
 ARK_REGISTER_TEST(mod_isolation, test_unified_versioned_atomic_persistence);
+ARK_REGISTER_TEST(mod_isolation, test_mod_storage_preserves_unreadable_documents);
+ARK_REGISTER_TEST(mod_isolation, test_mod_storage_private_file_commit);
 ARK_REGISTER_TEST(mod_isolation, test_per_mod_resource_accounting_and_crash_attribution);
 ARK_REGISTER_TEST(mod_isolation, test_lua_script_host_component_decomposition);
 ARK_REGISTER_TEST(mod_isolation, test_fine_grained_sandbox_policy_and_server_detection);

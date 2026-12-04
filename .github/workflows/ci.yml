@@ -216,7 +216,7 @@ jobs:
           "$QEMU_BIN" ./build/arm64-exec/arm64_trampoline_exec_test
 
   ios-arm64-compile:
-    name: iOS arm64 (AppleClang + UIKit/Foundation + 8 Extensions + verify-loader)
+    name: iOS arm64 (AppleClang + Monolithic and Standalone Extensions + verify-loader)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -225,15 +225,21 @@ jobs:
       - name: Install Ninja
         run: brew install ninja
 
-      - name: Configure & build iOS arm64 libarkloader.dylib + 8 extensions (CODE_SIGNING_ALLOWED=NO)
+      - name: Build and verify the default monolithic iOS loader
         run: |
           cmake --preset ios-arm64 -DPython3_EXECUTABLE="$(which python3)"
           cmake --build --preset ios-arm64
-
-      - name: Verify iOS arm64 Mach-O loader & all 8 standalone extensions
-        run: |
           file build/ios-arm64/libarkloader.dylib
           python3 tools/patcher/ark_patcher.py verify-loader build/ios-arm64/libarkloader.dylib
           for ext in live_art world partners story modes replay diagnostics updater; do
-            python3 tools/patcher/ark_patcher.py verify-extension "build/ios-arm64/libark_${ext}_ext.dylib"
+            test ! -e "build/ios-arm64/libark_${ext}_ext.dylib"
+          done
+
+      - name: Build and verify the iOS loader and 8 standalone extensions
+        run: |
+          cmake --preset ios-arm64 -B build/ios-arm64-standalone -DARK_MONOLITHIC_BUNDLE=OFF -DPython3_EXECUTABLE="$(which python3)"
+          cmake --build build/ios-arm64-standalone
+          python3 tools/patcher/ark_patcher.py verify-loader build/ios-arm64-standalone/libarkloader.dylib
+          for ext in live_art world partners story modes replay diagnostics updater; do
+            python3 tools/patcher/ark_patcher.py verify-extension "build/ios-arm64-standalone/libark_${ext}_ext.dylib"
           done

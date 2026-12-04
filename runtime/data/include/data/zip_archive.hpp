@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace ark::runtime {
 
@@ -44,6 +46,14 @@ public:
     [[nodiscard]] static ZipArchiveResult extract(const std::string& zip_path,
                                                   const std::string& dest_dir,
                                                   const ZipExtractOptions& opts = {});
+
+    /* Read small bounded text/JSON entries matching prefix+suffix directly into memory (e.g. APK assets/ark_profiles). */
+    [[nodiscard]] static std::vector<std::pair<std::string, std::string>> read_matching_entries(
+        const std::string& zip_path,
+        std::string_view prefix,
+        std::string_view suffix,
+        size_t max_entry_bytes = 4u * 1024u * 1024u,
+        size_t max_entries = 64u);
 };
 
 } // namespace ark::runtime

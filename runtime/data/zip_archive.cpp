@@ -382,4 +382,46 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
     return res;
 }
 
+std::vector<std::pair<std::string, std::string>> SecureZipExtractor::read_matching_entries(
+    const std::string& zip_path,
+    std::string_view prefix,
+    std::string_view suffix,
+    size_t max_entry_bytes,
+    size_t max_entries) {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (zip_path.empty() || max_entry_bytes == 0 || max_entries == 0) return out;
+
+    std::error_code ec;
+    const uint64_t fsize = fs::file_size(fs::path(zip_path), ec);
+    if (ec || fsize < 22u) return out;
+
+    std::ifstream ifs(zip_path, std::ios::binary);
+    if (!ifs.is_open()) return out;
+
+    StreamReadContext read_ctx{&ifs, fsize};
+    mz_zip_archive zip{};
+    zip.m_pRead = &mz_ifstream_read;
+    zip.m_pIO_opaque = &read_ctx;
+    if (!mz_zip_reader_init(&zip, fsize, 0)) return out;
+    MzReaderGuard guard{&zip};
+
+    const mz_uint num_files = mz_zip_reader_get_num_files(&zip);
+    for (mz_uint i = 0; i < num_files && out.size() < max_entries; ++i) {
+        mz_zip_archive_file_stat st{};
+        if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
+        if (st.m_is_directory || st.m_uncomp_size == 0 || st.m_uncomp_size > max_entry_bytes) continue;
+        const std::string_view name(st.m_filename);
+        if (!prefix.empty() && !name.starts_with(prefix)) continue;
+        if (!suffix.empty() && !name.ends_with(suffix)) continue;
+        if (!is_safe_relative_entry_path(name)) continue;
+
+        std::string content(static_cast<size_t>(st.m_uncomp_size), '\0');
+        if (!mz_zip_reader_extract_to_mem(&zip, i, content.data(), content.size(), 0)) continue;
+        out.emplace_back(std::string(name), std::move(content));
+    }
+    std::sort(out.begin(), out.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    return out;
+}
+
 } // namespace ark::runtime
