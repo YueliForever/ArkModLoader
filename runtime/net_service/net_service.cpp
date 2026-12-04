@@ -1275,6 +1275,10 @@ void NetService::worker_loop() {
                     dispatch_progress_to_main_thread(req_id, owner_copy, cb_copy, cancel_flag, rx, total);
                 };
             }
+            const bool stream_to_disk = !job.request.download_path.empty();
+            if (stream_to_disk) {
+                job.request.max_body_bytes = download_limit(job.request.max_body_bytes);
+            }
             try {
                 response = transport_(job.target_url, job.request);
             } catch (...) {
@@ -1283,7 +1287,13 @@ void NetService::worker_loop() {
 
             // Fallback disk finalization when a host/mock transport returned body bytes in memory
             // for a download_path request (Android transport streams directly and sets downloaded_path).
-            if (!job.request.download_path.empty() && response.downloaded_path.empty() &&
+            if (stream_to_disk && response.downloaded_path.empty() &&
+                response.body.size() > job.request.max_body_bytes && response.error.empty() &&
+                response.status >= 200 && response.status < 300) {
+                response.error = "HTTP download exceeds size limit";
+                response.body.clear();
+            }
+            if (stream_to_disk && response.downloaded_path.empty() &&
                 response.error.empty() && response.status >= 200 && response.status < 300) {
                 const std::filesystem::path dst_path(job.request.download_path);
                 const std::filesystem::path tmp_path(job.request.download_path + ".ark_tmp");

@@ -48,6 +48,7 @@ ArkModLoader 在 **`ops`（网络运维）扩展组** 中提供两个**完全可
     2. 本机直接从 `NSBundle.mainBundle.bundlePath` 流式打包生成全新未签名 `.ipa`：替换 `Frameworks/libark*.dylib`、剥离旧 `_CodeSignature/` 与主程序 Mach-O `LC_CODE_SIGNATURE`、保留主程序 `0100755` 可执行权限、从 `ALTBundleIdentifier` 还原原始 `CFBundleIdentifier`、标记 `NSURLIsExcludedFromBackupKey = YES`（避免占用 iCloud 备份）。
     3. 按用户选择的交接模式唤起安装器：默认 `share`（系统分享面板，零权限、最稳妥，可直接“分享到 SideStore / AltStore / TrollStore / Feather / ESign”），也支持 `sidestore` / `altstore` / `trollstore`（通过本机回环 `127.0.0.1` 临时 HTTP + `beginBackgroundTask` 唤起 URL Scheme，失败自动回退至分享面板）及 `export_only`（仅导出到“文件”App）。
     4. 若目标更新需要更高版本的 AOT 静态桥接段而当前已安装母包尚未注入，客户端会提前提示用户在 PC 端用 `ark_patcher.py patch-ipa` 重新制作母包。
+- **下载大小上限**：流式下载单个产物最多 128 MiB。发布清单中的产物大小超过上限时，更新器会在下载前提示。清单和签名使用各自的小文件读取限制。
 - **Fail-Closed 安全校验**：
   - 清单文件 `release-manifest.json` 必须附带独立签名文件 `release-manifest.json.sig`（128 位十六进制 RFC 8032 Ed25519 签名，域分离前缀 `ARK-RELEASE-MANIFEST-V1\n`），验签失败即刻拒绝。
   - 内置 `version_code` 防降级保护（默认拒绝回退旧版本，仅允许显式传入 `allow_downgrade = true`）。
@@ -187,30 +188,34 @@ python tools/release_packager.py keygen `
 
 ### 第二步：构建并生成带签名的发布清单
 
-先编译 Android / iOS 目标（以及 Bridge DEX），再用 `release_packager.py build` 一键扫描产物、计算 SHA-256、检查合规白名单并生成签名：
+先编译 Android / iOS 目标，再准备发布目录。Android 的 `RelWithDebInfo` 构建可能超过 128 MiB。用 Android NDK 的 `llvm-strip --strip-debug` 生成发布用副本，并保留带符号的构建产物以便调试。将本次发布需要的 Android 动态库放入 `build/release-android`，再生成签名清单。
 
 ```powershell
-# 1. 编译含自更新能力的 Bridge DEX（如果发布 Android 端）
+# 准备 Android 发布用加载器。llvm-strip 可使用 NDK 中的完整路径。
+New-Item -ItemType Directory -Force build/release-android | Out-Null
+llvm-strip --strip-debug -o build/release-android/libarkloader.so build/android-arm64/libarkloader.so
+
+# 1. 编译含自更新能力的 Bridge DEX（如果发布需要更新 DEX 的 Android 母包）
 python tools/patcher/ark_patcher.py build-bridge-dex --with-updater --out build/ark_platform_bridge.dex
 
 # 2. 打包发布清单与 Ed25519 签名（--copy-artifacts 会把全部可发布文件复制到 dist/artifacts/）
 python tools/release_packager.py build `
-  --version 2.6.3-alpha `
+  --version 2.6.4-alpha `
   --channel beta `
-  --notes "修复 A–B 原地循环的 Arc 透明度" `
-  --base-url https://releases.example.org/v2.6.3-alpha `
-  --android-build-dir build/android-arm64 `
+  --notes "修复社区更新的流式下载上限" `
+  --base-url https://releases.example.org/v2.6.4-alpha `
+  --android-build-dir build/release-android `
   --ios-build-dir build/ios-arm64-cross `
   --bridge-dex build/ark_platform_bridge.dex `
-  --out-dir ./dist/v2.6.3-alpha `
+  --out-dir ./dist/v2.6.4-alpha `
   --key ./release_keys/community-release-v1.priv.json `
   --copy-artifacts
 
 # 3. 本地自检清单签名与所有产物 SHA-256
 python tools/release_packager.py verify `
-  ./dist/v2.6.3-alpha/release-manifest.json `
+  ./dist/v2.6.4-alpha/release-manifest.json `
   --pubkey ./release_keys/community-release-v1.pub.json `
-  --artifacts-dir ./dist/v2.6.3-alpha/artifacts
+  --artifacts-dir ./dist/v2.6.4-alpha/artifacts
 ```
 
 仅更新加载器内核时，将本次发布的加载器文件单独放进传给 `--android-build-dir` 或 `--ios-build-dir` 的目录。已有社区自更新能力的 Android 母包继续使用现有 Bridge DEX，生成清单时省略 `--bridge-dex`。
@@ -219,21 +224,22 @@ python tools/release_packager.py verify `
 `tools/release_packager.py` 会自动拒绝以下内容：
 - 任何专有游戏文件（`libcocos2dcpp.so`、`Arc-mobile`、`*.apk`、`*.ipa`、`*.obb`）
 - 任何指向 `*.lowiro.com` 或非 HTTPS 的远程 URL
+- 大于 128 MiB 的单个产物
 :::
 
 ### 第三步：部署静态更新源（二选一）
 
 #### 方案 A：GitHub Releases（零成本推荐）
 
-1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v2.6.3-alpha` 重新执行 `build`。
-2. 创建 Tag `v2.6.3-alpha` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v2.6.3-alpha/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
+1. 将 `--base-url` 设为 `https://github.com/<owner>/<repo>/releases/download/v2.6.4-alpha` 重新执行 `build`。
+2. 创建 Tag `v2.6.4-alpha` 的 GitHub Release，上传 `release-manifest.json`、`release-manifest.json.sig` 以及 `dist/v2.6.4-alpha/artifacts/` 下的全部 `.so` / `.dylib` / `.dex` / `.amod`。
 3. 将 Alpha 测试标为预发布。客户端 `manifest_url` 使用该 Tag 下的清单地址。
-   `https://github.com/<owner>/<repo>/releases/download/v2.6.3-alpha/release-manifest.json`
+   `https://github.com/<owner>/<repo>/releases/download/v2.6.4-alpha/release-manifest.json`
    GitHub 的 `latest` 路径只选择正式发布。
 
 #### 方案 B：自托管 Nginx / Caddy / 对象存储（R2 / S3 / OSS）
 
-将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v2.6.3-alpha/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
+将 `release-manifest.json`、`release-manifest.json.sig` 与 `artifacts/*` 上传至静态站点目录 `/var/www/ark-releases/v2.6.4-alpha/`，同时保留软链 `/var/www/ark-releases/latest/` 指向最新版本。
 
 Nginx 参考配置：
 

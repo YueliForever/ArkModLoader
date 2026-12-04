@@ -37,7 +37,7 @@ struct NetRequest {
     uint32_t connect_timeout_ms = 10000;
     uint32_t read_timeout_ms = 30000;
     uint32_t total_timeout_ms = 120000;
-    size_t max_body_bytes = 16u << 20; /* 16 MiB default for in-memory responses */
+    size_t max_body_bytes = 0;         /* Zero selects the transport default for memory or disk. */
     std::string download_path;         /* Non-empty: stream body directly to disk via atomic rename */
     std::string expected_sha256;       /* Optional lowercase hex SHA-256 verification for downloads */
     std::function<void(uint64_t bytes_received, int64_t total_bytes)> on_progress;

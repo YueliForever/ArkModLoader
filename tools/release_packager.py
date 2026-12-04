@@ -50,6 +50,7 @@ from amod_packager import (  # noqa: E402
 
 RELEASE_SIG_DOMAIN = b"ARK-RELEASE-MANIFEST-V1\n"
 MANIFEST_SCHEMA = 1
+MAX_ARTIFACT_BYTES = 128 << 20
 
 FORBIDDEN_FILENAMES = {
     "libcocos2dcpp.so",
@@ -197,6 +198,8 @@ def validate_manifest_doc(doc: Any) -> List[str]:
             errors.append(f"artifacts[{idx}] invalid 64-hex sha256")
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             errors.append(f"artifacts[{idx}] invalid non-negative integer size")
+        elif size > MAX_ARTIFACT_BYTES:
+            errors.append(f"artifacts[{idx}] ({aid}): {size} bytes exceeds the 128 MiB download limit")
         if layer in ("native_apk", "native_ipa"):
             if not isinstance(tpath, str) or not tpath or ".." in tpath:
                 errors.append(f"artifacts[{idx}] native layer requires safe target_path (got {tpath!r})")
@@ -487,6 +490,10 @@ def run_self_test() -> int:
         doc = json.loads(manifest_path.read_text(encoding="utf-8"))
         assert doc["version_code"] == 10201
         assert len(doc["artifacts"]) == 7
+        doc["artifacts"][0]["size"] = MAX_ARTIFACT_BYTES
+        assert not validate_manifest_doc(doc), "An artifact exactly at the download limit must be accepted"
+        doc["artifacts"][0]["size"] += 1
+        assert any("exceeds the 128 MiB download limit" in error for error in validate_manifest_doc(doc))
 
         # Tamper test
         tampered = root / "tampered.json"

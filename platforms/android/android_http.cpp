@@ -357,9 +357,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
         const size_t mem_limit = std::clamp<size_t>(
             request.max_body_bytes == 0 ? runtime::NetService::kMaxBodyBytes : request.max_body_bytes,
             1024u, 64u << 20);
-        const uint64_t disk_limit = request.max_body_bytes == 0
-                                        ? runtime::NetService::kDefaultMaxDownloadBytes
-                                        : static_cast<uint64_t>(request.max_body_bytes);
+        const uint64_t disk_limit = runtime::NetService::download_limit(request.max_body_bytes);
 
         auto last_progress_tp = std::chrono::steady_clock::now();
         uint64_t last_progress_bytes = 0;

@@ -3021,6 +3021,11 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
         ModBus bus;
         std::string captured_auth;
         std::string captured_ver;
+        size_t captured_download_limit = 0;
+        constexpr size_t kExpectedDownloadLimit = 128u << 20;
+        static_assert(NetService::download_limit(0) == kExpectedDownloadLimit);
+        static_assert(NetService::download_limit(kExpectedDownloadLimit + 1) == kExpectedDownloadLimit);
+        static_assert(NetService::download_limit(1024) == 1024);
 
         const std::string payload = "ARK_COMMUNITY_BUNDLE_DATA_0123456789";
         const std::string expected_hex = crypto::sha256_hex(payload.data(), payload.size());
@@ -3034,7 +3039,10 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
             resp.status = 200;
             resp.final_url = url + "?resolved=1";
             resp.headers.emplace_back("X-Served-By", "community-cdn");
-            if (!req.download_path.empty()) {
+            if (url.ends_with("/oversized.bin")) {
+                resp.body = payload;
+            } else if (!req.download_path.empty()) {
+                captured_download_limit = req.max_body_bytes;
                 std::error_code dec;
                 fs::create_directories(fs::path(req.download_path).parent_path(), dec);
                 std::ofstream ofs(req.download_path, std::ios::binary);
@@ -3152,11 +3160,29 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
         ARK_CHECK(state.status == 200);
         ARK_CHECK(captured_auth == "Bearer test-token-123");
         ARK_CHECK(captured_ver == "7.3.1c");
+        ARK_CHECK(captured_download_limit == kExpectedDownloadLimit);
         ARK_CHECK(state.served_by == "community-cdn");
         ARK_CHECK(state.downloaded == dl_str);
         ARK_CHECK(state.sha == expected_hex);
         ARK_CHECK(state.progress_calls >= 1 && state.last_rx == payload.size());
         ARK_CHECK(fs::is_regular_file(dl_path, ec));
+
+        const auto oversized_path = tmp / "oversized.bin";
+        NetRequest oversized_req{};
+        oversized_req.url = "https://cdn.community.example/oversized.bin";
+        oversized_req.download_path = oversized_path.generic_string();
+        oversized_req.max_body_bytes = payload.size() - 1;
+        std::optional<NetResponse> oversized_resp;
+        std::string oversized_error;
+        ARK_CHECK(net.submit("native.comm", std::move(oversized_req), oversized_error,
+                             [&](uint64_t, const NetResponse& response) { oversized_resp = response; }) != 0);
+        for (int i = 0; i < 200 && !oversized_resp; ++i) {
+            main_thread.drain();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(oversized_resp);
+        ARK_CHECK(oversized_resp->error == "HTTP download exceeds size limit");
+        ARK_CHECK(oversized_resp->downloaded_path.empty() && !fs::exists(oversized_path));
 
         // Verify SHA-256 mismatch rejects download fail-closed
         const fs::path bad_dl = tmp / "bundle_bad.bin";

@@ -27,7 +27,7 @@
 
 | Component | Layer | Direct Cost | Transitive Cost | Symbols | VTables | Offsets | Data RVAs | Patches | RTTI | Churned Keys |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `gameplay` | `kernel` | **1261** | 1975 | 32 | 27 | 180 | 0 | 0 | 8 | 78 |
+| `gameplay` | `kernel` | **1270** | 1975 | 32 | 29 | 181 | 0 | 0 | 8 | 78 |
 | `ui_bridge` | `kernel` | **374** | 374 | 4 | 55 | 43 | 0 | 0 | 0 | 13 |
 | `chart_pipeline` | `kernel` | **354** | 491 | 27 | 11 | 37 | 6 | 3 | 0 | 11 |
 | `input_pipeline` | `kernel` | **179** | 2007 | 8 | 3 | 33 | 0 | 0 | 0 | 0 |
@@ -117,7 +117,7 @@
 
 | C-ABI Table | Header | Methods | Direct Cost | Transitive Cost | Offsets | VTables | Symbols | Patches | Churned | Backing Component(s) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
-| `ark:geometry` | `ark_geometry_api.h` | 16 | **1481** | 1975 | 195 | 31 | 58 | 3 | 86 | `gameplay`, `chart_pipeline` |
+| `ark:geometry` | `ark_geometry_api.h` | 16 | **1486** | 1975 | 196 | 31 | 58 | 3 | 86 | `gameplay`, `chart_pipeline` |
 | `ark:gameplay` | `ark_gameplay_api.h` | 32 | **1387** | 1979 | 195 | 40 | 42 | 0 | 83 | `gameplay`, `telemetry`, `timing`, `note_pipeline`, `anomaly` |
 | `ark:ui_tree` | `ark_ui_tree_api.h` | 70 | **550** | 2078 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
 | `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 24 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
@@ -192,7 +192,7 @@
 | `CocosNodeOffsets.Visible` | `CocosNodeSlots.IsVisible` | `chart_pipeline`, `gameplay`, `note_pipeline`, `ui_bridge` | 0 |
 | `CocosNodeOffsets.IgnoreAnchorPoint` | `CocosNodeSlots.IsIgnoreAnchor` | *(0 direct runtime consumers)* | 0 |
 | `CocosNodeOffsets.DisplayedOpacity` | `CocosNodeSlots.GetDisplayedOpacity` | *(0 direct runtime consumers)* | 0 |
-| `CocosNodeOffsets.RealOpacity` | `CocosNodeSlots.GetOpacity` | `note_pipeline`, `ui_bridge` | 0 |
+| `CocosNodeOffsets.RealOpacity` | `CocosNodeSlots.GetOpacity` | `gameplay`, `note_pipeline`, `ui_bridge` | 0 |
 | `CocosNodeOffsets.DisplayedColor` | `CocosNodeSlots.GetDisplayedColor` | *(0 direct runtime consumers)* | 0 |
 | `CocosNodeOffsets.RealColor` | `CocosNodeSlots.GetColor` | `chart_pipeline`, `gameplay`, `ui_bridge` | 0 |
 | `CocosNodeOffsets.CascadeColor` | `CocosNodeSlots.IsCascadeColor` | *(0 direct runtime consumers)* | 0 |

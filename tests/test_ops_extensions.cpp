@@ -433,7 +433,8 @@ void test_updater_extension_ed25519_and_repackage_flow() {
         return core::crypto::hex_encode(sig, sizeof(sig));
     };
 
-    const std::string fake_so_bytes = "\x7f" "ELF-fake-arkloader-v9.9.9";
+    std::string fake_so_bytes = "\x7f" "ELF-fake-arkloader-v9.9.9";
+    fake_so_bytes.resize((16u << 20) + 1, '\0');
     const std::string fake_so_sha = core::crypto::sha256_hex(fake_so_bytes.data(), fake_so_bytes.size());
 
     const std::string good_manifest =
@@ -479,7 +480,7 @@ void test_updater_extension_ed25519_and_repackage_flow() {
     cfg.image = std::make_unique<DummyBinaryImage>();
     cfg.hook_backend = std::make_unique<NullHookBackend>();
     cfg.storage = std::make_unique<OpsTestStorage>(root);
-    cfg.http_transport = [&](const std::string& url, const NetRequest&) -> NetResponse {
+    cfg.http_transport = [&](const std::string& url, const NetRequest& request) -> NetResponse {
         NetResponse resp{};
         if (url.ends_with("/release-manifest.json")) {
             resp.status = 200;
@@ -489,7 +490,12 @@ void test_updater_extension_ed25519_and_repackage_flow() {
             resp.body = good_sig + "\n";
         } else if (url.ends_with("/libarkloader.so")) {
             resp.status = 200;
-            resp.body = fake_so_bytes;
+            // Simulate an older transport that needs an explicit cap for this artifact.
+            if (request.max_body_bytes < fake_so_bytes.size()) {
+                resp.error = "HTTP download exceeds size limit";
+            } else {
+                resp.body = fake_so_bytes;
+            }
         } else {
             resp.status = 404;
         }
@@ -601,6 +607,15 @@ void test_updater_extension_ed25519_and_repackage_flow() {
     }));
     ARK_CHECK(captured_repack_spec.find("lib/arm64-v8a/libarkloader.so") != std::string::npos);
     ARK_CHECK(captured_repack_spec.find("16384") != std::string::npos);
+
+    auto oversized_manifest = any_manifest;
+    const auto size_field = std::string("\"size\": ") + std::to_string(fake_so_bytes.size());
+    oversized_manifest.replace(oversized_manifest.find(size_field), size_field.size(),
+                               "\"size\": " + std::to_string((128u << 20) + 1));
+    const auto oversized_sig = sign_manifest(oversized_manifest);
+    ARK_CHECK(!upd_api->verify_manifest_blob(oversized_manifest.data(), oversized_manifest.size(), oversized_sig.c_str(),
+                                             err_buf, sizeof(err_buf)));
+    ARK_CHECK(std::string_view(err_buf).find("download size limit") != std::string_view::npos);
 
     host.shutdown();
     fs::remove_all(root, ec);

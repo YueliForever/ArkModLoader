@@ -2,8 +2,8 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.6.3-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.6.3-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
+::: warning 内部测试版说明（`2.6.4-alpha`）
+当前项目处于内部测试阶段，以下统计反映仓库 `2.6.4-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
 - **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、764 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
 - **原生 C-ABI（`v2.0`）**：29 张接口表、487 个 C 函数、132 个结构体、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
@@ -131,7 +131,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.6.3-alpha"
+local ver = ark.get_version()         -- "2.6.4-alpha"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 
