@@ -10,6 +10,7 @@
 #include <unordered_set>
 
 #include "ark/core/json.hpp"
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/views.hpp"
 
@@ -1512,8 +1513,7 @@ ArkNodeHandle CocosBridge::find_child_by_vtable(ArkNodeHandle parent, uintptr_t 
         if (depth >= max_depth) continue;
         for (void* ch : ops_->get_children(cur)) {
             if (!ch) continue;
-            uintptr_t vt = 0;
-            std::memcpy(&vt, ch, sizeof(vt));
+            const uintptr_t vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(ch));
             if (vt == vtable_vaddr) {
                 return wrap_borrowed_node(ch, scene_ptr);
             }

@@ -210,6 +210,8 @@
     "AudioManagerOffsets.AudioManagerFieldOffset": 16,
     "AudioManagerOffsets.AudioProviderChannelGroupOff": 24,
     "AudioManagerOffsets.AudioProviderFieldOffset": 704,
+    "AudioManagerOffsets.HitSfxHistoryOffset": 664,
+    "AudioManagerOffsets.HoldSfxHistoryOffset": 688,
     "ChartCompilationSignatures.AstNotesVecOffset": 24,
     "ChartCompilationSignatures.AstTimingGroupsVecOffset": 48,
     "ChartCompilationSignatures.LogicChartSongIdPtrOffset": 16,
@@ -293,8 +295,11 @@
     "GLViewOffsets.ViewportWidth": 36,
     "GLViewOffsets.ViewportX": 28,
     "GLViewOffsets.ViewportY": 32,
+    "GameplaySeams.ArcColorReleaseTimeOffset": 44,
     "GameplaySeams.ArcColorStateRedStartOffset": 56,
     "GameplaySeams.ArcColorStateRedTimerOffset": 52,
+    "GameplaySeams.ArcColorTouchClaimedOffset": 36,
+    "GameplaySeams.ArcColorTouchOwnerOffset": 40,
     "GameplaySeams.ArcSegmentStartPositionOffset": 692,
     "GameplaySeams.BackgroundHpBarOffset": 648,
     "GameplaySeams.BackgroundImageSpriteOffset": 672,
@@ -357,6 +362,7 @@
     "GameplaySeams.GameStateLifeBarVecBeginOffset": 160,
     "GameplaySeams.GameStateLifeBarVecEndOffset": 168,
     "GameplaySeams.GameStateLostOffset": 44,
+    "GameplaySeams.GameStateLostShadowOffset": 60,
     "GameplaySeams.GameStateMaxComboOffset": 16,
     "GameplaySeams.GameStateMaxPureOffset": 32,
     "GameplaySeams.GameStateMaxPureShadowOffset": 48,
@@ -376,10 +382,9 @@
     "GameplaySeams.LogicArcArcTapsEndOffset": 296,
     "GameplaySeams.LogicArcColorOffset": 348,
     "GameplaySeams.LogicArcColorStateOffset": 176,
+    "GameplaySeams.LogicArcEndHandledOffset": 220,
     "GameplaySeams.LogicArcEndYFactorOffset": 172,
-    "GameplaySeams.LogicArcGroupHighlightTimerOff": 52,
     "GameplaySeams.LogicArcGroupHoldingOffset": 48,
-    "GameplaySeams.LogicArcGroupLastTouchMsOffset": 56,
     "GameplaySeams.LogicArcGroupLockExpireMsOffset": 20,
     "GameplaySeams.LogicArcGroupLockFlag0Offset": 16,
     "GameplaySeams.LogicArcGroupLockFlag1Offset": 17,
@@ -387,6 +392,7 @@
     "GameplaySeams.LogicArcGroupPtrOffset": 224,
     "GameplaySeams.LogicArcGroupTouchedFrameOffset": 34,
     "GameplaySeams.LogicArcStartYFactorOffset": 168,
+    "GameplaySeams.LogicArcStartedOffset": 153,
     "GameplaySeams.LogicArcTapWorldPosOffset": 128,
     "GameplaySeams.LogicArcTouchPointOffset": 212,
     "GameplaySeams.LogicArcVoidTypeOffset": 164,
@@ -440,7 +446,7 @@
     "GameplaySeams.LogicTimingEventRawBpmOffset": 32,
     "GameplaySeams.LogicTimingEventSecPerBeatOff": 40,
     "GameplaySeams.LogicTimingEventStartMsOffset": 16,
-    "GameplaySeams.MainMenuCustomizeButtonOffset": 808,
+    "GameplaySeams.MainMenuCustomizeButtonOffset": 816,
     "GameplaySeams.NotePosLaneOffset": 20,
     "GameplaySeams.NotePosSkyTouchOffset": 20,
     "GameplaySeams.NotePosTouchLaneOffset": 16,
@@ -449,6 +455,7 @@
     "GameplaySeams.PauseLayerOverlayRootOffset": 688,
     "GameplaySeams.RenderArcBodyNodeOffset": 632,
     "GameplaySeams.RenderArcCapSpriteOffset": 656,
+    "GameplaySeams.RenderArcForceClipOffset": 704,
     "GameplaySeams.RenderArcHeadNodeOffset": 640,
     "GameplaySeams.RenderArcTapGroundShadowOffset": 656,
     "GameplaySeams.RenderArcTapModelOffset": 648,
@@ -469,9 +476,11 @@
     "GameplaySeams.TimelineStartMonoMsOffset": 16,
     "GameplaySeams.TimelineUseOverrideOffset": 45,
     "GameplaySeams.TimingGroupHiddenFlagOffset": 2,
+    "GameplaySeams.TimingGroupRenderEndMsOffset": 4,
     "GameplaySeams.TrackBaseSpriteOffset": 704,
     "GameplaySeams.TrackLayerCameraOffset": 696,
     "GameplaySeams.TrackLayerFlag3C0Offset": 920,
+    "GameplaySeams.TrackLayerRenderTimeMsOffset": 680,
     "GameplaySeams.TrackLayerSizeBytes": 944,
     "GameplaySeams.TrackLayerTail3C4Offset": 924,
     "GameplaySeams.UILayerDifficultyOffset": 752,
@@ -775,6 +784,10 @@
       "rva": "0xaadf9c",
       "bytes": "ff 03 02 d1 fc 6f 02 a9 fa 67 03 a9 f8 5f 04 a9"
     },
+    "GameModel::refreshActiveNotes": {
+      "rva": "0x93d278",
+      "bytes": "ff 43 03 d1 eb 2b 05 6d e9 23 06 6d fc 6f 07 a9"
+    },
     "GameModel::seek": {
       "rva": "0x9412e0",
       "bytes": "ff c3 04 d1 fc 6f 0d a9 fa 67 0e a9 f8 5f 0f a9"
@@ -922,6 +935,10 @@
     "LogicChart::setTimingGroupHidden": {
       "rva": "0x934454",
       "bytes": "f8 5f bc a9 f6 57 01 a9 f4 4f 02 a9 fd 7b 03 a9"
+    },
+    "LogicColor::releaseTouch": {
+      "rva": "0x9d0e28",
+      "bytes": "08 28 40 b9 1f 01 01 6b a1 05 00 54 f8 5f bc a9"
     },
     "Mat4::invert": {
       "rva": "0xee4698",

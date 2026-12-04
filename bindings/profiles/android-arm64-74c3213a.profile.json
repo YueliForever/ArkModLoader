@@ -210,6 +210,8 @@
     "AudioManagerOffsets.AudioManagerFieldOffset": 16,
     "AudioManagerOffsets.AudioProviderChannelGroupOff": 24,
     "AudioManagerOffsets.AudioProviderFieldOffset": 704,
+    "AudioManagerOffsets.HitSfxHistoryOffset": 720,
+    "AudioManagerOffsets.HoldSfxHistoryOffset": 744,
     "ChartCompilationSignatures.AstNotesVecOffset": 24,
     "ChartCompilationSignatures.AstTimingGroupsVecOffset": 48,
     "ChartCompilationSignatures.LogicChartSongIdPtrOffset": 16,
@@ -293,8 +295,11 @@
     "GLViewOffsets.ViewportWidth": 36,
     "GLViewOffsets.ViewportX": 28,
     "GLViewOffsets.ViewportY": 32,
+    "GameplaySeams.ArcColorReleaseTimeOffset": 44,
     "GameplaySeams.ArcColorStateRedStartOffset": 56,
     "GameplaySeams.ArcColorStateRedTimerOffset": 52,
+    "GameplaySeams.ArcColorTouchClaimedOffset": 36,
+    "GameplaySeams.ArcColorTouchOwnerOffset": 40,
     "GameplaySeams.ArcSegmentStartPositionOffset": 756,
     "GameplaySeams.BackgroundHpBarOffset": 712,
     "GameplaySeams.BackgroundImageSpriteOffset": 736,
@@ -357,6 +362,7 @@
     "GameplaySeams.GameStateLifeBarVecBeginOffset": 0,
     "GameplaySeams.GameStateLifeBarVecEndOffset": 0,
     "GameplaySeams.GameStateLostOffset": 108,
+    "GameplaySeams.GameStateLostShadowOffset": 124,
     "GameplaySeams.GameStateMaxComboOffset": 16,
     "GameplaySeams.GameStateMaxPureOffset": 96,
     "GameplaySeams.GameStateMaxPureShadowOffset": 112,
@@ -376,10 +382,9 @@
     "GameplaySeams.LogicArcArcTapsEndOffset": 288,
     "GameplaySeams.LogicArcColorOffset": 340,
     "GameplaySeams.LogicArcColorStateOffset": 168,
+    "GameplaySeams.LogicArcEndHandledOffset": 212,
     "GameplaySeams.LogicArcEndYFactorOffset": 164,
-    "GameplaySeams.LogicArcGroupHighlightTimerOff": 52,
     "GameplaySeams.LogicArcGroupHoldingOffset": 48,
-    "GameplaySeams.LogicArcGroupLastTouchMsOffset": 56,
     "GameplaySeams.LogicArcGroupLockExpireMsOffset": 20,
     "GameplaySeams.LogicArcGroupLockFlag0Offset": 16,
     "GameplaySeams.LogicArcGroupLockFlag1Offset": 17,
@@ -387,6 +392,7 @@
     "GameplaySeams.LogicArcGroupPtrOffset": 216,
     "GameplaySeams.LogicArcGroupTouchedFrameOffset": 34,
     "GameplaySeams.LogicArcStartYFactorOffset": 160,
+    "GameplaySeams.LogicArcStartedOffset": 145,
     "GameplaySeams.LogicArcTapWorldPosOffset": 120,
     "GameplaySeams.LogicArcTouchPointOffset": 204,
     "GameplaySeams.LogicArcVoidTypeOffset": 156,
@@ -449,6 +455,7 @@
     "GameplaySeams.PauseLayerOverlayRootOffset": 752,
     "GameplaySeams.RenderArcBodyNodeOffset": 696,
     "GameplaySeams.RenderArcCapSpriteOffset": 720,
+    "GameplaySeams.RenderArcForceClipOffset": 760,
     "GameplaySeams.RenderArcHeadNodeOffset": 704,
     "GameplaySeams.RenderArcTapGroundShadowOffset": 720,
     "GameplaySeams.RenderArcTapModelOffset": 712,
@@ -469,9 +476,11 @@
     "GameplaySeams.TimelineStartMonoMsOffset": 16,
     "GameplaySeams.TimelineUseOverrideOffset": 45,
     "GameplaySeams.TimingGroupHiddenFlagOffset": 2,
+    "GameplaySeams.TimingGroupRenderEndMsOffset": 4,
     "GameplaySeams.TrackBaseSpriteOffset": 768,
     "GameplaySeams.TrackLayerCameraOffset": 760,
     "GameplaySeams.TrackLayerFlag3C0Offset": 960,
+    "GameplaySeams.TrackLayerRenderTimeMsOffset": 744,
     "GameplaySeams.TrackLayerSizeBytes": 976,
     "GameplaySeams.TrackLayerTail3C4Offset": 964,
     "GameplaySeams.UILayerDifficultyOffset": 816,
@@ -778,6 +787,10 @@
       "rva": "0x1137cfc",
       "bytes": "ff 83 02 d1 fd 7b 04 a9 fb 2b 00 f9 fa 67 06 a9"
     },
+    "GameModel::refreshActiveNotes": {
+      "rva": "0x118ff7c",
+      "bytes": "ff 43 03 d1 e9 23 06 6d fd 7b 07 a9 fc 6f 08 a9"
+    },
     "GameModel::seek": {
       "rva": "0x1368590",
       "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 13 18 40 f9"
@@ -924,6 +937,10 @@
     },
     "LogicChart::setTimingGroupHidden": {
       "rva": "0x132f40c",
+      "bytes": "fd 7b bc a9 f8 5f 01 a9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "LogicColor::releaseTouch": {
+      "rva": "0x141a868",
       "bytes": "fd 7b bc a9 f8 5f 01 a9 f6 57 02 a9 f4 4f 03 a9"
     },
     "Mat4::invert": {

@@ -4403,7 +4403,7 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
             bool queue_pending_launch_options(SandboxLaunchOptions, std::string*) override { return false; }
             void clear_pending_sandbox() override {}
-            bool launch_native_game_scene(void*, int32_t, std::string*) const override { return false; }
+            bool launch_native_game_scene(void*, int32_t, std::string*, bool) override { return false; }
         };
 
         StubGameplayPort stub;

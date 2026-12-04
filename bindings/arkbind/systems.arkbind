@@ -28,6 +28,8 @@ layout AudioLayout audio {
     uintptr_t game_manager_global_rva rva AudioManagerOffsets.GameManagerGlobalRva;
     size_t audio_manager_field_offset offset AudioManagerOffsets.AudioManagerFieldOffset;
     size_t audio_provider_field_offset offset AudioManagerOffsets.AudioProviderFieldOffset;
+    size_t hit_sfx_history_offset offset AudioManagerOffsets.HitSfxHistoryOffset = 0 when profile;
+    size_t hold_sfx_history_offset offset AudioManagerOffsets.HoldSfxHistoryOffset = 0 when profile;
     size_t audio_provider_channel_group_offset offset AudioManagerOffsets.AudioProviderChannelGroupOff;
     int default_click_sfx_id initial 13 constant AudioManagerOffsets::kDefaultClickSfxId;
     size_t fmod_channel_vector_offset offset FmodProviderBgmAbi.ChannelVector;

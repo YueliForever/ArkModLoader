@@ -139,6 +139,7 @@ struct CustomJudgementContext {
 using CustomJudgementHandler = std::function<std::optional<NoteJudgementDecision>(const CustomJudgementContext&)>;
 using LongNoteContinuationHandler = std::function<void(StockNoteKind kind, void* logic_note, int32_t time_ms)>;
 using PostRenderNoteHook = std::function<void(void* render_note, void* logic_note, StockNoteKind kind)>;
+using PreRenderArcHook = std::function<void(void* render_note)>;
 
 struct NoteJudgementWindow {
     int32_t early_ms = 0;
@@ -173,7 +174,9 @@ public:
     virtual ~INotePipelinePort() = default;
 
     [[nodiscard]] virtual const NotePipelineVTables& vtables() const noexcept = 0;
+    virtual void set_pre_render_arc_hook(PreRenderArcHook cb) = 0;
     virtual void set_post_render_note_hook(PostRenderNoteHook cb) = 0;
+    virtual void rebase_render_visibility(void* render_note, bool visible) = 0;
     virtual bool install_long_note_hooks(const core::RttiResolver& resolver,
                                          core::NativeHookRegistry& hook_registry,
                                          LongNoteContinuationHandler continuation_cb,

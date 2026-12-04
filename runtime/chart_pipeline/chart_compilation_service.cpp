@@ -1397,6 +1397,7 @@ std::vector<ChartTimeRange> ChartCompilationService::sky_ranges(const ChartPrepa
     }
     std::vector<ChartTimeRange> ranges;
     for (const auto& entry : snapshot) {
+        if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
         auto spec = entry.fn(chart);
         ranges.insert(ranges.end(), spec.begin(), spec.end());
     }
@@ -1437,6 +1438,7 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
     bool modified = false;
     for (const auto& entry : snapshot) {
         if (!entry.fn) continue;
+        if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
         const std::string_view view = modified ? std::string_view(current) : input;
         auto res = entry.fn(view);
         if (res && !res->empty() && *res != view) {
@@ -1861,6 +1863,7 @@ void ChartCompilationService::dispatch_logic_pre_build(void* logic_chart,
         forget_chart_locked(logic_chart);
         snap = logic_pre_hooks_;
     }
+    if (isolator_ && isolator_->is_playfield_controlled()) snap.clear();
     if (!snap.empty() && isolator_) {
         isolator_->latch_chart_not_saved("chart_pipeline_pre_build");
     }
@@ -1893,6 +1896,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
         }
         snap = logic_post_hooks_;
     }
+    if (isolator_ && isolator_->is_playfield_controlled()) snap.clear();
 
     const auto& b = bindings_.get();
     const bindings::LogicChartView chart_view(logic_chart, b);

@@ -217,6 +217,8 @@ struct ResolvedBindings {
         uintptr_t game_manager_global_rva = 0;
         size_t audio_manager_field_offset = 0;
         size_t audio_provider_field_offset = 0;
+        size_t hit_sfx_history_offset = 0;
+        size_t hold_sfx_history_offset = 0;
         size_t audio_provider_channel_group_offset = 0;
         int default_click_sfx_id = 13;
         size_t fmod_channel_vector_offset = 0;
@@ -335,6 +337,8 @@ struct ResolvedBindings {
         size_t logic_chart_timing_grp_begin_offset = 0;
         size_t logic_chart_timing_grp_end_offset = 0;
         size_t timing_group_hidden_flag_offset = 0;
+        size_t timing_group_render_end_ms_offset = 0;
+        size_t track_layer_render_time_ms_offset = 0;
         size_t logic_chart_arc_groups_begin_offset = 0;
         size_t logic_chart_arc_groups_end_offset = 0;
         size_t logic_chart_max_note_ms_offset = 0;
@@ -384,16 +388,16 @@ struct ResolvedBindings {
         size_t logic_arc_group_lock_flag1_offset = 0;
         size_t logic_arc_group_lock_flag2_offset = 0;
         size_t logic_arc_group_lock_expire_ms_offset = 0;
-        size_t logic_arc_group_touched_frame_offset = 0;
-        size_t logic_arc_group_holding_offset = 0;
-        size_t logic_arc_group_highlight_timer_offset = 0;
-        size_t logic_arc_group_last_touch_ms_offset = 0;
+        size_t logic_color_touched_frame_offset = 0;
+        size_t logic_color_conflict_flag_offset = 0;
         size_t logic_camera_control_dur_ms_offset = 0;
         size_t logic_scene_control_type_offset = 0;
         size_t logic_scene_control_param1_offset = 0;
         size_t logic_scene_control_param2_offset = 0;
         size_t logic_arc_void_type_offset = 0;
         size_t logic_arc_color_state_offset = 0;
+        size_t logic_arc_started_offset = 0;
+        size_t logic_arc_end_handled_offset = 0;
         size_t logic_arc_start_y_factor_offset = 0;
         size_t logic_arc_end_y_factor_offset = 0;
         size_t logic_arc_touch_point_offset = 0;
@@ -404,6 +408,9 @@ struct ResolvedBindings {
         size_t logic_arctap_world_pos_offset = 0;
         size_t arc_color_state_red_timer_offset = 0;
         size_t arc_color_state_red_start_offset = 0;
+        size_t arc_color_touch_owner_offset = 0;
+        size_t arc_color_release_time_offset = 0;
+        size_t arc_color_touch_claimed_offset = 0;
         size_t note_pos_x_offset = 0;
         size_t note_pos_y_offset = 0;
         size_t note_pos_lane_offset = 0;
@@ -414,6 +421,7 @@ struct ResolvedBindings {
         size_t render_note_update_pos_slot = 0;
         size_t render_note_update_slot = 0;
         size_t render_arc_enable_clip_slot = 0;
+        size_t render_arc_force_clip_offset = 0;
         size_t render_note_judge_x_offset = 0;
         size_t render_note_judge_y_offset = 0;
         size_t render_note_logic_note_offset = 0;
@@ -454,6 +462,7 @@ struct ResolvedBindings {
         size_t score_state_pure_shadow_offset = 0;
         size_t score_state_far_shadow_offset = 0;
         size_t score_state_far_late_offset = 0;
+        size_t score_state_lost_shadow_offset = 0;
         size_t score_state_far_early_offset = 0;
         size_t score_state_pure_late_offset = 0;
         size_t score_state_pure_early_offset = 0;

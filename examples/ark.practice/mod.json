@@ -19,6 +19,24 @@
       "options": ["关闭", "打开"],
       "default": 0,
       "order": 10
+    },
+    "pitch_preserve": {
+      "type": "enum",
+      "title": "变速音高补偿",
+      "description": "倍速练习时保持原曲音高（默认关闭，开启将启用 PitchShift DSP 补偿）",
+      "category": "general",
+      "options": ["关闭", "打开"],
+      "default": 0,
+      "order": 20
+    },
+    "loop_in_place": {
+      "type": "enum",
+      "title": "实验性：不重建场景的情况下回跳",
+      "description": "到达 B 点后在同一 GameScene 内回跳。原地回跳失败时重建场景。",
+      "category": "general",
+      "options": ["关闭", "打开"],
+      "default": 0,
+      "order": 30
     }
   }
 }

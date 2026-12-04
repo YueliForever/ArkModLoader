@@ -18,6 +18,7 @@ struct RuntimeSceneEvent {
     void* scene = nullptr;
     ArkNodeHandle root = kInvalidNodeHandle;
     bool active_game = false;
+    bool initialized = false;
 };
 
 struct ScenePreInitEvent {

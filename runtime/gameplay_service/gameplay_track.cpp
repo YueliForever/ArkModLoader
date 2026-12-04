@@ -11,6 +11,7 @@
 #include <set>
 #include <utility>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "registry_service/registry_port.hpp"
 
 namespace ark::runtime {
@@ -42,8 +43,7 @@ void GameplayContext::set_note_vtables(uintptr_t tap_vt,
 
 NoteKind GameplayContext::classify_logic_note(const void* note_ptr) const noexcept {
     if (!note_ptr) return NoteKind::Unknown;
-    uintptr_t vt = 0;
-    std::memcpy(&vt, note_ptr, sizeof(vt));
+    const uintptr_t vt = reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(note_ptr));
     if (vt == 0) return NoteKind::Unknown;
     if (vt == tap_vt_)    return NoteKind::Tap;
     if (vt == hold_vt_)   return NoteKind::Hold;
@@ -138,8 +138,12 @@ std::optional<ProjectedPoint> GameplayContext::project_world_to_screen(float wx,
 }
 
 void GameplayContext::mark_gameplay_entered(void* scene) {
-    std::lock_guard lock(mutex_);
-    if (scene && active_scene_ == scene) gameplay_thread_ = std::this_thread::get_id();
+    {
+        std::lock_guard lock(mutex_);
+        if (!scene || active_scene_ != scene || gameplay_thread_ == std::this_thread::get_id()) return;
+        gameplay_thread_ = std::this_thread::get_id();
+    }
+    track_chart_notes(scene);
 }
 
 bool GameplayContext::is_gameplay_thread() const noexcept {

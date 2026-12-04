@@ -2584,6 +2584,21 @@ function ark.replay.set_free_camera_pose(...) end
 ---@return any
 function ark.replay.get_playback_state(...) end
 
+---[stability=stable, tier=standard, thread=main_gl, since=1.2]
+---@param ... any
+---@return any
+function ark.replay.get_judgement_counts(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=1.2]
+---@param ... any
+---@return any
+function ark.replay.set_judgement_hud_enabled(...) end
+
+---[stability=stable, tier=standard, thread=main_gl, since=1.2]
+---@param ... any
+---@return any
+function ark.replay.is_judgement_hud_enabled(...) end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=0.6]
 ---@param ... any
 ---@return any

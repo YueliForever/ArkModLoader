@@ -6,6 +6,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "game/targets.hpp"
 #include "game/views.hpp"
@@ -37,7 +38,11 @@ struct SceneLifecycleState {
 
     mutable std::mutex mutex;
     std::unordered_map<void**, HookedSceneEntry> vptr_map;
-    std::unordered_map<void*, ArkNodeHandle> active_roots;
+    struct SceneRoot {
+        ArkNodeHandle handle;
+        bool initialized;
+    };
+    std::unordered_map<void*, SceneRoot> active_roots;
 
     struct PreInitSub { uint64_t id; ScenePreInitListener cb; };
     struct InitSub  { uint64_t id; SceneInitListener cb; };
@@ -55,7 +60,7 @@ SceneLifecycleState& state() {
     return s;
 }
 
-ArkNodeHandle get_or_register_root(void* self, std::string_view scene_name) {
+ArkNodeHandle get_or_register_root(void* self, std::string_view scene_name, bool initialized = false) {
     auto& st = state();
     auto* br = st.bridge.load(std::memory_order_acquire);
     if (!br) return kInvalidNodeHandle;
@@ -63,15 +68,16 @@ ArkNodeHandle get_or_register_root(void* self, std::string_view scene_name) {
     {
         std::lock_guard lock(st.mutex);
         if (auto it = st.active_roots.find(self); it != st.active_roots.end()) {
-            if (br->is_valid(it->second)) {
-                return it->second;
+            if (br->is_valid(it->second.handle)) {
+                it->second.initialized |= initialized;
+                return it->second.handle;
             }
         }
     }
 
     const ArkNodeHandle root = br->register_scene_root(self, scene_name);
     std::lock_guard lock(st.mutex);
-    st.active_roots.insert_or_assign(self, root);
+    st.active_roots.insert_or_assign(self, SceneLifecycleState::SceneRoot{root, initialized});
     return root;
 }
 
@@ -79,7 +85,7 @@ bool hooked_scene_init(void* self) {
     if (!self) return false;
     auto& st = state();
 
-    void** vptr = *reinterpret_cast<void***>(self);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(self);
     InitFn orig = nullptr;
     std::string scene_name;
     std::vector<ScenePreInitListener> pre_listeners;
@@ -114,7 +120,7 @@ bool hooked_scene_init(void* self) {
     ui_set_current_init_scene(prev_init);
     if (!ok) return false;
 
-    const ArkNodeHandle root = get_or_register_root(self, scene_name);
+    const ArkNodeHandle root = get_or_register_root(self, scene_name, true);
     for (const auto& cb : listeners) {
         cb(scene_name, root);
     }
@@ -125,7 +131,7 @@ void hooked_scene_on_enter(void* self) {
     if (!self) return;
     auto& st = state();
 
-    void** vptr = *reinterpret_cast<void***>(self);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(self);
     LifecycleFn orig = nullptr;
     std::string scene_name;
     std::vector<SceneEnterListener> listeners;
@@ -155,7 +161,7 @@ void hooked_scene_on_exit(void* self) {
     if (!self) return;
     auto& st = state();
 
-    void** vptr = *reinterpret_cast<void***>(self);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(self);
     LifecycleFn orig = nullptr;
     bool has_cleanup_hook = false;
     std::string scene_name;
@@ -171,7 +177,7 @@ void hooked_scene_on_exit(void* self) {
         has_cleanup_hook = it->second.has_cleanup_hook;
         scene_name = it->second.scene_name;
         if (auto rit = st.active_roots.find(self); rit != st.active_roots.end()) {
-            root = rit->second;
+            root = rit->second.handle;
             if (!has_cleanup_hook) {
                 st.active_roots.erase(rit);
             }
@@ -202,7 +208,7 @@ void hooked_scene_cleanup(void* self) {
     if (!self) return;
     auto& st = state();
 
-    void** vptr = *reinterpret_cast<void***>(self);
+    void** vptr = core::ShadowVTableManager::canonical_vtable(self);
     LifecycleFn orig = nullptr;
 
     {
@@ -418,6 +424,13 @@ uint64_t SceneLifecycleService::add_pre_init_listener(ScenePreInitListener cb) {
     return id;
 }
 
+bool SceneLifecycleService::is_scene_initialized(void* scene) const {
+    auto& st = state();
+    std::lock_guard lock(st.mutex);
+    const auto it = st.active_roots.find(scene);
+    return it != st.active_roots.end() && it->second.initialized;
+}
+
 uint64_t SceneLifecycleService::add_init_listener(SceneInitListener cb) {
     auto& st = state();
     std::lock_guard lock(st.mutex);
@@ -561,7 +574,7 @@ ArkNodeHandle SceneLifecycleService::create_and_present_custom_scene(std::string
         const ArkNodeHandle root = bridge_.register_scene_root(scene_ptr, scene_id);
         {
             std::lock_guard lock(state().mutex);
-            state().active_roots.insert_or_assign(scene_ptr, root);
+            state().active_roots.insert_or_assign(scene_ptr, SceneLifecycleState::SceneRoot{root, true});
         }
 
         if (push_mode) {
@@ -579,7 +592,7 @@ ArkNodeHandle SceneLifecycleService::create_and_present_custom_scene(std::string
     const ArkNodeHandle root = bridge_.register_scene_root(scene_ptr, scene_id);
     {
         std::lock_guard lock(state().mutex);
-        state().active_roots.insert_or_assign(scene_ptr, root);
+        state().active_roots.insert_or_assign(scene_ptr, SceneLifecycleState::SceneRoot{root, true});
     }
     if (out_native_scene) *out_native_scene = scene_ptr;
     return root;

@@ -271,9 +271,12 @@ void test_legacy_challenge_and_practice_policies() {
     run_with_fixture(lua, "ark.practice", R"LUA(
         local enter, leave, frame, open, confirm
         local count, rate, cutoff, restarts, time = 0, 1, nil, {}, 1000
+        local prepared, relaunching = 0, false
+        local loop_in_place, allow_prepare = 0, true
         local ark = {
             settings = { add_category = function() end, add_toggle = function() end,
-                get_option = function() return 1 end, enable_native_page_injection = function() end },
+                get_option = function(id) if id == "loop_in_place" then return loop_in_place end; return 1 end,
+                enable_native_page_injection = function() end },
             platform = {
                 show_input = function(_, _, _, _, _, fn) confirm = fn; return 1 end,
                 show_alert = function(_, value) error(value) end
@@ -288,7 +291,15 @@ void test_legacy_challenge_and_practice_policies() {
                 set_not_saved = function(value) assert(value); count = count + 1 end,
                 set_clock_rate = function(value) rate = value; return true end,
                 set_note_hide_before_ms = function(value) cutoff = value; return true end,
-                restart_at = function(value) restarts[#restarts + 1] = value; return true end
+                is_relaunching = function() return relaunching end,
+                prepare_segment = function(a, opts)
+                    assert(a == 10000 and opts.strict_end_ms == 30000 and opts.lead_real_ms == 3000)
+                    if not allow_prepare then return false end
+                    prepared = prepared + 1
+                    time = a - opts.lead_real_ms * rate
+                    return true
+                end,
+                restart_at = function(value) relaunching = true; restarts[#restarts + 1] = value; return true end
             },
             ui = {add_pause_button = function(_, _, fn) open = fn; return 1 end,
                 remove_pause_button = function() end},
@@ -297,7 +308,8 @@ void test_legacy_challenge_and_practice_policies() {
                     enter = function(...) if previous then previous(...) end; fn(...) end
                 end,
                 on_scene_exit = function(fn) leave = fn end, on_frame = function(fn) frame = fn end},
-            get_sandbox_mode = function() return "offline" end
+            get_sandbox_mode = function() return "offline" end,
+            log = function(level, msg) if level ~= "info" then error(msg) end end,
         }
     )LUA", R"LUA(
         enter("GameScene", 10)
@@ -306,16 +318,49 @@ void test_legacy_challenge_and_practice_policies() {
         confirm(false, "")
         assert(#restarts == 0)
         confirm(true, "10, 30, 0.75, 1")
-        assert(rate == 0.75 and cutoff == 10000 and restarts[1] == 7000)
+        assert(rate == 0.75 and cutoff == 10000 and restarts[1] == 7750)
         frame(0, {})
+        assert(prepared == 0)
+        relaunching = false -- Preserve the mod's request even if the native guard has expired.
+        leave("GameScene", 10)
+        assert(rate == 0.75 and cutoff == 10000)
+        enter("GameScene", 11)
+        frame(0, {})
+        assert(prepared == 1 and time == 7750)
         time = 30000
         frame(0, {paused = true})
         assert(#restarts == 1)
         frame(0, {})
         frame(0, {})
-        assert(#restarts == 2 and restarts[2] == 7000)
-        leave("GameScene", 10)
+        assert(#restarts == 2 and restarts[2] == 7750 and prepared == 1)
+        leave("GameScene", 11)
+        relaunching = false
+        enter("GameScene", 12)
+        frame(0, {})
+        assert(prepared == 2 and time == 7750)
+        loop_in_place = 1
+        time = 30000
+        frame(0, {})
+        assert(#restarts == 2 and prepared == 3 and time == 7750)
+        time = 30000
+        frame(0, {})
+        assert(#restarts == 2 and prepared == 4 and time == 7750)
+        allow_prepare = false
+        time = 30000
+        frame(0, {})
+        assert(#restarts == 3 and prepared == 4)
+        leave("GameScene", 12)
+        relaunching = false
+        enter("GameScene", 13)
+        allow_prepare = true
+        frame(0, {})
+        assert(prepared == 5 and time == 7750)
+        leave("GameScene", 13)
         assert(rate == 1 and cutoff == nil)
+        enter("GameScene", 14)
+        open()
+        confirm(true, "0, 30, 1, 1")
+        assert(restarts[4] == -2999)
     )LUA");
 
     run_with_fixture(lua, "ark.specialscene_runtime", R"LUA(
@@ -1658,8 +1703,8 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
         ARK_CHECK(!sfx_audio.stop_sfx_file("/custom/sound/missing.ogg"));
     }
 
-    // 2. ark.practice: preserve speed_hold & cutoff across relaunch / native Retry,
-    //    auto-seek back to A - lead_ms on native Retry, ignore PauseLayer enter, and wipe on Result/SongSelect.
+    // 2. A new range rebuilds the chart once. The rebuilt scene, Retry and the loop boundary
+    //    all prepare the segment with the same real-time lead-in.
     run_with_fixture(lua, "ark.practice", R"LUA(
         local enter, leave, frame, open, confirm
         local rate, speed_hold, cutoff, relaunching_flag = 1.0, false, nil, false
@@ -1697,14 +1742,14 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
                 on_frame = function(fn) frame = fn end,
             },
             get_sandbox_mode = function() return "offline" end,
-            log = function(_, msg) error(msg) end,
+            log = function(level, msg) if level ~= "info" then error(msg) end end,
         }
     )LUA", R"LUA(
         enter("GameScene", 10)
         -- Open text input fallback (no create_draw_node in fixture) and set A=10s, B=30s, rate=0.5, loop=1
         open()
         confirm(true, "10, 30, 0.5, 1")
-        assert(rate == 0.5 and cutoff == 10000 and restarts[1] == 7000 and relaunching_flag == true)
+        assert(rate == 0.5 and cutoff == 10000 and restarts[1] == 8500 and relaunching_flag == true)
 
         -- Old GameScene exits during relaunch: rate & cutoff MUST remain intact for LogicChart::create!
         leave("GameScene", 10)
@@ -1714,25 +1759,39 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
         relaunching_flag = false
         enter("GameScene", 20)
         enter("PauseLayer", 99)
-        time = 15000
+        time = -2950
         frame(0, {})
-        assert(#seeks == 0)
+        assert(#seeks == 1 and seeks[1].ms == 8500 and seeks[1].audio == true)
+        time = 30000
+        frame(0, {})
+        assert(#restarts == 1 and #seeks == 2 and seeks[2].ms == 8500)
+
+        -- Editing only B still builds a fresh chart.
+        open()
+        confirm(true, "10, 32, 0.5, 1")
+        assert(#restarts == 2 and restarts[2] == 8500)
+        leave("GameScene", 20)
+        relaunching_flag = false
+        enter("GameScene", 21)
+        time = -2950
+        frame(0, {})
+        assert(#seeks == 3 and seeks[3].ms == 8500)
 
         -- Native Pause -> Retry: relaunching_flag becomes true while restarting == false
         relaunching_flag = true
-        leave("GameScene", 20)
+        leave("GameScene", 21)
         assert(rate == 0.5 and cutoff == 10000)
 
-        -- Retried GameScene starts at t=0: first active frame MUST auto-seek to A - 3000 = 7000ms
+        -- 3000 ms of real time at 0.5x is 1500 ms of chart time.
         relaunching_flag = false
         enter("GameScene", 30)
         time = 0
         frame(0, {})
-        assert(#seeks == 1 and seeks[1].ms == 7000 and seeks[1].audio == true)
+        assert(#seeks == 4 and seeks[4].ms == 8500 and seeks[4].audio == true)
         -- One-shot: subsequent frame does not seek again
-        time = 7200
+        time = 8700
         frame(0, {})
-        assert(#seeks == 1)
+        assert(#seeks == 4)
 
         -- Genuine exit to NormalGameResultScene clears controls & range completely
         leave("GameScene", 30)

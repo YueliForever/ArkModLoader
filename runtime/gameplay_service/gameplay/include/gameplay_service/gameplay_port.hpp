@@ -12,6 +12,7 @@
 
 #include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
+#include "ark_input_pipeline_api.h"
 #include "gameplay_service/telemetry_port.hpp"
 #include "host/node_handle.hpp"
 #include "ui_service/ui_bridge_port.hpp"
@@ -196,7 +197,8 @@ public:
     static constexpr std::string_view kPortName = "IGameplayPort";
 
     using BlankSandboxStateCallback = std::function<void(bool active)>;
-    using SandboxLauncherFn = std::function<bool(std::string_view song_id, int32_t difficulty, std::string* out_error)>;
+    using SandboxLauncherFn = std::function<bool(std::string_view song_id, int32_t difficulty,
+                                                 bool blank, std::string* out_error)>;
 
     virtual ~IGameplayPort() = default;
 
@@ -265,6 +267,8 @@ public:
                                             uint64_t expected_revision = 0,
                                             void* expected_root = nullptr) = 0;
     virtual bool seek_to_ms(int32_t target_ms, bool reset_notes = true, bool reset_score = false) = 0;
+    virtual bool seek_replay_to_ms(int32_t, const ArkReplaySeekState*,
+                                   std::span<const ArkReplayJudgeEvent>) { return false; }
     virtual bool prepare_segment(int32_t start_ms, PrepareSegmentOptions opts = {}) {
         (void)start_ms; (void)opts;
         return false;
@@ -308,7 +312,8 @@ public:
     virtual void clear_pending_sandbox() = 0;
     virtual bool launch_native_game_scene(void* song_ptr,
                                           int32_t difficulty,
-                                          std::string* out_error = nullptr) const = 0;
+                                          std::string* out_error = nullptr,
+                                          bool blank = false) = 0;
 };
 
 } // namespace ark::runtime

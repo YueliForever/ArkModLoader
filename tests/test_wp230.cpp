@@ -20,10 +20,13 @@
 #include "ark_gameplay_api.h"
 #include "ark_partner_api.h"
 #include "ark_ui_tree_api.h"
+#include "ark/core/shadow_vtable_manager.hpp"
 #include "ark/core/trace_marker.hpp"
 #include "audio_service/fmod_audio_service.hpp"
+#include "cocos312/node_abi.hpp"
 #include "extensions/first_party_extensions.hpp"
 #include "game/targets.hpp"
+#include "game/views.hpp"
 #include "gameplay_service/gameplay_c_abi_bridge.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
@@ -404,15 +407,56 @@ void test_wp230a_eligibility_and_preview_transactions() {
     ARK_CHECK(gctx.get_eligibility().deny_code == "mode_special_scene");
     put_val<void*>(rig.scene_buf, G::kGameSceneSpecialModifierOffset, nullptr);
 
-    // Degraded (missing GameModel) -> degraded
+    // Degraded (missing GameModel and no pre-init song_ptr) -> degraded
     put_val<void*>(rig.scene_buf, G::kGameSceneGameModelOffset, nullptr);
     ARK_CHECK(gctx.get_eligibility().mode == GameplaySessionMode::Degraded);
+
+    // Pre-init GameScene::onEnter() (GameScene::GameScene populated song_ptr_ & game_mode_,
+    // while GameScene::init() has not yet created GameModel):
+    // MUST classify normal_single & allow practice_eligible, while gating preview_eligible until GameModel exists!
+    int dummy_song = 1;
+    put_val<void*>(rig.scene_buf, G::kGameSceneSongPtrOffset, &dummy_song);
+    {
+        const auto pre = gctx.get_eligibility();
+        ARK_CHECK(pre.active && pre.mode == GameplaySessionMode::NormalSingle);
+        ARK_CHECK(pre.mode_name == "normal_single");
+        ARK_CHECK(!pre.preview_eligible);
+        // Non-normal modes (e.g. World) MUST still be denied pre-init.
+        put_val<int32_t>(rig.scene_buf, G::kGameSceneGameModeOffset, 1);
+        const auto pre_world = gctx.get_eligibility();
+        ARK_CHECK(pre_world.mode == GameplaySessionMode::World && pre_world.deny_code == "mode_world");
+        ARK_CHECK(!pre_world.practice_eligible && !pre_world.preview_eligible);
+        put_val<int32_t>(rig.scene_buf, G::kGameSceneGameModeOffset, 0);
+    }
+    // Once GameScene::init() completes, a still-missing GameModel MUST be reported as Degraded!
+    gctx.mark_game_scene_initialized(rig.scene_buf.data());
+    ARK_CHECK(gctx.get_eligibility().mode == GameplaySessionMode::Degraded);
+    ARK_CHECK(!gctx.get_eligibility().practice_eligible);
+    put_val<void*>(rig.scene_buf, G::kGameSceneSongPtrOffset, nullptr);
     put_val<void*>(rig.scene_buf, G::kGameSceneGameModelOffset, rig.game_buf.data());
 
     // Finished scene -> denied
     put_val<uint8_t>(rig.scene_buf, G::kGameSceneIsFinishedOffset, 1);
     ARK_CHECK(gctx.get_eligibility().deny_code == "scene_finished");
     put_val<uint8_t>(rig.scene_buf, G::kGameSceneIsFinishedOffset, 0);
+
+    // ShadowVTable canonicalization check: classify_logic_note MUST remain accurate while tracked by ShadowVTableManager!
+    {
+        struct FakeLogicNote {
+            virtual ~FakeLogicNote() = default;
+            virtual int tag() const { return 7; }
+        };
+        FakeLogicNote tap_obj{};
+        void** orig_vt = *reinterpret_cast<void***>(&tap_obj);
+        gctx.set_note_vtables(reinterpret_cast<uintptr_t>(orig_vt), 0, 0, 0, 0);
+        ARK_CHECK(gctx.classify_note(&tap_obj) == NoteKind::Tap);
+
+        ShadowVTableManager shadow;
+        ARK_CHECK(shadow.track(&tap_obj, ShadowVTableManager::Target{orig_vt, 2, true}, [](void*) {}));
+        ARK_CHECK(*reinterpret_cast<void***>(&tap_obj) != orig_vt);
+        ARK_CHECK(gctx.classify_note(&tap_obj) == NoteKind::Tap);
+        ARK_CHECK(shadow.detach(&tap_obj));
+    }
 
     // NormalSingle in Offline mode -> preview_eligible == true (C-ABI matches C++)
     {
@@ -484,6 +528,11 @@ void test_wp230a_eligibility_and_preview_transactions() {
     ARK_CHECK(audio_st.bgm_paused);
     ARK_CHECK(isolator.should_force_result_not_saved());
 
+    const auto already_cancelled = gctx.cancel_preview();
+    ARK_CHECK(already_cancelled.ok && already_cancelled.settled_ms == 10000);
+    const auto explicit_restore = gctx.cancel_preview(12000);
+    ARK_CHECK(explicit_restore.ok && explicit_restore.settled_ms == 12000);
+
     // Re-attaching a new GameScene increments scene_generation monotonically
     gctx.detach_game_scene(rig.scene_buf.data());
     gctx.attach_game_scene(rig.scene_buf.data(), "testify", 3);
@@ -523,20 +572,43 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     FakeTypeInfo ti_hold{0, "13LogicHoldNote"};
     FakeTypeInfo ti_arc{0, "12LogicArcNote"};
     FakeTypeInfo ti_at{0, "15LogicArcTapNote"};
+    FakeTypeInfo ti_cam{0, "23LogicCameraControlEvent"};
     FakeTypeInfo ti_sc{0, "20LogicSceneControlEvent"};
     uintptr_t vt_tap_arr[2]{reinterpret_cast<uintptr_t>(&ti_tap), 0};
     uintptr_t vt_hold_arr[2]{reinterpret_cast<uintptr_t>(&ti_hold), 0};
     uintptr_t vt_arc_arr[2]{reinterpret_cast<uintptr_t>(&ti_arc), 0};
     uintptr_t vt_at_arr[2]{reinterpret_cast<uintptr_t>(&ti_at), 0};
+    uintptr_t vt_cam_arr[2]{reinterpret_cast<uintptr_t>(&ti_cam), 0};
     uintptr_t vt_sc_arr[2]{reinterpret_cast<uintptr_t>(&ti_sc), 0};
     void* vt_tap = &vt_tap_arr[1];
     void* vt_hold = &vt_hold_arr[1];
     void* vt_arc = &vt_arc_arr[1];
     void* vt_at = &vt_at_arr[1];
+    void* vt_cam = &vt_cam_arr[1];
     void* vt_sc = &vt_sc_arr[1];
     gctx.set_note_vtables(reinterpret_cast<uintptr_t>(vt_tap), reinterpret_cast<uintptr_t>(vt_hold),
                           reinterpret_cast<uintptr_t>(vt_arc), reinterpret_cast<uintptr_t>(vt_at), 0);
-    gctx.set_rewind_vtables(0, reinterpret_cast<uintptr_t>(vt_sc), 0, 0);
+    gctx.set_rewind_vtables(reinterpret_cast<uintptr_t>(vt_cam), reinterpret_cast<uintptr_t>(vt_sc), 0, 0);
+    auto seek_bindings = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    seek_bindings->gameplay.timeline_music_start_offset = G::kTimelineMusicStartOffset;
+    seek_bindings->gameplay.arc_segment_start_position_offset = G::kArcSegmentStartPositionOffset;
+    seek_bindings->gameplay.render_arc_force_clip_offset = G::kRenderArcForceClipOffset;
+    seek_bindings->gameplay.timing_group_render_end_ms_offset = G::kTimingGroupRenderEndMsOffset;
+    seek_bindings->gameplay.track_layer_render_time_ms_offset = G::kTrackLayerRenderTimeMsOffset;
+    seek_bindings->gameplay.arc_color_touch_owner_offset = G::kArcColorTouchOwnerOffset;
+    seek_bindings->gameplay.arc_color_release_time_offset = G::kArcColorReleaseTimeOffset;
+    seek_bindings->gameplay.arc_color_touch_claimed_offset = G::kArcColorTouchClaimedOffset;
+    seek_bindings->gameplay.logic_arc_started_offset = G::kLogicArcStartedOffset;
+    seek_bindings->gameplay.logic_arc_end_handled_offset = G::kLogicArcEndHandledOffset;
+    gctx.set_bindings(seek_bindings);
+
+    std::vector<uint8_t> arc_group(0x20), track_layer(0x400);
+    const std::array<void*, 1> timing_groups{arc_group.data()};
+    put_val(rig.chart_buf, G::kLogicChartTimingGrpBeginOffset, timing_groups.data());
+    put_val(rig.chart_buf, G::kLogicChartTimingGrpEndOffset, timing_groups.data() + timing_groups.size());
+    put_val(rig.scene_buf, G::kGameSceneTrackLayerOffset, track_layer.data());
+    put_val<int32_t>(arc_group, G::kTimingGroupRenderEndMsOffset, 13500);
+    arc_group[G::kTimingGroupHiddenFlagOffset] = 1;
 
     auto make_note = [](void* vt, int32_t start_ms, int32_t end_ms) {
         std::vector<uint8_t> n(0x180, 0);
@@ -552,9 +624,15 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     auto tap_at_a     = make_note(vt_tap, 5000, 5000);
     auto tap_at_b     = make_note(vt_tap, 12000, 12000);
     auto tap_after_b  = make_note(vt_tap, 12001, 12001);
+    auto noinput_tap  = make_note(vt_tap, 5100, 5100);
+    noinput_tap[G::kLogicNoteGroupHiddenOffset] = 1;
+    for (auto* tap : {&tap_before_a, &tap_at_a, &tap_at_b, &tap_after_b}) {
+        (*tap)[G::kLogicNoteActiveFlagOffset] = 1;
+    }
 
     // Hold spanning across A: 4000..6500 with judge points {4200, 4800, 5000, 5600, 6200}
     auto hold_cross_a = make_note(vt_hold, 4000, 6500);
+    hold_cross_a[G::kLogicNoteActiveFlagOffset] = 1;
     std::vector<uint8_t> hold_pts(5 * G::kLogicLongNoteJudgePtStride, 0);
     const std::array<int32_t, 5> hold_times{4200, 4800, 5000, 5600, 6200};
     for (size_t i = 0; i < hold_times.size(); ++i) {
@@ -565,6 +643,21 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
 
     // Arc spanning across B: 11000..13500 with judge points {11200, 12000, 12001, 13000} and ArcTaps at {12000, 12001}
     auto arc_cross_b = make_note(vt_arc, 11000, 13500);
+    arc_cross_b[G::kLogicNoteActiveFlagOffset] = 1;
+    std::vector<uint8_t> arc_color(0x40), arc_chain(0x30);
+    const std::array<void*, 1> colors{arc_color.data()};
+    put_val(rig.chart_buf, G::kLogicChartArcGroupsBeginOffset, colors.data());
+    put_val(rig.chart_buf, G::kLogicChartArcGroupsEndOffset, colors.data() + colors.size());
+    put_val(arc_cross_b, G::kLogicArcGroupPtrOffset, arc_chain.data());
+    put_val<int32_t>(arc_color, G::kArcColorTouchOwnerOffset, -1);
+    put_val<int32_t>(arc_color, 0x18, 2);
+    put_val<uint64_t>(arc_chain, 0x20, 0x123456789abc);
+    gctx.bind_arc_color_release_touch(+[](void* color, int32_t touch_id, int32_t release_time) {
+        ARK_CHECK(touch_id == 374);
+        ARK_CHECK(bindings::detail::read_mem<int32_t>(color, G::kArcColorTouchOwnerOffset) == touch_id);
+        bindings::detail::write_mem<int32_t>(color, G::kArcColorTouchOwnerOffset, -1);
+        bindings::detail::write_mem<int32_t>(color, G::kArcColorReleaseTimeOffset, release_time);
+    });
     std::vector<uint8_t> arc_pts(4 * G::kLogicLongNoteJudgePtStride, 0);
     const std::array<int32_t, 4> arc_times{11200, 12000, 12001, 13000};
     for (size_t i = 0; i < arc_times.size(); ++i) {
@@ -580,6 +673,28 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     put_val<void**>(arc_cross_b, G::kLogicArcArcTapsEndOffset, arc_taps_vec.data() + arc_taps_vec.size());
     put_val<void**>(arc_cross_b, G::kLogicArcArcTapsEndOffset + sizeof(void*), arc_taps_vec.data() + arc_taps_vec.size());
 
+    std::array<void*, 192> node_vtable{};
+    const size_t visible_offset = bindings::CocosNodeOffsets::kVisible;
+    node_vtable[bindings::CocosNodeSlots::kSetVisible] = reinterpret_cast<void*>(+[](void* node, bool visible) {
+        static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kVisible] = visible;
+    });
+    std::vector<uint8_t> render_arc(0x400), arc_body(0x400), arc_segment(0x400), late_segment(0x400), arc_marker(0x400);
+    for (auto* node : {&render_arc, &arc_body, &arc_segment, &late_segment, &arc_marker}) {
+        put_val<void*>(*node, 0, node_vtable.data());
+    }
+    std::array<void*, 1> segments{arc_segment.data()};
+    std::array<void**, 3> segment_vector{segments.data(), segments.data() + 1, segments.data() + 1};
+    put_val<void*>(arc_body, bindings::CocosNodeOffsets::kChildrenPtr, segment_vector.data());
+    put_val<void*>(render_arc, bindings::ChartCompilationSignatures::kRenderArcMeshChildOffset, arc_body.data());
+    put_val<void*>(render_arc, G::kRenderArcCapSpriteOffset, arc_marker.data());
+    put_val<void*>(render_arc, G::kRenderNoteLogicNoteOffset, arc_cross_b.data());
+    put_val<void*>(arc_cross_b, G::kLogicNoteRenderNoteOffset, render_arc.data());
+    const bindings::RawVec3 original_start{12.0f, 3.0f, 40.0f};
+    put_val(arc_segment, G::kArcSegmentStartPositionOffset, original_start);
+    gctx.bind_arc_segment_set_start(+[](void* node, const bindings::RawVec3* start) {
+        bindings::detail::write_mem(node, G::kArcSegmentStartPositionOffset, *start);
+    });
+
     // 6K enwiden camera (type=5) and enwiden lanes (type=6) events before A (at 2000ms, dur=500ms)
     auto sc_enwiden_cam = make_note(vt_sc, 2000, 2000);
     put_val<int32_t>(sc_enwiden_cam, G::kLogicSceneControlTypeOffset, 5);
@@ -590,11 +705,12 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     put_val<int32_t>(sc_enwiden_lane, G::kLogicSceneControlTypeOffset, 6);
     put_val<float>(sc_enwiden_lane, G::kLogicSceneControlParam1Offset, 500.0f);
     put_val<int32_t>(sc_enwiden_lane, G::kLogicSceneControlParam2Offset, 1);
+    auto camera_after_b = make_note(vt_cam, 12500, 13000);
 
     rig.all_notes = {
-        tap_before_a.data(), tap_at_a.data(), tap_at_b.data(), tap_after_b.data(),
+        tap_before_a.data(), tap_at_a.data(), tap_at_b.data(), tap_after_b.data(), noinput_tap.data(),
         hold_cross_a.data(), arc_cross_b.data(),
-        sc_enwiden_cam.data(), sc_enwiden_lane.data(),
+        sc_enwiden_cam.data(), sc_enwiden_lane.data(), camera_after_b.data(),
     };
     rig.sync_notes_vector();
 
@@ -607,7 +723,22 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     opts.freeze_enwiden = true;
     opts.suppress_until_start = true;
     opts.strict_end_ms = 12000;
+    put_val<int32_t>(rig.score_buf, G::kGameStateLostOffset, 3);
+    put_val<int32_t>(rig.score_buf, G::kGameStateLostShadowOffset, 18);
     ARK_CHECK(gctx.prepare_segment(5000, opts));
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateLostOffset) == 0);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateLostShadowOffset) == 0);
+    ARK_CHECK(tap_at_a[G::kLogicNoteActiveFlagOffset] == 1);
+    ARK_CHECK(tap_after_b[G::kLogicNoteActiveFlagOffset] == 1);
+    ARK_CHECK(noinput_tap[G::kLogicNoteActiveFlagOffset] == 0);
+    ARK_CHECK(noinput_tap[G::kLogicNoteGroupHiddenOffset] == 1);
+    ARK_CHECK(hold_cross_a[G::kLogicNoteActiveFlagOffset] == 1);
+    ARK_CHECK(arc_cross_b[G::kLogicNoteActiveFlagOffset] == 1);
+    ARK_CHECK(camera_after_b[G::kLogicNoteJudgedFlagOffset] == 0);
+    ARK_CHECK(camera_after_b[G::kLogicNoteGroupHiddenOffset] == 0);
+    // Rewind replays the earlier scene control and marks it processed.
+    ARK_CHECK(sc_enwiden_cam[G::kLogicNoteJudgedFlagOffset] == 1);
+    ARK_CHECK(sc_enwiden_cam[G::kLogicNoteGroupHiddenOffset] == 0);
 
     // 1. Verify lead-in seek landed at 5000 - 2000 = 3000ms despite negative AudioOffset (-120ms)
     ARK_CHECK(gctx.current_time_ms() == 3000);
@@ -615,10 +746,10 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     ARK_CHECK(timing.note_hide_after_ms() == 12000);
 
     // 2. Tap strictly before A suppressed; Tap at exact A active; Tap at exact B active; Tap at B+1 suppressed!
-    ARK_CHECK(tap_before_a[G::kLogicNoteJudgedFlagOffset] == 1 && tap_before_a[G::kLogicNoteGroupHiddenOffset] == 1);
+    ARK_CHECK(tap_before_a[G::kLogicNoteJudgedFlagOffset] == 1 && tap_before_a[G::kLogicNoteGroupHiddenOffset] == 0);
     ARK_CHECK(tap_at_a[G::kLogicNoteJudgedFlagOffset] == 0 && tap_at_a[G::kLogicNoteGroupHiddenOffset] == 0);
     ARK_CHECK(tap_at_b[G::kLogicNoteJudgedFlagOffset] == 0 && tap_at_b[G::kLogicNoteGroupHiddenOffset] == 0);
-    ARK_CHECK(tap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && tap_after_b[G::kLogicNoteGroupHiddenOffset] == 1);
+    ARK_CHECK(tap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && tap_after_b[G::kLogicNoteGroupHiddenOffset] == 0);
 
     // 3. Cross-A Hold: judge points < 5000 judged(1), judge points >= 5000 (including exact 5000) active(0)!
     auto pt_judged = [](const std::vector<uint8_t>& pts, size_t idx) -> uint8_t {
@@ -636,7 +767,7 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     ARK_CHECK(pt_judged(arc_pts, 2) == 1); // 12001 == B+1 -> suppressed!
     ARK_CHECK(pt_judged(arc_pts, 3) == 1); // 13000 -> suppressed!
     ARK_CHECK(arctap_at_b[G::kLogicNoteJudgedFlagOffset] == 0);
-    ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && arctap_after_b[G::kLogicNoteGroupHiddenOffset] == 1);
+    ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && arctap_after_b[G::kLogicNoteGroupHiddenOffset] == 0);
 
     // 5. 6K Enwiden camera & lanes stayed frozen at start_ms pose!
     ARK_CHECK(std::fabs(get_val<float>(rig.game_buf, G::kGameEnwidenCamFactorOffset) - 1.5f) < 1e-4f);
@@ -653,9 +784,100 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     ARK_CHECK(gctx.suppresses_judgement(GameplayContext::JudgementGate::Burst, rig.score_buf.data()));
     ARK_CHECK(gctx.suppresses_judgement(GameplayContext::JudgementGate::HitSfx, rig.score_buf.data()));
 
+    // The initial mesh and native touch ownership both have to survive repeated A-B seeks.
+    for (int pass = 0; pass < 2; ++pass) {
+        put_val(arc_segment, G::kArcSegmentStartPositionOffset, bindings::RawVec3{0.0f, 0.0f, -70.0f});
+        arc_segment[visible_offset] = 0;
+        arc_marker[visible_offset] = 1;
+        render_arc[G::kRenderArcForceClipOffset] = 1;
+        arc_group[0] = 0;
+        arc_cross_b[G::kLogicArcStartedOffset] = arc_cross_b[G::kLogicArcEndHandledOffset] = 1;
+        put_val<int32_t>(arc_color, G::kArcColorTouchOwnerOffset, 374);
+        put_val<int32_t>(arc_color, G::kArcColorReleaseTimeOffset, 11900);
+        put_val<int32_t>(arc_color, G::kArcColorStateRedTimerOffset, 11950);
+        arc_color[G::kArcColorTouchClaimedOffset] = 1;
+        arc_chain[G::kLogicArcGroupLockFlag0Offset] = 1;
+        put_val<float>(arc_chain, G::kLogicArcGroupLockExpireMsOffset, 12000.0f);
+        ARK_CHECK(gctx.prepare_segment(5000, opts));
+        ARK_CHECK(get_val<bindings::RawVec3>(arc_segment, G::kArcSegmentStartPositionOffset).z == original_start.z);
+        ARK_CHECK(arc_segment[visible_offset] == 1 && arc_marker[visible_offset] == 0);
+        ARK_CHECK(render_arc[G::kRenderArcForceClipOffset] == 0);
+        ARK_CHECK(arc_group[0] == 1 && arc_group[G::kTimingGroupHiddenFlagOffset] == 1);
+        ARK_CHECK(arc_cross_b[G::kLogicArcStartedOffset] == 0 && arc_cross_b[G::kLogicArcEndHandledOffset] == 0);
+        ARK_CHECK(get_val<int32_t>(arc_color, G::kArcColorTouchOwnerOffset) == -1);
+        ARK_CHECK(get_val<int32_t>(arc_color, G::kArcColorReleaseTimeOffset) == -1);
+        ARK_CHECK(get_val<int32_t>(arc_color, G::kArcColorStateRedTimerOffset) == -1);
+        ARK_CHECK(arc_color[G::kArcColorTouchClaimedOffset] == 0 && get_val<int32_t>(arc_color, 0x18) == 2);
+        ARK_CHECK(arc_chain[G::kLogicArcGroupLockFlag0Offset] == 0);
+        ARK_CHECK(get_val<float>(arc_chain, G::kLogicArcGroupLockExpireMsOffset) == 0.0f);
+        ARK_CHECK(get_val<uint64_t>(arc_chain, 0x20) == 0x123456789abc);
+    }
+
+    gctx.set_session_mode_override_for_test(GameplaySessionMode::NormalSingle);
+    PreviewSeekRequest preview{};
+    preview.target_ms = 16000;
+    preview.reset_notes = true;
+    preview.keep_audio_paused = true;
+    ARK_CHECK(gctx.execute_preview_transaction(preview).ok);
+    ARK_CHECK(arc_group[0] == 0);
+    ARK_CHECK(get_val<int32_t>(track_layer, G::kTrackLayerRenderTimeMsOffset) == 16000);
+    // A late-built mesh was culled by update without ever entering clipMesh.
+    segments[0] = late_segment.data();
+    preview.target_ms = 1000;
+    ARK_CHECK(gctx.execute_preview_transaction(preview).ok);
+    ARK_CHECK(late_segment[visible_offset] == 1);
+    ARK_CHECK(arc_group[0] == 1 && arc_group[G::kTimingGroupHiddenFlagOffset] == 1);
+    ARK_CHECK(get_val<int32_t>(track_layer, G::kTrackLayerRenderTimeMsOffset) == 1000);
+    ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 0 && pt_judged(arc_pts, 2) == 0);
+    ARK_CHECK(std::fabs(get_val<float>(rig.game_buf, G::kGameEnwidenCamFactorOffset) - 1.5f) < 1e-4f);
+    ARK_CHECK(gctx.cancel_preview(11950).ok);
+    ARK_CHECK(get_val<int32_t>(track_layer, G::kTrackLayerRenderTimeMsOffset) == 11950);
+    ARK_CHECK(arctap_after_b[G::kLogicNoteJudgedFlagOffset] == 1 && pt_judged(arc_pts, 2) == 1);
+
     // Clearing strict B restores normal judgement immediately
     ARK_CHECK(timing.set_note_hide_after_ms(INT32_MAX));
     ARK_CHECK(!gctx.suppresses_judgement(GameplayContext::JudgementGate::Score, rig.score_buf.data()));
+
+    isolator.set_playfield_controlled(true);
+    const ArkReplaySeekState checkpoint{900123, 2, 8, 6, 5, 2, 3, 73.0f, 1, 1, 0, 2};
+    const std::array<ArkReplayJudgeEvent, 1> late_tap{{
+        {.time_ms = 5050, .note_time_ms = 5000, .note_kind = static_cast<uint8_t>(NoteKind::Tap)},
+    }};
+    ARK_CHECK(!gctx.seek_to_ms(5010, true, false));
+    ARK_CHECK(gctx.seek_replay_to_ms(5010, &checkpoint, late_tap));
+    ARK_CHECK(gctx.current_time_ms() == 5010);
+    ARK_CHECK(tap_at_a[G::kLogicNoteJudgedFlagOffset] == 0);
+    ARK_CHECK(pt_judged(hold_pts, 2) == 1 && pt_judged(hold_pts, 3) == 0);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateScoreOffset) == 900123);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateScoreShadowOffset) == 300041);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateLostShadowOffset) == 18);
+    ARK_CHECK(gctx.seek_replay_to_ms(4000, nullptr, {}));
+    ARK_CHECK(tap_at_a[G::kLogicNoteJudgedFlagOffset] == 0 && pt_judged(hold_pts, 2) == 0);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateScoreOffset) == 0);
+    ARK_CHECK(get_val<int32_t>(rig.score_buf, G::kGameStateLostShadowOffset) == 0);
+    isolator.set_playfield_controlled(false);
+
+    ARK_CHECK(timing.set_clock_rate(2.0f));
+    PrepareSegmentOptions from_start{};
+    from_start.lead_real_ms = 3000;
+    ARK_CHECK(gctx.prepare_segment(0, from_start));
+    ARK_CHECK(gctx.current_time_ms() == -6000 && audio_st.bgm_pos_ms == 0);
+
+    auto audio_bindings = bindings::ResolvedBindings::baseline();
+    audio_bindings.audio.hit_sfx_history_offset = 0x2d8;
+    audio_bindings.audio.hold_sfx_history_offset = 0x2f0;
+    std::vector<uint8_t> audio_manager(0x340);
+    std::array<int32_t, 5> last_hits{11900, 11910, 11920, 11930, 11940};
+    for (size_t offset : {audio_bindings.audio.hit_sfx_history_offset, audio_bindings.audio.hold_sfx_history_offset}) {
+        put_val(audio_manager, offset, last_hits.data());
+        put_val(audio_manager, offset + sizeof(void*), last_hits.data() + 4);
+        put_val(audio_manager, offset + 2 * sizeof(void*), last_hits.data() + 5);
+    }
+    bindings::AudioManagerView(audio_manager.data(), audio_bindings).clear_hit_sfx_history();
+    for (size_t offset : {audio_bindings.audio.hit_sfx_history_offset, audio_bindings.audio.hold_sfx_history_offset}) {
+        ARK_CHECK(get_val<int32_t*>(audio_manager, offset + sizeof(void*)) == last_hits.data());
+        ARK_CHECK(get_val<int32_t*>(audio_manager, offset + 2 * sizeof(void*)) == last_hits.data() + 5);
+    }
 
     gctx.detach_game_scene(rig.scene_buf.data());
     g_syn_audio = nullptr;

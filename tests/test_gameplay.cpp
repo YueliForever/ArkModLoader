@@ -825,19 +825,15 @@ void test_full_rewind_camera_scenecontrol_longnotes_score_and_spawn_sandbox() {
     put_ptr(chart_buf, GameplaySeams::kLogicChartTimingGrpBeginOffset, tg_vec.data());
     put_ptr(chart_buf, GameplaySeams::kLogicChartTimingGrpEndOffset, tg_vec.data() + tg_vec.size());
 
-    // LogicArcGroup (currently locked & holding)
-    std::vector<uint8_t> arc_grp(0x40, 0);
-    put_u8(arc_grp, GameplaySeams::kLogicArcGroupLockFlag0Offset, 1);
-    put_u8(arc_grp, GameplaySeams::kLogicArcGroupLockFlag1Offset, 1);
-    put_u8(arc_grp, GameplaySeams::kLogicArcGroupLockFlag2Offset, 1);
-    put_i32(arc_grp, GameplaySeams::kLogicArcGroupLockExpireMsOffset, 6400);
-    put_u8(arc_grp, GameplaySeams::kLogicArcGroupTouchedFrameOffset, 1);
-    put_u8(arc_grp, GameplaySeams::kLogicArcGroupHoldingOffset, 1);
-    put_i32(arc_grp, GameplaySeams::kLogicArcGroupHighlightTimerOff, 320);
-    put_i32(arc_grp, GameplaySeams::kLogicArcGroupLastTouchMsOffset, 5990);
-    std::vector<void*> ag_vec = {arc_grp.data()};
-    put_ptr(chart_buf, GameplaySeams::kLogicChartArcGroupsBeginOffset, ag_vec.data());
-    put_ptr(chart_buf, GameplaySeams::kLogicChartArcGroupsEndOffset, ag_vec.data() + ag_vec.size());
+    // The chart table stores LogicColor contact state.
+    std::vector<uint8_t> arc_color(0x40, 0);
+    put_u8(arc_color, GameplaySeams::kLogicArcGroupTouchedFrameOffset, 1);
+    put_u8(arc_color, GameplaySeams::kLogicArcGroupHoldingOffset, 1);
+    put_i32(arc_color, GameplaySeams::kArcColorStateRedTimerOffset, 320);
+    put_i32(arc_color, GameplaySeams::kArcColorStateRedStartOffset, 5990);
+    std::vector<void*> arc_colors = {arc_color.data()};
+    put_ptr(chart_buf, GameplaySeams::kLogicChartArcGroupsBeginOffset, arc_colors.data());
+    put_ptr(chart_buf, GameplaySeams::kLogicChartArcGroupsEndOffset, arc_colors.data() + arc_colors.size());
 
     // Replay timed visual queue [GameScene+0x380] with 3 entries at 1000, 3500, 5000ms (cursor currently 3)
     std::vector<uint8_t> rq_entries(3 * GameplaySeams::kReplayQueueEntryStride, 0);
@@ -1011,17 +1007,17 @@ void test_full_rewind_camera_scenecontrol_longnotes_score_and_spawn_sandbox() {
     ARK_CHECK(get_i32(vh_buf, GameplaySeams::kVisualHandlerTrackAlphaOffset) == 255);
     ARK_CHECK(get_u64(replay_q_obj, GameplaySeams::kReplayQueueCursorOffset) == 1); // 1000<=3000, next is 3500
 
-    // 3. HoldNote ticks: 2000ms stayed judged=1; 3000ms & 4000ms reset to 0; hold flags & ArcGroup & active touches cleared!
+    // 3. Earlier Hold tick stays judged. Later ticks, hold flags, Arc contact state and active touches reset.
     ARK_CHECK(hold_note[GameplaySeams::kLogicLongNoteHeldFlag0Offset] == 0);
     ARK_CHECK(hold_note[GameplaySeams::kLogicLongNoteHeldFlag1Offset] == 0);
     ARK_CHECK(hold_note[GameplaySeams::kLogicLongNoteTickedFlagOffset] == 0);
     ARK_CHECK(hold_jps[0 * GameplaySeams::kLogicLongNoteJudgePtStride + GameplaySeams::kLogicLongNoteJudgePtJudgedOff] == 1);
     ARK_CHECK(hold_jps[1 * GameplaySeams::kLogicLongNoteJudgePtStride + GameplaySeams::kLogicLongNoteJudgePtJudgedOff] == 0);
     ARK_CHECK(hold_jps[2 * GameplaySeams::kLogicLongNoteJudgePtStride + GameplaySeams::kLogicLongNoteJudgePtJudgedOff] == 0);
-    ARK_CHECK(arc_grp[GameplaySeams::kLogicArcGroupLockFlag0Offset] == 0);
-    ARK_CHECK(arc_grp[GameplaySeams::kLogicArcGroupHoldingOffset] == 0);
-    ARK_CHECK(get_i32(arc_grp, GameplaySeams::kLogicArcGroupLockExpireMsOffset) == -1);
-    ARK_CHECK(get_i32(arc_grp, GameplaySeams::kLogicArcGroupHighlightTimerOff) == -1);
+    ARK_CHECK(arc_color[GameplaySeams::kLogicArcGroupTouchedFrameOffset] == 0);
+    ARK_CHECK(arc_color[GameplaySeams::kLogicArcGroupHoldingOffset] == 0);
+    ARK_CHECK(get_i32(arc_color, GameplaySeams::kArcColorStateRedTimerOffset) == -1);
+    ARK_CHECK(get_i32(arc_color, GameplaySeams::kArcColorStateRedStartOffset) == -1);
     ARK_CHECK(active_touches[GameplaySeams::kGameActiveTouchAliveOffset] == 0);
     ARK_CHECK(active_touches[GameplaySeams::kGameActiveTouchStride + GameplaySeams::kGameActiveTouchAliveOffset] == 0);
 
@@ -1053,7 +1049,8 @@ void test_full_rewind_camera_scenecontrol_longnotes_score_and_spawn_sandbox() {
     gctx.detach_game_scene(scene_buf.data());
     std::string spawned_song;
     int32_t spawned_diff = -1;
-    gctx.set_sandbox_launcher([&](std::string_view sid, int32_t diff, std::string*) -> bool {
+    gctx.set_sandbox_launcher([&](std::string_view sid, int32_t diff, bool blank, std::string*) -> bool {
+        if (!blank) return false;
         spawned_song = std::string(sid);
         spawned_diff = diff;
         return true;

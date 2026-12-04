@@ -53,6 +53,9 @@ void test_shadow_chain_clone_and_destroy() {
     const auto common = shadow.hook_class_vslot("mod.class", target, kTagSlot, VCallSignature::Int_This, 1,
         [&](ArkVCallFrame&) { order.push_back(1); return ARK_EVENT_PROPAGATE; });
     ARK_CHECK(common && current_table(first.get()) == current_table(second.get()));
+    ARK_CHECK(current_table(first.get()) != target.vtable);
+    ARK_CHECK(ShadowVTableManager::canonical_vtable(first.get()) == target.vtable);
+    ARK_CHECK(ShadowVTableManager::canonical_vtable(second.get()) == target.vtable);
     const auto one = shadow.hook_instance_vslot("mod.high", first.get(), kTagSlot, VCallSignature::Int_This, 3,
         [&](ArkVCallFrame&) { order.push_back(3); return ARK_EVENT_PROPAGATE; });
     const auto two = shadow.hook_instance_vslot("mod.middle", first.get(), kTagSlot, VCallSignature::Int_This, 2,
@@ -74,6 +77,8 @@ void test_shadow_chain_clone_and_destroy() {
 
     int destroyed = 0;
     ARK_CHECK(shadow.track(first.get(), target, [&](void*) { ++destroyed; }));
+    ARK_CHECK(current_table(first.get()) != target.vtable);
+    ARK_CHECK(ShadowVTableManager::canonical_vtable(first.get()) == target.vtable);
     const auto reentrant = shadow.hook_instance_vslot("mod.delete", first.get(), kTagSlot,
         VCallSignature::Int_This, 0, [&](ArkVCallFrame& frame) {
             delete_through_vtable(first.release());

@@ -156,6 +156,8 @@ public:
                                size_t count,
                                int32_t start_ms = 0);
     bool seek_replay_playback(std::string_view mod_id, int32_t target_ms);
+    bool restore_replay_playback(std::string_view mod_id, int32_t target_ms, const ArkReplaySeekState* state);
+    bool set_playfield_participants(std::string_view owner, const char* const* participants, size_t count);
     bool stop_replay_playback(std::string_view mod_id);
     bool set_timing_window_override(std::string_view mod_id, const ArkTimingWindowOverride& win);
     bool clear_timing_window_override(std::string_view mod_id);
@@ -253,7 +255,8 @@ private:
                                     bool allow_inactive_child) const;
     bool settle_note_miss_internal(void* game_model,
                                    void* logic_note,
-                                   bool allow_inactive_child) const;
+                                   bool allow_inactive_child,
+                                   int32_t direction = 0) const;
     void collect_active_fingers(void* game_model, std::vector<ArkActiveFingerSample>& out) const;
     void evaluate_gestures(void* game_model, int32_t now_ms,
                            const std::vector<ArkActiveFingerSample>& fingers);

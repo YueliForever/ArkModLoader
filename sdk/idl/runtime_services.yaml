@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.6"
+  version: "1.7"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,15 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x00010006u"
+      value: "0x00010007u"
+    - kind: callback
+      name: ArkPauseTimelineQueryFn
+      return_type: bool
+      params: "int32_t* current_ms, int32_t* duration_ms, void* user_data"
+    - kind: callback
+      name: ArkPauseTimelineSeekFn
+      return_type: bool
+      params: "int32_t target_ms, void* user_data"
     - kind: callback
       name: ArkKvEntryVisitor
       return_type: bool
@@ -294,5 +302,11 @@ c_api:
         - name: settings_ui_close
           return_type: bool
           params: void
+        - name: pause_add_timeline_button
+          return_type: uint64_t
+          params: "const char* mod_id, const char* item_id, const char* title, ArkPauseTimelineQueryFn query, ArkPauseTimelineSeekFn seek, void* user_data"
+        - name: pause_remove_timeline_button
+          return_type: bool
+          params: "const char* mod_id, uint64_t handle"
 lua:
   namespaces: []

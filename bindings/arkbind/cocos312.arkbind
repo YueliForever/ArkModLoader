@@ -414,6 +414,8 @@ constants node_abi AudioManagerOffsets guarded {
     size_t    kAudioManagerFieldOffset = 0x10;
     size_t    kAudioProviderFieldOffset = 0x2C0;
     size_t    kAudioProviderChannelGroupOff = 0x18;
+    size_t    kHitSfxHistoryOffset = 0x2D0;
+    size_t    kHoldSfxHistoryOffset = 0x2E8;
     int       kDefaultClickSfxId = 13;
 }
 

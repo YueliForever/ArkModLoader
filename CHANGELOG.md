@@ -6,6 +6,41 @@
 
 ---
 
+## [2.6.2-alpha] — 2026-12-04
+
+- 修复练习模式在出现 LOST 后执行 A–B 循环回跳会闪退的问题。重置计分时同步清零 LOST 影子值，区间判定与渲染抑制只处理可判定音符。
+- 修复练习模式从第二轮起音符无法触摸判定的问题。回跳保留谱面定义的音符输入标记，区间外音符继续由判定状态屏蔽。
+- 从主菜单或选曲界面启动空白校准时直接进入加载场景，禁用搭档技能弹窗。退出后恢复原界面，并保留选曲状态。
+- 修复练习预览重复取消时的死锁、关闭 A–B 后区间外音符仍被屏蔽，以及校准返回后选曲状态和备用 Mod 管理按钮的恢复问题。
+- Android 崩溃标记使用信号安全的方式记录 ARM64 寄存器，应用重启时输出记录。
+- Android 已核实的 FMOD Provider 构建使用独立静态桥接四个音频生命周期钩子。
+- 回放暂停菜单新增「回放进度」。支持反复前后跳转，并恢复该位置的判定、分数、连击和回放触控游标。
+- 回放记录 Modes 修改器的参数，在隔离的回放场景中临时应用。默认关闭保存 NOT SAVED 回放，启用后这些回放带标记且不参与 PB。
+- 回放沙盒顶部新增可切换的七类判定统计。Lua Mod 可以读取统计、单独隐藏内置 HUD 并绘制自己的界面。
+- 练习模式的 A–B 循环默认重建原生场景，可开启实验设置在同一场景内回跳。重建使用原生中途起播，跳过技能入场动画和音效。回跳与暂停预览恢复 timinggroup 的渲染活动状态、原生活动音符列表和 Arc 网格，保留暂停前的镜头与 6K 轨道状态。
+
+- **全仓规范虚表（`ShadowVTableManager::canonical_vtable`）残留排查与修复**：
+  - 修复 `runtime/graphics_service/graphics_media_service.cpp`（`set/get_sprite_quad_vertices`）、`runtime/gameplay_service/gameplay_context.cpp`（`resolve_chart_identity_locked`）、`runtime/gameplay_service/gameplay_seek.cpp`（`VisualControlHandler`、`LogicNote`、`ScoreState`、`UILayer` 虚表校验）、`runtime/gameplay_service/gameplay_track.cpp`（`classify_logic_note`）与 `runtime/ui_service/ui_tree_service.cpp`（`read_vptr`）中残留的裸对象首字 `vptr` 比较，统一经由 `ShadowVTableManager::canonical_vtable()` 查表，防止 v2 Mod 调用 `ark.ui.fields()` 或 `ark.reflect` 实例 Hook 后导致 Sprite 顶点修改、HUD 曲目识别、空白沙盒隐藏暂停键及音符分类静默失效。
+  - 修复 `extensions/partners/plugin.cpp`（`VtableNextTable::lookup`）与 `extensions/story/plugin.cpp`（`VnCmdNextTable::find`）直接比对裸 `vptr` 的隐患：利用 `ArkRttiClassInfo::typeinfo_addr` 在非 MSVC Itanium ABI 上按影子虚表保留的 `vtable[-1]`（`std::type_info*`）回退匹配，实现零 C-ABI 变更的跨 DSO 影子虚表兼容。
+  - 修复 `core/src/shadow_vtable_manager.cpp` 中对已追踪实例二次调用 `track()` 补挂 `on_destroy` 回调时未立即 `refresh()` 刷新影子虚表的问题。
+- **真机 `onEnter()` 早于 `init()` 延迟初始化时序隐患排查与修复**：
+  - 修复 `GameplayContext::get_eligibility()` 在 Arcaea `GameLoadingScene` 触发 `GameScene::onEnter()`（早于 `GameScene::init()` 构造 `GameModel` 约 1.3s）期间将合法单人局误判为 `mode_degraded` 导致练习模式暂停菜单缺失的问题，并同步增强 `examples/ark.practice/main.lua` 双阶段（`on_scene_enter` + `on_scene_init`）激活与复核。
+  - 修复 `extensions/partners` 在 `on_scene_enter` 早于 `init()` 时 `apply_native_display()` 仅尝试一次即放弃的问题：在 `on_frame_tick` 中增加有界延迟重试（最多 180 帧）直至目标场景标签创建完成；同步将 `extensions/live_art` 非主菜单场景（`SongSelectScene` / `PartnerSelectDialog`）的延迟重试窗口从 90 帧扩大至 180 帧。
+- **示例 Mod 体验优化**：
+  - `examples/ark.practice`（`mod.json` / `main.lua`）将「变速音高补偿（`pitch_preserve`）」改为独立配置项并默认关闭（支持局内热切换）。
+  - `examples/ark.theme.gemini_hakimi` 新增 `sync_songselect_overlay_visibility()`，在 `SongSelectScene` 内切换至曲包选择（`PackListLayer`）或打开设置/搭档/筛选弹窗时自动隐藏选歌锐评条与左下角星星挂件，消除曲包界面穿模残留。
+
+## [2.6.1-alpha] — 2026-12-03
+
+- **Android AOT 静态桥接与模拟器兼容性修复**：
+  - 修复 `tools/patcher/elf_aot_bridge.py` 向 `libcocos2dcpp.so` 追加 `PT_LOAD` / `PT_PHDR` 段后未重定位 ELF64 Section Header 表（`e_shoff`）的问题：将 Section Header 表搬迁至新文件末尾并同步校验所有 `PT_LOAD` / `PT_PHDR` 位于 `new_shoff` 之前，消除 MuMu / Houdini ARM64 翻译层启动 `dlopen` 闪退。
+  - 修复 `platforms/android/android_hal.cpp` 读取 `PT_GNU_RELRO` 映射范围时未按实际可读 `PT_LOAD` 截断导致页对齐尾边界越界（`relro_` 初始化失败、RTTI 索引 `total_classes=0`、9/27 模块降级）的问题，恢复 1099/1099 RTTI 类解析与 27/27 全模块就绪。
+- **v2 范式 Mod（`ark.ui.fields` / `ShadowVTableManager`）黑屏修复**：
+  - 在 `core/include/ark/core/shadow_vtable_manager.hpp` 与 `core/src/shadow_vtable_manager.cpp` 新增零锁快路径 `ShadowVTableManager::canonical_vtable()`，并在 `SceneLifecycleService`、`CocosNodeOps`、`CocosBridge::find_child_by_vtable` 与 `AnomalyHookService` 中统一使用规范原始虚表指针查表。修复 v2 皮肤/玩法 Mod（如 `ark.theme.gemini_hakimi` v2、`ark.practice` v2）在 `MainMenuScene::onEnter()` 提前调用 `ark.ui.fields(root)` 挂接影子虚表后导致后续 `MainMenuScene::init()` / `onExit()` / `cleanup()` 因 `vptr_map` 未命中而被跳过、进入主菜单全黑屏的问题。
+- **主菜单「Mod 管理」按钮与「个性化设置」重合修复**：
+  - 修正 Arcaea `7.3.1` / `7.3.1c`（Android `android-arm64-831159a0` / `android-arm64-bddf7389` 与 iOS `ios-arm64-e0598f23`）中 `MainMenuScene::customizeButton_` 偏移 `+8B` 漂移（Android `0x368`/`872` → `0x370`/`880`，iOS `0x328`/`808` → `0x330`/`816`）并同步刷新 `.facts.json` 与 `docs/API_BINDING_COST_GRAPH.md`。
+  - 修复 `UiTreeService` 中 `MainMenu.csb` 钩子重复创建 `ark:main-menu/bottom-actions` 覆盖 `ark:main-menu/root`、预初始化回退横坐标（`28.0` → `148.0`）与早创建容器渲染顺序落后于 `customizeButton` 的问题，补充无名左下 `ui::Button` 结构回退识别；修复 `LayoutEngine` 在子节点显式调用 `set_scale()` 后被 `update_layout()` 重置回初始缩放的问题。
+
 ## [2.6.0-alpha] — 2026-12-03
 
 - **Android `0400` 只读私有 DCL（`WP-3.0.0-A`，顺延 `2.6.0-alpha` 发布）**：

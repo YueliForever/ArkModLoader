@@ -80,6 +80,7 @@ public:
                               std::string label_utf8,
                               PauseButtonCallback on_click);
     bool remove_pause_button(uint64_t handle);
+    [[nodiscard]] ArkNodeHandle pause_overlay_root() const;
 
     void unregister_mod(std::string_view mod_id);
     void set_blank_sandbox_mode(bool active) noexcept;

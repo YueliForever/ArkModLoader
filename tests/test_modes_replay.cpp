@@ -422,7 +422,8 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     auto* isolator = modules.service<OnlineSyncIsolator>();
     auto* input_pipe = modules.service<AdvancedInputService>();
     auto* cocos = modules.service<CocosBridge>();
-    ARK_CHECK(isolator && input_pipe && cocos && mock_ops && host.lua_host());
+    auto* chart_pipe = modules.service<ChartCompilationService>();
+    ARK_CHECK(isolator && input_pipe && cocos && chart_pipe && mock_ops && host.lua_host());
 
     auto set_sandbox = [&](ArkSandboxMode m) {
         modules.notify_sandbox_changed(m);
@@ -473,12 +474,14 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     pub_touch(ARK_TRACK_TOUCH_END,   102, 900.0f, 200.0f, 3000);
 
     auto pub_judge = [&](int32_t t_ms, int32_t note_t, int32_t delta, int32_t jtype,
-                         int32_t score, int32_t combo, int32_t mp, int32_t p, float hp) {
+                         int32_t score, int32_t combo, int32_t mp, int32_t p, float hp,
+                         int32_t direction = 0) {
         ArkGameplayNoteJudgedEvent nev{};
         nev.note.hit_time_ms = t_ms;
         nev.note.note_time_ms = note_t;
         nev.note.delta_ms = delta;
         nev.note.judge_type = jtype;
+        nev.note.early_late = direction;
         nev.note.mean_delta_ms = -2.5;
         nev.note.unstable_rate = 42.0;
         nev.snapshot.active = 1;
@@ -494,19 +497,21 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     pub_judge(1000, 1002, -2, 0, 3000000, 1, 1, 0, 100.0f);
     pub_judge(2000, 2003, -3, 0, 6500000, 2, 2, 0, 100.0f);
     pub_judge(3000, 3000,  0, 1, 9800000, 3, 2, 1,  98.0f);
+    pub_judge(3200, 3350, -150, 3, 9800000, 0, 2, 1, 90.0f, 1);
+    pub_judge(3600, 3450, 150, 3, 9800000, 0, 2, 1, 85.0f);
 
     ARK_CHECK(run(R"LUA(
         local sum = assert(ark.replay.stop_recording(true))
         assert(sum.total_score == 9800000)
         assert(sum.ex_score == 5, "expected Arcaea EX score 2*2 + 1 = 5, got " .. tostring(sum.ex_score))
-        assert(sum.touch_count == 5 and sum.judge_count == 3)
+        assert(sum.touch_count == 5 and sum.judge_count == 5)
         assert(sum.chart_revision == 7)
         assert(#sum.active_modifiers == 1 and sum.active_modifiers[1] == "ark:mirror")
         assert(ark.replay.get_pb("test_song", 2) == sum.replay_id)
         assert(_G.recorded_count == 1 and _G.last_recorded_id == sum.replay_id)
         assert(ark.replay.off_replay_recorded(_G.rec_listener))
         local detail = assert(ark.replay.get(sum.replay_id))
-        assert(detail.touch_count == 5 and detail.judge_count == 3 and detail.checkpoint_count == 3)
+        assert(detail.touch_count == 5 and detail.judge_count == 5 and detail.checkpoint_count == 5)
         -- Path traversal rejection
         assert(ark.replay.get("../escape") == nil)
         assert(ark.replay.get("dir/file") == nil)
@@ -544,8 +549,18 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     set_sandbox(ARK_SANDBOX_OFFLINE);
 
     isolator->begin_gameplay_session("test_song");
-    ARK_CHECK(run("assert(ark.replay.start_playback(_G.saved_replay_id, {launch_song=false, free_camera=true}))"));
+    ARK_CHECK(run(R"LUA(
+        assert(ark.modes.set_modifier_enabled("ark:mirror", false, false))
+        assert(ark.replay.start_playback(_G.saved_replay_id, {launch_song=false, free_camera=true}))
+        assert(not ark.modes.is_modifier_enabled("ark:mirror"))
+    )LUA"));
     ARK_CHECK(isolator->should_force_result_not_saved("test_song"));
+    ARK_CHECK(isolator->is_playfield_controlled());
+    ARK_CHECK(!isolator->allows_playfield_mutation("unrelated.mod"));
+    const std::string aff = "AudioOffset:0\n-\ntiming(0,180,4);\n(1000,1);\n";
+    std::string processed_aff;
+    ARK_CHECK(chart_pipe->run_aff_preprocessors(aff, processed_aff));
+    ARK_CHECK(processed_aff.find("(1000,4);") != std::string::npos);
     ARK_CHECK(input_pipe->status().replay_playback_active);
     ARK_CHECK(!input_pipe->status().autoplay_active);
 
@@ -559,6 +574,19 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
         assert(ps.active and ps.free_camera)
         assert(ps.expected_score == 3000000 and ps.expected_combo == 1)
         assert(#ps.active_touches == 1 and ps.active_touches[1].id == 101)
+        assert(ark.replay.seek_playback(3200))
+        local counts = ark.replay.get_judgement_counts()
+        assert(counts.early_lost == 1 and counts.late_lost == 0 and counts.pure == 3)
+        assert(ark.replay.get_playback_state().expected_score == 9800000)
+        assert(ark.replay.seek_playback(3600))
+        assert(ark.replay.get_judgement_counts().late_lost == 1)
+        assert(ark.replay.seek_playback(0))
+        assert(ark.replay.get_judgement_counts().early_lost == 0)
+        assert(ark.replay.get_playback_state().expected_score == 0)
+        assert(ark.replay.seek_playback(2000))
+        assert(ark.replay.get_playback_state().expected_score == 6500000)
+        ark.replay.set_judgement_hud_enabled(false)
+        assert(not ark.replay.is_judgement_hud_enabled())
     )LUA"));
 
     // Advance to t=2600ms -> finger 101 ended, finger 102 held, score checkpoint=6,500,000
@@ -585,13 +613,17 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     )LUA"));
     ARK_CHECK(!input_pipe->status().replay_playback_active);
     ARK_CHECK(!input_pipe->status().autoplay_active);
+    ARK_CHECK(!isolator->is_playfield_controlled());
+    ARK_CHECK(!chart_pipe->run_aff_preprocessors(aff, processed_aff));
 
     // 3. Real-Time Ghost / PB Pace Delta Engine + Auto-PB + HUD + Lua Listener
     MockNode* fake_scene = mock_ops->alloc_node("GameScene");
     const ArkNodeHandle root = cocos->register_scene_root(fake_scene, "GameScene");
+    const auto live_nodes_start = mock_ops->owned_nodes.size();
     ARK_CHECK(run(R"LUA(
         ark.replay.set_auto_pb_ghost(true)
         ark.replay.set_ghost_hud_enabled(true)
+        ark.replay.set_judgement_hud_enabled(true)
         assert(ark.replay.is_auto_pb_ghost() and ark.replay.is_ghost_hud_enabled())
         _G.ghost_updates = 0
         _G.last_delta = 0
@@ -612,6 +644,9 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     live_ahead.combo = 2;
     live_ahead.max_pure = 2;
     modules.events().publish(GameplayFrameEvent{&live_ahead});
+    for (size_t i = live_nodes_start; i < mock_ops->owned_nodes.size(); ++i) {
+        ARK_CHECK(mock_ops->owned_nodes[i]->text.find("Late Lost") == std::string::npos);
+    }
 
     ARK_CHECK(run(R"LUA(
         local p = ark.replay.get_ghost_pace()
@@ -630,6 +665,29 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
         modules.events().publish(GameplayExitEvent{&ge});
     }
     ARK_CHECK(run("assert(not ark.replay.get_ghost_pace().active)", "ghost_mod"));
+    auto* settings = modules.service<SettingsRegistry>();
+    ARK_CHECK(settings && settings->get_mod_option("ark.replay", "save_not_saved") == 0);
+    ARK_CHECK(run("ark.replay.set_auto_record(true)"));
+    auto finish_not_saved = [&] {
+        modules.events().publish(ChartReadyEvent{RuntimeChartEvent{fake_scene, root, "not_saved_fixture", 2, 1}});
+        pub_judge(1000, 1000, 0, 0, 5000000, 1, 1, 0, 100.0f);
+        ArkGameplayExitEvent ev{};
+        ev.root_node_handle = root;
+        ev.has_final_state = 1;
+        ev.final_state.finished = 1;
+        ev.final_state.score = 5000000;
+        ev._pad0 = ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED;
+        (void)bus.publish_binary("ark", ARK_GAMEPLAY_TOPIC_EXIT, ARK_GAMEPLAY_TAG_EXIT, &ev, sizeof(ev));
+    };
+    finish_not_saved();
+    ARK_CHECK(run("assert(#ark.replay.list('not_saved_fixture', 2) == 0)"));
+    ARK_CHECK(settings->set_mod_option("ark.replay", "save_not_saved", 1));
+    finish_not_saved();
+    ARK_CHECK(run(R"LUA(
+        local list = ark.replay.list('not_saved_fixture', 2)
+        assert(#list == 1 and list[1].not_saved)
+        assert(ark.replay.get_pb('not_saved_fixture', 2) == nil)
+    )LUA"));
     host.shutdown();
 
     // Reload from disk in a fresh RuntimeHost instance (PB index & .arkrep persist across restart!)
@@ -1037,7 +1095,7 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
             bool queue_pending_launch_options(SandboxLaunchOptions, std::string*) override { return false; }
             void clear_pending_sandbox() override {}
-            bool launch_native_game_scene(void*, int32_t, std::string*) const override { return false; }
+            bool launch_native_game_scene(void*, int32_t, std::string*, bool) override { return false; }
         } mock_gp;
         mock_gp.hold_ptr = fake_hold.data();
 

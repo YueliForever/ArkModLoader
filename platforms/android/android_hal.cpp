@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -153,8 +154,16 @@ public:
         return static_bridge_ && static_bridge_->valid() ? static_bridge_.get() : nullptr;
     }
 
+    core::StaticBridgeTable* aot_bridge_for_address(uintptr_t address) const override {
+        if (const auto* provider = provider_image_for_address(address)) return provider->aot_bridge();
+        return aot_bridge();
+    }
+
     bool read_pristine_code(uintptr_t address, uint8_t* bytes, size_t length) const override {
-        if (!IBinaryImage::read_pristine_code(address, bytes, length)) return false;
+        if (!IBinaryImage::read_pristine_code(address, bytes, length)) {
+            const auto* provider = provider_image_for_address(address);
+            return provider && provider->read_pristine_code(address, bytes, length);
+        }
         if (const auto* bridge = aot_bridge()) bridge->overlay_pristine_code(address, bytes, length);
         return true;
     }
@@ -255,6 +264,20 @@ public:
     }
 
 private:
+    const AndroidElfBinaryImage* provider_image_for_address(uintptr_t address) const {
+        constexpr std::string_view soname = "libfmodProvider.so";
+        if (target_soname_ == soname || text_.contains_vaddr(address)) return nullptr;
+        Dl_info info{};
+        if (!dladdr(reinterpret_cast<const void*>(address), &info) || !info.dli_fname) return nullptr;
+        const std::string_view path(info.dli_fname);
+        if (path != soname && !path.ends_with("/libfmodProvider.so")) return nullptr;
+        std::call_once(provider_image_once_, [this, soname] {
+            provider_image_ = std::make_unique<AndroidElfBinaryImage>(std::string(soname));
+        });
+        return provider_image_->base_address() == reinterpret_cast<uintptr_t>(info.dli_fbase)
+            ? provider_image_.get() : nullptr;
+    }
+
     struct PhdrQuery {
         std::string_view needle;
         bool found = false;
@@ -395,11 +418,23 @@ private:
             text_ = rx_section(".text", q.rx_start, text_end);
         }
 
-        if (q.relro_start != 0 && q.relro_end > q.relro_start && q.readable(q.relro_start, q.relro_end)) {
-            relro_ = core::SectionView{
-                ".data.rel.ro", q.relro_start,
-                reinterpret_cast<const uint8_t*>(q.relro_start),
-                static_cast<size_t>(q.relro_end - q.relro_start)};
+        // LLD may round PT_GNU_RELRO.p_memsz up to the page boundary past the
+        // covering PT_LOAD.p_memsz when no explicit .relro_padding section is
+        // emitted. Clamp to the covering readable PT_LOAD so RTTI / vtable
+        // scanning stays strictly within the mapped RELRO content.
+        if (q.relro_start != 0 && q.relro_end > q.relro_start) {
+            for (const auto& [load_start, load_end] : q.readable_loads) {
+                if (q.relro_start >= load_start && q.relro_start < load_end) {
+                    const uintptr_t clamped_end = std::min(q.relro_end, load_end);
+                    if (clamped_end > q.relro_start) {
+                        relro_ = core::SectionView{
+                            ".data.rel.ro", q.relro_start,
+                            reinterpret_cast<const uint8_t*>(q.relro_start),
+                            static_cast<size_t>(clamped_end - q.relro_start)};
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -408,6 +443,8 @@ private:
     std::string build_id_;
     uintptr_t base_addr_ = 0;
     std::unique_ptr<core::StaticBridgeTable> static_bridge_;
+    mutable std::once_flag provider_image_once_;
+    mutable std::unique_ptr<AndroidElfBinaryImage> provider_image_;
     bool invalid_bridge_ = false;
     void* dl_handle_ = nullptr;
     ReadOnlyLoadSegment xom_text_;
@@ -418,7 +455,9 @@ private:
 
 class AndroidHookBackend final : public core::IHookBackend {
 public:
-    explicit AndroidHookBackend(const core::IBinaryImage* image = nullptr) : image_(image) {}
+    explicit AndroidHookBackend(const core::IBinaryImage* image = nullptr,
+                                std::shared_ptr<std::atomic<bool>> dynamic_inline_gate = nullptr)
+        : image_(image), dynamic_inline_gate_(std::move(dynamic_inline_gate)) {}
 
     ~AndroidHookBackend() override {
         for (void* page : trampoline_pages_) {
@@ -468,6 +507,7 @@ public:
             });
             if (covered != 0) return covered == changes.size() && bridge->replace_code_words(changes);
         }
+        if (!dynamic_inline_allowed()) return false;
         const uintptr_t self_page =
             reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) & ~(static_cast<uintptr_t>(page_size_) - 1u);
         std::vector<uintptr_t> pages;
@@ -509,10 +549,11 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
-        if (auto* bridge = image_ ? image_->aot_bridge() : nullptr) {
+        if (auto* bridge = image_ ? image_->aot_bridge_for_address(target_addr) : nullptr) {
             if (bridge->covers_inline(target_addr)) return install_bridge_hook(*bridge, target_fn, head_slot);
             if (overlaps_bridge(*bridge, target_addr)) return {};
         }
+        if (!dynamic_inline_allowed()) return {};
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
         if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
@@ -584,7 +625,7 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
-        if (auto* bridge = image_ ? image_->aot_bridge() : nullptr) {
+        if (auto* bridge = image_ ? image_->aot_bridge_for_address(target_addr) : nullptr) {
             if (bridge->covers_inline(target_addr)) {
                 auto slot = std::make_unique<std::atomic<void*>>(nullptr);
                 auto* head = slot.get();
@@ -596,6 +637,7 @@ public:
             }
             if (overlaps_bridge(*bridge, target_addr)) return {};
         }
+        if (!dynamic_inline_allowed()) return {};
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
         if (!read_target_prologue(target_fn, orig_bytes, sizeof(orig_bytes))) return {};
@@ -711,11 +753,18 @@ private:
         return true;
     }
 
+    bool dynamic_inline_allowed() const noexcept {
+        return !dynamic_inline_gate_ || dynamic_inline_gate_->load(std::memory_order_acquire);
+    }
+
     bool freeze_trampoline_page(void* page_mem, size_t used_bytes) const noexcept {
         if (!page_mem || used_bytes == 0 || used_bytes > page_size_) return false;
         auto* first = static_cast<char*>(page_mem);
         __builtin___clear_cache(first, first + used_bytes);
         if (mprotect(page_mem, page_size_, PROT_READ | PROT_EXEC) != 0) {
+            __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/HookBackend",
+                                "freeze_trampoline_page: mprotect(RX) failed addr=%p errno=%d",
+                                page_mem, errno);
             return false;
         }
         __builtin___clear_cache(first, first + used_bytes);
@@ -751,12 +800,20 @@ private:
         }
 
         if (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_WRITE) != 0) {
+            __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/HookBackend",
+                                "patch_code_bytes: mprotect(RW) failed addr=%p errno=%d",
+                                target, errno);
             return false;
         }
         std::memcpy(target, bytes, len);
         __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + len);
         const bool restored =
             (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_EXEC) == 0);
+        if (!restored) {
+            __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/HookBackend",
+                                "patch_code_bytes: mprotect(RX) failed addr=%p errno=%d",
+                                target, errno);
+        }
         __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + len);
         return restored;
     }
@@ -772,6 +829,7 @@ private:
     };
 
     const core::IBinaryImage* image_ = nullptr;
+    std::shared_ptr<std::atomic<bool>> dynamic_inline_gate_;
     size_t page_size_ = static_cast<size_t>(sysconf(_SC_PAGESIZE) > 0 ? sysconf(_SC_PAGESIZE) : 4096);
     std::mutex mutex_;
     std::unordered_map<uint64_t, HookRecord> records_;
@@ -864,8 +922,10 @@ std::unique_ptr<core::IBinaryImage> create_elf_binary_image(std::string target_s
     return std::make_unique<AndroidElfBinaryImage>(std::move(target_soname));
 }
 
-std::unique_ptr<core::IHookBackend> create_android_hook_backend(const core::IBinaryImage* image) {
-    return std::make_unique<AndroidHookBackend>(image);
+std::unique_ptr<core::IHookBackend> create_android_hook_backend(
+    const core::IBinaryImage* image,
+    std::shared_ptr<std::atomic<bool>> dynamic_inline_gate) {
+    return std::make_unique<AndroidHookBackend>(image, std::move(dynamic_inline_gate));
 }
 
 std::unique_ptr<core::ILogger> create_android_logger() {

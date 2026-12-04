@@ -6,8 +6,8 @@
 ## Summary
 
 - **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `487` (`217` mapped to Lua = **44.6%**; `270` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `764` (`187` mapped directly to C-ABI = **24.5%**; `577` Lua-only ergonomics & kernel services)
+- **Total C-ABI Table Methods**: `493` (`217` mapped to Lua = **44.0%**; `276` native-only ABI/hook/binary-event primitives)
+- **Total Lua SDK Functions**: `767` (`187` mapped directly to C-ABI = **24.4%**; `580` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -25,17 +25,17 @@
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 16 | 8 | 0 | 0 |
 | [`chart_pipeline`](../sdk/idl/chart_pipeline.yaml) | `ArkChartPipelineAPI` | 24 | 5 | 21 | 3 |
 | [`live_catalog`](../sdk/idl/live_catalog.yaml) | `ArkLiveCatalogAPI` | 19 | 11 | 34 | 11 |
-| [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 18 | 6 | 14 | 6 |
+| [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 70 | 42 | 159 | 31 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
 | [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 25 | 15 | 39 | 15 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 20 | 6 |
-| [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 55 | 8 | 0 | 0 |
+| [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 57 | 8 | 0 | 0 |
 | [`live_art`](../sdk/idl/live_art.yaml) | `ArkLiveArtAPI` | 11 | 7 | 15 | 3 |
 | [`partners`](../sdk/idl/partners.yaml) | `ArkPartnerSkillAPI` | 14 | 9 | 19 | 9 |
 | [`story_vn`](../sdk/idl/story_vn.yaml) | `ArkStoryVnAPI` | 12 | 5 | 62 | 5 |
-| [`modes`](../sdk/idl/modes.yaml) | `ArkModesAPI` | 14 | 7 | 33 | 7 |
-| [`replay`](../sdk/idl/replay.yaml) | `ArkReplayAPI` | 18 | 17 | 27 | 17 |
+| [`modes`](../sdk/idl/modes.yaml) | `ArkModesAPI` | 16 | 7 | 33 | 7 |
+| [`replay`](../sdk/idl/replay.yaml) | `ArkReplayAPI` | 18 | 17 | 30 | 17 |
 | [`net`](../sdk/idl/net.yaml) | `ArkNetAPI` | 12 | 11 | 19 | 12 |
 | [`diagnostics`](../sdk/idl/diagnostics.yaml) | `ArkDiagnosticsAPI` | 6 | 6 | 6 | 6 |
 | [`updater`](../sdk/idl/updater.yaml) | `ArkUpdaterAPI` | 7 | 7 | 7 | 7 |
@@ -110,8 +110,8 @@
 
 ### Domain: `input_pipeline` — Multi-Touch Gestures, Dynamic Hitboxes & Input Arbitration
 
-- **C-ABI Table**: `ArkInputPipelineAPI` (6/18 methods mapped to Lua)
-  - Native/C-only (12): `is_input_bypassed`, `register_touch_move_hook`, `register_continuous_hook`, `set_timing_window_override`, `clear_timing_window_override`, `settle_note_judge`, `settle_note_miss`, `unregister_callback`, `unregister_mod`, `start_replay_playback`, `seek_replay_playback`, `stop_replay_playback`
+- **C-ABI Table**: `ArkInputPipelineAPI` (6/20 methods mapped to Lua)
+  - Native/C-only (14): `is_input_bypassed`, `register_touch_move_hook`, `register_continuous_hook`, `set_timing_window_override`, `clear_timing_window_override`, `settle_note_judge`, `settle_note_miss`, `unregister_callback`, `unregister_mod`, `start_replay_playback`, `seek_replay_playback`, `stop_replay_playback`, `restore_replay_playback`, `set_playfield_participants`
 - **Lua Functions**: 6/14 mapped directly to C-ABI methods
 
 ### Domain: `ui_tree` — Cocos2d-x UI Tree Inspector, .csb Patcher, Overlay HUD, FX & Native Settings
@@ -140,8 +140,8 @@
 
 ### Domain: `runtime_services` — Kernel Storage, Descriptor Registry, Hook Arbitration, Settings, Catalog, Audio & Game String Services
 
-- **C-ABI Table**: `ArkRuntimeServicesAPI` (8/55 methods mapped to Lua)
-  - Native/C-only (47): `storage_get_string`, `storage_set_string`, `storage_remove_key`, `storage_save`, `storage_list_entries`, `storage_get_bool`, `storage_set_bool`, `registry_register_descriptor`, `registry_unregister_descriptor`, `registry_add_host_capabilities`, `hooks_set_default_fallback`, `hooks_dispatch_observers`, `hooks_run_modifiers`, `hooks_invoke_replacement`, `settings_register_category`, `settings_register_toggle`, `settings_unregister_item`, `settings_unregister_callback_owner`, `catalog_get_local_custom_song`, `audio_play_sfx_file`, `audio_stop_sfx_file`, `vfs_purge_game_path_cache`, `read_game_std_string`, `init_game_std_string`, `destroy_game_std_string`, `registry_has_capability`, `registry_is_module_active`, `registry_get_binding_coverage`, `registry_list_capabilities`, `binding_has_code_patch`, `binding_apply_code_patch`, `binding_restore_code_patch`, `settings_register_slider`, `settings_register_action`, `settings_register_text`, `settings_register_submenu`, `settings_mod_register_category`, `settings_mod_register_toggle`, `settings_mod_register_slider`, `settings_mod_register_action`, `settings_mod_register_text`, `settings_mod_register_submenu`, `settings_mod_remove_item`, `settings_mod_clear_items`, `settings_ui_refresh`, `settings_ui_go_back`, `settings_ui_close`
+- **C-ABI Table**: `ArkRuntimeServicesAPI` (8/57 methods mapped to Lua)
+  - Native/C-only (49): `storage_get_string`, `storage_set_string`, `storage_remove_key`, `storage_save`, `storage_list_entries`, `storage_get_bool`, `storage_set_bool`, `registry_register_descriptor`, `registry_unregister_descriptor`, `registry_add_host_capabilities`, `hooks_set_default_fallback`, `hooks_dispatch_observers`, `hooks_run_modifiers`, `hooks_invoke_replacement`, `settings_register_category`, `settings_register_toggle`, `settings_unregister_item`, `settings_unregister_callback_owner`, `catalog_get_local_custom_song`, `audio_play_sfx_file`, `audio_stop_sfx_file`, `vfs_purge_game_path_cache`, `read_game_std_string`, `init_game_std_string`, `destroy_game_std_string`, `registry_has_capability`, `registry_is_module_active`, `registry_get_binding_coverage`, `registry_list_capabilities`, `binding_has_code_patch`, `binding_apply_code_patch`, `binding_restore_code_patch`, `settings_register_slider`, `settings_register_action`, `settings_register_text`, `settings_register_submenu`, `settings_mod_register_category`, `settings_mod_register_toggle`, `settings_mod_register_slider`, `settings_mod_register_action`, `settings_mod_register_text`, `settings_mod_register_submenu`, `settings_mod_remove_item`, `settings_mod_clear_items`, `settings_ui_refresh`, `settings_ui_go_back`, `settings_ui_close`, `pause_add_timeline_button`, `pause_remove_timeline_button`
 
 ### Domain: `live_art` — Multi-Backend Live-Art Engine & Animation Controllers
 
@@ -163,15 +163,15 @@
 
 ### Domain: `modes` — Custom Courses, Composable Gameplay Modifiers & Skill Trials
 
-- **C-ABI Table**: `ArkModesAPI` (7/14 methods mapped to Lua)
-  - Native/C-only (7): `is_course_scene_active`, `active_modifier_count`, `has_gameplay_affecting_modifiers`, `course_count`, `get_active_course_run`, `unregister_mod`, `visit_active_modifiers`
+- **C-ABI Table**: `ArkModesAPI` (7/16 methods mapped to Lua)
+  - Native/C-only (9): `is_course_scene_active`, `active_modifier_count`, `has_gameplay_affecting_modifiers`, `course_count`, `get_active_course_run`, `unregister_mod`, `visit_active_modifiers`, `begin_replay_modifiers`, `end_replay_modifiers`
 - **Lua Functions**: 7/33 mapped directly to C-ABI methods
 
 ### Domain: `replay` — Deterministic Replay Recorder, Offline Playback & Ghost Pace Delta
 
 - **C-ABI Table**: `ArkReplayAPI` (17/18 methods mapped to Lua)
   - Native/C-only (1): `unregister_mod`
-- **Lua Functions**: 17/27 mapped directly to C-ABI methods
+- **Lua Functions**: 17/30 mapped directly to C-ABI methods
 
 ### Domain: `net` — Sandboxed HTTP Client, Streaming Downloads, Community Server Routing & Server Classification (ark:net)
 

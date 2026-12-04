@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -86,6 +88,22 @@ public:
     virtual void latch_chart_not_saved(std::string_view reason) = 0;
     virtual void set_force_not_saved(bool force) = 0;
     [[nodiscard]] virtual bool is_session_modified() const = 0;
+    void set_playfield_controlled(bool active) noexcept {
+        playfield_controlled_.store(active, std::memory_order_release);
+    }
+    [[nodiscard]] bool is_playfield_controlled() const noexcept {
+        return playfield_controlled_.load(std::memory_order_acquire);
+    }
+    void set_playfield_participants(std::vector<std::string> participants) {
+        std::lock_guard lock(playfield_mutex_);
+        playfield_participants_ = std::move(participants);
+    }
+    [[nodiscard]] bool allows_playfield_mutation(std::string_view mod_id) const {
+        if (!is_playfield_controlled()) return true;
+        std::lock_guard lock(playfield_mutex_);
+        for (const auto& id : playfield_participants_) if (id == mod_id) return true;
+        return false;
+    }
     [[nodiscard]] virtual std::vector<std::string> modification_reasons() const = 0;
 
     [[nodiscard]] virtual bool should_force_result_not_saved(std::string_view song_id = {}) const = 0;
@@ -108,6 +126,11 @@ public:
     virtual bool purge_custom_song_scores(const std::vector<std::string>& song_ids,
                                           std::string* out_error = nullptr) = 0;
     virtual size_t flush_pending_score_purges(std::string* out_error = nullptr) = 0;
+
+private:
+    std::atomic<bool> playfield_controlled_{false};
+    mutable std::mutex playfield_mutex_;
+    std::vector<std::string> playfield_participants_;
 };
 
 [[nodiscard]] bool is_valid_custom_song_id(std::string_view song_id) noexcept;

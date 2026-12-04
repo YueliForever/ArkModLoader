@@ -22,6 +22,7 @@ constexpr size_t kDestructorSlots = 2;
 struct ManagerIndex {
     std::recursive_mutex mutex;
     std::unordered_map<void*, ShadowVTableManager*> owners;
+    std::atomic<size_t> tracked_count{0};
 };
 
 ManagerIndex& index() {
@@ -186,13 +187,17 @@ bool ShadowVTableManager::track(void* instance, Target target, OnDestroy&& on_de
         const auto& existing = it->second.target;
         if (existing.vtable != target.vtable || existing.slots != target.slots ||
             existing.virtual_destructor != target.virtual_destructor) return false;
-        if (on_destroy) it->second.on_destroy = std::move(on_destroy);
+        if (on_destroy) {
+            it->second.on_destroy = std::move(on_destroy);
+            state_->refresh(instance, it->second);
+        }
         return true;
     }
     if (registry.owners.contains(instance) || load_vptr(instance) != target.vtable) return false;
     auto [it, inserted] = state_->instances.emplace(instance, Instance{target, std::move(on_destroy), {}, state_->next_generation++});
     (void)inserted;
     registry.owners.emplace(instance, this);
+    registry.tracked_count.store(registry.owners.size(), std::memory_order_release);
     state_->refresh(instance, it->second);
     return true;
 }
@@ -207,6 +212,7 @@ bool ShadowVTableManager::detach(void* instance) {
         restore_vptr(instance, expected, it->second.target.vtable);
     }
     registry.owners.erase(instance);
+    registry.tracked_count.store(registry.owners.size(), std::memory_order_release);
     state_->instances.erase(it);
     std::erase_if(state_->hooks, [&](const auto& hook) {
         if (hook->instance != instance) return false;
@@ -221,6 +227,20 @@ void** ShadowVTableManager::original_vtable(void* instance) const {
     std::lock_guard lock(index().mutex);
     const auto it = state_->instances.find(instance);
     return it == state_->instances.end() ? load_vptr(instance) : it->second.target.vtable;
+}
+
+void** ShadowVTableManager::canonical_vtable(const void* instance) {
+    if (!instance) return nullptr;
+    auto* raw = const_cast<void*>(instance);
+    auto& registry = index();
+    if (registry.tracked_count.load(std::memory_order_acquire) == 0) {
+        return load_vptr(raw);
+    }
+    std::lock_guard lock(registry.mutex);
+    const auto owner = registry.owners.find(raw);
+    if (owner == registry.owners.end()) return load_vptr(raw);
+    const auto inst = owner->second->state_->instances.find(raw);
+    return inst == owner->second->state_->instances.end() ? load_vptr(raw) : inst->second.target.vtable;
 }
 
 bool ShadowVTableManager::has_class_hooks(void** vtable) const {

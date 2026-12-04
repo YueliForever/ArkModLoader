@@ -133,6 +133,9 @@ struct RuntimeServicesSettingsUiOps {
     bool (*refresh)(void* ctx) = nullptr;
     bool (*go_back)(void* ctx) = nullptr;
     bool (*close)(void* ctx) = nullptr;
+    uint64_t (*add_timeline_button)(void* ctx, const char* mod, const char* item, const char* title,
+                                   ArkPauseTimelineQueryFn query, ArkPauseTimelineSeekFn seek, void* user_data) = nullptr;
+    bool (*remove_timeline_button)(void* ctx, const char* mod, uint64_t handle) = nullptr;
 };
 
 /**

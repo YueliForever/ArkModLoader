@@ -499,7 +499,7 @@ bool SongSelectService::check_launch_gates(const PlayLaunchRequest& req, std::st
     return true;
 }
 
-void SongSelectService::attach_scene(void* scene_ptr, ArkNodeHandle root_handle) {
+void SongSelectService::attach_scene(void* scene_ptr, ArkNodeHandle root_handle, bool initialized) {
     {
         auto& st = ss_state();
         std::lock_guard lock(st.mutex);
@@ -509,20 +509,10 @@ void SongSelectService::attach_scene(void* scene_ptr, ArkNodeHandle root_handle)
         }
         st.active_scene = scene_ptr;
         st.root_handle = root_handle;
+        st.scene_initialized |= initialized;
         st.native_ui_visible = true;
         st.pack_list_visible = true;
         discover_native_layers_locked(scene_ptr, root_handle);
-    }
-    poll_live_selection();
-}
-
-void SongSelectService::mark_scene_initialized(void* scene_ptr) {
-    {
-        auto& st = ss_state();
-        std::lock_guard lock(st.mutex);
-        if (scene_ptr && st.active_scene == scene_ptr) {
-            st.scene_initialized = true;
-        }
     }
     poll_live_selection();
 }

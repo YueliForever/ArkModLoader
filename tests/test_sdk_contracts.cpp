@@ -724,7 +724,7 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     ARK_CHECK(exp.api_version == 0x00010001u && exp.struct_size == sizeof(ArkStoryVnAPI));
     ARK_CHECK(api.import_mod_api(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME,
                                  ARK_MODES_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010001u && exp.struct_size == sizeof(ArkModesAPI));
+    ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkModesAPI));
     ARK_CHECK(api.import_mod_api(ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME,
                                  ARK_GAMEPLAY_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == ARK_GAMEPLAY_API_VERSION && exp.struct_size == sizeof(ArkGameplayAPI));
@@ -735,7 +735,7 @@ void test_c_abi_v1_freeze_and_layout_locks() {
               ui_tree->get_handle_text && ui_tree->find_child_recursive_handle);
     ARK_CHECK(api.import_mod_api(ARK_INPUT_PIPELINE_API_MOD_ID, ARK_INPUT_PIPELINE_API_NAME,
                                  ARK_INPUT_PIPELINE_API_VERSION, &exp));
-    ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkInputPipelineAPI));
+    ARK_CHECK(exp.api_version == 0x00010003u && exp.struct_size == sizeof(ArkInputPipelineAPI));
     ARK_CHECK(api.import_mod_api(ARK_HOST_VFS_API_MOD_ID, ARK_HOST_VFS_API_NAME,
                                  ARK_HOST_VFS_API_VERSION, &exp));
     ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkHostVfsAPI));
@@ -984,8 +984,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     const auto* replay_api = static_cast<const ArkReplayAPI*>(replay_exp.api_table);
     ARK_CHECK(replay_api->is_ready && replay_api->is_ready());
 
-    // Switch sandbox to OFFLINE (binary event "ark.sandbox_changed" reaches standalone plugin!)
-    // and enable "ark:mirror" modifier via ModBus ArkModesAPI!
+    // Offline mode permits playback while the clean recording remains eligible for PB.
     host.module_registry().notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
     loader.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
 
@@ -993,7 +992,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     ARK_CHECK(api.import_mod_api(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME,
                                  ARK_MODES_API_VERSION, &modes_exp));
     const auto* modes_api = static_cast<const ArkModesAPI*>(modes_exp.api_table);
-    ARK_CHECK(modes_api && modes_api->set_modifier_enabled("ark:mirror", true, false));
+    ARK_CHECK(modes_api && !modes_api->is_modifier_enabled("ark:mirror"));
 
     // Attach a mock GameScene root handle on CocosBridge for Ghost HUD overlay verification
     auto* cocos = host.module_registry().service<CocosBridge>();
@@ -1089,7 +1088,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
             "assert(d.summary.difficulty == 2)\n"
             "assert(d.summary.total_score == 9920000)\n"
             "assert(d.summary.chart_revision == 99)\n"
-            "assert(#d.summary.active_modifiers == 1 and d.summary.active_modifiers[1] == 'ark:mirror')\n"
+            "assert(#d.summary.active_modifiers == 0 and not d.summary.not_saved)\n"
             "assert(d.touch_count == 2 and d.judge_count == 2 and d.checkpoint_count == 2)\n";
         ARK_CHECK(host.lua_host()->execute_script("mod.m84_verify", 0, lua_check, &lua_err));
     }
@@ -1659,10 +1658,10 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
     )LUA"));
     loader.revoke_mod_context(third_b);
 
-    // 5. Standalone `ark_replay_ext` registered full 27-function `ark.replay.*` surface (zero in-process replay module)
+    // The standalone extension owns the Lua namespace independently of the runtime module registry.
     ARK_CHECK(host.module_registry().find("replay") == nullptr);
     const auto replay_meta = lua.list_bindings("replay");
-    ARK_CHECK(replay_meta.size() == 27);
+    ARK_CHECK(replay_meta.size() == 30);
     ARK_CHECK(host.registry_service()->host_profile().api_version == ARK_API_VERSION_PACKED);
 
     host.shutdown();

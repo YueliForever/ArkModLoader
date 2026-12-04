@@ -148,8 +148,7 @@ public:
     void set_retry_launcher(RetryLauncherFn launcher);
 
     /* Lifecycle hooks invoked from SceneLifecycleService */
-    void attach_scene(void* scene_ptr, ArkNodeHandle root_handle);
-    void mark_scene_initialized(void* scene_ptr);
+    void attach_scene(void* scene_ptr, ArkNodeHandle root_handle, bool initialized = false);
     void detach_scene(void* scene_ptr);
     [[nodiscard]] bool is_scene_active() const override;
 

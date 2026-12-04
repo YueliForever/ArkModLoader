@@ -168,12 +168,14 @@ public:
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
                 if (ev.scene.name == "GameScene" && gameplay_ctx_ && ev.scene.scene) {
                     gameplay_ctx_->attach_game_scene(ev.scene.scene);
+                    gameplay_ctx_->mark_game_scene_initialized(ev.scene.scene);
                     notify_chart_ready_if_needed(ev.scene.scene, ev.scene.root);
                 }
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (ev.scene.active_game && gameplay_ctx_ && ev.scene.scene) {
                     gameplay_ctx_->attach_game_scene(ev.scene.scene);
+                    if (ev.scene.initialized) gameplay_ctx_->mark_game_scene_initialized(ev.scene.scene);
                     gameplay_ctx_->mark_gameplay_entered(ev.scene.scene);
                 }
             });
@@ -355,6 +357,7 @@ public:
     }
 
     void shutdown() override {
+        if (note_pipeline_) note_pipeline_->set_pre_render_arc_hook({});
         if (judgement_registry_) {
             for (auto handle : judgement_hooks_) judgement_registry_->unhook(handle, kJudgementHookOwner);
             judgement_hooks_.clear();
@@ -429,6 +432,9 @@ private:
             arc_rewind_ready_ = set_start && attach(true, G::kRenderArcClip, ArcClipPool::acquire(game), arc_clip_hook_);
             if (arc_rewind_ready_) {
                 game->bind_arc_segment_set_start(reinterpret_cast<GameplayContext::ArcSegmentSetStartFn>(*set_start));
+                if (note_pipeline_) {
+                    note_pipeline_->set_pre_render_arc_hook([game](void* render) { game->capture_arc_mesh_start(render); });
+                }
             }
         }
         game->bind_judgement_gates(static_cast<uint8_t>(
@@ -665,6 +671,10 @@ private:
         if (!bus_) return;
         ArkGameplayExitEvent eev{};
         eev.root_node_handle = ev.scene.root;
+        if (auto* isolation = deps().sandbox_isolation;
+            isolation && isolation->should_force_result_not_saved(ev.chart_song_id)) {
+            eev._pad0 |= ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED;
+        }
         if (ev.state) {
             eev.has_final_state = 1;
             eev.final_state = to_c_snapshot(*ev.state);

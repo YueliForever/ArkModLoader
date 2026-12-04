@@ -109,6 +109,19 @@ public:
     [[nodiscard]] AudioProviderView audio_provider() const noexcept {
         return AudioProviderView(read<void*>(bindings().audio.audio_provider_field_offset), bindings());
     }
+
+    void clear_hit_sfx_history() const noexcept {
+        for (const auto offset : {bindings().audio.hit_sfx_history_offset, bindings().audio.hold_sfx_history_offset}) {
+            if (offset == 0) continue;
+            const auto begin = read<uintptr_t>(offset);
+            const auto end = read<uintptr_t>(offset + sizeof(void*));
+            const auto capacity = read<uintptr_t>(offset + 2 * sizeof(void*));
+            if (begin && begin < end && end <= capacity && (end - begin) % sizeof(int32_t) == 0) {
+                // Only the vector's logical length changes; its int32_t storage stays owned by the game.
+                write<uintptr_t>(offset + sizeof(void*), begin);
+            }
+        }
+    }
 };
 
 class PackView : public NativeViewBase {

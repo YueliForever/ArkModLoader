@@ -61,6 +61,8 @@ public:
     void uninstall_render_hooks();
     [[nodiscard]] bool render_hooks_installed() const noexcept { return render_hooks_installed_; }
     void set_post_render_note_hook(PostRenderNoteHook cb) override;
+    void set_pre_render_arc_hook(PreRenderArcHook cb) override;
+    void rebase_render_visibility(void* render_note, bool visible) override;
     void handle_native_render_update(StockNoteKind kind, void* render_note, int32_t time_ms,
                                      void (*orig)(void*, int32_t));
 
@@ -151,6 +153,7 @@ private:
     bool long_note_hooks_installed_ = false;
     LongNoteContinuationHandler long_note_continuation_;
     PostRenderNoteHook post_render_note_hook_;
+    PreRenderArcHook pre_render_arc_hook_;
     mutable std::mutex mutex_;
     struct TypeEntry {
         std::string owner;

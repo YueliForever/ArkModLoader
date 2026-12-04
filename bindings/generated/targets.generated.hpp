@@ -113,6 +113,8 @@ struct GameplaySeams {
     static constexpr size_t kLogicChartTimingGrpBeginOffset = 0x50;
     static constexpr size_t kLogicChartTimingGrpEndOffset = 0x58;
     static constexpr size_t kTimingGroupHiddenFlagOffset = 0x02;
+    static constexpr size_t kTimingGroupRenderEndMsOffset = 0x04;
+    static constexpr size_t kTrackLayerRenderTimeMsOffset = 0x2e8;
     static constexpr size_t kLogicChartArcGroupsBeginOffset = 0x68;
     static constexpr size_t kLogicChartArcGroupsEndOffset = 0x70;
     static constexpr size_t kLogicChartMaxNoteMsOffset = 0xbc;
@@ -163,14 +165,14 @@ struct GameplaySeams {
     static constexpr size_t kLogicArcGroupLockExpireMsOffset = 0x14;
     static constexpr size_t kLogicArcGroupTouchedFrameOffset = 0x22;
     static constexpr size_t kLogicArcGroupHoldingOffset = 0x30;
-    static constexpr size_t kLogicArcGroupHighlightTimerOff = 0x34;
-    static constexpr size_t kLogicArcGroupLastTouchMsOffset = 0x38;
     static constexpr size_t kLogicCameraControlDurMsOffset = 0x90;
     static constexpr size_t kLogicSceneControlTypeOffset = 0x5c;
     static constexpr size_t kLogicSceneControlParam1Offset = 0x60;
     static constexpr size_t kLogicSceneControlParam2Offset = 0x64;
     static constexpr size_t kLogicArcVoidTypeOffset = 0x9c;
     static constexpr size_t kLogicArcColorStateOffset = 0xa8;
+    static constexpr size_t kLogicArcStartedOffset = 0x91;
+    static constexpr size_t kLogicArcEndHandledOffset = 0xd4;
     static constexpr size_t kLogicArcArcTapsBeginOffset = 0x118;
     static constexpr size_t kLogicArcArcTapsEndOffset = 0x120;
     static constexpr size_t kLogicArcColorOffset = 0x154;
@@ -181,6 +183,9 @@ struct GameplaySeams {
     static constexpr size_t kLogicArcGroupPtrOffset = 0xd8;
     static constexpr size_t kArcColorStateRedTimerOffset = 0x34;
     static constexpr size_t kArcColorStateRedStartOffset = 0x38;
+    static constexpr size_t kArcColorTouchOwnerOffset = 0x28;
+    static constexpr size_t kArcColorReleaseTimeOffset = 0x2c;
+    static constexpr size_t kArcColorTouchClaimedOffset = 0x24;
     static constexpr size_t kRenderNoteJudgeXOffset = 0x2a0;
     static constexpr size_t kRenderNoteJudgeYOffset = 0x2a4;
     static constexpr size_t kRenderNoteLogicNoteOffset = 0x2a8;
@@ -194,6 +199,7 @@ struct GameplaySeams {
     static constexpr size_t kRenderNoteUpdatePosSlot = 162;
     static constexpr size_t kRenderNoteUpdateSlot = 163;
     static constexpr size_t kRenderArcEnableClipSlot = 166;
+    static constexpr size_t kRenderArcForceClipOffset = 0x2f8;
     static constexpr float kWorldLaneWidth = 425.0f;
     static constexpr float kWorldTrackHalfWidth = 850.0f;
     static constexpr float kWorldGroundTouchZMin = -500.0f;
@@ -239,6 +245,7 @@ struct GameplaySeams {
     static constexpr size_t kGameStateMaxPureShadowOffset = 0x70;
     static constexpr size_t kGameStatePureShadowOffset = 0x74;
     static constexpr size_t kGameStateFarShadowOffset = 0x78;
+    static constexpr size_t kGameStateLostShadowOffset = 0x7c;
     static constexpr size_t kGameStateFarLateOffset = 0x80;
     static constexpr size_t kGameStateFarEarlyOffset = 0x84;
     static constexpr size_t kGameStatePureLateOffset = 0x88;
@@ -332,6 +339,8 @@ struct AdvancedInputSignatures {
 };
 
 struct GameplayRewindSignatures {
+    static constexpr core::VerifiedEntry kGameModelRefreshActiveNotes{"GameModel::refreshActiveNotes"};
+    static constexpr core::VerifiedEntry kLogicColorReleaseTouch{"LogicColor::releaseTouch"};
     static constexpr core::VerifiedEntry kCameraControllerReset{"CameraController::reset"};
     static constexpr core::VerifiedEntry kVisualHandlerApplyCamera{"GameSceneVisualControlHandler::applyCameraControl"};
     static constexpr core::VerifiedEntry kVisualHandlerApplySceneControl{"GameSceneVisualControlHandler::applySceneControl"};

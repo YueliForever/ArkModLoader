@@ -259,6 +259,9 @@ c_api:
           type: float
         - name: design_y
           type: float
+    - kind: macro
+      name: ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED
+      value: "0x0001u"
     - kind: struct
       name: ArkGameplayExitEvent
       fields:

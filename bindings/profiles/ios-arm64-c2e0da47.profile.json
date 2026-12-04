@@ -210,6 +210,8 @@
     "AudioManagerOffsets.AudioManagerFieldOffset": 16,
     "AudioManagerOffsets.AudioProviderChannelGroupOff": 24,
     "AudioManagerOffsets.AudioProviderFieldOffset": 704,
+    "AudioManagerOffsets.HitSfxHistoryOffset": 0,
+    "AudioManagerOffsets.HoldSfxHistoryOffset": 0,
     "ChartCompilationSignatures.AstNotesVecOffset": 24,
     "ChartCompilationSignatures.AstTimingGroupsVecOffset": 48,
     "ChartCompilationSignatures.LogicChartSongIdPtrOffset": 16,
@@ -293,8 +295,11 @@
     "GLViewOffsets.ViewportWidth": 36,
     "GLViewOffsets.ViewportX": 28,
     "GLViewOffsets.ViewportY": 32,
+    "GameplaySeams.ArcColorReleaseTimeOffset": 0,
     "GameplaySeams.ArcColorStateRedStartOffset": 56,
     "GameplaySeams.ArcColorStateRedTimerOffset": 52,
+    "GameplaySeams.ArcColorTouchClaimedOffset": 0,
+    "GameplaySeams.ArcColorTouchOwnerOffset": 0,
     "GameplaySeams.ArcSegmentStartPositionOffset": 692,
     "GameplaySeams.BackgroundHpBarOffset": 648,
     "GameplaySeams.BackgroundImageSpriteOffset": 672,
@@ -357,6 +362,7 @@
     "GameplaySeams.GameStateLifeBarVecBeginOffset": 0,
     "GameplaySeams.GameStateLifeBarVecEndOffset": 0,
     "GameplaySeams.GameStateLostOffset": 108,
+    "GameplaySeams.GameStateLostShadowOffset": 124,
     "GameplaySeams.GameStateMaxComboOffset": 16,
     "GameplaySeams.GameStateMaxPureOffset": 96,
     "GameplaySeams.GameStateMaxPureShadowOffset": 112,
@@ -376,10 +382,9 @@
     "GameplaySeams.LogicArcArcTapsEndOffset": 288,
     "GameplaySeams.LogicArcColorOffset": 340,
     "GameplaySeams.LogicArcColorStateOffset": 168,
+    "GameplaySeams.LogicArcEndHandledOffset": 0,
     "GameplaySeams.LogicArcEndYFactorOffset": 164,
-    "GameplaySeams.LogicArcGroupHighlightTimerOff": 52,
     "GameplaySeams.LogicArcGroupHoldingOffset": 48,
-    "GameplaySeams.LogicArcGroupLastTouchMsOffset": 56,
     "GameplaySeams.LogicArcGroupLockExpireMsOffset": 20,
     "GameplaySeams.LogicArcGroupLockFlag0Offset": 16,
     "GameplaySeams.LogicArcGroupLockFlag1Offset": 17,
@@ -387,6 +392,7 @@
     "GameplaySeams.LogicArcGroupPtrOffset": 216,
     "GameplaySeams.LogicArcGroupTouchedFrameOffset": 34,
     "GameplaySeams.LogicArcStartYFactorOffset": 160,
+    "GameplaySeams.LogicArcStartedOffset": 0,
     "GameplaySeams.LogicArcTapWorldPosOffset": 120,
     "GameplaySeams.LogicArcTouchPointOffset": 204,
     "GameplaySeams.LogicArcVoidTypeOffset": 156,
@@ -449,6 +455,7 @@
     "GameplaySeams.PauseLayerOverlayRootOffset": 688,
     "GameplaySeams.RenderArcBodyNodeOffset": 632,
     "GameplaySeams.RenderArcCapSpriteOffset": 656,
+    "GameplaySeams.RenderArcForceClipOffset": 0,
     "GameplaySeams.RenderArcHeadNodeOffset": 640,
     "GameplaySeams.RenderArcTapGroundShadowOffset": 656,
     "GameplaySeams.RenderArcTapModelOffset": 648,
@@ -469,9 +476,11 @@
     "GameplaySeams.TimelineStartMonoMsOffset": 16,
     "GameplaySeams.TimelineUseOverrideOffset": 45,
     "GameplaySeams.TimingGroupHiddenFlagOffset": 2,
+    "GameplaySeams.TimingGroupRenderEndMsOffset": 0,
     "GameplaySeams.TrackBaseSpriteOffset": 704,
     "GameplaySeams.TrackLayerCameraOffset": 696,
     "GameplaySeams.TrackLayerFlag3C0Offset": 896,
+    "GameplaySeams.TrackLayerRenderTimeMsOffset": 0,
     "GameplaySeams.TrackLayerSizeBytes": 912,
     "GameplaySeams.TrackLayerTail3C4Offset": 900,
     "GameplaySeams.UILayerDifficultyOffset": 752,
@@ -758,6 +767,9 @@
       "rva": "0x9aeef4",
       "bytes": "ff 03 02 d1 fc 6f 02 a9 fa 67 03 a9 f8 5f 04 a9"
     },
+    "GameModel::refreshActiveNotes": {
+      "disabled": true
+    },
     "GameModel::seek": {
       "disabled": true
     },
@@ -888,6 +900,9 @@
       "disabled": true
     },
     "LogicChart::setTimingGroupHidden": {
+      "disabled": true
+    },
+    "LogicColor::releaseTouch": {
       "disabled": true
     },
     "Mat4::invert": {

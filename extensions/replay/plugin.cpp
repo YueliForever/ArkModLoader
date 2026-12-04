@@ -372,6 +372,16 @@ std::vector<uint8_t> serialize_binary(const ReplayData& data) {
     write_i32(payload, data.summary.effective_gauge_type);
     write_i32(payload, data.summary.gauge_visual);
 
+    if (data.summary.format_version >= 3) {
+        write_u8(payload, data.summary.not_saved ? 1u : 0u);
+        write_u32(payload, static_cast<uint32_t>(data.summary.modifier_config.size()));
+        for (const auto& item : data.summary.modifier_config) {
+            write_str(payload, item.modifier_id);
+            write_str(payload, item.key);
+            write_str(payload, item.value);
+        }
+    }
+
     const uint32_t crc = crc32_compute(payload.data(), payload.size());
     std::vector<uint8_t> out;
     out.reserve(12 + payload.size());
@@ -521,6 +531,34 @@ std::optional<ReplayData> deserialize_binary(const uint8_t* bytes, size_t size, 
         out.summary.skill_sealed = static_cast<int8_t>(sealed_u8);
         out.summary.skill_active = static_cast<int8_t>(active_u8);
     }
+    if (out.summary.format_version >= 3) {
+        uint8_t not_saved = 0;
+        uint32_t config_count = 0;
+        if (!r.read_u8(not_saved) || not_saved > 1 || !r.read_u32(config_count) || config_count > 256) {
+            fail(out_error, "invalid replay modifier metadata");
+            return std::nullopt;
+        }
+        out.summary.not_saved = not_saved != 0;
+        for (uint32_t i = 0; i < config_count; ++i) {
+            ReplayModifierConfig item;
+            if (!r.read_str(item.modifier_id, kMaxModifierIdBytes) || !r.read_str(item.key, 64) ||
+                !r.read_str(item.value, 256)) {
+                fail(out_error, "truncated replay modifier metadata");
+                return std::nullopt;
+            }
+            out.summary.modifier_config.push_back(std::move(item));
+        }
+    }
+
+    std::stable_sort(out.touches.begin(), out.touches.end(), [](const auto& a, const auto& b) {
+        return a.time_ms < b.time_ms;
+    });
+    std::stable_sort(out.judgements.begin(), out.judgements.end(), [](const auto& a, const auto& b) {
+        return a.time_ms < b.time_ms;
+    });
+    std::stable_sort(out.checkpoints.begin(), out.checkpoints.end(), [](const auto& a, const auto& b) {
+        return a.time_ms < b.time_ms;
+    });
 
     out.summary.touch_count = out.touches.size();
     out.summary.judge_count = out.judgements.size();
@@ -535,6 +573,17 @@ ReplayCheckpoint sample_checkpoint_at(const std::vector<ReplayCheckpoint>& cps, 
         [](int32_t t, const ReplayCheckpoint& cp) { return t < cp.time_ms; });
     if (it == cps.begin()) return zero;
     return *(it - 1);
+}
+
+void count_judgement(JudgementCounts& counts, int32_t type, int32_t direction) {
+    // Native judgement codes: MAX PURE, PURE, FAR, LOST. Direction: none, early, late.
+    const bool early = direction == 1;
+    switch (type) {
+        case 0: ++counts[3]; break;
+        case 1: ++counts[early ? 4 : direction == 2 ? 2 : 3]; break;
+        case 2: ++counts[early ? 5 : 1]; break;
+        case 3: ++counts[early ? 6 : 0]; break;
+    }
 }
 
 std::atomic<StandaloneReplayExtension*> g_ext{nullptr};
@@ -592,8 +641,9 @@ bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI*
         sub_bin(ARK_EVENT_TOPIC_SANDBOX_CHANGED,
                 [](const ArkModBinaryEvent* ev, void* ud) {
                     if (const auto* p = ark::sdk::decode_binary_event<ArkSandboxChangedEvent, ARK_EVENT_TAG_SANDBOX_CHANGED>(ev); p && ud) {
-                        static_cast<StandaloneReplayExtension*>(ud)->sandbox_mode_.store(
-                            p->mode, std::memory_order_release);
+                        auto* self = static_cast<StandaloneReplayExtension*>(ud);
+                        self->sandbox_mode_.store(p->mode, std::memory_order_release);
+                        if (p->mode != ARK_SANDBOX_OFFLINE) self->stop_playback();
                     }
                 }) &&
         sub_bin(ARK_EVENT_TOPIC_MOD_UNLOADED,
@@ -670,6 +720,7 @@ void StandaloneReplayExtension::shutdown() {
     }
     stop_playback();
     destroy_ghost_hud();
+    destroy_judgement_hud();
 
     std::vector<ArkLuaCallbackRef> refs_to_release;
     {
@@ -779,6 +830,20 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
                                                 std::vector<std::string> active_modifiers,
                                                 std::string* out_error) {
     if (!validate_recording_ids(song_id, active_modifiers, out_error)) return false;
+    std::vector<ReplayModifierConfig> modifier_config;
+    if (const auto* modes = sdk_.import_api<ArkModesAPI>(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME,
+                                                         ARK_MODES_API_MODIFIER_VISITOR_VERSION);
+        modes && modes->get_modifier_config) {
+        constexpr const char* keys[] = {"ratio", "pure_ms", "far_ms", "lost_ms", "target_delta_ms"};
+        for (const auto& id : active_modifiers) {
+            for (const char* key : keys) {
+                char value[257]{};
+                if (modifier_config.size() < 256 && modes->get_modifier_config(id.c_str(), key, value, sizeof(value))) {
+                    modifier_config.push_back({id, key, value});
+                }
+            }
+        }
+    }
     ArkGameplayGaugeContext gctx{};
     gctx.partner_id = -1;
     gctx.scene_gauge_type = -1;
@@ -816,6 +881,7 @@ bool StandaloneReplayExtension::start_recording(std::string_view song_id,
     rec.summary.recorded_at_unix = ts;
     rec.summary.chart_revision = chart_revision;
     rec.summary.active_modifiers = std::move(active_modifiers);
+    rec.summary.modifier_config = std::move(modifier_config);
     if (have_gctx) {
         rec.summary.partner_id = gctx.partner_id;
         rec.summary.skill_sealed = gctx.skill_sealed;
@@ -833,7 +899,8 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
                                                                        const ArkGameplaySnapshot* final_state,
                                                                        bool has_telemetry,
                                                                        double mean_delta_ms,
-                                                                       double unstable_rate) {
+                                                                       double unstable_rate,
+                                                                       bool not_saved) {
     ReplayData finished;
     std::optional<ReplaySummary> retried;
     {
@@ -855,6 +922,8 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
         return retried;
     }
 
+    finished.summary.not_saved = not_saved;
+    if (not_saved && !save_to_disk) return std::nullopt;
     if (final_state) {
         finished.summary.total_score = final_state->score;
         finished.summary.ex_score = compute_ex_score(final_state->max_pure, final_state->pure);
@@ -877,6 +946,12 @@ std::optional<ReplaySummary> StandaloneReplayExtension::stop_recording(bool save
     finished.summary.touch_count = finished.touches.size();
     finished.summary.judge_count = finished.judgements.size();
 
+    std::stable_sort(finished.touches.begin(), finished.touches.end(), [](const auto& a, const auto& b) {
+        return a.time_ms < b.time_ms;
+    });
+    std::stable_sort(finished.judgements.begin(), finished.judgements.end(), [](const auto& a, const auto& b) {
+        return a.time_ms < b.time_ms;
+    });
     std::stable_sort(finished.checkpoints.begin(), finished.checkpoints.end(),
                      [](const ReplayCheckpoint& a, const ReplayCheckpoint& b) {
                          return a.time_ms < b.time_ms;
@@ -1014,11 +1089,25 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         return fail(out_error, "replay playback requires ARK_SANDBOX_OFFLINE");
     }
     if (owner_mod_id.empty()) return fail(out_error, "owner_mod_id required");
+    {
+        std::lock_guard lock(mutex_);
+        if (playback_active_ || recording_) return fail(out_error, "a recording or playback is already active");
+    }
     auto loaded = load_replay(replay_id, out_error);
     if (!loaded) return false;
 
     const std::string song_id = loaded->summary.song_id;
     const int32_t diff = loaded->summary.difficulty;
+    const auto* modes = sdk_.import_api<ArkModesAPI>(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME, ARK_MODES_API_VERSION);
+    if (!modes || !ARK_API_HAS_FIELD(modes, ArkModesAPI, end_replay_modifiers) ||
+        !modes->begin_replay_modifiers || !modes->end_replay_modifiers) {
+        return fail(out_error, "recorded modifier playback is unavailable");
+    }
+    if (!input_pipeline_ || !ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, set_playfield_participants) ||
+        !input_pipeline_->start_replay_playback || !input_pipeline_->restore_replay_playback ||
+        !input_pipeline_->set_playfield_participants) {
+        return fail(out_error, "replay timeline driver is unavailable");
+    }
     std::vector<ArkReplayJudgeEvent> judge_events;
     judge_events.reserve(loaded->judgements.size());
     for (const auto& j : loaded->judgements) {
@@ -1034,6 +1123,33 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         ev.y = j.y;
         judge_events.push_back(ev);
     }
+    std::vector<ReplayJudgementPrefix> prefixes(1);
+    prefixes.reserve(loaded->judgements.size() + 1);
+    for (const auto& j : loaded->judgements) {
+        auto prefix = prefixes.back();
+        count_judgement(prefix.counts, j.judge_type, j.early_late);
+        prefix.max_combo = std::max(prefix.max_combo, j.combo);
+        prefixes.push_back(prefix);
+    }
+    std::vector<const char*> ids;
+    for (const auto& id : loaded->summary.active_modifiers) ids.push_back(id.c_str());
+    std::vector<ArkReplayModifierConfig> config;
+    for (const auto& item : loaded->summary.modifier_config) {
+        config.push_back({item.modifier_id.c_str(), item.key.c_str(), item.value.c_str()});
+    }
+    if (!modes->begin_replay_modifiers(ids.data(), ids.size(), config.data(), config.size())) {
+        return fail(out_error, "failed to prepare recorded modifiers");
+    }
+    if (!input_pipeline_->start_replay_playback(kMetadata.id, judge_events.data(), judge_events.size(), 0)) {
+        modes->end_replay_modifiers();
+        return fail(out_error, "failed to start the replay driver");
+    }
+    constexpr const char* participants[] = {"ark.modes"};
+    if (!input_pipeline_->set_playfield_participants(kMetadata.id, participants, std::size(participants))) {
+        (void)input_pipeline_->stop_replay_playback(kMetadata.id);
+        modes->end_replay_modifiers();
+        return fail(out_error, "failed to reserve the playback scene");
+    }
     ArkGameplayGaugeContext recorded_gauge{};
     recorded_gauge.partner_id = loaded->summary.partner_id;
     recorded_gauge.scene_gauge_type = loaded->summary.scene_gauge_type;
@@ -1047,11 +1163,14 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         std::lock_guard lock(mutex_);
         playback_active_ = true;
         playback_free_camera_ = opts.free_camera;
-        playback_applied_driver_ = false;
+        playback_applied_driver_ = true;
+        playback_applied_modes_ = true;
         playback_applied_gauge_override_ = false;
         free_camera_pose_ = {};
         playback_owner_mod_ = std::string(owner_mod_id);
         playback_data_ = std::move(*loaded);
+        playback_prefix_ = std::move(prefixes);
+        pending_playback_seek_ms_ = opts.launch_song ? std::max(0, opts.start_ms) : 0;
         touch_cursor_ = 0;
         judge_cursor_ = 0;
         last_playback_time_ms_ = -2147483647;
@@ -1074,26 +1193,31 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         copy_cstr(playback_snap_.replay_id, sizeof(playback_snap_.replay_id), playback_data_.summary.replay_id);
         copy_cstr(playback_snap_.song_id, sizeof(playback_snap_.song_id), song_id);
 
-        if (opts.start_ms > 0) {
-            update_playback_cursors_locked(opts.start_ms, true);
-        }
+    }
+    destroy_ghost_hud();
+    if (services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, pause_add_timeline_button) &&
+        services_->pause_add_timeline_button) {
+        pause_timeline_button_ = services_->pause_add_timeline_button(
+            kMetadata.id, "playback_timeline", "回放进度",
+            [](int32_t* current, int32_t* duration, void* ud) {
+                const auto snap = static_cast<StandaloneReplayExtension*>(ud)->playback_state();
+                *current = snap.time_ms;
+                *duration = snap.duration_ms;
+                return snap.active;
+            },
+            [](int32_t target, void* ud) {
+                auto* self = static_cast<StandaloneReplayExtension*>(ud);
+                if (self->seek_playback(target)) return true;
+                if (self->platform_ && self->platform_->show_toast) {
+                    self->platform_->show_toast("无法跳转回放，已保留当前位置", 1);
+                }
+                return false;
+            }, this);
     }
 
     if (gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, latch_chart_not_saved) &&
         gameplay_->latch_chart_not_saved) {
         (void)gameplay_->latch_chart_not_saved("replay:playback");
-    }
-    if (input_pipeline_ &&
-        ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, start_replay_playback) &&
-        input_pipeline_->start_replay_playback) {
-        if (input_pipeline_->start_replay_playback(
-                kMetadata.id,
-                judge_events.empty() ? nullptr : judge_events.data(),
-                judge_events.size(),
-                opts.start_ms)) {
-            std::lock_guard lock(mutex_);
-            playback_applied_driver_ = true;
-        }
     }
     // Reconstruct the exact partner, skill seal state, and gauge mode recorded in this replay
     // (applied temporarily in-memory for the replay GameScene; restored on stop_playback / scene exit).
@@ -1107,11 +1231,14 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
             playback_applied_gauge_override_ = true;
         }
     }
-    if (opts.launch_song && gameplay_ && gameplay_->launch_song) {
-        if (!gameplay_->launch_song(song_id.c_str(), diff, 0)) {
+    if (opts.launch_song) {
+        if (!gameplay_ || !gameplay_->launch_song || !gameplay_->launch_song(song_id.c_str(), diff, 0)) {
             stop_playback();
             return fail(out_error, "failed to launch replay chart");
         }
+    } else if (opts.start_ms > 0 && !seek_playback(opts.start_ms, out_error)) {
+        stop_playback();
+        return false;
     }
     return true;
 }
@@ -1120,6 +1247,7 @@ void StandaloneReplayExtension::stop_playback() {
     bool undo_driver = false;
     bool clear_gauge_ov = false;
     bool reset_cam = false;
+    bool clear_modes = false;
     {
         std::lock_guard lock(mutex_);
         if (!playback_active_) return;
@@ -1127,18 +1255,24 @@ void StandaloneReplayExtension::stop_playback() {
         undo_driver = playback_applied_driver_;
         clear_gauge_ov = playback_applied_gauge_override_;
         reset_cam = playback_free_camera_;
+        clear_modes = std::exchange(playback_applied_modes_, false);
         playback_applied_driver_ = false;
         playback_applied_gauge_override_ = false;
         playback_free_camera_ = false;
         free_camera_pose_ = {};
         playback_owner_mod_.clear();
         playback_data_ = ReplayData{};
+        playback_prefix_.clear();
+        pending_playback_seek_ms_ = 0;
         touch_cursor_ = 0;
         judge_cursor_ = 0;
         last_playback_time_ms_ = -2147483647;
         playback_active_touches_.clear();
         playback_state_ = ReplayPlaybackState{};
         playback_snap_ = ArkReplayPlaybackSnapshot{};
+    }
+    if (pause_timeline_button_ && services_ && services_->pause_remove_timeline_button) {
+        services_->pause_remove_timeline_button(kMetadata.id, std::exchange(pause_timeline_button_, 0));
     }
     if (undo_driver && input_pipeline_ &&
         ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, stop_replay_playback) &&
@@ -1150,29 +1284,48 @@ void StandaloneReplayExtension::stop_playback() {
         gameplay_->clear_gauge_override) {
         gameplay_->clear_gauge_override();
     }
+    if (clear_modes) {
+        if (const auto* modes = sdk_.import_api<ArkModesAPI>(ARK_MODES_API_MOD_ID, ARK_MODES_API_NAME,
+                                                             ARK_MODES_API_VERSION);
+            modes && modes->end_replay_modifiers) {
+            modes->end_replay_modifiers();
+        }
+    }
     if (reset_cam) {
         apply_free_camera_unlocked(false, FreeCameraPose{});
     }
+    update_judgement_hud();
 }
 
 bool StandaloneReplayExtension::seek_playback(int32_t target_ms, std::string* out_error) {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         return fail(out_error, "replay seek requires ARK_SANDBOX_OFFLINE");
     }
+    ArkReplaySeekState state{};
+    bool have_state = false;
     {
         std::lock_guard lock(mutex_);
         if (!playback_active_) return fail(out_error, "no active replay playback");
+        target_ms = std::clamp(target_ms, 0, std::max(0, playback_state_.duration_ms));
+        const auto& checkpoints = playback_data_.checkpoints;
+        have_state = !checkpoints.empty() && checkpoints.front().time_ms <= target_ms;
+        const auto cp = sample_checkpoint_at(checkpoints, target_ms);
+        const auto& judgements = playback_data_.judgements;
+        const auto cursor = std::upper_bound(judgements.begin(), judgements.end(), target_ms,
+            [](int32_t target, const auto& judgement) { return target < judgement.time_ms; });
+        const auto& prefix = playback_prefix_[static_cast<size_t>(cursor - judgements.begin())];
+        state = {cp.score, cp.combo, prefix.max_combo, cp.max_pure, cp.pure, cp.far, cp.lost, cp.hp,
+                 prefix.counts[4], prefix.counts[2], prefix.counts[5], prefix.counts[1]};
+    }
+    if (!input_pipeline_->restore_replay_playback(kMetadata.id, target_ms, have_state ? &state : nullptr)) {
+        return fail(out_error, "could not restore the replay timeline");
+    }
+    {
+        std::lock_guard lock(mutex_);
+        if (!playback_active_) return false;
         update_playback_cursors_locked(target_ms, true);
     }
-    if (input_pipeline_ &&
-        ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, seek_replay_playback) &&
-        input_pipeline_->seek_replay_playback) {
-        (void)input_pipeline_->seek_replay_playback(kMetadata.id, target_ms);
-    }
-    if (gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, seek_to_ms) &&
-        gameplay_->seek_to_ms) {
-        (void)gameplay_->seek_to_ms(target_ms, true, false);
-    }
+    update_judgement_hud();
     return true;
 }
 
@@ -1387,6 +1540,12 @@ void StandaloneReplayExtension::load_persisted_config() {
         if (services_->storage_get_bool(kMetadata.id, "auto_record", &val)) {
             auto_record_.store(val, std::memory_order_release);
         }
+        if (services_->storage_get_bool(kMetadata.id, "save_not_saved", &val)) {
+            save_not_saved_.store(val, std::memory_order_release);
+        }
+        if (services_->storage_get_bool(kMetadata.id, "judgement_hud", &val)) {
+            judgement_hud_enabled_.store(val, std::memory_order_release);
+        }
         if (services_->storage_get_bool(kMetadata.id, "auto_pb_ghost", &val)) {
             auto_pb_ghost_.store(val, std::memory_order_release);
         }
@@ -1408,6 +1567,8 @@ void StandaloneReplayExtension::save_persisted_config() {
     if (!services_) return;
     if (services_->storage_set_bool) {
         (void)services_->storage_set_bool(kMetadata.id, "auto_record", auto_record_.load(std::memory_order_acquire));
+        (void)services_->storage_set_bool(kMetadata.id, "save_not_saved", save_not_saved_.load(std::memory_order_acquire));
+        (void)services_->storage_set_bool(kMetadata.id, "judgement_hud", judgement_hud_enabled_.load(std::memory_order_acquire));
         (void)services_->storage_set_bool(kMetadata.id, "auto_pb_ghost", auto_pb_ghost_.load(std::memory_order_acquire));
         (void)services_->storage_set_bool(kMetadata.id, "ghost_hud", ghost_hud_enabled_.load(std::memory_order_acquire));
     }
@@ -1779,6 +1940,27 @@ void StandaloneReplayExtension::register_mod_settings() {
         this);
 
     services_->settings_mod_register_toggle(
+        kMetadata.id, "save_not_saved", "replay", "保存 NOT SAVED 回放",
+        "实验功能。其他 Mod 可能改变 NOT SAVED 对局的判定或结算，回放可能与原局不同。该类回放不会更新 PB。",
+        kToggleOpts, 2, save_not_saved_.load() ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            self->save_not_saved_.store(opt != 0);
+            self->save_persisted_config();
+        }, this);
+
+    services_->settings_mod_register_toggle(
+        kMetadata.id, "judgement_hud", "replay", "显示顶部判定统计",
+        "在回放沙盒中显示七类 Early、Late 和 Pure 判定的累计数量。",
+        kToggleOpts, 2, judgement_hud_enabled_.load() ? 1 : 0, nullptr,
+        [](int32_t opt, void* ud) {
+            auto* self = static_cast<StandaloneReplayExtension*>(ud);
+            self->judgement_hud_enabled_.store(opt != 0);
+            self->save_persisted_config();
+            self->update_judgement_hud();
+        }, this);
+
+    services_->settings_mod_register_toggle(
         kMetadata.id, "auto_pb_ghost", "replay", "自动加载 PB 幽灵进度",
         "进入游玩时自动加载当前谱面最佳成绩（PB）回放用于实时分差对比。",
         kToggleOpts, 2, is_auto_pb_ghost_enabled() ? 1 : 0, nullptr,
@@ -1878,19 +2060,27 @@ void StandaloneReplayExtension::on_chart_ready(const ArkGameplayChartReadyEvent&
     bool start_rec = false;
     std::optional<std::string> pb_to_load;
     bool is_pb_playback = false;
+    bool wrong_chart = false;
     const std::string_view song_id(ev.song_id);
     {
         std::lock_guard lock(mutex_);
         active_game_root_ = ev.root_node_handle;
         last_known_time_ms_ = 0;
+        live_judgements_ = {};
         is_pb_playback = playback_active_;
+        wrong_chart = playback_active_ &&
+            (song_id != playback_data_.summary.song_id || ev.difficulty != playback_data_.summary.difficulty);
         if (!playback_active_ && auto_record_.load(std::memory_order_acquire) && !song_id.empty()) {
             start_rec = true;
         }
-        if (!ghost_active_ && auto_pb_ghost_.load(std::memory_order_acquire) && !song_id.empty()) {
+        if (!playback_active_ && !ghost_active_ && auto_pb_ghost_.load(std::memory_order_acquire) && !song_id.empty()) {
             const auto it = pb_index_.find(pb_key(song_id, ev.difficulty));
             if (it != pb_index_.end()) pb_to_load = it->second.replay_id;
         }
+    }
+    if (wrong_chart) {
+        stop_playback();
+        return;
     }
     if (is_pb_playback && gameplay_ &&
         ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, latch_chart_not_saved) &&
@@ -1903,6 +2093,7 @@ void StandaloneReplayExtension::on_chart_ready(const ArkGameplayChartReadyEvent&
     if (pb_to_load) {
         (void)load_ghost("ark.replay.pb", *pb_to_load, "PB");
     }
+    update_judgement_hud();
 }
 
 void StandaloneReplayExtension::on_touch_sample(const ArkGameplayTouchSampleEvent& ev) {
@@ -1926,6 +2117,7 @@ void StandaloneReplayExtension::on_note_judged(const ArkGameplayNoteJudgedEvent&
     {
         std::lock_guard lock(mutex_);
         last_known_time_ms_ = t_ms;
+        if (!playback_active_) count_judgement(live_judgements_, ev.note.judge_type, ev.note.early_late);
         if (recording_ && active_rec_.judgements.size() < kMaxJudgeSamples) {
             ReplayJudgeSample js{};
             js.time_ms = t_ms;
@@ -1971,7 +2163,7 @@ void StandaloneReplayExtension::on_note_judged(const ArkGameplayNoteJudgedEvent&
             active_rec_.summary.duration_ms = std::max(active_rec_.summary.duration_ms, t_ms);
         }
 
-        if (ghost_active_) {
+        if (ghost_active_ && !playback_active_) {
             emit_pace = compute_and_store_ghost_pace_locked(t_ms, ev.snapshot, true);
         }
     }
@@ -1984,6 +2176,7 @@ void StandaloneReplayExtension::on_note_judged(const ArkGameplayNoteJudgedEvent&
 
 void StandaloneReplayExtension::on_gameplay_frame(const ArkGameplaySnapshot& snap) {
     bool need_gauge_capture = false;
+    int32_t pending_seek = 0;
     std::optional<ArkGhostPaceSnapshot> emit_pace;
     {
         std::lock_guard lock(mutex_);
@@ -1993,11 +2186,17 @@ void StandaloneReplayExtension::on_gameplay_frame(const ArkGameplaySnapshot& sna
         }
         if (playback_active_) {
             update_playback_cursors_locked(snap.time_ms, false);
+            if (snap.active && snap.time_ms >= 0) pending_seek = pending_playback_seek_ms_;
         }
-        if (ghost_active_) {
+        if (ghost_active_ && !playback_active_) {
             emit_pace = compute_and_store_ghost_pace_locked(snap.time_ms, snap, false);
         }
     }
+    if (pending_seek > 0 && seek_playback(pending_seek)) {
+        std::lock_guard lock(mutex_);
+        pending_playback_seek_ms_ = 0;
+    }
+    update_judgement_hud();
     if (need_gauge_capture && gameplay_ &&
         ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, get_gauge_context) &&
         gameplay_->get_gauge_context) {
@@ -2037,13 +2236,17 @@ void StandaloneReplayExtension::on_gameplay_exit(const ArkGameplayExitEvent& ev)
     }
 
     destroy_ghost_hud();
+    destroy_judgement_hud();
     if (should_stop_rec) {
-        const bool save = (ev.has_final_state != 0 && ev.final_state.finished != 0);
+        const bool not_saved = (ev._pad0 & ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED) != 0;
+        const bool save = ev.has_final_state && ev.final_state.finished &&
+                          (!not_saved || save_not_saved_.load(std::memory_order_acquire));
         (void)stop_recording(save,
                              ev.has_final_state ? &ev.final_state : nullptr,
                              ev.has_telemetry != 0,
                              ev.mean_delta_ms,
-                             ev.unstable_rate);
+                             ev.unstable_rate,
+                             not_saved);
     }
     if (should_stop_pb) stop_playback();
     if (clear_auto_ghost) clear_ghost();
@@ -2160,11 +2363,7 @@ void StandaloneReplayExtension::update_playback_cursors_locked(int32_t time_ms, 
             [](int32_t t, const ReplayTouchSample& s) { return t < s.time_ms; });
         touch_cursor_ = static_cast<size_t>(tit - playback_data_.touches.begin());
 
-        const int32_t lookback = (time_ms > 2000) ? (time_ms - 2000) : -100000;
-        auto start_it = std::lower_bound(
-            playback_data_.touches.begin(), tit, lookback,
-            [](const ReplayTouchSample& s, int32_t t) { return s.time_ms < t; });
-        for (auto it = start_it; it != tit; ++it) {
+        for (auto it = playback_data_.touches.begin(); it != tit; ++it) {
             if (it->phase == 0 || it->phase == 1) {
                 playback_active_touches_[it->touch_id] = ReplayActiveTouch{it->touch_id, it->x, it->y};
             } else {
@@ -2238,6 +2437,72 @@ void StandaloneReplayExtension::apply_free_camera_unlocked(bool active, const Fr
         (void)geometry_->set_node_transform_3d(track, ARK_NODE_POSITION_3D, &zero);
         (void)geometry_->set_node_transform_3d(track, ARK_NODE_ROTATION_3D, &zero);
     }
+}
+
+void StandaloneReplayExtension::destroy_judgement_hud() {
+    if (judgement_hud_ && ui_tree_ && ui_tree_->is_handle_valid(judgement_hud_)) {
+        ui_tree_->remove_handle_node(judgement_hud_);
+    }
+    judgement_hud_ = judgement_label_ = kInvalidNodeHandle;
+    last_hud_counts_.reset();
+}
+
+JudgementCountsSnapshot StandaloneReplayExtension::judgement_counts() const {
+    std::lock_guard lock(mutex_);
+    const auto& counts = playback_active_ ? playback_prefix_[judge_cursor_].counts : live_judgements_;
+    return {active_game_root_ != kInvalidNodeHandle, playback_active_,
+            playback_active_ ? playback_state_.time_ms : last_known_time_ms_,
+            counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]};
+}
+
+void StandaloneReplayExtension::set_judgement_hud_enabled(bool enabled) {
+    judgement_hud_enabled_.store(enabled, std::memory_order_release);
+    update_judgement_hud();
+}
+
+void StandaloneReplayExtension::update_judgement_hud() {
+    if (!judgement_hud_enabled_.load(std::memory_order_acquire)) {
+        destroy_judgement_hud();
+        return;
+    }
+    if (!ui_tree_ || !ui_tree_->is_handle_valid || !ui_tree_->create_draw_node ||
+        !ui_tree_->draw_solid_rect || !ui_tree_->create_label || !ui_tree_->set_handle_position ||
+        !ui_tree_->set_handle_text || !ui_tree_->get_visible_rect || !ui_tree_->remove_handle_node) return;
+    uint64_t root;
+    JudgementCounts counts{};
+    {
+        std::lock_guard lock(mutex_);
+        root = playback_active_ ? active_game_root_ : kInvalidNodeHandle;
+        if (root) counts = playback_prefix_[judge_cursor_].counts;
+    }
+    if (!root || !ui_tree_->is_handle_valid(root)) {
+        destroy_judgement_hud();
+        return;
+    }
+    if (!judgement_hud_ || !ui_tree_->is_handle_valid(judgement_hud_)) {
+        ArkUiVisibleRect vr{};
+        if (!ui_tree_->get_visible_rect(&vr)) return;
+        const float width = std::min(vr.width * 0.95f, 850.0f);
+        const float center = vr.origin_x + vr.width * 0.5f;
+        const float top = vr.origin_y + vr.height - 12.0f;
+        judgement_hud_ = ui_tree_->create_draw_node(kMetadata.id, root, 100);
+        if (!judgement_hud_) return;
+        ui_tree_->draw_solid_rect(judgement_hud_, center - width * 0.5f, top - 36.0f,
+                                  width, 36.0f, 14, 18, 30, 205);
+        judgement_label_ = ui_tree_->create_label(kMetadata.id, judgement_hud_, "", 0.48f, 1);
+        if (!judgement_label_) {
+            destroy_judgement_hud();
+            return;
+        }
+        ui_tree_->set_handle_position(judgement_label_, center, top - 18.0f);
+        last_hud_counts_.reset();
+    }
+    if (last_hud_counts_ == counts) return;
+    char text[224]{};
+    std::snprintf(text, sizeof(text), "Late Lost %d  /  Late Far %d  /  Late Pure %d  /  Pure %d  /  Early Pure %d  /  Early Far %d  /  Early Lost %d",
+                  counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]);
+    ui_tree_->set_handle_text(judgement_label_, text);
+    last_hud_counts_ = counts;
 }
 
 void StandaloneReplayExtension::destroy_ghost_hud() {
@@ -2368,6 +2633,7 @@ bool StandaloneReplayExtension::save_pb_index_locked(const std::unordered_map<st
 }
 
 bool StandaloneReplayExtension::update_pb_if_better_locked(const ReplaySummary& summary) {
+    if (summary.not_saved) return true;
     const std::string key = pb_key(summary.song_id, summary.difficulty);
     const auto it = pb_index_.find(key);
     if (it != pb_index_.end() && summary.total_score < it->second.best_score) return true;

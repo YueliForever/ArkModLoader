@@ -131,6 +131,7 @@ public:
     void clear_gauge_override() override;
     void on_before_game_scene_init(void* game_scene);
     void on_after_game_scene_init(void* game_scene);
+    void mark_game_scene_initialized(void* game_scene);
     void set_mock_gauge_context_for_test(std::optional<ArkGameplayGaugeContext> ctx);
     [[nodiscard]] std::optional<ArkGameplayGaugeContext> active_gauge_override_for_test() const;
     [[nodiscard]] std::optional<float> track_depth_at(int32_t time_ms, int32_t group,
@@ -177,7 +178,8 @@ public:
                               ApplySceneEventFn apply_sc);
     void set_sandbox_launcher(SandboxLauncherFn launcher) override;
     void set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) override;
-    bool launch_native_game_scene(void* song_ptr, int32_t difficulty, std::string* out_error = nullptr) const override;
+    bool launch_native_game_scene(void* song_ptr, int32_t difficulty,
+                                  std::string* out_error = nullptr, bool blank = false) override;
     bool spawn_sandbox(SandboxLaunchOptions opts = {}, std::string* out_error = nullptr);
     bool queue_pending_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) override;
     void clear_pending_sandbox() override;
@@ -228,6 +230,8 @@ public:
     PreviewSeekResult execute_preview_transaction(const PreviewSeekRequest& req) override;
     PreviewSeekResult cancel_preview(std::optional<int32_t> restore_ms = std::nullopt) override;
     bool seek_to_ms(int32_t target_ms, bool reset_notes = true, bool reset_score = false) override;
+    bool seek_replay_to_ms(int32_t target_ms, const ArkReplaySeekState* state,
+                           std::span<const ArkReplayJudgeEvent> boundary_events) override;
     bool prepare_segment(int32_t start_ms, PrepareSegmentOptions opts = {}) override;
     [[nodiscard]] static int32_t compute_segment_lead_start_ms(int32_t start_ms,
                                                                int32_t lead_real_ms,
@@ -269,6 +273,8 @@ public:
     [[nodiscard]] bool suppresses_judgement(JudgementGate gate, const void* score = nullptr) const;
     using ArcSegmentSetStartFn = void (*)(void*, const bindings::RawVec3*);
     void bind_arc_segment_set_start(ArcSegmentSetStartFn fn) noexcept { set_arc_segment_start_ = fn; }
+    using ArcColorReleaseTouchFn = void (*)(void*, int32_t, int32_t);
+    void bind_arc_color_release_touch(ArcColorReleaseTouchFn fn) noexcept { native_arc_color_release_touch_ = fn; }
     void capture_arc_mesh_start(void* render);
     bool set_not_saved(bool force_not_saved) override;
 
@@ -316,8 +322,14 @@ private:
     void remove_blank_sandbox_exit_ui(void* scene, bool restore_native_pause);
     void notify_blank_sandbox_state(bool active);
     void rewind_camera_and_scene_controls(void* scene, void* game, int32_t target_ms, const std::vector<void*>& notes);
-    void rewind_long_notes_and_arc_groups(void* game, int32_t target_ms, const std::vector<void*>& notes);
+    bool refresh_note_render_window(void* scene, void* game, int32_t target_ms);
+    void rewind_long_notes_and_arc_groups(void* game, int32_t target_ms,
+                                         const std::vector<void*>& notes, bool replay_seek = false);
     void reset_score_state_full(void* score_state);
+    bool seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool reset_score, bool replay_seek,
+                         const ArkReplaySeekState* state,
+                         std::span<const ArkReplayJudgeEvent> boundary_events = {},
+                         bool restore_scene_controls = true);
 
     [[nodiscard]] void* resolve_active_camera(void* scene, void* game) const noexcept;
     [[nodiscard]] bool read_view_projection_matrix(void* camera, float out_vp[16]) const noexcept;
@@ -374,6 +386,7 @@ private:
     BlankSandboxStateCallback blank_sandbox_cb_;
     mutable std::mutex mutex_;
     void* active_scene_ = nullptr;
+    bool scene_init_completed_ = false;
     std::optional<bool> original_no_fail_;
     uint8_t supported_judgement_gates_ = 0;
     std::atomic<uint8_t> judgement_gates_{0};
@@ -385,9 +398,17 @@ private:
     };
     std::unordered_map<void*, ArcMeshStart> arc_mesh_starts_;
     bool rewind_arc_mesh(void* render, void* logic_note);
+    void (*native_refresh_active_notes_)(void*) = nullptr;
+    ArcColorReleaseTouchFn native_arc_color_release_touch_ = nullptr;
     GameplayChartIdentity chart_identity_;
     std::string hud_jacket_override_;
     std::optional<SandboxLaunchOptions> pending_sandbox_;
+    struct PushedBlankSandbox {
+        void* game_scene;
+        void* loading_scene;
+        void* origin_scene;
+    };
+    std::optional<PushedBlankSandbox> pushed_blank_sandbox_;
     SandboxLauncherFn sandbox_launcher_;
 
     /* live chart edit & decoupled speed state */
@@ -508,11 +529,12 @@ private:
     void (*native_apply_sc_)(void* visual_handler, void* sc_event) = nullptr;
     void (*native_set_group_hidden_)(void* logic_chart, int32_t group, bool hidden) = nullptr;
     void* (*native_op_new_)(size_t size) = nullptr;
-    void (*native_gs_ctor_)(void*, void*, int32_t, int32_t, int32_t, int32_t, int32_t, void*,
-                            intptr_t, intptr_t, void*, intptr_t, intptr_t, intptr_t) = nullptr;
+    void (*native_gs_ctor_)(void*, void*, int32_t, int32_t, int32_t, uint8_t, int32_t, void*,
+                           int32_t, int32_t, void*, uint8_t, uint8_t, int32_t) = nullptr;
     void* (*native_loading_create_)(void* game_scene, uint8_t flag) = nullptr;
     void* (*native_director_get_)() = nullptr;
     void (*native_director_replace_)(void* director, void* scene) = nullptr;
+    void (*native_director_push_)(void* director, void* scene) = nullptr;
     void (*native_game_model_set_paused_)(void* game_model, uint8_t paused) = nullptr;
 };
 

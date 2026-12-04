@@ -268,6 +268,16 @@ void AdvancedInputService::init_exported_api_table() {
         return svc && mod && svc->stop_replay_playback(mod);
     };
 
+    const auto input_pipeline_restore_replay_playback = [](const char* mod, int32_t target,
+                                                           const ArkReplaySeekState* state) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && mod && svc->restore_replay_playback(mod, target, state);
+    };
+    const auto input_pipeline_set_playfield_participants = [](const char* owner, const char* const* participants,
+                                                             size_t count) -> bool {
+        auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
+        return svc && owner && svc->set_playfield_participants(owner, participants, count);
+    };
     exported_api_ = idl::make_ArkInputPipelineAPI(
         input_pipeline_is_ready,
         input_pipeline_is_input_bypassed,
@@ -286,7 +296,9 @@ void AdvancedInputService::init_exported_api_table() {
         input_pipeline_set_game_input_blocked,
         input_pipeline_start_replay_playback,
         input_pipeline_seek_replay_playback,
-        input_pipeline_stop_replay_playback);
+        input_pipeline_stop_replay_playback,
+        input_pipeline_restore_replay_playback,
+        input_pipeline_set_playfield_participants);
 }
 
 bool AdvancedInputService::export_to_mod_bus(core::ModBus& mod_bus) {
@@ -400,13 +412,14 @@ void AdvancedInputService::uninstall() {
 void AdvancedInputService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     std::lock_guard lock(mutex_);
     sandbox_mode_ = mode;
+    if (isolator_) isolator_->set_playfield_controlled(mode == ARK_SANDBOX_OFFLINE && replay_playback_active_);
     refresh_gameplay_input_suppression_locked();
 }
 
 bool AdvancedInputService::set_game_input_blocked(std::string_view mod_id,
                                                   bool blocked,
                                                   GameInputBlockOptions opts) {
-    if (mod_id.empty() || !touch_router_) return false;
+    if (mod_id.empty() || !touch_router_ || (blocked && isolator_ && isolator_->is_playfield_controlled())) return false;
     return touch_router_->set_game_input_blocked(mod_id, blocked, opts);
 }
 
@@ -649,8 +662,11 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
                                                  int32_t start_ms) {
     if (mod_id.empty() || (count > 0 && !events) || count > 200000u) return false;
     std::lock_guard lock(mutex_);
-    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
-    if (isolator_) isolator_->latch_chart_not_saved("replay:playback");
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || replay_playback_active_) return false;
+    if (isolator_) {
+        isolator_->set_playfield_participants({std::string(mod_id)});
+        isolator_->latch_chart_not_saved("input_pipeline_controller");
+    }
 
     replay_point_events_.clear();
     replay_long_events_.clear();
@@ -677,6 +693,7 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
                      });
 
     replay_playback_active_ = true;
+    if (isolator_) isolator_->set_playfield_controlled(true);
     replay_session_latched_ = true;
     replay_owner_mod_ = std::string(mod_id);
     replay_start_ms_ = start_ms;
@@ -694,11 +711,44 @@ bool AdvancedInputService::seek_replay_playback(std::string_view mod_id, int32_t
     return true;
 }
 
+bool AdvancedInputService::restore_replay_playback(std::string_view mod_id, int32_t target_ms,
+                                                   const ArkReplaySeekState* state) {
+    std::vector<ArkReplayJudgeEvent> boundary;
+    {
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || !replay_playback_active_ ||
+            replay_owner_mod_ != mod_id || target_ms < 0) return false;
+        for (const auto& ev : replay_point_events_) {
+            if ((ev.time_ms <= target_ms) != (ev.note_time_ms <= target_ms)) boundary.push_back(ev);
+        }
+    }
+    if (gameplay_ && gameplay_->is_active() && !gameplay_->seek_replay_to_ms(target_ms, state, boundary)) {
+        return false;
+    }
+    const int32_t next_ms = target_ms < std::numeric_limits<int32_t>::max() ? target_ms + 1 : target_ms;
+    return seek_replay_playback(mod_id, next_ms);
+}
+
+bool AdvancedInputService::set_playfield_participants(std::string_view owner,
+                                                      const char* const* participants, size_t count) {
+    if (!isolator_ || count > 32 || (count && !participants)) return false;
+    std::lock_guard lock(mutex_);
+    if (!replay_playback_active_ || replay_owner_mod_ != owner) return false;
+    std::vector<std::string> allowed{std::string(owner)};
+    for (size_t i = 0; i < count; ++i) {
+        if (!participants[i] || !participants[i][0]) return false;
+        allowed.emplace_back(participants[i]);
+    }
+    isolator_->set_playfield_participants(std::move(allowed));
+    return true;
+}
+
 bool AdvancedInputService::stop_replay_playback(std::string_view mod_id) {
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
     if (!replay_playback_active_ || replay_owner_mod_ != mod_id) return false;
     replay_playback_active_ = false;
+    if (isolator_) isolator_->set_playfield_controlled(false);
     replay_session_latched_ = false;
     have_replay_clock_ = false;
     last_replay_clock_ms_ = 0;
@@ -738,6 +788,12 @@ bool AdvancedInputService::clear_timing_window_override(std::string_view mod_id)
 
 std::optional<ArkTimingWindowOverride> AdvancedInputService::active_timing_window_override() const {
     std::lock_guard lock(mutex_);
+    if (replay_playback_active_) {
+        for (const auto& [owner, timing] : timing_overrides_) {
+            if (isolator_ && isolator_->allows_playfield_mutation(owner)) return timing;
+        }
+        return std::nullopt;
+    }
     if (timing_overrides_.empty()) return std::nullopt;
     return timing_overrides_.begin()->second;
 }
@@ -803,12 +859,14 @@ bool AdvancedInputService::settle_note_judge(void* game_model,
                                              int32_t judge_type,
                                              int32_t early_late,
                                              int32_t hit_time_ms) const {
+    if (isolator_ && isolator_->is_playfield_controlled()) return false;
     return settle_note_judge_internal(game_model, logic_note, judge_type, early_late, hit_time_ms, false);
 }
 
 bool AdvancedInputService::settle_note_miss_internal(void* game_model,
                                                      void* logic_note,
-                                                     bool allow_inactive_child) const {
+                                                     bool allow_inactive_child,
+                                                     int32_t direction) const {
     if (!game_model || !logic_note || !register_miss_addr_) return false;
     {
         std::lock_guard lock(mutex_);
@@ -827,6 +885,14 @@ bool AdvancedInputService::settle_note_miss_internal(void* game_model,
     if (!score_state || !delegate) return false;
 
     reinterpret_cast<RegisterMissFn>(register_miss_addr_)(score_state, logic_note);
+    using C = bindings::GameplayConstants;
+    if (direction == C::kEarlyLateEarly) {
+        using OnJudgedFn = void (*)(void*, void*, uint32_t, uint32_t);
+        if (auto fn = bindings::detail::vslot_fn<OnJudgedFn>(delegate, b.gameplay.model_delegate_note_judged_slot)) {
+            fn(delegate, logic_note, C::kJudgeLost, C::kEarlyLateEarly);
+            return true;
+        }
+    }
     using OnMissedFn = void (*)(void*, void*);
     if (auto fn = bindings::detail::vslot_fn<OnMissedFn>(delegate, b.gameplay.model_delegate_note_missed_slot)) {
         fn(delegate, logic_note);
@@ -835,6 +901,7 @@ bool AdvancedInputService::settle_note_miss_internal(void* game_model,
 }
 
 bool AdvancedInputService::settle_note_miss(void* game_model, void* logic_note) const {
+    if (isolator_ && isolator_->is_playfield_controlled()) return false;
     return settle_note_miss_internal(game_model, logic_note, false);
 }
 
@@ -891,6 +958,7 @@ size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
     removed += timing_overrides_.erase(std::string(mod_id));
     if (replay_playback_active_ && replay_owner_mod_ == mod_id) {
         replay_playback_active_ = false;
+        if (isolator_) isolator_->set_playfield_controlled(false);
         replay_session_latched_ = false;
         have_replay_clock_ = false;
         last_replay_clock_ms_ = 0;
@@ -1397,7 +1465,7 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
     }
     if (!active || !game_model || is_input_bypassed(game_model) || !gameplay_) return;
     if (need_latch && isolator_) {
-        isolator_->latch_chart_not_saved("replay:playback");
+        isolator_->latch_chart_not_saved("input_pipeline_controller");
     }
 
     const int32_t tail_grace_ms = std::max<int32_t>(24, compute_autoplay_window_ms(tick_dt_ms, 1.0f));
@@ -1588,7 +1656,7 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
 
         // For recorded Lost: let native Arcaea miss it naturally at ev.time_ms; only settle explicitly
         // after a 25ms grace (covers headless tests / non-native cases without double-missing live notes).
-        if (ev.judge_type == C::kJudgeLost && now_ms < ev.time_ms + 25) {
+        if (ev.judge_type == C::kJudgeLost && ev.early_late != C::kEarlyLateEarly && now_ms < ev.time_ms + 25) {
             continue;
         }
 
@@ -1603,6 +1671,10 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
             int32_t rank = 100 - t_diff;
             if (t_diff == 0) rank += 1000;
             if (ev.lane >= 0 && cand.lane == ev.lane) rank += 500;
+            if (cand.kind == NoteKind::ArcTap) {
+                const auto pos = bindings::LogicNoteView(cand.ptr, b).start_pos();
+                if (pos && std::abs(pos.x() - ev.x) < 0.01f && std::abs(pos.y() - ev.y) < 0.01f) rank += 2000;
+            }
             if (rank > best_rank) {
                 best_rank = rank;
                 best_ci = ci;
@@ -1613,7 +1685,7 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
             auto& cand = point_cands[best_ci];
             bool settled = false;
             if (ev.judge_type == C::kJudgeLost) {
-                settled = settle_note_miss_internal(game_model, cand.ptr, cand.is_child_arctap);
+                settled = settle_note_miss_internal(game_model, cand.ptr, cand.is_child_arctap, ev.early_late);
             } else {
                 settled = settle_note_judge_internal(
                     game_model, cand.ptr, ev.judge_type, ev.early_late, ev.time_ms, cand.is_child_arctap);
@@ -1623,7 +1695,7 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
                 point_consumed[idx] = 1u;
                 consumed_dirty = true;
             }
-        } else if (ev.judge_type == C::kJudgeLost) {
+        } else if (ev.judge_type == C::kJudgeLost && ev.early_late != C::kEarlyLateEarly) {
             // Native already missed the note on time; mark the Lost event consumed.
             point_consumed[idx] = 1u;
             consumed_dirty = true;
@@ -1641,7 +1713,8 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
 }
 
 void AdvancedInputService::on_touch_move_active(void* game_model) {
-    if (!game_model || is_input_bypassed(game_model)) return;
+    if (!game_model || is_input_bypassed(game_model) ||
+        (isolator_ && isolator_->is_playfield_controlled())) return;
 
     std::vector<TouchMoveEntry> hooks_snap;
     bool has_work = false;
@@ -1694,6 +1767,10 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
     int32_t now_ms = 0;
     if (!resolve_now_ms(game_model, now_ms)) return;
 
+    if (replay_active) {
+        tick_replay_playback(game_model, now_ms);
+        return;
+    }
     if (need_fingers) {
         const bindings::GameModelView gm(game_model, bindings_.get());
         const auto* t_begin = gm.active_touches_begin();
@@ -1712,11 +1789,7 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
             evaluate_gestures(game_model, now_ms, fingers_snap);
         }
         evaluate_dynamic_areas(game_model, now_ms, fingers_snap);
-        if (replay_active) {
-            tick_replay_playback(game_model, now_ms);
-        } else {
-            tick_autoplay(game_model, now_ms);
-        }
+        tick_autoplay(game_model, now_ms);
     }
     for (const auto& h : hooks_snap) {
         if (h.native_fn) h.native_fn(game_model, now_ms, h.user_data);

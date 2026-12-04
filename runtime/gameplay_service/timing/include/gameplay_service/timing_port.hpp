@@ -44,7 +44,10 @@ public:
         return false;
     }
     [[nodiscard]] virtual int32_t note_hide_after_ms() const noexcept { return INT32_MAX; }
+    virtual void set_previewing_notes(bool) {}
     virtual void apply_note_cutoff_to_logic_chart(void* logic_chart) const { (void)logic_chart; }
+    virtual void apply_note_visibility_cutoff(void*, void*, uint8_t = 255) const {}
+    virtual void note_timeline_seeked(int32_t) {}
     [[nodiscard]] virtual int32_t chart_time_ms() const noexcept = 0;
     virtual bool seek_to(int32_t target_ms, bool with_audio = true) = 0;
     virtual bool initialize_music_origin() { return false; }

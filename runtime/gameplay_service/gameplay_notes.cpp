@@ -322,6 +322,7 @@ void GameplayContext::intercept_gameplay_touches(ArkTrackTouchPhase phase, int c
                                                  const float* design_xs, const float* design_ys,
                                                  uint64_t* out_consumed_mask) {
     if (out_consumed_mask) *out_consumed_mask = 0;
+    if (isolator_ && isolator_->is_playfield_controlled()) return;
     if (count <= 0 || !ids || !design_xs || !design_ys || !is_gameplay_thread()) return;
     const bool has_custom = note_pipeline_ && note_pipeline_->has_custom_judgement_notes();
     if (!has_custom && !input_delegate_) return;
@@ -578,6 +579,7 @@ void GameplayContext::handle_custom_long_note_continuation(StockNoteKind kind, v
 }
 
 void GameplayContext::tick_custom_note_deadlines() {
+    if (isolator_ && isolator_->is_playfield_controlled()) return;
     if (!is_gameplay_thread() || !note_pipeline_ || !note_pipeline_->has_custom_judgement_notes()) return;
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
 

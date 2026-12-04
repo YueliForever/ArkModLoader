@@ -61,9 +61,7 @@ std::string read_game_str(const void* gs_ptr) {
 
 uintptr_t read_vptr(const void* obj) noexcept {
     if (!obj) return 0;
-    uintptr_t vt = 0;
-    std::memcpy(&vt, obj, sizeof(vt));
-    return vt;
+    return reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(obj));
 }
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
@@ -1959,10 +1957,30 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
         if (cust == kInvalidNodeHandle) {
             cust = find_first_named(root_handle, {"customizeButton", "customize_button", "customize"});
         }
+        if (cust == kInvalidNodeHandle && can_read_native_node_layout()) {
+            // Structural fallback if a future game update shifts MainMenuScene::customizeButton_
+            // before profiles are refreshed: locate the unnamed bottom-left ui::Button child.
+            for (ArkNodeHandle ch : ui_->get_children(root_handle)) {
+                if (ch == kInvalidNodeHandle || !ui_->is_valid(ch)) continue;
+                if (!get_node_id(ch).empty() || !ui_->get_node_name(ch).empty()) continue;
+                void* ch_raw = ui_->raw_node_of(ch);
+                if (!ch_raw || identify_rtti_class(ch_raw) != "N7cocos2d2ui6ButtonE") continue;
+                const auto pos = ui_->get_position(ch);
+                const auto sz = ui_->get_content_size(ch);
+                if (pos && sz &&
+                    pos->x >= 20.0f && pos->x <= 180.0f &&
+                    pos->y >= 20.0f && pos->y <= 160.0f &&
+                    sz->x >= 60.0f && sz->x <= 200.0f &&
+                    sz->y >= 40.0f && sz->y <= 160.0f) {
+                    cust = ch;
+                    break;
+                }
+            }
+        }
         if (cust != kInvalidNodeHandle) {
             (void)set_node_id(cust, "ark:main-menu/customize-button");
         }
-        (void)tag_if_found(root_handle, {"playButton", "play_button", "play"}, "ark:main-menu/play-button");
+        (void)tag_if_found(root_handle, {"playButton", "play_button", "soloButton", "play"}, "ark:main-menu/play-button");
         (void)tag_if_found(root_handle, {"worldButton", "world_button", "world"}, "ark:main-menu/world-button");
         (void)tag_if_found(root_handle, {"storyButton", "story_button", "story"}, "ark:main-menu/story-button");
         (void)tag_if_found(root_handle, {"settingsButton", "settings_button", "settings"}, "ark:main-menu/settings-button");
@@ -1974,7 +1992,9 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
         int bar_z = 0;
         const VisibleRect vr = ui_->get_visible_rect();
         const LayoutSafeAreaInsets safe = layout_ ? layout_->current_safe_area() : LayoutSafeAreaInsets{};
-        float start_x = vr.origin_x + 28.0f + safe.left;
+        // Default past customizeButton's native [23.7..146.3] bottom-left footprint so even a
+        // pre-init or unprofiled fallback pass never places button 0 on top of customizeButton.
+        float start_x = vr.origin_x + 148.0f + safe.left;
         float center_y = vr.origin_y + 80.0f + safe.bottom;
         float bar_h = 90.0f;
         float child_w_hint = 122.67f;
@@ -2032,13 +2052,39 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
                 }
             }
         } else if (cust != kInvalidNodeHandle) {
-            if (ui_->get_parent(bar) != bar_parent) {
+            bool needs_reparent = (ui_->get_parent(bar) != bar_parent) ||
+                                  (ui_->get_local_z_order(bar).value_or(0) != bar_z);
+            if (!needs_reparent) {
+                // Ensure bottom-actions sits AFTER customizeButton in arrival order (never buried
+                // behind MainMenu.csb / Network drawer when created during an early onEnter pass).
+                void* bar_raw = ui_->raw_node_of(bar);
+                void* cust_raw = ui_->raw_node_of(cust);
+                bool seen_bar = false;
+                for (ArkNodeHandle sibling : ui_->get_children(bar_parent)) {
+                    void* s_raw = ui_->raw_node_of(sibling);
+                    if (s_raw == bar_raw) {
+                        seen_bar = true;
+                    } else if (s_raw == cust_raw && seen_bar) {
+                        needs_reparent = true;
+                        break;
+                    }
+                }
+            }
+            if (needs_reparent) {
                 (void)reparent(bar, bar_parent, bar_z);
             }
             ui_->set_anchor(bar, 0.0f, 0.5f);
             ui_->set_content_size(bar, bar_w, bar_h);
             ui_->set_position(bar, start_x, center_y);
-            if (layout_) (void)layout_->update_layout(bar);
+            if (layout_) {
+                if (auto spec = layout_->get_axis_layout(bar)) {
+                    spec->default_child_w = child_w_hint;
+                    spec->default_child_h = bar_h;
+                    (void)layout_->set_axis_layout(bar, *spec, true);
+                } else {
+                    (void)layout_->update_layout(bar);
+                }
+            }
         }
         return;
     }
@@ -2119,7 +2165,21 @@ void UiTreeService::inject_csb_node_ids(std::string_view csb_path, void* root_no
         (void)set_node_id(root_h, "ark:top-bar/root");
         inject_scene_node_ids("TopBar", root_h);
     } else if (icontains(csb_path, "MainMenu")) {
-        inject_scene_node_ids("MainMenuScene", root_h);
+        // MainMenu.csb is loaded inside MainMenuScene::init() before customizeButton is created.
+        // Tag its child buttons here without overwriting `ark:main-menu/root` or creating a
+        // duplicate `ark:main-menu/bottom-actions` container inside the CSB Layer.
+        auto tag_csb = [&](std::initializer_list<const char*> names, std::string_view id) {
+            for (const char* nm : names) {
+                if (ArkNodeHandle h = ui_->find_child_recursive(root_h, nm, 8); h != kInvalidNodeHandle) {
+                    (void)set_node_id(h, id);
+                    return;
+                }
+            }
+        };
+        tag_csb({"playButton", "play_button", "soloButton", "play"}, "ark:main-menu/play-button");
+        tag_csb({"worldButton", "world_button", "world"}, "ark:main-menu/world-button");
+        tag_csb({"storyButton", "story_button", "story"}, "ark:main-menu/story-button");
+        tag_csb({"settingsButton", "settings_button", "settings"}, "ark:main-menu/settings-button");
     } else if (icontains(csb_path, "SongSelect")) {
         inject_scene_node_ids("SongSelectScene", root_h);
     } else if (icontains(csb_path, "Pause")) {

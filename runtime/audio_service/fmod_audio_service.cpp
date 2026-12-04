@@ -487,11 +487,17 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
     }
 
     const auto* schedule_entry = reinterpret_cast<const void*>(provider_api_.schedule_sfx);
+    std::array<uint8_t, 16> schedule_prefix{};
+    const bool schedule_verified = schedule_entry && (image_
+        ? image_->read_pristine_code(reinterpret_cast<uintptr_t>(schedule_entry),
+                                     schedule_prefix.data(), schedule_prefix.size()) &&
+            bindings::AudioProviderView::matches_schedule_code(schedule_prefix.data())
+        : bindings::AudioProviderView::matches_schedule_code(schedule_entry));
     if (!schedule_sfx_hook_ && gameplay_bgm_layout_verified_ && bindings_.get().verified_layout &&
         api_.basic_ready() && api_.channel_get_current_sound && api_.sound_get_defaults &&
         api_.channel_get_system_object && api_.system_get_software_format && api_.channel_get_dsp_clock &&
         api_.channel_get_delay && api_.channel_set_delay && api_.channel_stop &&
-        bindings::AudioProviderView::matches_schedule_code(schedule_entry)) {
+        schedule_verified) {
         if (auto lease = DetourSlots::ScheduleSfxPool::acquire(this);
             lease && registry.hook_inline_verified("ark:fmod_audio", reinterpret_cast<uintptr_t>(schedule_entry),
                                                    false, nullptr, lease.fn_ptr(), 100, &res)) {
@@ -1206,6 +1212,14 @@ bool FmodAudioService::seek_gameplay_bgm(int32_t pos_ms) {
         (void)set_position(previous);
     }
     return false;
+}
+
+void FmodAudioService::clear_gameplay_hit_sfx_history() {
+    const auto& b = bindings_.get();
+    const auto base = image_base_.load(std::memory_order_acquire);
+    if (base && b.verified_layout && b.audio.hit_sfx_history_offset && b.audio.hold_sfx_history_offset) {
+        bindings::GameManagerView::from_audio_global(base, b).audio_manager().clear_hit_sfx_history();
+    }
 }
 
 void FmodAudioService::clear_scheduled_sfx() {

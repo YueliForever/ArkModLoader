@@ -551,13 +551,29 @@ void test_typed_native_views_and_profile_driven_layout() {
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
     ARK_CHECK(baseline->vtable_slots.size() == 169u);
-    ARK_CHECK(baseline->struct_offsets.size() == 346u);
+    ARK_CHECK(baseline->struct_offsets.size() == 355u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorTouchOwnerOffset", 0) == 0x28u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorReleaseTimeOffset", 0) == 0x2cu);
     ARK_CHECK(baseline->vtable_slot("GameplaySeams.RenderArcEnableClipSlot", 0) == 166u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.RenderArcForceClipOffset", 0) == 0x2f8u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.TimingGroupRenderEndMsOffset", 0) == 4u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.TrackLayerRenderTimeMsOffset", 0) == 0x2e8u);
+    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HitSfxHistoryOffset", 0) == 0x2d0u);
+    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HoldSfxHistoryOffset", 0) == 0x2e8u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.LogicArcGroupPtrOffset", 0) == 0xd8u);
     ARK_CHECK(baseline->vtable_slot("GLViewImplSlots.HandleTouchesCancel", 0) == 31u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.GameSceneNoFailOffset", 0) == 0x34du);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.GameStateLostShadowOffset", 0) == 0x7cu);
     ARK_CHECK(baseline->data_rvas.size() == 23u);
     ARK_CHECK(baseline->code_patches.size() == 4u);
+
+    auto legacy_profile = *baseline;
+    legacy_profile.struct_offsets.erase("GameplaySeams.GameStateLostShadowOffset");
+    legacy_profile.struct_offsets["GameplaySeams.GameStateFarShadowOffset"] = 56u;
+    legacy_profile.struct_offsets["GameplaySeams.GameStateFarLateOffset"] = 64u;
+    ARK_CHECK(ResolvedBindings::from_profile(&legacy_profile)->gameplay.score_state_lost_shadow_offset == 60u);
+    legacy_profile.struct_offsets["GameplaySeams.GameStateFarLateOffset"] = 68u;
+    ARK_CHECK(ResolvedBindings::from_profile(&legacy_profile)->gameplay.score_state_lost_shadow_offset == 0u);
 
     std::string parse_err;
     const auto roundtripped = BindingProfile::parse_json(baseline->to_json(), &parse_err);

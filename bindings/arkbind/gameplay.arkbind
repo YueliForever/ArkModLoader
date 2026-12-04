@@ -103,6 +103,8 @@ layout GameplayLayout gameplay {
     size_t logic_chart_timing_grp_begin_offset offset GameplaySeams.LogicChartTimingGrpBeginOffset;
     size_t logic_chart_timing_grp_end_offset offset GameplaySeams.LogicChartTimingGrpEndOffset;
     size_t timing_group_hidden_flag_offset offset GameplaySeams.TimingGroupHiddenFlagOffset;
+    size_t timing_group_render_end_ms_offset offset GameplaySeams.TimingGroupRenderEndMsOffset = 0 when profile;
+    size_t track_layer_render_time_ms_offset offset GameplaySeams.TrackLayerRenderTimeMsOffset = 0 when profile;
     size_t logic_chart_arc_groups_begin_offset offset GameplaySeams.LogicChartArcGroupsBeginOffset;
     size_t logic_chart_arc_groups_end_offset offset GameplaySeams.LogicChartArcGroupsEndOffset;
     size_t logic_chart_max_note_ms_offset offset GameplaySeams.LogicChartMaxNoteMsOffset;
@@ -152,16 +154,16 @@ layout GameplayLayout gameplay {
     size_t logic_arc_group_lock_flag1_offset offset GameplaySeams.LogicArcGroupLockFlag1Offset;
     size_t logic_arc_group_lock_flag2_offset offset GameplaySeams.LogicArcGroupLockFlag2Offset;
     size_t logic_arc_group_lock_expire_ms_offset offset GameplaySeams.LogicArcGroupLockExpireMsOffset;
-    size_t logic_arc_group_touched_frame_offset offset GameplaySeams.LogicArcGroupTouchedFrameOffset;
-    size_t logic_arc_group_holding_offset offset GameplaySeams.LogicArcGroupHoldingOffset;
-    size_t logic_arc_group_highlight_timer_offset offset GameplaySeams.LogicArcGroupHighlightTimerOff;
-    size_t logic_arc_group_last_touch_ms_offset offset GameplaySeams.LogicArcGroupLastTouchMsOffset;
+    size_t logic_color_touched_frame_offset offset GameplaySeams.LogicArcGroupTouchedFrameOffset;
+    size_t logic_color_conflict_flag_offset offset GameplaySeams.LogicArcGroupHoldingOffset;
     size_t logic_camera_control_dur_ms_offset offset GameplaySeams.LogicCameraControlDurMsOffset;
     size_t logic_scene_control_type_offset offset GameplaySeams.LogicSceneControlTypeOffset;
     size_t logic_scene_control_param1_offset offset GameplaySeams.LogicSceneControlParam1Offset;
     size_t logic_scene_control_param2_offset offset GameplaySeams.LogicSceneControlParam2Offset;
     size_t logic_arc_void_type_offset offset GameplaySeams.LogicArcVoidTypeOffset;
     size_t logic_arc_color_state_offset constant off( "GameplaySeams.LogicArcColorStateOffset", b.gameplay.logic_arc_void_type_offset + (GameplaySeams::kLogicArcColorStateOffset - GameplaySeams::kLogicArcVoidTypeOffset));
+    size_t logic_arc_started_offset offset GameplaySeams.LogicArcStartedOffset = 0 when profile;
+    size_t logic_arc_end_handled_offset offset GameplaySeams.LogicArcEndHandledOffset = 0 when profile;
     size_t logic_arc_start_y_factor_offset offset GameplaySeams.LogicArcStartYFactorOffset;
     size_t logic_arc_end_y_factor_offset offset GameplaySeams.LogicArcEndYFactorOffset;
     size_t logic_arc_touch_point_offset offset GameplaySeams.LogicArcTouchPointOffset;
@@ -172,6 +174,9 @@ layout GameplayLayout gameplay {
     size_t logic_arctap_world_pos_offset offset GameplaySeams.LogicArcTapWorldPosOffset;
     size_t arc_color_state_red_timer_offset offset GameplaySeams.ArcColorStateRedTimerOffset;
     size_t arc_color_state_red_start_offset offset GameplaySeams.ArcColorStateRedStartOffset;
+    size_t arc_color_touch_owner_offset offset GameplaySeams.ArcColorTouchOwnerOffset = 0 when profile;
+    size_t arc_color_release_time_offset offset GameplaySeams.ArcColorReleaseTimeOffset = 0 when profile;
+    size_t arc_color_touch_claimed_offset offset GameplaySeams.ArcColorTouchClaimedOffset = 0 when profile;
     size_t note_pos_x_offset offset GameplaySeams.NotePosXOffset;
     size_t note_pos_y_offset offset GameplaySeams.NotePosYOffset;
     size_t note_pos_lane_offset offset GameplaySeams.NotePosLaneOffset;
@@ -182,6 +187,7 @@ layout GameplayLayout gameplay {
     size_t render_note_update_pos_slot slot GameplaySeams.RenderNoteUpdatePosSlot;
     size_t render_note_update_slot slot GameplaySeams.RenderNoteUpdateSlot;
     size_t render_arc_enable_clip_slot slot GameplaySeams.RenderArcEnableClipSlot;
+    size_t render_arc_force_clip_offset offset GameplaySeams.RenderArcForceClipOffset = 0 when profile;
     size_t render_note_judge_x_offset offset GameplaySeams.RenderNoteJudgeXOffset;
     size_t render_note_judge_y_offset offset GameplaySeams.RenderNoteJudgeYOffset;
     size_t render_note_logic_note_offset offset GameplaySeams.RenderNoteLogicNoteOffset;
@@ -222,6 +228,7 @@ layout GameplayLayout gameplay {
     size_t score_state_pure_shadow_offset offset GameplaySeams.GameStatePureShadowOffset;
     size_t score_state_far_shadow_offset offset GameplaySeams.GameStateFarShadowOffset;
     size_t score_state_far_late_offset offset GameplaySeams.GameStateFarLateOffset;
+    size_t score_state_lost_shadow_offset offset GameplaySeams.GameStateLostShadowOffset = (b.gameplay.score_state_far_shadow_offset > 0 && b.gameplay.score_state_far_late_offset - b.gameplay.score_state_far_shadow_offset == 2 * sizeof(int32_t) ? b.gameplay.score_state_far_shadow_offset + sizeof(int32_t) : size_t{0});
     size_t score_state_far_early_offset offset GameplaySeams.GameStateFarEarlyOffset;
     size_t score_state_pure_late_offset offset GameplaySeams.GameStatePureLateOffset;
     size_t score_state_pure_early_offset offset GameplaySeams.GameStatePureEarlyOffset;
@@ -422,6 +429,8 @@ constants targets GameplaySeams {
     size_t kLogicChartTimingGrpBeginOffset = 0x50;
     size_t kLogicChartTimingGrpEndOffset = 0x58;
     size_t kTimingGroupHiddenFlagOffset = 0x02;
+    size_t kTimingGroupRenderEndMsOffset = 0x04;
+    size_t kTrackLayerRenderTimeMsOffset = 0x2e8;
     size_t kLogicChartArcGroupsBeginOffset = 0x68;
     size_t kLogicChartArcGroupsEndOffset = 0x70;
     size_t kLogicChartMaxNoteMsOffset = 0xbc;
@@ -472,14 +481,14 @@ constants targets GameplaySeams {
     size_t kLogicArcGroupLockExpireMsOffset = 0x14;
     size_t kLogicArcGroupTouchedFrameOffset = 0x22;
     size_t kLogicArcGroupHoldingOffset = 0x30;
-    size_t kLogicArcGroupHighlightTimerOff = 0x34;
-    size_t kLogicArcGroupLastTouchMsOffset = 0x38;
     size_t kLogicCameraControlDurMsOffset = 0x90;
     size_t kLogicSceneControlTypeOffset = 0x5c;
     size_t kLogicSceneControlParam1Offset = 0x60;
     size_t kLogicSceneControlParam2Offset = 0x64;
     size_t kLogicArcVoidTypeOffset = 0x9c;
     size_t kLogicArcColorStateOffset = 0xa8;
+    size_t kLogicArcStartedOffset = 0x91;
+    size_t kLogicArcEndHandledOffset = 0xd4;
     size_t kLogicArcArcTapsBeginOffset = 0x118;
     size_t kLogicArcArcTapsEndOffset = 0x120;
     size_t kLogicArcColorOffset = 0x154;
@@ -490,6 +499,9 @@ constants targets GameplaySeams {
     size_t kLogicArcGroupPtrOffset = 0xd8;
     size_t kArcColorStateRedTimerOffset = 0x34;
     size_t kArcColorStateRedStartOffset = 0x38;
+    size_t kArcColorTouchOwnerOffset = 0x28;
+    size_t kArcColorReleaseTimeOffset = 0x2c;
+    size_t kArcColorTouchClaimedOffset = 0x24;
     size_t kRenderNoteJudgeXOffset = 0x2a0;
     size_t kRenderNoteJudgeYOffset = 0x2a4;
     size_t kRenderNoteLogicNoteOffset = 0x2a8;
@@ -503,6 +515,7 @@ constants targets GameplaySeams {
     size_t kRenderNoteUpdatePosSlot = 162;
     size_t kRenderNoteUpdateSlot = 163;
     size_t kRenderArcEnableClipSlot = 166;
+    size_t kRenderArcForceClipOffset = 0x2f8;
     float kWorldLaneWidth = 425.0f;
     float kWorldTrackHalfWidth = 850.0f;
     float kWorldGroundTouchZMin = -500.0f;
@@ -548,6 +561,7 @@ constants targets GameplaySeams {
     size_t kGameStateMaxPureShadowOffset = 0x70;
     size_t kGameStatePureShadowOffset = 0x74;
     size_t kGameStateFarShadowOffset = 0x78;
+    size_t kGameStateLostShadowOffset = 0x7c;
     size_t kGameStateFarLateOffset = 0x80;
     size_t kGameStateFarEarlyOffset = 0x84;
     size_t kGameStatePureLateOffset = 0x88;
@@ -641,6 +655,8 @@ constants targets AdvancedInputSignatures {
 }
 
 constants targets GameplayRewindSignatures {
+    symbol kGameModelRefreshActiveNotes "GameModel::refreshActiveNotes";
+    symbol kLogicColorReleaseTouch "LogicColor::releaseTouch";
     symbol kCameraControllerReset "CameraController::reset";
     symbol kVisualHandlerApplyCamera "GameSceneVisualControlHandler::applyCameraControl";
     symbol kVisualHandlerApplySceneControl "GameSceneVisualControlHandler::applySceneControl";

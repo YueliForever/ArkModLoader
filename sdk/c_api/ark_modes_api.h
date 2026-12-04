@@ -15,7 +15,7 @@ extern "C" {
 #define ARK_MODES_API_MOD_ID "ark"
 #define ARK_MODES_API_NAME "modes"
 #define ARK_MODES_API_MODIFIER_VISITOR_VERSION 0x00010001u
-#define ARK_MODES_API_VERSION ARK_MODES_API_MODIFIER_VISITOR_VERSION
+#define ARK_MODES_API_VERSION 0x00010002u
 
 typedef void (*ArkActiveModifierVisitor)(const char* modifier_id, void* user_data);
 
@@ -55,6 +55,12 @@ typedef struct ArkCourseRunSnapshot {
     int32_t current_difficulty;
 } ArkCourseRunSnapshot;
 
+typedef struct ArkReplayModifierConfig {
+    const char* modifier_id;
+    const char* key;
+    const char* value;
+} ArkReplayModifierConfig;
+
 typedef struct ArkModesAPI {
     uint32_t api_version;
     uint32_t struct_size;
@@ -73,6 +79,8 @@ typedef struct ArkModesAPI {
     bool (*get_active_course_run)(ArkCourseRunSnapshot* out_snapshot);
     void (*unregister_mod)(const char* mod_id);
     void (*visit_active_modifiers)(ArkActiveModifierVisitor visitor, void* user_data);
+    bool (*begin_replay_modifiers)(const char* const* modifiers, size_t count, const ArkReplayModifierConfig* config, size_t config_count);
+    void (*end_replay_modifiers)(void);
 } ArkModesAPI;
 
 #ifdef __cplusplus
