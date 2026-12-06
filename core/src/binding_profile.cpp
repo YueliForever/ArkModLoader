@@ -383,6 +383,12 @@ std::optional<BindingProfile> BindingProfile::parse_json(std::string_view json_t
                 }
                 patch.disabled = std::get<bool>(disabled->v);
             }
+            if (const auto* safe_mode_required = entry.find("safe_mode_required")) {
+                if (!safe_mode_required->is_bool()) {
+                    return reject("Invalid safe_mode_required flag for code_patch '" + name + "'");
+                }
+                patch.safe_mode_required = std::get<bool>(safe_mode_required->v);
+            }
             if (const auto* sites_val = entry.find("sites")) {
                 if (!sites_val->is_arr()) {
                     return reject("Field 'sites' must be an array for code_patch '" + name + "'");
@@ -538,6 +544,9 @@ std::string BindingProfile::to_json(bool review_required) const {
             json::JsonObject entry;
             if (patch.disabled) {
                 entry.emplace_back("disabled", json::JsonVal{true});
+            }
+            if (patch.safe_mode_required) {
+                entry.emplace_back("safe_mode_required", json::JsonVal{true});
             }
             json::JsonArray sites_arr;
             sites_arr.reserve(patch.sites.size());

@@ -1,11 +1,18 @@
 #include <android/log.h>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
+#include <cerrno>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 
 #include "android_entrypoint.hpp"
 #include "android_hal.hpp"
 #include "android_runtime_config.hpp"
+#include "ark/core/loader.hpp"
 #include "host/runtime_host.hpp"
 
 namespace ark::android {
@@ -13,6 +20,43 @@ namespace {
 
 std::once_flag g_init_once;
 std::unique_ptr<runtime::RuntimeHost> g_host;
+
+void stage_hascome_video(const core::VirtualFileSystem& vfs, const std::string& internal_files_dir) {
+    if (internal_files_dir.empty()) return;
+
+    // Android 7.3.1c opens this private path before verifying the video.
+    namespace fs = std::filesystem;
+    const auto directory = fs::path(internal_files_dir) / "dl";
+    const auto target = directory / "hascome_video.mp4";
+    std::error_code error;
+    if (fs::exists(target, error) || error) return;
+
+    const auto source = vfs.resolve("songs/hascome/video.mp4");
+    if (!source || source->is_virtual_alias) return;
+
+    fs::create_directories(directory, error);
+    if (error) {
+        __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/Bootstrap",
+                            "Could not create the video directory: %s", error.message().c_str());
+        return;
+    }
+
+    const auto staged = directory / ("hascome_video.ark-" + std::to_string(getpid()) + ".tmp");
+    if (fs::copy_file(source->host_path, staged, fs::copy_options::overwrite_existing, error)) {
+        if (syscall(SYS_renameat2, AT_FDCWD, staged.c_str(), AT_FDCWD, target.c_str(), RENAME_NOREPLACE) == 0) {
+            __android_log_write(ANDROID_LOG_INFO, "ArkModLoader/Bootstrap",
+                                "Staged external hascome video for direct file access");
+            return;
+        }
+        if (errno != EEXIST) error.assign(errno, std::generic_category());
+    }
+    if (error) {
+        __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/Bootstrap",
+                            "Could not stage the external video: %s", error.message().c_str());
+    }
+    std::error_code cleanup_error;
+    fs::remove(staged, cleanup_error);
+}
 
 } // namespace
 
@@ -28,6 +72,9 @@ void start_android_loader(const AndroidEntrypoint& entrypoint) {
         install_android_atrace_sink();
         g_host = std::make_unique<runtime::RuntimeHost>();
         const auto s = g_host->start(make_android_runtime_config(vm, base_files_dir, internal_files_dir));
+        if (s.binding_profile_id == "android-arm64-bddf7389" && g_host->loader()) {
+            stage_hascome_video(g_host->loader()->vfs(), internal_files_dir);
+        }
 
         __android_log_print(
             (s.healthy && !s.safe_mode) ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,

@@ -912,6 +912,18 @@ class ToolsSelfTestSuite(unittest.TestCase):
         # Re-injecting must be idempotent
         self.assertFalse(doc.inject_mod_intent_filters())
 
+        self.assertFalse(doc.has_uses_permission(android_manifest.MANAGE_EXTERNAL_STORAGE))
+        external_axml, _, _, _, install_permission_injected = android_manifest.patch_manifest_bytes(
+            patched_axml, keep_package=True, ensure_external_resource_permission=True,
+        )
+        self.assertFalse(install_permission_injected)
+        permissions = android_manifest.inspect_manifest_bytes(external_axml)["uses_permissions"]
+        self.assertEqual(permissions.count(android_manifest.MANAGE_EXTERNAL_STORAGE), 1)
+        repeat_axml, *_ = android_manifest.patch_manifest_bytes(
+            external_axml, keep_package=True, ensure_external_resource_permission=True,
+        )
+        self.assertEqual(repeat_axml, external_axml)
+
         # 3. mod.manifest.schema.json validation for declarative `settings` & `incompatibilities`
         schema = _json.loads((REPO_ROOT / "schemas" / "mod.manifest.schema.json").read_text(encoding="utf-8"))
         valid_manifest = {

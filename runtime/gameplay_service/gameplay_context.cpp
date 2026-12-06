@@ -217,13 +217,14 @@ LiveGameplayState GameplayContext::read_state() const {
     }
 
     if (const auto gs = game.score_state()) {
-        st.score    = gs.score();
-        st.hp       = gs.hp();
-        st.combo    = gs.combo();
-        st.max_pure = gs.max_pure();
-        st.pure     = gs.pure();
-        st.far      = gs.far();
-        st.lost     = gs.lost();
+        st.score     = gs.score();
+        st.hp        = gs.hp();
+        st.combo     = gs.combo();
+        st.max_combo = gs.max_combo();
+        st.max_pure  = gs.max_pure();
+        st.pure      = gs.pure();
+        st.far       = gs.far();
+        st.lost      = gs.lost();
     }
 
     return st;

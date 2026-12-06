@@ -3,10 +3,12 @@
 #include "support/test_elf.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
+#include "safety_service/crash_guard.hpp"
 
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -54,6 +56,7 @@
 #include "ipc_service/ipc_bridge_service.hpp"
 #include "lifecycle/director_tick_service.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
+#include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
@@ -782,12 +785,16 @@ void test_tier2_negative_abi_and_sandbox_contracts() {
                 "local rid = assert(ark.net.request({ endpoint = 'ep', method = 'GET', path = '/ok' }))\n"
                 "local resp = assert(ark.net.poll(rid))\n"
                 "assert(resp.status == 200 and resp.body == 'hi')\n";
+            // This test exercises sandbox propagation and mock delivery. Explicit network OFFLINE
+            // mode keeps the request mock-only while sandbox mode remains an independent setting.
+            std::ofstream(tmp / "net_endpoints.cfg") << "network_mode offline\n";
         }
         RuntimeHost host;
         const auto summary = host.start(make_audit_runtime_cfg(tmp));
         ARK_CHECK(summary.error.empty());
-        ARK_CHECK(summary.reload.loaded == 1 && summary.reload.quarantined == 0 &&
-                  summary.reload.effective_sandbox == ARK_SANDBOX_OFFLINE);
+        ARK_CHECK(summary.reload.loaded == 1);
+        ARK_CHECK(summary.reload.quarantined == 0);
+        ARK_CHECK(summary.reload.effective_sandbox == ARK_SANDBOX_OFFLINE);
         host.shutdown();
         fs::remove_all(tmp, ec);
     }

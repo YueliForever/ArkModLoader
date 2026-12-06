@@ -1004,7 +1004,7 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
     ArkGameplayGaugeContext mock_gc{};
     mock_gc.partner_id = 5;
     mock_gc.scene_gauge_type = 0;
-    mock_gc.effective_gauge_type = 1; // Hard gauge (e.g. Grievous Lady)
+    mock_gc.effective_gauge_type = 2; // Hard gauge (native Arcaea enum: 1=Easy, 2=Hard)
     mock_gc.gauge_visual = 1;
     mock_gc.skill_sealed = 0;
     mock_gc.skill_active = 1;
@@ -1180,7 +1180,7 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
     const auto armed_gc = gameplay_ctx->active_gauge_override_for_test();
     ARK_CHECK(armed_gc.has_value());
     ARK_CHECK(armed_gc->partner_id == 5 && armed_gc->skill_sealed == 0 &&
-              armed_gc->skill_active == 1 && armed_gc->effective_gauge_type == 1);
+              armed_gc->skill_active == 1 && armed_gc->effective_gauge_type == 2);
     replay_api->stop_playback();
     ARK_CHECK(!input_pipe->should_suppress_player_gameplay_input());
     ARK_CHECK(!gameplay_ctx->active_gauge_override_for_test().has_value());

@@ -23,6 +23,7 @@ struct PlayResultInfo {
     int32_t pure = 0;
     int32_t far = 0;
     int32_t lost = 0;
+    int32_t gauge_type = 0;   /* Native Arcaea enum: 0=Normal, 1=Easy, 2=Hard, 5=Cond, 6..13=Survival */
     bool cleared = false;
     bool track_lost = false;
 };

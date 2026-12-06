@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.6.4 LANGUAGES C CXX)
-set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-alpha")
+project(ArkModLoader VERSION 2.7.0 LANGUAGES C CXX)
+set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-beta")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -444,6 +444,8 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_OPS) OR ARK_HOST_EXTE
         extensions/updater/updater_lua_bridge.cpp
     )
 endif()
+
+
 
 if (ARK_MONOLITHIC_BUNDLE)
     get_property(ark_bundled_ids GLOBAL PROPERTY ARK_BUNDLED_EXTENSION_IDS)

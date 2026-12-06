@@ -120,12 +120,14 @@ std::string format_one_decimal(float v) {
 }
 
 std::string gauge_mode_label(int32_t gauge_type) {
+    // Native Arcaea gauge_type enum (0=Normal, 1=Easy, 2=Hard, 5=Conditional, 6..13=Survival variants).
     switch (gauge_type) {
         case 0: return "Normal";
-        case 1: return "Hard";
-        case 2: return "Easy";
-        case 3: return "Tempest";
-        case 4: return "Fatalis";
+        case 1: return "Easy";
+        case 2: return "Hard";
+        case 5: return "Conditional";
+        case 6: return "Tempest";
+        case 7: return "Fatalis";
         case 10: return "Insight";
         default:
             if (gauge_type < 0) return "未记录";
@@ -139,7 +141,7 @@ bool has_recorded_gauge_context(const ReplaySummary& s) noexcept {
 }
 
 bool is_survival_gauge_mode(int32_t gauge_type) noexcept {
-    return gauge_type == 1 || gauge_type == 3 || gauge_type == 4;
+    return gauge_type == 2 || (gauge_type >= 6 && gauge_type <= 13);
 }
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {

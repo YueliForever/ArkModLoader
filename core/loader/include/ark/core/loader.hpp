@@ -131,6 +131,9 @@ public:
     void set_inline_hooking_enabled(bool enabled) noexcept {
         hook_registry_.set_inline_hooking_enabled(enabled);
     }
+    void set_safe_mode_code_patching_enabled(bool enabled) noexcept {
+        hook_registry_.set_safe_mode_code_patching_enabled(enabled);
+    }
     void set_base_files_dir(std::string_view dir);
     void set_safe_mode(bool safe_mode) noexcept { safe_mode_.store(safe_mode, std::memory_order_release); }
     [[nodiscard]] bool is_safe_mode() const noexcept { return safe_mode_.load(std::memory_order_acquire); }

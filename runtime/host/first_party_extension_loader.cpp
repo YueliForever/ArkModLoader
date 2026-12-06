@@ -143,7 +143,7 @@ void RuntimeHost::load_first_party_extensions() {
             if (manifest.id.empty() || !seen_ids.insert(manifest.id).second) continue;
             // Ops extensions (diagnostics & updater) stay active in Safe Mode so users
             // can still export crash logs and pull recovery updates, unless individually quarantined.
-            if (manifest.extension_group == "ops") {
+            if (manifest.extension_group == "ops" || manifest.safe_mode_required) {
                 candidates.push_back(manifest);
                 continue;
             }
@@ -195,7 +195,7 @@ void RuntimeHost::load_first_party_extensions() {
 
     std::unordered_set<std::string> active_ext_ids;
     for (const auto& manifest : topo.ordered) {
-        if (crash_guard_ && crash_guard_->is_quarantined(manifest.id)) {
+        if (!manifest.safe_mode_required && crash_guard_ && crash_guard_->is_quarantined(manifest.id)) {
             const auto q = crash_guard_->quarantine_info(manifest.id);
             std::string q_reason = "Quarantined by CrashGuard";
             if (q && !q->reason.empty()) {

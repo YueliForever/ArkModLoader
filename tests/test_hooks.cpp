@@ -117,6 +117,74 @@ void test_vfs_normalization_and_layering() {
     auto r_restored = vfs.resolve("songs/pack/1080_select_custom.png");
     ARK_CHECK(r_restored.has_value() && r_restored->is_virtual_alias);
     ARK_CHECK(r_restored->host_path == "songs/pack/1080_select_base.png");
+
+    // Real-disk directory index, resolve cache, invalidate_caches(), and **/suffix rewrite fast-path
+    {
+        struct CountingDiskStorage final : ark::core::IStorageProvider {
+            mutable std::atomic<size_t> exists_calls{0};
+            std::string mods_root_dir() const override { return ""; }
+            std::string cache_dir() const override { return ""; }
+            std::string logs_dir() const override { return ""; }
+            bool file_exists(std::string_view host_path) const override {
+                exists_calls.fetch_add(1, std::memory_order_relaxed);
+                std::error_code ec;
+                return std::filesystem::is_regular_file(std::filesystem::path(host_path), ec);
+            }
+        };
+
+        namespace fs = std::filesystem;
+        const fs::path tmp = fs::temp_directory_path() / "ark_vfs_cache_index_test";
+        std::error_code ec;
+        fs::remove_all(tmp, ec);
+        fs::create_directories(tmp / "songs" / "test_song", ec);
+        {
+            std::ofstream(tmp / "songs" / "test_song" / "3.aff", std::ios::binary) << "AudioOffset:0\n-\n";
+        }
+
+        CountingDiskStorage disk_storage;
+        VirtualFileSystem disk_vfs(&disk_storage);
+        ARK_CHECK(disk_vfs.mount_directory("test.vfs_disk", 100, "", tmp.generic_string()));
+
+        ark::core::VfsRewriteRuleSpec rw{};
+        rw.mod_id = "test.vfs_disk:video";
+        rw.priority = 100;
+        rw.match_mode = ark::core::VfsRewriteMatchMode::Glob;
+        rw.pattern = "**/hascome_video.mp4";
+        rw.target = "vfs://songs/hascome/video.mp4";
+        ARK_CHECK(disk_vfs.add_rewrite_rule(rw) != 0);
+
+        // First lookup scans dir once and verifies 1 hit; repeated lookups hit resolve cache with 0 stat calls
+        auto h1 = disk_vfs.resolve("songs/test_song/3.aff");
+        ARK_CHECK(h1.has_value());
+        const size_t after_first_hit = disk_storage.exists_calls.load();
+        ARK_CHECK(after_first_hit == 1);
+        for (int i = 0; i < 8; ++i) {
+            ARK_CHECK(disk_vfs.resolve("songs/test_song/3.aff").has_value());
+        }
+        ARK_CHECK(disk_storage.exists_calls.load() == after_first_hit);
+
+        // Missing files in the same already-indexed directory require ZERO storage_->file_exists calls!
+        ARK_CHECK(!disk_vfs.resolve("songs/test_song/0.aff").has_value());
+        ARK_CHECK(!disk_vfs.resolve("songs/test_song/1.aff").has_value());
+        ARK_CHECK(!disk_vfs.resolve("songs/test_song/2.aff").has_value());
+        ARK_CHECK(disk_storage.exists_calls.load() == after_first_hit);
+
+        // Adding a new file on disk + invalidate_caches() discovers it immediately
+        {
+            std::ofstream(tmp / "songs" / "test_song" / "2.aff", std::ios::binary) << "AudioOffset:0\n-\n";
+        }
+        disk_vfs.invalidate_caches();
+        ARK_CHECK(disk_vfs.resolve("songs/test_song/2.aff").has_value());
+
+        // Pre-compiled **/suffix fast-path matches exact and nested paths, rejects partial segment suffix
+        auto rw_hit1 = disk_vfs.resolve("private/dl/hascome_video.mp4");
+        ARK_CHECK(rw_hit1.has_value() && rw_hit1->is_virtual_alias && rw_hit1->host_path == "songs/hascome/video.mp4");
+        auto rw_hit2 = disk_vfs.resolve("hascome_video.mp4");
+        ARK_CHECK(rw_hit2.has_value() && rw_hit2->is_virtual_alias && rw_hit2->host_path == "songs/hascome/video.mp4");
+        ARK_CHECK(!disk_vfs.resolve("private/dl/not_hascome_video.mp4").has_value());
+
+        fs::remove_all(tmp, ec);
+    }
 }
 
 // -----------------------------------------------------------------------------

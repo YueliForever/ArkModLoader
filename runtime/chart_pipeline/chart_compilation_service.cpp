@@ -1196,10 +1196,12 @@ void ChartCompilationService::set_authored_arctap_width(void* chart, void* tap, 
     std::lock_guard lock(mutex_);
     chart_owned_notes_[chart].push_back(tap);
     authored_arctap_widths_[tap] = width_px;
+    has_authored_arctap_widths_.store(true, std::memory_order_release);
 }
 
 std::optional<float> ChartCompilationService::authored_arctap_width(const void* tap) const {
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return std::nullopt;
+    if (!has_authored_arctap_widths_.load(std::memory_order_acquire)) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto it = authored_arctap_widths_.find(tap);
     if (it == authored_arctap_widths_.end() || authored_arctap_requesters_.empty()) return std::nullopt;
@@ -1237,6 +1239,7 @@ uint64_t ChartCompilationService::register_native_timinggroup_hook(std::string_v
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     timinggroup_hooks_.push_back({h, std::string(mod_id), fn, user_data, {}});
+    has_timinggroup_hooks_.store(true, std::memory_order_release);
     return h;
 }
 
@@ -1293,6 +1296,7 @@ uint64_t ChartCompilationService::register_native_render_arctap_hook(std::string
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     render_arctap_hooks_.push_back({h, std::string(mod_id), fn, user_data});
+    has_render_arctap_hooks_.store(true, std::memory_order_release);
     return h;
 }
 
@@ -1303,6 +1307,7 @@ uint64_t ChartCompilationService::register_native_note_opacity_hook(std::string_
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     opacity_hooks_.push_back({h, std::string(mod_id), fn, user_data});
+    has_render_note_effects_.store(true, std::memory_order_release);
     return h;
 }
 
@@ -1366,6 +1371,7 @@ uint64_t ChartCompilationService::register_lua_timinggroup_hook(std::string_view
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     timinggroup_hooks_.push_back({h, std::string(mod_id), nullptr, nullptr, std::move(fn)});
+    has_timinggroup_hooks_.store(true, std::memory_order_release);
     return h;
 }
 
@@ -1471,6 +1477,11 @@ bool ChartCompilationService::unregister_callback(std::string_view mod_id, uint6
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
+    has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
+    has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
+    has_render_note_effects_.store(
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        std::memory_order_release);
     return erased;
 }
 
@@ -1500,6 +1511,11 @@ size_t ChartCompilationService::unregister_mod(std::string_view mod_id) {
     has_note_parsers_.store(!note_parsers_.empty(), std::memory_order_release);
     has_directives_.store(!directives_.empty(), std::memory_order_release);
     has_aff_preprocessors_.store(!aff_preprocess_hooks_.empty(), std::memory_order_release);
+    has_timinggroup_hooks_.store(!timinggroup_hooks_.empty(), std::memory_order_release);
+    has_render_arctap_hooks_.store(!render_arctap_hooks_.empty(), std::memory_order_release);
+    has_render_note_effects_.store(
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        std::memory_order_release);
     return removed;
 }
 
@@ -1525,6 +1541,7 @@ bool ChartCompilationService::set_note_props(void* logic_chart, void* logic_note
     std::lock_guard lock(mutex_);
     chart_owned_notes_[logic_chart].push_back(logic_note);
     note_props_[logic_note] = props;
+    has_note_props_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -1533,6 +1550,7 @@ bool ChartCompilationService::set_note_maya_hidden(void* logic_chart, void* logi
     std::lock_guard lock(mutex_);
     chart_owned_notes_[logic_chart].push_back(logic_note);
     note_maya_hidden_[logic_note] = hidden;
+    if (hidden) has_maya_hidden_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -1541,6 +1559,7 @@ bool ChartCompilationService::set_note_arctap_scale_x(void* logic_chart, void* l
     std::lock_guard lock(mutex_);
     chart_owned_notes_[logic_chart].push_back(logic_arctap);
     note_arctap_scale_x_[logic_arctap] = scale_x;
+    has_arctap_scale_x_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -1815,11 +1834,13 @@ void ChartCompilationService::dispatch_timinggroup_attrs(void* ast_chart,
                                                          int32_t group_index,
                                                          std::string_view raw_attrs,
                                                          ArkTimingGroupProps& io_props) {
+    if (!has_timinggroup_hooks_.load(std::memory_order_acquire)) return;
     std::vector<TimingGroupHookEntry> snap;
     {
         std::lock_guard lock(mutex_);
         snap = timinggroup_hooks_;
     }
+    if (snap.empty()) return;
     std::string raw_str(raw_attrs);
     for (const auto& h : snap) {
         if (h.native_fn) {
@@ -1965,6 +1986,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                 }
             }
         }
+        has_note_props_.store(!note_props_.empty(), std::memory_order_release);
     }
 
     // 2. Dispatch native & Lua post-build hooks
@@ -2066,6 +2088,10 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                         }
                     }
                 }
+                has_render_note_effects_.store(
+                    !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+                    std::memory_order_release);
+                has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
             }
             if ((mut.widen_color3_arctaps || !mut.maya_groups.empty()) && have_notes &&
                 sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
@@ -2094,6 +2120,8 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                             changed = true;
                         }
                     }
+                    has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
+                    has_arctap_scale_x_.store(!note_arctap_scale_x_.empty(), std::memory_order_release);
                 }
                 if (changed && isolator_) isolator_->latch_chart_not_saved("chart_pipeline_ext_notes");
             }
@@ -2129,6 +2157,14 @@ void ChartCompilationService::forget_chart_locked(void* logic_chart) {
         chart_owned_notes_.erase(it);
     }
     saved_opacity_baselines_.clear();
+    has_note_props_.store(!note_props_.empty(), std::memory_order_release);
+    has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
+    has_arctap_scale_x_.store(!note_arctap_scale_x_.empty(), std::memory_order_release);
+    has_authored_arctap_widths_.store(!authored_arctap_widths_.empty(), std::memory_order_release);
+    has_arctap_visual_types_.store(!note_arctap_visual_types_.empty(), std::memory_order_release);
+    has_render_note_effects_.store(
+        !note_lower_hidden_rules_.empty() || !opacity_hooks_.empty() || !saved_opacity_baselines_.empty(),
+        std::memory_order_release);
 }
 
 void ChartCompilationService::apply_node_opacity_tracked(void* node,
@@ -2222,20 +2258,30 @@ void ChartCompilationService::on_render_arctap_built(void* render_arctap,
                                                      void* logic_arctap,
                                                      void* logic_chart) {
     if (!render_arctap || !logic_arctap) return;
-    const auto& b = bindings_.get();
-    const bindings::RenderNoteView rview(render_arctap, b);
-    if (is_note_maya_hidden(logic_arctap)) {
-        rview.set_arctap_maya_hidden(1);
-    }
-    auto scale_x = authored_arctap_width(logic_arctap);
-    if (!scale_x) scale_x = note_arctap_scale_x(logic_arctap);
-    if (scale_x) {
-        const auto model = rview.arctap_model();
-        if (model) {
-            model.set_scale_x(*scale_x);
+    const bool any_visual =
+        has_maya_hidden_.load(std::memory_order_acquire) ||
+        has_authored_arctap_widths_.load(std::memory_order_acquire) ||
+        has_arctap_scale_x_.load(std::memory_order_acquire);
+    const bool any_hooks = has_render_arctap_hooks_.load(std::memory_order_acquire);
+    if (!any_visual && !any_hooks) return;
+
+    if (any_visual) {
+        const auto& b = bindings_.get();
+        const bindings::RenderNoteView rview(render_arctap, b);
+        if (is_note_maya_hidden(logic_arctap)) {
+            rview.set_arctap_maya_hidden(1);
+        }
+        auto scale_x = authored_arctap_width(logic_arctap);
+        if (!scale_x) scale_x = note_arctap_scale_x(logic_arctap);
+        if (scale_x) {
+            const auto model = rview.arctap_model();
+            if (model) {
+                model.set_scale_x(*scale_x);
+            }
         }
     }
 
+    if (!any_hooks) return;
     std::vector<RenderArcTapEntry> snap;
     {
         std::lock_guard lock(mutex_);
@@ -2247,7 +2293,7 @@ void ChartCompilationService::on_render_arctap_built(void* render_arctap,
 }
 
 std::optional<ArkTimingGroupProps> ChartCompilationService::note_props_for(void* logic_note) const {
-    if (!logic_note) return std::nullopt;
+    if (!logic_note || !has_note_props_.load(std::memory_order_acquire)) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto it = note_props_.find(logic_note);
     if (it == note_props_.end()) return std::nullopt;
@@ -2255,14 +2301,14 @@ std::optional<ArkTimingGroupProps> ChartCompilationService::note_props_for(void*
 }
 
 bool ChartCompilationService::is_note_maya_hidden(void* logic_note) const {
-    if (!logic_note) return false;
+    if (!logic_note || !has_maya_hidden_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(mutex_);
     auto it = note_maya_hidden_.find(logic_note);
     return it != note_maya_hidden_.end() && it->second;
 }
 
 std::optional<float> ChartCompilationService::note_arctap_scale_x(void* logic_arctap) const {
-    if (!logic_arctap) return std::nullopt;
+    if (!logic_arctap || !has_arctap_scale_x_.load(std::memory_order_acquire)) return std::nullopt;
     std::lock_guard lock(mutex_);
     auto it = note_arctap_scale_x_.find(logic_arctap);
     if (it == note_arctap_scale_x_.end()) return std::nullopt;
@@ -2273,9 +2319,11 @@ void ChartCompilationService::set_note_arctap_visual_type(void* logic_chart, voi
     std::lock_guard lock(mutex_);
     chart_owned_notes_[logic_chart].push_back(logic_arctap);
     note_arctap_visual_types_[logic_arctap] = type;
+    has_arctap_visual_types_.store(true, std::memory_order_release);
 }
 
 std::optional<int32_t> ChartCompilationService::note_arctap_visual_type(void* logic_arctap) const {
+    if (!logic_arctap || !has_arctap_visual_types_.load(std::memory_order_acquire)) return std::nullopt;
     std::lock_guard lock(mutex_);
     const auto it = note_arctap_visual_types_.find(logic_arctap);
     return it == note_arctap_visual_types_.end() ? std::nullopt : std::optional{it->second};
@@ -2284,7 +2332,7 @@ std::optional<int32_t> ChartCompilationService::note_arctap_visual_type(void* lo
 void ChartCompilationService::apply_render_note_effects(void* render_note,
                                                         void* logic_note,
                                                         uint8_t note_kind) {
-    if (!render_note || !logic_note) return;
+    if (!render_note || !logic_note || !has_render_note_effects_.load(std::memory_order_acquire)) return;
 
     ChartLowerHiddenRule rule{};
     std::vector<OpacityHookEntry> snap;

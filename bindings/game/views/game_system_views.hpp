@@ -232,6 +232,22 @@ public:
         return PackView(detail::read_mem<void*>(inner, bindings().live_catalog.song_list_selected_pack_offset),
                         bindings());
     }
+
+    [[nodiscard]] size_t cell_pool_size() const noexcept {
+        const size_t base = bindings().live_catalog.song_list_state_handle_offset;
+        if (!ptr_ || base == 0) return 0;
+        // `SongListLayer` stores `cocos2d::Vector<LazySongSelectionCell*> m_cells`
+        // immediately after `m_parent` (`SongListStateHandleOffset`) across all versions.
+        const size_t vec_off = base + sizeof(void*);
+        const auto begin = read<uintptr_t>(vec_off);
+        const auto end = read<uintptr_t>(vec_off + sizeof(void*));
+        const auto cap = read<uintptr_t>(vec_off + 2 * sizeof(void*));
+        if (!begin || end < begin || cap < end) return 0;
+        const size_t bytes = static_cast<size_t>(end - begin);
+        if (bytes % sizeof(void*) != 0) return 0;
+        const size_t count = bytes / sizeof(void*);
+        return count <= 32768 ? count : 0;
+    }
 };
 
 class SongSelectionCellView : public CocosNodeView {
@@ -410,6 +426,50 @@ public:
 class ResultDataView : public NativeViewBase {
 public:
     using NativeViewBase::NativeViewBase;
+
+    // Binary-verified ResultData field offsets (identical across 6.x & 7.3.1+ Android/iOS).
+    static constexpr size_t kScoreOffset = 0x10;
+    static constexpr size_t kMaxPureOffset = 0x14;
+    static constexpr size_t kPureOffset = 0x18;
+    static constexpr size_t kFarOffset = 0x1C;
+    static constexpr size_t kLostOffset = 0x20;
+    static constexpr size_t kHpOffset = 0x28;
+    static constexpr size_t kDifficultyOffset = 0x50;
+    static constexpr size_t kGaugeTypeOffset = 0x54;
+    static constexpr size_t kMaxComboOffset = 0x60;
+    static constexpr size_t kGaugeSwitchedSurvivalOffset = 0x84;
+
+    [[nodiscard]] int32_t score() const noexcept { return read<int32_t>(kScoreOffset); }
+    [[nodiscard]] int32_t max_pure() const noexcept { return read<int32_t>(kMaxPureOffset); }
+    [[nodiscard]] int32_t pure() const noexcept { return read<int32_t>(kPureOffset); }
+    [[nodiscard]] int32_t far() const noexcept { return read<int32_t>(kFarOffset); }
+    [[nodiscard]] int32_t lost() const noexcept { return read<int32_t>(kLostOffset); }
+    [[nodiscard]] int32_t hp() const noexcept { return read<int32_t>(kHpOffset); }
+    [[nodiscard]] int32_t difficulty() const noexcept { return read<int32_t>(kDifficultyOffset); }
+    [[nodiscard]] int32_t gauge_type() const noexcept { return read<int32_t>(kGaugeTypeOffset); }
+    [[nodiscard]] int32_t max_combo() const noexcept { return read<int32_t>(kMaxComboOffset); }
+    [[nodiscard]] bool gauge_switched_survival() const noexcept {
+        return read<uint8_t>(kGaugeSwitchedSurvivalOffset) != 0;
+    }
+    [[nodiscard]] bool survival_zero_fail() const noexcept {
+        const size_t ns_off = bindings().online_isolation.result_data_not_saved_offset;
+        return ns_off >= 0xB4 ? (read<uint8_t>(ns_off + 3) != 0) : false;
+    }
+    [[nodiscard]] bool is_survival_gauge() const noexcept {
+        const int32_t gt = gauge_type();
+        if (gt == 2 || (gt >= 6 && gt <= 13)) return true;
+        if (gt == 5) return gauge_switched_survival();
+        return false;
+    }
+    [[nodiscard]] bool is_cleared() const noexcept {
+        const int32_t h = hp();
+        if (is_survival_gauge()) {
+            if (h < 0) return false;
+            if (h == 0 && survival_zero_fail()) return false;
+            return h > 0;
+        }
+        return h >= 70;
+    }
 
     [[nodiscard]] GameStdString* song_id_ptr() const noexcept {
         return at<GameStdString>(bindings().online_isolation.result_data_song_id_offset);

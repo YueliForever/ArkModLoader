@@ -15,6 +15,19 @@ constexpr std::string_view kAndroidAssetShortPrefix = "android_asset/";
 constexpr std::string_view kAssetsPrefix = "assets/";
 constexpr std::string_view kVfsScheme = "vfs://";
 constexpr size_t kMaxListAssetsLimit = 8192;
+constexpr size_t kMaxDirIndexEntries = 4096;
+constexpr size_t kMaxResolveCacheEntries = 16384;
+
+bool equals_ci(std::string_view a, std::string_view b) noexcept {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
 
 std::string trim_trailing_slashes(std::string s) {
     while (!s.empty() && (s.back() == '/' || s.back() == '\\')) {
@@ -105,15 +118,42 @@ VirtualFileSystem::VirtualFileSystem(const IStorageProvider* storage) : storage_
 std::optional<std::string> VirtualFileSystem::normalize_virtual_path(std::string_view raw_path) {
     if (raw_path.empty()) return std::nullopt;
 
-    // Convert backslashes to forward slashes first
+    // Fast path for already-canonical paths (no backslashes, no leading slash/prefix, no dot segments).
+    if (raw_path.find('\\') == std::string_view::npos &&
+        raw_path.front() != '/' &&
+        !raw_path.starts_with(kVfsScheme) &&
+        !raw_path.starts_with(kAndroidAssetShortPrefix) &&
+        !raw_path.starts_with(kAssetsPrefix) &&
+        raw_path.find("//") == std::string_view::npos &&
+        raw_path.back() != '/') {
+        bool clean = true;
+        size_t pos = 0;
+        while (pos < raw_path.size()) {
+            size_t slash = raw_path.find('/', pos);
+            if (slash == std::string_view::npos) slash = raw_path.size();
+            const std::string_view seg = raw_path.substr(pos, slash - pos);
+            if (seg == "..") return std::nullopt;
+            if (seg.empty() || seg == ".") {
+                clean = false;
+                break;
+            }
+            pos = (slash == raw_path.size()) ? slash : slash + 1;
+        }
+        if (clean) return std::string(raw_path);
+    }
+
+    // Convert backslashes to forward slashes first only when needed
     std::string work;
-    work.reserve(raw_path.size());
-    for (char c : raw_path) {
-        work.push_back(c == '\\' ? '/' : c);
+    std::string_view view = raw_path;
+    if (raw_path.find('\\') != std::string_view::npos) {
+        work.reserve(raw_path.size());
+        for (char c : raw_path) {
+            work.push_back(c == '\\' ? '/' : c);
+        }
+        view = work;
     }
 
     // Strip known platform asset prefixes
-    std::string_view view(work);
     if (view.rfind(kVfsScheme, 0) == 0) {
         view.remove_prefix(kVfsScheme.size());
     } else if (view.rfind(kAndroidAssetPrefix, 0) == 0) {
@@ -130,8 +170,9 @@ std::optional<std::string> VirtualFileSystem::normalize_virtual_path(std::string
         view.remove_prefix(kAssetsPrefix.size());
     }
 
-    // Split segments, drop empty / ".", reject ".."
-    std::vector<std::string_view> segments;
+    // Split segments directly into output buffer, drop empty / ".", reject ".."
+    std::string out;
+    out.reserve(view.size());
     size_t pos = 0;
     while (pos < view.size()) {
         size_t slash = view.find('/', pos);
@@ -141,29 +182,25 @@ std::optional<std::string> VirtualFileSystem::normalize_virtual_path(std::string
 
         if (seg.empty() || seg == ".") continue;
         if (seg == "..") return std::nullopt; // Block path traversal
-        segments.push_back(seg);
+        if (!out.empty()) out.push_back('/');
+        out.append(seg);
     }
 
-    if (segments.empty()) return std::nullopt;
-
-    std::string out;
-    for (size_t i = 0; i < segments.size(); ++i) {
-        if (i > 0) out.push_back('/');
-        out.append(segments[i]);
-    }
+    if (out.empty()) return std::nullopt;
     return out;
 }
 
 bool VirtualFileSystem::is_protected_rewrite_path(std::string_view canonical_path) noexcept {
     if (canonical_path.empty()) return true;
-    const std::string lower = to_lower_ascii(canonical_path);
-    if (lower == "songs/songlist" || lower == "songs/packlist" ||
-        lower == "songs/unlocks" || lower == "songs/dl_songlist") {
+    if (equals_ci(canonical_path, "songs/songlist") ||
+        equals_ci(canonical_path, "songs/packlist") ||
+        equals_ci(canonical_path, "songs/unlocks") ||
+        equals_ci(canonical_path, "songs/dl_songlist")) {
         return true;
     }
-    if (ends_with_ci(lower, ".db") || ends_with_ci(lower, ".sqlite") ||
-        ends_with_ci(lower, ".sqlite3") || ends_with_ci(lower, ".db-wal") ||
-        ends_with_ci(lower, ".db-shm")) {
+    if (ends_with_ci(canonical_path, ".db") || ends_with_ci(canonical_path, ".sqlite") ||
+        ends_with_ci(canonical_path, ".sqlite3") || ends_with_ci(canonical_path, ".db-wal") ||
+        ends_with_ci(canonical_path, ".db-shm")) {
         return true;
     }
     return false;
@@ -224,7 +261,15 @@ bool VirtualFileSystem::rule_matches_path(const RewriteRuleEntry& rule, std::str
                        canonical_path[rule.pattern.size()] == '/');
             break;
         case VfsRewriteMatchMode::Glob:
-            matched = glob_match(rule.pattern, canonical_path);
+            if (rule.is_double_star_suffix) {
+                const std::string_view suf = rule.suffix_literal;
+                matched = (canonical_path == suf) ||
+                          (canonical_path.size() > suf.size() &&
+                           canonical_path.ends_with(suf) &&
+                           canonical_path[canonical_path.size() - suf.size() - 1] == '/');
+            } else {
+                matched = glob_match(rule.pattern, canonical_path);
+            }
             break;
     }
     if (!matched) return false;
@@ -260,6 +305,88 @@ bool VirtualFileSystem::is_valid_scope(std::string_view scope) noexcept {
 void VirtualFileSystem::set_mutation_callback(std::function<void()> cb) {
     std::unique_lock lock(mutex_);
     on_mutated_ = std::move(cb);
+}
+
+void VirtualFileSystem::clear_caches_locked() const {
+    std::unique_lock cache_lock(cache_mutex_);
+    dir_index_cache_.clear();
+    resolve_cache_rewrites_.clear();
+    resolve_cache_direct_.clear();
+}
+
+void VirtualFileSystem::invalidate_caches() const {
+    clear_caches_locked();
+}
+
+void VirtualFileSystem::recompute_scene_filter_flag_locked() noexcept {
+    has_scene_filtered_rules_ = false;
+    for (const auto& r : rewrite_rules_) {
+        if (!r.scene_filters.empty()) {
+            has_scene_filtered_rules_ = true;
+            break;
+        }
+    }
+}
+
+bool VirtualFileSystem::dir_mount_has_file(const MountEntry& entry,
+                                           std::string_view rel,
+                                           std::string& out_candidate) const {
+    out_candidate.clear();
+    out_candidate.reserve(entry.host_path.size() + 1 + rel.size());
+    out_candidate.append(entry.host_path);
+    out_candidate.push_back('/');
+    out_candidate.append(rel);
+
+    if (!storage_) return true;
+    if (!entry.host_dir_exists_on_disk) {
+        return storage_->file_exists(out_candidate);
+    }
+
+    const size_t slash = rel.rfind('/');
+    std::string host_dir;
+    std::string_view filename;
+    if (slash == std::string_view::npos) {
+        host_dir = entry.host_path;
+        filename = rel;
+    } else {
+        host_dir.reserve(entry.host_path.size() + 1 + slash);
+        host_dir.append(entry.host_path);
+        host_dir.push_back('/');
+        host_dir.append(rel.substr(0, slash));
+        filename = rel.substr(slash + 1);
+    }
+
+    bool cached = false;
+    bool present = false;
+    {
+        std::shared_lock cache_lock(cache_mutex_);
+        if (const auto it = dir_index_cache_.find(host_dir); it != dir_index_cache_.end()) {
+            cached = true;
+            present = it->second.exists && it->second.files.contains(std::string(filename));
+        }
+    }
+    if (!cached) {
+        DirIndexEntry idx{};
+        std::error_code ec;
+        std::filesystem::directory_iterator dit(host_dir, std::filesystem::directory_options::skip_permission_denied, ec);
+        if (!ec) {
+            idx.exists = true;
+            for (const auto& dirent : dit) {
+                std::error_code type_ec;
+                if (dirent.is_regular_file(type_ec) || dirent.is_symlink(type_ec)) {
+                    idx.files.insert(dirent.path().filename().string());
+                }
+            }
+        }
+        present = idx.exists && idx.files.contains(std::string(filename));
+        std::unique_lock cache_lock(cache_mutex_);
+        if (dir_index_cache_.size() >= kMaxDirIndexEntries) {
+            dir_index_cache_.clear();
+        }
+        dir_index_cache_.insert_or_assign(std::move(host_dir), std::move(idx));
+    }
+    if (!present) return false;
+    return storage_->file_exists(out_candidate);
 }
 
 void VirtualFileSystem::notify_mutated() const {
@@ -341,10 +468,12 @@ bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
             next_seq_++,
             false,
             is_alias,
+            false,
             std::move(*norm),
             std::move(target_path),
         });
         ++total_mounts_;
+        clear_caches_locked();
     }
     notify_mutated();
     return true;
@@ -361,6 +490,10 @@ bool VirtualFileSystem::mount_directory(std::string mod_id, int32_t priority,
         norm_prefix = std::move(*norm);
     }
 
+    std::string trimmed_host = trim_trailing_slashes(std::move(host_dir_path));
+    std::error_code dir_ec;
+    const bool dir_exists_on_disk = std::filesystem::is_directory(trimmed_host, dir_ec) && !dir_ec;
+
     {
         std::unique_lock lock(mutex_);
         const std::string key = norm_prefix;
@@ -371,10 +504,12 @@ bool VirtualFileSystem::mount_directory(std::string mod_id, int32_t priority,
             next_seq_++,
             true,
             false,
+            dir_exists_on_disk,
             std::move(norm_prefix),
-            trim_trailing_slashes(std::move(host_dir_path)),
+            std::move(trimmed_host),
         });
         ++total_mounts_;
+        clear_caches_locked();
     }
     notify_mutated();
     return true;
@@ -412,6 +547,7 @@ bool VirtualFileSystem::unmount_directory(std::string_view mod_id, std::string_v
                 keys.end());
             if (keys.empty()) owner_mounts_.erase(oit);
         }
+        clear_caches_locked();
     }
     notify_mutated();
     return true;
@@ -479,6 +615,14 @@ uint64_t VirtualFileSystem::add_rewrite_rule(VfsRewriteRuleSpec spec, std::strin
         entry.match_mode = spec.match_mode;
         entry.is_virtual_alias = is_alias;
         entry.pattern = std::move(*norm_pattern);
+        if (entry.match_mode == VfsRewriteMatchMode::Glob &&
+            entry.pattern.size() > 3 &&
+            entry.pattern.starts_with("**/") &&
+            entry.pattern.find('*', 3) == std::string::npos &&
+            entry.pattern.find('?', 3) == std::string::npos) {
+            entry.is_double_star_suffix = true;
+            entry.suffix_literal = entry.pattern.substr(3);
+        }
         entry.target = std::move(target_path);
         entry.excludes = std::move(norm_excludes);
         entry.scene_filters = std::move(scenes);
@@ -491,6 +635,8 @@ uint64_t VirtualFileSystem::add_rewrite_rule(VfsRewriteRuleSpec spec, std::strin
                 return a.sequence > b.sequence;
             });
         rewrite_rules_.insert(it, std::move(entry));
+        recompute_scene_filter_flag_locked();
+        clear_caches_locked();
     }
     notify_mutated();
     return rule_id;
@@ -506,6 +652,8 @@ bool VirtualFileSystem::remove_rewrite_rule(std::string_view mod_id, uint64_t ru
                                });
         if (it == rewrite_rules_.end()) return false;
         rewrite_rules_.erase(it);
+        recompute_scene_filter_flag_locked();
+        clear_caches_locked();
     }
     notify_mutated();
     return true;
@@ -524,6 +672,10 @@ size_t VirtualFileSystem::clear_rewrite_scope(std::string_view owner_or_mod_id) 
                            }),
             rewrite_rules_.end());
         removed = before - rewrite_rules_.size();
+        if (removed > 0) {
+            recompute_scene_filter_flag_locked();
+            clear_caches_locked();
+        }
     }
     if (removed > 0) notify_mutated();
     return removed;
@@ -531,7 +683,12 @@ size_t VirtualFileSystem::clear_rewrite_scope(std::string_view owner_or_mod_id) 
 
 void VirtualFileSystem::set_active_scene(std::string_view scene_name) {
     std::unique_lock lock(mutex_);
+    if (active_scene_ == scene_name) return;
     active_scene_.assign(scene_name);
+    if (has_scene_filtered_rules_) {
+        std::unique_lock cache_lock(cache_mutex_);
+        resolve_cache_rewrites_.clear();
+    }
 }
 
 std::string VirtualFileSystem::active_scene() const {
@@ -709,6 +866,8 @@ void VirtualFileSystem::unmount_mod(std::string_view mod_id) {
         std::remove_if(rewrite_rules_.begin(), rewrite_rules_.end(),
                        [&](const RewriteRuleEntry& r) { return owner_matches_scope(r.mod_id, mod_id); }),
         rewrite_rules_.end());
+    recompute_scene_filter_flag_locked();
+    clear_caches_locked();
     }
     notify_mutated();
 }
@@ -720,7 +879,9 @@ void VirtualFileSystem::clear() {
         dir_mounts_.clear();
         owner_mounts_.clear();
         rewrite_rules_.clear();
+        has_scene_filtered_rules_ = false;
         total_mounts_ = 0;
+        clear_caches_locked();
     }
     notify_mutated();
 }
@@ -729,34 +890,47 @@ std::optional<VfsResolution> VirtualFileSystem::resolve(std::string_view raw_gam
                                                         bool allow_rewrite_rules) const {
     const auto norm = normalize_virtual_path(raw_game_path);
     if (!norm) return std::nullopt;
+    return resolve_normalized(*norm, allow_rewrite_rules);
+}
+
+std::optional<VfsResolution> VirtualFileSystem::resolve_normalized(const std::string& norm,
+                                                                   bool allow_rewrite_rules) const {
+    if (norm.empty()) return std::nullopt;
 
     std::shared_lock lock(mutex_);
+
+    auto& resolve_cache = allow_rewrite_rules ? resolve_cache_rewrites_ : resolve_cache_direct_;
+    {
+        std::shared_lock cache_lock(cache_mutex_);
+        if (const auto cit = resolve_cache.find(norm); cit != resolve_cache.end()) {
+            return cit->second;
+        }
+    }
+
     const MountEntry* best_entry = nullptr;
     std::string best_host_path;
 
-    // 1. Check exact file mounts for *norm (O(1) hash lookup)
-    if (auto it = exact_files_.find(*norm); it != exact_files_.end()) {
-        for (const auto& e : it->second) {
-            if (e.is_virtual_alias || !storage_ || storage_->file_exists(e.host_path)) {
-                best_entry = &e;
-                best_host_path = e.host_path;
-                break;
+    // 1. Check exact file mounts for norm (O(1) hash lookup)
+    if (!exact_files_.empty()) {
+        if (auto it = exact_files_.find(norm); it != exact_files_.end()) {
+            for (const auto& e : it->second) {
+                if (e.is_virtual_alias || !storage_ || storage_->file_exists(e.host_path)) {
+                    best_entry = &e;
+                    best_host_path = e.host_path;
+                    break;
+                }
             }
         }
     }
 
-    // 2. Check directory mounts along every prefix boundary of *norm (O(path depth))
+    // 2. Check directory mounts along every prefix boundary of norm (O(path depth))
+    std::string candidate;
     auto check_dir_bucket = [&](const std::string& prefix, std::string_view rel) {
         auto it = dir_mounts_.find(prefix);
         if (it == dir_mounts_.end()) return;
         for (const auto& e : it->second) {
             if (best_entry && !entry_beats(e, *best_entry)) break;
-            std::string candidate;
-            candidate.reserve(e.host_path.size() + 1 + rel.size());
-            candidate.append(e.host_path);
-            candidate.push_back('/');
-            candidate.append(rel);
-            if (!storage_ || storage_->file_exists(candidate)) {
+            if (dir_mount_has_file(e, rel, candidate)) {
                 best_entry = &e;
                 best_host_path = std::move(candidate);
                 break;
@@ -765,21 +939,28 @@ std::optional<VfsResolution> VirtualFileSystem::resolve(std::string_view raw_gam
     };
 
     if (!dir_mounts_.empty()) {
-        // Walk non-empty prefixes at every '/' boundary
-        size_t pos = norm->rfind('/');
-        while (pos != std::string::npos) {
-            std::string prefix = norm->substr(0, pos);
-            std::string_view rel = std::string_view(*norm).substr(pos + 1);
-            check_dir_bucket(prefix, rel);
-            if (pos == 0) break;
-            pos = norm->rfind('/', pos - 1);
+        const bool root_only = (dir_mounts_.size() == 1 && dir_mounts_.contains(""));
+        if (!root_only) {
+            // Walk non-empty prefixes at every '/' boundary using a single reusable buffer
+            std::string prefix_buf;
+            size_t pos = norm.rfind('/');
+            while (pos != std::string::npos) {
+                prefix_buf.assign(norm.data(), pos);
+                std::string_view rel = std::string_view(norm).substr(pos + 1);
+                check_dir_bucket(prefix_buf, rel);
+                if (pos == 0) break;
+                pos = norm.rfind('/', pos - 1);
+            }
         }
         // Check root directory overlay (empty virtual prefix)
-        check_dir_bucket(std::string{}, *norm);
+        static const std::string kEmptyPrefix;
+        check_dir_bucket(kEmptyPrefix, norm);
     }
 
+    std::optional<VfsResolution> result;
+
     // 3. Check pattern/prefix rewrite rules (strictly skipped on protected paths or alias hops)
-    if (allow_rewrite_rules && !rewrite_rules_.empty() && !is_protected_rewrite_path(*norm)) {
+    if (allow_rewrite_rules && !rewrite_rules_.empty() && !is_protected_rewrite_path(norm)) {
         for (const auto& rule : rewrite_rules_) {
             // At equal priority, exact/directory mounts beat wildcard rewrite rules.
             if (best_entry && rule.priority <= best_entry->priority) break;
@@ -790,16 +971,27 @@ std::optional<VfsResolution> VirtualFileSystem::resolve(std::string_view raw_gam
                     continue;
                 }
             }
-            if (!rule_matches_path(rule, *norm)) continue;
-            if (rule.is_virtual_alias && rule.target == *norm) continue;
+            if (!rule_matches_path(rule, norm)) continue;
+            if (rule.is_virtual_alias && rule.target == norm) continue;
             if (!rule.is_virtual_alias && storage_ && !storage_->file_exists(rule.target)) continue;
-            return VfsResolution{rule.target, rule.mod_id, rule.priority, rule.is_virtual_alias};
+            result = VfsResolution{rule.target, rule.mod_id, rule.priority, rule.is_virtual_alias};
+            break;
         }
     }
 
-    if (!best_entry) return std::nullopt;
-    return VfsResolution{std::move(best_host_path), best_entry->mod_id, best_entry->priority,
-                         best_entry->is_virtual_alias};
+    if (!result && best_entry) {
+        result = VfsResolution{std::move(best_host_path), best_entry->mod_id, best_entry->priority,
+                               best_entry->is_virtual_alias};
+    }
+
+    {
+        std::unique_lock cache_lock(cache_mutex_);
+        if (resolve_cache.size() >= kMaxResolveCacheEntries) {
+            resolve_cache.clear();
+        }
+        resolve_cache.insert_or_assign(norm, result);
+    }
+    return result;
 }
 
 size_t VirtualFileSystem::mount_count() const {

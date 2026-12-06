@@ -91,6 +91,7 @@ public:
 
     /* Localization (.mo / key-value overlays) */
     void set_locale(std::string_view locale);
+    void observe_game_locale(std::string_view locale);
     [[nodiscard]] std::string locale() const;
 
     bool set_translation(std::string_view mod_id,
@@ -182,8 +183,10 @@ private:
     ArkI18nThemeAPI exported_api_{};
 
     mutable std::mutex mutex_;
+    std::atomic<bool> has_translations_{false};
     AssetReader asset_reader_;
     std::string active_locale_ = "*";
+    bool explicit_locale_pinned_ = false;
     std::unordered_map<std::string, std::vector<TranslationEntry>> translations_;
     uint64_t next_seq_ = 1;
     mutable std::deque<std::string> recent_keys_;

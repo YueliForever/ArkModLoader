@@ -24,6 +24,7 @@
 #include "host/script_debug_port.hpp"
 #include "host/vfs_cache_port.hpp"
 #include "host/wasm_host_imports.hpp"
+#include "i18n_theme_service/i18n_theme_service.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
 #include "lua_projection/lua_projection.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
@@ -224,6 +225,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         std::move(config.logger), std::move(config.storage));
     loader_->set_base_files_dir(base_files_dir);
     loader_->set_inline_hooking_enabled(inline_hooks_ok);
+    loader_->set_safe_mode_code_patching_enabled(safe_mode);
     loader_->set_safe_mode(safe_mode);
     loader_->set_profile_source(profile_source);
 
@@ -631,6 +633,10 @@ void RuntimeHost::wire_script_and_hot_reload() {
         hrc.provision_builtin_manager = [](std::string_view dir) {
             return extract_builtin_mods(std::string(dir), false);
         };
+        hrc.bundled_manager_version = builtin_mod_manager_version();
+        hrc.upgrade_builtin_manager = [](std::string_view dir) {
+            return extract_builtin_mods(std::string(dir), true);
+        };
         hrc.repair_builtin_manager_fonts = [](std::string_view manager_dir) {
             return extract_builtin_manager_fonts(std::string(manager_dir), false);
         };
@@ -737,6 +743,11 @@ void RuntimeHost::wire_script_and_hot_reload() {
                         });
                 });
             }
+        }
+    }
+    if (auto* inj = modules_.service<SettingsUiInjector>()) {
+        if (auto* i18n = modules_.service<I18nThemeService>()) {
+            inj->set_locale_provider([i18n]() -> std::string { return i18n->locale(); });
         }
     }
     if (auto* nm = modules_.service<NativeMenuService>()) {

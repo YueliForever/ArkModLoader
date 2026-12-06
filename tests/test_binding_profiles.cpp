@@ -194,6 +194,41 @@ void test_runtime_binding_profile_loader() {
         // Unmatched Build-ID degrades cleanly instead of crashing
         const auto miss = BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", "00000000ffffffff");
         ARK_CHECK(!miss.exact_build_match && miss.profile != nullptr && miss.profile->source == "unmatched");
+
+        // All 3 7.3.1 profiles must carry verified partner unlock + video path bindings
+        struct ProfileExpectation {
+            const char* platform;
+            const char* arch;
+            const char* build_id;
+            const char* profile_id;
+        };
+        const std::array<ProfileExpectation, 3> kCommunity731Profiles{{
+            {"android-arm64", "arm64-v8a", "831159a0f34cdb35295c9c190968ac75686ed23c", "android-arm64-831159a0"},
+            {"android-arm64", "arm64-v8a", "bddf738970cd6fb180628876195edd550cf1f763", "android-arm64-bddf7389"},
+            {"ios-arm64", "arm64", "e0598f23b9ad36739b2f86feeeea682a", "ios-arm64-e0598f23"},
+        }};
+        for (const auto& exp : kCommunity731Profiles) {
+            const auto res = BindingProfileLoader::load_for_target(exp.platform, exp.arch, exp.build_id);
+            ARK_CHECK(res.exact_build_match && res.profile != nullptr);
+            ARK_CHECK(res.profile->profile_id == exp.profile_id);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::getSongVideoPath") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::isSongWorldUnlocked") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::isUnlockSatisfied") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::updateCharacterUi") != nullptr);
+            ARK_CHECK(res.profile->find_code_patch("CommunityMode.offline_partner_ui") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::getCharacterManager") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::setOwnedCharacters") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::initCharacter") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::setCharacterSkillId") != nullptr);
+            ARK_CHECK(res.profile->find_symbol("CommunityMode::initCharacterFilenames") != nullptr);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterManagerOwnedIdsOffset", 9999) == 0);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterManagerAllCharsOffset", 9999) == 24);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterIdOffset", 9999) == 12);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterLevelOffset", 9999) == 192);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterUncappedOffset", 9999) == 201);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterAbilityOffset", 9999) == 208);
+            ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterCanUncapOffset", 9999) == 280);
+        }
     }
 
     // 2. External JSON controls named bindings, including the native hook entry point
@@ -1621,6 +1656,7 @@ void test_profile_code_patch_descriptors() {
         p.symbols["TestGate::site_a"] = s1;
 
         BindingCodePatchEntry cp;
+        cp.safe_mode_required = true;
         cp.sites.push_back(BindingCodePatchSite{"TestGate::site_a", 0u, 0x34000088u, 0xd503201fu});
         p.code_patches["TestGate.patch"] = cp;
 
@@ -1630,7 +1666,7 @@ void test_profile_code_patch_descriptors() {
         ARK_CHECK(parsed.has_value());
         if (!parsed) return;
         const auto* found = parsed->find_code_patch("TestGate.patch");
-        ARK_CHECK(found != nullptr && !found->disabled && found->sites.size() == 1u);
+        ARK_CHECK(found != nullptr && !found->disabled && found->safe_mode_required && found->sites.size() == 1u);
         ARK_CHECK(found->sites[0].symbol == "TestGate::site_a");
         ARK_CHECK(found->sites[0].word_offset == 0u);
         ARK_CHECK(found->sites[0].expected_word == 0x34000088u);

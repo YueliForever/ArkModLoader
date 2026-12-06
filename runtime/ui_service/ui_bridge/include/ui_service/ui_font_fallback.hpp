@@ -23,14 +23,17 @@ inline const std::vector<std::string>& resolve_system_cjk_font_candidates() {
             "/System/Library/Fonts/CoreAddition/HiraginoSans-W3.ttc",
             "/System/Library/Fonts/Core/Helvetica.ttc",
 #else
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSansTC-Regular.otf",
+            "/system/fonts/NotoSansCJKtc-Regular.otf",
             "/system/fonts/NotoSansSC-Regular.otf",
             "/system/fonts/NotoSansSC-Regular.ttf",
+            "/system/fonts/SourceHanSansTC-Regular.otf",
             "/system/fonts/SourceHanSansSC-Regular.otf",
             "/system/fonts/HarmonyOS_Sans_SC.ttf",
             "/system/fonts/MiSans-Regular.ttf",
             "/system/fonts/MiSansVF.ttf",
             "/system/fonts/NotoSansCJKsc-Regular.ttf",
-            "/system/fonts/NotoSansCJK-Regular.ttc",
             "/system/fonts/DroidSansFallback.ttf",
 #endif
         };

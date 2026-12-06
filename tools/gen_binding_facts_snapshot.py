@@ -211,6 +211,10 @@ def generate_facts(
     for _, member, symbol in binding_declarations():
         if member in inline_members:
             inline_symbols.add(symbol)
+    inline_symbols.update(
+        symbol for symbol, mode in profile.get("aot_bridge_requirements", {}).items()
+        if mode == "inline" and symbol.startswith("CommunityMode::")
+    )
 
     enabled_symbols = {name: entry for name, entry in profile["symbols"].items() if not entry.get("disabled")}
     verified_entries: Dict[str, Dict[str, Any]] = {}
@@ -331,9 +335,10 @@ def verify_facts_dict(
     decls = binding_declarations()
     declared_symbols = {sym for _, _, sym in decls}
     profile_symbols = profile.get("symbols", {})
+    profile_specific_symbols = {name for name in profile_symbols if name.startswith("CommunityMode::")}
     enabled_symbols = {name: entry for name, entry in profile_symbols.items() if not entry.get("disabled")}
     fact_symbols = set(fact_entries)
-    if declared_symbols != set(profile_symbols) or set(enabled_symbols) != fact_symbols:
+    if declared_symbols != set(profile_symbols) - profile_specific_symbols or set(enabled_symbols) != fact_symbols:
         errors.append(
             f"verified_entries symbol set drift: declared={len(declared_symbols)} "
             f"profile={len(profile_symbols)} enabled={len(enabled_symbols)} facts={len(fact_symbols)}"
@@ -341,6 +346,10 @@ def verify_facts_dict(
 
     inline_members = collect_inline_hooked_members()
     inline_symbols = {sym for _, member, sym in decls if member in inline_members}
+    inline_symbols.update(
+        symbol for symbol, mode in profile.get("aot_bridge_requirements", {}).items()
+        if mode == "inline" and symbol in profile_specific_symbols
+    )
 
     for symbol, p_entry in enabled_symbols.items():
         f_entry = fact_entries.get(symbol)

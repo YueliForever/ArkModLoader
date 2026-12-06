@@ -963,6 +963,29 @@ void HotReloadManager::mount_mod_assets(const core::ModManifest& mod) {
         if (fs::is_directory(atlas_dir, ec) && !ec) {
             b_.vfs->mount_directory(mod.id, mod.priority, mod.id + "/atlases", atlas_dir.generic_string());
         }
+        if (mod.id == kBuiltinModManagerId) {
+            ec.clear();
+            const fs::path semibold_font = fs::path(mod.asset_root) / "Fonts" / "L2-Semibold.ttf";
+            if (fs::is_regular_file(semibold_font, ec) && !ec) {
+                const std::string host_font = semibold_font.generic_string();
+                // Override all stock subsetted CJK fonts (SC/TC/JP) so external assets
+                // subsetted fonts cannot cause missing glyphs in Traditional/Simplified Chinese UI.
+                static constexpr std::string_view kSubsettedCjkFonts[] = {
+                    "Fonts/L2-Semibold.ttf",
+                    "Fonts/L2-Regular.ttf",
+                    "Fonts/L2-Light.ttf",
+                    "Fonts/NotoSansCJKsc-Regular.otf",
+                    "Fonts/NotoSansCJKsc-Bold.otf",
+                    "Fonts/NotoSansCJKsc-Light.otf",
+                    "Fonts/NotoSansCJKtc-Regular.otf",
+                    "Fonts/NotoSansCJKtc-Bold.otf",
+                    "Fonts/NotoSansCJKtc-Light.otf",
+                };
+                for (const auto font_vpath : kSubsettedCjkFonts) {
+                    b_.vfs->mount_file(mod.id, mod.priority, font_vpath, host_font);
+                }
+            }
+        }
     }
     if (b_.on_mod_assets_mounted) {
         b_.on_mod_assets_mounted(mod.id, mod.asset_root);
@@ -1084,29 +1107,72 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             warnings.clear();
             scanned_mods_dir = ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
         }
-    } else if (b_.repair_builtin_manager_fonts) {
-        auto repair_fonts_if_missing = [&](const std::vector<core::ModManifest>& list) {
-            namespace fs = std::filesystem;
-            for (const auto& m : list) {
-                if (m.id != kBuiltinModManagerId) continue;
-                const std::string mod_dir = derive_mod_dir(m);
-                if (mod_dir.empty()) continue;
-                std::error_code ec;
-                const fs::path fonts_dir = fs::path(mod_dir) / "assets" / "Fonts";
-                const bool has_semi = fs::is_regular_file(fonts_dir / "L2-Semibold.ttf", ec);
-                ec.clear();
-                const bool has_reg = fs::is_regular_file(fonts_dir / "L2-Regular.ttf", ec);
-                if (!has_semi || !has_reg) {
+    } else {
+        if (!b_.mods_root_dir.empty() && b_.upgrade_builtin_manager && !b_.bundled_manager_version.empty()) {
+            if (const auto target_ver = core::SemVer::parse(b_.bundled_manager_version)) {
+                bool needs_upgrade = false;
+                core::SemVer current_ver{};
+                for (const auto& m : scanned_mods_dir) {
+                    if (m.id == kBuiltinModManagerId && m.version < *target_ver) {
+                        needs_upgrade = true;
+                        current_ver = m.version;
+                        break;
+                    }
+                }
+                if (needs_upgrade) {
                     if (b_.logger) {
                         b_.logger->log(ARK_LOG_INFO, "HotReload",
-                                       "Existing ark.mod_manager is missing bundled CJK fonts; backfilling assets/Fonts/ without overwriting user scripts");
+                                       "Upgrading built-in ark.mod_manager from " + current_ver.to_string() +
+                                           " to " + b_.bundled_manager_version + "...");
                     }
-                    b_.repair_builtin_manager_fonts(mod_dir);
+                    if (b_.upgrade_builtin_manager(b_.mods_root_dir)) {
+                        warnings.clear();
+                        scanned_mods_dir = ModScanner::scan_directory(
+                            b_.mods_root_dir, &warnings, /*include_disabled=*/true);
+                    }
                 }
             }
-        };
-        repair_fonts_if_missing(scanned_mods_dir);
-        repair_fonts_if_missing(scanned_extra_sys);
+        }
+        if (b_.repair_builtin_manager_fonts) {
+            auto repair_fonts_if_missing = [&](const std::vector<core::ModManifest>& list) {
+                namespace fs = std::filesystem;
+                for (const auto& m : list) {
+                    if (m.id != kBuiltinModManagerId) continue;
+                    const std::string mod_dir = derive_mod_dir(m);
+                    if (mod_dir.empty()) continue;
+                    std::error_code ec;
+                    const fs::path fonts_dir = fs::path(mod_dir) / "assets" / "Fonts";
+                    const bool has_semibold = fs::is_regular_file(fonts_dir / "L2-Semibold.ttf", ec);
+                    if (!has_semibold) {
+                        if (b_.logger) {
+                            b_.logger->log(ARK_LOG_INFO, "HotReload",
+                                           "Existing ark.mod_manager is missing bundled L2-Semibold.ttf font; backfilling assets/Fonts/ without overwriting user scripts");
+                        }
+                        b_.repair_builtin_manager_fonts(mod_dir);
+                    }
+                    // Reclaim legacy/superseded bundled fonts if exact stock copies remain on disk.
+                    ec.clear();
+                    if (fs::is_regular_file(fonts_dir / "L2-Semibold.ttf", ec) && !ec) {
+                        constexpr std::pair<const char*, uintmax_t> kLegacyBundledFonts[] = {
+                            {"L2-Regular.ttf", 10560076u},
+                            {"NotoSansCJKtc-Regular.otf", 17279824u},
+                        };
+                        for (const auto& [fname, legacy_size] : kLegacyBundledFonts) {
+                            const fs::path legacy_path = fonts_dir / fname;
+                            ec.clear();
+                            if (fs::is_regular_file(legacy_path, ec) && !ec) {
+                                const auto sz = fs::file_size(legacy_path, ec);
+                                if (!ec && sz == legacy_size) {
+                                    fs::remove(legacy_path, ec);
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            repair_fonts_if_missing(scanned_mods_dir);
+            repair_fonts_if_missing(scanned_extra_sys);
+        }
     }
 
     if (b_.logger) {

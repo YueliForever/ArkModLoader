@@ -21,6 +21,7 @@
 #include "audio_service/fmod_audio_service.hpp"
 #include "chart_service/catalog_service.hpp"
 #include "chart_service/live_catalog_service.hpp"
+#include "game/views.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_timing_service.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
@@ -386,6 +387,37 @@ void test_live_catalog_multi_diff_and_pack_lifecycle() {
     ARK_CHECK(!live.status().has_active_list_view);
     live.on_song_select_enter(&other_scene);
     ARK_CHECK(!live.status().has_active_list_view);
+
+    // Regression check: SongListLayer::updateSongList crashes with OOB read if rows > m_cells.size().
+    // Verify cell_pool_size() and clamp_list_rows_to_cell_pool() clamp cleanly to m_cells capacity.
+    {
+        const auto& base_bindings = ark::bindings::ResolvedBindings::baseline();
+        const size_t pool_off = base_bindings.live_catalog.song_list_state_handle_offset + sizeof(void*);
+        void* fake_cells[3] = {reinterpret_cast<void*>(0x1110), reinterpret_cast<void*>(0x2220),
+                               reinterpret_cast<void*>(0x3330)};
+        uintptr_t vec_hdr[3] = {reinterpret_cast<uintptr_t>(fake_cells),
+                                reinterpret_cast<uintptr_t>(fake_cells + 3),
+                                reinterpret_cast<uintptr_t>(fake_cells + 3)};
+        std::memcpy(song_list + pool_off, vec_hdr, sizeof(vec_hdr));
+        ARK_CHECK(ark::bindings::SongListLayerView(song_list, base_bindings).cell_pool_size() == 3);
+
+        LiveCatalogService::ListRow input_rows[5] = {
+            {reinterpret_cast<void*>(0xA001), 2, 0},
+            {reinterpret_cast<void*>(0xA002), 2, 0},
+            {reinterpret_cast<void*>(0xA003), 2, 0},
+            {reinterpret_cast<void*>(0xA004), 2, 0},
+            {reinterpret_cast<void*>(0xA005), 2, 0},
+        };
+        struct {
+            LiveCatalogService::ListRow* b;
+            LiveCatalogService::ListRow* e;
+            LiveCatalogService::ListRow* c;
+        } row_vec{input_rows, input_rows + 5, input_rows + 5};
+        std::vector<LiveCatalogService::ListRow> clamped;
+        ARK_CHECK(live.clamp_list_rows_to_cell_pool(song_list, &row_vec, clamped));
+        ARK_CHECK(clamped.size() == 3);
+        std::memset(song_list + pool_off, 0, sizeof(vec_hdr));
+    }
 
     std::string err;
     LivePackSpec pack_a{};

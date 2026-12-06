@@ -16,6 +16,7 @@ struct AudioDeps {
     IRuntimeServicesRegistryPort* runtime_services_registry = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     core::IHookFacet* hook_facet = nullptr;
+    core::IVfsFacet* vfs_facet = nullptr;
 };
 
 class AudioModuleBase : public ManifestRuntimeModule {
@@ -29,6 +30,7 @@ public:
         deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.hook_facet = facets.hook;
+        deps_.vfs_facet = facets.vfs;
     }
 
 protected:

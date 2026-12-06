@@ -485,7 +485,24 @@ void test_runtime_host_dispatcher_and_community_net() {
         ARK_CHECK(iso.register_protected_song("custom_song_1"));
 
         // Official mode: strict wall blocks custom song, forces NOT SAVED, strips cloud sync
+        net.set_sandbox_mode(ARK_SANDBOX_STANDARD);
         ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFICIAL, err));
+        net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+        // Offline gameplay isolation must leave ordinary non-official ModNet requests online.
+        NetRequest mod_request{};
+        mod_request.url = "https://cdn.community.example/offline-sandbox-check";
+        const uint64_t mod_request_id = net.submit("demo.mod", std::move(mod_request), err);
+        ARK_CHECK(mod_request_id != 0);
+        std::optional<NetResponse> mod_response;
+        std::string mod_request_state;
+        for (int tries = 0; tries < 200 && !mod_response; ++tries) {
+            mod_response = net.take_response("demo.mod", mod_request_id, mod_request_state);
+            if (!mod_response) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        ARK_CHECK(mod_response.has_value() && mod_response->status == 200 &&
+                  captured_url == "https://cdn.community.example/offline-sandbox-check");
+
         iso.begin_gameplay_session("custom_song_1");
         ARK_CHECK(iso.should_force_result_not_saved("custom_song_1"));
         ARK_CHECK(iso.should_block_online_submit("custom_song_1", 0));
@@ -590,6 +607,26 @@ void test_runtime_host_dispatcher_and_community_net() {
         ARK_CHECK(!net.community_server_profile().has_value());
         ARK_CHECK(iso.network_mode() == ARK_NET_MODE_OFFICIAL);
         ARK_CHECK(registry.host_profile().network_mode == ARK_NET_MODE_OFFICIAL);
+
+        // A locked community profile pins network mode and routes every official host
+        // through the community origin, including Lowiro subdomains without a named route.
+        CommunityServerProfile forced_profile{};
+        forced_profile.id = "test.community_lock";
+        forced_profile.api_origin = "https://community.example.org/api";
+        forced_profile.auth_origin = "https://auth.community.example.org";
+        ARK_CHECK(net.configure_community_server("test.community_lock", forced_profile, true, err, /*lock_mode=*/true));
+        ARK_CHECK(net.network_mode() == ARK_NET_MODE_COMMUNITY);
+        ARK_CHECK(!net.set_network_mode(ARK_NET_MODE_OFFICIAL, err));
+        ARK_CHECK(!net.set_network_mode(ARK_NET_MODE_OFFLINE, err));
+        const auto fallback_route = net.rewrite_url_if_routed(
+            "https://unlisted.lowiro.com/community-check?token=local");
+        ARK_CHECK(fallback_route.has_value() &&
+                  *fallback_route == "https://community.example.org/api/community-check?token=local");
+        NetRequest official_request{};
+        official_request.url = "https://unlisted.lowiro.com/blocked";
+        ARK_CHECK(net.submit("demo.mod", std::move(official_request), err) == 0);
+        net.unregister_mod("test.community_lock");
+        ARK_CHECK(net.network_mode() == ARK_NET_MODE_OFFICIAL);
     }
 }
 
@@ -893,6 +930,7 @@ void test_main_thread_consolidation_and_cycle_breaking() {
         ARK_CHECK(busy.drain() == 0);
 
         crowded_net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        ARK_CHECK(crowded_net.set_network_mode(ARK_NET_MODE_OFFLINE, net_err));
         const NetRequest cancel_mock{"api", "GET", "/cancel-busy", ""};
         ARK_CHECK(crowded_net.register_mock("mod.alpha", cancel_mock, NetResponse{200, "mock", ""}, net_err));
         ARK_CHECK(busy.post([] {}) != 0);
@@ -905,6 +943,7 @@ void test_main_thread_consolidation_and_cycle_breaking() {
 
         // Lua ark.net.request(req, cb) also routes through MainThreadDispatcher!
         net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFLINE, net_err));
         ARK_CHECK(net.register_mock("mod.lua_net", NetRequest{"api", "GET", "/hello", ""},
                                     NetResponse{201, "hi_lua", ""}, net_err));
         ark::tests::TestLuaBindings sb;
@@ -1824,13 +1863,19 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
                 std::memcpy(sym.expected_bytes.data(), words, 16);
                 prof->symbols.emplace("Synthetic::gate", sym);
                 BindingCodePatchEntry patch{};
+                patch.safe_mode_required = true;
                 patch.sites.push_back(BindingCodePatchSite{"Synthetic::gate", 4u, 0x34000088u, 0xD503201Fu});
                 prof->code_patches.emplace("Synthetic.gate_nop", std::move(patch));
+                BindingCodePatchEntry normal_patch{};
+                normal_patch.sites.push_back(
+                    BindingCodePatchSite{"Synthetic::gate", 4u, 0x34000088u, 0xD503201Fu});
+                prof->code_patches.emplace("Synthetic.normal_only", std::move(normal_patch));
                 set_binding_profile(std::move(prof));
             }
             std::string image_name() const override { return "synthetic.so"; }
             std::string build_id() const override { return "00112233445566778899aabbccddeeff"; }
             uintptr_t base_address() const override { return 0; }
+            bool supports_native_game_abi() const noexcept override { return true; }
             std::optional<SectionView> text_section() const override {
                 return SectionView{".text", 0, text_bytes_.data(), text_bytes_.size()};
             }
@@ -1858,6 +1903,7 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
 
         CodePatchService patches(&img, &hooks);
         ARK_CHECK(patches.has_patch("Synthetic.gate_nop"));
+        ARK_CHECK(patches.has_patch("Synthetic.normal_only"));
         ARK_CHECK(!patches.has_patch("Synthetic.nonexistent"));
         ARK_CHECK(patches.apply_patch("mod.one", "Synthetic.gate_nop"));
         ARK_CHECK(patches.apply_patch("mod.two", "Synthetic.gate_nop"));
@@ -1866,6 +1912,15 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
         ARK_CHECK(patches.active_patch_count() == 1u); // still held by mod.two
         patches.release_for_mod("mod.two");
         ARK_CHECK(patches.active_patch_count() == 0u);
+
+        hooks.set_inline_hooking_enabled(false);
+        hooks.set_safe_mode_code_patching_enabled(true);
+        ARK_CHECK(patches.has_patch("Synthetic.gate_nop"));
+        ARK_CHECK(!patches.has_patch("Synthetic.normal_only"));
+        ARK_CHECK(patches.apply_patch("mod.safe", "Synthetic.gate_nop"));
+        ARK_CHECK(patches.restore_patch("mod.safe", "Synthetic.gate_nop"));
+        hooks.set_safe_mode_code_patching_enabled(false);
+        ARK_CHECK(!patches.has_patch("Synthetic.gate_nop"));
     }
 
     // 4. Core-level BindingProfileLoader::has_verified_profile parity & probe_targets injection on ArkLoader
@@ -3540,7 +3595,9 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
 
     auto make_ext_manifest = [](std::string id,
                                 std::vector<std::string> deps,
-                                std::vector<std::string> caps) {
+                                std::vector<std::string> caps,
+                                bool safe_mode_required = false,
+                                int32_t priority = 0) {
         ModManifest m{};
         m.manifest_version = 3;
         m.id = std::move(id);
@@ -3552,6 +3609,8 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         m.abi_min_packed = ARK_API_VERSION_PACKED;
         m.entry_script = "libstub.so";
         m.provided_capabilities = std::move(caps);
+        m.safe_mode_required = safe_mode_required;
+        m.priority = priority;
         for (const auto& d : deps) {
             m.dependencies.push_back(ModDependency{d, SemVer{0, 0, 0}});
         }
@@ -3561,6 +3620,8 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     static const ArkModMetadata kModesMeta{"ark.modes", "Modes", "1.0.0", ARK_CAP_NONE, 0};
     static const ArkModMetadata kReplayMeta{"ark.replay", "Replay", "1.0.0", ARK_CAP_NONE, 0};
     static const ArkModMetadata kWorldMeta{"ark.world", "World", "1.0.0", ARK_CAP_NONE, 0};
+    static const ArkModMetadata kBootVfsMeta{"ark.boot_vfs", "Boot VFS", "1.0.0", ARK_CAP_NONE, 0};
+    static const ArkModMetadata kBootDepMeta{"ark.boot_dep", "Boot Dep", "1.0.0", ARK_CAP_NONE, 0};
 
     auto stub_min_abi = +[]() -> uint32_t { return ARK_API_VERSION_PACKED; };
     auto stub_shutdown = +[]() {};
@@ -3574,6 +3635,14 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     };
     auto init_world = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
         *out = &kWorldMeta;
+        return true;
+    };
+    auto init_boot_vfs = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
+        *out = &kBootVfsMeta;
+        return true;
+    };
+    auto init_boot_dep = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
+        *out = &kBootDepMeta;
         return true;
     };
 
@@ -3595,6 +3664,9 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
             make_ext_manifest("ark.replay", {"ark.modes"}, {"replay_recorder"}),
             make_ext_manifest("ark.modes", {}, {"composable_modifiers"}),
             make_ext_manifest("ark.world", {}, {"world"}),
+            make_ext_manifest("ark.boot_dep", {"ark.boot_vfs"}, {"boot_dep"}, true, -10000),
+            make_ext_manifest("ark.boot_vfs", {}, {"boot_vfs"}, true,
+                              std::numeric_limits<int32_t>::min()),
         };
         cfg.open_first_party_extension = [&](const ModManifest& m,
                                              LoadedFirstPartyExtension& out,
@@ -3606,6 +3678,18 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
                 observed_breadcrumb_during_world_open.assign(report, n);
                 out.min_api_version = stub_min_abi;
                 out.init = init_world;
+                out.shutdown = stub_shutdown;
+                return true;
+            }
+            if (m.id == "ark.boot_vfs") {
+                out.min_api_version = stub_min_abi;
+                out.init = init_boot_vfs;
+                out.shutdown = stub_shutdown;
+                return true;
+            }
+            if (m.id == "ark.boot_dep") {
+                out.min_api_version = stub_min_abi;
+                out.init = init_boot_dep;
                 out.shutdown = stub_shutdown;
                 return true;
             }
@@ -3646,7 +3730,9 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         const auto summary = host.start(make_host_cfg(opened, world_bc));
         ARK_CHECK(host.is_started() && summary.error.empty());
         ARK_CHECK(!summary.safe_mode);
-        ARK_CHECK(opened.size() == 1u && opened[0] == "ark.world");
+        ARK_CHECK(opened.size() == 3u);
+        ARK_CHECK(opened[0] == "ark.boot_vfs" && opened[1] == "ark.boot_dep");
+        ARK_CHECK(opened[2] == "ark.world");
         ARK_CHECK(world_bc.find("mod_id=ark.world") != std::string::npos);
         ARK_CHECK(world_bc.find("phase=boot.load_extension") != std::string::npos);
 
@@ -3660,6 +3746,8 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         ARK_CHECK(replay_node->reason.find("Quarantined by CrashGuard") != std::string::npos);
         ARK_CHECK(world_node && world_node->state == ModuleActivationState::Active);
         ARK_CHECK(summary.capability_graph.has_capability("world"));
+        ARK_CHECK(summary.capability_graph.has_capability("boot_vfs"));
+        ARK_CHECK(summary.capability_graph.has_capability("boot_dep"));
         ARK_CHECK(!summary.capability_graph.has_capability("composable_modifiers"));
         ARK_CHECK(!summary.capability_graph.has_capability("replay_recorder"));
 
@@ -3682,7 +3770,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     }
 
     // 3. Safe Mode boot (after 2nd consecutive incomplete boot, while "ark.modes" stays quarantined):
-    //    - 0 first-party extension DSOs may be opened; all report DegradedSafeMode.
+    //    - Only safe-mode-required first-party extensions are opened.
     //    - User mod "user.hello" is not loaded.
     //    - Calling ark.manager.exit_safe_mode() schedules next-boot exit WITHOUT desynchronizing
     //      core ArkLoader::is_safe_mode(), HostAPI::is_safe_mode(), or HotReloadManager::in_safe_mode().
@@ -3696,12 +3784,17 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         ARK_CHECK(host.loader()->is_safe_mode());
         ARK_CHECK(host.loader()->host_api().is_safe_mode());
         ARK_CHECK(host.hot_reload()->in_safe_mode());
-        ARK_CHECK(opened.empty());
+        ARK_CHECK(opened.size() == 2u);
+        ARK_CHECK(opened[0] == "ark.boot_vfs" && opened[1] == "ark.boot_dep");
 
         for (const char* ext_id : {"ark.modes", "ark.replay", "ark.world"}) {
             const auto* node = summary.capability_graph.find_module(ext_id);
             ARK_CHECK(node && node->state == ModuleActivationState::DegradedSafeMode);
             ARK_CHECK(node->reason.find("Safe Mode") != std::string::npos);
+        }
+        for (const char* ext_id : {"ark.boot_vfs", "ark.boot_dep"}) {
+            const auto* node = summary.capability_graph.find_module(ext_id);
+            ARK_CHECK(node && node->state == ModuleActivationState::Active);
         }
 
         auto eval_before = host.lua_host()->eval_repl("user.hello", "USER_HELLO_LOADED");
@@ -3747,7 +3840,9 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         ARK_CHECK(!host.loader()->is_safe_mode());
         ARK_CHECK(!host.loader()->host_api().is_safe_mode());
         ARK_CHECK(!host.hot_reload()->in_safe_mode());
-        ARK_CHECK(opened.size() == 1u && opened[0] == "ark.world");
+        ARK_CHECK(opened.size() == 3u);
+        ARK_CHECK(opened[0] == "ark.boot_vfs" && opened[1] == "ark.boot_dep");
+        ARK_CHECK(opened[2] == "ark.world");
 
         const auto* timing_node = summary.capability_graph.find_module("timing");
         ARK_CHECK(timing_node && timing_node->state != ModuleActivationState::DegradedSafeMode);
@@ -3771,7 +3866,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         host.shutdown();
     }
 
-    // 5. Boot after clearing quarantine: all 3 first-party extensions load cleanly.
+    // 5. Boot after clearing quarantine: all 5 first-party extensions load cleanly.
     {
         std::vector<std::string> opened;
         std::string world_bc;
@@ -3779,7 +3874,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         const auto summary = host.start(make_host_cfg(opened, world_bc));
         ARK_CHECK(host.is_started() && summary.error.empty());
         ARK_CHECK(!summary.safe_mode);
-        ARK_CHECK(opened.size() == 3u);
+        ARK_CHECK(opened.size() == 5u);
         ARK_CHECK(summary.capability_graph.has_capability("composable_modifiers"));
         ARK_CHECK(summary.capability_graph.has_capability("replay_recorder"));
         ARK_CHECK(summary.capability_graph.has_capability("world"));

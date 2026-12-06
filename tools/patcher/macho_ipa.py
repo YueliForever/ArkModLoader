@@ -44,9 +44,19 @@ relocate_arm64_insn = emitter.relocate_arm64_insn
 
 DEFAULT_AML_BUNDLE_ID = "gem.arc.aml"
 IPA_BUNDLED_PROFILES_SUBDIR = "Frameworks/ark_profiles"
+IPA_UPDATER_SETTINGS = "ArkUpdaterConfig.json"
 FIRST_PARTY_EXTENSION_DYLIBS = frozenset(
     f"libark_{name}_ext.dylib"
-    for name in ("live_art", "world", "partners", "story", "modes", "replay", "diagnostics", "updater")
+    for name in (
+        "live_art",
+        "world",
+        "partners",
+        "story",
+        "modes",
+        "replay",
+        "diagnostics",
+        "updater",
+    )
 )
 _BUNDLE_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+$")
 
@@ -864,6 +874,7 @@ def inspect_ipa(ipa_path: Path) -> Dict[str, object]:
             "file_sharing": bool(plist.get("UIFileSharingEnabled", False)),
             "document_browser": bool(plist.get("UISupportsDocumentBrowser", False)),
             "uuid": macho.uuid,
+            "cputype": macho.cputype,
             "cryptid": macho.cryptid,
             "minos": macho.minos,
             "sdk": macho.sdk,
@@ -1035,6 +1046,7 @@ def cmd_patch_ipa(
     base_profile_path: Optional[Path] = None,
     base_binary_path: Optional[Path] = None,
     profiles_dir: Optional[Path] = None,
+    updater_config: Optional[bytes] = None,
 ) -> int:
     if not ipa_path.is_file():
         print(f"[ERROR] Input IPA not found: {ipa_path}", file=sys.stderr)
@@ -1117,6 +1129,18 @@ def cmd_patch_ipa(
                 macho_meta.uuid, profiles_dir=profiles_dir
             )
             inject_extra_bytes: Dict[str, bytes] = {}
+            if updater_config is not None:
+                inject_extra_bytes[f"{app_dir}/{IPA_UPDATER_SETTINGS}"] = updater_config
+            if profile_path is not None:
+                raw = profile_path.read_bytes()
+                profile = json.loads(raw)
+                if (not isinstance(profile, dict) or profile.get("schema_version") not in (2, 3)
+                        or profile.get("platform") != "ios-arm64" or profile.get("arch") != "arm64"
+                        or "review_required" in profile or not macho_meta.uuid
+                        or str(profile.get("build_id", "")).lower() != macho_meta.uuid
+                        or len(raw) > 4 * 1024 * 1024):
+                    raise ValueError("Selected iOS profile does not match this IPA's UUID")
+                inject_extra_bytes[f"{app_dir}/{IPA_BUNDLED_PROFILES_SUBDIR}/00-selected.profile.json"] = raw
             adapted_profile_dict: Optional[Dict[str, Any]] = None
             adapted_profile_label = ""
 
@@ -1281,11 +1305,9 @@ def cmd_patch_ipa(
 
                 for arc_name, raw_bytes in sorted(inject_extra_bytes.items()):
                     _write_file_entry(zout, arc_name, raw_bytes, zipfile.ZIP_DEFLATED)
-                    print(f"[INJECT] {arc_name} <- auto-adapted profile ({len(raw_bytes):,} B)")
+                    print(f"[INJECT] {arc_name} ({len(raw_bytes):,} B)")
 
-        if out_ipa.exists():
-            out_ipa.unlink()
-        tmp_out.rename(out_ipa)
+        tmp_out.replace(out_ipa)
         print(f"[STRIP] Removed {stripped_count} stale signature/metadata entries")
         print(f"[DONE] Unsigned injected IPA written to: {out_ipa} ({out_ipa.stat().st_size:,} B)")
         return cmd_inspect_ipa(out_ipa)

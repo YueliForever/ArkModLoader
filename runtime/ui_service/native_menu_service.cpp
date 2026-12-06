@@ -719,7 +719,24 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
     const std::string kNormalPath = "layouts/1080/pause/button.png";
     const std::string kPressedPath = "layouts/1080/pause/button_pressed.png";
     const std::string kEmptyPath;
-    const bool vfs_has_regular_font = vfs_ && vfs_->resolve("Fonts/L2-Regular.ttf").has_value();
+    std::string manager_bundled_font;
+    if (vfs_) {
+        static constexpr std::string_view kManagerFonts[] = {
+            "ark.mod_manager/Fonts/L2-Semibold.ttf",
+            "ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf",
+        };
+        for (const auto vpath : kManagerFonts) {
+            const auto res = vfs_->resolve(vpath);
+            if (res && res->owner_mod_id == "ark.mod_manager" && !res->is_virtual_alias) {
+                manager_bundled_font = res->host_path;
+                break;
+            }
+        }
+    }
+    const bool vfs_has_semibold_font =
+        manager_bundled_font.empty() && vfs_ && vfs_->resolve("Fonts/L2-Semibold.ttf").has_value();
+    const bool vfs_has_regular_font =
+        manager_bundled_font.empty() && !vfs_has_semibold_font && vfs_ && vfs_->resolve("Fonts/L2-Regular.ttf").has_value();
 
     auto btn_create = reinterpret_cast<ButtonCreateFn>(button_create_);
     auto set_title = reinterpret_cast<SetTitleTextFn>(button_set_title_text_);
@@ -752,22 +769,20 @@ void NativeMenuService::sync_pause_overlay_buttons_locked(void* overlay) {
 
         RawHostString rlbl(spec.label_utf8);
         set_title(btn, &rlbl);
-        // Prefer a bundled full-glyph TTF/OTF font so Cocos's CCLabelCustomRenderSize
-        // (internal scale = 0.5x for 2x supersampled TTF rendering) draws at exact 39pt
-        // matching Arcaea's localized stock PauseOverlay buttons ("返回"/"重试"/"退出"):
-        //  1. Explicit VFS override for "Fonts/L2-Regular.ttf" if present
-        //  2. Arcaea's built-in "Fonts/NotoSansCJKsc-Regular.otf" for non-ASCII (CJK) labels
-        //  3. Arcaea's built-in "Fonts/L2-Regular.ttf" for ASCII labels
-        // If the target APK lacks the selected TTF/OTF asset and Button::setTitleFontName
-        // falls back to system font mode, compensate setSystemFontSize for the label's
-        // 0.5x render scale (CCLabelCustomRenderSize only multiplies TTF sizes, not
-        // Label::setSystemFontSize, which otherwise halves system-font labels).
+        // Prefer the built-in Mod Manager's bundled SemiBold CJK font via its scoped
+        // host path so external 7.3.1 subsetted Fonts/* overlays cannot shadow it, and Cocos's
+        // CCLabelCustomRenderSize (0.5x supersampled TTF scale) draws at exact 39pt matching
+        // Arcaea's localized stock PauseOverlay buttons.
         const bool has_non_ascii = contains_non_ascii_utf8(spec.label_utf8);
         const std::string primary_font =
-            vfs_has_regular_font
-                ? std::string("Fonts/L2-Regular.ttf")
-                : (has_non_ascii ? std::string("Fonts/NotoSansCJKsc-Regular.otf")
-                                 : std::string("Fonts/L2-Regular.ttf"));
+            !manager_bundled_font.empty()
+                ? manager_bundled_font
+                : (vfs_has_semibold_font
+                       ? std::string("Fonts/L2-Semibold.ttf")
+                       : (vfs_has_regular_font
+                              ? std::string("Fonts/L2-Regular.ttf")
+                              : (has_non_ascii ? std::string("Fonts/L2-Semibold.ttf")
+                                               : std::string("Fonts/L2-Regular.ttf"))));
         {
             RawHostString rfnt(primary_font);
             set_font(btn, &rfnt);

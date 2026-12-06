@@ -38,11 +38,7 @@ struct RbTree {
     RbTree() : begin(&root) {}
 };
 
-struct ListRow {
-    void* song = nullptr;
-    int32_t rating_class = 0;
-    int32_t reserved = 0;
-};
+using ListRow = LiveCatalogService::ListRow;
 
 struct RowVector {
     ListRow* begin = nullptr;
@@ -511,8 +507,19 @@ struct ListUpdateTag {
                        uint32_t group, uint32_t sort, void* tags, int32_t special,
                        void* pack, void* query, bool flag, int32_t order) {
         if (svc) svc->handle_list_update_pre(self);
-        if (next) next(self, songs, rc, filter, group, sort, tags, special, pack, query, flag, order);
-        if (svc) svc->handle_list_update_post(self, songs, rc, filter, group, sort, special, pack, flag, order);
+        std::vector<ListRow> clamped_rows;
+        RowVector clamped_vec{};
+        void* effective_songs = songs;
+        if (svc && svc->clamp_list_rows_to_cell_pool(self, songs, clamped_rows)) {
+            if (!clamped_rows.empty()) {
+                clamped_vec.begin = clamped_rows.data();
+                clamped_vec.end = clamped_rows.data() + clamped_rows.size();
+                clamped_vec.capacity = clamped_rows.data() + clamped_rows.size();
+            }
+            effective_songs = &clamped_vec;
+        }
+        if (next) next(self, effective_songs, rc, filter, group, sort, tags, special, pack, query, flag, order);
+        if (svc) svc->handle_list_update_post(self, effective_songs, rc, filter, group, sort, special, pack, flag, order);
     }
 };
 
@@ -1419,6 +1426,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
         if (!is_reserved_official_pack_id(safe_spec.pack_id)) {
             std::lock_guard lock(data_mutex_);
             custom_pack_ids_.insert(safe_spec.pack_id);
+            refresh_custom_entry_flags_locked();
         }
         return true;
     }
@@ -1501,6 +1509,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
 
         if (!is_reserved_official_pack_id(safe_spec.pack_id)) {
             created_custom_pack_ptrs_.insert(pack_ptr);
+            refresh_custom_entry_flags_locked();
         }
 
         pack_idx = pack_count;
@@ -1515,6 +1524,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
             custom_pack_ids_.insert(safe_spec.pack_id);
             retained_custom_pack_ptrs_.insert(pack_ptr);
             custom_pack_ptrs_by_id_[safe_spec.pack_id].insert(pack_ptr);
+            refresh_custom_entry_flags_locked();
         }
     }
 
@@ -1622,6 +1632,7 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
         }
         custom_pack_ids_.erase(pid);
         registered_packs_.erase(pid);
+        refresh_custom_entry_flags_locked();
         unmount_pack_cover_vfs_locked(pid);
         restore_queue_.erase(
             std::remove_if(restore_queue_.begin(), restore_queue_.end(),
@@ -1778,6 +1789,7 @@ bool LiveCatalogService::hot_update_pack_gl(const LivePackUpdateSpec& patch, std
         created_custom_pack_ptrs_.insert(new_pack_ptr);
         retained_custom_pack_ptrs_.insert(new_pack_ptr);
         custom_pack_ptrs_by_id_[updated.pack_id].insert(new_pack_ptr);
+        refresh_custom_entry_flags_locked();
 
         for (size_t i = 0; i < pack_count; ++i) {
             std::string cur_id;
@@ -2391,6 +2403,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             mount_song_vfs_locked(item.spec);
             result.succeeded_ids.push_back(item.spec.song_id);
         }
+        refresh_custom_entry_flags_locked();
 
         auto old = std::make_unique<RetiredIndices>();
         old->order = mem_at<PointerVector>(list, lc.songs_order_vector_offset);
@@ -2677,6 +2690,7 @@ bool LiveCatalogService::refresh_song_list_gl() {
 
     std::vector<ListRow> rows;
     rows.reserve(n);
+    const bool has_existing_rows = !view.rating_class_by_song.empty();
     for (size_t i = 0; i < n; ++i) {
         void* song = live.begin[i];
         if (!song) continue;
@@ -2684,33 +2698,46 @@ bool LiveCatalogService::refresh_song_list_gl() {
         if (view.pack && sview.pack().raw() != view.pack) {
             continue;
         }
+        bool is_retained = false;
         int32_t rc = -1;
         {
             std::lock_guard lock(data_mutex_);
             auto it = retained_songs_by_ptr_.find(song);
             if (it != retained_songs_by_ptr_.end() && it->second) {
+                is_retained = true;
                 const uint32_t mask = effective_declared_mask(it->second->spec);
                 if (view.rc <= 4 && (mask & (1u << view.rc)) != 0) {
                     rc = static_cast<int32_t>(view.rc);
+                } else if (view.rc >= 3 && !view.pack) {
+                    // In All Songs on BYD/ETR, omit songs that lack that difficulty.
+                    continue;
                 } else {
                     rc = it->second->spec.rating_class;
                 }
             }
         }
-        if (rc < 0) {
+        if (!is_retained) {
             auto rem = view.rating_class_by_song.find(song);
-            if (rem != view.rating_class_by_song.end()) rc = rem->second;
-        }
-        if (rc < 0 || rc > 4) {
-            for (int32_t c = 0; c < 5; ++c) {
-                if (sview.difficulty_at(static_cast<size_t>(c)) &&
-                    sview.has_difficulty(static_cast<size_t>(c))) {
-                    rc = c;
-                    break;
+            if (rem != view.rating_class_by_song.end()) {
+                rc = rem->second;
+            } else if (has_existing_rows) {
+                // Preserve the active view's filter (e.g. ETR/BYD or non-deleted songs)
+                // instead of flooding all songs from SongDatabase::songs_order.
+                continue;
+            } else if (view.rc <= 4 && sview.difficulty_at(static_cast<size_t>(view.rc)) &&
+                       sview.has_difficulty(static_cast<size_t>(view.rc))) {
+                rc = static_cast<int32_t>(view.rc);
+            } else if (view.rc < 3) {
+                for (int32_t c = 0; c < 5; ++c) {
+                    if (sview.difficulty_at(static_cast<size_t>(c)) &&
+                        sview.has_difficulty(static_cast<size_t>(c))) {
+                        rc = c;
+                        break;
+                    }
                 }
             }
         }
-        if (rc < 0) continue;
+        if (rc < 0 || rc > 4) continue;
         rows.push_back(ListRow{song, rc, 0});
     }
 
@@ -2934,6 +2961,7 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
                 ++pit;
             }
         }
+        refresh_custom_entry_flags_locked();
     }
     if (!owned_songs.empty()) {
         (void)hot_unregister_songs(owned_songs);
@@ -3032,7 +3060,7 @@ bool LiveCatalogService::handle_get_string_override(std::string_view /*path*/, s
 }
 
 bool LiveCatalogService::handle_pack_image_path(void* pack, std::string* out_path) const {
-    if (!pack || !out_path) return false;
+    if (!pack || !out_path || !has_custom_packs_.load(std::memory_order_acquire)) return false;
     const auto id = bindings::PackView(pack, bindings_.get()).id_view();
     if (!id) return false;
     std::lock_guard lock(data_mutex_);
@@ -3044,7 +3072,7 @@ bool LiveCatalogService::handle_pack_image_path(void* pack, std::string* out_pat
 }
 
 bool LiveCatalogService::is_registered_custom_pack(std::string_view pack_id) const {
-    if (is_reserved_official_pack_id(pack_id)) return false;
+    if (!has_custom_packs_.load(std::memory_order_acquire) || is_reserved_official_pack_id(pack_id)) return false;
     std::lock_guard lock(data_mutex_);
     const std::string id(pack_id);
     return custom_pack_ids_.contains(id) && registered_packs_.contains(id);
@@ -3059,7 +3087,7 @@ bool LiveCatalogService::native_pack_click_fallback_available() const noexcept {
 }
 
 bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std::string* out_path) const {
-    if (!song || !out_path) return false;
+    if (!song || !out_path || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
@@ -3070,7 +3098,7 @@ bool LiveCatalogService::handle_aff_path(void* song, uint32_t rating_class, std:
 
 bool LiveCatalogService::handle_jacket_path(void* song, uint32_t rating_class,
                                             bool small_img, std::string* out_path) const {
-    if (!song || !out_path) return false;
+    if (!song || !out_path || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
@@ -3081,7 +3109,7 @@ bool LiveCatalogService::handle_jacket_path(void* song, uint32_t rating_class,
 
 bool LiveCatalogService::handle_audio_path(void* song, uint32_t rating_class,
                                            bool preview, std::string* out_path) const {
-    if (!song || !out_path) return false;
+    if (!song || !out_path || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
@@ -3091,7 +3119,7 @@ bool LiveCatalogService::handle_audio_path(void* song, uint32_t rating_class,
 }
 
 bool LiveCatalogService::handle_difficulty(void* song, uint32_t rating_class, void** out_diff) const {
-    if (!song || !out_diff) return false;
+    if (!song || !out_diff || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     auto it = retained_songs_by_ptr_.find(song);
     if (it == retained_songs_by_ptr_.end() || !it->second) return false;
@@ -3108,19 +3136,19 @@ bool LiveCatalogService::handle_difficulty(void* song, uint32_t rating_class, vo
 }
 
 bool LiveCatalogService::handle_diff_unlocked(void* diff) const {
-    if (!diff) return false;
+    if (!diff || !has_retained_diffs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     return retained_diff_ptrs_.find(diff) != retained_diff_ptrs_.end();
 }
 
 bool LiveCatalogService::handle_song_unlocked(void* song) const {
-    if (!song) return false;
+    if (!song || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     return retained_songs_by_ptr_.find(song) != retained_songs_by_ptr_.end();
 }
 
 bool LiveCatalogService::handle_pack_unlocked(const void* pack_id_str) const {
-    if (!pack_id_str) return false;
+    if (!pack_id_str || !has_custom_packs_.load(std::memory_order_acquire)) return false;
     std::string pack_id;
     if (!read_host_string(pack_id_str, &pack_id) || pack_id.empty()) return false;
     std::lock_guard lock(data_mutex_);
@@ -3128,19 +3156,19 @@ bool LiveCatalogService::handle_pack_unlocked(const void* pack_id_str) const {
 }
 
 bool LiveCatalogService::handle_pack_ptr_unlocked(const void* pack_ptr) const {
-    if (!pack_ptr) return false;
+    if (!pack_ptr || !has_custom_packs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     return retained_custom_pack_ptrs_.find(pack_ptr) != retained_custom_pack_ptrs_.end();
 }
 
 bool LiveCatalogService::handle_song_owned(const void* song_ptr) const {
-    if (!song_ptr) return false;
+    if (!song_ptr || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     return retained_songs_by_ptr_.find(const_cast<void*>(song_ptr)) != retained_songs_by_ptr_.end();
 }
 
 bool LiveCatalogService::handle_favorite_click(void* closure) const {
-    if (!closure) return false;
+    if (!closure || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     void* sel_pack = nullptr;
     {
         std::lock_guard lock(view_mutex_);
@@ -3190,7 +3218,7 @@ bool LiveCatalogService::handle_favorite_click(void* closure) const {
 }
 
 void LiveCatalogService::handle_cell_update_post(void* cell, void* song, int32_t rating_class) const {
-    if (!cell || !song) return;
+    if (!cell || !song || !has_retained_songs_.load(std::memory_order_acquire)) return;
     std::string song_id;
     {
         std::lock_guard lock(data_mutex_);
@@ -3214,6 +3242,51 @@ void LiveCatalogService::handle_list_update_pre(void* self) {
     if (active_song_select_scene_) {
         selected_pack_ = bindings::SongListLayerView(self, bindings_.get()).selected_pack().raw();
     }
+}
+
+bool LiveCatalogService::clamp_list_rows_to_cell_pool(void* self,
+                                                      const void* songs,
+                                                      std::vector<ListRow>& out_rows) const {
+    if (!self || !songs) return false;
+    const size_t pool_cap = bindings::SongListLayerView(self, bindings_.get()).cell_pool_size();
+    if (pool_cap == 0) return false;
+
+    const auto& v = mem_at_const<PointerVector>(songs, 0);
+    size_t words = 0;
+    if (!safe_vector_size(v, 65536, &words) || (words % 2) != 0) return false;
+    const size_t row_count = words / 2;
+    if (row_count <= pool_cap) return false;
+
+    const auto* src = reinterpret_cast<const ListRow*>(v.begin);
+    std::vector<uint8_t> keep(row_count, 0);
+    size_t kept = 0;
+    {
+        // Prioritize hot-registered custom songs so newly imported charts remain visible
+        // immediately even before SongSelectScene recreates SongListLayer with a larger pool.
+        std::lock_guard lock(data_mutex_);
+        for (size_t i = 0; i < row_count && kept < pool_cap; ++i) {
+            if (src[i].song && retained_songs_by_ptr_.find(src[i].song) != retained_songs_by_ptr_.end()) {
+                keep[i] = 1;
+                ++kept;
+            }
+        }
+    }
+    for (size_t i = 0; i < row_count && kept < pool_cap; ++i) {
+        if (!keep[i]) {
+            keep[i] = 1;
+            ++kept;
+        }
+    }
+    out_rows.clear();
+    out_rows.reserve(kept);
+    for (size_t i = 0; i < row_count; ++i) {
+        if (keep[i]) out_rows.push_back(src[i]);
+    }
+    log(ARK_LOG_WARN,
+        "Clamped SongListLayer::updateSongList rows from " + std::to_string(row_count) +
+            " to preallocated cell pool capacity " + std::to_string(pool_cap) +
+            " to prevent OOB crash (re-enter SongSelectScene to expand pool)");
+    return true;
 }
 
 void LiveCatalogService::handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,

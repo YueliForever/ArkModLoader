@@ -42,6 +42,10 @@ void NativeHookRegistry::set_inline_hooking_enabled(bool enabled) noexcept {
     inline_enabled_.store(enabled, std::memory_order_release);
 }
 
+void NativeHookRegistry::set_safe_mode_code_patching_enabled(bool enabled) noexcept {
+    safe_mode_code_patching_enabled_.store(enabled, std::memory_order_release);
+}
+
 bool NativeHookRegistry::is_inline_hooking_available() const noexcept {
     return inline_enabled_.load(std::memory_order_acquire) &&
            backend_ != nullptr &&
@@ -57,8 +61,20 @@ bool NativeHookRegistry::is_code_patching_available() const noexcept {
     return is_inline_hooking_available() && image_ && image_->supports_native_game_abi();
 }
 
+bool NativeHookRegistry::is_safe_mode_code_patching_available() const noexcept {
+    return safe_mode_code_patching_enabled_.load(std::memory_order_acquire) && backend_ && image_ &&
+           backend_->supports_strategy(HookStrategy::InlineCode) && image_->supports_native_game_abi();
+}
+
 bool NativeHookRegistry::replace_code_words(std::span<const CodeWordChange> changes) {
-    if (changes.empty() || !is_code_patching_available()) return false;
+    return replace_code_words(changes, false);
+}
+
+bool NativeHookRegistry::replace_code_words(std::span<const CodeWordChange> changes, bool safe_mode_required) {
+    const bool ordinary_code_patching_available = is_code_patching_available();
+    const bool safe_mode_code_patching_available = safe_mode_required &&
+                                                    is_safe_mode_code_patching_available();
+    if (changes.empty() || (!ordinary_code_patching_available && !safe_mode_code_patching_available)) return false;
     const auto text = image_->text_section();
     if (!text || !text->valid() || text->size < sizeof(uint32_t)) return false;
     std::lock_guard lock(mutex_);

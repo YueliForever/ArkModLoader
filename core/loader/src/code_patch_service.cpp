@@ -19,15 +19,19 @@ bool CodePatchService::resolve_sites(std::string_view patch_key,
     out_changes.clear();
     out_simulated = false;
     if (patch_key.empty() || !image_ || !hook_registry_) return false;
-    if (!hook_registry_->is_inline_hooking_available()) return false;
-
-    const bool simulated = (image_->base_address() == 0);
-    if (!simulated && !hook_registry_->is_code_patching_available()) return false;
 
     const auto prof = image_->binding_profile();
     if (!prof) return false;
     const auto* patch = prof->find_code_patch(patch_key);
     if (!patch || patch->disabled || patch->sites.empty()) return false;
+
+    const bool ordinary_patching_available = hook_registry_->is_inline_hooking_available();
+    const bool safe_mode_patching_available = patch->safe_mode_required &&
+                                              hook_registry_->is_safe_mode_code_patching_available();
+    if (!ordinary_patching_available && !safe_mode_patching_available) return false;
+
+    const bool simulated = (image_->base_address() == 0);
+    if (!simulated && !hook_registry_->is_code_patching_available() && !safe_mode_patching_available) return false;
 
     SignatureResolver sig(*image_, prof);
     const auto text = image_->text_section();
@@ -81,9 +85,6 @@ bool CodePatchService::resolve_sites(std::string_view patch_key,
 
 bool CodePatchService::has_patch(std::string_view patch_key) const {
     if (patch_key.empty() || !hook_registry_) return false;
-    if (!hook_registry_->is_inline_hooking_available()) return false;
-    const bool simulated = !image_ || image_->base_address() == 0;
-    if (!simulated && !hook_registry_->is_code_patching_available()) return false;
 
     std::lock_guard lock(mutex_);
     if (active_patches_.contains(std::string(patch_key))) return true;
@@ -106,12 +107,15 @@ bool CodePatchService::apply_patch(std::string_view mod_id, std::string_view pat
     if (!resolve_sites(patch_key, changes, simulated)) {
         return false;
     }
-    if (!simulated && !hook_registry_->replace_code_words(changes)) {
+    const auto profile = image_ ? image_->binding_profile() : nullptr;
+    const auto* patch = profile ? profile->find_code_patch(patch_key) : nullptr;
+    if (!simulated && (!patch || !hook_registry_->replace_code_words(changes, patch->safe_mode_required))) {
         return false;
     }
     ActiveCodePatch state{};
     state.changes = std::move(changes);
     state.simulated = simulated;
+    state.safe_mode_required = patch->safe_mode_required;
     state.owners.insert(std::string(mod_id));
     active_patches_.emplace(key_str, std::move(state));
     return true;
@@ -135,7 +139,7 @@ bool CodePatchService::restore_patch(std::string_view mod_id, std::string_view p
         for (const auto& c : it->second.changes) {
             restore.push_back(CodeWordChange{c.address, c.replacement, c.expected});
         }
-        if (!hook_registry_->replace_code_words(restore)) {
+        if (!hook_registry_->replace_code_words(restore, it->second.safe_mode_required)) {
             it->second.owners.insert(owner_str);
             return false;
         }
@@ -157,7 +161,7 @@ void CodePatchService::release_for_mod(std::string_view mod_id) {
                 for (const auto& c : it->second.changes) {
                     restore.push_back(CodeWordChange{c.address, c.replacement, c.expected});
                 }
-                (void)hook_registry_->replace_code_words(restore);
+                (void)hook_registry_->replace_code_words(restore, it->second.safe_mode_required);
             }
             it = active_patches_.erase(it);
         } else {
@@ -176,7 +180,7 @@ void CodePatchService::restore_all() {
                 for (const auto& c : patch.changes) {
                     restore.push_back(CodeWordChange{c.address, c.replacement, c.expected});
                 }
-                (void)hook_registry_->replace_code_words(restore);
+                (void)hook_registry_->replace_code_words(restore, patch.safe_mode_required);
             }
         }
     }

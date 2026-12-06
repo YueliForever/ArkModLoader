@@ -150,6 +150,7 @@
             "additionalProperties": false,
             "properties": {
               "disabled": { "const": true },
+              "safe_mode_required": { "type": "boolean" },
               "sites": {
                 "type": "array",
                 "items": {
@@ -182,6 +183,7 @@
             "additionalProperties": false,
             "properties": {
               "disabled": { "const": false },
+              "safe_mode_required": { "type": "boolean" },
               "sites": {
                 "type": "array",
                 "minItems": 1,

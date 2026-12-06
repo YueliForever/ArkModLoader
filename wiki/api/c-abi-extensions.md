@@ -1,6 +1,6 @@
 # C-ABI v2.0：第一方扩展接口表 (7 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 82 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **7 张接口表 / 84 个 C 方法**。
 
 8 个独立第一方扩展中对外通过 ModBus 导出 C-ABI 服务的 7 张接口表（动态立绘、搭档技能、剧情/VN、段位修饰符、回放与 Ghost，以及可选运维网络组的诊断上报与社区自更新），第三方原生 Mod 可直接导入复用。
 
@@ -11,7 +11,7 @@
 | [`ArkLiveArtAPI`](#arkliveartapi) | `ark_live_art_api.h` | `ark:live_art` | `1.1` | 11 |
 | [`ArkPartnerSkillAPI`](#arkpartnerskillapi) | `ark_partner_api.h` | `ark:partners` | `1.1` | 14 |
 | [`ArkStoryVnAPI`](#arkstoryvnapi) | `ark_story_vn_api.h` | `ark:story_vn` | `1.1` | 12 |
-| [`ArkModesAPI`](#arkmodesapi) | `ark_modes_api.h` | `ark:modes` | `1.0` | 14 |
+| [`ArkModesAPI`](#arkmodesapi) | `ark_modes_api.h` | `ark:modes` | `1.0` | 16 |
 | [`ArkReplayAPI`](#arkreplayapi) | `ark_replay_api.h` | `ark:replay` | `1.0` | 18 |
 | [`ArkDiagnosticsAPI`](#arkdiagnosticsapi) | `ark_diagnostics_api.h` | `ark:diagnostics` | `1.0` | 6 |
 | [`ArkUpdaterAPI`](#arkupdaterapi) | `ark_updater_api.h` | `ark:updater` | `1.0` | 7 |
@@ -380,7 +380,7 @@ typedef struct ArkStoryVnStatus {
 - **说明**：Custom Courses, Composable Gameplay Modifiers & Skill Trials
 - **ModBus 发现**：`host->import_mod_api("ark", "modes", min_ver, &exp)`
 
-### 方法列表（14 项）
+### 方法列表（16 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
@@ -398,6 +398,8 @@ typedef struct ArkStoryVnStatus {
 | `get_active_course_run` | `bool` | `ArkCourseRunSnapshot* out_snapshot` | - |
 | `unregister_mod` | `void` | `const char* mod_id` | - |
 | `visit_active_modifiers` | `void` | `ArkActiveModifierVisitor visitor, void* user_data` | - |
+| `begin_replay_modifiers` | `bool` | `const char* const* modifiers, size_t count, const ArkReplayModifierConfig* config, size_t config_count` | - |
+| `end_replay_modifiers` | `void` | `void` | - |
 
 ### `ark_modes_api.h` 枚举定义（2 项）
 
@@ -426,7 +428,7 @@ typedef enum ArkCourseGaugeMode {
 } ArkCourseGaugeMode;
 ```
 
-### `ark_modes_api.h` 结构体定义（1 项）
+### `ark_modes_api.h` 结构体定义（2 项）
 
 #### `struct ArkCourseRunSnapshot`
 
@@ -451,6 +453,16 @@ typedef struct ArkCourseRunSnapshot {
 } ArkCourseRunSnapshot;
 ```
 
+#### `struct ArkReplayModifierConfig`
+
+```c
+typedef struct ArkReplayModifierConfig {
+    const char* modifier_id;
+    const char* key;
+    const char* value;
+} ArkReplayModifierConfig;
+```
+
 ### `ark_modes_api.h` 回调与类型定义
 
 ```c
@@ -462,7 +474,7 @@ typedef struct ArkCourseRunSnapshot {
 | :--- | :--- |
 | `ARK_MODES_API_MOD_ID` | `"ark"` |
 | `ARK_MODES_API_NAME` | `"modes"` |
-| `ARK_MODES_API_VERSION` | `ARK_MODES_API_MODIFIER_VISITOR_VERSION` |
+| `ARK_MODES_API_VERSION` | `0x00010002u` |
 
 ---
 

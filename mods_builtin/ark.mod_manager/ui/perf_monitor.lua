@@ -191,7 +191,7 @@ function M.start()
         if ark.ui.set_node_id then ark.ui.set_node_id(hud_bg, "ark:perf-monitor/hud") end
     end
 
-    local lbl_title = ark.ui.create_label(overlay, "性能与显存监控 · 120Hz (8.33ms / 单 Mod 2.0ms 警戒)", 0.48, 12)
+    local lbl_title = common.create_label(overlay, "性能与显存监控 · 120Hz (8.33ms / 单 Mod 2.0ms 警戒)", 0.48, 12)
     if lbl_title ~= 0 then
         ark.ui.set_anchor(lbl_title, 0.0, 0.5)
         ark.ui.set_pos(lbl_title, left_x, hud_cy + 40.0)
@@ -205,21 +205,21 @@ function M.start()
     local bar_w = text_max_w
     local bar_h = 8.0
 
-    local lbl_frame = ark.ui.create_label(overlay, "", 0.46, 12)
+    local lbl_frame = common.create_label(overlay, "", 0.46, 12)
     if lbl_frame ~= 0 then
         ark.ui.set_anchor(lbl_frame, 0.0, 0.5)
         ark.ui.set_pos(lbl_frame, left_x, hud_cy + 4.0)
         if ark.ui.set_node_id then ark.ui.set_node_id(lbl_frame, "ark:perf-monitor/frame") end
     end
 
-    local lbl_hot = ark.ui.create_label(overlay, "", 0.44, 12)
+    local lbl_hot = common.create_label(overlay, "", 0.44, 12)
     if lbl_hot ~= 0 then
         ark.ui.set_anchor(lbl_hot, 0.0, 0.5)
         ark.ui.set_pos(lbl_hot, left_x, hud_cy - 18.0)
         if ark.ui.set_node_id then ark.ui.set_node_id(lbl_hot, "ark:perf-monitor/hotspot") end
     end
 
-    local lbl_vram = ark.ui.create_label(overlay, "", 0.44, 12)
+    local lbl_vram = common.create_label(overlay, "", 0.44, 12)
     if lbl_vram ~= 0 then
         ark.ui.set_anchor(lbl_vram, 0.0, 0.5)
         ark.ui.set_pos(lbl_vram, left_x, hud_cy - 39.0)
@@ -237,7 +237,7 @@ function M.start()
         ark.ui.set_pos(gc_bg, btn_x, hud_cy + 22.0)
         ark.ui.size_sprite(gc_bg, btn_w, btn_h)
         if ark.ui.set_node_id then ark.ui.set_node_id(gc_bg, "ark:perf-monitor/purge-tex") end
-        local gc_lbl = ark.ui.create_label(overlay, "清理纹理", 0.46, 16)
+        local gc_lbl = common.create_label(overlay, "清理纹理", 0.46, 16)
         if gc_lbl ~= 0 then
             ark.ui.set_anchor(gc_lbl, 0.5, 0.5)
             ark.ui.set_pos(gc_lbl, btn_x, hud_cy + 22.0)
@@ -259,7 +259,7 @@ function M.start()
         ark.ui.set_pos(close_bg, btn_x, hud_cy - 22.0)
         ark.ui.size_sprite(close_bg, btn_w, btn_h)
         if ark.ui.set_node_id then ark.ui.set_node_id(close_bg, "ark:perf-monitor/close") end
-        local close_lbl = ark.ui.create_label(overlay, "关闭", 0.48, 16)
+        local close_lbl = common.create_label(overlay, "关闭", 0.48, 16)
         if close_lbl ~= 0 then
             ark.ui.set_anchor(close_lbl, 0.5, 0.5)
             ark.ui.set_pos(close_lbl, btn_x, hud_cy - 22.0)

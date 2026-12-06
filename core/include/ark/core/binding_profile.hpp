@@ -42,6 +42,7 @@ struct BindingCodePatchSite {
 struct BindingCodePatchEntry {
     bool disabled = false;
     std::vector<BindingCodePatchSite> sites;
+    bool safe_mode_required = false;
 };
 
 /**

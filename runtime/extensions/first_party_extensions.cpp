@@ -64,7 +64,7 @@ void configure_first_party_extensions(RuntimeHostConfig& config) {
         if (!entry.json_data || entry.json_size == 0) continue;
 
         const std::string_view grp(entry.extension_group);
-        const bool selected =
+        const bool group_selected =
 #if ARK_EXT_PRESENTATION
             (grp == "presentation") ||
 #endif
@@ -75,13 +75,13 @@ void configure_first_party_extensions(RuntimeHostConfig& config) {
             (grp == "ops") ||
 #endif
             false;
-        if (!selected) continue;
-
         std::string err;
         const std::string_view json_view(reinterpret_cast<const char*>(entry.json_data), entry.json_size);
-        if (auto parsed = ModScanner::parse_manifest_json(json_view, "", &err);
-            parsed && parsed->enabled) {
-            config.first_party_extensions.push_back(std::move(parsed->manifest));
+        if (auto parsed = ModScanner::parse_manifest_json(json_view, "", &err); parsed && parsed->enabled) {
+            const bool selected = group_selected || parsed->manifest.safe_mode_required;
+            if (selected) {
+                config.first_party_extensions.push_back(std::move(parsed->manifest));
+            }
         }
     }
 }

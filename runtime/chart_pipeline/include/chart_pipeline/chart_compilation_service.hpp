@@ -414,6 +414,14 @@ private:
     std::atomic<bool> has_directives_{false};
     std::atomic<bool> has_note_parsers_{false};
     std::atomic<bool> has_aff_preprocessors_{false};
+    std::atomic<bool> has_timinggroup_hooks_{false};
+    std::atomic<bool> has_render_arctap_hooks_{false};
+    std::atomic<bool> has_render_note_effects_{false};
+    std::atomic<bool> has_note_props_{false};
+    std::atomic<bool> has_maya_hidden_{false};
+    std::atomic<bool> has_arctap_scale_x_{false};
+    std::atomic<bool> has_authored_arctap_widths_{false};
+    std::atomic<bool> has_arctap_visual_types_{false};
 
     ArkChartPipelineAPI exported_api_{};
 

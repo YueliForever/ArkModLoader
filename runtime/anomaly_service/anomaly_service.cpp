@@ -14,8 +14,12 @@ namespace ark::runtime {
 namespace {
 
 constexpr std::string_view kHookOwner = "ark:anomaly_service";
-using AnomalyTickFn = void (*)(void* modifier, float dt);
-using AnomalyTriggerFn = void (*)(void* modifier);
+// Verified native ARM64 ABI across Android 7.3.1 / 7.3.1c & iOS 7.3.1:
+//   slot[161] (+0x508): void performSpecialSongUpdate(SpecialScene* this, GameScene* scene)
+//   slot[162] (+0x510): bool performSpecialSongFinish(SpecialScene* this, GameScene* scene, bool is_lost)
+// Returning true from slot[162] tells GameScene::finish to skip proceedToResults().
+using AnomalyTickFn = void (*)(void* modifier, void* game_scene);
+using AnomalyTriggerFn = bool (*)(void* modifier, void* game_scene, bool is_lost);
 
 struct HookedVTableEntry {
     std::string class_name;
@@ -34,6 +38,7 @@ struct AnomalyRuntimeState {
     std::atomic<uint64_t> tick_calls{0};
     std::atomic<uint64_t> trigger_calls{0};
     std::atomic<uint64_t> suppressed_calls{0};
+    std::atomic<bool> has_active_policies{false};
 
     struct PolicyEntry {
         std::string pattern;
@@ -69,7 +74,14 @@ AnomalyPolicy resolve_policy_locked(const AnomalyRuntimeState& st, std::string_v
     return has_substr ? substr_policy : fallback;
 }
 
-void hooked_anomaly_tick(void* modifier, float dt) {
+void refresh_active_policies_flag_locked(AnomalyRuntimeState& st) noexcept {
+    const bool any_non_passthrough = std::any_of(
+        st.policies.begin(), st.policies.end(),
+        [](const AnomalyRuntimeState::PolicyEntry& e) { return e.policy != AnomalyPolicy::Passthrough; });
+    st.has_active_policies.store(any_non_passthrough, std::memory_order_release);
+}
+
+void hooked_anomaly_tick(void* modifier, void* game_scene) {
     auto& st = state();
     st.tick_calls.fetch_add(1, std::memory_order_relaxed);
     if (!modifier) return;
@@ -79,6 +91,9 @@ void hooked_anomaly_tick(void* modifier, float dt) {
     std::string cname;
     AnomalyPolicy pol = AnomalyPolicy::Passthrough;
     AnomalyCallback cb;
+    const bool check_policy =
+        st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
+        st.has_active_policies.load(std::memory_order_acquire);
 
     {
         std::lock_guard lock(st.mutex);
@@ -86,10 +101,12 @@ void hooked_anomaly_tick(void* modifier, float dt) {
         if (it == st.vptr_map.end()) return;
         orig = core::load_chained_next_slot<AnomalyTickFn>(it->second.next_tick);
         if (!orig) orig = it->second.fallback_tick;
-        cname = it->second.class_name;
-        if (st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-            pol = resolve_policy_locked(st, cname);
-            if (pol == AnomalyPolicy::CustomHook) cb = st.custom_cb;
+        if (check_policy) {
+            pol = resolve_policy_locked(st, it->second.class_name);
+            if (pol == AnomalyPolicy::CustomHook) {
+                cname = it->second.class_name;
+                cb = st.custom_cb;
+            }
         }
     }
 
@@ -101,7 +118,7 @@ void hooked_anomaly_tick(void* modifier, float dt) {
         return;
     }
     if (pol == AnomalyPolicy::CustomHook && cb) {
-        if (!cb(cname, st.tick_slot.load(std::memory_order_acquire), modifier, dt)) {
+        if (!cb(cname, st.tick_slot.load(std::memory_order_acquire), modifier, 0.0f)) {
             st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
             if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
                 iso->latch_chart_not_saved("anomaly_custom_suppressed");
@@ -109,30 +126,35 @@ void hooked_anomaly_tick(void* modifier, float dt) {
             return;
         }
     }
-    if (orig) orig(modifier, dt);
+    if (orig) orig(modifier, game_scene);
 }
 
-void hooked_anomaly_trigger(void* modifier) {
+bool hooked_anomaly_trigger(void* modifier, void* game_scene, bool is_lost) {
     auto& st = state();
     st.trigger_calls.fetch_add(1, std::memory_order_relaxed);
-    if (!modifier) return;
+    if (!modifier) return false;
 
     void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTriggerFn orig = nullptr;
     std::string cname;
     AnomalyPolicy pol = AnomalyPolicy::Passthrough;
     AnomalyCallback cb;
+    const bool check_policy =
+        st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
+        st.has_active_policies.load(std::memory_order_acquire);
 
     {
         std::lock_guard lock(st.mutex);
         auto it = st.vptr_map.find(vptr);
-        if (it == st.vptr_map.end()) return;
+        if (it == st.vptr_map.end()) return false;
         orig = core::load_chained_next_slot<AnomalyTriggerFn>(it->second.next_trigger);
         if (!orig) orig = it->second.fallback_trigger;
-        cname = it->second.class_name;
-        if (st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-            pol = resolve_policy_locked(st, cname);
-            if (pol == AnomalyPolicy::CustomHook) cb = st.custom_cb;
+        if (check_policy) {
+            pol = resolve_policy_locked(st, it->second.class_name);
+            if (pol == AnomalyPolicy::CustomHook) {
+                cname = it->second.class_name;
+                cb = st.custom_cb;
+            }
         }
     }
 
@@ -141,7 +163,8 @@ void hooked_anomaly_trigger(void* modifier) {
         if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
             iso->latch_chart_not_saved("anomaly_trigger_suppressed");
         }
-        return;
+        // Return false so GameScene::finish proceeds normally to proceedToResults().
+        return false;
     }
     if (pol == AnomalyPolicy::CustomHook && cb) {
         if (!cb(cname, st.trigger_slot.load(std::memory_order_acquire), modifier, 0.0f)) {
@@ -149,10 +172,10 @@ void hooked_anomaly_trigger(void* modifier) {
             if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
                 iso->latch_chart_not_saved("anomaly_trigger_custom_suppressed");
             }
-            return;
+            return false;
         }
     }
-    if (orig) orig(modifier);
+    return orig ? orig(modifier, game_scene, is_lost) : false;
 }
 
 } // namespace
@@ -279,11 +302,13 @@ void AnomalyHookService::set_policy(std::string pattern, AnomalyPolicy policy, s
     for (auto& entry : state().policies) {
         if (entry.pattern == pattern && entry.owner_mod_id == owner_mod_id) {
             entry.policy = policy;
+            refresh_active_policies_flag_locked(state());
             return;
         }
     }
     state().policies.push_back(AnomalyRuntimeState::PolicyEntry{
         std::move(pattern), policy, std::move(owner_mod_id)});
+    refresh_active_policies_flag_locked(state());
 }
 
 size_t AnomalyHookService::unregister_mod(std::string_view owner_mod_id) {
@@ -295,12 +320,14 @@ size_t AnomalyHookService::unregister_mod(std::string_view owner_mod_id) {
         std::remove_if(vec.begin(), vec.end(),
                        [&](const AnomalyRuntimeState::PolicyEntry& e) { return e.owner_mod_id == owner_mod_id; }),
         vec.end());
+    refresh_active_policies_flag_locked(state());
     return before - vec.size();
 }
 
 void AnomalyHookService::clear_policies() {
     std::lock_guard lock(state().mutex);
     state().policies.clear();
+    refresh_active_policies_flag_locked(state());
 }
 
 void AnomalyHookService::set_custom_callback(AnomalyCallback cb) {

@@ -17,6 +17,7 @@ namespace ark::runtime {
 using NoteJudgedListener = std::function<void(int judge_type, int early_late, const GameplayTelemetry&)>;
 using NoteJudgedDetailListener = std::function<void(const NoteJudgedEvent&, const GameplayTelemetry&)>;
 using FrameTickListener = std::function<void(float dt)>;
+using GameFinishListener = std::function<void(void* game_scene, bool is_early_or_lost)>;
 
 // GameScene frame, pause and note judgement telemetry, with native pause/finish controls.
 class GameplayTelemetryService : public ITelemetryPort {
@@ -57,6 +58,7 @@ public:
     uint64_t add_note_judged_detail_listener(NoteJudgedDetailListener listener);
     void remove_note_judged_listener(uint64_t id);
     void set_frame_tick_listener(FrameTickListener listener);
+    void set_finish_listener(GameFinishListener listener) override;
 
     [[nodiscard]] bool installed() const noexcept { return installed_; }
 

@@ -559,6 +559,7 @@ void test_manifest_v2_and_permission_consent() {
             "loader_api": "^1.2.0",
             "abi_min": "2.0",
             "extension_group": "play",
+            "safe_mode_required": true,
             "entry_script": "libdemo_ext.so",
             "permissions": ["hud_overlay"],
             "depends": ["ark.modes"],
@@ -571,6 +572,7 @@ void test_manifest_v2_and_permission_consent() {
         ARK_CHECK(good_v3->manifest.asset_root.empty());
         ARK_CHECK(good_v3->manifest.abi_min == "2.0");
         ARK_CHECK(good_v3->manifest.abi_min_packed == ARK_API_MAKE_VERSION(2u, 0u));
+        ARK_CHECK(good_v3->manifest.safe_mode_required);
         ARK_CHECK(good_v3->manifest.dependencies.size() == 1u && good_v3->manifest.dependencies[0].id == "ark.modes");
         ARK_CHECK(good_v3->manifest.required_binding_keys.size() == 2u);
         ARK_CHECK(good_v3->manifest.provided_capabilities.size() == 1u &&
@@ -584,6 +586,10 @@ void test_manifest_v2_and_permission_consent() {
             R"({"manifest_version": 3, "id": "bad.self", "version": "1.0.0", "depends": ["bad.self"]})", "/tmp/bad", &err).has_value());
         ARK_CHECK(!ModScanner::parse_manifest_json(
             R"({"manifest_version": 3, "id": "bad.cap", "version": "1.0.0", "provided_capabilities": ["BadCap"]})", "/tmp/bad", &err).has_value());
+
+        auto bad_safe_mode = ModScanner::parse_manifest_json(
+            R"({"manifest_version": 3, "id": "bad.safe_mode", "safe_mode_required": "true"})", "/tmp/bad", &err);
+        ARK_CHECK(!bad_safe_mode.has_value());
 
         auto bad_api = ModScanner::parse_manifest_json(
             R"({"manifest_version": 2, "id": "bad.a", "version": "1.0.0", "loader_api": "invalid"})", "/tmp/bad", &err);

@@ -1365,12 +1365,12 @@ bool StandalonePartnersExtension::trigger_cutin(std::string_view image_path,
         const std::string sfx(sfx_path);
         (void)services_->audio_play_sfx_file(sfx.c_str(), false, 1.0f);
     }
-    if (!ui_tree_ || !gameplay_) return true;
+    if (!ui_tree_ || !gameplay_) return false;
 
     const uint64_t ui_layer = gameplay_->get_ui_layer_handle ? gameplay_->get_ui_layer_handle() : kInvalidNodeHandle;
     const uint64_t scene_h = gameplay_->get_scene_handle ? gameplay_->get_scene_handle() : kInvalidNodeHandle;
     const uint64_t parent = (ui_layer != kInvalidNodeHandle) ? ui_layer : scene_h;
-    if (parent == kInvalidNodeHandle) return true;
+    if (parent == kInvalidNodeHandle) return false;
 
     clear_cutin_nodes();
     ArkUiVisibleRect vis{0.0f, 0.0f, 1280.0f, 720.0f};
@@ -1403,9 +1403,24 @@ bool StandalonePartnersExtension::trigger_cutin(std::string_view image_path,
 
     if (!caption_utf8.empty() && ui_tree_->create_label && ui_tree_->set_handle_position) {
         const std::string cap(caption_utf8);
-        const uint64_t lbl = ui_tree_->create_label("__ark.partner_cutin", parent, cap.c_str(), 1.35f, 952);
+        constexpr float kBaseScale = 1.0f;
+        const uint64_t lbl = ui_tree_->create_label("__ark.partner_cutin", parent, cap.c_str(), kBaseScale, 952);
         if (lbl != kInvalidNodeHandle) {
-            (void)ui_tree_->set_handle_position(lbl, cx + 40.0f, cy);
+            if (ui_tree_->set_handle_anchor) (void)ui_tree_->set_handle_anchor(lbl, 0.5f, 0.5f);
+            const float max_w = std::max(240.0f, vis.width * 0.52f);
+            if (ui_tree_->raw_node_of && ui_tree_->inspect_node && ui_tree_->set_handle_scale) {
+                if (void* raw = ui_tree_->raw_node_of(lbl)) {
+                    ArkUiNodeInfo info{};
+                    if (ui_tree_->inspect_node(raw, &info) && info.width > 1.0f) {
+                        const float rendered_w = info.width * kBaseScale;
+                        if (rendered_w > max_w) {
+                            const float s = kBaseScale * (max_w / rendered_w);
+                            (void)ui_tree_->set_handle_scale(lbl, s, s);
+                        }
+                    }
+                }
+            }
+            (void)ui_tree_->set_handle_position(lbl, cx + vis.width * 0.14f, cy);
             created.push_back(lbl);
             if (ui_tree_->fx_fade) (void)ui_tree_->fx_fade(lbl, 255, 0, dur, kEaseInCubic);
         }

@@ -17,6 +17,17 @@
     "ChartCompile::arc_material",
     "ChartCompile::arctap_position",
     "Song::getAffPath",
+    "CommunityMode::getSongDownloadStatus",
+    "CommunityMode::getSongVisibility",
+    "CommunityMode::getSongVideoPath",
+    "CommunityMode::isDifficultyPlayable",
+    "CommunityMode::isDifficultyHidden",
+    "CommunityMode::isWorldUnlocked",
+    "CommunityMode::isSongWorldUnlocked",
+    "CommunityMode::isUnlockSatisfied",
+    "CommunityMode::isBeyondAvailable",
+    "CommunityMode::setOwnedCharacters",
+    "CommunityMode::initCharacter",
     "Song::getJacketPath",
     "Song::getAudioPath",
     "Song::getDifficulty",
@@ -73,7 +84,9 @@
     "ChartCompile.authored_arctap_gate",
     "ChartCompile.camera_control_gate",
     "ChartCompile.scenecontrol_gate",
-    "StoryProgress.hide_locked_entries"
+    "StoryProgress.hide_locked_entries",
+    "CommunityMode.resource_integrity_check",
+    "CommunityMode.offline_partner_ui"
   ],
   "immediates": {
     "NativeMenuOffsets.AutoCalAudioIdxWordRva": "movz_w",

@@ -52,6 +52,7 @@ struct TelemetryHookState {
     };
     std::vector<Sub> judge_subs;
     FrameTickListener tick_cb;
+    GameFinishListener finish_cb;
     uint64_t next_sub_id = 1;
 };
 
@@ -309,6 +310,12 @@ void hooked_game_scene_finish(void* game_scene, bool is_early_or_lost) {
     if (auto orig = core::load_chained_next<GameFinishFn>(st.next_finish)) {
         orig(game_scene, is_early_or_lost);
     }
+    GameFinishListener cb;
+    {
+        std::lock_guard lock(st.mutex);
+        cb = st.finish_cb;
+    }
+    if (cb) cb(game_scene, is_early_or_lost);
 }
 
 } // namespace
@@ -590,6 +597,11 @@ void GameplayTelemetryService::remove_note_judged_listener(uint64_t id) {
 void GameplayTelemetryService::set_frame_tick_listener(FrameTickListener listener) {
     std::lock_guard lock(state().mutex);
     state().tick_cb = std::move(listener);
+}
+
+void GameplayTelemetryService::set_finish_listener(GameFinishListener listener) {
+    std::lock_guard lock(state().mutex);
+    state().finish_cb = std::move(listener);
 }
 
 } // namespace ark::runtime

@@ -89,6 +89,15 @@
       "default": 0,
       "order": 60
     },
+    "note_skin": {
+      "type": "enum",
+      "title": "音符按键皮肤",
+      "description": "单独开关 Gemini 主题的地面/长条 Note 按键贴图（关闭恢复原版按键）",
+      "category": "gemini_theme",
+      "options": ["开启", "关闭"],
+      "default": 0,
+      "order": 65
+    },
     "song_commentary": {
       "type": "enum",
       "title": "选歌界面哈基米实时锐评",

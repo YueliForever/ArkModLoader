@@ -186,8 +186,9 @@ int lua_play_on_result(lua_State* L) {
 int lua_results_get_last_run(lua_State* L) {
     auto* host = get_host(L);
     std::optional<CompletedRunRecord> run;
-    if (host && host->service<IHistoryPort>()) run = host->service<IHistoryPort>()->last_completed_run();
-    if (!run && host && host->service<SongSelectService>()) run = host->service<SongSelectService>()->last_completed_run();
+    // Prefer SongSelectService so active ResultsScene native ResultData takes precedence over stale history.
+    if (host && host->service<SongSelectService>()) run = host->service<SongSelectService>()->last_completed_run();
+    if (!run && host && host->service<IHistoryPort>()) run = host->service<IHistoryPort>()->last_completed_run();
     if (run) {
         push_completed_run_table(L, *run);
         return 1;

@@ -34,6 +34,8 @@ from typing import Any, Dict, List, Optional, Tuple
 zipfile.ZIP64_LIMIT = 0xFFFFFFFE
 
 APK_BUNDLED_PROFILES_DIR = "assets/ark_profiles"
+APK_SELECTED_PROFILE = f"{APK_BUNDLED_PROFILES_DIR}/00-selected.profile.json"
+APK_UPDATER_SETTINGS = "assets/ark_updater/client-config.json"
 GAME_SO_ARCNAME = "lib/arm64-v8a/libcocos2dcpp.so"
 FMOD_PROVIDER_ARCNAME = "lib/arm64-v8a/libfmodProvider.so"
 
@@ -43,7 +45,10 @@ for _p in (str(_PATCHER_DIR), str(_TOOLS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from android_branding import ICON_PATH, icon_resource_paths, read_icon, replace_icon_paths, set_label  # noqa: E402
 from android_manifest import (  # noqa: E402
+    BOOTSTRAP_PROVIDER,
+    MANAGE_EXTERNAL_STORAGE,
     REQUEST_INSTALL_PACKAGES,
     AxmlDocument,
     inspect_manifest_bytes,
@@ -146,7 +151,8 @@ def verify_loader_so(loader_so: Path, verbose: bool = True) -> bool:
         print("[WARN] llvm-readelf not found; skipping ELF header verification")
         return True
 
-    out = subprocess.check_output([str(readelf), "-h", "-l", "--dyn-syms", str(loader_so)], text=True)
+    out = subprocess.check_output([str(readelf), "-h", "-l", "--dyn-syms", str(loader_so)],
+                                  text=True, creationflags=android_tool_creationflags())
     is_aarch64 = "AArch64" in out
     load_aligns = re.findall(r"^\s*LOAD\s+.*\s+(0x[0-9a-fA-F]+)\s*$", out, flags=re.MULTILINE)
     all_16k = bool(load_aligns) and all(int(a, 16) >= 0x4000 for a in load_aligns)
@@ -412,7 +418,7 @@ def cmd_inspect(apk_path: Path) -> int:
             prof_status = f"matched {matched.name}" if matched else "UNKNOWN (use --auto-adapt)"
             print(f"Game Build-ID       : {game_bid} ({prof_status})")
         print(f"Self-Update Perm    : {'present' if has_install_perm else 'absent'} ({REQUEST_INSTALL_PACKAGES})")
-        print(f"DEX Bootstrap       : {bs_dex if bs_dex else 'MISSING (libarkloader.so will NOT load!)'}")
+        print(f"DEX Bootstrap       : {bs_dex or 'missing (patch will install a provider)'}")
         print(f"ArkPlatformBridge   : {br_dex if br_dex else 'absent'}")
         if bundled_profiles:
             print(f"Bundled Profiles    : {bundled_profiles}")
@@ -457,8 +463,62 @@ def find_android_jar() -> Optional[Path]:
     return candidates[0][1]
 
 
+def java_tool(tool: str) -> Optional[str]:
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        candidate = Path(java_home) / "bin" / (f"{tool}.exe" if os.name == "nt" else tool)
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which(tool)
+
+
+def build_tool_command(tool: Path) -> list[str]:
+    jar = tool.parent / "lib" / f"{tool.stem}.jar"
+    java = java_tool("java")
+    if java and jar.is_file():
+        if tool.stem == "d8":
+            return [java, "-cp", str(jar), "com.android.tools.r8.D8"]
+        return [java, "-jar", str(jar)]
+    return [str(tool)]
+
+
+def android_tool_creationflags() -> int:
+    return subprocess.CREATE_NO_WINDOW if os.name == "nt" and getattr(sys, "frozen", False) else 0
+
+
+def run_android_tool(command: list, *, env: Optional[dict[str, str]] = None,
+                     input_text: Optional[str] = None) -> None:
+    if getattr(sys, "frozen", False):
+        result = subprocess.run(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                input=input_text, text=True, errors="replace", creationflags=android_tool_creationflags())
+        if result.stdout:
+            print(result.stdout, end="")
+        result.check_returncode()
+    else:
+        subprocess.run(command, env=env, input=input_text, text=True, check=True)
+
+
+def validate_bridge_dex(path: Path, needs_updater: bool) -> None:
+    raw = path.read_bytes()
+    if not raw.startswith(b"dex\n") or b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" not in raw:
+        raise ValueError("DEX 中缺少 ArkPlatformBridge。")
+    if needs_updater and b"Lorg/arkmodloader/bridge/ArkApkUpdater;" not in raw:
+        raise ValueError("所选 DEX 缺少 ArkApkUpdater。请选择支持社区更新的 DEX 或启用本地编译。")
+
+
 def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updater: bool = False) -> bool:
-    javac = shutil.which("javac")
+    if not java_source.is_file():
+        print(f"[ERROR] Platform bridge Java source not found: {java_source}", file=sys.stderr)
+        return False
+    java_sources = sorted(p for p in java_source.parent.glob("*.java")
+                          if include_updater or p.name != "ArkApkUpdater.java")
+    if java_source not in java_sources:
+        java_sources.append(java_source)
+    return build_java_dex(java_sources, out_dex)
+
+
+def build_java_dex(java_sources: List[Path], out_dex: Path) -> bool:
+    javac = java_tool("javac")
     d8 = find_build_tool("d8")
     android_jar = find_android_jar()
     if not javac or not d8 or not android_jar:
@@ -467,26 +527,13 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updat
             file=sys.stderr,
         )
         return False
-    if not java_source.is_file():
-        print(f"[ERROR] Platform bridge Java source not found: {java_source}", file=sys.stderr)
-        return False
-
-    with tempfile.TemporaryDirectory(prefix="arkbridge_dex_") as tmp_str:
+    with tempfile.TemporaryDirectory(prefix="ark_java_dex_") as tmp_str:
         tmp = Path(tmp_str)
         classes_dir = tmp / "classes"
         dex_dir = tmp / "dex"
         classes_dir.mkdir()
         dex_dir.mkdir()
-        if include_updater:
-            java_sources = sorted(str(p) for p in java_source.parent.glob("*.java"))
-        else:
-            java_sources = sorted(
-                str(p) for p in java_source.parent.glob("*.java")
-                if p.name != "ArkApkUpdater.java"
-            )
-        if str(java_source) not in java_sources:
-            java_sources.append(str(java_source))
-        subprocess.run(
+        run_android_tool(
             [
                 javac,
                 "-encoding",
@@ -501,15 +548,14 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updat
                 str(classes_dir),
                 *java_sources,
             ],
-            check=True,
         )
         class_files = [str(p) for p in classes_dir.rglob("*.class")]
         if not class_files:
             print("[ERROR] javac produced no .class files", file=sys.stderr)
             return False
-        subprocess.run(
+        run_android_tool(
             [
-                str(d8),
+                *build_tool_command(d8),
                 "--min-api",
                 "24",
                 "--lib",
@@ -518,7 +564,6 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updat
                 str(dex_dir),
                 *class_files,
             ],
-            check=True,
         )
         built_dex = dex_dir / "classes.dex"
         if not built_dex.is_file():
@@ -526,7 +571,7 @@ def build_platform_bridge_dex(java_source: Path, out_dex: Path, *, include_updat
             return False
         out_dex.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built_dex, out_dex)
-        print(f"[DEX] Built ArkPlatformBridge DEX: {out_dex} ({out_dex.stat().st_size:,} B)")
+        print(f"[DEX] Built {out_dex.name} ({out_dex.stat().st_size:,} B)")
     return True
 
 
@@ -602,11 +647,11 @@ def ensure_debug_keystore(keystore_path: Path) -> Tuple[Path, str, str]:
     storepass = "arkmodloader"
     if keystore_path.is_file():
         return keystore_path, alias, storepass
-    keytool = shutil.which("keytool")
+    keytool = java_tool("keytool")
     if not keytool:
         raise RuntimeError("keytool not found in PATH; install JDK or provide --keystore")
     keystore_path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
+    run_android_tool(
         [
             keytool,
             "-genkeypair",
@@ -628,9 +673,27 @@ def ensure_debug_keystore(keystore_path: Path) -> Tuple[Path, str, str]:
             "-dname",
             "CN=ArkModLoader Dev,O=ArkModLoader,C=US",
         ],
-        check=True,
     )
     return keystore_path, alias, storepass
+
+
+def sign_android_apk(apksigner: Path, aligned: Path, out: Path, keystore: Optional[Path],
+                     alias: str, password: str, debug_keystore: Path, *, v4: Optional[bool] = None) -> None:
+    if keystore is None:
+        keystore, alias, password = ensure_debug_keystore(debug_keystore)
+    signer = build_tool_command(apksigner)
+    sign_options = [] if v4 is None else ["--v4-signing-enabled", str(v4).lower()]
+    password_ref = "env:ARK_PATCHER_KEYSTORE_PASSWORD"
+    run_android_tool(
+        [*signer, "sign", *sign_options, "--ks", str(keystore), "--ks-key-alias", alias,
+         "--ks-pass", password_ref, "--key-pass", password_ref, "--out", str(out), str(aligned)],
+        env={**os.environ, "ARK_PATCHER_KEYSTORE_PASSWORD": password},
+    )
+    run_android_tool([*signer, "verify", "--print-certs", str(out)])
+
+
+def is_apk_asset(path: str) -> bool:
+    return path == "assets" or path.startswith("assets/")
 
 
 def repackage_apk_zip(
@@ -640,12 +703,22 @@ def repackage_apk_zip(
     *,
     extra_bytes_map: Optional[Dict[str, bytes]] = None,
     bridge_dex: Optional[Path] = None,
+    bootstrap_dex: Optional[Path] = None,
+    ensure_bootstrap_provider: bool = False,
     package_name: Optional[str] = None,
     keep_package_name: bool = False,
     effective_install_perm: bool = False,
+    app_label: str = "",
+    icon_paths: Optional[set[str]] = None,
+    strip_assets: bool = False,
+    ensure_external_resource_permission: bool = False,
 ) -> None:
     """Repackage an APK archive in pure Python, injecting native libs, DEX, and adapted profiles."""
     extra_bytes = extra_bytes_map or {}
+    if strip_assets:
+        inject_map = {path: file for path, file in inject_map.items() if not is_apk_asset(path)}
+        extra_bytes = {path: data for path, data in extra_bytes.items() if not is_apk_asset(path)}
+        print("[ASSETS] Omitting the entire APK assets/ tree")
     out_unsigned_apk.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(out_unsigned_apk, "w", allowZip64=True) as zout:
         replace_dex_name = None
@@ -667,7 +740,11 @@ def repackage_apk_zip(
                 keep_package=keep_package_name,
                 ensure_install_permission=effective_install_perm,
                 ensure_mod_intent_filters=(bridge_dex is not None),
+                ensure_bootstrap_provider=ensure_bootstrap_provider,
+                ensure_external_resource_permission=ensure_external_resource_permission,
             )
+            if app_label:
+                new_manifest = set_label(new_manifest, app_label)
             if rename_changes > 0 or perm_injected or new_manifest != raw_manifest:
                 patched_manifest = new_manifest
             if old_pkg != final_pkg:
@@ -678,8 +755,15 @@ def repackage_apk_zip(
                 print(f"[PERM] Injected {REQUEST_INSTALL_PACKAGES} into AndroidManifest.xml (ark.updater enabled)")
             elif not effective_install_perm:
                 print(f"[PERM] Skipped {REQUEST_INSTALL_PACKAGES} injection (libark_updater_ext.so not bundled)")
+            if ensure_external_resource_permission:
+                print(f"[PERM] Declared {MANAGE_EXTERNAL_STORAGE}; enable All files access in Android settings")
+
+        if (ensure_bootstrap_provider or ensure_external_resource_permission) and "AndroidManifest.xml" not in zin.namelist():
+            raise ValueError("APK is missing AndroidManifest.xml")
 
         for item in zin.infolist():
+            if strip_assets and is_apk_asset(item.filename):
+                continue
             if item.filename.startswith("META-INF/") and (
                 item.filename.endswith((".SF", ".RSA", ".DSA", ".EC")) or item.filename == "META-INF/MANIFEST.MF"
             ):
@@ -694,8 +778,13 @@ def repackage_apk_zip(
                 zi.external_attr = item.external_attr
                 zout.writestr(zi, patched_manifest)
                 continue
-            if item.filename == "resources.arsc" and old_pkg and final_pkg and old_pkg != final_pkg:
-                arsc_bytes, arsc_changes = rewrite_arsc_package_name(zin.read(item.filename), old_pkg, final_pkg)
+            if item.filename == "resources.arsc" and (icon_paths or (old_pkg and final_pkg and old_pkg != final_pkg)):
+                arsc_bytes = zin.read(item.filename)
+                arsc_changes = 0
+                if old_pkg and final_pkg and old_pkg != final_pkg:
+                    arsc_bytes, arsc_changes = rewrite_arsc_package_name(arsc_bytes, old_pkg, final_pkg)
+                if icon_paths:
+                    arsc_bytes = replace_icon_paths(arsc_bytes, icon_paths)
                 if arsc_changes:
                     print(f"[ARSC] Updated resources.arsc package table: {old_pkg} -> {final_pkg}")
                 zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
@@ -745,19 +834,20 @@ def repackage_apk_zip(
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = (0o100644 << 16)
             zout.writestr(zi, raw_bytes)
-            print(f"[INJECT] {arc_name} <- auto-adapted profile ({len(raw_bytes):,} B)")
+            print(f"[INJECT] {arc_name} ({len(raw_bytes):,} B)")
 
-        if bridge_dex is not None:
-            if replace_dex_name:
-                dex_arc = replace_dex_name
-            else:
-                existing_names = {item.filename for item in zin.infolist()}
-                dex_idx = 2
-                while f"classes{dex_idx}.dex" in existing_names:
-                    dex_idx += 1
+        existing_names = set(zin.namelist())
+        for dex, replacement in ((bridge_dex, replace_dex_name), (bootstrap_dex, None)):
+            if dex is None:
+                continue
+            dex_arc = replacement or "classes.dex"
+            dex_idx = 2
+            while replacement is None and dex_arc in existing_names:
                 dex_arc = f"classes{dex_idx}.dex"
-            zout.write(bridge_dex, arcname=dex_arc, compress_type=zipfile.ZIP_STORED)
-            print(f"[INJECT] {dex_arc} <- {bridge_dex}")
+                dex_idx += 1
+            existing_names.add(dex_arc)
+            zout.write(dex, arcname=dex_arc, compress_type=zipfile.ZIP_STORED)
+            print(f"[INJECT] {dex_arc} <- {dex}")
 
 
 def cmd_patch(
@@ -777,7 +867,15 @@ def cmd_patch(
     base_profile_path: Optional[Path] = None,
     base_binary_path: Optional[Path] = None,
     profiles_dir: Optional[Path] = None,
-    aot_bridge: str = "auto",
+    aot_bridge: Optional[str] = None,
+    profile_path: Optional[Path] = None,
+    debug_keystore_path: Path = Path("build/debug.keystore"),
+    v4_signing: Optional[bool] = None,
+    updater_config: Optional[bytes] = None,
+    app_label: str = "",
+    app_icon: Optional[Path] = None,
+    strip_assets: bool = False,
+    ensure_external_resource_permission: Optional[bool] = None,
 ) -> int:
     zipalign = find_build_tool("zipalign")
     apksigner = find_build_tool("apksigner")
@@ -798,20 +896,26 @@ def cmd_patch(
         return 1
 
     with zipfile.ZipFile(apk_path, "r") as zcheck:
+        game_bid = _inspect_apk_game_build_id(zcheck) if profile_path else ""
         bs_dex, _ = inspect_dex_bootstrap(zcheck)
-    if bs_dex is None:
-        msg = (
-            f"Input APK '{apk_path}' has NO arkloader DEX bootstrap "
-            "(AppActivity.<clinit> or ArkLoaderInitProvider). "
-            "Injecting libarkloader.so without a DEX bootstrap produces a silently unmodded APK!"
-        )
-        if not allow_unbootstrapped:
-            print(f"[ERROR] {msg}", file=sys.stderr)
-            print("[HINT] Use a pre-bootstrapped base APK, apply `bootstrap-smali`, or pass --allow-unbootstrapped.", file=sys.stderr)
-            return 1
-        print(f"[WARN] {msg} (--allow-unbootstrapped set)", file=sys.stderr)
-    else:
+        provider_dex = next((name for name in zcheck.namelist()
+                             if re.fullmatch(r"classes\d*\.dex", name)
+                             and f"L{BOOTSTRAP_PROVIDER.replace('.', '/')};".encode() in zcheck.read(name)), None
+                            ) if bs_dex else None
+        icon_paths = None
+        if app_icon is not None:
+            aapt2 = find_build_tool("aapt2")
+            if not aapt2 or "resources.arsc" not in zcheck.namelist():
+                raise ValueError("替换图标需要 aapt2 和 APK 资源表。")
+            dump = subprocess.check_output([str(aapt2), "dump", "resources", str(apk_path)],
+                                           encoding="utf-8", errors="replace", creationflags=android_tool_creationflags())
+            icon_paths = icon_resource_paths(zcheck.read("AndroidManifest.xml"), dump, zcheck.read)
+    ensure_provider = provider_dex is not None or (bs_dex is None and not allow_unbootstrapped)
+    aot_bridge = aot_bridge or "auto"
+    if bs_dex is not None:
         print(f"[CHECK] Verified DEX bootstrap in {bs_dex}")
+    elif not ensure_provider:
+        print("[WARN] APK has no arkloader DEX bootstrap (--allow-unbootstrapped set)", file=sys.stderr)
 
     inject_map = {f"lib/arm64-v8a/{loader_so.name}": loader_so}
     for mod_so in extra_mods:
@@ -821,23 +925,52 @@ def cmd_patch(
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
 
     extra_bytes_map: Dict[str, bytes] = {}
-    prof_arc, prof_bytes, profile_info = prepare_apk_auto_adapt(
-        apk_path,
-        auto_adapt=auto_adapt,
-        base_profile_path=base_profile_path,
-        base_binary_path=base_binary_path,
-        profiles_dir=profiles_dir,
-    )
+    if app_icon is not None:
+        extra_bytes_map[ICON_PATH] = read_icon(app_icon)
+    if updater_config is not None:
+        extra_bytes_map[APK_UPDATER_SETTINGS] = updater_config
+    if profile_path is not None:
+        prof_bytes = profile_path.read_bytes()
+        profile = json.loads(prof_bytes)
+        if (not isinstance(profile, dict) or profile.get("schema_version") not in (2, 3)
+                or profile.get("platform") != "android-arm64" or profile.get("arch") != "arm64-v8a"
+                or "review_required" in profile or not game_bid
+                or str(profile.get("build_id", "")).lower() != game_bid
+                or len(prof_bytes) > 4 * 1024 * 1024):
+            print("[ERROR] Selected profile does not match this APK's Android ARM64 Build ID", file=sys.stderr)
+            return 1
+        prof_arc, profile_info = APK_SELECTED_PROFILE, {}
+    else:
+        prof_arc, prof_bytes, profile_info = prepare_apk_auto_adapt(
+            apk_path,
+            auto_adapt=auto_adapt,
+            base_profile_path=base_profile_path,
+            base_binary_path=base_binary_path,
+            profiles_dir=profiles_dir,
+        )
     if prof_arc is not None and prof_bytes is not None:
         extra_bytes_map[prof_arc] = prof_bytes
 
     has_updater_ext = any(m.name == "libark_updater_ext.so" for m in extra_mods)
     effective_install_perm = has_updater_ext if ensure_install_permission is None else bool(ensure_install_permission)
+    if ensure_external_resource_permission is None:
+        ensure_external_resource_permission = bool(strip_assets)
 
     with tempfile.TemporaryDirectory(prefix="arkpatcher_") as tmp_str:
         tmp = Path(tmp_str)
         unsigned_apk = tmp / "unsigned.apk"
         aligned_apk = tmp / "aligned.apk"
+        bootstrap_dex = None
+        try:
+            if ensure_provider and provider_dex is None:
+                java_source = tmp / "ArkLoaderInitProvider.java"
+                java_source.write_text(JAVA_INIT_PROVIDER, encoding="utf-8")
+                bootstrap_dex = tmp / "ark_bootstrap.dex"
+                if not build_java_dex([java_source], bootstrap_dex):
+                    return 1
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(f"[ERROR] APK bootstrap packaging failed: {exc}", file=sys.stderr)
+            return 1
         if aot_bridge != "off":
             try:
                 if prof_bytes is not None:
@@ -878,38 +1011,22 @@ def cmd_patch(
             inject_map,
             extra_bytes_map=extra_bytes_map,
             bridge_dex=bridge_dex,
+            bootstrap_dex=bootstrap_dex,
+            ensure_bootstrap_provider=ensure_provider,
             package_name=package_name,
             keep_package_name=keep_package_name,
             effective_install_perm=effective_install_perm,
+            app_label=app_label,
+            icon_paths=icon_paths,
+            strip_assets=strip_assets,
+            ensure_external_resource_permission=ensure_external_resource_permission,
         )
 
-        subprocess.run([str(zipalign), "-f", "-P", "16", "4", str(unsigned_apk), str(aligned_apk)], check=True)
-
-        if keystore is None:
-            ks_path, ks_alias, ks_pass = ensure_debug_keystore(Path("build/debug.keystore"))
-        else:
-            ks_path = keystore
+        run_android_tool([str(zipalign), "-f", "-P", "16", "4", str(unsigned_apk), str(aligned_apk)])
 
         out_apk.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [
-                str(apksigner),
-                "sign",
-                "--ks",
-                str(ks_path),
-                "--ks-key-alias",
-                ks_alias,
-                "--ks-pass",
-                f"pass:{ks_pass}",
-                "--key-pass",
-                f"pass:{ks_pass}",
-                "--out",
-                str(out_apk),
-                str(aligned_apk),
-            ],
-            check=True,
-        )
-        subprocess.run([str(apksigner), "verify", "--print-certs", str(out_apk)], check=True)
+        sign_android_apk(apksigner, aligned_apk, out_apk, keystore, ks_alias, ks_pass,
+                         debug_keystore_path, v4=v4_signing)
         print(f"[DONE] Signed patched APK written to: {out_apk}")
     return 0
 
@@ -966,7 +1083,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pat.add_argument("--alias", default="arkdebug", help="Keystore alias")
     p_pat.add_argument("--pass", dest="ks_pass", default="arkmodloader", help="Keystore password")
     p_pat.add_argument("--allow-unbootstrapped", action="store_true",
-                       help="Allow patching an APK whose DEX lacks System.loadLibrary(\"arkloader\")")
+                       help="Skip automatic provider injection when the APK lacks an existing bootstrap")
     p_pat.add_argument("--package-name", default=None,
                        help="Override output Android package name (default: gem.arc.aml / gem.arc.aml.cn)")
     p_pat.add_argument("--keep-package-name", action="store_true",
@@ -977,11 +1094,18 @@ def main(argv: Optional[List[str]] = None) -> int:
                        help="Never inject android.permission.REQUEST_INSTALL_PACKAGES even when libark_updater_ext.so is bundled")
     p_pat.add_argument("--auto-adapt", action="store_true",
                        help="Automatically relocate bindings & bundle assets/ark_profiles/auto-<short_id>.profile.json when game Build-ID is unknown")
-    p_pat.add_argument("--aot-bridge", choices=("auto", "on", "off"), default="auto",
-                       help="Emit Android static bridge when a verified profile is available, or require/disable it")
+    p_pat.add_argument("--aot-bridge", choices=("auto", "on", "off"), default=None,
+                       help="Set the Android static bridge mode (default: auto)")
     p_pat.add_argument("--base-profile", type=Path, default=None, help="Optional baseline profile JSON for --auto-adapt")
     p_pat.add_argument("--base-binary", type=Path, default=None, help="Optional baseline libcocos2dcpp.so for --auto-adapt")
     p_pat.add_argument("--profiles-dir", type=Path, default=None, help="Optional custom directory of reviewed *.profile.json")
+    p_pat.add_argument("--profile", type=Path, help="Bundle an explicit Android profile matching the APK Build ID")
+    p_pat.add_argument("--app-name", default="", help="Set the Android application and launcher label")
+    p_pat.add_argument("--app-icon", type=Path, help="Replace the Android launcher icon with a PNG")
+    p_pat.add_argument("--no-assets", dest="strip_assets", action="store_true",
+                       help="Omit source APK assets while keeping injected Ark configuration")
+    p_pat.add_argument("--external-resource-permission", choices=("auto", "on", "off"), default="auto",
+                       help="Declare Android All files access for external assets (auto: when --no-assets is enabled)")
 
     p_ipa = sub.add_parser("patch-ipa", help="Inject libarkloader.dylib (+ extensions & AOT static bridge) into a decrypted iOS IPA -> unsigned IPA")
     p_ipa.add_argument("--ipa", required=True, type=Path, help="Input decrypted IPA path")
@@ -1081,6 +1205,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             base_binary_path=args.base_binary,
             profiles_dir=args.profiles_dir,
             aot_bridge=args.aot_bridge,
+            profile_path=args.profile,
+            app_label=args.app_name,
+            app_icon=args.app_icon,
+            strip_assets=args.strip_assets,
+            ensure_external_resource_permission={"on": True, "off": False}.get(args.external_resource_permission),
         )
     return 1
 

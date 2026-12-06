@@ -216,7 +216,14 @@ public:
     bool handle_song_owned(const void* song_ptr) const;
     bool handle_favorite_click(void* closure) const;
     void handle_cell_update_post(void* cell, void* song, int32_t rating_class) const;
+    struct ListRow {
+        void* song = nullptr;
+        int32_t rating_class = 0;
+        int32_t reserved = 0;
+    };
+
     void handle_list_update_pre(void* self);
+    bool clamp_list_rows_to_cell_pool(void* self, const void* songs, std::vector<ListRow>& out_rows) const;
     void handle_list_update_post(void* self, void* songs, uint32_t rc, int32_t filter,
                                  uint32_t group, uint32_t sort, int32_t special,
                                  void* pack, bool flag, int32_t order);
@@ -303,6 +310,13 @@ private:
     bool is_official_song_id(std::string_view song_id) const;
     void* current_native_catalogue() const;
     void notify_collisions(const CollisionReport& report) const;
+    void refresh_custom_entry_flags_locked() noexcept {
+        has_retained_songs_.store(!retained_songs_by_ptr_.empty(), std::memory_order_release);
+        has_retained_diffs_.store(!retained_diff_ptrs_.empty(), std::memory_order_release);
+        has_custom_packs_.store(
+            !custom_pack_ids_.empty() || !created_custom_pack_ptrs_.empty() || !retained_custom_pack_ptrs_.empty(),
+            std::memory_order_release);
+    }
 
     core::VirtualFileSystem* vfs_ = nullptr;
     ICatalogPort* catalog_ = nullptr;
@@ -342,6 +356,9 @@ private:
     void* selected_pack_ = nullptr;
 
     mutable std::mutex data_mutex_;
+    std::atomic<bool> has_retained_songs_{false};
+    std::atomic<bool> has_retained_diffs_{false};
+    std::atomic<bool> has_custom_packs_{false};
     std::map<std::string, LivePackSpec> registered_packs_;
     std::set<std::string> custom_pack_ids_;
     std::unordered_set<const void*> created_custom_pack_ptrs_;

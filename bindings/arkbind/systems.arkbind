@@ -89,6 +89,17 @@ aot_inline "ChartCompile::arc_mesh_init";
 aot_inline "ChartCompile::arc_material";
 aot_inline "ChartCompile::arctap_position";
 aot_inline "Song::getAffPath";
+aot_inline "CommunityMode::getSongDownloadStatus";
+aot_inline "CommunityMode::getSongVisibility";
+aot_inline "CommunityMode::getSongVideoPath";
+aot_inline "CommunityMode::isDifficultyPlayable";
+aot_inline "CommunityMode::isDifficultyHidden";
+aot_inline "CommunityMode::isWorldUnlocked";
+aot_inline "CommunityMode::isSongWorldUnlocked";
+aot_inline "CommunityMode::isUnlockSatisfied";
+aot_inline "CommunityMode::isBeyondAvailable";
+aot_inline "CommunityMode::setOwnedCharacters";
+aot_inline "CommunityMode::initCharacter";
 aot_inline "Song::getJacketPath";
 aot_inline "Song::getAudioPath";
 aot_inline "Song::getDifficulty";
@@ -144,6 +155,8 @@ code_patch_gate "ChartCompile.authored_arctap_gate";
 code_patch_gate "ChartCompile.camera_control_gate";
 code_patch_gate "ChartCompile.scenecontrol_gate";
 code_patch_gate "StoryProgress.hide_locked_entries";
+code_patch_gate "CommunityMode.resource_integrity_check";
+code_patch_gate "CommunityMode.offline_partner_ui";
 
 baseline "74c3213a586506c8178cce7b5e21e6abe2cc01df";
 

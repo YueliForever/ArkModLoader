@@ -828,6 +828,21 @@ void test_declarative_settings_and_incompatibilities() {
     ARK_CHECK(found_restart_badge);
     ARK_CHECK(found_int_val);
     injector.close_modal();
+
+    // 4. Verify Traditional Chinese locale switches SettingsUiInjector labels automatically
+    injector.set_locale_provider([]() { return std::string("zh-Hant"); });
+    ARK_CHECK(injector.open_mod_config("demo.decl_cfg", host_h, "Declarative Config Mod"));
+    bool found_tc_restart = false;
+    bool found_tc_close = false;
+    for (const auto& n : ops_raw->owned_nodes) {
+        if (!n->detached && n->tag == "label") {
+            if (n->text.find("[需重啟]") != std::string::npos) found_tc_restart = true;
+            if (n->text == "關閉") found_tc_close = true;
+        }
+    }
+    ARK_CHECK(found_tc_restart);
+    ARK_CHECK(found_tc_close);
+    injector.close_modal();
     bridge.cleanup_scene(host_sc, false);
 
     std::error_code ec;
@@ -890,13 +905,15 @@ void test_lua_sandboxed_require_and_modular_manager() {
     ARK_CHECK(extract_builtin_mods(bundled_mods.string(), true));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "main.lua"));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "common.lua"));
+    ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "l10n.lua"));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "panel.lua"));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "mod_detail.lua"));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "toolbox.lua"));
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "ui" / "inspector.lua"));
-    // Verify bundled CJK fonts are preserved intact!
-    ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "L2-Regular.ttf"));
+    // Verify bundled Mod Manager SemiBold CJK font is preserved and redundant/superseded fonts are gone.
     ARK_CHECK(fs::is_regular_file(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "L2-Semibold.ttf"));
+    ARK_CHECK(!fs::exists(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "L2-Regular.ttf"));
+    ARK_CHECK(!fs::exists(bundled_mods / "ark.mod_manager" / "assets" / "Fonts" / "NotoSansCJKtc-Regular.otf"));
 
     std::error_code ec;
     fs::remove_all(tmp, ec);

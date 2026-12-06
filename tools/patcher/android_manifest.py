@@ -33,9 +33,14 @@ UTF8_FLAG = 1 << 8
 SORTED_FLAG = 1 << 0
 NO_INDEX = 0xFFFFFFFF
 TYPE_STRING = 0x03
+TYPE_INT_DEC = 0x10
+TYPE_INT_BOOLEAN = 0x12
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ATTR_RES_NAME = 0x01010003
+ATTR_RES_EXPORTED = 0x01010010
+ATTR_RES_INIT_ORDER = 0x0101001A
+BOOTSTRAP_PROVIDER = "moe.arkmodloader.bootstrap.ArkLoaderInitProvider"
 ATTR_RES_AUTHORITIES = 0x01010018
 ATTR_RES_TASK_AFFINITY = 0x01010012
 ATTR_RES_TARGET_PACKAGE = 0x01010021
@@ -43,6 +48,7 @@ ATTR_RES_MIME_TYPE = 0x01010026
 ATTR_RES_HOST = 0x01010028
 
 REQUEST_INSTALL_PACKAGES = "android.permission.REQUEST_INSTALL_PACKAGES"
+MANAGE_EXTERNAL_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE"
 DEFAULT_AML_PACKAGE = "gem.arc.aml"
 
 _PKG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
@@ -337,8 +343,11 @@ class AxmlDocument:
 
     def get_manifest_info(self) -> Dict[str, object]:
         package_name = ""
+        version_name = ""
+        version_code = None
         permissions: List[str] = []
         authorities: List[str] = []
+        providers: List[str] = []
         for ctype, chunk in self.chunks:
             if ctype != RES_XML_START_ELEMENT_TYPE:
                 continue
@@ -352,14 +361,24 @@ class AxmlDocument:
                 val_s = self._str(val_idx) if val_idx != NO_INDEX else None
                 if tag == "manifest" and ans_s is None and aname_s == "package" and val_s:
                     package_name = val_s
+                elif tag == "manifest" and ans_s == ANDROID_NS and aname_s == "versionName":
+                    version_name = val_s or ""
+                elif tag == "manifest" and ans_s == ANDROID_NS and aname_s == "versionCode":
+                    if dtype in (TYPE_INT_DEC, 0x11):  # decimal or hexadecimal integer
+                        version_code = dval
                 elif tag == "uses-permission" and ans_s == ANDROID_NS and aname_s == "name" and val_s:
                     permissions.append(val_s)
                 elif tag == "provider" and ans_s == ANDROID_NS and aname_s == "authorities" and val_s:
                     authorities.append(val_s)
+                elif tag == "provider" and ans_s == ANDROID_NS and aname_s == "name" and val_s:
+                    providers.append(val_s)
         return {
             "package": package_name,
+            "version_name": version_name,
+            "version_code": version_code,
             "uses_permissions": permissions,
             "provider_authorities": authorities,
+            "providers": providers,
         }
 
     def has_uses_permission(self, permission_name: str) -> bool:
@@ -370,15 +389,7 @@ class AxmlDocument:
             return False
 
         android_ns_idx = self._ensure_string_outside_resmap(ANDROID_NS)
-        name_attr_idx = self._find_attr_name_idx("name", ATTR_RES_NAME)
-        if name_attr_idx is None:
-            # Extremely rare (only synthetic manifests without android:name): append to resmap cleanly.
-            if len(self.resource_ids) == len(self.pool.strings):
-                name_attr_idx = self.pool.append_string("name")
-                self.resource_ids.append(ATTR_RES_NAME)
-                self.has_resource_map = True
-            else:
-                raise ValueError("Cannot inject uses-permission: android:name (0x01010003) missing from resource map")
+        name_attr_idx = self._ensure_resmap_attr("name", ATTR_RES_NAME)
 
         tag_idx = self._ensure_string_outside_resmap("uses-permission")
         perm_idx = self._ensure_string_outside_resmap(permission_name)
@@ -454,8 +465,9 @@ class AxmlDocument:
         self,
         tag_idx: int,
         attrs: List[Tuple[int, int, int]],
+        typed_attrs: Tuple[Tuple[int, int, int, int], ...] = (),
     ) -> Tuple[bytearray, bytearray]:
-        attr_count = len(attrs)
+        attr_count = len(attrs) + len(typed_attrs)
         start_size = 16 + 20 + attr_count * 20
         start = bytearray(
             struct.pack(
@@ -475,8 +487,10 @@ class AxmlDocument:
                 0,
             )
         )
-        for ns_idx, attr_idx, val_idx in attrs:
-            start.extend(struct.pack("<IIIHBBI", ns_idx, attr_idx, val_idx, 8, 0, TYPE_STRING, val_idx))
+        values = [(ns, name, value, TYPE_STRING, value) for ns, name, value in attrs]
+        values.extend((ns, name, NO_INDEX, kind, value) for ns, name, kind, value in typed_attrs)
+        for ns, name, raw_value, kind, value in sorted(values, key=lambda entry: self._res_id(entry[1])):
+            start.extend(struct.pack("<IIIHBBI", ns, name, raw_value, 8, 0, kind, value))
         end = bytearray(
             struct.pack(
                 "<HHIIIII",
@@ -490,6 +504,35 @@ class AxmlDocument:
             )
         )
         return start, end
+
+    def inject_bootstrap_provider(self, package: str) -> bool:
+        info = self.get_manifest_info()
+        if BOOTSTRAP_PROVIDER in info["providers"]:
+            return False
+        authority = f"{package}.arkmodloader.init"
+        if any(authority in item.split(";") for item in info["provider_authorities"]):
+            raise ValueError(f"Bootstrap provider authority already in use: {authority}")
+
+        for pos, (ctype, chunk) in enumerate(self.chunks):
+            if ctype != RES_XML_START_ELEMENT_TYPE:
+                continue
+            header = struct.unpack_from("<H", chunk, 2)[0]
+            if self._str(struct.unpack_from("<I", chunk, header + 4)[0]) != "application":
+                continue
+            name = self._ensure_resmap_attr("name", ATTR_RES_NAME)
+            exported = self._ensure_resmap_attr("exported", ATTR_RES_EXPORTED)
+            authorities = self._ensure_resmap_attr("authorities", ATTR_RES_AUTHORITIES)
+            init_order = self._ensure_resmap_attr("initOrder", ATTR_RES_INIT_ORDER)
+            ns = self._ensure_string_outside_resmap(ANDROID_NS)
+            start, end = self._make_element_chunks(
+                self._ensure_string_outside_resmap("provider"),
+                [(ns, name, self._ensure_string_outside_resmap(BOOTSTRAP_PROVIDER)),
+                 (ns, authorities, self._ensure_string_outside_resmap(authority))],
+                ((ns, exported, TYPE_INT_BOOLEAN, 0), (ns, init_order, TYPE_INT_DEC, 50)),
+            )
+            self.chunks[pos + 1:pos + 1] = [(RES_XML_START_ELEMENT_TYPE, start), (RES_XML_END_ELEMENT_TYPE, end)]
+            return True
+        raise ValueError("AndroidManifest.xml does not declare an application element")
 
     def inject_mod_intent_filters(self) -> bool:
         """Inject ACTION_SEND + ACTION_VIEW (.amod/.zip) intent-filters into the launcher <activity>."""
@@ -738,12 +781,13 @@ def patch_manifest_bytes(
     keep_package: bool = False,
     ensure_install_permission: bool = False,
     ensure_mod_intent_filters: bool = False,
+    ensure_bootstrap_provider: bool = False,
+    ensure_external_resource_permission: bool = False,
 ) -> Tuple[bytes, str, str, int, bool]:
     """Patch binary AndroidManifest.xml.
 
-    Returns (new_bytes, old_pkg, final_pkg, rename_changes, permission_injected).
-    If neither package rename, permission injection, nor intent-filter injection is needed,
-    returns the original `manifest_bytes` untouched.
+    Returns (new_bytes, old_pkg, final_pkg, rename_changes, install_permission_injected).
+    If no edit is needed, returns the original `manifest_bytes` untouched.
     """
     doc = AxmlDocument.parse(manifest_bytes)
     old_pkg = str(doc.get_manifest_info()["package"])
@@ -756,12 +800,17 @@ def patch_manifest_bytes(
         final_pkg = target_package.strip() if target_package else derive_aml_package_name(old_pkg)
         validate_target_package(final_pkg, allow_official=False)
 
-    if final_pkg == old_pkg and not ensure_install_permission and not ensure_mod_intent_filters:
+    if (final_pkg == old_pkg and not ensure_install_permission
+            and not ensure_mod_intent_filters and not ensure_bootstrap_provider
+            and not ensure_external_resource_permission):
         return manifest_bytes, old_pkg, final_pkg, 0, False
 
     _, rename_changes = doc.rewrite_package(final_pkg)
     perm_injected = doc.inject_uses_permission(REQUEST_INSTALL_PACKAGES) if ensure_install_permission else False
+    external_perm_injected = (ensure_external_resource_permission
+                              and doc.inject_uses_permission(MANAGE_EXTERNAL_STORAGE))
     intents_injected = doc.inject_mod_intent_filters() if ensure_mod_intent_filters else False
-    if rename_changes == 0 and not perm_injected and not intents_injected:
+    provider_injected = doc.inject_bootstrap_provider(final_pkg) if ensure_bootstrap_provider else False
+    if not any((rename_changes, perm_injected, external_perm_injected, intents_injected, provider_injected)):
         return manifest_bytes, old_pkg, final_pkg, 0, False
     return doc.serialize(), old_pkg, final_pkg, rename_changes, perm_injected

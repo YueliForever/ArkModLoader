@@ -82,6 +82,10 @@ public:
     void set_file_pick_handler(FilePickHandler handler) { file_pick_handler_ = std::move(handler); }
     [[nodiscard]] bool has_file_pick_handler() const noexcept { return static_cast<bool>(file_pick_handler_); }
 
+    using LocaleProvider = std::function<std::string()>;
+    void set_locale_provider(LocaleProvider provider) { locale_provider_ = std::move(provider); }
+    [[nodiscard]] std::string localize_text(std::string_view text) const;
+
 private:
     static constexpr const char* kOwnerId = "__ark.settings_ui";
     static constexpr const char* kModalId = "__ark.settings_modal";
@@ -164,6 +168,7 @@ private:
     std::vector<SubmenuFrame> submenu_stack_;
     TextInputHandler text_input_handler_;
     FilePickHandler file_pick_handler_;
+    LocaleProvider locale_provider_;
 
     std::vector<ArkNodeHandle> modal_nodes_;
     std::vector<ArkNodeHandle> tab_nodes_;

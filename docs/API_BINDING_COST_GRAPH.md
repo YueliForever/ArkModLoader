@@ -14,14 +14,14 @@
 
 | Binding Category | Profile Universe | Structural Cross-Version Churn (6.x ↔ 7.3.1 ↔ 7.3.1c) |
 | :--- | ---: | ---: |
-| Verified Symbols (`symbols`) | 203 | *(RVA relocates every build; handled by `FunctionRelocator`)* |
+| Verified Symbols (`symbols`) | 220 | *(RVA relocates every build; handled by `FunctionRelocator`)* |
 | VTable Slots (`vtable_slots`) | 169 | **11** |
-| Struct Offsets (`struct_offsets`) | 355 | **149** |
+| Struct Offsets (`struct_offsets`) | 364 | **149** |
 | Data RVAs (`data_rvas`) | 23 | *(RVA relocates every build)* |
-| Code Patches (`code_patches`) | 4 | **4** |
+| Code Patches (`code_patches`) | 6 | **5** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **180/767** functions (23.5%) referenced across `mods_builtin/` + `examples/`; **14/46** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **182/767** functions (23.7%) referenced across `mods_builtin/` + `examples/`; **14/46** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -34,15 +34,15 @@
 | `native_menu` | `kernel` | **153** | 2078 | 14 | 18 | 13 | 2 | 0 | 0 | 10 |
 | `note_pipeline` | `kernel` | **141** | 141 | 7 | 15 | 16 | 0 | 0 | 0 | 8 |
 | `timing` | `kernel` | **138** | 970 | 4 | 1 | 24 | 0 | 0 | 0 | 4 |
-| `live_catalog` | `kernel` | **134** | 756 | 28 | 1 | 19 | 0 | 0 | 0 | 3 |
+| `live_catalog` | `kernel` | **135** | 757 | 29 | 1 | 19 | 0 | 0 | 0 | 3 |
 | `telemetry` | `kernel` | **96** | 470 | 2 | 2 | 16 | 0 | 0 | 1 | 3 |
 | `audio` | `kernel` | **78** | 501 | 0 | 0 | 12 | 0 | 0 | 0 | 2 |
 | `scene_lifecycle` | `kernel` | **78** | 445 | 10 | 1 | 7 | 0 | 0 | 19 | 2 |
+| `song_select` | `kernel` | **76** | 2017 | 1 | 1 | 9 | 0 | 0 | 4 | 4 |
 | `gfx` | `kernel` | **69** | 2005 | 21 | 4 | 5 | 0 | 0 | 0 | 5 |
 | `ark.story` | `extension` | **56** | 2165 | 0 | 8 | 3 | 0 | 1 | 3 | 2 |
 | `touch` | `kernel` | **55** | 453 | 0 | 1 | 10 | 0 | 0 | 1 | 1 |
 | `isolation` | `kernel` | **54** | 54 | 8 | 0 | 8 | 0 | 0 | 0 | 2 |
-| `song_select` | `kernel` | **48** | 2017 | 1 | 0 | 5 | 0 | 0 | 4 | 2 |
 | `catalog` | `kernel` | **45** | 242 | 0 | 0 | 9 | 0 | 0 | 0 | 0 |
 | `net` | `kernel` | **27** | 72 | 2 | 0 | 5 | 0 | 0 | 0 | 0 |
 | `ark.partners` | `extension` | **12** | 2090 | 0 | 5 | 0 | 0 | 0 | 0 | 1 |
@@ -66,14 +66,14 @@
 
 | Lua Namespace | Domain | Functions | Used in Built-in/Examples | Direct Cost | Transitive Cost | Direct Offsets | Direct VTables | Direct Symbols | Direct Patches | Churned | Backing Component(s) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `ark.scenes` | `lua_services` | 10 | 2/10 (20%) | **1630** | 2017 | 219 | 67 | 39 | 0 | 92 | `gameplay`, `registry`, `scene_lifecycle`, `song_select`, `ui_bridge`, `vfs` |
 | `ark.game` | `gameplay` | 76 | 23/76 (30%) | **1609** | 1975 | 223 | 67 | 46 | 0 | 89 | `catalog`, `gameplay`, `isolation`, `telemetry`, `timing`, `ui_bridge` |
-| `ark.scenes` | `lua_services` | 10 | 2/10 (20%) | **1604** | 2017 | 215 | 67 | 39 | 0 | 90 | `gameplay`, `registry`, `scene_lifecycle`, `song_select`, `ui_bridge`, `vfs` |
-| `ark.audio` | `lua_services` | 24 | 10/24 (42%) | **635** | 829 | 81 | 56 | 40 | 0 | 20 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
-| `ark.catalog` | `live_catalog` | 34 | 0/34 (0%) | **607** | 756 | 79 | 56 | 40 | 0 | 18 | `catalog`, `isolation`, `live_catalog`, `ui_bridge` |
+| `ark.audio` | `lua_services` | 24 | 10/24 (42%) | **636** | 830 | 81 | 56 | 41 | 0 | 20 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
+| `ark.catalog` | `live_catalog` | 34 | 0/34 (0%) | **608** | 757 | 79 | 56 | 41 | 0 | 18 | `catalog`, `isolation`, `live_catalog`, `ui_bridge` |
 | `ark.ui` | `ui_tree` | 88 | 55/88 (62%) | **504** | 2078 | 57 | 58 | 17 | 0 | 24 | `native_menu`, `touch`, `ui_bridge` |
-| `ark.song_select` | `lua_services` | 23 | 2/23 (9%) | **469** | 2017 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
-| `ark.play` | `lua_services` | 6 | 0/6 (0%) | **469** | 2017 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
-| `ark.results` | `lua_services` | 5 | 1/5 (20%) | **469** | 2017 | 57 | 55 | 7 | 0 | 15 | `catalog`, `song_select`, `storage`, `ui_bridge` |
+| `ark.song_select` | `lua_services` | 23 | 2/23 (9%) | **495** | 2017 | 61 | 55 | 7 | 0 | 17 | `catalog`, `song_select`, `storage`, `ui_bridge` |
+| `ark.play` | `lua_services` | 6 | 1/6 (17%) | **495** | 2017 | 61 | 55 | 7 | 0 | 17 | `catalog`, `song_select`, `storage`, `ui_bridge` |
+| `ark.results` | `lua_services` | 5 | 1/5 (20%) | **495** | 2017 | 61 | 55 | 7 | 0 | 17 | `catalog`, `song_select`, `storage`, `ui_bridge` |
 | `ark.reflect` | `reflect` | 5 | 0/5 (0%) | **428** | 428 | 51 | 55 | 12 | 0 | 15 | `isolation`, `ui_bridge` |
 | `ark.gfx` | `graphics_media` | 21 | 0/21 (0%) | **425** | 2005 | 47 | 56 | 21 | 0 | 17 | `gfx`, `ui_bridge` |
 | `ark.fx` | `ui_tree` | 11 | 5/11 (45%) | **399** | 453 | 47 | 56 | 4 | 0 | 14 | `touch`, `ui_bridge` |
@@ -94,7 +94,7 @@
 | `ark.anomaly` | `gameplay` | 5 | 0/5 (0%) | **12** | 66 | 1 | 2 | 0 | 0 | 1 | `anomaly` |
 | `ark.live_art` | `live_art` | 15 | 3/15 (20%) | **3** | 2111 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
 | `ark.storage` | `platform_bridge` | 15 | 4/15 (27%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
-| `ark.i18n` | `i18n_theme` | 11 | 3/11 (27%) | **2** | 2019 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
+| `ark.i18n` | `i18n_theme` | 11 | 4/11 (36%) | **2** | 2019 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark.theme` | `i18n_theme` | 9 | 2/9 (22%) | **2** | 2019 | 0 | 0 | 0 | 0 | 0 | `i18n_theme` |
 | `ark.history` | `lua_services` | 8 | 0/8 (0%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
 | `ark.profile` | `lua_services` | 4 | 0/4 (0%) | **2** | 2 | 0 | 0 | 2 | 0 | 0 | `storage` |
@@ -122,7 +122,7 @@
 | `ark:ui_tree` | `ark_ui_tree_api.h` | 70 | **550** | 2078 | 59 | 58 | 25 | 0 | 25 | `ui_bridge`, `native_menu`, `scene_lifecycle` |
 | `ark:chart_pipeline` | `ark_chart_pipeline_api.h` | 24 | **369** | 491 | 40 | 11 | 27 | 3 | 11 | `chart_pipeline`, `catalog` |
 | `ark:input_pipeline` | `ark_input_pipeline_api.h` | 20 | **234** | 2007 | 43 | 4 | 8 | 0 | 1 | `input_pipeline`, `touch` |
-| `ark:live_catalog` | `ark_live_catalog_api.h` | 19 | **179** | 756 | 28 | 1 | 28 | 0 | 3 | `live_catalog`, `catalog` |
+| `ark:live_catalog` | `ark_live_catalog_api.h` | 19 | **180** | 757 | 28 | 1 | 29 | 0 | 3 | `live_catalog`, `catalog` |
 | `ark:runtime_services` | `ark_runtime_services_api.h` | 57 | **125** | 625 | 21 | 0 | 2 | 0 | 2 | `c_abi_bridge`, `storage`, `registry`, `audio`, `catalog`, `vfs` |
 | `ark:lifecycle` | `ark_host_lifecycle_api.h` | 7 | **79** | 446 | 7 | 1 | 10 | 0 | 2 | `ark_loader`, `scene_lifecycle`, `director_tick` |
 | `ark:graphics_media` | `ark_graphics_media_api.h` | 25 | **69** | 2005 | 5 | 4 | 21 | 0 | 5 | `gfx` |
@@ -167,6 +167,7 @@
 | `GLViewImplSlots` | 1 | **1** | 0/1 |
 | `CocosNodeOffsets` | 26 | **0** | 20/26 |
 | `GLViewOffsets` | 11 | **0** | 11/11 |
+| `CommunityMode` | 9 | **0** | 0/9 |
 | `FmodProviderBgmAbi` | 8 | **0** | 7/8 |
 | `DirectorOffsets` | 6 | **0** | 6/6 |
 | `AdvancedInputSignatures` | 5 | **0** | 5/5 |
@@ -202,11 +203,11 @@
 
 ### 5.3 High-Cost / Low-Coverage Lua Namespaces (<25% Built-in/Example Coverage; Inputs for M12.10)
 
-- `ark.scenes` (`lua_services`, 2/10 = 20% used, direct cost=**1604**, transitive=**2017**, offsets=215, churned=90)
-- `ark.catalog` (`live_catalog`, 0/34 = 0% used, direct cost=**607**, transitive=**756**, offsets=79, churned=18)
-- `ark.song_select` (`lua_services`, 2/23 = 9% used, direct cost=**469**, transitive=**2017**, offsets=57, churned=15)
-- `ark.play` (`lua_services`, 0/6 = 0% used, direct cost=**469**, transitive=**2017**, offsets=57, churned=15)
-- `ark.results` (`lua_services`, 1/5 = 20% used, direct cost=**469**, transitive=**2017**, offsets=57, churned=15)
+- `ark.scenes` (`lua_services`, 2/10 = 20% used, direct cost=**1630**, transitive=**2017**, offsets=219, churned=92)
+- `ark.catalog` (`live_catalog`, 0/34 = 0% used, direct cost=**608**, transitive=**757**, offsets=79, churned=18)
+- `ark.song_select` (`lua_services`, 2/23 = 9% used, direct cost=**495**, transitive=**2017**, offsets=61, churned=17)
+- `ark.play` (`lua_services`, 1/6 = 17% used, direct cost=**495**, transitive=**2017**, offsets=61, churned=17)
+- `ark.results` (`lua_services`, 1/5 = 20% used, direct cost=**495**, transitive=**2017**, offsets=61, churned=17)
 - `ark.reflect` (`reflect`, 0/5 = 0% used, direct cost=**428**, transitive=**428**, offsets=51, churned=15)
 - `ark.gfx` (`graphics_media`, 0/21 = 0% used, direct cost=**425**, transitive=**2005**, offsets=47, churned=17)
 - `ark.ui.tree` (`ui_tree`, 3/26 = 12% used, direct cost=**374**, transitive=**374**, offsets=43, churned=13)
@@ -224,13 +225,14 @@
 - `ark.replay` (`replay`, 0/30 = 0% used, direct cost=**0**, transitive=**2114**, offsets=0, churned=0)
 - `ark.world` (`story_vn`, 0/18 = 0% used, direct cost=**0**, transitive=**2090**, offsets=0, churned=0)
 
-### 5.4 Profile Offsets With Zero Direct Runtime/Extension Consumers (55)
+### 5.4 Profile Offsets With Zero Direct Runtime/Extension Consumers (64)
 
 > Offsets below are materialized in `ResolvedBindings` / typed Views or reserved for layout tests/diagnostics, without direct runtime service call sites (prime pruning candidates when trimming cross-version burden).
 
 - **`CocosNodeOffsets`** (6): `AnchorInPoints`, `CascadeColor`, `DisplayedColor`, `DisplayedOpacity`, `IgnoreAnchorPoint`, `RefCount`
 - **`CocosNodeSlots`** (1): `SetContentSize`
 - **`CocosWidgetSlots`** (2): `EnabledOffset`, `SwallowTouchesOffset`
+- **`CommunityMode`** (9): `CharacterAbilityOffset`, `CharacterCanUncapOffset`, `CharacterIdOffset`, `CharacterLevelOffset`, `CharacterManagerAllCharsOffset`, `CharacterManagerOwnedIdsOffset`, `CharacterUncappedOffset`, `DifficultySongIdOffset` *(+1 more)*
 - **`FmodProviderBgmAbi`** (1): `GetPositionCodeOff`
 - **`GLViewImplSlots`** (1): `GetDesignResolutionSize`
 - **`GameplaySeams`** (29): `GameModelDelegateOffset`, `GameSceneFlag344Offset`, `GameSceneFlag4B8Offset`, `GameSceneOverrideSpeedIntOffset`, `GameStateFinalScorePtrOffset`, `LogicArcArcTapsEndOffset`, `LogicArcColorOffset`, `LogicArcColorStateOffset` *(+21 more)*

@@ -12,6 +12,7 @@ vendored miniz (`mz_uncompress`) to keep binary footprint and compile times low.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import struct
 import zlib
@@ -53,8 +54,22 @@ def _write_if_changed(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def detect_manager_version(src_dir: Path) -> str:
+    manifest = src_dir / "ark.mod_manager" / "mod.json"
+    if manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+            ver = data.get("version")
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip()
+        except Exception:
+            pass
+    return "1.0.0"
+
+
 def generate_bundle(src_dir: Path, out_hpp: Path, out_cpp: Path | None) -> None:
     files = collect_files(src_dir)
+    manager_version = detect_manager_version(src_dir)
 
     if out_cpp is None:
         # Legacy single-header mode (uncompressed inline arrays, used only when --out-cpp is omitted)
@@ -98,6 +113,10 @@ def generate_bundle(src_dir: Path, out_hpp: Path, out_cpp: Path | None) -> None:
         parts.append("};")
         parts.append(f"static constexpr size_t kBundleFileCount = {len(files)}u;")
         parts.append("} // namespace builtin_mod_detail")
+        parts.append("")
+        parts.append("inline const char* builtin_mod_manager_version() noexcept {")
+        parts.append(f'    return "{manager_version}";')
+        parts.append("}")
         parts.append("")
         parts.append("inline bool extract_builtin_mods(const std::string& target_mods_root_dir,")
         parts.append("                                 bool overwrite_existing = false) {")
@@ -158,6 +177,7 @@ def generate_bundle(src_dir: Path, out_hpp: Path, out_cpp: Path | None) -> None:
         "",
         "namespace ark::runtime {",
         "",
+        "const char* builtin_mod_manager_version() noexcept;",
         "bool extract_builtin_mods(const std::string& target_mods_root_dir,",
         "                          bool overwrite_existing = false);",
         "bool extract_builtin_manager_fonts(const std::string& target_manager_dir,",
@@ -241,6 +261,10 @@ def generate_bundle(src_dir: Path, out_hpp: Path, out_cpp: Path | None) -> None:
     cpp_parts.append("}")
     cpp_parts.append("")
     cpp_parts.append("} // namespace")
+    cpp_parts.append("")
+    cpp_parts.append("const char* builtin_mod_manager_version() noexcept {")
+    cpp_parts.append(f'    return "{manager_version}";')
+    cpp_parts.append("}")
     cpp_parts.append("")
     cpp_parts.append("bool extract_builtin_mods(const std::string& target_mods_root_dir,")
     cpp_parts.append("                          bool overwrite_existing) {")

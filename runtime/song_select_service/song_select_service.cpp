@@ -69,6 +69,7 @@ struct SongSelectRuntimeState {
     void* active_results_scene = nullptr;
     ArkNodeHandle results_root_handle = kInvalidNodeHandle;
     std::string results_return_route = "SongSelect";
+    std::optional<CompletedRunRecord> active_results_snapshot;
     std::optional<CompletedRunRecord> fallback_last_run;
 
     std::string cur_song_id;
@@ -542,9 +543,60 @@ bool SongSelectService::is_scene_active() const {
 }
 
 void SongSelectService::attach_results_scene(void* scene_ptr, ArkNodeHandle root_handle) {
+    std::optional<CompletedRunRecord> live_snap;
+    const auto& b = ss_state().bindings.get();
+    if (scene_ptr && b.verified_layout && b.online_isolation.result_scene_holder_offset != 0) {
+        const bindings::ResultDataView data = bindings::ResultSceneView(scene_ptr, b).holder().data();
+        if (data) {
+            const auto sid = data.song_id_view();
+            const int32_t diff = data.difficulty();
+            const int32_t score = data.score();
+            const int32_t hp = data.hp();
+            const bool valid_sid = sid && !sid->empty() && sid->size() <= 128 &&
+                                   std::all_of(sid->begin(), sid->end(), [](unsigned char c) {
+                                       return c >= 0x20 && c < 0x7f;
+                                   });
+            if (valid_sid && diff >= 0 && diff <= 4 && score >= 0 && score <= 12000000 &&
+                hp >= -100 && hp <= 100) {
+                CompletedRunRecord rec;
+                rec.song_id = std::string(*sid);
+                rec.difficulty = diff;
+                rec.score = score;
+                rec.max_pure = std::max<int32_t>(0, data.max_pure());
+                rec.pure = std::max<int32_t>(0, data.pure());
+                rec.far = std::max<int32_t>(0, data.far());
+                rec.lost = std::max<int32_t>(0, data.lost());
+                rec.max_combo = std::max<int32_t>(0, data.max_combo());
+                rec.hp = static_cast<float>(std::max<int32_t>(0, hp));
+                rec.grade = compute_history_grade(rec.score);
+                rec.not_saved = data.not_saved() != 0;
+                const int32_t total_hits = rec.max_pure + rec.pure + rec.far + rec.lost;
+                if (!data.is_cleared()) {
+                    rec.clear_lamp = ClearLamp::TrackLost;
+                } else if (total_hits > 0 && rec.lost == 0 && rec.far == 0) {
+                    rec.clear_lamp = ClearLamp::PureMemory;
+                } else if (total_hits > 0 && rec.lost == 0) {
+                    rec.clear_lamp = ClearLamp::FullRecall;
+                } else if (data.is_survival_gauge()) {
+                    rec.clear_lamp = ClearLamp::HardClear;
+                } else if (data.gauge_type() == 1 || data.gauge_type() == 5) {
+                    rec.clear_lamp = ClearLamp::EasyClear;
+                } else {
+                    rec.clear_lamp = ClearLamp::NormalClear;
+                }
+                live_snap = std::move(rec);
+            }
+        }
+    }
     std::lock_guard lock(ss_state().mutex);
+    const bool same_scene = (ss_state().active_results_scene == scene_ptr);
     ss_state().active_results_scene = scene_ptr;
     ss_state().results_root_handle = root_handle;
+    if (live_snap) {
+        ss_state().active_results_snapshot = std::move(live_snap);
+    } else if (!same_scene) {
+        ss_state().active_results_snapshot.reset();
+    }
 }
 
 void SongSelectService::detach_results_scene(void* scene_ptr) {
@@ -552,6 +604,7 @@ void SongSelectService::detach_results_scene(void* scene_ptr) {
     if (!scene_ptr || ss_state().active_results_scene == scene_ptr) {
         ss_state().active_results_scene = nullptr;
         ss_state().results_root_handle = kInvalidNodeHandle;
+        ss_state().active_results_snapshot.reset();
     }
 }
 
@@ -1450,6 +1503,12 @@ PlayLaunchRequest SongSelectService::last_launched_session() const {
 }
 
 std::optional<CompletedRunRecord> SongSelectService::last_completed_run() const {
+    {
+        std::lock_guard lock(ss_state().mutex);
+        if (ss_state().active_results_scene && ss_state().active_results_snapshot) {
+            return ss_state().active_results_snapshot;
+        }
+    }
     if (history_) return history_->last_completed_run();
     std::lock_guard lock(ss_state().mutex);
     return ss_state().fallback_last_run;

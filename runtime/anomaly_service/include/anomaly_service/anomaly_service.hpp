@@ -46,10 +46,10 @@ struct AnomalyStats {
 /**
  * Runtime Visual Anomaly Controller (SpecialSceneModifier @ GameScene+0x308).
  *
- * Automatically discovers and hooks all SpecialScene* subclasses (23 in clean baseline)
+ * Automatically discovers and hooks all SpecialScene* subclasses (23 in clean baseline, 30 in 7.3.1)
  * using a single vptr-indexed universal dispatcher on:
- *  - slot[161] (+0x508) anomaly tick / update
- *  - slot[162] (+0x510) anomaly transition / challenge trigger
+ *  - slot[161] (+0x508) void performSpecialSongUpdate(void* modifier, void* game_scene)
+ *  - slot[162] (+0x510) bool performSpecialSongFinish(void* modifier, void* game_scene, bool is_lost)
  *
  * Strictly gated behind ARK_SANDBOX_OFFLINE; in standard mode all calls pass through untouched.
  */

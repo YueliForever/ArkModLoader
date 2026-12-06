@@ -20,7 +20,7 @@ local function apply_topbar_brand(root)
     local title_lbl = ark.ui.find_child_recursive(root, "titleLabel", 10)
     if title_lbl ~= 0 then
         local ver = ark.get_version() or common.FALLBACK_VERSION
-        ark.ui.set_text(title_lbl, "ArkModLoader " .. ver)
+        common.set_text(title_lbl, "ArkModLoader " .. ver)
         return true
     end
     return false
@@ -140,14 +140,14 @@ local function create_main_menu_entry(root, allow_without_ref)
         end
 
         local lbl_scale  = 0.47
-        local shadow_lbl = ark.ui.create_label(native_btn, "Mod 管理", lbl_scale, 2)
+        local shadow_lbl = common.create_label(native_btn, "Mod 管理", lbl_scale, 2)
         if shadow_lbl ~= 0 then
             ark.ui.set_anchor(shadow_lbl, 0.5, 0.5)
             ark.ui.set_pos(shadow_lbl, tag_x + 1.0, 6.6)
             ark.ui.set_color(shadow_lbl, 0, 0, 0)
             ark.ui.set_opacity(shadow_lbl, 200)
         end
-        local lbl = ark.ui.create_label(native_btn, "Mod 管理", lbl_scale, 3)
+        local lbl = common.create_label(native_btn, "Mod 管理", lbl_scale, 3)
         if lbl ~= 0 then
             ark.ui.set_anchor(lbl, 0.5, 0.5)
             ark.ui.set_pos(lbl, tag_x, 7.6)
@@ -206,14 +206,14 @@ local function create_main_menu_entry(root, allow_without_ref)
         ark.ui.set_opacity(tag_bg, 220)
     end
     local lbl_scale  = 0.47
-    local shadow_lbl = ark.ui.create_label(normal_sp, "Mod 管理", lbl_scale, 2)
+    local shadow_lbl = common.create_label(normal_sp, "Mod 管理", lbl_scale, 2)
     if shadow_lbl ~= 0 then
         ark.ui.set_anchor(shadow_lbl, 0.5, 0.5)
         ark.ui.set_pos(shadow_lbl, cx_local + 1.0, 6.0)
         ark.ui.set_color(shadow_lbl, 0, 0, 0)
         ark.ui.set_opacity(shadow_lbl, 200)
     end
-    local lbl = ark.ui.create_label(normal_sp, "Mod 管理", lbl_scale, 3)
+    local lbl = common.create_label(normal_sp, "Mod 管理", lbl_scale, 3)
     if lbl ~= 0 then
         ark.ui.set_anchor(lbl, 0.5, 0.5)
         ark.ui.set_pos(lbl, cx_local, 7.0)
@@ -320,7 +320,7 @@ local function create_settings_entry(root)
     ark.ui.set_pos(btn, local_bx, local_by)
     state.settings_entry_btn = btn
 
-    local lbl = ark.ui.create_label(entry_parent, "Mod 管理", 0.56, 181)
+    local lbl = common.create_label(entry_parent, "Mod 管理", 0.56, 181)
     if lbl ~= 0 then
         ark.ui.set_anchor(lbl, 0.5, 0.5)
         ark.ui.set_pos(lbl, local_bx, local_by)

@@ -2,15 +2,15 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `2.6.4-alpha` 内部测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配、免越狱 IPA 注入打包流程与 `CS_DEBUGGED` 自适应运行态探测（待真机全面验证）。
+> 注：本项目处于 `2.7.0-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配、免越狱 IPA 注入打包流程与 `CS_DEBUGGED` 自适应运行态探测。
 
 ## 一、四层单向依赖结构
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager · 8 个独立 C-ABI 扩展   │
+│  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager v1.2.1 · 8 个 C-ABI 扩展 │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (46 NS / 764 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (46 NS / 767 API) │ C-ABI v2.0 + ark_sdk_cpp │
 │              LuaScriptHost + ark_stdlib + WAMR 解释器│ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
@@ -69,7 +69,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
 
 1. **ArkBind 声明式代码生成（`bindings/arkbind/*.arkbind`）**：`cocos312.arkbind`、`gameplay.arkbind`、`ui_game.arkbind`、`systems.arkbind` 四份声明通过 `python tools/arkbind_codegen.py` 单源生成 `bindings/generated/` 下的 `abi_layout.generated.hpp`、`targets.generated.hpp`、`node_abi.generated.hpp`、`resolved_bindings.generated.{hpp,cpp}`、`views/*.generated.hpp`、`reflection_descriptors.generated.hpp`、`binding_profile_keys.generated.json` 以及 `tools/patcher/generated/aot_bridge_manifest.generated.json`；并支持经 `ark:binding_meta` / `ark:binding` v1.1 的 `query_class_metadata()` 在运行期只读查询类反射与虚表长度元数据。
-2. **Schema v3 `BindingProfile`**：每份内置档案保留 201 个命名符号（RVA + 16B 序言）、169 个虚表槽、346 个结构体偏移、数据 RVA 及 `code_patches` 位点描述，并补充 ArkBind `class_vtable_lengths`、`field_type_signatures` 与 `aot_bridge_requirements` 元数据（可通过 `tools/migrate_binding_profile_v3.py` 迁移与校验）。外部 Schema v2 档案仍可加载。
+2. **Schema v3 `BindingProfile`**：每份内置档案保留 203–220 个命名符号（RVA + 16B 序言）、169 个虚表槽、355–364 个结构体偏移、数据 RVA 及 `code_patches` 位点描述，并补充 ArkBind `class_vtable_lengths`、`field_type_signatures` 与 `aot_bridge_requirements` 元数据（可通过 `tools/migrate_binding_profile_v3.py` 迁移与校验）。外部 Schema v2 档案仍可加载。
 3. **只读 `ResolvedBindings`**：启动时按 `.so` / `Arc-mobile` 的 Build-ID / `LC_UUID`（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案与打包期 `ark_profiles/`）构建解析结果。
 4. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段（字段由 `bindings/generated/views/*.generated.hpp` 生成），配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
 
@@ -83,7 +83,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ### 2. Boot-0 / Boot-1 / Boot-2 启动流程
 - **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。
 - **Boot-1**：按拓扑顺序初始化 27 个内核模块，并通过 `CapabilityGraph` 逐项评估绑定满足情况，缺失非关键绑定时对相关能力做局部降级。
-- **Boot-2**：在安全模式门控下加载 8 个第一方扩展与用户 Mod（单 Mod 依赖不满足时仅跳过该 Mod 及其下游；`ops` 扩展组在安全模式下保持存活，除非自身被隔离）；进入稳定帧循环后调用 `CrashGuard::mark_boot_stable()`。
+- **Boot-2**：在安全模式门控下加载 8 个第一方扩展与用户 Mod（单 Mod 依赖不满足时仅跳过该 Mod 及其下游；声明 `safe_mode_required` 的扩展与 `ops` 扩展组在安全模式下保持存活，除非自身被隔离）；进入稳定帧循环后调用 `CrashGuard::mark_boot_stable()`。
 
 ### 3. 线程与生命周期约定
 - **GL 主线程限制**：Cocos2d-x 场景与节点读写限制在 GL 主线程；后台线程（网络、IPC、音频回调）通过 `MainThreadDispatcher` 投递任务到主线程执行，并在对应 Mod 卸载时取消未执行任务。
@@ -97,7 +97,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（26 个公开头文件 + `ark_abi_assertions.h`，含 29 张接口表 / 487 C 函数 / 132 结构体） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（29 张接口表 / 493 C 函数 / 19 枚举） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
 | 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码、Wasm Host Imports 与 ModBus 适配器 |
 | Wasm Guest SDK | `sdk/wasm/c/ark_wasm.h`、`sdk/wasm/cpp/ark_wasm_sdk.hpp` | 供 Freestanding C/C++20 与 Rust Wasm Mod 调用的宿主导入声明与二进制交换封装 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |

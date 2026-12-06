@@ -5,7 +5,7 @@ ArkModLoader 的原生接口采用 **C-ABI `v2.0` (`0x00020000`)**（见 `ADR-00
 ## 一、设计要点
 
 1. **独立于内核静态库**：外部原生 Mod 与 8 个第一方扩展仅包含 `sdk/c_api/*.h`（及可选 `sdk/cpp/ark_sdk.hpp`），不静态链接 `ark_fabric`、`ark_loader`、`ark_runtime` 或 `lua54`。
-2. **精简核心表 + ModBus 按需导入**：核心表 `ArkHostAPI` 包含 18 个引导方法（日志、版本、沙箱模式、能力检查及 ModBus 导入/导出）；其余 28 张领域表通过 `host->import_mod_api(mod_id, api_name, min_version, &export_out)` 按需获取。
+2. **精简核心表 + ModBus 按需导入**：核心表 `ArkHostAPI` 包含 18 个引导方法（日志、版本、沙箱模式、能力检查及 ModBus 导入/导出）；其余 31 张领域表通过 `host->import_mod_api(mod_id, api_name, min_version, &export_out)` 按需获取。
 3. **结构体版本探测**：每张接口表起始字段为 `uint32_t struct_size` 与 `uint32_t api_version`，调用方可用 `ARK_API_HAS_FIELD(api, Type, field)` 检查可选字段；仓库内由 `sdk/c_api/abi_v2.0.lock.json` 与 `ark_abi_assertions.h` 辅助校验结构体布局。
 
 ---

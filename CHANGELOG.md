@@ -6,6 +6,29 @@
 
 ---
 
+## [2.7.0-beta] — 2026-12-06
+
+### 跨端打包工作流
+- **ArkPatcher Windows 绿色便携 GUI 与可视化扩展自选（`tools/patcher/portable/`）**：
+  - 全新 WebView2 图形化打包器（`ArkModLoader.exe`），支持 APK/IPA 识别、偏移档案同步/导入/自动生成、社区更新源公钥与 APK 签名管理、自定义应用名与启动图标。
+  - 新增**本地 Release 压缩包（`arkmodloader-{android,ios}-arm64.zip`）与本地 Release 目录导入**（与 GitHub Release 同步并列），自动识别全部 8 个第一方扩展，提供带中文名称、简介与实时计数的**可视化勾选卡片**及「全选 / 推荐核心 / 清空」快捷操作；本地手动添加的扩展同样支持逐项勾选启停。
+  - 新增 Android **`--no-assets`（移除源 APK 内置 `assets/`）** 打包选项与按需 `MANAGE_EXTERNAL_STORAGE` 权限声明（`--external-resource-permission auto|on|off`）。
+
+### 内置 Mod 管理器、中文字体与本地化
+- **`ark.mod_manager` 升级至 `v1.2.1`**：
+  - 随新版加载器启动自动原位升级（`HotReloadManager` 对比内置版本号自动覆盖旧版解压副本）。
+  - **自动跟随游戏简体中文 / 繁体中文切换**：`I18nThemeService` 实时探测游戏当前语言（`zh-Hans` / `zh-Hant`），内置 Mod 管理器（`ui/l10n.lua` 及全部 6 个 UI 模块）与原生设置页注入配置弹窗（`SettingsUiInjector`）同步切换简/繁体文案。
+  - 补齐 `ark.modes`、`ark.replay`、`ark.diagnostics`、`ark.updater` 等扩展配置入口，并默认隐藏无配置项的第一方扩展（`ark.world`、`ark.partners`、`ark.story`）。
+- **彻底修复繁体中文缺字与 Mod Manager 字重**：
+  - 保留 `ark.mod_manager` 完整 30,890 字形原版 `Fonts/L2-Semibold.ttf`（移除冗余的 `L2-Regular.ttf`，节省 10.56 MB 磁盘占用），并通过 `HotReloadManager` 为游戏内置全部 9 个子集化 CJK 字体路径（含 `NotoSansCJKtc-*.otf`、`NotoSansCJKsc-*.otf`、`L2-*.ttf` 等）统一建立高优先级 VFS 覆写，彻底消除繁体中文方块/缺字并保持粗细一致的 UI 字重。
+
+### 关键稳定性、兼容性与性能优化
+- **修复自制谱实时导入闪退（`SongListLayer` 单元格池越界）**：新增 `SongListLayerView::cell_pool_size()` 探测原生单元格池容量，`LiveCatalogService::refresh_song_list_gl()` 按当前难度过滤曲目并在 `ListUpdateTag::invoke` 中对超出池上限的行执行保护性截断（优先保留新导入自定义曲目），彻底消除导入大批自制曲触发原生列表重排导致的 `SIGSEGV`。
+- **完善主题皮肤示例与结算状态读取**：完善 `ark.theme.gemini_hakimi` 独立「音符按键皮肤」开关、Cut-in/气泡自适应换行与结算页状态读取（支持 `ParallelGameResultScene` 与原生 `ResultDataView` 血条枚举对齐）。
+- **修复部分 BYD 曲目异常钩子与空白沙盒退出闪退**：修正 `AnomalyHookService` `slot[161]`/`slot[162]` ABI 签名与返回值；修复空白沙盒退出后 `FMOD_ERR_INVALID_HANDLE` 崩溃（保留 `AudioManager` BGM 槽位所有权并在 `unload_bgm` / `unloadBGM` 增加空指针双层守卫）；FMOD 音频预载与 BGM 全面接入 VFS。
+- **显著优化 VFS 与运行时热路径性能**：为 `VirtualFileSystem` 新增按目录懒索引、正负解析缓存、零分配路径规范化与 `**/suffix` 重写快路径；`AndroidStorageProvider::file_exists` 先检 `access(R_OK)`；为 `ChartCompilationService`、`LiveCatalogService`、`I18nThemeService`、`AnomalyHookService`、`FmodAudioService`、`VfsHookService` 及 `UiTreeService` 补齐无锁原子快路径。
+- **离线沙盒策略调整**：离线游戏沙盒仅阻断官方服（`*.lowiro.com`）成绩与数据同步，不再将第三方社区服/ModNet 请求强制降级为 mock。
+
 ## [2.6.4-alpha] — 2026-12-04
 
 - 修复流式下载误用 16 MiB 内存响应限制的问题。Android 和 iOS 的单文件流式下载上限统一为 128 MiB，社区更新按签名清单中的产物大小限制下载。

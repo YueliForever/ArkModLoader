@@ -868,7 +868,9 @@ public:
     bool file_exists(std::string_view host_path) const override {
         std::string p(host_path);
         struct stat st{};
-        return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+        // Check access(R_OK) first so nonexistent/unreadable paths fail in 1 FUSE IPC instead of 2;
+        // Scoped Storage can expose metadata for files the app cannot open.
+        return access(p.c_str(), R_OK) == 0 && stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
     }
 
 private:

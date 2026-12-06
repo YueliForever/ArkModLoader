@@ -2,9 +2,22 @@
 -- ArkModLoader Built-in Mod Manager — Shared Constants, State & UI Helpers
 -- =============================================================================
 
+local l10n = require("ui.l10n")
+
 local M = {}
 
-M.FALLBACK_VERSION     = "2.6.4-alpha"
+M.t = l10n.t
+M.is_traditional_chinese = l10n.is_traditional_chinese
+
+function M.create_label(parent, text, scale, z)
+    return ark.ui.create_label(parent, l10n.t(text), scale, z)
+end
+
+function M.set_text(lbl, text)
+    return ark.ui.set_text(lbl, l10n.t(text))
+end
+
+M.FALLBACK_VERSION     = "2.7.0-beta"
 M.MOD_MODAL_ID         = "ark.mod_manager.modal"
 M.BTN_NORMAL_TEX       = "img/1080/ark_mod_manager/mod_manager_button.png"
 M.BTN_PRESSED_TEX      = "img/1080/ark_mod_manager/mod_manager_button_pressed.png"
@@ -290,6 +303,7 @@ end
 -- when the string truly exceeds max_px (never squishes X scale, never prematurely truncates).
 function M.fit_label_text(lbl, text, scale, max_px, fallback_cols)
     if lbl == 0 or not text or text == "" then return text or "" end
+    text = l10n.t(text)
     ark.ui.set_text(lbl, text)
     local cw = ark.ui.get_content_size(lbl)
     if not cw or cw <= 1.0 then
@@ -328,6 +342,7 @@ end
 function M.wrap_text_lines(probe_lbl, text, scale, max_px, fallback_cols)
     local out = {}
     if not text or text == "" then return out end
+    text = l10n.t(text)
     local eff_scale = (scale and scale > 0.01) and scale or 1.0
     local function measure_w(s)
         if probe_lbl == 0 then return nil end
@@ -459,7 +474,7 @@ function M.create_panel_button(opts)
 
     local lbl = 0
     if text ~= "" then
-        lbl = ark.ui.create_label(parent, text, font_scale, z + 2)
+        lbl = M.create_label(parent, text, font_scale, z + 2)
         if lbl ~= 0 then
             ark.ui.set_anchor(lbl, 0.5, 0.5)
             ark.ui.set_pos(lbl, x, y)
@@ -600,7 +615,7 @@ end
 function M.update_entry_badge()
     local state = M.state
     local safe_mode = ark.manager.in_safe_mode()
-    local label_txt = safe_mode and "安全模式" or "Mod 管理"
+    local label_txt = l10n.t(safe_mode and "安全模式" or "Mod 管理")
     if state.entry_shadow ~= 0 and ark.ui.is_valid(state.entry_shadow) then
         ark.ui.set_text(state.entry_shadow, label_txt)
     end
@@ -628,7 +643,7 @@ function M.classify_mod(m)
     if m.is_first_party_extension then
         state_tag = "第一方扩展"
         badge_col = M.COL_BADGE_CORE
-        sub_text  = "[第一方扩展 · 内置配置]  " .. m.id
+        sub_text  = (M.has_mod_config(m) and "[第一方扩展 · 内置配置]  " or "[第一方扩展]  ") .. m.id
     elseif m.protected then
         state_tag = "核心内置"
         badge_col = M.COL_BADGE_CORE
@@ -677,8 +692,7 @@ end
 
 function M.discover_first_party_extensions(ver, exclude_ids)
     local ext_entries = {}
-    if not (ark.settings and ark.settings.has_config
-            and ark.registry and ark.registry.host_profile) then
+    if not (ark.registry and ark.registry.host_profile) then
         return ext_entries
     end
     local hp = ark.registry.host_profile()
@@ -692,8 +706,7 @@ function M.discover_first_party_extensions(ver, exclude_ids)
             and ext_id ~= "ark.mod_manager"
             and not (exclude_ids and exclude_ids[ext_id])
             and type(mc) == "table"
-            and (mc.state == "active" or mc.state == "host_stub_mode")
-            and ark.settings.has_config(ext_id) then
+            and mc.active == true then
             local meta = M.FIRST_PARTY_EXT_META[ext_id]
             local caps = type(mc.active_capabilities) == "table" and mc.active_capabilities or {}
             table.insert(ext_entries, {
@@ -702,7 +715,7 @@ function M.discover_first_party_extensions(ver, exclude_ids)
                 version = ver or (ark.get_version() or M.FALLBACK_VERSION),
                 display_type = (meta and meta.display_type) or "FUN",
                 description = (meta and meta.description)
-                    or ("第一方独立扩展（" .. ext_id .. "），点击「配置」管理扩展选项。"),
+                    or ("第一方独立扩展（" .. ext_id .. "）。"),
                 protected = true,
                 is_first_party_extension = true,
                 loaded = true,
@@ -723,6 +736,10 @@ function M.discover_first_party_extensions(ver, exclude_ids)
     return ext_entries
 end
 
+function M.default_extension_visible(ext_id)
+    return M.has_mod_config({ id = ext_id })
+end
+
 function M.is_extension_visible(ext_id)
     if ark.settings and ark.settings.get_option then
         local opt = ark.settings.get_option(ext_visibility_item_id(ext_id))
@@ -730,7 +747,7 @@ function M.is_extension_visible(ext_id)
             return opt ~= 0
         end
     end
-    return true
+    return M.default_extension_visible(ext_id)
 end
 
 function M.sync_extension_visibility_settings(ver, exclude_ids)
@@ -742,15 +759,20 @@ function M.sync_extension_visibility_settings(ver, exclude_ids)
         ark.settings.clear_items("extensions")
     end
     if #ext_entries > 0 then
-        ark.settings.add_category("extensions", "第一方扩展显示", 10)
+        ark.settings.add_category("extensions", l10n.t("第一方扩展显示"), 10)
         for _, ext in ipairs(ext_entries) do
+            local has_cfg = M.has_mod_config(ext)
+            local default_opt = has_cfg and 1 or 0
+            local desc = has_cfg
+                and ("控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "）。")
+                or ("控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "，无内置配置项，默认隐藏）。")
             ark.settings.add_toggle(
                 ext_visibility_item_id(ext.id),
                 "extensions",
-                "显示 " .. ext.name,
-                "控制在 Mod 管理列表中是否显示「" .. ext.name .. "」（" .. ext.id .. "）。",
-                { "隐藏", "显示" },
-                1
+                l10n.t("显示 " .. ext.name),
+                l10n.t(desc),
+                { l10n.t("隐藏"), l10n.t("显示") },
+                default_opt
             )
         end
     end

@@ -66,12 +66,15 @@ public:
     NativeHookRegistry& operator=(const NativeHookRegistry&) = delete;
 
     void set_inline_hooking_enabled(bool enabled) noexcept;
+    void set_safe_mode_code_patching_enabled(bool enabled) noexcept;
     [[nodiscard]] const IBinaryImage* image() const noexcept { return image_; }
     [[nodiscard]] bool is_inline_hooking_available() const noexcept;
     [[nodiscard]] bool is_vtable_hooking_available() const noexcept;
     [[nodiscard]] bool is_code_patching_available() const noexcept;
+    [[nodiscard]] bool is_safe_mode_code_patching_available() const noexcept;
     [[nodiscard]] ShadowVTableManager& shadow_vtables() noexcept { return shadow_vtables_; }
     bool replace_code_words(std::span<const CodeWordChange> changes);
+    bool replace_code_words(std::span<const CodeWordChange> changes, bool safe_mode_required);
 
     /**
      * Chains a VTable slot hook owned by `owner_mod_id`.
@@ -181,6 +184,7 @@ private:
     IHookBackend* backend_ = nullptr;
     ILogger* logger_ = nullptr;
     std::atomic<bool> inline_enabled_{true};
+    std::atomic<bool> safe_mode_code_patching_enabled_{false};
     ShadowVTableManager shadow_vtables_;
 
     mutable std::mutex mutex_;

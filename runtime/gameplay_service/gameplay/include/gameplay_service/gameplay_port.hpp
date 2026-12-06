@@ -46,6 +46,7 @@ struct LiveGameplayState {
     float hp = 0.0f;          /* Recollection rate [0.0f..100.0f], 70.0f clear threshold */
     int32_t score = 0;        /* Live score [0..10,000,000+] */
     int32_t combo = 0;
+    int32_t max_combo = 0;
     int32_t max_pure = 0;     /* Shiny pure count */
     int32_t pure = 0;         /* Total pure count */
     int32_t far = 0;

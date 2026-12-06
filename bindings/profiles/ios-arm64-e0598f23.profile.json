@@ -267,6 +267,15 @@
     "CocosWidgetSlots.TextLabelRendererOffset": 1064,
     "CocosWidgetSlots.TextTypeOffset": 1076,
     "CocosWidgetSlots.TouchEnabledOffset": 784,
+    "CommunityMode.CharacterAbilityOffset": 208,
+    "CommunityMode.CharacterCanUncapOffset": 280,
+    "CommunityMode.CharacterIdOffset": 12,
+    "CommunityMode.CharacterLevelOffset": 192,
+    "CommunityMode.CharacterManagerAllCharsOffset": 24,
+    "CommunityMode.CharacterManagerOwnedIdsOffset": 0,
+    "CommunityMode.CharacterUncappedOffset": 201,
+    "CommunityMode.DifficultySongIdOffset": 184,
+    "CommunityMode.SongRemoteDownloadOffset": 448,
     "CustomSceneFactorySignatures.SceneAllocSize": 680,
     "CustomSceneFactorySignatures.StartSceneAllocSize": 992,
     "DirectorOffsets.NextScene": 328,
@@ -735,6 +744,58 @@
     "Cocos2dxAccelerometer::onSensorChanged": {
       "rva": "0xf9adec",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 01 aa"
+    },
+    "CommunityMode::getCharacterManager": {
+      "rva": "0x205e4",
+      "bytes": "08 b6 00 f0 08 75 47 f9 88 00 00 b4 08 3d 40 f9"
+    },
+    "CommunityMode::getSongDownloadStatus": {
+      "rva": "0x86ec08",
+      "bytes": "ff 03 02 d1 fa 67 03 a9 f8 5f 04 a9 f6 57 05 a9"
+    },
+    "CommunityMode::getSongVideoPath": {
+      "rva": "0x86f710",
+      "bytes": "ff 83 03 d1 f8 5f 0a a9 f6 57 0b a9 f4 4f 0c a9"
+    },
+    "CommunityMode::getSongVisibility": {
+      "rva": "0x93ac44",
+      "bytes": "ff c3 02 d1 fc 6f 05 a9 fa 67 06 a9 f8 5f 07 a9"
+    },
+    "CommunityMode::hasDifficulty": {
+      "rva": "0x86ce04",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa"
+    },
+    "CommunityMode::initCharacter": {
+      "rva": "0x9fa858",
+      "bytes": "ff 03 01 d1 f4 4f 02 a9 fd 7b 03 a9 fd c3 00 91"
+    },
+    "CommunityMode::initCharacterFilenames": {
+      "rva": "0x9fa960",
+      "bytes": "ff 83 06 d1 fc 6f 16 a9 f6 57 17 a9 f4 4f 18 a9"
+    },
+    "CommunityMode::isBeyondAvailable": {
+      "rva": "0x184bc0",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 13 ab 00 90"
+    },
+    "CommunityMode::isDifficultyHidden": {
+      "rva": "0xc09f44",
+      "bytes": "ff 83 01 d1 f6 57 03 a9 f4 4f 04 a9 fd 7b 05 a9"
+    },
+    "CommunityMode::isDifficultyPlayable": {
+      "rva": "0x93a65c",
+      "bytes": "ff 83 01 d1 f8 5f 02 a9 f6 57 03 a9 f4 4f 04 a9"
+    },
+    "CommunityMode::isWorldUnlocked": {
+      "rva": "0xc09aec",
+      "bytes": "ff 83 01 d1 f4 4f 04 a9 fd 7b 05 a9 fd 43 01 91"
+    },
+    "CommunityMode::setCharacterSkillId": {
+      "rva": "0x9fb364",
+      "bytes": "ff 03 01 d1 f4 4f 02 a9 fd 7b 03 a9 fd c3 00 91"
+    },
+    "CommunityMode::setOwnedCharacters": {
+      "rva": "0xa22808",
+      "bytes": "ff 43 02 d1 f8 5f 05 a9 f6 57 06 a9 f4 4f 07 a9"
     },
     "DeformableSprite::create(file,isFrame)": {
       "rva": "0x870028",
@@ -1393,6 +1454,18 @@
     "ui::Widget::clone": {
       "rva": "0xe3f32c",
       "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa"
+    },
+    "CommunityMode::isSongWorldUnlocked": {
+      "rva": "0xc11f50",
+      "bytes": "fd 7b bf a9 fd 03 00 91 00 e0 0e 91 06 67 0e 94"
+    },
+    "CommunityMode::isUnlockSatisfied": {
+      "rva": "0xbfd520",
+      "bytes": "f4 4f be a9 fd 7b 01 a9 fd 43 00 91 f3 03 00 aa"
+    },
+    "CommunityMode::updateCharacterUi": {
+      "rva": "0xcbe74",
+      "bytes": "ff c3 07 d1 e9 23 18 6d fc 6f 19 a9 fa 67 1a a9"
     }
   },
   "code_patches": {
@@ -1433,6 +1506,22 @@
           "word_offset": 0,
           "expected_word": "0x54000081",
           "replacement_word": "0xd503201f"
+        }
+      ]
+    },
+    "CommunityMode.offline_partner_ui": {
+      "sites": [
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 100,
+          "expected_word": "0xaa0003fb",
+          "replacement_word": "0xd280003b"
+        },
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 112,
+          "expected_word": "0xaa0003f7",
+          "replacement_word": "0xd2800037"
         }
       ]
     }
@@ -1496,6 +1585,18 @@
     "ChartCompile::render_factory": "inline",
     "ChartCompile::string_split": "inline",
     "Cocos2dxAccelerometer::onSensorChanged": "inline",
+    "CommunityMode.offline_partner_ui": "gate",
+    "CommunityMode::getSongDownloadStatus": "inline",
+    "CommunityMode::getSongVideoPath": "inline",
+    "CommunityMode::getSongVisibility": "inline",
+    "CommunityMode::initCharacter": "inline",
+    "CommunityMode::isBeyondAvailable": "inline",
+    "CommunityMode::isDifficultyHidden": "inline",
+    "CommunityMode::isDifficultyPlayable": "inline",
+    "CommunityMode::isSongWorldUnlocked": "inline",
+    "CommunityMode::isUnlockSatisfied": "inline",
+    "CommunityMode::isWorldUnlocked": "inline",
+    "CommunityMode::setOwnedCharacters": "inline",
     "GameScene::relaunch": "inline",
     "GameTimeline::updateClock": "inline",
     "InputPipeline::arctap_hit_check": "inline",

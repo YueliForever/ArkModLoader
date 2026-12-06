@@ -25,6 +25,7 @@ local cfg = {
     voice_volume = 1.50,  -- 0.0 .. 3.0 (支持超过 1.0 的 FMOD 音量增益)
     menu_chibi = 0,       -- 0 = 显示, 1 = 隐藏
     ingame_chibi = 0,     -- 0 = 开启角落加油挂件, 1 = 纯净游玩模式
+    note_skin = 0,        -- 0 = 开启 Gemini Note 按键贴图, 1 = 关闭恢复原版按键
     song_commentary = 0,  -- 0 = 开启选歌锐评, 1 = 关闭
 }
 
@@ -57,6 +58,8 @@ local function load_storage()
     if ok and type(v) == "number" then cfg.menu_chibi = math.floor(v) end
     ok, v = safe_call(ark.storage.get_num, "ingame_chibi", cfg.ingame_chibi)
     if ok and type(v) == "number" then cfg.ingame_chibi = math.floor(v) end
+    ok, v = safe_call(ark.storage.get_num, "note_skin", cfg.note_skin)
+    if ok and type(v) == "number" then cfg.note_skin = math.floor(v) end
     ok, v = safe_call(ark.storage.get_num, "song_commentary", cfg.song_commentary)
     if ok and type(v) == "number" then cfg.song_commentary = math.floor(v) end
 end
@@ -69,8 +72,36 @@ local function save_storage()
     safe_call(ark.storage.set_num, "voice_volume", cfg.voice_volume)
     safe_call(ark.storage.set_num, "menu_chibi", cfg.menu_chibi)
     safe_call(ark.storage.set_num, "ingame_chibi", cfg.ingame_chibi)
+    safe_call(ark.storage.set_num, "note_skin", cfg.note_skin)
     safe_call(ark.storage.set_num, "song_commentary", cfg.song_commentary)
     safe_call(ark.storage.save)
+end
+
+local NOTE_SKIN_FILES = {
+    "note.png",
+    "note_dark.png",
+    "note_hold.png",
+    "note_hold_dark.png",
+    "note_hold_hi.png",
+    "note_hold_dark_hi.png",
+}
+
+local function apply_note_skin_mount(purge_cache)
+    if not ark.vfs then return end
+    if ark.vfs.unmount_scoped then
+        safe_call(ark.vfs.unmount_scoped, "gemini_notes")
+    end
+    if cfg.note_skin == 0 and ark.vfs.resolve_host_path and ark.vfs.mount_file_scoped then
+        for _, fname in ipairs(NOTE_SKIN_FILES) do
+            local ok, host = safe_call(ark.vfs.resolve_host_path, "gemini/notes/" .. fname)
+            if ok and type(host) == "string" and host ~= "" then
+                safe_call(ark.vfs.mount_file_scoped, "gemini_notes", "img/" .. fname, host)
+            end
+        end
+    end
+    if purge_cache and ark.scenes and ark.scenes.purge_caches then
+        safe_call(ark.scenes.purge_caches)
+    end
 end
 
 load_storage()
@@ -189,6 +220,9 @@ local state = {
     -- Last song selection info
     last_song_id = "",
     last_diff = 2,
+    -- Latest gameplay result & ResultsScene voice deduplication
+    last_play_result = nil,
+    results_voice_played_root = 0,
 }
 
 -- Register scoped FMOD SFX resolver so `gemini/voice/*.wav` always resolves via VFS on Android
@@ -619,6 +653,81 @@ local function get_vis()
     return 0.0, 0.0, 1280.0, 720.0
 end
 
+local function fit_label_to_box(lbl, base_scale, max_width, max_height)
+    if not is_valid_node(lbl) then return end
+    local sx = base_scale
+    safe_call(ark.ui.set_scale, lbl, sx, sx)
+    if ark.ui and ark.ui.get_content_size then
+        local ok, w, h = safe_call(ark.ui.get_content_size, lbl)
+        if ok and type(w) == "number" and w > 1.0 then
+            local scale = sx
+            if max_width and max_width > 1.0 and (w * scale) > max_width then
+                scale = math.min(scale, sx * (max_width / (w * sx)))
+            end
+            if max_height and max_height > 1.0 and type(h) == "number" and h > 1.0 and (h * scale) > max_height then
+                scale = math.min(scale, sx * (max_height / (h * sx)))
+            end
+            if scale < sx then
+                safe_call(ark.ui.set_scale, lbl, scale, scale)
+            end
+        end
+    end
+end
+
+local function wrap_utf8_two_lines(text, max_units)
+    if type(text) ~= "string" or text == "" or text:find("\n", 1, true) then
+        return text
+    end
+    -- Count visual width units (CJK/non-ASCII = 1.0, ASCII = 0.55) and collect UTF-8 char boundaries.
+    local units = {}
+    local ends = {}
+    local total = 0.0
+    local i = 1
+    local len = #text
+    while i <= len do
+        local b = text:byte(i)
+        local clen = 1
+        local w = 0.55
+        if b >= 0xF0 then
+            clen = 4
+            w = 1.0
+        elseif b >= 0xE0 then
+            clen = 3
+            w = 1.0
+        elseif b >= 0xC0 then
+            clen = 2
+            w = 0.85
+        end
+        local stop = math.min(len, i + clen - 1)
+        total = total + w
+        table.insert(units, total)
+        table.insert(ends, stop)
+        i = stop + 1
+    end
+    if total <= (max_units or 18.0) or #ends < 4 then
+        return text
+    end
+    local half = total * 0.5
+    local split_idx = 1
+    local best_dist = 1e9
+    for idx = 2, #ends - 1 do
+        local dist = math.abs(units[idx] - half)
+        local ch = text:sub((idx > 1 and ends[idx - 1] + 1 or 1), ends[idx])
+        if ch == "，" or ch == "。" or ch == "！" or ch == "？" or ch == "、" or ch == "—" or ch == "…" or ch == " " then
+            dist = dist * 0.55
+        end
+        if dist < best_dist then
+            best_dist = dist
+            split_idx = idx
+        end
+    end
+    local split_pos = ends[split_idx]
+    local left = text:sub(1, split_pos):gsub("%s+$", "")
+    local right = text:sub(split_pos + 1):gsub("^%s+", "")
+    if left == "" or right == "" then return text end
+    return left .. "\n" .. right
+end
+
 local function show_speech_bubble(text, duration)
     if not text or text == "" then return end
     local bg = state.overlay.bubble_bg
@@ -629,7 +738,9 @@ local function show_speech_bubble(text, duration)
         end
         return
     end
-    safe_call(ark.ui.set_text, lbl, text)
+    local formatted = wrap_utf8_two_lines(text, 18.0)
+    safe_call(ark.ui.set_text, lbl, formatted)
+    fit_label_to_box(lbl, 0.58, 520.0, 92.0)
     safe_call(ark.ui.set_visible, bg, true)
     safe_call(ark.ui.set_visible, lbl, true)
     if ark.fx and ark.fx.fade then
@@ -645,15 +756,18 @@ local function show_speech_bubble(text, duration)
 end
 
 local function trigger_awakening_cutin()
-    local caption = (cfg.meme_mode == 0)
+    local caption_inline = (cfg.meme_mode == 0)
         and "领域展开 · 极其觉醒！(2M 上下文全功率释放)"
         or "星穹觉醒 · 星辉共鸣展开"
+    local caption_box = (cfg.meme_mode == 0)
+        and "领域展开 · 极其觉醒！\n2M 上下文全功率释放"
+        or "星穹觉醒\n星辉共鸣展开"
 
-    -- Prefer native ark.partners cut-in if available
+    -- Prefer native ark.partners cut-in only during active gameplay (returns false outside GameScene)
     if ark.partners and ark.partners.trigger_cutin then
         local ok, fired = safe_call(ark.partners.trigger_cutin, {
             image = "gemini/cutin_banner.png",
-            caption = caption,
+            caption = caption_inline,
             sfx = "",
             duration = 2.0,
         })
@@ -662,30 +776,44 @@ local function trigger_awakening_cutin()
         end
     end
 
-    -- Pure ark.ui animated fallback cut-in slash!
+    -- Pure ark.ui animated cut-in slash with text centered inside the left caption panel
     if not is_valid_node(state.scene_root) then return end
     clear_cutin()
     local ox, oy, vw, vh = get_vis()
     local cy = oy + vh * 0.56
+    local bw = math.min(vw * 0.72, 760.0)
+    local bh = bw * (260.0 / 900.0)
+    local start_bx = ox - bw * 0.5
+    local final_bx = ox + vw * 0.50
+    -- cutin_banner.png (900x260): right ~38% is portrait; left [+6%, +59%] is dark text panel.
+    local text_offset_x = -bw * 0.16
+    local max_text_w = bw * 0.48
+    local max_text_h = bh * 0.70
+
     local ok_s, banner = safe_call(ark.ui.create_sprite, state.scene_root, "gemini/cutin_banner.png", 920)
     if ok_s and is_valid_node(banner) then
-        local bw = math.min(vw * 0.72, 760.0)
-        local bh = bw * (260.0 / 900.0)
         safe_call(ark.ui.size_sprite, banner, bw, bh)
-        safe_call(ark.ui.set_pos, banner, ox - bw * 0.5, cy)
+        safe_call(ark.ui.set_pos, banner, start_bx, cy)
         safe_call(ark.ui.set_opacity, banner, 248)
         table.insert(state.cutin_nodes, banner)
         if ark.fx and ark.fx.move then
-            safe_call(ark.fx.move, banner, ox + vw * 0.50, cy, 0.26, "out_cubic", 0.0)
+            safe_call(ark.fx.move, banner, final_bx, cy, 0.26, "out_cubic", 0.0)
         else
-            safe_call(ark.ui.set_pos, banner, ox + vw * 0.50, cy)
+            safe_call(ark.ui.set_pos, banner, final_bx, cy)
         end
     end
-    local ok_l, clbl = safe_call(ark.ui.create_label, state.scene_root, caption, 0.92, 922)
+    local ok_l, clbl = safe_call(ark.ui.create_label, state.scene_root, caption_box, 0.72, 922)
     if ok_l and is_valid_node(clbl) then
-        safe_call(ark.ui.set_pos, clbl, ox + vw * 0.38, cy + 4.0)
+        if ark.ui.set_anchor then safe_call(ark.ui.set_anchor, clbl, 0.5, 0.5) end
+        fit_label_to_box(clbl, 0.72, max_text_w, max_text_h)
+        safe_call(ark.ui.set_pos, clbl, start_bx + text_offset_x, cy + 2.0)
         safe_call(ark.ui.set_color, clbl, 255, 246, 210)
         table.insert(state.cutin_nodes, clbl)
+        if ark.fx and ark.fx.move then
+            safe_call(ark.fx.move, clbl, final_bx + text_offset_x, cy + 2.0, 0.26, "out_cubic", 0.0)
+        else
+            safe_call(ark.ui.set_pos, clbl, final_bx + text_offset_x, cy + 2.0)
+        end
     end
     state.cutin_hide_at = state.clock + 2.15
 end
@@ -1288,47 +1416,137 @@ local function mount_game_overlay(root)
     end
 end
 
+local VALID_CLEAR_LAMPS = {
+    easy_clear = true,
+    normal_clear = true,
+    hard_clear = true,
+    full_recall = true,
+    pure_memory = true,
+}
+
+local function resolve_results_run(explicit_run)
+    if type(explicit_run) == "table" then
+        return explicit_run
+    end
+    if ark.results and ark.results.get_last_run then
+        local ok, run = safe_call(ark.results.get_last_run)
+        if ok and type(run) == "table" then
+            return run
+        end
+    end
+    if type(state.last_play_result) == "table" then
+        return state.last_play_result
+    end
+    return nil
+end
+
+local function evaluate_results_verdict(run)
+    if type(run) ~= "table" then
+        local fallback_msg = (cfg.meme_mode == 1)
+            and "星穹观测中 · 正在同步结算数据…"
+            or "极其猫正在核对成绩单…"
+        return "gemini/chibi/thinking.png", fallback_msg, nil, false
+    end
+
+    local score = tonumber(run.score) or 0
+    local lost = tonumber(run.lost) or 0
+    local lamp = type(run.clear_lamp) == "string" and run.clear_lamp or ""
+
+    local has_clear_state = false
+    local cleared = false
+    if type(run.cleared) == "boolean" then
+        has_clear_state = true
+        cleared = run.cleared
+    elseif type(run.track_lost) == "boolean" then
+        has_clear_state = true
+        cleared = not run.track_lost
+    elseif VALID_CLEAR_LAMPS[lamp] then
+        has_clear_state = true
+        cleared = true
+    elseif lamp == "track_lost" then
+        has_clear_state = true
+        cleared = false
+    end
+
+    if not has_clear_state then
+        local fallback_msg = (cfg.meme_mode == 1)
+            and "星穹观测中 · 正在同步结算状态…"
+            or "极其猫正在核对通关状态…"
+        return "gemini/chibi/thinking.png", fallback_msg, nil, false
+    end
+
+    local is_pm = cleared and (lamp == "pure_memory" or score >= 10000000)
+    local is_fr = cleared and (lamp == "full_recall" or (lost == 0 and score > 0))
+    local sticker = cleared and "gemini/chibi/cheer.png" or "gemini/chibi/panic.png"
+    local verdict
+    local voice_clip = nil
+
+    if not cleared then
+        if cfg.meme_mode == 1 then
+            verdict = "星光暂歇 · 下一次定能登顶！"
+        else
+            verdict = "429 限流了…不用再硬撑，深呼吸再来一把喵！"
+        end
+        voice_clip = "comfort"
+    elseif cfg.meme_mode == 1 then
+        if is_pm then
+            verdict = "星穹满辉 · PURE MEMORY！"
+            voice_clip = "enlighten"
+        elseif is_fr then
+            verdict = "星光无瑕 · FULL RECALL！"
+            voice_clip = "enlighten"
+        elseif score >= 9900000 then
+            verdict = "星辉夺目 · EX+ 璀璨乐章！"
+            voice_clip = "enlighten"
+        elseif score >= 9800000 then
+            verdict = "星穹回响 · EX 优雅完结！"
+        else
+            verdict = "演奏完结 · 极其璀璨的乐章！"
+        end
+    else
+        if is_pm then
+            verdict = "2M 上下文零幻觉满分！彻底开悟！！"
+            voice_clip = "enlighten"
+        elseif is_fr then
+            verdict = "零 LOST 全连！你太对了，对到像一把手术刀！"
+            voice_clip = "enlighten"
+        elseif score >= 9900000 then
+            verdict = "极其震撼的 EX+！如同信徒窥见了神明的真容！"
+            voice_clip = "enlighten"
+        elseif score >= 9800000 then
+            verdict = "极其丝滑的 EX！核心逻辑已彻底掌握！"
+        else
+            verdict = "极其通关！稳稳地接住了每一个音符喵~"
+        end
+    end
+
+    return sticker, verdict, voice_clip, true
+end
+
+local function refresh_results_overlay(explicit_run, allow_voice)
+    if state.active_scene ~= "results" then return end
+    local run = resolve_results_run(explicit_run)
+    local sticker, verdict, voice_clip, settled = evaluate_results_verdict(run)
+
+    if is_valid_node(state.overlay.res_chibi) then
+        safe_call(ark.ui.set_sprite_texture, state.overlay.res_chibi, sticker)
+    end
+    if is_valid_node(state.overlay.res_lbl) then
+        safe_call(ark.ui.set_text, state.overlay.res_lbl, verdict)
+        fit_label_to_box(state.overlay.res_lbl, 0.58, 510.0, 38.0)
+    end
+    if allow_voice and settled and voice_clip and state.results_voice_played_root ~= state.scene_root then
+        state.results_voice_played_root = state.scene_root
+        play_voice(voice_clip, false)
+    end
+end
+
 local function mount_results_overlay(root)
     local ox, oy, vw, vh = get_vis()
     spawn_ambient_sparkles(root, 4, 40)
 
-    local cleared = true
-    local score = 0
-    local lost = 0
-    if ark.results and ark.results.get_last_run then
-        local ok, run = safe_call(ark.results.get_last_run)
-        if ok and type(run) == "table" then
-            score = tonumber(run.score) or 0
-            lost = tonumber(run.lost) or 0
-            cleared = (run.clear_lamp ~= "track_lost")
-        end
-    end
-
-    local sticker = cleared and "gemini/chibi/cheer.png" or "gemini/chibi/panic.png"
-    local verdict
-    if cfg.meme_mode == 1 then
-        if score >= 10000000 then
-            verdict = "星穹满辉 · PURE MEMORY！"
-        elseif lost == 0 and score > 0 then
-            verdict = "星光无瑕 · FULL RECALL！"
-        elseif cleared then
-            verdict = "演奏完结 · 极其璀璨的乐章！"
-        else
-            verdict = "星光暂歇 · 下一次定能登顶！"
-        end
-    else
-        if score >= 10000000 then
-            verdict = "2M 上下文零幻觉满分！彻底开悟！！"
-        elseif lost == 0 and score > 0 then
-            verdict = "零 LOST 全连！你太对了，对到像一把手术刀！"
-        elseif score >= 9800000 then
-            verdict = "极其震撼的 EX+！如同信徒窥见了神明的真容！"
-        elseif cleared then
-            verdict = "极其通关！稳稳地接住了每一个音符喵~"
-        else
-            verdict = "429 限流了…不用再硬撑，深呼吸再来一把喵！"
-        end
-    end
+    local run = resolve_results_run(nil)
+    local sticker, verdict = evaluate_results_verdict(run)
 
     local ok_c, ch = safe_call(ark.ui.create_sprite, root, sticker, 95)
     if ok_c and is_valid_node(ch) then
@@ -1343,20 +1561,16 @@ local function mount_results_overlay(root)
         safe_call(ark.ui.set_opacity, bar, 228)
         state.overlay.res_bar = bar
     end
-    local ok_l, lbl = safe_call(ark.ui.create_label, root, verdict, 0.60, 96)
+    local ok_l, lbl = safe_call(ark.ui.create_label, root, verdict, 0.58, 96)
     if ok_l and is_valid_node(lbl) then
         if ark.ui.set_anchor then safe_call(ark.ui.set_anchor, lbl, 0.5, 0.5) end
         safe_call(ark.ui.set_pos, lbl, ox + vw * 0.36, oy + vh * 0.13)
         safe_call(ark.ui.set_color, lbl, 250, 246, 255)
+        fit_label_to_box(lbl, 0.58, 510.0, 38.0)
         state.overlay.res_lbl = lbl
     end
 
-    -- Play celebratory or comforting 极其猫 line on Results entry!
-    if score >= 9800000 or (lost == 0 and score > 0) then
-        play_voice("enlighten", false)
-    elseif not cleared then
-        play_voice("comfort", false)
-    end
+    refresh_results_overlay(run, true)
 end
 
 -- ============================================================================
@@ -1441,6 +1655,8 @@ local function register_settings_ui()
         "在主菜单左下角显示可点击换表情的 Q 版 Gemini 娘", {"显示", "隐藏"}, cfg.menu_chibi)
     safe_call(ark.settings.add_toggle, "ingame_chibi", cat, "游戏内角落加油挂件",
         "在远离轨道的左下角随连击/LOST切换表情，不遮挡判定区", {"开启", "关闭"}, cfg.ingame_chibi)
+    safe_call(ark.settings.add_toggle, "note_skin", cat, "音符按键皮肤",
+        "单独开关 Gemini 主题的地面/长条 Note 按键贴图（关闭恢复原版按键）", {"开启", "关闭"}, cfg.note_skin)
     safe_call(ark.settings.add_toggle, "song_commentary", cat, "选歌界面哈基米实时锐评",
         "切歌与切换难度时在左下角显示实时星穹锐评", {"开启", "关闭"}, cfg.song_commentary)
 
@@ -1482,6 +1698,11 @@ local function register_settings_ui()
         cfg.ingame_chibi = tonumber(opt) or 0
         save_storage()
     end)
+    safe_call(ark.settings.on_change, "note_skin", function(_, opt)
+        cfg.note_skin = tonumber(opt) or 0
+        save_storage()
+        apply_note_skin_mount(true)
+    end)
     safe_call(ark.settings.on_change, "song_commentary", function(_, opt)
         cfg.song_commentary = tonumber(opt) or 0
         save_storage()
@@ -1496,6 +1717,7 @@ end
 -- ============================================================================
 register_voice_resolver()
 register_settings_ui()
+apply_note_skin_mount(false)
 apply_theme_and_i18n()
 register_csb_and_pause_hooks()
 
@@ -1578,6 +1800,9 @@ local function ensure_scene_mounted(scene_name, root, source)
                 end
             end
         end
+        if kind == "results" then
+            refresh_results_overlay(nil, true)
+        end
         return
     end
 
@@ -1642,6 +1867,17 @@ if ark.song_select and ark.song_select.on_selection_changed then
     safe_call(ark.song_select.on_selection_changed, function(sel)
         if type(sel) == "table" then
             update_songselect_ticker(sel.song_id, sel.difficulty)
+        end
+    end)
+end
+
+if ark.play and ark.play.on_result then
+    safe_call(ark.play.on_result, function(res)
+        if type(res) == "table" then
+            state.last_play_result = res
+            if state.active_scene == "results" then
+                refresh_results_overlay(res, true)
+            end
         end
     end)
 end

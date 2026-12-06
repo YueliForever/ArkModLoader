@@ -135,7 +135,7 @@ def fmod_provider_bridge_plan(data: bytes) -> emitter.StaticBridgePlan:
     )
     return emitter.StaticBridgePlan("android-fmod-provider", build_id, [
         emitter.StaticInlineSpec(name, rva, bytes.fromhex(prefix))
-        for (name, prefix), rva in zip(entries, rvas)
+        for (name, prefix), rva in zip(entries, rvas, strict=True)
     ])
 
 

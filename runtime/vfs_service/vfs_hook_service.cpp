@@ -210,6 +210,7 @@ void VfsHookService::uninstall() {
     {
         std::lock_guard lock(pre_cb_mutex_);
         pre_resolve_cb_ = nullptr;
+        has_pre_resolve_cb_.store(false, std::memory_order_release);
     }
     purge_cached_entries_fn_ = nullptr;
     installed_ = false;
@@ -217,6 +218,7 @@ void VfsHookService::uninstall() {
 
 void VfsHookService::set_pre_resolve_callback(PreResolveCallback cb) {
     std::lock_guard lock(pre_cb_mutex_);
+    has_pre_resolve_cb_.store(static_cast<bool>(cb), std::memory_order_release);
     pre_resolve_cb_ = std::move(cb);
 }
 
@@ -231,19 +233,20 @@ bindings::GameStdString VfsHookService::handle_full_path(
     if (!in_vfs_hook_flag() && filename) {
         ScopedReentrancyGuard guard;
         const std::string_view req = filename->view();
+        const auto canon = core::VirtualFileSystem::normalize_virtual_path(req);
 
-        PreResolveCallback pre_cb;
-        {
-            std::lock_guard lock(pre_cb_mutex_);
-            pre_cb = pre_resolve_cb_;
-        }
-        if (pre_cb) {
-            if (auto canon = core::VirtualFileSystem::normalize_virtual_path(req)) {
+        if (canon && has_pre_resolve_cb_.load(std::memory_order_acquire)) {
+            PreResolveCallback pre_cb;
+            {
+                std::lock_guard lock(pre_cb_mutex_);
+                pre_cb = pre_resolve_cb_;
+            }
+            if (pre_cb) {
                 pre_cb(self, *canon);
             }
         }
 
-        auto resolved = vfs_.resolve(req);
+        auto resolved = canon ? vfs_.resolve_normalized(*canon) : std::optional<core::VfsResolution>{};
         if (resolved) {
             if (resolved->is_virtual_alias) {
                 if (auto hopped = vfs_.resolve(resolved->host_path, false);
@@ -441,6 +444,7 @@ std::optional<std::string> VfsHookService::resolve_mod_private_asset(
 }
 
 bool VfsHookService::purge_game_path_cache() {
+    vfs_.invalidate_caches();
     void* inst = file_utils_instance_.load(std::memory_order_acquire);
     if (!inst || !purge_cached_entries_fn_) return false;
     purge_cached_entries_fn_(inst);

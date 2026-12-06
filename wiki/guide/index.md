@@ -4,7 +4,7 @@
 
 ::: warning 内部测试与 AI 协作声明
 - 声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成；可能存在表述不准确、代码 BUG、乱七八糟的无用代码或 AI 幻觉等问题，欢迎合作改善。
-- 当前对应版本：**ArkModLoader `2.6.4-alpha`（内部测试版）**，代码、绑定档案与接口仍在调整中，不保证稳定可用。
+- 当前对应版本：**ArkModLoader `2.7.0-beta`（测试版）**，代码、绑定档案与接口仍在持续完善中，请勿用于重要官方账号环境。
 :::
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与社区生态学习，与 **lowiro** 无任何官方关联。
@@ -25,8 +25,8 @@
 
 相比直接修改 `libcocos2dcpp.so` 字节或手工改 Smali，本项目希望把二进制适配、Hook 管理、脚本沙箱与具体 Mod 逻辑拆分开：
 
-- **游戏内管理**：内置 `ark.mod_manager`（v1.2.0）模块化面板，提供 Mod 与第一方扩展列表、启停、热重载、权限查看、各扩展与声明式设置页、第一方扩展显隐控制、120Hz 性能浮窗、节点树 Inspector、一键备份/恢复以及启动崩溃时的安全模式与逃生门提示。
-- **双端与 Wasm 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（46 个命名空间 / 764 个函数，含 `ark.reflect` 受控反射、`ark.wasm` 混合调用与内置只读 `ark_stdlib`）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.0 / 29 张接口表 / 487 个 C 函数 / 132 个结构体，含 `ark:binding_meta`、`ark:shadow_vtable`、`ark:dispatch`、`ark:event_v2`），并生成 LuaLS 类型补全文件。
+- **游戏内管理**：内置 `ark.mod_manager`（**v1.2.1**）模块化面板（随新版自动原位升级、自动跟随游戏切换简/繁体中文、默认隐藏无配置项扩展、全 9 路径 CJK 防缺字字体覆写），提供 Mod 与第一方扩展列表、启停、热重载、权限查看、各扩展与声明式设置页、120Hz 性能浮窗、节点树 Inspector、一键备份/恢复以及启动崩溃时的安全模式与逃生门提示。
+- **双端与 Wasm 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（46 个命名空间 / 767 个函数，含 `ark.reflect` 受控反射、`ark.wasm` 混合调用与内置只读 `ark_stdlib`）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.0 / 29 张接口表 / 493 个 C 函数，含 `ark:binding_meta`、`ark:shadow_vtable`、`ark:dispatch` 与 `ark:event_v2`），并生成 LuaLS 类型补全文件。
 - **多版本绑定管理**：使用 `bindings/arkbind/*.arkbind` 单源生成布局与视图字段，并通过 **Schema v3** GNU Build-ID / `LC_UUID` 绑定档案（`BindingProfile`，兼容外部 Schema v2）集中管理符号、偏移与 AOT 位点需求，降低随游戏更新时的迁移工作量。
 
 ---
@@ -41,7 +41,7 @@
 | **谱面与时间轴** | `AffDocument` AST 读写、4 阶段谱面编译钩子、自定义音符管线、A–B 循环练习、Seek、倍速与流速补偿 |
 | **UI 与图形** | 托管式 Cocos2d-x 节点操作、`.csb` 加载拦截与补丁、`DrawNode` 矢量绘制、GLSL 着色器、主题与 `.mo` 本地化覆写 |
 | **资源与音频** | 优先级 VFS 路径覆写与作用域目录挂载、FMOD BGM/SFX 播放控制、特殊天键音效路径解析器 |
-| **独立扩展模块** | 8 个独立编译的 C-ABI 第一方扩展：展示组（`live_art`、`world`、`partners`、`story`）、游玩组（`modes`、`replay`）与可选网络运维组（`diagnostics`、`updater`） |
+| **独立扩展模块** | **8 个独立编译的 C-ABI 第一方扩展**：展示组（`live_art`、`world`、`partners`、`story`）、游玩组（`modes`、`replay`）与可选网络运维组（`diagnostics`、`updater`），可在 ArkPatcher 便携图形打包器中按需勾选 |
 | **安全与故障保护** | 6 类 Mod 分类（`VIS`/`HELP`/`FIX`/`FUN`/`HACK`/`EDIT`）、官方服域名检测、启动崩溃记录与安全模式、事务化更新回滚、Ed25519 签名 `.amod` 包工具 |
 
 ---
@@ -52,11 +52,11 @@
 
 | Profile ID | 对应版本 | 目标架构 | 已核验符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
-| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 201 | 169 | 346 | 4 |
-| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 103（VTable 模式） | 169 | 346 | 0（VTable 模式） |
-| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **199（AOT 静态桥接）** | 169 | 346 | **4（AOT 门控）** |
+| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 203 | 169 | 355 | 4 |
+| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 219 | 169 | 364 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 220 | 169 | 364 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 203（VTable 模式） | 169 | 355 | 4（VTable 模式） |
+| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **219（AOT 静态桥接）** | 169 | 364 | **5（AOT 门控）** |
 
 ::: info 本地档案覆盖
 若需测试其他游戏版本，可将经人工核对后的 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。可在 Lua 中调用 `ark.registry.host_profile()` 查看当前生效的 Profile 与能力状态。

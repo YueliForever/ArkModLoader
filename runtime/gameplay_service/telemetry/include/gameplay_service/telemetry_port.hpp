@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string_view>
 
 namespace ark::runtime {
@@ -90,6 +91,7 @@ public:
     virtual bool request_pause_for_scene(void* scene, bool paused, bool show_overlay) = 0;
     virtual bool set_finish_suppressed(void* scene, bool suppressed) noexcept = 0;
     [[nodiscard]] virtual bool is_finish_suppressed(const void* scene) const noexcept = 0;
+    virtual void set_finish_listener(std::function<void(void* game_scene, bool is_early_or_lost)>) {}
 };
 
 } // namespace ark::runtime

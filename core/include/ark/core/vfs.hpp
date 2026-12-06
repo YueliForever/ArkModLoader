@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -7,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ark/core/hal.hpp"
@@ -115,6 +117,7 @@ public:
 
     void unmount_mod(std::string_view mod_id);
     void clear();
+    void invalidate_caches() const;
 
     /**
      * Resolves a raw game asset path against mounted mod layers (highest priority wins).
@@ -124,6 +127,8 @@ public:
      */
     [[nodiscard]] std::optional<VfsResolution> resolve(std::string_view raw_game_path,
                                                        bool allow_rewrite_rules = true) const;
+    [[nodiscard]] std::optional<VfsResolution> resolve_normalized(const std::string& canonical_path,
+                                                                  bool allow_rewrite_rules = true) const;
 
     [[nodiscard]] size_t mount_count() const;
     [[nodiscard]] size_t rewrite_rule_count() const;
@@ -135,6 +140,7 @@ private:
         uint64_t sequence = 0; /* Tie-breaker: newer mount wins at equal priority */
         bool is_directory = false;
         bool is_virtual_alias = false;
+        bool host_dir_exists_on_disk = false;
         std::string virtual_path;
         std::string host_path;
     };
@@ -146,10 +152,17 @@ private:
         uint64_t sequence = 0;
         VfsRewriteMatchMode match_mode = VfsRewriteMatchMode::Glob;
         bool is_virtual_alias = false;
+        bool is_double_star_suffix = false;
         std::string pattern;
+        std::string suffix_literal;
         std::string target;
         std::vector<std::string> excludes;
         std::vector<std::string> scene_filters;
+    };
+
+    struct DirIndexEntry {
+        bool exists = false;
+        std::unordered_set<std::string> files;
     };
 
     struct OwnerKey {
@@ -162,6 +175,9 @@ private:
     static bool rule_matches_path(const RewriteRuleEntry& rule, std::string_view canonical_path) noexcept;
     static bool owner_matches_scope(std::string_view entry_owner, std::string_view target_owner) noexcept;
 
+    bool dir_mount_has_file(const MountEntry& entry, std::string_view rel, std::string& out_candidate) const;
+    void recompute_scene_filter_flag_locked() noexcept;
+    void clear_caches_locked() const;
     void notify_mutated() const;
 
     const IStorageProvider* storage_ = nullptr;
@@ -172,10 +188,16 @@ private:
     std::unordered_map<std::string, std::vector<OwnerKey>> owner_mounts_;
     std::vector<RewriteRuleEntry> rewrite_rules_;
     std::string active_scene_;
+    bool has_scene_filtered_rules_ = false;
     VfsApkAssetLister apk_asset_lister_;
     size_t total_mounts_ = 0;
     uint64_t next_seq_ = 1;
     uint64_t next_rule_id_ = 1;
+
+    mutable std::shared_mutex cache_mutex_;
+    mutable std::unordered_map<std::string, DirIndexEntry> dir_index_cache_;
+    mutable std::unordered_map<std::string, std::optional<VfsResolution>> resolve_cache_rewrites_;
+    mutable std::unordered_map<std::string, std::optional<VfsResolution>> resolve_cache_direct_;
 };
 
 } // namespace ark::core

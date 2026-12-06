@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ArkModLoader · Patcher</title>
+  <!-- ARK_STYLE -->
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><img src="{{ARK_MARK}}" alt=""><div><strong>ArkModLoader</strong><span>Patcher</span></div></div>
+    <nav aria-label="工作区" id="navigation">
+      <button class="nav-item" data-page="inject" aria-current="page"><span class="glyph" aria-hidden="true">&#xE7B8;</span>AML 注入</button>
+      <button class="nav-item" data-page="profiles"><span class="glyph" aria-hidden="true">&#xE8A5;</span>偏移档案</button>
+      <button class="nav-item" data-page="signing"><span class="glyph" aria-hidden="true">&#xE72E;</span>更新与签名</button>
+      <button class="nav-item" data-page="settings"><span class="glyph" aria-hidden="true">&#xE713;</span>配置</button>
+    </nav>
+    <button class="nav-item sidebar-footer" data-action="open-data"><span class="glyph" aria-hidden="true">&#xE8B7;</span>打开数据目录</button>
+  </aside>
+
+  <main>
+    <div id="workspace" class="workspace">
+      <section class="page" id="inject">
+        <header class="page-heading"><div><h1>AML 注入</h1><p>选取安装包和加载器，生成自己的 AML 安装包。</p></div><span class="pill" id="platform" hidden></span></header>
+        <div class="patch-grid">
+          <div class="stack">
+            <section class="panel">
+              <div class="section-heading"><h2>输入文件</h2><button class="button small" data-action="choose-package">选择 APK 或 IPA</button></div>
+              <div class="source" id="empty-source"><span class="file-symbol glyph" aria-hidden="true">&#xE8E5;</span><div><strong>打开游戏安装包</strong><span>Android APK 或可重新打包的 iOS IPA</span></div></div>
+              <div class="source" id="selected-source" hidden><span class="file-symbol glyph" aria-hidden="true">&#xE8E5;</span><div class="truncate"><strong id="source-name"></strong><span id="source-version"></span><code id="source-build"></code></div></div>
+              <div class="profile-line" id="profile-selection" hidden>
+                <label for="profile">偏移档案</label><select id="profile" name="profile"></select>
+                <small id="profile-warning" class="note"></small>
+              </div>
+            </section>
+
+            <section class="panel">
+              <div class="section-heading">
+                <div><h2>发布组件</h2><p id="release-status">导入本地 Release 压缩包/目录，或从 GitHub Release 同步当前平台的加载器和扩展。</p></div>
+                <div class="actions">
+                  <button class="button small" data-action="import-release-zip">导入 ZIP</button>
+                  <button class="button small" data-action="import-release-dir">导入目录</button>
+                  <button class="button small" data-action="pull">同步</button>
+                </div>
+              </div>
+              <div id="release-form" class="form-grid" hidden>
+                <label>加载器<select id="remote_loader" name="remote_loader"></select></label>
+                <label id="release-dex">平台桥接<select id="remote_dex" name="remote_dex"></select></label>
+                <div id="remote-ext-bar" class="ext-toolbar span-two" hidden>
+                  <div class="ext-heading"><span>可选扩展</span><span id="remote-ext-count" class="ext-count"></span></div>
+                  <div class="actions">
+                    <button class="button ghost small" data-action="ext-select-all">全选</button>
+                    <button class="button ghost small" data-action="ext-select-core">推荐核心</button>
+                    <button class="button ghost small" data-action="ext-select-none">清空</button>
+                  </div>
+                </div>
+                <div id="remote-extensions" class="extensions span-two"></div>
+              </div>
+              <details id="local-files"><summary>使用本地文件</summary><div class="form-grid">
+                <label class="span-two">加载器<div class="input-group"><input id="loader" name="loader" placeholder="留空使用所选 Release 或内置加载器"><button class="button" data-pick="loader">选择</button></div></label>
+                <div class="span-two">
+                  <div class="actions"><button class="button small" data-action="local-extensions">添加扩展</button><button class="button ghost small" data-action="clear-extensions">清空</button><small class="note" id="local-extension-names"></small></div>
+                  <div id="local-extensions" class="extensions local-ext-grid" hidden></div>
+                </div>
+                <label class="span-two" data-android>桥接 DEX<div class="input-group"><input id="dex" name="dex" placeholder="可覆盖 Release 文件"><button class="button" data-pick="dex" data-kind="dex">选择</button></div></label>
+              </div></details>
+            </section>
+
+            <details class="panel advanced"><summary>高级参数</summary><div class="form-grid">
+              <label>静态桥接<select name="aot"><option value="">自动 · 兼容性优先</option><option value="auto">尽量开启</option><option value="on">强制开启</option><option value="off">关闭</option></select></label>
+              <label data-android>安装更新权限<select name="permission"><option value="">跟随更新扩展</option><option value="on">添加</option><option value="off">关闭</option></select></label>
+              <label data-android>所有文件访问权限声明<select name="external_resource_permission"><option value="">跟随 --no-assets</option><option value="on">添加</option><option value="off">跳过</option></select></label>
+              <label class="check" data-android><input type="checkbox" name="strip_assets">移除 APK 内全部 assets（使用外置资源）</label>
+              <label class="check" data-android><input type="checkbox" name="build_bridge">自动编译平台桥接</label>
+              <label class="check" data-android><input type="checkbox" name="allow_unbootstrapped">允许自定义引导流程</label>
+              <label class="check" data-ios hidden><input type="checkbox" name="strip_plugins">移除 PlugIns 与 Watch 扩展</label>
+              <label class="check" data-ios hidden><input type="checkbox" name="file_sharing" checked>启用 iOS 文件共享</label>
+            </div></details>
+          </div>
+
+          <div class="stack output-stack">
+            <section class="panel appearance">
+              <div class="section-heading"><h2>应用标识</h2><img id="app-preview" src="{{ARK_ICON}}" alt="默认启动图标" data-android></div>
+              <label>包名 / Bundle ID<select id="package_mode" name="package_mode"><option value="default">gem.arc.aml</option><option value="keep">保留原标识</option><option value="custom">自定义</option></select></label>
+              <label id="custom-id" hidden>自定义标识<input name="package_name" placeholder="gem.arc.aml.custom"></label>
+              <label data-android>应用名<input name="app_label" value="AMLoader" placeholder="留空保留原名"></label>
+              <div data-android class="icon-fields"><button class="button small" data-pick="app_icon" data-kind="png">更换图标</button><button class="button ghost small" data-action="clear-icon">重置</button>
+                <input id="app_icon" name="app_icon" type="hidden"><small class="note truncate" id="icon-filename"></small>
+                <label class="check"><input type="checkbox" name="default_icon" checked>使用内置图标</label>
+              </div>
+            </section>
+
+            <section class="panel output-panel">
+              <h2>输出</h2>
+              <div class="input-group"><input id="output" name="output" aria-label="输出路径" placeholder="选择输入后自动填写"><button class="button" data-action="output">浏览</button></div>
+              <small class="note" id="output-note">Android 输出将使用当前的密钥库签名。</small>
+              <button class="link" data-page="signing">打开签名设置</button>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="profiles" hidden>
+        <header class="page-heading"><div><h1>偏移档案</h1><p>查看 Android Build ID 或 iOS UUID 对应的档案。</p></div></header>
+        <section class="panel spaced">
+          <div class="section-heading"><h2>档案库</h2><div class="actions"><button class="button" data-action="import-profile">导入</button><button class="button" data-action="sync-profiles">同步档案</button><button class="button" data-action="open-profiles">打开目录</button></div></div>
+          <div class="table-wrap"><table><thead><tr><th>版本 / 档案</th><th>平台</th><th>Build ID / UUID</th><th>来源</th></tr></thead><tbody id="profile-rows"></tbody></table></div>
+        </section>
+        <section class="panel form-grid">
+          <h2 class="span-two">为当前安装包生成档案</h2>
+          <label>参考档案<div class="input-group"><input id="base-profile" placeholder="可选 · 自动匹配"><button class="button" data-pick="base-profile" data-kind="profile">选择</button></div></label>
+          <label>参考游戏二进制<div class="input-group"><input id="base-binary" placeholder="可选 · 对比函数与布局"><button class="button" data-pick="base-binary" data-kind="binary">选择</button></div></label>
+          <div class="actions span-two"><button class="button primary" data-action="generate">生成适配档案</button><button class="button" data-action="open-report">查看报告</button></div>
+          <p class="note span-two" id="analysis"></p>
+        </section>
+      </section>
+
+      <section class="page" id="signing" hidden>
+        <header class="page-heading"><div><h1>更新与签名</h1><p>配置社区更新的发布者信任信息与 Android 签名。</p></div></header>
+        <section class="panel spaced form-grid">
+          <h2 class="span-two">社区更新源</h2>
+          <label class="span-two">发布清单 HTTPS 地址<input id="updater_manifest" data-setting placeholder="https://…/release-manifest.json"></label>
+          <label class="span-two">发布者 Ed25519 公钥<input id="updater_public_key" data-setting class="mono" placeholder="64 位十六进制公钥"></label>
+          <div class="span-two actions"><button class="button" data-action="import-key">导入公钥或配置</button><button class="button" data-action="import-signature">导入 .sig</button><button class="button ghost" data-action="clear-signature">使用云端签名</button></div>
+          <small id="signature-name" class="note span-two">随 Release 获取清单签名</small>
+          <button class="button small" data-action="export-updater">导出公开更新配置</button>
+        </section>
+        <section class="panel form-grid">
+          <h2 class="span-two">Android APK 密钥库</h2>
+          <label class="span-two">密钥库<div class="input-group"><input id="keystore" name="keystore" placeholder="留空使用本机调试密钥库"><button class="button" data-pick="keystore" data-kind="keystore">导入</button></div></label>
+          <label>别名<input name="key_alias" value="arkdebug" autocomplete="off"></label>
+          <label>密钥库与私钥密码<input name="key_password" type="password" autocomplete="off"></label>
+          <label class="check span-two"><input type="checkbox" name="update_export" checked>新装 Android 社区更新默认导出未签名 APK</label>
+          <button class="button primary" data-action="sign-update">签名已导出的更新 APK</button>
+        </section>
+      </section>
+
+      <section class="page" id="settings" hidden>
+        <header class="page-heading"><div><h1>配置</h1><p>设置发布来源和本机打包工具链。</p></div><button class="button primary" data-action="save-settings">保存配置</button></header>
+        <section class="panel spaced form-grid">
+          <h2 class="span-two">发布来源</h2>
+          <label>GitHub 仓库<input id="release_repository" data-setting placeholder="owner/repo 或 Release 页面"></label>
+          <label>固定标签<input id="release_tag" data-setting placeholder="留空选择最近可用版本"></label>
+          <label class="span-two">偏移档案索引<input id="profile_index_url" data-setting placeholder="https://…/profile-index.json"></label>
+          <label>单次网络超时（秒）<input id="network_timeout" data-setting inputmode="numeric" value="20"></label>
+        </section>
+        <section class="panel form-grid">
+          <h2 class="span-two">本机工具</h2>
+          <label>Android SDK<div class="input-group"><input id="android_sdk" data-setting placeholder="自动检测"><button class="button" data-pick="android_sdk" data-mode="folder">选择</button></div></label>
+          <label>JDK<div class="input-group"><input id="java_home" data-setting placeholder="自动检测"><button class="button" data-pick="java_home" data-mode="folder">选择</button></div></label>
+          <label>默认 Android 加载器<div class="input-group"><input id="default_loader" data-setting placeholder="内置加载器"><button class="button" data-pick="default_loader" data-kind="so">选择</button></div></label>
+          <label>默认 iOS 加载器<div class="input-group"><input id="default_ios_loader" data-setting placeholder="内置加载器"><button class="button" data-pick="default_ios_loader" data-kind="dylib">选择</button></div></label>
+          <label class="span-two">参考档案目录<div class="input-group"><input id="profiles_directory" data-setting placeholder="可选"><button class="button" data-pick="profiles_directory" data-mode="folder">选择</button></div></label>
+          <button class="button" data-action="check-tools">检查工具链</button><pre id="tool-results" class="span-two" hidden></pre>
+        </section>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <div class="status" role="status"><span class="status-dot" id="status-dot" aria-hidden="true"></span><span id="status-text">正在启动…</span></div>
+      <div class="actions"><button class="button" data-action="show-log">操作日志</button><button id="build-button" class="button primary" data-action="build" disabled><span class="glyph" aria-hidden="true">&#xE768;</span>生成安装包</button></div>
+    </footer>
+  </main>
+
+  <dialog id="log-dialog"><div class="section-heading"><h2>操作日志</h2><button class="button small" data-action="close-log">关闭</button></div><pre id="log-content"></pre></dialog>
+  <div id="notice" role="alert" class="notice" hidden><strong id="notice-title"></strong><span id="notice-body"></span><button class="button ghost small" data-action="dismiss">关闭</button></div>
+  <!-- ARK_SCRIPT -->
+</body>
+</html>

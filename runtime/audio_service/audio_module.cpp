@@ -14,7 +14,8 @@ namespace {
 class AudioModule final : public AudioModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
-        fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger, ctx.main_thread);
+        const auto* vfs = deps().vfs_facet ? &deps().vfs_facet->vfs() : nullptr;
+        fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger, ctx.main_thread, vfs);
         if (ctx.effective_sandbox_mode) fmod_audio_->set_sandbox_mode(ctx.effective_sandbox_mode());
         fmod_ok_ = fmod_audio_->bind_game_image(*ctx.image);
         if (const auto* binder = ctx.platform_adapters.get<AudioLibraryBinder>(kAudioLibraryBinderKey);

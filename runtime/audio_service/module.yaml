@@ -35,5 +35,6 @@ optional_ports:
   - ISandboxIsolationPort
 core_facets:
   - hook
+  - vfs
 lua_registrars:
   - audio

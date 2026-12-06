@@ -22,6 +22,10 @@
 #include "game/views/memory_view.hpp"
 #include "host/main_thread_dispatcher.hpp"
 
+namespace ark::core {
+class VirtualFileSystem;
+}
+
 namespace ark::runtime {
 
 class FmodAudioService;
@@ -138,7 +142,8 @@ public:
     using WaveformCallback = std::function<void(uint64_t req_id, const WaveformResult& result)>;
 
     explicit FmodAudioService(core::ILogger* logger = nullptr,
-                              MainThreadDispatcher* main_thread = nullptr);
+                              MainThreadDispatcher* main_thread = nullptr,
+                              const core::VirtualFileSystem* vfs = nullptr);
     ~FmodAudioService() override;
 
     void bind_main_thread(MainThreadDispatcher* main_thread);
@@ -149,7 +154,8 @@ public:
     bool install_provider_hooks(core::NativeHookRegistry& registry);
     void uninstall_provider_hooks();
     [[nodiscard]] bool provider_hooks_installed() const noexcept {
-        return load_bgm_hook_ != 0 || play_bgm_hook_ != 0 || preload_sfx_internal_hook_ != 0;
+        return load_bgm_hook_ != 0 || play_bgm_hook_ != 0 || unload_bgm_hook_ != 0 ||
+               preload_sfx_internal_hook_ != 0;
     }
     [[nodiscard]] bool sfx_hook_installed() const noexcept { return preload_sfx_internal_hook_ != 0; }
     [[nodiscard]] bool scheduled_sfx_hook_installed() const noexcept { return schedule_sfx_hook_ != 0; }
@@ -265,6 +271,8 @@ public:
     [[nodiscard]] int32_t loaded_song_length_ms(std::string_view song_id);
 
 private:
+    [[nodiscard]] std::string resolve_vfs_audio_path(std::string_view path) const;
+
     struct DetourSlots;
     struct PendingWaveformJob {
         uint64_t req_id = 0;
@@ -302,6 +310,7 @@ private:
     [[nodiscard]] bool decode_waveform_via_fmod(const WaveformRequest& req, WaveformResult& out) const;
 
     core::ILogger* logger_ = nullptr;
+    const core::VirtualFileSystem* vfs_ = nullptr;
     std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
     std::atomic<MainThreadDispatcher*> dispatcher_{nullptr};
     std::string dispatcher_owner_;
@@ -309,6 +318,7 @@ private:
     core::NativeHookRegistry* registry_ = nullptr;
     uint64_t load_bgm_hook_ = 0;
     uint64_t play_bgm_hook_ = 0;
+    uint64_t unload_bgm_hook_ = 0;
     uint64_t preload_sfx_internal_hook_ = 0;
     uint64_t schedule_sfx_hook_ = 0;
     std::unique_ptr<DetourSlots> slots_;
@@ -351,6 +361,7 @@ private:
         SfxPathResolverFn fn;
     };
     mutable std::mutex sfx_resolver_mutex_;
+    std::atomic<bool> has_sfx_resolvers_{false};
     std::vector<SfxResolverEntry> sfx_resolvers_;
     std::vector<BgmSourceOverride> bgm_overrides_;
     struct ScheduledSfx {

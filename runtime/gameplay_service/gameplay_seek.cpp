@@ -1373,7 +1373,13 @@ bool GameplayContext::exit_sandbox() {
                 dir.set_scenes_stack_end(end - 1);
                 dir.set_send_cleanup_to_scene(1);
                 dir.set_next_scene(end[-2]);
-                if (audio_) (void)audio_->unload_bgm(0);
+                if (audio_) {
+                    // Pause rather than unloading slot 0 directly on AudioProvider so
+                    // AudioManager::bgm_loaded_[0] stays synchronized until the next scene transition.
+                    (void)audio_->set_bgm_paused(true, 0);
+                    audio_->clear_gameplay_hit_sfx_history();
+                    audio_->forget_song();
+                }
                 ref_release(scene);
                 return true;
             }

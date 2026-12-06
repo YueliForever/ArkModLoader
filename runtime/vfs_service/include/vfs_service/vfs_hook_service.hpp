@@ -109,6 +109,7 @@ private:
     std::atomic<void*> file_utils_instance_{nullptr};
     std::atomic<void*> orig_get_string_fn_{nullptr};
     mutable std::mutex pre_cb_mutex_;
+    std::atomic<bool> has_pre_resolve_cb_{false};
     PreResolveCallback pre_resolve_cb_;
     std::atomic<uint64_t> hits_{0};
     std::atomic<uint64_t> misses_{0};

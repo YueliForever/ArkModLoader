@@ -2,14 +2,20 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning 内部测试版说明（`2.6.4-alpha`）
-当前项目处于内部测试阶段，以下统计反映仓库 `2.6.4-alpha` IDL 中的基线定义；部分接口（尤其是扩展域与 `experimental` 接口）的实际运行表现仍可能随内测反馈调整。
-- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、764 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
-- **原生 C-ABI（`v2.0`）**：29 张接口表、487 个 C 函数、132 个结构体、19 个枚举
+::: warning Beta 测试版说明（`2.7.0-beta`）
+以下统计反映仓库 `2.7.0-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+- **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、767 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
+- **原生 C-ABI（`v2.0`）**：29 张接口表、493 个 C 函数、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.7.0-beta 便携打包器、本地化与全链路稳定性升级
+
+- **Mod Manager v1.2.1、中文字体与本地化**：`I18nThemeService` 实时探测游戏简/繁体中文语言并同步切换内置管理器与原生配置弹窗文案；`HotReloadManager` 自动原位升级内置管理器，并利用完整 30,890 字形 `L2-Semibold.ttf` 覆写游戏全部 CJK 字体路径消除繁体缺字；默认隐藏无配置项的第一方扩展。
+- **核心稳定性与性能**：`SongListLayer` 单元格池越界防护（修复自制曲实时导入闪退）、`VirtualFileSystem` 目录懒索引与正负解析缓存、空白沙盒退出 FMOD 句柄双层守卫与 `AnomalyHookService` ABI 修正。
+- **ArkPatcher Windows 便携图形打包器**：支持导入本地 Release ZIP / 目录与 GitHub Release 同步，可视化勾选 8 个第一方扩展中的任意子集，以及 Android `--no-assets` 打包选项。
 
 ### 2.6.0-alpha Android `0400` 只读私有 DCL 与 iOS `CS_DEBUGGED` 自适应
 
@@ -131,7 +137,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.6.4-alpha"
+local ver = ark.get_version()         -- "2.7.0-beta"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

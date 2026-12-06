@@ -385,6 +385,14 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
         mod.manifest.extension_group = grp_val->as_str();
     }
 
+    if (const auto* safe_mode_val = root.find("safe_mode_required")) {
+        if (!safe_mode_val->is_bool()) {
+            if (out_error) *out_error = "Field 'safe_mode_required' must be a boolean";
+            return std::nullopt;
+        }
+        mod.manifest.safe_mode_required = safe_mode_val->as_bool();
+    }
+
     // Optional `incompatibilities`: object {mod_id: semver_range | {version, reason}} or array [mod_id | {id, version, reason}]
     if (const auto* inc_val = root.find("incompatibilities")) {
         auto add_incompat = [&](std::string target_id, std::string ver_expr, std::string reason) -> bool {

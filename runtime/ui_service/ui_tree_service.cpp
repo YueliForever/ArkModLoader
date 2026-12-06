@@ -1526,18 +1526,30 @@ void UiTreeService::on_csb_loaded(std::string_view csb_path, void* root_node, vo
             recent_csb_loads_.emplace_back(csb_path);
             if (recent_csb_loads_.size() > 64) recent_csb_loads_.pop_front();
         }
-        for (const auto& e : csb_patches_) {
-            if (pattern_matches(e.pattern, csb_path)) {
-                matched.push_back(e);
+        if (!csb_patches_.empty()) {
+            for (const auto& e : csb_patches_) {
+                if (pattern_matches(e.pattern, csb_path)) {
+                    matched.push_back(e);
+                }
             }
         }
     }
+    const bool is_semantic_csb =
+        !csb_path.empty() &&
+        (icontains(csb_path, "TopBar") || icontains(csb_path, "top_bar") ||
+         icontains(csb_path, "MainMenu") || icontains(csb_path, "SongSelect") ||
+         icontains(csb_path, "Pause") || icontains(csb_path, "Settings") ||
+         icontains(csb_path, "Result") || icontains(csb_path, "Partner"));
+    if (!is_semantic_csb && matched.empty()) return;
+
     void* scene = owner_scene ? owner_scene : CocosBridge::current_init_scene();
     if (!scene) scene = get_running_scene_raw();
     if (!scene) scene = root_node;
 
     // Always inject built-in semantic node IDs for well-known .csb templates BEFORE user patches run.
-    inject_csb_node_ids(csb_path, root_node, scene);
+    if (is_semantic_csb) {
+        inject_csb_node_ids(csb_path, root_node, scene);
+    }
     if (matched.empty()) return;
 
     ScopedActiveCsbRoot active_csb_guard(root_node);
@@ -2155,16 +2167,27 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
 }
 
 void UiTreeService::inject_csb_node_ids(std::string_view csb_path, void* root_node, void* owner_scene) {
-    if (!root_node || csb_path.empty()) return;
+    if (!root_node || csb_path.empty() || !ui_) return;
+    const bool is_top_bar = icontains(csb_path, "TopBar") || icontains(csb_path, "top_bar");
+    const bool is_main_menu = !is_top_bar && icontains(csb_path, "MainMenu");
+    const bool is_song_select = !is_top_bar && !is_main_menu && icontains(csb_path, "SongSelect");
+    const bool is_pause = !is_top_bar && !is_main_menu && !is_song_select && icontains(csb_path, "Pause");
+    const bool is_settings = !is_top_bar && !is_main_menu && !is_song_select && !is_pause && icontains(csb_path, "Settings");
+    const bool is_result = !is_top_bar && !is_main_menu && !is_song_select && !is_pause && !is_settings && icontains(csb_path, "Result");
+    const bool is_partner = !is_top_bar && !is_main_menu && !is_song_select && !is_pause && !is_settings && !is_result && icontains(csb_path, "Partner");
+    if (!is_top_bar && !is_main_menu && !is_song_select && !is_pause && !is_settings && !is_result && !is_partner) {
+        return;
+    }
+
     void* scene = owner_scene ? owner_scene : get_running_scene_raw();
     if (!scene) scene = root_node;
-    ArkNodeHandle root_h = ui_ ? ui_->wrap_borrowed_node(root_node, scene) : kInvalidNodeHandle;
+    ArkNodeHandle root_h = ui_->wrap_borrowed_node(root_node, scene);
     if (root_h == kInvalidNodeHandle) return;
 
-    if (icontains(csb_path, "TopBar") || icontains(csb_path, "top_bar")) {
+    if (is_top_bar) {
         (void)set_node_id(root_h, "ark:top-bar/root");
         inject_scene_node_ids("TopBar", root_h);
-    } else if (icontains(csb_path, "MainMenu")) {
+    } else if (is_main_menu) {
         // MainMenu.csb is loaded inside MainMenuScene::init() before customizeButton is created.
         // Tag its child buttons here without overwriting `ark:main-menu/root` or creating a
         // duplicate `ark:main-menu/bottom-actions` container inside the CSB Layer.
@@ -2180,15 +2203,15 @@ void UiTreeService::inject_csb_node_ids(std::string_view csb_path, void* root_no
         tag_csb({"worldButton", "world_button", "world"}, "ark:main-menu/world-button");
         tag_csb({"storyButton", "story_button", "story"}, "ark:main-menu/story-button");
         tag_csb({"settingsButton", "settings_button", "settings"}, "ark:main-menu/settings-button");
-    } else if (icontains(csb_path, "SongSelect")) {
+    } else if (is_song_select) {
         inject_scene_node_ids("SongSelectScene", root_h);
-    } else if (icontains(csb_path, "Pause")) {
+    } else if (is_pause) {
         inject_scene_node_ids("PauseLayer", root_h);
-    } else if (icontains(csb_path, "Settings")) {
+    } else if (is_settings) {
         inject_scene_node_ids("SettingsLayerV2", root_h);
-    } else if (icontains(csb_path, "Result")) {
+    } else if (is_result) {
         inject_scene_node_ids("NormalGameResultScene", root_h);
-    } else if (icontains(csb_path, "Partner")) {
+    } else if (is_partner) {
         inject_scene_node_ids("PartnerSelectDialog", root_h);
     }
 }

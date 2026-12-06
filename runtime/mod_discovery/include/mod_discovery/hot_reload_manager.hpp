@@ -141,6 +141,9 @@ struct HotReloadConfig {
 
     /* Invoked ONLY if no mod with id == kBuiltinModManagerId exists in mods_root_dir (never overwrites user edits!). */
     std::function<bool(std::string_view mods_root_dir)> provision_builtin_manager;
+    /* Optional bundled ark.mod_manager version + upgrade hook (refreshes bundled files when on-disk version < bundled). */
+    std::string bundled_manager_version;
+    std::function<bool(std::string_view mods_root_dir)> upgrade_builtin_manager;
     /* Non-destructively backfills missing built-in CJK font assets inside an existing ark.mod_manager dir. */
     std::function<bool(std::string_view manager_mod_dir)> repair_builtin_manager_fonts;
     std::function<bool(const core::ModManifest&, std::string&)> load_native_mod;

@@ -1,6 +1,6 @@
 # Lua SDK：剧情、世界、搭档、段位与回放
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **5 个命名空间 / 141 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **5 个命名空间 / 144 个 Lua 函数**。
 
 由 5 个独立第一方 C-ABI 扩展通过 `ark:lua_bridge` 暴露的高级内容域：自定义剧情路线与 VN 命令钩子（`ark.story`）、离线自定义 World 章节与地图（`ark.world`）、自定义搭档与多态技能（`ark.partners`）、自定义段位与可组合修饰符（`ark.modes`）、自动回放录制与 Ghost 竞速（`ark.replay`）。
 
@@ -12,7 +12,7 @@
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
 | [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
-| [`ark.replay`](#arkreplay) | 27 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
+| [`ark.replay`](#arkreplay) | 30 | `0.6` | Replay recording, playback, rewind, and ghost pace comparison |
 
 ## 常用代码示例
 
@@ -181,7 +181,7 @@ Custom courses and composable gameplay modifiers *（引入版本：`0.6`，所�
 
 ## `ark.replay`
 
-Replay recording, playback, rewind, and ghost pace comparison *（引入版本：`0.6`，所属契约域：`replay`，共 27 个函数）*
+Replay recording, playback, rewind, and ghost pace comparison *（引入版本：`0.6`，所属契约域：`replay`，共 30 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -201,6 +201,9 @@ Replay recording, playback, rewind, and ghost pace comparison *（引入版本�
 | `ark.replay.set_free_camera` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_free_camera` | - |
 | `ark.replay.set_free_camera_pose` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.replay.get_playback_state` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.get_playback_snapshot` | - |
+| `ark.replay.get_judgement_counts` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.set_judgement_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
+| `ark.replay.is_judgement_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.replay.set_auto_pb_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_auto_pb_ghost` | - |
 | `ark.replay.is_auto_pb_ghost` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | - | - |
 | `ark.replay.set_ghost_hud_enabled` | `(...)` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | - | `main_gl` | `ArkReplayAPI.set_ghost_hud_enabled` | - |

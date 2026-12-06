@@ -57,11 +57,24 @@ namespace ark::tests {
 int g_gl_ticks = 0;
 int g_gl_trigs = 0;
 int g_testify_ticks = 0;
+void* g_last_tick_scene = nullptr;
+void* g_last_trig_scene = nullptr;
+bool g_last_trig_is_lost = false;
+bool g_mock_trig_return = false;
 
-void mock_gl_tick(void*, float) { ++g_gl_ticks; }
-void mock_gl_trig(void*) { ++g_gl_trigs; }
-void mock_testify_tick(void*, float) { ++g_testify_ticks; }
-void mock_testify_trig(void*) {}
+void mock_gl_tick(void*, void* scene) { ++g_gl_ticks; g_last_tick_scene = scene; }
+bool mock_gl_trig(void*, void* scene, bool is_lost) {
+    ++g_gl_trigs;
+    g_last_trig_scene = scene;
+    g_last_trig_is_lost = is_lost;
+    return g_mock_trig_return;
+}
+void mock_testify_tick(void*, void* scene) { ++g_testify_ticks; g_last_tick_scene = scene; }
+bool mock_testify_trig(void*, void* scene, bool is_lost) {
+    g_last_trig_scene = scene;
+    g_last_trig_is_lost = is_lost;
+    return true;
+}
 
 void test_anomaly_hook_service_live_vtable() {
     using namespace ark::bindings;
@@ -76,9 +89,14 @@ void test_anomaly_hook_service_live_vtable() {
     tf_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot]    = reinterpret_cast<void*>(&mock_testify_tick);
     tf_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot] = reinterpret_cast<void*>(&mock_testify_trig);
 
+    void* deino_vt[GameplaySeams::kSpecialSceneModifierBaseSlots]{};
+    deino_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot]    = reinterpret_cast<void*>(&mock_gl_tick);
+    deino_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot] = reinterpret_cast<void*>(&mock_gl_trig);
+
     struct FakeModifier { void** vptr; };
     FakeModifier gl_mod{gl_vt};
     FakeModifier tf_mod{tf_vt};
+    FakeModifier deino_mod{deino_vt};
 
     // Fake GameScene buffer with m_specialSceneModifier at verified offset +0x308
     std::vector<uint8_t> fake_game_scene(0x400, 0);
@@ -95,27 +113,45 @@ void test_anomaly_hook_service_live_vtable() {
                                        GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_STANDARD));
     ARK_CHECK(svc.install_class_vtable("SpecialSceneTestifyChallenge", tf_vt,
                                        GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_STANDARD));
+    ARK_CHECK(svc.install_class_vtable("SpecialSceneDeinosPhaineinFirstPlay", deino_vt,
+                                       GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_STANDARD));
 
     ARK_CHECK(svc.inspect_active_modifier(fake_game_scene.data()) == "SpecialSceneGrievousLadyTrigger");
 
-    using TickFn = void (*)(void*, float);
-    using TrigFn = void (*)(void*);
+    using TickFn = void (*)(void*, void*);
+    using TrigFn = bool (*)(void*, void*, bool);
     auto call_gl_tick = reinterpret_cast<TickFn>(gl_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot]);
     auto call_gl_trig = reinterpret_cast<TrigFn>(gl_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot]);
     auto call_tf_tick = reinterpret_cast<TickFn>(tf_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot]);
+    auto call_tf_trig = reinterpret_cast<TrigFn>(tf_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot]);
+    auto call_deino_trig = reinterpret_cast<TrigFn>(deino_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot]);
 
     g_gl_ticks = g_gl_trigs = g_testify_ticks = 0;
+    g_last_tick_scene = g_last_trig_scene = nullptr;
+    g_last_trig_is_lost = false;
+    g_mock_trig_return = false;
 
-    // 1. Even with Suppress policy set, STANDARD mode ALWAYS passes through untouched!
+    // 1. Even with Suppress policy set, STANDARD mode ALWAYS passes through untouched and preserves ABI args/return!
     svc.set_policy("SpecialSceneGrievousLadyTrigger", AnomalyPolicy::Suppress);
-    call_gl_tick(&gl_mod, 0.016f);
-    ARK_CHECK(g_gl_ticks == 1);
+    call_gl_tick(&gl_mod, fake_game_scene.data());
+    ARK_CHECK(g_gl_ticks == 1 && g_last_tick_scene == fake_game_scene.data());
 
-    // 2. Switch to OFFLINE sandbox: GrievousLady is suppressed, Testify passes through
+    // Long >22-byte class name (Bug #5: SpecialSceneDeinosPhaineinFirstPlay) MUST return exact bool false/true
+    // and forward (game_scene, is_lost) intact so GameScene::finish reaches proceedToResults().
+    g_mock_trig_return = false;
+    ARK_CHECK(call_deino_trig(&deino_mod, fake_game_scene.data(), false) == false);
+    ARK_CHECK(g_last_trig_scene == fake_game_scene.data() && g_last_trig_is_lost == false);
+    g_mock_trig_return = true;
+    ARK_CHECK(call_deino_trig(&deino_mod, fake_game_scene.data(), true) == true);
+    ARK_CHECK(g_last_trig_scene == fake_game_scene.data() && g_last_trig_is_lost == true);
+    ARK_CHECK(call_tf_trig(&tf_mod, fake_game_scene.data(), false) == true);
+    g_gl_trigs = 0;
+
+    // 2. Switch to OFFLINE sandbox: GrievousLady is suppressed (returns false so finish proceeds), Testify passes through
     svc.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-    call_gl_tick(&gl_mod, 0.016f);
-    call_gl_trig(&gl_mod);
-    call_tf_tick(&tf_mod, 0.016f);
+    call_gl_tick(&gl_mod, fake_game_scene.data());
+    ARK_CHECK(call_gl_trig(&gl_mod, fake_game_scene.data(), false) == false);
+    call_tf_tick(&tf_mod, fake_game_scene.data());
     ARK_CHECK(g_gl_ticks == 1);
     ARK_CHECK(g_gl_trigs == 0);
     ARK_CHECK(g_testify_ticks == 1);
@@ -125,11 +161,12 @@ void test_anomaly_hook_service_live_vtable() {
     svc.set_custom_callback([](std::string_view cname, size_t slot, void*, float) -> bool {
         return !(cname == "SpecialSceneTestifyChallenge" && slot == GameplaySeams::kSpecialSceneAnomalyTickSlot);
     });
-    call_tf_tick(&tf_mod, 0.016f);
+    call_tf_tick(&tf_mod, fake_game_scene.data());
     ARK_CHECK(g_testify_ticks == 1); // Suppressed by custom callback
 
     svc.uninstall();
     ARK_CHECK(gl_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot] == reinterpret_cast<void*>(&mock_gl_tick));
+    ARK_CHECK(deino_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot] == reinterpret_cast<void*>(&mock_gl_trig));
 }
 
 // -----------------------------------------------------------------------------

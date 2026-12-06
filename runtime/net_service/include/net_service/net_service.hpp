@@ -130,7 +130,8 @@ public:
     bool configure_community_server(std::string_view owner,
                                     CommunityServerProfile profile,
                                     bool activate,
-                                    std::string& error);
+                                    std::string& error,
+                                    bool lock_mode = false);
     bool set_network_mode(ArkNetworkMode mode, std::string& error);
     bool clear_community_server(std::string_view owner = {});
     [[nodiscard]] ArkNetworkMode network_mode() const noexcept;
@@ -247,6 +248,8 @@ private:
     bool community_uses_default_auth_ = true;
     std::optional<CommunityServerProfile> community_profile_;
     std::string community_profile_owner_;
+    bool community_mode_locked_ = false;
+    std::string community_mode_lock_owner_;
     std::vector<std::string> allowed_download_roots_;
     NetworkModeChangedCallback network_mode_cb_;
     ServerEnvironmentChangedCallback server_env_cb_;

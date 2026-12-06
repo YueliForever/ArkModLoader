@@ -374,9 +374,16 @@ def validate_secondary_profiles(baseline: dict) -> List[str]:
                 errors.append(f"{rel}: missing object section '{sec}'")
                 continue
             cur_keys = set(cur_map.keys())
-            if cur_keys != base_keys:
-                missing = sorted(base_keys - cur_keys)[:6]
-                extra = sorted(cur_keys - base_keys)[:6]
+            if sec == "symbols":
+                profile_specific_keys = {key for key in cur_keys - base_keys if key.startswith("CommunityMode::")}
+            elif sec in ("code_patches", "struct_offsets"):
+                profile_specific_keys = {key for key in cur_keys - base_keys if key.startswith("CommunityMode.")}
+            else:
+                profile_specific_keys = set()
+            comparable_keys = cur_keys - profile_specific_keys
+            if comparable_keys != base_keys:
+                missing = sorted(base_keys - comparable_keys)[:6]
+                extra = sorted(comparable_keys - base_keys)[:6]
                 errors.append(f"{rel}: section '{sec}' key drift (missing={missing}, extra={extra})")
         syms = obj.get("symbols", {})
         if isinstance(syms, dict):

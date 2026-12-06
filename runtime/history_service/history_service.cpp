@@ -79,16 +79,19 @@ ClearLamp HistoryService::compute_clear_lamp(int32_t max_pure,
                                              int32_t lost,
                                              float hp,
                                              int32_t gauge_type) {
+    // Native Arcaea gauge_type enum (verified in ResultData::getClearType & CharacterAbility::getGaugeType):
+    // 0 = Normal, 1 = Easy, 2 = Hard, 5 = Conditional (Fracture), 6..13 = Survival variants.
+    const bool is_survival = (gauge_type == 2) || (gauge_type >= 6 && gauge_type <= 13);
     const int32_t total_hits = max_pure + pure + far + lost;
-    if (gauge_type == 1) { // Hard gauge: hp > 0 survives
+    if (is_survival) {
         if (hp <= 0.0f) return ClearLamp::TrackLost;
     } else {
         if (hp < 70.0f) return ClearLamp::TrackLost;
     }
     if (total_hits > 0 && lost == 0 && far == 0) return ClearLamp::PureMemory;
     if (total_hits > 0 && lost == 0) return ClearLamp::FullRecall;
-    if (gauge_type == 1) return ClearLamp::HardClear;
-    if (gauge_type == 2) return ClearLamp::EasyClear;
+    if (is_survival) return ClearLamp::HardClear;
+    if (gauge_type == 1 || gauge_type == 5) return ClearLamp::EasyClear;
     return ClearLamp::NormalClear;
 }
 

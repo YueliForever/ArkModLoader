@@ -559,7 +559,8 @@ void NetService::set_server_environment_changed_callback(ServerEnvironmentChange
 bool NetService::configure_community_server(std::string_view owner,
                                             CommunityServerProfile profile,
                                             bool activate,
-                                            std::string& error) {
+                                            std::string& error,
+                                            bool lock_mode) {
     const bool is_user_cfg = (owner == "__user_config__");
     if (!is_user_cfg && !is_valid_storage_mod_id(owner)) {
         error = "invalid mod id";
@@ -616,6 +617,10 @@ bool NetService::configure_community_server(std::string_view owner,
     std::optional<CommunityServerProfile> snapshot;
     {
         std::lock_guard lock(mutex_);
+        if (activate && lock_mode) {
+            community_mode_locked_ = true;
+            community_mode_lock_owner_ = std::string(owner);
+        }
         community_uses_default_api_ = use_default_api;
         community_uses_default_auth_ = use_default_auth;
         profile.from_api_origin = use_default_api ? default_official_api_origin_ : normalize_prefix(profile.from_api_origin);
@@ -651,6 +656,10 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
     std::string next_url;
     {
         std::lock_guard lock(mutex_);
+        if (community_mode_locked_ && mode != ARK_NET_MODE_COMMUNITY) {
+            error = "network mode is locked to Community by its current owner";
+            return false;
+        }
         if (mode == ARK_NET_MODE_COMMUNITY && !community_profile_.has_value()) {
             error = "community server profile must be configured before enabling community mode";
             return false;
@@ -694,11 +703,16 @@ bool NetService::clear_community_server(std::string_view owner) {
     {
         std::lock_guard lock(mutex_);
         if (!community_profile_.has_value()) return false;
+        if (community_mode_locked_ && owner != community_mode_lock_owner_) return false;
         if (!owner.empty() && owner != "__user_config__" && community_profile_owner_ != owner) {
             return false;
         }
         community_profile_.reset();
         community_profile_owner_.clear();
+        if (owner == community_mode_lock_owner_) {
+            community_mode_locked_ = false;
+            community_mode_lock_owner_.clear();
+        }
         community_uses_default_api_ = true;
         community_uses_default_auth_ = true;
         if (network_mode_.load(std::memory_order_acquire) == ARK_NET_MODE_COMMUNITY) {
@@ -833,14 +847,8 @@ void NetService::set_sandbox_mode(ArkSandboxMode mode) {
     std::lock_guard lock(mutex_);
     if (mode_ == mode) return;
     mode_ = mode;
-    const auto net_mode = network_mode_.load(std::memory_order_acquire);
-    if (mode == ARK_SANDBOX_OFFLINE && net_mode != ARK_NET_MODE_COMMUNITY) {
-        for (auto& [_, pend] : pending_) {
-            if (pend.routed) (void)cancel_pending_locked(pend);
-        }
-        jobs_.clear();
-        std::erase_if(pending_, [](const auto& entry) { return entry.second.routed; });
-    } else if (mode == ARK_SANDBOX_STANDARD && net_mode != ARK_NET_MODE_OFFLINE) {
+    if (mode == ARK_SANDBOX_STANDARD &&
+        network_mode_.load(std::memory_order_acquire) != ARK_NET_MODE_OFFLINE) {
         for (auto& [_, pend] : pending_) {
             if (!pend.routed) (void)cancel_pending_locked(pend);
         }
@@ -1017,9 +1025,6 @@ uint64_t NetService::submit(std::string_view owner,
                 }
                 return 0;
             }
-        } else if (mode_ == ARK_SANDBOX_OFFLINE) {
-            id = dispatch_mock("no mock response registered for this request in offline sandbox");
-            if (id == 0) return 0;
         } else {
             if (is_dynamic_url) {
                 return enqueue_live(request.url);
@@ -1097,6 +1102,10 @@ void NetService::unregister_mod(std::string_view owner) {
         if (community_profile_.has_value() && community_profile_owner_ == owner) {
             community_profile_.reset();
             community_profile_owner_.clear();
+            if (community_mode_lock_owner_ == owner) {
+                community_mode_locked_ = false;
+                community_mode_lock_owner_.clear();
+            }
             community_uses_default_api_ = true;
             community_uses_default_auth_ = true;
             if (network_mode_.load(std::memory_order_acquire) == ARK_NET_MODE_COMMUNITY) {
@@ -1180,7 +1189,7 @@ std::vector<BackendRouteSpec> NetService::list_backend_routes() const {
 }
 
 std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view raw_url) const {
-    if (raw_url.empty() || !has_backend_routes_.load(std::memory_order_acquire)) return std::nullopt;
+    if (raw_url.empty()) return std::nullopt;
     std::lock_guard lock(mutex_);
     const BackendRouteSpec* best = nullptr;
     for (const auto& route : backend_routes_) {
@@ -1194,9 +1203,27 @@ std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view ra
             best = &route;
         }
     }
-    if (!best) return std::nullopt;
-    std::string rewritten = best->to_prefix;
-    rewritten.append(raw_url.substr(best->from_prefix.size()));
+    if (best) {
+        std::string rewritten = best->to_prefix;
+        rewritten.append(raw_url.substr(best->from_prefix.size()));
+        return rewritten;
+    }
+    if (!community_mode_locked_ ||
+        network_mode_.load(std::memory_order_acquire) != ARK_NET_MODE_COMMUNITY ||
+        !community_profile_ || !is_official_url(raw_url)) {
+        return std::nullopt;
+    }
+
+    const size_t scheme_end = raw_url.find("://");
+    const size_t path_start = scheme_end == std::string_view::npos
+                                  ? std::string_view::npos
+                                  : raw_url.find('/', scheme_end + 3);
+    std::string rewritten = community_profile_->api_origin;
+    if (path_start == std::string_view::npos) {
+        rewritten.push_back('/');
+    } else {
+        rewritten.append(raw_url.substr(path_start));
+    }
     return rewritten;
 }
 
@@ -1765,14 +1792,12 @@ void NetService::rewrite_native_request_url(void* request) {
     if (!url_sv || url_sv->empty()) return;
 
     std::string final_url(*url_sv);
-    if (has_backend_routes_.load(std::memory_order_acquire)) {
-        if (auto* assign_fn = bindings::GameStdStringBridge::bound_assign_fn()) {
-            const auto rewritten = rewrite_url_if_routed(*url_sv);
-            if (rewritten && !rewritten->empty() && rewritten->size() <= 4096) {
-                if (auto* url_str = req.url_ptr()) {
-                    assign_fn(url_str, rewritten->data(), rewritten->size());
-                    final_url = *rewritten;
-                }
+    if (auto* assign_fn = bindings::GameStdStringBridge::bound_assign_fn()) {
+        const auto rewritten = rewrite_url_if_routed(*url_sv);
+        if (rewritten && !rewritten->empty() && rewritten->size() <= 4096) {
+            if (auto* url_str = req.url_ptr()) {
+                assign_fn(url_str, rewritten->data(), rewritten->size());
+                final_url = *rewritten;
             }
         }
     }

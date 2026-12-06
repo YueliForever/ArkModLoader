@@ -641,15 +641,26 @@ private:
     }
 
     void apply_cjk_font_if_needed(void* label, bool force) {
-        if (!label || !text_set_font_name_) return;
-        // Prefer the full-glyph L2-Semibold.ttf font bundled by ark.mod_manager when mounted via VFS;
-        // otherwise fall back to the platform's native system CJK font chain while explicitly
-        // preserving the label's original font size so Cocos2d-x's default 12pt _systemFontSize
-        // never shrinks fallback text.
-        if (vfs_ && vfs_->resolve("Fonts/L2-Semibold.ttf").has_value()) {
-            return;
+        if (!label || !text_set_font_name_ || !bindings_) return;
+        const bindings::CocosWidgetView widget(label, *bindings_);
+        if (vfs_) {
+            // The game ships subsetted CJK fonts under Fonts/. Resolve the manager's own
+            // bundled SemiBold CJK font first so external game assets cannot shadow it.
+            static constexpr std::string_view kManagerFonts[] = {
+                "ark.mod_manager/Fonts/L2-Semibold.ttf",
+                "ark.mod_manager/Fonts/NotoSansCJKtc-Regular.otf",
+            };
+            for (const auto vpath : kManagerFonts) {
+                const auto font = vfs_->resolve(vpath);
+                if (font && font->owner_mod_id == "ark.mod_manager" && !font->is_virtual_alias) {
+                    if (force || widget.text_font_name_view() != font->host_path) {
+                        auto gs = make_borrowed_game_string(font->host_path);
+                        text_set_font_name_(label, &gs);
+                    }
+                    return;
+                }
+            }
         }
-        if (!bindings_) return;
 
 #if defined(__APPLE__) && defined(__MACH__)
         static constexpr std::string_view kSystemFontView = "PingFangSC-Regular";
@@ -658,7 +669,6 @@ private:
         static constexpr std::string_view kSystemFontView = "sans-serif";
         static constexpr const char* kSystemFontLogLabel = "Android sans-serif";
 #endif
-        const bindings::CocosWidgetView widget(label, *bindings_);
         if (!force && widget.text_type_field() == 0) {
             if (const auto current = widget.text_font_name_view();
                 current && *current == kSystemFontView) {

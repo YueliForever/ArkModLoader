@@ -121,6 +121,10 @@ def validate_extension_manifests(
             errors.append(f"{rel}: 'extension_group' must be 'presentation', 'play', or 'ops' (got {group!r})")
             group = ""
 
+        safe_mode_required = obj.get("safe_mode_required", False)
+        if not isinstance(safe_mode_required, bool):
+            errors.append(f"{rel}: 'safe_mode_required' must be a boolean")
+
         entry = obj.get("entry_script")
         if not isinstance(entry, str) or not SONAME_RE.match(entry):
             errors.append(f"{rel}: 'entry_script' must be a lib*.so soname (got {entry!r})")

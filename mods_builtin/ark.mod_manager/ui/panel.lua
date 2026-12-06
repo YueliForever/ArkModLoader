@@ -190,7 +190,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
                 M.open_panel(true, saved_scroll, cur_root)
             end
         end
-        local ok = ark.settings.open_config(mod_id, cur_root, mod_name, reopen_after_cfg)
+        local ok = ark.settings.open_config(mod_id, cur_root, common.t(mod_name), reopen_after_cfg)
         if not ok then
             state.status_text = "无法打开 " .. mod_name .. " 配置界面"
             reopen_after_cfg()
@@ -240,7 +240,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
                     local body = string.format(
                         "Mod「%s」(%s) 请求以下高危权限，确认后将持久授权并启用：\n\n%s",
                         mod_name, mod_id, common.format_pending_permissions(pending_perms))
-                    ark.platform.show_confirm("高危权限授权确认", body, "同意授权", "拒绝", function(accepted)
+                    ark.platform.show_confirm(common.t("高危权限授权确认"), common.t(body), common.t("同意授权"), common.t("拒绝"), function(accepted)
                         if accepted then
                             grant_and_enable()
                         else
@@ -377,7 +377,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
     local srv_tag  = (srv_info.mode == "offline") and "离线" or (srv_info.is_official and "官方服" or "社区服")
     local mode_tag = safe_mode and "安全模式" or ((ark.get_sandbox_mode() == "offline") and "离线沙盒" or "标准模式")
     local header_title = "ArkModLoader " .. ver .. "  [" .. srv_tag .. " · " .. mode_tag .. "]"
-    local title_lbl = ark.ui.create_label(base, header_title, 0.80, 15)
+    local title_lbl = common.create_label(base, header_title, 0.80, 15)
     if title_lbl ~= 0 then
         ark.ui.set_anchor(title_lbl, 0.5, 0.5)
         ark.ui.set_pos(title_lbl, bw * 0.5, bh + 35.0)
@@ -414,7 +414,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
     else
         summary_text = string.format("共 %d 个 Mod（用户 %d）  |  运行中 %d  |  点击卡片查看详情", #mods, user_count, active_count)
     end
-    local summary_lbl = ark.ui.create_label(base, summary_text, 0.62, 12)
+    local summary_lbl = common.create_label(base, summary_text, 0.62, 12)
     if summary_lbl ~= 0 then
         ark.ui.set_anchor(summary_lbl, 0.5, 0.5)
         ark.ui.set_pos(summary_lbl, bw * 0.5, bh - 34.0)
@@ -429,7 +429,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
             ipc_pair.port or 0, ipc_pair.token_short, ipc_pair.developer_mode and "开" or "关")
     end
     local status_msg = (state.status_text ~= "" and state.status_text) or default_hint
-    local status_lbl = ark.ui.create_label(base, status_msg, 0.54, 12)
+    local status_lbl = common.create_label(base, status_msg, 0.54, 12)
     if status_lbl ~= 0 then
         ark.ui.set_anchor(status_lbl, 0.5, 0.5)
         ark.ui.set_pos(status_lbl, bw * 0.5, bh - 64.0)
@@ -497,7 +497,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
         local text_max_px = math.max(240.0, right_buttons_left_x - left_x - 14.0)
 
         local full_title = (m.name or m.id) .. "  v" .. (m.version or "0.0.0")
-        local t_lbl = ark.ui.create_label(base, full_title, 0.66, 16)
+        local t_lbl = common.create_label(base, full_title, 0.66, 16)
         if t_lbl ~= 0 then
             ark.ui.set_anchor(t_lbl, 0.0, 0.5)
             common.set_rgb(t_lbl, common.COL_INK_PRIMARY)
@@ -505,7 +505,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
             row.title_lbl = t_lbl
         end
 
-        local s_lbl = ark.ui.create_label(base, sub_text, 0.52, 16)
+        local s_lbl = common.create_label(base, sub_text, 0.52, 16)
         if s_lbl ~= 0 then
             ark.ui.set_anchor(s_lbl, 0.0, 0.5)
             common.set_rgb(s_lbl, badge_col)
@@ -573,7 +573,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
     end
 
     if user_count == 0 and #state.row_widgets <= 1 then
-        local empty_lbl = ark.ui.create_label(
+        local empty_lbl = common.create_label(
             base, "暂无外部 Mod · 点击下方「导入 Mod」选择 ZIP 压缩包导入", 0.54, 14)
         if empty_lbl ~= 0 then
             ark.ui.set_anchor(empty_lbl, 0.5, 0.5)
@@ -602,7 +602,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
         if pst and pst.jni_bridge_available and ark.platform.pick_file and ark.manager.import_archive then
             state.status_text = "请在文件选择器中选择 Mod 压缩包 (.zip)..."
             if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
-                ark.ui.set_text(state.status_label, state.status_text)
+                common.set_text(state.status_label, state.status_text)
             end
             local req_id, pick_err = ark.platform.pick_file("*/*", function(ok, staged_path, err)
                 local function release_stage()
@@ -636,7 +636,7 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override)
             if not req_id then
                 state.status_text = "无法打开文件选择器: " .. common.truncate_str(pick_err or "未知错误", 40)
                 if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
-                    ark.ui.set_text(state.status_label, state.status_text)
+                    common.set_text(state.status_label, state.status_text)
                 end
             end
             return

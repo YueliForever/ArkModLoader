@@ -11,6 +11,7 @@
 #include <string>
 
 #include "ark/core/trampoline_slot_pool.hpp"
+#include "ark/core/vfs.hpp"
 #include "game/platform_bindings.hpp"
 #include "game/views.hpp"
 
@@ -25,6 +26,7 @@ Fn lookup_fn(const FmodAudioService::SymbolLookupFn& lookup, const char* name) {
 
 using LoadBgmHookFn = void (*)(void* self, const char* path, int slot);
 using PlayBgmHookFn = void (*)(void* self, bool loop, int start_ms, int slot);
+using UnloadBgmHookFn = void (*)(void* self, int slot);
 using PreloadSfxInternalHookFn = void* (*)(void* self, const char* path);
 using ScheduleSfxFn = void (*)(void* self, const void* events);
 
@@ -287,6 +289,10 @@ struct FmodAudioService::DetourSlots {
                 svc->bgm_override_rate_.store(effective != path ? svc->desired_song_rate_.load(std::memory_order_acquire)
                                                                : 1.0f, std::memory_order_release);
             }
+            if (svc && path && effective == path) {
+                overridden = svc->resolve_vfs_audio_path(path);
+                if (!overridden.empty()) effective = overridden.c_str();
+            }
             if (fn) fn(self, effective, slot);
             if (svc) svc->on_load_bgm_post(self, path, slot);
         }
@@ -296,6 +302,26 @@ struct FmodAudioService::DetourSlots {
         static void invoke(FmodAudioService* svc, PlayBgmHookFn fn, void* self, bool loop, int start_ms, int slot) {
             if (fn) fn(self, loop, start_ms, slot);
             if (svc) svc->on_play_bgm_post(self, loop, start_ms, slot);
+        }
+    };
+    struct UnloadBgmTag {
+        using Service = FmodAudioService;
+        static void invoke(FmodAudioService* svc, UnloadBgmHookFn fn, void* self, int slot) {
+            if (svc && slot == 0 && svc->schedule_sfx_hook_) svc->clear_scheduled_sfx();
+            if (svc && svc->gameplay_bgm_layout_verified_ && self && slot >= 0) {
+                const bindings::AudioProviderView view(self, svc->bindings_.get());
+                const size_t slot_count = view.bgm_slot_count();
+                if (slot_count > 0 &&
+                    (static_cast<size_t>(slot) >= slot_count ||
+                     view.bgm_sound_at(static_cast<size_t>(slot)) == nullptr)) {
+                    // Guard against AudioManager/AudioProvider desync: calling FMOD Sound::release(nullptr)
+                    // throws an uncaught std::runtime_error inside AudioProviderFMOD::checkFMODError.
+                    if (slot == 0) svc->forget_song();
+                    return;
+                }
+            }
+            if (fn) fn(self, slot);
+            if (svc && slot == 0) svc->forget_song();
         }
     };
     struct PreloadSfxTag {
@@ -319,17 +345,21 @@ struct FmodAudioService::DetourSlots {
 
     using LoadBgmPool = core::TrampolineSlotPool<LoadBgmTag, void(void*, const char*, int), 8>;
     using PlayBgmPool = core::TrampolineSlotPool<PlayBgmTag, void(void*, bool, int, int), 8>;
+    using UnloadBgmPool = core::TrampolineSlotPool<UnloadBgmTag, void(void*, int), 8>;
     using PreloadSfxPool = core::TrampolineSlotPool<PreloadSfxTag, void*(void*, const char*), 8>;
     using ScheduleSfxPool = core::TrampolineSlotPool<ScheduleSfxTag, void(void*, const void*), 8>;
 
     LoadBgmPool::Lease load_bgm_lease;
     PlayBgmPool::Lease play_bgm_lease;
+    UnloadBgmPool::Lease unload_bgm_lease;
     PreloadSfxPool::Lease preload_sfx_lease;
     ScheduleSfxPool::Lease schedule_sfx_lease;
 };
 
-FmodAudioService::FmodAudioService(core::ILogger* logger, MainThreadDispatcher* main_thread)
+FmodAudioService::FmodAudioService(core::ILogger* logger, MainThreadDispatcher* main_thread,
+                                   const core::VirtualFileSystem* vfs)
     : logger_(logger),
+      vfs_(vfs),
       alive_(std::make_shared<std::atomic<bool>>(true)),
       slots_(std::make_unique<DetourSlots>()) {
     dispatcher_owner_ = "fmod_audio:" + std::to_string(reinterpret_cast<uintptr_t>(this));
@@ -445,7 +475,10 @@ void FmodAudioService::set_provider_override(void* audio_provider_ptr) noexcept 
 bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry) {
     ensure_symbols_resolved();
     if (!registry.is_inline_hooking_available()) return false;
-    if (!provider_api_.load_bgm && !provider_api_.play_bgm && !provider_api_.preload_sfx_internal) return false;
+    if (!provider_api_.load_bgm && !provider_api_.play_bgm && !provider_api_.unload_bgm &&
+        !provider_api_.preload_sfx_internal) {
+        return false;
+    }
 
     registry_ = &registry;
 
@@ -471,6 +504,18 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
             play_bgm_hook_ = res.handle;
             lease.bind_next(res.next_fn_slot);
             slots_->play_bgm_lease = std::move(lease);
+        }
+    }
+    res = {};
+    if (!unload_bgm_hook_ && gameplay_bgm_layout_verified_ && provider_api_.unload_bgm) {
+        if (auto lease = DetourSlots::UnloadBgmPool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(provider_api_.unload_bgm),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 100, &res)) {
+            unload_bgm_hook_ = res.handle;
+            lease.bind_next(res.next_fn_slot);
+            slots_->unload_bgm_lease = std::move(lease);
         }
     }
     res = {};
@@ -512,6 +557,7 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
                      "Installed audio provider lifecycle hooks: loadBGM=" +
                          std::string(load_bgm_hook_ ? "1" : "0") +
                          " playBGM=" + (play_bgm_hook_ ? "1" : "0") +
+                         " unloadBGM=" + (unload_bgm_hook_ ? "1" : "0") +
                          " preloadSFXInternal=" + (preload_sfx_internal_hook_ ? "1" : "0") +
                          " scheduleSFX=" + (schedule_sfx_hook_ ? "1" : "0"));
     }
@@ -522,11 +568,13 @@ void FmodAudioService::uninstall_provider_hooks() {
     if (registry_) {
         if (load_bgm_hook_) registry_->unhook(load_bgm_hook_, "ark:fmod_audio");
         if (play_bgm_hook_) registry_->unhook(play_bgm_hook_, "ark:fmod_audio");
+        if (unload_bgm_hook_) registry_->unhook(unload_bgm_hook_, "ark:fmod_audio");
         if (preload_sfx_internal_hook_) registry_->unhook(preload_sfx_internal_hook_, "ark:fmod_audio");
         if (schedule_sfx_hook_) registry_->unhook(schedule_sfx_hook_, "ark:fmod_audio");
     }
     load_bgm_hook_ = 0;
     play_bgm_hook_ = 0;
+    unload_bgm_hook_ = 0;
     preload_sfx_internal_hook_ = 0;
     schedule_sfx_hook_ = 0;
     clear_scheduled_sfx();
@@ -534,6 +582,7 @@ void FmodAudioService::uninstall_provider_hooks() {
     if (slots_) {
         slots_->load_bgm_lease.release();
         slots_->play_bgm_lease.release();
+        slots_->unload_bgm_lease.release();
         slots_->preload_sfx_lease.release();
         slots_->schedule_sfx_lease.release();
     }
@@ -550,6 +599,7 @@ uint64_t FmodAudioService::add_sfx_path_resolver(std::string_view owner_mod_id,
                      [](const SfxResolverEntry& a, const SfxResolverEntry& b) {
                          return a.priority > b.priority;
                      });
+    has_sfx_resolvers_.store(true, std::memory_order_release);
     return id;
 }
 
@@ -561,6 +611,7 @@ bool FmodAudioService::remove_sfx_path_resolver(uint64_t resolver_id) {
         std::remove_if(sfx_resolvers_.begin(), sfx_resolvers_.end(),
                        [resolver_id](const SfxResolverEntry& e) { return e.id == resolver_id; }),
         sfx_resolvers_.end());
+    has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
     return sfx_resolvers_.size() != before;
 }
 
@@ -575,6 +626,7 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
                            [owner_mod_id](const SfxResolverEntry& e) { return e.owner_mod_id == owner_mod_id; }),
             sfx_resolvers_.end());
         removed += (before - sfx_resolvers_.size());
+        has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
 
         const size_t before_ovr = bgm_overrides_.size();
         bgm_overrides_.erase(
@@ -605,26 +657,42 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
 
 std::string FmodAudioService::resolve_sfx_path(std::string_view raw_path) const {
     if (raw_path.empty()) return {};
-    std::vector<SfxResolverEntry> snap;
-    {
-        std::lock_guard lock(sfx_resolver_mutex_);
-        if (sfx_resolvers_.empty()) return std::string(raw_path);
-        snap = sfx_resolvers_;
-    }
-    std::string current(raw_path);
-    for (const auto& entry : snap) {
-        if (!entry.fn) continue;
-        if (auto next = entry.fn(current); next && !next->empty()) {
-            if (*next != current && logger_ &&
-                diag_sfx_rewrite_logs_.fetch_add(1, std::memory_order_relaxed) < 24) {
-                logger_->log(ARK_LOG_INFO, "FmodAudio",
-                             "SFX resolver (" + entry.owner_mod_id + "): '" + current + "' -> '" + *next + "'");
+    if (has_sfx_resolvers_.load(std::memory_order_acquire)) {
+        std::vector<SfxResolverEntry> snap;
+        {
+            std::lock_guard lock(sfx_resolver_mutex_);
+            snap = sfx_resolvers_;
+        }
+        std::string current(raw_path);
+        for (const auto& entry : snap) {
+            if (!entry.fn) continue;
+            if (auto next = entry.fn(current); next && !next->empty()) {
+                if (*next != current && logger_ &&
+                    diag_sfx_rewrite_logs_.fetch_add(1, std::memory_order_relaxed) < 24) {
+                    logger_->log(ARK_LOG_INFO, "FmodAudio",
+                                 "SFX resolver (" + entry.owner_mod_id + "): '" + current + "' -> '" + *next + "'");
+                }
+                return std::move(*next);
             }
-            current = std::move(*next);
-            break;
         }
     }
-    return current;
+    if (auto resolved = resolve_vfs_audio_path(raw_path); !resolved.empty()) return resolved;
+    return std::string(raw_path);
+}
+
+std::string FmodAudioService::resolve_vfs_audio_path(std::string_view path) const {
+    if (!vfs_ || path.empty()) return {};
+    constexpr std::string_view android_asset_uri = "file:///android_asset/";
+    if (path.starts_with(android_asset_uri)) {
+        path.remove_prefix(android_asset_uri.size());
+    } else if ((path.starts_with('/') && !path.starts_with("///android_asset/")) ||
+               path.find("://") != std::string_view::npos) {
+        return {};
+    }
+    if (const auto resolved = vfs_->resolve(path); resolved && !resolved->is_virtual_alias) {
+        return resolved->host_path;
+    }
+    return {};
 }
 
 bool FmodAudioService::is_song_audio_path(std::string_view path) noexcept {
@@ -1134,9 +1202,18 @@ bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
 
 bool FmodAudioService::unload_bgm(int channel) {
     void* prov = resolve_audio_provider();
-    if (!prov || !provider_api_.unload_bgm) return false;
+    if (!prov || !provider_api_.unload_bgm || channel < 0) return false;
     if (channel == 0 && schedule_sfx_hook_) clear_scheduled_sfx();
     forget_song();
+    if (gameplay_bgm_layout_verified_) {
+        const bindings::AudioProviderView view(prov, bindings_.get());
+        const size_t slot_count = view.bgm_slot_count();
+        if (slot_count > 0 &&
+            (static_cast<size_t>(channel) >= slot_count ||
+             view.bgm_sound_at(static_cast<size_t>(channel)) == nullptr)) {
+            return true;
+        }
+    }
     provider_api_.unload_bgm(prov, channel);
     return true;
 }

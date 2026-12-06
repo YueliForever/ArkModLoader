@@ -22,7 +22,7 @@ function M.render(ctx, m)
     local has_cfg = common.has_mod_config(m)
 
     local header_title = "Mod 详情  ·  " .. mod_name
-    local title_lbl = ark.ui.create_label(base, header_title, 0.76, 15)
+    local title_lbl = common.create_label(base, header_title, 0.76, 15)
     if title_lbl ~= 0 then
         ark.ui.set_anchor(title_lbl, 0.5, 0.5)
         ark.ui.set_pos(title_lbl, bw * 0.5, bh + 35.0)
@@ -33,7 +33,7 @@ function M.render(ctx, m)
     local sb_label = m.sandbox_enforced and "离线沙盒" or "标准模式"
     local summary_text = string.format("[%s]  v%s  |  %s (%s)  |  %s",
         state_tag, m.version or "0.0.0", disp_zh, disp_code, sb_label)
-    local summary_lbl = ark.ui.create_label(base, summary_text, 0.62, 12)
+    local summary_lbl = common.create_label(base, summary_text, 0.62, 12)
     if summary_lbl ~= 0 then
         ark.ui.set_anchor(summary_lbl, 0.5, 0.5)
         ark.ui.set_pos(summary_lbl, bw * 0.5, bh - 34.0)
@@ -43,7 +43,7 @@ function M.render(ctx, m)
 
     local detail_hint = (state.status_text ~= "" and state.status_text)
         or "上下滑动浏览完整详情  |  点击下方按钮切换状态或管理此 Mod"
-    local status_lbl = ark.ui.create_label(base, detail_hint, 0.54, 12)
+    local status_lbl = common.create_label(base, detail_hint, 0.54, 12)
     if status_lbl ~= 0 then
         ark.ui.set_anchor(status_lbl, 0.5, 0.5)
         ark.ui.set_pos(status_lbl, bw * 0.5, bh - 64.0)
@@ -55,7 +55,7 @@ function M.render(ctx, m)
     state.row_widgets = {}
     state.detail_scroll_items = {}
 
-    local probe_lbl = ark.ui.create_label(base, "探针", 1.0, 1)
+    local probe_lbl = common.create_label(base, "探针", 1.0, 1)
     if probe_lbl ~= 0 then
         ark.ui.set_visible(probe_lbl, false)
     end
@@ -88,7 +88,7 @@ function M.render(ctx, m)
                 node = bar, x = content_left - 8.0, base_y = cursor_y, half_h = 10.0,
             })
         end
-        local h_lbl = ark.ui.create_label(base, title, 0.62, 16)
+        local h_lbl = common.create_label(base, title, 0.62, 16)
         if h_lbl ~= 0 then
             ark.ui.set_anchor(h_lbl, 0.0, 0.5)
             common.set_rgb(h_lbl, accent_col or common.COL_BADGE_CORE)
@@ -108,7 +108,7 @@ function M.render(ctx, m)
         local lines     = common.wrap_text_lines(probe_lbl, text, sc, max_w, math.floor(max_w / 12.0))
         for _, ln in ipairs(lines) do
             if ln ~= "" then
-                local l = ark.ui.create_label(base, ln, sc, 16)
+                local l = common.create_label(base, ln, sc, 16)
                 if l ~= 0 then
                     ark.ui.set_anchor(l, 0.0, 0.5)
                     common.set_rgb(l, col or common.COL_INK_PRIMARY)
@@ -197,9 +197,9 @@ function M.render(ctx, m)
     -- Section 6: Protected Built-in Core / First-Party Extension Info
     if m.is_first_party_extension then
         add_section_header("第一方独立扩展 (C-ABI v2.0)", common.COL_BADGE_CORE)
-        add_wrapped_paragraph(
-            "该扩展以独立动态库形式随加载器启动，点击下方「配置」即可管理扩展设置；如不需要可在打包阶段省略对应动态库。",
-            0.53, common.COL_INK_MUTED, 4.0)
+        if common.has_mod_config(m) then
+            add_wrapped_paragraph("点击下方「配置」调整扩展设置。", 0.53, common.COL_INK_MUTED, 4.0)
+        end
         if type(m.capabilities) == "table" and #m.capabilities > 0 then
             add_wrapped_paragraph("已激活能力：" .. table.concat(m.capabilities, ", "), 0.52, common.COL_INK_PRIMARY, 4.0)
         end

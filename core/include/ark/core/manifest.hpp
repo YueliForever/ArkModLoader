@@ -172,6 +172,7 @@ struct ModManifest {
     std::vector<std::string> required_binding_keys; /* symbol:/vtable_slot:/struct_offset:/data_rva:/rtti: */
     std::vector<std::string> provided_capabilities; /* Host capability tags contributed when active */
     std::string extension_group;                /* Optional bundled group selector ("presentation" | "play" | "ops") */
+    bool safe_mode_required = false;             /* First-party bootstrap extension required during CrashGuard Safe Mode */
 
     [[nodiscard]] static bool is_native_binary_path(std::string_view path) noexcept {
         return path.ends_with(".so") || path.ends_with(".dll") || path.ends_with(".dylib");

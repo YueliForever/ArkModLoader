@@ -38,6 +38,7 @@ private:
     struct ActiveCodePatch {
         std::vector<CodeWordChange> changes;
         bool simulated = false;
+        bool safe_mode_required = false;
         std::unordered_set<std::string> owners;
     };
 

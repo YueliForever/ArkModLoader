@@ -17,6 +17,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include "ark/core/vfs.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "script_host/lua_script_host.hpp"
@@ -32,7 +33,8 @@ namespace ark::tests {
 void test_fmod_audio_service_channelgroup_unwrap() {
     MockFmodChannel ch{};
     MockFmodGroup grp{&ch};
-    ark::runtime::FmodAudioService audio;
+    ark::core::VirtualFileSystem vfs;
+    ark::runtime::FmodAudioService audio(nullptr, nullptr, &vfs);
     audio.bind_api_table(make_mock_fmod_api());
     ARK_CHECK(audio.ready());
     ARK_CHECK(audio.resolve_channel(&grp) == &ch);
@@ -79,6 +81,9 @@ void test_fmod_audio_service_channelgroup_unwrap() {
     ARK_CHECK(audio.unregister_mod("mod.sfx") == 1);
     ARK_CHECK(audio.resolve_sfx_path("file:///android_asset/songs/demo/glass.ogg") ==
               "file:///android_asset/songs/demo/glass.ogg");
+    ARK_CHECK(vfs.mount_file("test.base_vfs", 1, "audio/shutter_open.wav", "/external/audio/shutter_open.wav"));
+    ARK_CHECK(audio.resolve_sfx_path("file:///android_asset/audio/shutter_open.wav") == "/external/audio/shutter_open.wav");
+    ARK_CHECK(audio.resolve_sfx_path("/audio/shutter_open.wav") == "/audio/shutter_open.wav");
 
     // Song-audio path classifier must never speed-mod menu/title BGM
     ARK_CHECK(ark::runtime::FmodAudioService::is_song_audio_path("songs/cryogenic/base.ogg"));
@@ -108,12 +113,13 @@ struct MockAudioProviderState {
     float last_sfx_vol = 0.0f;
     int stop_sfx_calls = 0;
     int preload_sfx_calls = 0;
+    int unload_bgm_calls = 0;
 };
 static MockAudioProviderState g_mock_ap{};
 
 static void mock_ap_load_bgm(void*, const char* p, int ch) { g_mock_ap.last_bgm = p ? p : ""; g_mock_ap.last_channel = ch; }
 static void mock_ap_play_bgm(void*, bool, int start_ms, int ch) { g_mock_ap.bgm_playing = true; g_mock_ap.bgm_pos_ms = start_ms; g_mock_ap.last_channel = ch; }
-static void mock_ap_unload_bgm(void*, int) { g_mock_ap.bgm_playing = false; }
+static void mock_ap_unload_bgm(void*, int) { g_mock_ap.bgm_playing = false; ++g_mock_ap.unload_bgm_calls; }
 static void mock_ap_set_paused(void*, bool p, int) { g_mock_ap.bgm_paused = p; }
 static void mock_ap_set_vol(void*, float v, int) { g_mock_ap.bgm_vol = v; }
 static int  mock_ap_get_pos(void*, int) { return g_mock_ap.bgm_pos_ms; }
@@ -205,6 +211,37 @@ void test_audio_provider_and_lua_audio_sdk() {
     )", &err));
     ARK_CHECK(g_mock_ap.bgm_paused == true && g_mock_ap.bgm_pos_ms == 5000);
     gameplay.detach_game_scene(fake_gs.data());
+
+    // 4. Null-sound guard: with verified provider layout, unloading an empty BGM slot
+    //    must no-op instead of invoking AudioProviderFMOD::unloadBGM on nullptr (Bug #1).
+    {
+        FmodAudioService guarded_audio;
+        guarded_audio.bind_provider_table(pt, /*gameplay_bgm_layout_verified=*/true);
+        const auto& defaults = ark::bindings::ResolvedBindings::baseline();
+        const size_t rec_sz = defaults.audio.fmod_channel_record_size;
+        const size_t vec_off = defaults.audio.fmod_channel_vector_offset;
+        std::vector<uint8_t> slots_buf(rec_sz * 2, 0);
+        void* fake_sound = reinterpret_cast<void*>(static_cast<uintptr_t>(0x12340000));
+        std::memcpy(slots_buf.data(), &fake_sound, sizeof(fake_sound));
+        std::vector<uint8_t> verified_prov(vec_off + sizeof(void*) * 2 + 16, 0);
+        uint8_t* begin_ptr = slots_buf.data();
+        uint8_t* end_ptr = slots_buf.data() + slots_buf.size();
+        std::memcpy(verified_prov.data() + vec_off, &begin_ptr, sizeof(begin_ptr));
+        std::memcpy(verified_prov.data() + vec_off + sizeof(void*), &end_ptr, sizeof(end_ptr));
+        guarded_audio.set_provider_override(verified_prov.data());
+
+        g_mock_ap.unload_bgm_calls = 0;
+        ARK_CHECK(guarded_audio.unload_bgm(0));
+        ARK_CHECK(g_mock_ap.unload_bgm_calls == 1);
+
+        // Simulate AudioProvider clearing bgmSlots_[0].sound = nullptr after first unload:
+        void* null_sound = nullptr;
+        std::memcpy(slots_buf.data(), &null_sound, sizeof(null_sound));
+        ARK_CHECK(guarded_audio.unload_bgm(0));
+        ARK_CHECK(g_mock_ap.unload_bgm_calls == 1); // Second unload MUST be suppressed!
+        ARK_CHECK(guarded_audio.unload_bgm(1));
+        ARK_CHECK(g_mock_ap.unload_bgm_calls == 1); // Slot 1 was already null -> suppressed!
+    }
 }
 
 

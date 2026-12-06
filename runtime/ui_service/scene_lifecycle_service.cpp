@@ -258,6 +258,7 @@ size_t SceneLifecycleService::install_default_scenes() {
         bindings::CoreTargetNames::kNormalGameResultScene,
         bindings::CoreTargetNames::kCourseGameResultScene,
         bindings::CoreTargetNames::kWorldGameResultScene,
+        "ParallelGameResultScene",
         bindings::CoreTargetNames::kHiddenSongIntroLayer,
         bindings::CoreTargetNames::kFinaleSongIntroLayer,
         bindings::CoreTargetNames::kStorySceneV2,

@@ -25,10 +25,10 @@
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `android-arm64-74c3213a` | `6.x-baseline` | 203 | 169 | 355 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 203 | 169 | 355 | 4 |
-| `android-arm64-bddf7389` | `7.3.1c` | 203 | 169 | 355 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 219 | 169 | 364 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 220 | 169 | 364 | 6 |
 | `ios-arm64-c2e0da47` | `6.15.0` | 203 | 169 | 355 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 203 | 169 | 355 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 219 | 169 | 364 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **184** across **21** suites
+- **Per-test CTest registrations**: **187** across **21** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **31**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -49,10 +49,10 @@
 | :--- | :---: |
 | `UxLayoutSettings` | 6 |
 | `api_extensions` | 7 |
-| `audio_catalog` | 7 |
+| `audio_catalog` | 8 |
 | `binding_profiles` | 14 |
 | `configuration` | 4 |
-| `core_hooks` | 14 |
+| `core_hooks` | 16 |
 | `extensions` | 8 |
 | `gameplay_charts` | 8 |
 | `hook_contracts` | 3 |

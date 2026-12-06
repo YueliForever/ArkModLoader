@@ -13,7 +13,8 @@ namespace {
 bool is_result_scene(std::string_view name) {
     return name == "NormalGameResultScene" ||
            name == "CourseGameResultScene" ||
-           name == "WorldGameResultScene";
+           name == "WorldGameResultScene" ||
+           name == "ParallelGameResultScene";
 }
 
 class SongSelectModule final : public SongSelectModuleBase, public IGameplayLaunchSourcePort {
@@ -89,8 +90,11 @@ public:
         ctx.publish->provide_port<IGameplayLaunchSourcePort>(this);
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
-                if (ev.scene.name == "SongSelectScene" && song_select_service_ && ev.scene.scene) {
+                if (!song_select_service_ || !ev.scene.scene) return;
+                if (ev.scene.name == "SongSelectScene") {
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, true);
+                } else if (is_result_scene(ev.scene.name)) {
+                    song_select_service_->attach_results_scene(ev.scene.scene, ev.scene.root);
                 }
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
@@ -105,7 +109,7 @@ public:
             });
             subs_.subscribe<SettleGameplayEvent>(*ctx.events, [this](const SettleGameplayEvent& ev) {
                 if (ev.exit && ev.exit->result && song_select_service_) {
-                    song_select_service_->notify_play_result(*ev.exit->result);
+                    song_select_service_->notify_play_result(*ev.exit->result, ev.exit->result->gauge_type);
                 }
             });
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {

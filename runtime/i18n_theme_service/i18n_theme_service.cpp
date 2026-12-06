@@ -34,6 +34,35 @@ uint32_t read_u32_endian(const uint8_t* p, bool big_endian) noexcept {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
+std::string_view detect_locale_from_native_lookup(std::string_view key, std::string_view value) noexcept {
+    if (value.empty()) return {};
+    // Unambiguous Traditional Chinese UI strings from Arcaea's zh-Hant.mo
+    if (value == "殘片" || value == "記憶源點" || value == "訪客" ||
+        value == "個性化設定" || value == "開始遊戲" || value == "段位挑戰" ||
+        value == "語言" || value == "音訊" || value == "視覺" || value == "畫面" ||
+        value == "設定" || value == "網路" || value == "點擊開始") {
+        return "zh-Hant";
+    }
+    // Unambiguous Simplified Chinese UI strings from Arcaea's zh-Hans.mo
+    if (value == "残片" || value == "记忆源点" || value == "游客" ||
+        value == "个性化设置" || value == "开始游戏" || value == "段位挑战" ||
+        value == "语言" || value == "音频" || value == "视觉" || value == "画面" ||
+        value == "设定" || value == "网络" || value == "点击开始") {
+        return "zh-Hans";
+    }
+    if (value == "欠片" || value == "メモリー" || value == "ゲスト" || value == "カスタマイズ") {
+        return "ja";
+    }
+    if (value == "조각" || value == "메모리" || value == "게스트" || value == "커스터마이즈") {
+        return "ko";
+    }
+    if (value == key && (key == "Fragments" || key == "FRAGMENTS" ||
+                         key == "Memories" || key == "Customize")) {
+        return "en";
+    }
+    return {};
+}
+
 std::string font_mount_owner(std::string_view mod_id) {
     return "ark.font." + std::string(mod_id);
 }
@@ -213,6 +242,14 @@ I18nThemeStatus I18nThemeService::status() const {
 void I18nThemeService::set_locale(std::string_view locale) {
     std::lock_guard lock(mutex_);
     active_locale_ = locale.empty() ? "*" : std::string(locale);
+    explicit_locale_pinned_ = (active_locale_ != "*");
+}
+
+void I18nThemeService::observe_game_locale(std::string_view locale) {
+    if (locale.empty() || locale == "*") return;
+    std::lock_guard lock(mutex_);
+    if (explicit_locale_pinned_ || active_locale_ == locale) return;
+    active_locale_.assign(locale);
 }
 
 std::string I18nThemeService::locale() const {
@@ -238,6 +275,7 @@ bool I18nThemeService::set_translation(std::string_view mod_id,
         }
     }
     list.push_back({std::string(mod_id), loc, std::string(value), priority, next_seq_++});
+    has_translations_.store(true, std::memory_order_release);
     return true;
 }
 
@@ -256,6 +294,7 @@ bool I18nThemeService::remove_translation(std::string_view mod_id,
     });
     const bool changed = it->second.size() != before;
     if (it->second.empty()) translations_.erase(it);
+    has_translations_.store(!translations_.empty(), std::memory_order_release);
     return changed;
 }
 
@@ -270,6 +309,7 @@ size_t I18nThemeService::clear_mod_translations(std::string_view mod_id) {
         if (it->second.empty()) it = translations_.erase(it);
         else ++it;
     }
+    has_translations_.store(!translations_.empty(), std::memory_order_release);
     return removed;
 }
 
@@ -635,7 +675,7 @@ size_t I18nThemeService::unregister_mod(std::string_view mod_id) {
 
 bindings::GameStdString I18nThemeService::hook_mo_lookup(void* self, const char* id) {
     auto* svc = core::ServiceInstanceSlot<I18nThemeService>::get();
-    if (svc && id && id[0] != '\0') {
+    if (svc && svc->has_translations_.load(std::memory_order_acquire) && id && id[0] != '\0') {
         if (auto hit = svc->lookup(id)) {
             bindings::GameStdString out{};
             if (bindings::GameStdStringBridge::init_from_view(&out, *hit)) {
@@ -646,7 +686,13 @@ bindings::GameStdString I18nThemeService::hook_mo_lookup(void* self, const char*
     void* const* next_slot = svc ? svc->next_mo_lookup_.load(std::memory_order_acquire) : nullptr;
     void* next_fn = next_slot ? *next_slot : nullptr;
     if (next_fn) {
-        return reinterpret_cast<MoLookupFn>(next_fn)(self, id);
+        bindings::GameStdString orig = reinterpret_cast<MoLookupFn>(next_fn)(self, id);
+        if (svc && id) {
+            if (const auto detected = detect_locale_from_native_lookup(id, orig.view()); !detected.empty()) {
+                svc->observe_game_locale(detected);
+            }
+        }
+        return orig;
     }
     bindings::GameStdString empty{};
     std::memset(&empty, 0, sizeof(empty));
@@ -655,7 +701,7 @@ bindings::GameStdString I18nThemeService::hook_mo_lookup(void* self, const char*
 
 bindings::GameStdString I18nThemeService::hook_bin_loc_get(void* self, const bindings::GameStdString* key) {
     auto* svc = core::ServiceInstanceSlot<I18nThemeService>::get();
-    if (svc && key) {
+    if (svc && svc->has_translations_.load(std::memory_order_acquire) && key) {
         const std::string_view k = key->view();
         if (!k.empty()) {
             if (auto hit = svc->lookup(k)) {
@@ -669,7 +715,13 @@ bindings::GameStdString I18nThemeService::hook_bin_loc_get(void* self, const bin
     void* const* next_slot = svc ? svc->next_bin_loc_get_.load(std::memory_order_acquire) : nullptr;
     void* next_fn = next_slot ? *next_slot : nullptr;
     if (next_fn) {
-        return reinterpret_cast<BinLocGetFn>(next_fn)(self, key);
+        bindings::GameStdString orig = reinterpret_cast<BinLocGetFn>(next_fn)(self, key);
+        if (svc && key) {
+            if (const auto detected = detect_locale_from_native_lookup(key->view(), orig.view()); !detected.empty()) {
+                svc->observe_game_locale(detected);
+            }
+        }
+        return orig;
     }
     bindings::GameStdString empty{};
     std::memset(&empty, 0, sizeof(empty));

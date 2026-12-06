@@ -151,6 +151,11 @@ public:
         if (auto* tm = deps().gameplay_timing) {
             gameplay_ctx_->bind_timing(tm);
         }
+        if (auto* tel = deps().telemetry) {
+            tel->set_finish_listener([this](void* scene_ptr, bool is_early_or_lost) {
+                handle_game_scene_finish(scene_ptr, is_early_or_lost);
+            });
+        }
 
         ctx.publish->provide_service(gameplay_ctx_.get());
         ctx.publish->provide_service(static_cast<IGameplayActiveProbe*>(gameplay_ctx_.get()));
@@ -373,6 +378,9 @@ public:
             gameplay_ctx_->bind_arc_segment_set_start(nullptr);
             arc_rewind_ready_ = false;
         }
+        if (auto* tel = deps().telemetry) {
+            tel->set_finish_listener({});
+        }
         if (gameplay_ctx_) gameplay_ctx_->clear_gauge_override();
         gameplay_frame_ch_ = {};
         c_abi_subs_.clear();
@@ -558,10 +566,81 @@ private:
         if (events_) events_->publish(ChartReadyEvent{event});
     }
 
+    static bool is_native_survival_gauge(int32_t gauge_type) noexcept {
+        return gauge_type == 2 || (gauge_type >= 6 && gauge_type <= 13);
+    }
+
+    PlayResultInfo build_play_result(const LiveGameplayState& state,
+                                     const GameplayChartIdentity& chart,
+                                     bool forced_lost) const {
+        std::string last_song_id;
+        int32_t last_difficulty = -1;
+        if (launch_source_) {
+            std::tie(last_song_id, last_difficulty) = launch_source_->last_launched_song();
+        }
+        int32_t gauge_type = 0;
+        if (gameplay_ctx_) {
+            const auto gc = gameplay_ctx_->read_gauge_context();
+            if (gc.valid) {
+                if (gc.effective_gauge_type >= 0) gauge_type = gc.effective_gauge_type;
+                else if (gc.scene_gauge_type >= 0) gauge_type = gc.scene_gauge_type;
+            }
+        }
+        PlayResultInfo res{};
+        res.song_id = !chart.song_id.empty() ? chart.song_id : last_song_id;
+        res.difficulty = chart.difficulty >= 0 ? chart.difficulty : last_difficulty;
+        res.score = state.score;
+        res.hp = state.hp;
+        res.combo = std::max(state.combo, state.max_combo);
+        res.max_pure = state.max_pure;
+        res.pure = state.pure;
+        res.far = state.far;
+        res.lost = state.lost;
+        res.gauge_type = gauge_type;
+        if (forced_lost) {
+            res.cleared = false;
+        } else if (is_native_survival_gauge(gauge_type)) {
+            res.cleared = state.hp > 0.0f;
+        } else {
+            res.cleared = state.hp >= 70.0f;
+        }
+        res.track_lost = !res.cleared;
+        return res;
+    }
+
+    void handle_game_scene_finish(void* scene_ptr, bool is_early_or_lost) {
+        if (!gameplay_ctx_ || !scene_ptr || scene_ptr == settled_game_scene_) return;
+        if (gameplay_ctx_->active_scene() != scene_ptr) return;
+        const auto state = gameplay_ctx_->read_state();
+        const auto chart = gameplay_ctx_->chart_identity();
+        if (chart.song_id.empty() && !launch_source_) return;
+
+        auto* telemetry = deps().telemetry;
+        const auto telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
+        const auto result = build_play_result(state, chart, is_early_or_lost);
+        settled_game_scene_ = scene_ptr;
+
+        const RuntimeSceneEvent scene_ev{"GameScene", scene_ptr, gameplay_ctx_->scene_handle(), true, true};
+        const RuntimeGameExitEvent exit_ev{
+            scene_ev,
+            &state,
+            &telem_snap,
+            &result,
+            chart.song_id,
+            chart.difficulty};
+        if (events_) {
+            events_->publish(SettleGameplayEvent{&exit_ev});
+        }
+    }
+
     void handle_game_scene_exit(const RuntimeSceneEvent& ev) {
         if (!gameplay_ctx_) return;
         if (ev.scene && ev.scene == chart_services_notified_scene_) {
             chart_services_notified_scene_ = nullptr;
+        }
+        const bool already_settled = (ev.scene && ev.scene == settled_game_scene_);
+        if (already_settled) {
+            settled_game_scene_ = nullptr;
         }
         auto* telemetry = deps().telemetry;
         auto* timing = deps().gameplay_timing;
@@ -573,21 +652,9 @@ private:
         if (ev.active_game) {
             state = gameplay_ctx_->read_state();
             telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
-            if (state->finished && launch_source_ && ev.scene) {
-                const auto [last_song_id, last_difficulty] = launch_source_->last_launched_song();
-                chart = gameplay_ctx_->chart_identity();
-                result.emplace();
-                result->song_id = !chart.song_id.empty() ? chart.song_id : last_song_id;
-                result->difficulty = chart.difficulty >= 0 ? chart.difficulty : last_difficulty;
-                result->score = state->score;
-                result->hp = state->hp;
-                result->combo = state->combo;
-                result->max_pure = state->max_pure;
-                result->pure = state->pure;
-                result->far = state->far;
-                result->lost = state->lost;
-                result->cleared = state->hp >= 70.0f;
-                result->track_lost = !result->cleared;
+            chart = gameplay_ctx_->chart_identity();
+            if (!already_settled && state->finished && ev.scene && (!chart.song_id.empty() || launch_source_)) {
+                result = build_play_result(*state, chart, false);
             }
         }
         const RuntimeGameExitEvent exit_ev{
@@ -599,7 +666,9 @@ private:
             chart.difficulty};
         if (events_) {
             events_->publish(GameplayExitEvent{&exit_ev});
-            events_->publish(SettleGameplayEvent{&exit_ev});
+            if (!already_settled || result.has_value()) {
+                events_->publish(SettleGameplayEvent{&exit_ev});
+            }
         }
         if (ev.scene) {
             if (telemetry) telemetry->clear_active_scene(ev.scene);
@@ -757,6 +826,7 @@ private:
     bool draw_node_supported_ = false;
     bool track_touch_ok_ = false;
     void* chart_services_notified_scene_ = nullptr;
+    void* settled_game_scene_ = nullptr;
     std::unique_ptr<GameplayContext> gameplay_ctx_;
     std::unique_ptr<GameplayCAbiBridge> c_abi_bridge_;
 };

@@ -267,6 +267,15 @@
     "CocosWidgetSlots.TextLabelRendererOffset": 1208,
     "CocosWidgetSlots.TextTypeOffset": 1220,
     "CocosWidgetSlots.TouchEnabledOffset": 880,
+    "CommunityMode.CharacterAbilityOffset": 208,
+    "CommunityMode.CharacterCanUncapOffset": 280,
+    "CommunityMode.CharacterIdOffset": 12,
+    "CommunityMode.CharacterLevelOffset": 192,
+    "CommunityMode.CharacterManagerAllCharsOffset": 24,
+    "CommunityMode.CharacterManagerOwnedIdsOffset": 0,
+    "CommunityMode.CharacterUncappedOffset": 201,
+    "CommunityMode.DifficultySongIdOffset": 184,
+    "CommunityMode.SongRemoteDownloadOffset": 448,
     "CustomSceneFactorySignatures.SceneAllocSize": 744,
     "CustomSceneFactorySignatures.StartSceneAllocSize": 1056,
     "DirectorOffsets.NextScene": 328,
@@ -735,6 +744,62 @@
     "Cocos2dxAccelerometer::onSensorChanged": {
       "rva": "0xde52e4",
       "bytes": "ff 83 03 d1 e8 5b 00 fd fd 7b 0c a9 f4 4f 0d a9"
+    },
+    "CommunityMode::getCharacterManager": {
+      "rva": "0x1280b3c",
+      "bytes": "a8 4f 00 90 08 01 47 f9 88 00 00 b4 08 3d 40 f9"
+    },
+    "CommunityMode::getSongDownloadStatus": {
+      "rva": "0x97d690",
+      "bytes": "ff 43 02 d1 fd 7b 04 a9 f9 2b 00 f9 f8 5f 06 a9"
+    },
+    "CommunityMode::getSongVideoPath": {
+      "rva": "0x96fe60",
+      "bytes": "ff 43 03 d1 fd 7b 0a a9 f6 57 0b a9 f4 4f 0c a9"
+    },
+    "CommunityMode::getSongVisibility": {
+      "rva": "0xba427c",
+      "bytes": "ff 03 03 d1 fd 7b 06 a9 fc 6f 07 a9 fa 67 08 a9"
+    },
+    "CommunityMode::hasDifficulty": {
+      "rva": "0xbaca2c",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 f3 03 00 aa"
+    },
+    "CommunityMode::initCharacter": {
+      "rva": "0x15d876c",
+      "bytes": "ff 43 01 d1 fd 7b 02 a9 f5 1b 00 f9 f4 4f 04 a9"
+    },
+    "CommunityMode::initCharacterFilenames": {
+      "rva": "0x7f7bbc",
+      "bytes": "ff 43 07 d1 fd 7b 17 a9 fc 6f 18 a9 fa 67 19 a9"
+    },
+    "CommunityMode::isBeyondAvailable": {
+      "rva": "0x113075c",
+      "bytes": "fd 7b be a9 f3 0b 00 f9 fd 03 00 91 d3 5a 00 f0"
+    },
+    "CommunityMode::isDifficultyHidden": {
+      "rva": "0x1402428",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f7 2b 00 f9 f6 57 06 a9"
+    },
+    "CommunityMode::isDifficultyPlayable": {
+      "rva": "0x12caa28",
+      "bytes": "ff 83 01 d1 fd 7b 02 a9 f8 5f 03 a9 f6 57 04 a9"
+    },
+    "CommunityMode::isWorldUnlocked": {
+      "rva": "0x18fc0f4",
+      "bytes": "ff 83 01 d1 fd 7b 04 a9 f4 4f 05 a9 fd 03 01 91"
+    },
+    "CommunityMode::resource_integrity_check": {
+      "rva": "0x847384",
+      "bytes": "fd 7b bb a9 fc 0b 00 f9 f8 5f 02 a9 f6 57 03 a9"
+    },
+    "CommunityMode::setCharacterSkillId": {
+      "rva": "0xd576dc",
+      "bytes": "ff 03 01 d1 fd 7b 02 a9 f4 4f 03 a9 fd 83 00 91"
+    },
+    "CommunityMode::setOwnedCharacters": {
+      "rva": "0x15ba108",
+      "bytes": "ff 03 02 d1 fd 7b 04 a9 f8 5f 05 a9 f6 57 06 a9"
     },
     "DeformableSprite::create(file,isFrame)": {
       "rva": "0xc87338",
@@ -1408,6 +1473,18 @@
     "ui::Widget::clone": {
       "rva": "0xec473c",
       "bytes": "fd 7b be a9 f4 4f 01 a9 fd 03 00 91 08 00 40 f9"
+    },
+    "CommunityMode::isSongWorldUnlocked": {
+      "rva": "0xd79d44",
+      "bytes": "fd 7b bf a9 fd 03 00 91 00 60 0f 91 eb fa 05 94"
+    },
+    "CommunityMode::isUnlockSatisfied": {
+      "rva": "0x15dcba8",
+      "bytes": "fd 7b bc a9 f8 5f 01 a9 f6 57 02 a9 f4 4f 03 a9"
+    },
+    "CommunityMode::updateCharacterUi": {
+      "rva": "0xe19254",
+      "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
     }
   },
   "code_patches": {
@@ -1441,6 +1518,47 @@
         }
       ]
     },
+    "CommunityMode.resource_integrity_check": {
+      "safe_mode_required": true,
+      "sites": [
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1068,
+          "expected_word": "0x540013a1",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1096,
+          "expected_word": "0x350012c0",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1140,
+          "expected_word": "0x54001161",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1168,
+          "expected_word": "0x35001080",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1212,
+          "expected_word": "0x54000f21",
+          "replacement_word": "0xd503201f"
+        },
+        {
+          "symbol": "CommunityMode::resource_integrity_check",
+          "word_offset": 1240,
+          "expected_word": "0x35000e40",
+          "replacement_word": "0xd503201f"
+        }
+      ]
+    },
     "StoryProgress.hide_locked_entries": {
       "sites": [
         {
@@ -1460,6 +1578,22 @@
           "word_offset": 0,
           "expected_word": "0x34000088",
           "replacement_word": "0xd503201f"
+        }
+      ]
+    },
+    "CommunityMode.offline_partner_ui": {
+      "sites": [
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 116,
+          "expected_word": "0x2a0003fc",
+          "replacement_word": "0x5280003c"
+        },
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 128,
+          "expected_word": "0x2a0003f6",
+          "replacement_word": "0x52800036"
         }
       ]
     }
@@ -1523,6 +1657,19 @@
     "ChartCompile::render_factory": "inline",
     "ChartCompile::string_split": "inline",
     "Cocos2dxAccelerometer::onSensorChanged": "inline",
+    "CommunityMode.offline_partner_ui": "gate",
+    "CommunityMode.resource_integrity_check": "gate",
+    "CommunityMode::getSongDownloadStatus": "inline",
+    "CommunityMode::getSongVideoPath": "inline",
+    "CommunityMode::getSongVisibility": "inline",
+    "CommunityMode::initCharacter": "inline",
+    "CommunityMode::isBeyondAvailable": "inline",
+    "CommunityMode::isDifficultyHidden": "inline",
+    "CommunityMode::isDifficultyPlayable": "inline",
+    "CommunityMode::isSongWorldUnlocked": "inline",
+    "CommunityMode::isUnlockSatisfied": "inline",
+    "CommunityMode::isWorldUnlocked": "inline",
+    "CommunityMode::setOwnedCharacters": "inline",
     "GameScene::relaunch": "inline",
     "GameTimeline::updateClock": "inline",
     "InputPipeline::arctap_hit_check": "inline",

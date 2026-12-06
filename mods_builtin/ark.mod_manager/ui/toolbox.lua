@@ -26,7 +26,7 @@ function M.render(ctx)
     local initial_scroll = ctx.initial_scroll
 
     local header_title = "ArkModLoader 工具箱  ·  备份 / 恢复 / 调试"
-    local title_lbl = ark.ui.create_label(base, header_title, 0.78, 15)
+    local title_lbl = common.create_label(base, header_title, 0.78, 15)
     if title_lbl ~= 0 then
         ark.ui.set_anchor(title_lbl, 0.5, 0.5)
         ark.ui.set_pos(title_lbl, bw * 0.5, bh + 35.0)
@@ -35,7 +35,7 @@ function M.render(ctx)
     end
 
     local summary_text = "整机备份覆盖全部用户 Mod、启用状态、配置与数据目录"
-    local summary_lbl = ark.ui.create_label(base, summary_text, 0.58, 12)
+    local summary_lbl = common.create_label(base, summary_text, 0.58, 12)
     if summary_lbl ~= 0 then
         ark.ui.set_anchor(summary_lbl, 0.5, 0.5)
         ark.ui.set_pos(summary_lbl, bw * 0.5, bh - 34.0)
@@ -45,7 +45,7 @@ function M.render(ctx)
 
     local tb_hint = (state.status_text ~= "" and state.status_text)
         or "提示：启动前 3 秒内三指长按 1.2s 或左上角连点 5 次可唤起底层逃生舱"
-    local status_lbl = ark.ui.create_label(base, tb_hint, 0.52, 12)
+    local status_lbl = common.create_label(base, tb_hint, 0.52, 12)
     if status_lbl ~= 0 then
         ark.ui.set_anchor(status_lbl, 0.5, 0.5)
         ark.ui.set_pos(status_lbl, bw * 0.5, bh - 64.0)
@@ -112,7 +112,7 @@ function M.render(ctx)
                 end
                 state.status_text = "请选择之前导出的 ArkModLoader 备份 ZIP..."
                 if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
-                    ark.ui.set_text(state.status_label, state.status_text)
+                    common.set_text(state.status_label, state.status_text)
                 end
                 ark.platform.pick_file("application/zip", function(ok, staged_path, err)
                     local function release_stage()
@@ -146,9 +146,9 @@ function M.render(ctx)
                     end
                     if ark.platform.show_confirm then
                         ark.platform.show_confirm(
-                            "确认恢复全量备份",
-                            "恢复备份将覆盖当前用户 Mod 列表、启用状态与配置文件（受保护核心不受影响），是否继续？",
-                            "确认恢复", "取消",
+                            common.t("确认恢复全量备份"),
+                            common.t("恢复备份将覆盖当前用户 Mod 列表、启用状态与配置文件（受保护核心不受影响），是否继续？"),
+                            common.t("确认恢复"), common.t("取消"),
                             function(accepted)
                                 if accepted then
                                     do_restore()
@@ -279,9 +279,9 @@ function M.render(ctx)
                 end
                 if not dcl_allowed and ark.platform and ark.platform.show_confirm then
                     ark.platform.show_confirm(
-                        "高风险授权确认",
-                        "开启后将允许从应用私有目录（0400 只读）加载通过 Ed25519 签名与 SHA-256 校验的未内置原生 .so 扩展。原生代码不受 Lua/Wasm 沙盒隔离，仅在完全信任发布者时开启。是否继续？",
-                        "确认开启", "取消",
+                        common.t("高风险授权确认"),
+                        common.t("开启后将允许从应用私有目录（0400 只读）加载通过 Ed25519 签名与 SHA-256 校验的未内置原生 .so 扩展。原生代码不受 Lua/Wasm 沙盒隔离，仅在完全信任发布者时开启。是否继续？"),
+                        common.t("确认开启"), common.t("取消"),
                         function(accepted)
                             if accepted then
                                 apply_toggle(true)
@@ -367,14 +367,14 @@ function M.render(ctx)
             common.set_rgb(gem, t.col)
             row.gem = gem
         end
-        local t_lbl = ark.ui.create_label(base, t.title, 0.64, 16)
+        local t_lbl = common.create_label(base, t.title, 0.64, 16)
         if t_lbl ~= 0 then
             ark.ui.set_anchor(t_lbl, 0.0, 0.5)
             common.set_rgb(t_lbl, common.COL_INK_PRIMARY)
             common.fit_label_text(t_lbl, t.title, 0.64, text_max_px, 34)
             row.title_lbl = t_lbl
         end
-        local s_lbl = ark.ui.create_label(base, t.sub, 0.50, 16)
+        local s_lbl = common.create_label(base, t.sub, 0.50, 16)
         if s_lbl ~= 0 then
             ark.ui.set_anchor(s_lbl, 0.0, 0.5)
             common.set_rgb(s_lbl, common.COL_INK_MUTED)
