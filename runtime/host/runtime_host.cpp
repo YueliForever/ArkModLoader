@@ -365,6 +365,20 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         const auto t_ext = std::chrono::steady_clock::now();
         sync_capability_graph_to_host();
         load_first_party_extensions();
+        // When a safe-mode-required extension mounts VFS assets in Safe Mode (e.g. --no-assets APK),
+        // FMOD still requires loadBGM / preloadSFXInternal VFS redirection to read audio from
+        // external storage; disabling those hooks in Safe Mode triggers an FMOD crash boot loop.
+        if (safe_mode && loader_ && loader_->hook_backend() && loader_->vfs().mount_count() > 0) {
+            const bool essential_inline_ok = config.probe_inline_hooks
+                ? config.probe_inline_hooks(*loader_->hook_backend(), logger_raw_)
+                : loader_->hook_backend()->supports_strategy(core::HookStrategy::InlineCode);
+            loader_->set_safe_mode_essential_inline_hooking_enabled(essential_inline_ok);
+            if (essential_inline_ok) {
+                if (auto* audio = modules_.service<IAudioPort>()) {
+                    (void)audio->install_essential_vfs_redirect_hooks(loader_->hook_registry());
+                }
+            }
+        }
         sync_capability_graph_to_host();
         summary_.boot_timings.extensions_us = elapsed_us_since(t_ext);
     }

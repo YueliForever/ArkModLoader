@@ -46,8 +46,18 @@ void NativeHookRegistry::set_safe_mode_code_patching_enabled(bool enabled) noexc
     safe_mode_code_patching_enabled_.store(enabled, std::memory_order_release);
 }
 
+void NativeHookRegistry::set_safe_mode_essential_inline_hooking_enabled(bool enabled) noexcept {
+    safe_mode_essential_inline_enabled_.store(enabled, std::memory_order_release);
+}
+
 bool NativeHookRegistry::is_inline_hooking_available() const noexcept {
     return inline_enabled_.load(std::memory_order_acquire) &&
+           backend_ != nullptr &&
+           backend_->supports_strategy(HookStrategy::InlineCode);
+}
+
+bool NativeHookRegistry::is_safe_mode_essential_inline_hooking_available() const noexcept {
+    return safe_mode_essential_inline_enabled_.load(std::memory_order_acquire) &&
            backend_ != nullptr &&
            backend_->supports_strategy(HookStrategy::InlineCode);
 }
@@ -264,7 +274,32 @@ bool NativeHookRegistry::hook_inline_verified(std::string_view owner_mod_id,
                                               void* detour_fn,
                                               int32_t priority,
                                               ArkHookResult* out_result) {
-    if (owner_mod_id.empty() || !detour_fn || !is_inline_hooking_available()) {
+    return hook_inline_verified_impl(owner_mod_id, rva_or_addr, is_rva, expected_16_bytes,
+                                     detour_fn, priority, /*allow_in_safe_mode=*/false, out_result);
+}
+
+bool NativeHookRegistry::hook_inline_essential(std::string_view owner_mod_id,
+                                               uintptr_t rva_or_addr,
+                                               bool is_rva,
+                                               const uint8_t* expected_16_bytes,
+                                               void* detour_fn,
+                                               int32_t priority,
+                                               ArkHookResult* out_result) {
+    return hook_inline_verified_impl(owner_mod_id, rva_or_addr, is_rva, expected_16_bytes,
+                                     detour_fn, priority, /*allow_in_safe_mode=*/true, out_result);
+}
+
+bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id,
+                                                   uintptr_t rva_or_addr,
+                                                   bool is_rva,
+                                                   const uint8_t* expected_16_bytes,
+                                                   void* detour_fn,
+                                                   int32_t priority,
+                                                   bool allow_in_safe_mode,
+                                                   ArkHookResult* out_result) {
+    const bool inline_allowed = is_inline_hooking_available() ||
+                                (allow_in_safe_mode && is_safe_mode_essential_inline_hooking_available());
+    if (owner_mod_id.empty() || !detour_fn || !inline_allowed) {
         return false;
     }
 

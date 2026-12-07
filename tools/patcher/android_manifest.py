@@ -46,9 +46,17 @@ ATTR_RES_TASK_AFFINITY = 0x01010012
 ATTR_RES_TARGET_PACKAGE = 0x01010021
 ATTR_RES_MIME_TYPE = 0x01010026
 ATTR_RES_HOST = 0x01010028
+ATTR_RES_REQUEST_LEGACY_EXTERNAL_STORAGE = 0x01010603
 
 REQUEST_INSTALL_PACKAGES = "android.permission.REQUEST_INSTALL_PACKAGES"
 MANAGE_EXTERNAL_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE"
+READ_EXTERNAL_STORAGE = "android.permission.READ_EXTERNAL_STORAGE"
+WRITE_EXTERNAL_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE"
+EXTERNAL_RESOURCE_PERMISSIONS = (
+    MANAGE_EXTERNAL_STORAGE,
+    READ_EXTERNAL_STORAGE,
+    WRITE_EXTERNAL_STORAGE,
+)
 DEFAULT_AML_PACKAGE = "gem.arc.aml"
 
 _PKG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
@@ -348,6 +356,7 @@ class AxmlDocument:
         permissions: List[str] = []
         authorities: List[str] = []
         providers: List[str] = []
+        request_legacy_external_storage: Optional[bool] = None
         for ctype, chunk in self.chunks:
             if ctype != RES_XML_START_ELEMENT_TYPE:
                 continue
@@ -372,6 +381,12 @@ class AxmlDocument:
                     authorities.append(val_s)
                 elif tag == "provider" and ans_s == ANDROID_NS and aname_s == "name" and val_s:
                     providers.append(val_s)
+                elif tag == "application" and ans_s == ANDROID_NS and (
+                    aname_s == "requestLegacyExternalStorage"
+                    or self._res_id(aname) == ATTR_RES_REQUEST_LEGACY_EXTERNAL_STORAGE
+                ):
+                    if dtype == TYPE_INT_BOOLEAN:
+                        request_legacy_external_storage = dval != 0
         return {
             "package": package_name,
             "version_name": version_name,
@@ -379,6 +394,7 @@ class AxmlDocument:
             "uses_permissions": permissions,
             "provider_authorities": authorities,
             "providers": providers,
+            "request_legacy_external_storage": request_legacy_external_storage,
         }
 
     def has_uses_permission(self, permission_name: str) -> bool:
@@ -504,6 +520,54 @@ class AxmlDocument:
             )
         )
         return start, end
+
+    def set_application_bool_attr(self, attr_name: str, res_id: int, value: bool) -> bool:
+        """Set or insert a boolean android:<attr_name> attribute on <application>."""
+        bool_val = 0xFFFFFFFF if value else 0
+        for ctype, chunk in self.chunks:
+            if ctype != RES_XML_START_ELEMENT_TYPE:
+                continue
+            hdr_size = struct.unpack_from("<H", chunk, 2)[0]
+            _ns, tag_idx, attr_start, attr_size, attr_count, id_idx, class_idx, style_idx = (
+                struct.unpack_from("<IIHHHHHH", chunk, hdr_size)
+            )
+            if self._str(tag_idx) != "application":
+                continue
+            if attr_size != 20:
+                raise ValueError(f"Unsupported AXML attribute size on <application>: {attr_size}")
+
+            insert_idx = attr_count
+            for i, off, ans, aname, _araw, dtype, dval, _ens, _ename in self._iter_start_element_attrs(chunk):
+                if self._str(ans) == ANDROID_NS and (
+                    self._str(aname) == attr_name or self._res_id(aname) == res_id
+                ):
+                    if dtype == TYPE_INT_BOOLEAN and bool(dval) == bool(value):
+                        return False
+                    struct.pack_into("<IHBBI", chunk, off + 8, NO_INDEX, 8, 0, TYPE_INT_BOOLEAN, bool_val)
+                    return True
+                existing_rid = self._res_id(aname)
+                if insert_idx == attr_count and (existing_rid == 0 or existing_rid > res_id):
+                    insert_idx = i
+
+            android_ns_idx = self._ensure_string_outside_resmap(ANDROID_NS)
+            attr_name_idx = self._ensure_resmap_attr(attr_name, res_id)
+            encoded = struct.pack(
+                "<IIIHBBI", android_ns_idx, attr_name_idx, NO_INDEX, 8, 0, TYPE_INT_BOOLEAN, bool_val
+            )
+            base = hdr_size + attr_start
+            insert_off = base + insert_idx * attr_size
+            chunk[insert_off:insert_off] = encoded
+
+            new_size = struct.unpack_from("<I", chunk, 4)[0] + attr_size
+            struct.pack_into("<I", chunk, 4, new_size)
+            new_id_idx = id_idx + 1 if id_idx and id_idx > insert_idx else id_idx
+            new_class_idx = class_idx + 1 if class_idx and class_idx > insert_idx else class_idx
+            new_style_idx = style_idx + 1 if style_idx and style_idx > insert_idx else style_idx
+            struct.pack_into(
+                "<HHHH", chunk, hdr_size + 12, attr_count + 1, new_id_idx, new_class_idx, new_style_idx
+            )
+            return True
+        raise ValueError("AndroidManifest.xml does not declare an application element")
 
     def inject_bootstrap_provider(self, package: str) -> bool:
         info = self.get_manifest_info()
@@ -807,8 +871,15 @@ def patch_manifest_bytes(
 
     _, rename_changes = doc.rewrite_package(final_pkg)
     perm_injected = doc.inject_uses_permission(REQUEST_INSTALL_PACKAGES) if ensure_install_permission else False
-    external_perm_injected = (ensure_external_resource_permission
-                              and doc.inject_uses_permission(MANAGE_EXTERNAL_STORAGE))
+    external_perm_injected = False
+    if ensure_external_resource_permission:
+        for perm in EXTERNAL_RESOURCE_PERMISSIONS:
+            if doc.inject_uses_permission(perm):
+                external_perm_injected = True
+        if doc.set_application_bool_attr(
+            "requestLegacyExternalStorage", ATTR_RES_REQUEST_LEGACY_EXTERNAL_STORAGE, True
+        ):
+            external_perm_injected = True
     intents_injected = doc.inject_mod_intent_filters() if ensure_mod_intent_filters else False
     provider_injected = doc.inject_bootstrap_provider(final_pkg) if ensure_bootstrap_provider else False
     if not any((rename_changes, perm_injected, external_perm_injected, intents_injected, provider_injected)):

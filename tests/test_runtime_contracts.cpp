@@ -3144,11 +3144,23 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
         ARK_CHECK(api->configure_community_server("native.comm", &cp, true, err_buf, sizeof(err_buf)));
         ARK_CHECK(api->get_mode() == ARK_NET_MODE_COMMUNITY);
 
-        // Verify 7.3.1c arcapi-v4 and auth-v2 URLs automatically rewrite to LAN community server
+        // Verify 7.3.1c arcapi-v4, future versioned hosts, and auth-v2/auth-v3 URLs automatically
+        // rewrite to the community server while stripping rotating `/<codename>/<digits>` API suffixes.
         const auto rw_api = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/latte/28/score/song");
-        ARK_CHECK(rw_api.has_value() && rw_api->find("http://192.168.1.50:8080/api") == 0);
+        ARK_CHECK(rw_api.has_value() && *rw_api == "http://192.168.1.50:8080/api/score/song");
+        const auto rw_api_731c = net.rewrite_url_if_routed(
+            "https://arcapi-v4.lowiro.com/concentrateavailable/43/game/info");
+        ARK_CHECK(rw_api_731c.has_value() && *rw_api_731c == "http://192.168.1.50:8080/api/game/info");
+        const auto rw_api_v5 = net.rewrite_url_if_routed(
+            "https://arcapi-v5.lowiro.com/futureprefix/99/serve/download/me/song?url=false");
+        ARK_CHECK(rw_api_v5.has_value() &&
+                  *rw_api_v5 == "http://192.168.1.50:8080/api/serve/download/me/song?url=false");
+        const auto rw_api_bare = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/score/song");
+        ARK_CHECK(rw_api_bare.has_value() && *rw_api_bare == "http://192.168.1.50:8080/api/score/song");
         const auto rw_auth = net.rewrite_url_if_routed("https://auth-v2.lowiro.com/oauth/token");
-        ARK_CHECK(rw_auth.has_value() && rw_auth->find("http://192.168.1.50:8080/auth") == 0);
+        ARK_CHECK(rw_auth.has_value() && *rw_auth == "http://192.168.1.50:8080/auth/oauth/token");
+        const auto rw_auth_v3 = net.rewrite_url_if_routed("https://auth-v3.lowiro.com/auth/login");
+        ARK_CHECK(rw_auth_v3.has_value() && *rw_auth_v3 == "http://192.168.1.50:8080/auth/auth/login");
 
         ArkNetServerInfo sinfo{};
         ARK_CHECK(api->get_server_info(&sinfo));
@@ -3646,6 +3658,29 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         return true;
     };
 
+    class SafeModeInlineCapableBackend final : public IHookBackend {
+    public:
+        bool supports_strategy(HookStrategy s) const noexcept override {
+            return s == HookStrategy::VTableSlot || s == HookStrategy::InlineCode;
+        }
+        ark::core::HookHandle hook_vtable_slot(void** slot, void* detour) override {
+            return inner_.hook_vtable_slot(slot, detour);
+        }
+        ark::core::HookHandle hook_inline(void* target, void*) override {
+            ark::core::HookHandle h{};
+            h.id = next_inline_id_++;
+            h.strategy = HookStrategy::InlineCode;
+            h.original_fn = target;
+            return h;
+        }
+        bool unhook(const ark::core::HookHandle& handle) override {
+            return handle.strategy == HookStrategy::InlineCode ? true : inner_.unhook(handle);
+        }
+    private:
+        WritableVTableHookBackend inner_;
+        uint64_t next_inline_id_ = 9000;
+    };
+
     auto make_host_cfg = [&](std::vector<std::string>& opened_ids,
                              std::string& observed_breadcrumb_during_world_open) {
         RuntimeHostConfig cfg;
@@ -3653,7 +3688,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         cfg.base_files_dir = tmp.generic_string();
         cfg.auto_provision_builtin_manager = false;
         cfg.image = std::make_unique<DummyBinaryImage>();
-        cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
+        cfg.hook_backend = std::make_unique<SafeModeInlineCapableBackend>();
         cfg.logger = std::make_unique<ConsoleLogger>();
         cfg.storage = std::make_unique<TempDirectoryStorage>(tmp);
         cfg.create_node_ops = [](const IBinaryImage&, ILogger*, const RttiResolver*) {
@@ -3784,6 +3819,8 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         ARK_CHECK(host.loader()->is_safe_mode());
         ARK_CHECK(host.loader()->host_api().is_safe_mode());
         ARK_CHECK(host.hot_reload()->in_safe_mode());
+        ARK_CHECK(!host.loader()->hook_registry().is_inline_hooking_available());
+        ARK_CHECK(host.loader()->hook_registry().is_safe_mode_essential_inline_hooking_available());
         ARK_CHECK(opened.size() == 2u);
         ARK_CHECK(opened[0] == "ark.boot_vfs" && opened[1] == "ark.boot_dep");
 

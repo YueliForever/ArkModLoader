@@ -70,10 +70,13 @@ public:
         }
     }
 
-    void on_gl_ready(RuntimeContext&) override {
-        if (fmod_audio_ && deps().hook_facet &&
-            deps().hook_facet->hook_registry().is_inline_hooking_available()) {
-            (void)fmod_audio_->install_provider_hooks(deps().hook_facet->hook_registry());
+    void on_gl_ready(RuntimeContext& ctx) override {
+        if (!fmod_audio_ || !deps().hook_facet) return;
+        auto& registry = deps().hook_facet->hook_registry();
+        if (registry.is_inline_hooking_available()) {
+            (void)fmod_audio_->install_provider_hooks(registry);
+        } else if (ctx.safe_mode && registry.is_safe_mode_essential_inline_hooking_available()) {
+            (void)fmod_audio_->install_essential_vfs_redirect_hooks(registry);
         }
     }
 

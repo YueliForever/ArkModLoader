@@ -564,6 +564,53 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
     return provider_hooks_installed();
 }
 
+bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegistry& registry) {
+    ensure_symbols_resolved();
+    if (!registry.is_inline_hooking_available() &&
+        !registry.is_safe_mode_essential_inline_hooking_available()) {
+        return false;
+    }
+    if (!provider_api_.load_bgm && !provider_api_.preload_sfx_internal) {
+        return false;
+    }
+
+    registry_ = &registry;
+
+    ArkHookResult res{};
+    if (!load_bgm_hook_ && provider_api_.load_bgm) {
+        if (auto lease = DetourSlots::LoadBgmPool::acquire(this);
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.load_bgm),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res)) {
+            load_bgm_hook_ = res.handle;
+            lease.bind_next(res.next_fn_slot);
+            slots_->load_bgm_lease = std::move(lease);
+        }
+    }
+    res = {};
+    if (!preload_sfx_internal_hook_ && provider_api_.preload_sfx_internal) {
+        if (auto lease = DetourSlots::PreloadSfxPool::acquire(this);
+            lease && registry.hook_inline_essential("ark:fmod_audio",
+                                                    reinterpret_cast<uintptr_t>(provider_api_.preload_sfx_internal),
+                                                    /*is_rva=*/false, nullptr,
+                                                    lease.fn_ptr(), 100, &res)) {
+            preload_sfx_internal_hook_ = res.handle;
+            lease.bind_next(res.next_fn_slot);
+            slots_->preload_sfx_lease = std::move(lease);
+        }
+    }
+
+    const bool ok = load_bgm_hook_ != 0 || preload_sfx_internal_hook_ != 0;
+    if (logger_) {
+        logger_->log(ok ? ARK_LOG_INFO : ARK_LOG_WARN, "FmodAudio",
+                     "Installed Safe Mode essential VFS audio redirect hooks: loadBGM=" +
+                         std::string(load_bgm_hook_ ? "1" : "0") +
+                         " preloadSFXInternal=" + (preload_sfx_internal_hook_ ? "1" : "0"));
+    }
+    return ok;
+}
+
 void FmodAudioService::uninstall_provider_hooks() {
     if (registry_) {
         if (load_bgm_hook_) registry_->unhook(load_bgm_hook_, "ark:fmod_audio");

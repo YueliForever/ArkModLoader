@@ -11,6 +11,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -25,12 +26,14 @@ import android.graphics.Shader;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -93,6 +96,10 @@ public final class ArkPlatformBridge {
     private static final String FRAG_TAG = "ark_platform_saf_picker";
     private static final int REQ_PICK_TREE = 7101;
     private static final int REQ_PICK_FILE = 7102;
+    private static final int REQ_STORAGE_PERM = 7109;
+    private static final String PERM_MANAGE_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE";
+    private static final String PERM_READ_STORAGE = "android.permission.READ_EXTERNAL_STORAGE";
+    private static final String PERM_WRITE_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE";
     private static final int MAX_ENTRIES = 4096;
     private static final int MAX_DEPTH = 10;
 
@@ -109,6 +116,9 @@ public final class ArkPlatformBridge {
     private static volatile boolean sKeyForwarding;
     private static volatile long sEscapeHatchArmedUntilMs;
     private static volatile boolean sEscapeHatchShowing;
+    private static volatile boolean sStoragePermPrompted;
+    private static volatile boolean sLegacyStorageRequested;
+    private static volatile boolean sStorageWatcherInstalled;
     private static int sEscapeTapCount;
     private static long sEscapeLastTapMs;
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -130,6 +140,7 @@ public final class ArkPlatformBridge {
     private static native void nativeOnUpdateResult(long reqId, int ok, String outputPath, String message);
     private static native String nativeOnEscapeHatchAction(int action);
     private static native void nativeOnExternalFileImported(String stagedPath);
+    private static native void nativeOnStoragePermissionGranted();
 
     private ArkPlatformBridge() {}
 
@@ -149,6 +160,7 @@ public final class ArkPlatformBridge {
         }
         if (owner != null) {
             consumeIncomingIntent(owner);
+            maybePromptExternalStoragePermission(owner);
         }
         if (!sInitialized) {
             sEscapeHatchArmedUntilMs = SystemClock.uptimeMillis() + 3000L;
@@ -463,11 +475,24 @@ public final class ArkPlatformBridge {
         }
     }
 
-    public static String getHostAppInfoJson() {
+    private static Context resolveApplicationContext() {
         Activity a = owner();
-        if (a == null) return "{}";
-        try {
+        if (a != null) {
             Context app = a.getApplicationContext();
+            if (app != null) return app;
+        }
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object app = at.getMethod("currentApplication").invoke(null);
+            if (app instanceof Context) return (Context) app;
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    public static String getHostAppInfoJson() {
+        Context app = resolveApplicationContext();
+        if (app == null) return "{}";
+        try {
             JSONObject obj = new JSONObject();
             String pkg = app.getPackageName();
             obj.put("package_id", pkg == null ? "" : pkg);
@@ -537,6 +562,12 @@ public final class ArkPlatformBridge {
             } catch (Throwable t) {
                 return "On-device APK updater bridge is not bundled in this build";
             }
+        }
+        if ("android-settings://external-storage".equals(url)) {
+            installStoragePermissionWatcher(a);
+            return openExternalStoragePermissionSettings(a)
+                ? ""
+                : "Unable to open external storage permission settings";
         }
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
@@ -1141,6 +1172,142 @@ public final class ArkPlatformBridge {
                 .setNegativeButton("取消", (d, w) -> sEscapeHatchShowing = false)
                 .setOnCancelListener(d -> sEscapeHatchShowing = false)
                 .show();
+        });
+    }
+
+    public static boolean declaresExternalStoragePermission(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(
+                ctx.getPackageName(), PackageManager.GET_PERMISSIONS);
+            if (pi == null || pi.requestedPermissions == null) return false;
+            for (String p : pi.requestedPermissions) {
+                if (PERM_MANAGE_STORAGE.equals(p)) return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed checking declared storage permissions", t);
+        }
+        return false;
+    }
+
+    public static boolean hasExternalStoragePermission(Context ctx) {
+        if (ctx == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            return ctx.checkSelfPermission(PERM_READ_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    public static boolean openExternalStoragePermissionSettings(final Activity a) {
+        if (a == null || a.isFinishing() || a.isDestroyed()) return false;
+        final String pkg = a.getPackageName();
+        if (Build.VERSION.SDK_INT >= 30) {
+            Intent[] intents = new Intent[]{
+                new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", Uri.parse("package:" + pkg)),
+                new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)),
+            };
+            for (Intent intent : intents) {
+                try {
+                    a.startActivity(intent);
+                    return true;
+                } catch (Throwable ignored) {}
+            }
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (!sLegacyStorageRequested || a.shouldShowRequestPermissionRationale(PERM_READ_STORAGE)) {
+                sLegacyStorageRequested = true;
+                try {
+                    a.runOnUiThread(() -> {
+                        if (!a.isFinishing() && !a.isDestroyed()) {
+                            a.requestPermissions(new String[]{PERM_READ_STORAGE, PERM_WRITE_STORAGE}, REQ_STORAGE_PERM);
+                        }
+                    });
+                    return true;
+                } catch (Throwable ignored) {}
+            }
+            try {
+                a.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+                return true;
+            } catch (Throwable ignored) {}
+            return false;
+        }
+        return true;
+    }
+
+    public static void onStoragePermissionGrantedFromBootstrap() {
+        notifyStoragePermissionGranted();
+    }
+
+    private static void notifyStoragePermissionGranted() {
+        try {
+            nativeOnStoragePermissionGranted();
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private static void installStoragePermissionWatcher(Activity a) {
+        if (a == null || sStorageWatcherInstalled) return;
+        Context appCtx = a.getApplicationContext();
+        if (!(appCtx instanceof Application)) return;
+        final Application app = (Application) appCtx;
+        synchronized (ArkPlatformBridge.class) {
+            if (sStorageWatcherInstalled) return;
+            sStorageWatcherInstalled = true;
+        }
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityResumed(Activity act) {
+                if (hasExternalStoragePermission(act)) {
+                    app.unregisterActivityLifecycleCallbacks(this);
+                    sStorageWatcherInstalled = false;
+                    notifyStoragePermissionGranted();
+                }
+            }
+
+            @Override public void onActivityCreated(Activity act, Bundle b) {}
+            @Override public void onActivityStarted(Activity act) {}
+            @Override public void onActivityPaused(Activity act) {}
+            @Override public void onActivityStopped(Activity act) {}
+            @Override public void onActivitySaveInstanceState(Activity act, Bundle b) {}
+            @Override public void onActivityDestroyed(Activity act) {}
+        });
+    }
+
+    private static void maybePromptExternalStoragePermission(final Activity a) {
+        if (a == null || !declaresExternalStoragePermission(a) || hasExternalStoragePermission(a)) return;
+        installStoragePermissionWatcher(a);
+        if (sStoragePermPrompted || "1".equals(System.getProperty("ark.storage_perm_prompted"))) return;
+        sStoragePermPrompted = true;
+        final boolean zh = Locale.getDefault().getLanguage().toLowerCase(Locale.ROOT).startsWith("zh");
+        final String title = zh ? "需要文件读取权限" : "File Access Permission Required";
+        final String message;
+        if (Build.VERSION.SDK_INT >= 30) {
+            message = zh
+                ? "当前安装包需要「所有文件访问权限」才能读取外部存储目录。\n\n如 Android 13+ 提示受限制，请在应用信息右上角允许受限制的设置。"
+                : "This package requires All files access to read external storage assets.";
+        } else {
+            message = zh
+                ? "当前安装包需要「存储」读取权限才能读取外部存储目录。"
+                : "This package requires Storage read permission to access external storage assets.";
+        }
+        a.runOnUiThread(() -> {
+            if (a.isFinishing() || a.isDestroyed() || hasExternalStoragePermission(a)) return;
+            try {
+                new AlertDialog.Builder(a)
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setCancelable(true)
+                    .setPositiveButton(zh ? "前往授权" : "Grant Access", (d, w) ->
+                        openExternalStoragePermissionSettings(a))
+                    .setNegativeButton(zh ? "暂不" : "Later", null)
+                    .show();
+            } catch (Throwable t) {
+                Log.w(TAG, "Failed showing storage permission prompt", t);
+            }
         });
     }
 

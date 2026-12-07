@@ -244,8 +244,83 @@ void test_audio_provider_and_lua_audio_sdk() {
     }
 }
 
+static void* mock_ap_preload_sfx_internal(void*, const char* p) {
+    g_mock_ap.last_sfx = p ? p : "";
+    ++g_mock_ap.preload_sfx_calls;
+    return nullptr;
+}
+
+void test_safe_mode_essential_audio_redirect_hooks() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    class RecordingInlineBackend final : public IHookBackend {
+    public:
+        bool supports_strategy(HookStrategy s) const noexcept override {
+            return s == HookStrategy::InlineCode || s == HookStrategy::VTableSlot;
+        }
+        ark::core::HookHandle hook_vtable_slot(void**, void*) override { return {}; }
+        ark::core::HookHandle hook_inline(void* target, void* detour) override {
+            hooked_targets.emplace_back(target, detour);
+            ark::core::HookHandle h{};
+            h.id = next_id++;
+            h.strategy = HookStrategy::InlineCode;
+            h.original_fn = target;
+            return h;
+        }
+        bool unhook(const ark::core::HookHandle&) override { return true; }
+        std::vector<std::pair<void*, void*>> hooked_targets;
+        uint64_t next_id = 1;
+    };
+
+    RecordingInlineBackend backend;
+    NativeHookRegistry registry(nullptr, &backend, nullptr);
+    VirtualFileSystem vfs;
+    ARK_CHECK(vfs.mount_file("test.base_vfs", -1000, "audio/bgm_title.ogg", "/external/audio/bgm_title.ogg"));
+    ARK_CHECK(vfs.mount_file("test.base_vfs", -1000, "audio/shutter_open.wav", "/external/audio/shutter_open.wav"));
+
+    FmodAudioService audio(nullptr, nullptr, &vfs);
+    AudioProviderApiTable pt{};
+    pt.load_bgm = &mock_ap_load_bgm;
+    pt.play_bgm = &mock_ap_play_bgm;
+    pt.unload_bgm = &mock_ap_unload_bgm;
+    pt.preload_sfx_internal = &mock_ap_preload_sfx_internal;
+    audio.bind_provider_table(pt, /*gameplay_bgm_layout_verified=*/true);
+
+    // Safe Mode without essential VFS redirect enabled: neither full nor essential audio hooks install.
+    registry.set_inline_hooking_enabled(false);
+    registry.set_safe_mode_essential_inline_hooking_enabled(false);
+    ARK_CHECK(!audio.install_provider_hooks(registry));
+    ARK_CHECK(!audio.install_essential_vfs_redirect_hooks(registry));
+    ARK_CHECK(backend.hooked_targets.empty());
+
+    // Safe Mode WITH essential VFS redirect enabled: ordinary inline hooks remain blocked, while ONLY
+    // loadBGM + preloadSFXInternal VFS redirect hooks install and redirect android_asset paths.
+    registry.set_safe_mode_essential_inline_hooking_enabled(true);
+    ArkHookResult blocked{};
+    ARK_CHECK(!registry.hook_inline_verified("user.mod", reinterpret_cast<uintptr_t>(&mock_ap_play_bgm),
+                                             false, nullptr, reinterpret_cast<void*>(&mock_ap_play_bgm),
+                                             10, &blocked));
+    ARK_CHECK(!audio.install_provider_hooks(registry));
+    ARK_CHECK(audio.install_essential_vfs_redirect_hooks(registry));
+    ARK_CHECK(backend.hooked_targets.size() == 2u);
+    ARK_CHECK(backend.hooked_targets[0].first == reinterpret_cast<void*>(&mock_ap_load_bgm));
+    ARK_CHECK(backend.hooked_targets[1].first == reinterpret_cast<void*>(&mock_ap_preload_sfx_internal));
+
+    g_mock_ap = MockAudioProviderState{};
+    auto load_detour = reinterpret_cast<void (*)(void*, const char*, int)>(backend.hooked_targets[0].second);
+    auto sfx_detour = reinterpret_cast<void* (*)(void*, const char*)>(backend.hooked_targets[1].second);
+    load_detour(nullptr, "file:///android_asset/audio/bgm_title.ogg", 0);
+    ARK_CHECK(g_mock_ap.last_bgm == "/external/audio/bgm_title.ogg");
+    (void)sfx_detour(nullptr, "file:///android_asset/audio/shutter_open.wav");
+    ARK_CHECK(g_mock_ap.last_sfx == "/external/audio/shutter_open.wav");
+
+    audio.uninstall_provider_hooks();
+}
+
 
 ARK_REGISTER_TEST(audio_catalog, test_fmod_audio_service_channelgroup_unwrap);
 ARK_REGISTER_TEST(audio_catalog, test_audio_provider_and_lua_audio_sdk);
+ARK_REGISTER_TEST(audio_catalog, test_safe_mode_essential_audio_redirect_hooks);
 
 } // namespace ark::tests

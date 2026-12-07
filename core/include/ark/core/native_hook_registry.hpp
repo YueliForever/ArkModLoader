@@ -67,8 +67,10 @@ public:
 
     void set_inline_hooking_enabled(bool enabled) noexcept;
     void set_safe_mode_code_patching_enabled(bool enabled) noexcept;
+    void set_safe_mode_essential_inline_hooking_enabled(bool enabled) noexcept;
     [[nodiscard]] const IBinaryImage* image() const noexcept { return image_; }
     [[nodiscard]] bool is_inline_hooking_available() const noexcept;
+    [[nodiscard]] bool is_safe_mode_essential_inline_hooking_available() const noexcept;
     [[nodiscard]] bool is_vtable_hooking_available() const noexcept;
     [[nodiscard]] bool is_code_patching_available() const noexcept;
     [[nodiscard]] bool is_safe_mode_code_patching_available() const noexcept;
@@ -99,6 +101,19 @@ public:
                               void* detour_fn,
                               int32_t priority,
                               ArkHookResult* out_result);
+
+    /**
+     * Same as `hook_inline_verified`, but also permitted in CrashGuard Safe Mode when
+     * `safe_mode_essential_inline_enabled_` is active (e.g. FMOD VFS audio redirection
+     * for stripped-asset APKs do not crash-loop in Safe Mode).
+     */
+    bool hook_inline_essential(std::string_view owner_mod_id,
+                               uintptr_t rva_or_addr,
+                               bool is_rva,
+                               const uint8_t* expected_16_bytes,
+                               void* detour_fn,
+                               int32_t priority,
+                               ArkHookResult* out_result);
 
     /**
      * Resolves a named internal binding using the active profile and pristine prologue.
@@ -174,6 +189,14 @@ private:
         std::string owner_mod_id;
     };
 
+    bool hook_inline_verified_impl(std::string_view owner_mod_id,
+                                   uintptr_t rva_or_addr,
+                                   bool is_rva,
+                                   const uint8_t* expected_16_bytes,
+                                   void* detour_fn,
+                                   int32_t priority,
+                                   bool allow_in_safe_mode,
+                                   ArkHookResult* out_result);
     bool read_host_or_live_bytes(uintptr_t addr, uint8_t* out_buf, size_t len) const;
     void rewire_vtable_chain_locked(VTableChain& chain);
     void rewire_inline_chain_locked(InlineChain& chain);
@@ -185,6 +208,7 @@ private:
     ILogger* logger_ = nullptr;
     std::atomic<bool> inline_enabled_{true};
     std::atomic<bool> safe_mode_code_patching_enabled_{false};
+    std::atomic<bool> safe_mode_essential_inline_enabled_{false};
     ShadowVTableManager shadow_vtables_;
 
     mutable std::mutex mutex_;

@@ -75,28 +75,294 @@ invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V
 JAVA_INIT_PROVIDER = """\
 package moe.arkmodloader.bootstrap;
 
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Application;
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Process;
+import android.provider.Settings;
 import android.util.Log;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.util.Locale;
 
 /**
  * Zero-touch non-root bootstrap ContentProvider for ArkModLoader.
- * Register in AndroidManifest.xml with android:initOrder="50" if you prefer
- * not to patch low.moe.AppActivity directly.
+ * Handles startup external-storage permission gating for externalized-asset shells
+ * before Cocos2d/FMOD initializes so missing permissions prompt cleanly instead of crashing.
  */
 public final class ArkLoaderInitProvider extends ContentProvider {
+    private static final String TAG = "ArkModLoader";
+    private static final String PERM_MANAGE = "android.permission.MANAGE_EXTERNAL_STORAGE";
+    private static final String PERM_READ = "android.permission.READ_EXTERNAL_STORAGE";
+    private static final String PERM_WRITE = "android.permission.WRITE_EXTERNAL_STORAGE";
+    private static final int REQ_STORAGE_PERM = 7109;
+
+    private static volatile boolean sPromptedOnce;
+    private static volatile boolean sLegacyRequested;
+    private static volatile boolean sRelaunching;
+
     @Override
     public boolean onCreate() {
+        Context ctx = getContext();
+        boolean deferLoaderForStrippedAssets = false;
+        if (ctx != null && declaresExternalStoragePermission(ctx) && !hasExternalStoragePermission(ctx)) {
+            boolean assetsStripped = areAssetsStripped(ctx);
+            Context appCtx = ctx.getApplicationContext();
+            if (appCtx instanceof Application) {
+                System.setProperty("ark.storage_perm_prompted", "1");
+                registerPermissionGate((Application) appCtx, assetsStripped);
+                deferLoaderForStrippedAssets = assetsStripped;
+            }
+        }
+        if (deferLoaderForStrippedAssets) {
+            Log.w(TAG, "Deferring libarkloader.so until external storage permission is granted");
+            return true;
+        }
         try {
             System.loadLibrary("cocos2dcpp");
             System.loadLibrary("arkloader");
-            Log.i("ArkModLoader", "Bootstrap provider loaded libarkloader.so");
+            Log.i(TAG, "Bootstrap provider loaded libarkloader.so");
         } catch (Throwable t) {
-            Log.e("ArkModLoader", "Bootstrap provider load failed", t);
+            Log.e(TAG, "Bootstrap provider load failed", t);
         }
         return true;
+    }
+
+    private static boolean declaresExternalStoragePermission(Context ctx) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(
+                ctx.getPackageName(), PackageManager.GET_PERMISSIONS);
+            if (pi == null || pi.requestedPermissions == null) return false;
+            for (String p : pi.requestedPermissions) {
+                if (PERM_MANAGE.equals(p)) return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed checking manifest storage permissions", t);
+        }
+        return false;
+    }
+
+    private static boolean hasExternalStoragePermission(Context ctx) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            return Environment.isExternalStorageManager();
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            return ctx.checkSelfPermission(PERM_READ) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private static boolean areAssetsStripped(Context ctx) {
+        try (InputStream in = ctx.getAssets().open("songs/songlist")) {
+            return in == null;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean isZh() {
+        String lang = Locale.getDefault().getLanguage();
+        return lang != null && lang.toLowerCase(Locale.ROOT).startsWith("zh");
+    }
+
+    private static void openStoragePermissionRequest(Activity act) {
+        if (act == null || act.isFinishing() || act.isDestroyed()) return;
+        String pkg = act.getPackageName();
+        if (Build.VERSION.SDK_INT >= 30) {
+            Intent[] intents = new Intent[]{
+                new Intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", Uri.parse("package:" + pkg)),
+                new Intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)),
+            };
+            for (Intent intent : intents) {
+                try {
+                    act.startActivity(intent);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            if (!sLegacyRequested || act.shouldShowRequestPermissionRationale(PERM_READ)) {
+                sLegacyRequested = true;
+                try {
+                    act.requestPermissions(new String[]{PERM_READ, PERM_WRITE}, REQ_STORAGE_PERM);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            try {
+                act.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg)));
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static void relaunchAndExit(Activity act) {
+        if (sRelaunching) return;
+        sRelaunching = true;
+        try {
+            Intent launch = act.getPackageManager().getLaunchIntentForPackage(act.getPackageName());
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                act.startActivity(launch);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Relaunch intent warning", t);
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                Process.killProcess(Process.myPid());
+                System.exit(0);
+            }
+        }, 120L);
+    }
+
+    private static void notifyBridgePermissionGranted() {
+        try {
+            Class<?> cls = Class.forName("org.arkmodloader.bridge.ArkPlatformBridge");
+            Method m = cls.getMethod("onStoragePermissionGrantedFromBootstrap");
+            m.invoke(null);
+        } catch (Throwable ignored) {}
+    }
+
+    private static String permissionMessage(boolean assetsStripped) {
+        boolean zh = isZh();
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (zh) {
+                return (assetsStripped
+                    ? "当前精简安装包需要「所有文件访问权限」才能读取外部存储资源。\\n\\n请点击「前往授权」开启权限后返回游戏。"
+                    : "当前安装包声明了外部存储权限，需要「所有文件访问权限」才能读取外部存储目录。")
+                    + "\\n\\n如 Android 13+ 提示受限制，请在应用信息右上角允许受限制的设置。";
+            }
+            return (assetsStripped
+                ? "Stripped-asset packages require All files access to read external storage assets. Tap Grant Access and return to launch."
+                : "This package requires All files access to read external storage assets.");
+        }
+        if (zh) {
+            return "当前安装包需要「存储」读取权限才能读取外部存储资源。";
+        }
+        return "This package requires Storage read permission to access external storage assets.";
+    }
+
+    private static void installWaitingContentView(final Activity act) {
+        boolean zh = isZh();
+        float d = act.getResources().getDisplayMetrics().density;
+        int pad = Math.round(28f * d);
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.parseColor("#141522"));
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(act);
+        title.setText(zh ? "需要文件读取权限" : "File Access Permission Required");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(20f);
+        title.setGravity(Gravity.CENTER);
+        root.addView(title);
+
+        TextView msg = new TextView(act);
+        msg.setText(permissionMessage(true));
+        msg.setTextColor(Color.parseColor("#D0D4E8"));
+        msg.setTextSize(14f);
+        msg.setPadding(0, Math.round(16f * d), 0, Math.round(24f * d));
+        msg.setGravity(Gravity.CENTER);
+        root.addView(msg);
+
+        Button grant = new Button(act);
+        grant.setText(zh ? "前往授权" : "Grant Access");
+        grant.setOnClickListener(v -> openStoragePermissionRequest(act));
+        root.addView(grant);
+
+        Button exitBtn = new Button(act);
+        exitBtn.setText(zh ? "退出" : "Exit");
+        exitBtn.setOnClickListener(v -> {
+            act.finishAffinity();
+            Process.killProcess(Process.myPid());
+        });
+        root.addView(exitBtn);
+
+        act.setContentView(root);
+    }
+
+    private static void registerPermissionGate(final Application app, final boolean assetsStripped) {
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            private boolean dialogVisible;
+
+            @Override
+            public void onActivityCreated(Activity act, Bundle savedInstanceState) {
+                if (assetsStripped && !hasExternalStoragePermission(act)) {
+                    // Replace the GL/SurfaceView before onStart/onResume so Cocos2d does not crash on missing assets.
+                    installWaitingContentView(act);
+                }
+            }
+
+            @Override
+            public void onActivityResumed(final Activity act) {
+                if (hasExternalStoragePermission(act)) {
+                    app.unregisterActivityLifecycleCallbacks(this);
+                    if (assetsStripped) {
+                        relaunchAndExit(act);
+                    } else {
+                        notifyBridgePermissionGranted();
+                    }
+                    return;
+                }
+                if (dialogVisible || (!assetsStripped && sPromptedOnce)) return;
+                sPromptedOnce = true;
+                dialogVisible = true;
+                boolean zh = isZh();
+                AlertDialog.Builder b = new AlertDialog.Builder(act)
+                    .setTitle(zh ? "需要文件读取权限" : "File Access Permission Required")
+                    .setMessage(permissionMessage(assetsStripped))
+                    .setCancelable(!assetsStripped)
+                    .setPositiveButton(zh ? "前往授权" : "Grant Access", (d, w) -> {
+                        dialogVisible = false;
+                        openStoragePermissionRequest(act);
+                    });
+                if (assetsStripped) {
+                    b.setNegativeButton(zh ? "退出" : "Exit", (d, w) -> {
+                        dialogVisible = false;
+                        act.finishAffinity();
+                        Process.killProcess(Process.myPid());
+                    });
+                } else {
+                    b.setNegativeButton(zh ? "暂不" : "Later", (d, w) -> dialogVisible = false)
+                     .setOnCancelListener(d -> dialogVisible = false);
+                }
+                try {
+                    b.show();
+                } catch (Throwable t) {
+                    dialogVisible = false;
+                    Log.w(TAG, "Failed showing startup storage permission dialog", t);
+                }
+            }
+
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle out) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }
@@ -704,6 +970,7 @@ def repackage_apk_zip(
     extra_bytes_map: Optional[Dict[str, bytes]] = None,
     bridge_dex: Optional[Path] = None,
     bootstrap_dex: Optional[Path] = None,
+    replace_bootstrap_dex_name: Optional[str] = None,
     ensure_bootstrap_provider: bool = False,
     package_name: Optional[str] = None,
     keep_package_name: bool = False,
@@ -756,7 +1023,10 @@ def repackage_apk_zip(
             elif not effective_install_perm:
                 print(f"[PERM] Skipped {REQUEST_INSTALL_PACKAGES} injection (libark_updater_ext.so not bundled)")
             if ensure_external_resource_permission:
-                print(f"[PERM] Declared {MANAGE_EXTERNAL_STORAGE}; enable All files access in Android settings")
+                print(
+                    f"[PERM] Declared {MANAGE_EXTERNAL_STORAGE} + READ/WRITE_EXTERNAL_STORAGE "
+                    f"+ requestLegacyExternalStorage=true (startup permission prompt enabled)"
+                )
 
         if (ensure_bootstrap_provider or ensure_external_resource_permission) and "AndroidManifest.xml" not in zin.namelist():
             raise ValueError("APK is missing AndroidManifest.xml")
@@ -771,6 +1041,8 @@ def repackage_apk_zip(
             if item.filename in inject_map or item.filename in extra_bytes:
                 continue
             if replace_dex_name and item.filename == replace_dex_name:
+                continue
+            if replace_bootstrap_dex_name and item.filename == replace_bootstrap_dex_name:
                 continue
             if item.filename == "AndroidManifest.xml" and patched_manifest is not None:
                 zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
@@ -837,7 +1109,7 @@ def repackage_apk_zip(
             print(f"[INJECT] {arc_name} ({len(raw_bytes):,} B)")
 
         existing_names = set(zin.namelist())
-        for dex, replacement in ((bridge_dex, replace_dex_name), (bootstrap_dex, None)):
+        for dex, replacement in ((bridge_dex, replace_dex_name), (bootstrap_dex, replace_bootstrap_dex_name)):
             if dex is None:
                 continue
             dex_arc = replacement or "classes.dex"
@@ -956,13 +1228,20 @@ def cmd_patch(
     if ensure_external_resource_permission is None:
         ensure_external_resource_permission = bool(strip_assets)
 
+    replace_bootstrap_dex_name: Optional[str] = None
+    if provider_dex is not None:
+        with zipfile.ZipFile(apk_path, "r") as zcheck:
+            pblob = zcheck.read(provider_dex)
+        if b"Llow/moe/AppActivity;" not in pblob and b"Lorg/arkmodloader/bridge/ArkPlatformBridge;" not in pblob:
+            replace_bootstrap_dex_name = provider_dex
+
     with tempfile.TemporaryDirectory(prefix="arkpatcher_") as tmp_str:
         tmp = Path(tmp_str)
         unsigned_apk = tmp / "unsigned.apk"
         aligned_apk = tmp / "aligned.apk"
         bootstrap_dex = None
         try:
-            if ensure_provider and provider_dex is None:
+            if ensure_provider and (provider_dex is None or replace_bootstrap_dex_name is not None):
                 java_source = tmp / "ArkLoaderInitProvider.java"
                 java_source.write_text(JAVA_INIT_PROVIDER, encoding="utf-8")
                 bootstrap_dex = tmp / "ark_bootstrap.dex"
@@ -1012,6 +1291,7 @@ def cmd_patch(
             extra_bytes_map=extra_bytes_map,
             bridge_dex=bridge_dex,
             bootstrap_dex=bootstrap_dex,
+            replace_bootstrap_dex_name=replace_bootstrap_dex_name,
             ensure_bootstrap_provider=ensure_provider,
             package_name=package_name,
             keep_package_name=keep_package_name,

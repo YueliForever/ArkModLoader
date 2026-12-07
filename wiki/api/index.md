@@ -2,14 +2,18 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Beta 测试版说明（`2.7.0-beta`）
-以下统计反映仓库 `2.7.0-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+::: warning Beta 测试版说明（`2.7.1-beta`）
+以下统计反映仓库 `2.7.1-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
 - **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、767 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
 - **原生 C-ABI（`v2.0`）**：29 张接口表、493 个 C 函数、19 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.7.1-beta 稳定性修复与打包增强
+
+- **自制 BYD 离线解锁、权限引导、安全模式音频与默认路由修复**：`LiveCatalogService` 增加自定义曲目 `getSongDownloadStatus` 钩子以在离线环境下免登录游玩自制 BYD；`--no-assets` 补齐 `MANAGE_EXTERNAL_STORAGE` / `READ/WRITE_EXTERNAL_STORAGE` 权限与启动引导；安全模式下当存在必需 VFS 挂载时保留 FMOD 必要音频 VFS 重定向钩子消除死循环；默认社区路由自动剥离官方 API 旋转版本前缀；`ArkPlatformBridge.getHostAppInfoJson()` 补齐早期 Application 上下文回落。
 
 ### 2.7.0-beta 便携打包器、本地化与全链路稳定性升级
 
@@ -137,7 +141,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.7.0-beta"
+local ver = ark.get_version()         -- "2.7.1-beta"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

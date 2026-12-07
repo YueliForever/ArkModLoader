@@ -4,7 +4,7 @@ layout: home
 hero:
   name: ArkModLoader
   text: Arcaea 进程内 Mod 加载器与双端 SDK（Beta 测试版）
-  tagline: 面向 Cocos2d-x 3.12 + FMOD 的模块化扩展框架 · 当前版本 v2.7.0-beta（Android arm64-v8a & iOS arm64）
+  tagline: 面向 Cocos2d-x 3.12 + FMOD 的模块化扩展框架 · 当前版本 v2.7.1-beta（Android arm64-v8a & iOS arm64）
   actions:
     - theme: brand
       text: 安全说明与项目简介
@@ -39,12 +39,12 @@ features:
 
 ::: warning 测试版与免责声明
 - **本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成**，可能存在表述不准确、代码 BUG、冗余无用代码或 AI 幻觉等问题，欢迎共同排查与改善。
-- 当前版本为 **`2.7.0-beta` 测试版**，仅供技术研究与离线/社区扩展实验，与 **lowiro** 无任何官方关联；不提供任何绕过官方付费内容、体力或 DRM/IAP 校验的功能，也不建议在重要官方账号上使用测试功能。
+- 当前版本为 **`2.7.1-beta` 测试版**，仅供技术研究与离线/社区扩展实验，与 **lowiro** 无任何官方关联；不提供任何绕过官方付费内容、体力或 DRM/IAP 校验的功能，也不建议在重要官方账号上使用测试功能。
 :::
 
 ## 当前状态与规格概览
 
-| 维度 | 当前状态（`v2.7.0-beta`） |
+| 维度 | 当前状态（`v2.7.1-beta`） |
 | :--- | :--- |
 | **目标平台** | Android `arm64-v8a`（16KB 页对齐 + ELF AOT 静态桥接 ABI v2 + `--no-assets` 打包选项 + 可选 Ed25519 签名 `0400` 只读私有 DCL） · **iOS `arm64`（免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接 + `CS_DEBUGGED` 自适应探测）** |
 | **内嵌绑定档案** | Schema v3（兼容外部 Schema v2）：Android `6.x`（`74c3213a`）/ `7.3.1`（`831159a0`）/ `7.3.1c`（`bddf7389`） · iOS `6.15.0`（`c2e0da47`）/ `7.3.1`（`e0598f23`） |

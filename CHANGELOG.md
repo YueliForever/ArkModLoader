@@ -6,6 +6,17 @@
 
 ---
 
+## [2.7.1-beta] — 2026-12-07
+
+### 关键缺陷修复
+- **修复自定义导入 `custom` 曲包内游玩 BYD 曲目提示「需要登录解锁」**：在 `LiveCatalogService` 中新增仅作用于自定义曲目的 `getSongDownloadStatus` 钩子，配合 `examples/ark.custom_importer` 启用 `byd_local_unlock = true`，彻底消除离线游玩自定义 BYD 曲目时触发远端下载校验弹窗的问题。
+- **完善 Android `--no-assets` 存储权限声明与启动授权引导**：`tools/patcher/android_manifest.py` 与 `ark_patcher.py` 在 `--no-assets` 打包时自动补齐 `MANAGE_EXTERNAL_STORAGE`、`READ/WRITE_EXTERNAL_STORAGE` 及 `requestLegacyExternalStorage="true"`；`ArkPlatformBridge.java` 在启动阶段主动引导申请存储权限并在授权返回后派发 `ark.android.storage_permission_granted` 事件。
+- **修复安全模式下的必要音频 VFS 重定向机制**：在 `NativeHookRegistry`、`FmodAudioService`、`AudioModule` 与 `RuntimeHost` 中引入安全模式必要内联 Hook 通道，当安全模式下存在必需 VFS 挂载时放行并保留 FMOD 音频 VFS 重定向必要钩子，避免剥离内置资源包在安全模式下触发音频加载死循环。
+- **社区服默认路由自动剥离官方 API 旋转版本后缀**：`NetService` 在默认官方 API 路由转发社区服时自动剥离随游戏版本轮换的双段路径前缀（如 `/steeptennis/40`、`/concentrateavailable/43`），并兼容版本化官方主机（`arcapi-*`、`auth-*`），避免游戏小版本更新后转发路径失效。
+- **早期 Application 上下文回落**：`ArkPlatformBridge.getHostAppInfoJson()` 增加 `ActivityThread.currentApplication()` 回落，确保启动早期即可正确读取 `app_version` 与 `package_id`。
+
+---
+
 ## [2.7.0-beta] — 2026-12-06
 
 ### 跨端打包工作流

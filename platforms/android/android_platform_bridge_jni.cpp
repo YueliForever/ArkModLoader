@@ -162,6 +162,12 @@ static void JNICALL ark_jni_on_external_file_imported(JNIEnv* env, jclass /*cls*
     }
 }
 
+static void JNICALL ark_jni_on_storage_permission_granted(JNIEnv* /*env*/, jclass /*cls*/) {
+    auto* host = runtime::RuntimeHost::active_instance();
+    if (!host || !host->loader()) return;
+    (void)host->loader()->mod_bus().publish("ark.android", "ark.android.storage_permission_granted", "{}");
+}
+
 void copy_cstr_field(char* dst, size_t cap, const std::string& src) {
     if (!dst || cap == 0) return;
     const size_t n = std::min(src.size(), cap - 1);
@@ -299,6 +305,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
                              reinterpret_cast<void*>(&ark_jni_on_escape_hatch_action)});
     (void)register_optional({"nativeOnExternalFileImported", "(Ljava/lang/String;)V",
                              reinterpret_cast<void*>(&ark_jni_on_external_file_imported)});
+    (void)register_optional({"nativeOnStoragePermissionGranted", "()V",
+                             reinterpret_cast<void*>(&ark_jni_on_storage_permission_granted)});
     const auto show_toast = optional_method("showToast", "(Ljava/lang/String;Z)V");
     const auto process_image = image_callback ? optional_method("processImageAsync", "(JLjava/lang/String;)V") : nullptr;
     const auto render_cover = image_callback ? optional_method("renderPlaceholderCoverAsync", "(JLjava/lang/String;)V") : nullptr;

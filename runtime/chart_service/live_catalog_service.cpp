@@ -291,6 +291,7 @@ using ListUpdateFn    = void (*)(void* self, void* songs, uint32_t rc, int32_t f
                                  uint32_t group, uint32_t sort, void* tags, int32_t special,
                                  void* pack, void* query, bool flag, int32_t order);
 using ListDestroyFn   = void (*)(void* self);
+using SongDownloadStatusFn = int32_t (*)(void* song, uint32_t rc, bool pack_wide, bool allow_update);
 
 struct GetStringTag {
     using Service = LiveCatalogService;
@@ -456,6 +457,15 @@ struct SongUnlockedTag {
     }
 };
 
+struct SongDownloadStatusTag {
+    using Service = LiveCatalogService;
+    static int32_t invoke(LiveCatalogService* svc, SongDownloadStatusFn next,
+                          void* song, uint32_t rc, bool pack_wide, bool allow_update) {
+        if (svc && svc->handle_song_download_status(song)) return 0;
+        return next ? next(song, rc, pack_wide, allow_update) : 0;
+    }
+};
+
 struct PackOwnedTag {
     using Service = LiveCatalogService;
     static bool invoke(LiveCatalogService* svc, PackOwnedFn next,
@@ -541,6 +551,8 @@ using AudioPathPool     = core::TrampolineSlotPool<AudioPathTag, GameStdString(v
 using DifficultyPool    = core::TrampolineSlotPool<DifficultyTag, void*(void*, uint32_t), 8>;
 using DiffUnlockedPool  = core::TrampolineSlotPool<DiffUnlockedTag, bool(void*), 8>;
 using SongUnlockedPool  = core::TrampolineSlotPool<SongUnlockedTag, bool(void*), 8>;
+using SongDownloadStatusPool =
+    core::TrampolineSlotPool<SongDownloadStatusTag, int32_t(void*, uint32_t, bool, bool), 8>;
 using PackOwnedPool     = core::TrampolineSlotPool<PackOwnedTag, bool(void*, const void*), 8>;
 using PackOwnedPtrPool  = core::TrampolineSlotPool<PackOwnedPtrTag, bool(void*, const void*), 8>;
 using SongOwnedPool     = core::TrampolineSlotPool<SongOwnedTag, bool(void*, const void*), 8>;
@@ -859,6 +871,7 @@ struct LiveCatalogService::DetourSlots {
     DifficultyPool::Lease difficulty;
     DiffUnlockedPool::Lease diff_unlocked;
     SongUnlockedPool::Lease song_unlocked;
+    SongDownloadStatusPool::Lease song_download_status;
     PackOwnedPool::Lease pack_owned;
     PackOwnedPtrPool::Lease pack_owned_ptr;
     SongOwnedPool::Lease song_owned;
@@ -879,6 +892,7 @@ struct LiveCatalogService::DetourSlots {
         difficulty.release();
         diff_unlocked.release();
         song_unlocked.release();
+        song_download_status.release();
         pack_owned.release();
         pack_owned_ptr.release();
         song_owned.release();
@@ -1083,6 +1097,12 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
         install_inline(S::kPackClick, slots_->pack_click,
                        [this] { return PackClickPool::acquire(this); }, 10);
     }
+    // Custom BYD (ratingClass == 3) charts are stored locally, but Arcaea unconditionally
+    // routes rc == 3 through DownloadManager::getRequiredRemoteFiles and prompts login when
+    // offline unless getSongDownloadStatus returns 0 for registered custom songs.
+    static constexpr core::VerifiedEntry kSongDownloadStatus{"CommunityMode::getSongDownloadStatus"};
+    install_inline(kSongDownloadStatus, slots_->song_download_status,
+                   [this] { return SongDownloadStatusPool::acquire(this); }, 10);
     return hooks_installed_;
 }
 
@@ -3142,6 +3162,12 @@ bool LiveCatalogService::handle_diff_unlocked(void* diff) const {
 }
 
 bool LiveCatalogService::handle_song_unlocked(void* song) const {
+    if (!song || !has_retained_songs_.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(data_mutex_);
+    return retained_songs_by_ptr_.find(song) != retained_songs_by_ptr_.end();
+}
+
+bool LiveCatalogService::handle_song_download_status(void* song) const {
     if (!song || !has_retained_songs_.load(std::memory_order_acquire)) return false;
     std::lock_guard lock(data_mutex_);
     return retained_songs_by_ptr_.find(song) != retained_songs_by_ptr_.end();

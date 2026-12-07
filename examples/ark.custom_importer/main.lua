@@ -492,7 +492,7 @@ local function inspect(root)
     song.audioPreviewEnd = math.type(song.audioPreviewEnd) == "integer" and song.audioPreviewEnd or 0
     song.date = math.type(song.date) == "integer" and song.date or 0
     song.version = type(song.version) == "string" and song.version or ""
-    song.remote_dl, song.world_unlock, song.byd_local_unlock = false, false, false
+    song.remote_dl, song.world_unlock, song.byd_local_unlock = false, false, true
     song.difficulties = {}
     local mask = 0
     for rc = 0, 4 do

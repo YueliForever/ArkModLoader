@@ -66,12 +66,13 @@ struct NetServerInfo {
  * Reserves explicit architectural space in the network layer for user-configured
  * community / private servers while preserving an ironclad isolation wall around
  * official *.lowiro.com hosts. Automatically adapts default official prefixes
- * between 6.x (arcapi-v3 / auth.lowiro.com) and 7.x (arcapi-v4 / auth-v2.lowiro.com).
+ * across 6.x (arcapi-v3 / auth.lowiro.com), 7.x (arcapi-v4 / auth-v2.lowiro.com),
+ * and future versioned hosts while stripping rotating official API path prefixes
+ * (`/<codename>/<version>`) so community servers always receive clean endpoints.
  */
 struct CommunityServerProfile {
     static constexpr std::string_view kDefaultOfficialAuthOrigin = "https://auth.lowiro.com";
-    static constexpr std::string_view kDefaultOfficialApiOrigin =
-        "https://arcapi-v3.lowiro.com/steeptennis/40";
+    static constexpr std::string_view kDefaultOfficialApiOrigin = "https://arcapi-v3.lowiro.com";
     static constexpr std::string_view kDefaultOfficialAuthOriginV2 = "https://auth-v2.lowiro.com";
     static constexpr std::string_view kDefaultOfficialApiOriginV4 = "https://arcapi-v4.lowiro.com";
 

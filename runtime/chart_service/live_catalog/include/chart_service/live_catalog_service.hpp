@@ -211,6 +211,7 @@ public:
     bool handle_difficulty(void* song, uint32_t rating_class, void** out_diff) const;
     bool handle_diff_unlocked(void* diff) const;
     bool handle_song_unlocked(void* song) const;
+    bool handle_song_download_status(void* song) const;
     bool handle_pack_unlocked(const void* pack_id_str) const;
     bool handle_pack_ptr_unlocked(const void* pack_ptr) const;
     bool handle_song_owned(const void* song_ptr) const;

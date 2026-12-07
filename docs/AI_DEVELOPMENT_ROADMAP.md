@@ -2,7 +2,7 @@
 
 > **文档定位**：本文档面向后续参与本仓库迭代的 AI 编码代理（Coding Agents），提供按版本拆解的可执行工作包、兼容契约、目标文件清单、关键设计约束与自动化验收门禁。\
 > **架构背景**：请参阅 [ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md](ARCHITECTURE_REVIEW_AND_GEODE_ROADMAP.md) 与 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)。\
-> **当前工作区**：`2.7.0-beta`。`WP-2.5.0-A/B/C`（纯解释态 Wasm + CLI + Fuzz）、`WP-3.0.0-A`（Android `0400` 只读私有 DCL + iOS `CS_DEBUGGED` 自适应）、`2.7.0-beta`（便携图形打包器、Mod Manager v1.2.1 与全链路稳定性优化）、`2.7.1-beta`（自制 BYD 离线解锁 / `--no-assets` 权限引导 / 安全模式必要音频重定向 / 默认社区路由前缀剥离）及 `2.7.2–2.7.3`（ABI/生命周期/沙盒信任边界加固）均已完成。
+> **当前工作区**：`2.7.3-beta`。`WP-2.5.0-A/B/C`（纯解释态 Wasm + CLI + Fuzz）、`WP-3.0.0-A`（Android `0400` 只读私有 DCL + iOS `CS_DEBUGGED` 自适应）、`2.7.0-beta`（便携图形打包器、Mod Manager v1.2.1 与全链路稳定性优化）、`2.7.1-beta`（自制 BYD 离线解锁 / `--no-assets` 权限引导 / 安全模式必要音频重定向 / 默认社区路由前缀剥离）及 `2.7.2–2.7.3`（ABI/生命周期/沙盒信任边界加固）均已完成。
 
 ---
 

@@ -152,6 +152,7 @@ public:
     bool resolve_from_loader(const SymbolLookupFn& lookup);
     bool bind_game_image(const core::IBinaryImage& image);
     bool install_provider_hooks(core::NativeHookRegistry& registry);
+    bool install_essential_vfs_redirect_hooks(core::NativeHookRegistry& registry) override;
     void uninstall_provider_hooks();
     [[nodiscard]] bool provider_hooks_installed() const noexcept {
         return load_bgm_hook_ != 0 || play_bgm_hook_ != 0 || unload_bgm_hook_ != 0 ||

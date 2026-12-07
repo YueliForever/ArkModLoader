@@ -913,12 +913,19 @@ class ToolsSelfTestSuite(unittest.TestCase):
         self.assertFalse(doc.inject_mod_intent_filters())
 
         self.assertFalse(doc.has_uses_permission(android_manifest.MANAGE_EXTERNAL_STORAGE))
+        self.assertFalse(doc.has_uses_permission(android_manifest.READ_EXTERNAL_STORAGE))
+        self.assertFalse(doc.has_uses_permission(android_manifest.WRITE_EXTERNAL_STORAGE))
+        self.assertIsNone(android_manifest.inspect_manifest_bytes(patched_axml)["request_legacy_external_storage"])
         external_axml, _, _, _, install_permission_injected = android_manifest.patch_manifest_bytes(
             patched_axml, keep_package=True, ensure_external_resource_permission=True,
         )
         self.assertFalse(install_permission_injected)
-        permissions = android_manifest.inspect_manifest_bytes(external_axml)["uses_permissions"]
+        info = android_manifest.inspect_manifest_bytes(external_axml)
+        permissions = info["uses_permissions"]
         self.assertEqual(permissions.count(android_manifest.MANAGE_EXTERNAL_STORAGE), 1)
+        self.assertEqual(permissions.count(android_manifest.READ_EXTERNAL_STORAGE), 1)
+        self.assertEqual(permissions.count(android_manifest.WRITE_EXTERNAL_STORAGE), 1)
+        self.assertIs(info["request_legacy_external_storage"], True)
         repeat_axml, *_ = android_manifest.patch_manifest_bytes(
             external_axml, keep_package=True, ensure_external_resource_permission=True,
         )

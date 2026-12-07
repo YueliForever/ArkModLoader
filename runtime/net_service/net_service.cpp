@@ -237,6 +237,47 @@ bool is_official_lowiro_host(std::string_view host) noexcept {
     return host == "lowiro.com" || host.ends_with(".lowiro.com");
 }
 
+bool is_official_api_host(std::string_view host) noexcept {
+    constexpr std::string_view kSuffix = ".lowiro.com";
+    if (!host.ends_with(kSuffix)) return false;
+    const auto sub = host.substr(0, host.size() - kSuffix.size());
+    return sub == "arcapi" || sub.starts_with("arcapi-");
+}
+
+bool is_official_auth_host(std::string_view host) noexcept {
+    constexpr std::string_view kSuffix = ".lowiro.com";
+    if (!host.ends_with(kSuffix)) return false;
+    const auto sub = host.substr(0, host.size() - kSuffix.size());
+    return sub == "auth" || sub.starts_with("auth-");
+}
+
+// Official Arcaea API requests carry a rotating two-segment path prefix right after the host
+// (e.g. `/steeptennis/40/...` in 6.x, `/concentrateavailable/43/...` in 7.3.1c).
+// Strip `/<codename>/<digits>` when forwarding under default official API routing so community
+// servers always receive clean endpoints regardless of the game version's rotating suffix.
+std::string_view strip_official_api_version_prefix(std::string_view remainder) noexcept {
+    if (remainder.size() < 4 || remainder.front() != '/') return remainder;
+    const size_t seg1_end = remainder.find('/', 1);
+    if (seg1_end == std::string_view::npos || seg1_end == 1) return remainder;
+    const auto seg1 = remainder.substr(1, seg1_end - 1);
+    for (unsigned char ch : seg1) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!ok) return remainder;
+    }
+    const size_t seg2_start = seg1_end + 1;
+    if (seg2_start >= remainder.size()) return remainder;
+    const size_t seg2_end = remainder.find_first_of("/?#", seg2_start);
+    const auto seg2 = (seg2_end == std::string_view::npos)
+                          ? remainder.substr(seg2_start)
+                          : remainder.substr(seg2_start, seg2_end - seg2_start);
+    if (seg2.empty() || seg2.size() > 4) return remainder;
+    for (unsigned char ch : seg2) {
+        if (ch < '0' || ch > '9') return remainder;
+    }
+    return (seg2_end == std::string_view::npos) ? std::string_view{} : remainder.substr(seg2_end);
+}
+
 bool is_path_inside_root(const std::filesystem::path& target, const std::filesystem::path& root) {
     std::error_code ec;
     const auto canon_root = std::filesystem::weakly_canonical(root, ec);
@@ -578,14 +619,20 @@ bool NetService::configure_community_server(std::string_view owner,
         error = "community auth_origin must be empty or a valid https:// or loopback/LAN http:// URL";
         return false;
     }
+    const std::string norm_from_api =
+        profile.from_api_origin.empty() ? std::string{} : normalize_prefix(profile.from_api_origin);
+    const std::string norm_from_auth =
+        profile.from_auth_origin.empty() ? std::string{} : normalize_prefix(profile.from_auth_origin);
+
     const bool use_default_api =
-        profile.from_api_origin.empty() ||
-        profile.from_api_origin == CommunityServerProfile::kDefaultOfficialApiOrigin ||
-        profile.from_api_origin == CommunityServerProfile::kDefaultOfficialApiOriginV4;
+        norm_from_api.empty() ||
+        norm_from_api == CommunityServerProfile::kDefaultOfficialApiOrigin ||
+        norm_from_api == CommunityServerProfile::kDefaultOfficialApiOriginV4 ||
+        norm_from_api == "https://arcapi-v3.lowiro.com/steeptennis/40";
     const bool use_default_auth =
-        profile.from_auth_origin.empty() ||
-        profile.from_auth_origin == CommunityServerProfile::kDefaultOfficialAuthOrigin ||
-        profile.from_auth_origin == CommunityServerProfile::kDefaultOfficialAuthOriginV2;
+        norm_from_auth.empty() ||
+        norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOrigin ||
+        norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOriginV2;
 
     if (!use_default_api && !is_valid_base_url(profile.from_api_origin)) {
         error = "community from_api_origin must be a valid URL prefix";
@@ -1204,25 +1251,54 @@ std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view ra
         }
     }
     if (best) {
+        std::string_view remainder = raw_url.substr(best->from_prefix.size());
+        if (best->owner == kCommunityRouteOwner && community_uses_default_api_ &&
+            is_official_api_host(extract_host_lowercase(best->from_prefix))) {
+            remainder = strip_official_api_version_prefix(remainder);
+        }
         std::string rewritten = best->to_prefix;
-        rewritten.append(raw_url.substr(best->from_prefix.size()));
+        rewritten.append(remainder);
         return rewritten;
     }
-    if (!community_mode_locked_ ||
-        network_mode_.load(std::memory_order_acquire) != ARK_NET_MODE_COMMUNITY ||
-        !community_profile_ || !is_official_url(raw_url)) {
+
+    const bool in_community =
+        network_mode_.load(std::memory_order_acquire) == ARK_NET_MODE_COMMUNITY &&
+        community_profile_.has_value();
+    if (!in_community || !is_official_url(raw_url)) {
         return std::nullopt;
     }
 
     const size_t scheme_end = raw_url.find("://");
     const size_t path_start = scheme_end == std::string_view::npos
                                   ? std::string_view::npos
-                                  : raw_url.find('/', scheme_end + 3);
+                                  : raw_url.find_first_of("/?#", scheme_end + 3);
+    const std::string_view remainder =
+        path_start == std::string_view::npos ? std::string_view{} : raw_url.substr(path_start);
+    const std::string host = extract_host_lowercase(raw_url);
+
+    // Future-proof default community routing across versioned official hosts (e.g. arcapi-v5, auth-v3).
+    if (community_uses_default_auth_ && !community_profile_->auth_origin.empty() &&
+        is_official_auth_host(host)) {
+        std::string rewritten = community_profile_->auth_origin;
+        rewritten.append(remainder);
+        return rewritten;
+    }
+    if (community_uses_default_api_ && !community_profile_->api_origin.empty() &&
+        is_official_api_host(host)) {
+        std::string rewritten = community_profile_->api_origin;
+        rewritten.append(strip_official_api_version_prefix(remainder));
+        return rewritten;
+    }
+
+    if (!community_mode_locked_) {
+        return std::nullopt;
+    }
+
     std::string rewritten = community_profile_->api_origin;
     if (path_start == std::string_view::npos) {
         rewritten.push_back('/');
     } else {
-        rewritten.append(raw_url.substr(path_start));
+        rewritten.append(remainder);
     }
     return rewritten;
 }

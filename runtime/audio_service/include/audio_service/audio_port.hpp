@@ -7,6 +7,10 @@
 #include <string>
 #include <string_view>
 
+namespace ark::core {
+class NativeHookRegistry;
+}
+
 namespace ark::runtime {
 
 struct AudioRateStatus {
@@ -58,6 +62,8 @@ public:
                                            int32_t priority = 0) = 0;
     virtual bool remove_sfx_path_resolver(uint64_t resolver_id) = 0;
     virtual size_t unregister_mod(std::string_view owner_mod_id) = 0;
+
+    virtual bool install_essential_vfs_redirect_hooks(core::NativeHookRegistry&) { return false; }
 };
 
 } // namespace ark::runtime

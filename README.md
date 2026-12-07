@@ -8,7 +8,7 @@
 可能存在：表述不准确/代码BUG/乱七八糟的无用代码/AI幻觉等问题，欢迎合作改善
 
 [![Status](https://img.shields.io/badge/status-beta-3b82f6.svg)](#安全准则与免责声明)
-[![Version](https://img.shields.io/badge/version-2.7.0--beta-6366f1.svg)](#版本与适配状态)
+[![Version](https://img.shields.io/badge/version-2.7.1--beta-6366f1.svg)](#版本与适配状态)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Beta)-3b82f6.svg)](#版本与适配状态)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#构建与验证)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-双端-sdk-与沙箱机制-sdk--runtimescript_host--runtimewasm_host)
@@ -44,7 +44,7 @@
 
 ## 安全准则与免责声明
 
-> **测试版提示**：本项目当前处于 **`2.7.0-beta` 公开测试阶段**，代码与文档仍在持续迭代中，部分跨平台功能尚未经过全机型真机验证，可能存在未预期的边界缺陷，请勿用于重要官方账号环境。
+> **测试版提示**：本项目当前处于 **`2.7.1-beta` 公开测试阶段**，代码与文档仍在持续迭代中，部分跨平台功能尚未经过全机型真机验证，可能存在未预期的边界缺陷，请勿用于重要官方账号环境。
 
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与学习参考，与 **lowiro** 无任何官方关联。
@@ -256,7 +256,7 @@ ArkModLoader/
 ├── docs/                  # 工程文档、生成 API 参考、Wasm 指南、ADR 与 SOP
 ├── wiki/                  # 网页版中文 Wiki（VitePress，包含架构指南与同步自 IDL 的 API 文档）
 ├── cmake/                 # 生成的运行时模块 CMake 拓扑文件与 iOS 交叉编译工具链
-├── CMakeLists.txt         # 顶层构建配置（当前版本：2.7.0-beta）
+├── CMakeLists.txt         # 顶层构建配置（当前版本：2.7.1-beta）
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64（原生与交叉）构建预设
 ```
 
@@ -373,7 +373,7 @@ python tools/patcher/ark_patcher.py inspect-ipa <decrypted-Arcaea.ipa>
 python tools/patcher/ark_patcher.py patch-ipa `
   --ipa <decrypted-Arcaea.ipa> `
   --loader build/ios-arm64-cross/libarkloader.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-2.7.0-beta-unsigned.ipa
+  --out build/Arcaea-7.3.1-ArkModLoader-2.7.1-beta-unsigned.ipa
 ```
 
 > **签名与安装说明**：生成的未签名 `.ipa` 可使用 **TrollStore**、**AltStore / SideStore**、**Sideloadly**、**Feather / ESign** 或 Xcode `codesign` 自行重签安装（如使用个人免费 Apple ID 受 3 个 App Extension 限制，可在 `patch-ipa` 时追加 `--strip-plugins`）。首次启动后可在 iOS “文件” App 中查看 `我的 iPhone / Arcaea / ArkModLoader / logs / arkloader.log` 与 `mods/` 目录。
