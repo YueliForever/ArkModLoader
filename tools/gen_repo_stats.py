@@ -19,6 +19,7 @@ ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import check_c_abi  # noqa: E402
 import mini_yaml  # noqa: E402
 
 OUTPUT_PATH = ROOT / "docs" / "REPO_METRICS.md"
@@ -47,16 +48,19 @@ def _collect_metrics() -> dict[str, object]:
         for p in data.get("provides_ports") or []:
             ports.add(str(p))
 
-    # 2. SDK IDL & C-ABI lockfile
+    # 2. SDK IDL & C-ABI surface / lockfile
     idl_manifest = mini_yaml.load_yaml((ROOT / "sdk" / "idl" / "manifest.yaml").read_text(encoding="utf-8"))
     idl_domains = list(idl_manifest.get("modules") or [])
     c_abi_version = str(idl_manifest.get("c_abi_version", ""))
+    c_abi_major = c_abi_version.split(".", 1)[0] if "." in c_abi_version else c_abi_version
     lock_path = ROOT / "sdk" / "c_api" / f"abi_v{c_abi_version}.lock.json"
-    lock_data = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else {}
-    lock_headers = lock_data.get("headers") or {}
-    c_headers = len(lock_headers)
-    c_structs = sum(len(h.get("structs") or {}) for h in lock_headers.values())
-    c_enums = sum(len(h.get("enums") or {}) for h in lock_headers.values())
+    if not lock_path.is_file() and c_abi_major:
+        lock_path = ROOT / "sdk" / "c_api" / f"abi_v{c_abi_major}.0.lock.json"
+    live_c_abi, _ = check_c_abi.collect_snapshot_from_dir(ROOT / "sdk" / "c_api")
+    live_headers = live_c_abi.get("headers") or {}
+    c_headers = len(live_headers)
+    c_structs = sum(len(h.get("structs") or {}) for h in live_headers.values())
+    c_enums = sum(len(h.get("enums") or {}) for h in live_headers.values())
     lua_namespaces = 0
     lua_functions = 0
     idl_events = 0
@@ -119,6 +123,7 @@ def _collect_metrics() -> dict[str, object]:
         "ports_count": len(ports),
         "idl_domains": len(idl_domains),
         "c_abi_version": c_abi_version,
+        "c_abi_lock_rel": lock_path.relative_to(ROOT).as_posix(),
         "host_api_max_methods": int(idl_manifest.get("host_api_max_methods", 0)),
         "c_headers": c_headers,
         "c_structs": c_structs,
@@ -156,8 +161,8 @@ def render_markdown() -> str:
         f"| Declared narrow service ports | **{m['ports_count']}** | `runtime/**/module.yaml` |",
         f"| Standalone C-ABI first-party extensions | **{m['standalone_extensions']}** | `extensions/*/mod.json` |",
         f"| SDK IDL domains | **{m['idl_domains']}** | `sdk/idl/manifest.yaml` |",
-        f"| Converged C-ABI version | **v{m['c_abi_version']}** (`ArkHostAPI`: **{m['host_api_max_methods']}** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v{m['c_abi_version']}.lock.json` |",
-        f"| Public C-ABI headers / structs / enums | **{m['c_headers']}** / **{m['c_structs']}** / **{m['c_enums']}** | `sdk/c_api/abi_v{m['c_abi_version']}.lock.json` |",
+        f"| Converged C-ABI version | **v{m['c_abi_version']}** (`ArkHostAPI`: **{m['host_api_max_methods']}** bootstrap methods) | `sdk/idl/manifest.yaml` / `{m['c_abi_lock_rel']}` |",
+        f"| Public C-ABI headers / structs / enums | **{m['c_headers']}** / **{m['c_structs']}** / **{m['c_enums']}** | `sdk/c_api/*.h` |",
         f"| Unified IDL event catalog entries | **{m['idl_events']}** | `sdk/idl/*.yaml` |",
         f"| Declarative Lua SDK namespaces / functions | **{m['lua_namespaces']}** / **{m['lua_functions']}** | `sdk/idl/*.yaml` |",
         f"| Validated mod & extension manifests (`mod.json`) | **{m['total_mod_manifests']}** | `examples/`, `extensions/`, `mods_builtin/` |",

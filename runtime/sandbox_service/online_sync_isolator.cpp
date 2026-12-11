@@ -12,6 +12,7 @@
 #include <intrin.h>
 #endif
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "cocos312/game_string.hpp"
 #include "data/atomic_document_store.hpp"
@@ -26,7 +27,7 @@ std::set<std::string> read_song_ids(const std::string& path, std::string_view do
     std::set<std::string> ids;
     if (path.empty()) return ids;
     const auto doc = data::load_versioned_document(
-        std::filesystem::path(path), doc_ns, /*current_schema_version=*/1);
+        core::path_from_utf8(path), doc_ns, /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         if (const auto* arr = doc.payload.find("song_ids"); arr && arr->is_arr()) {
             for (const auto& item : *arr->as_arr()) {
@@ -40,7 +41,7 @@ std::set<std::string> read_song_ids(const std::string& path, std::string_view do
     }
     if (doc.status != data::DocumentLoadStatus::LegacyFormat) return ids;
 
-    std::ifstream input(path);
+    std::ifstream input(core::path_from_utf8(path));
     for (std::string line; std::getline(input, line);) {
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
         if (OnlineSyncIsolator::is_valid_song_id(line)) ids.insert(std::move(line));
@@ -56,7 +57,7 @@ bool write_song_ids(const std::string& path, std::string_view doc_ns, const std:
     core::json::JsonObject root;
     root.emplace_back("song_ids", core::json::JsonVal{std::move(arr)});
     return data::save_versioned_document(
-        std::filesystem::path(path), doc_ns, /*schema_version=*/1,
+        core::path_from_utf8(path), doc_ns, /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }
 

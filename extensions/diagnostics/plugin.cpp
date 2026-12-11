@@ -978,7 +978,7 @@ void StandaloneDiagnosticsExtension::handle_upload_response(const ArkNetResponse
 #endif
 
 ARK_EXT_EXPORT uint32_t ark_mod_min_api_version(void) {
-    return ARK_API_VERSION_PACKED;
+    return ARK_API_MAKE_VERSION(2u, 0u);
 }
 
 ARK_EXT_EXPORT bool ark_mod_init(const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out_meta) {

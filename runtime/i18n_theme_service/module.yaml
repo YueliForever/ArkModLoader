@@ -3,6 +3,7 @@ schema_version: 1
 id: i18n_theme
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_i18n_theme_module
 required_in_safe_mode: true
 boot_phase: 1

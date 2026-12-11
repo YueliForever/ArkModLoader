@@ -1,5 +1,8 @@
 # ArkModLoaderDev 架构审查、手游限制可行性评估与演进规划（对标 Geode SDK）
 
+> **归档说明**：本文档为历史规划/可行性研究记录，已归档至 `docs/archive/`；当前实现与接口请以根目录 `README.md`、`docs/` 及 `wiki/` 为准。
+
+
 > **审查基线**：`ArkModLoaderDev` `1.3.1-alpha`（提交 `b40d025`）  
 > **约束前提**：**非 Root Android（API 29–35+）与非越狱 iOS（ARM64 严格 W^X + AMFI 代码签名）手游环境**；**不引入中心化商店分发**；聚焦 **架构解耦（Architecture）、移动端可用性（Usability）、跨版本/跨平台适配性（Adaptability）**。
 
@@ -7,7 +10,7 @@
 
 ## 摘要
 
-从代码组织与工程规范来看，`ArkModLoaderDev` 已经打下了扎实的基础设施底座：四层单向依赖与静态门禁（`tools/audit_sdk_static.py`）、非越狱 iOS 下的 `__ARK_TEXT` + `__ARK_DATA` 离线 4 字节 AOT 静态桥接（[ios_static_bridge.hpp](../core/include/ark/core/ios_static_bridge.hpp#L19)）、按 Build-ID / `LC_UUID` 匹配的外部 `BindingProfile`、官方服 `*.lowiro.com` 隔离沙箱（[online_sync_isolator.hpp](../runtime/sandbox_service/include/sandbox_service/online_sync_isolator.hpp#L1)）以及内嵌纯 ANSI C Lua 5.4.7 沙箱。
+从代码组织与工程规范来看，`ArkModLoaderDev` 已经打下了扎实的基础设施底座：四层单向依赖与静态门禁（`tools/audit_sdk_static.py`）、非越狱 iOS 下的 `__ARK_TEXT` + `__ARK_DATA` 离线 4 字节 AOT 静态桥接（[ios_static_bridge.hpp](../../core/include/ark/core/ios_static_bridge.hpp#L19)）、按 Build-ID / `LC_UUID` 匹配的外部 `BindingProfile`、官方服 `*.lowiro.com` 隔离沙箱（[online_sync_isolator.hpp](../../runtime/sandbox_service/include/sandbox_service/online_sync_isolator.hpp#L1)）以及内嵌纯 ANSI C Lua 5.4.7 沙箱。
 
 然而，若以 **Geode SDK**（同样面向闭源 C++ / Cocos2d-x 游戏 *Geometry Dash* 的现代标杆框架）作为演进目标，结合手游非 Root / 非越狱的系统约束重新审视，当前项目面临两个核心问题：
 1. **桌面端模式不可照搬**：非越狱 iOS 绝对禁止从可写目录 `dlopen` 动态库，也禁止运行时写入可执行内存；因此“把核心拆空、指望玩家像桌面端那样直接安装 `.so`/`.dylib` 原生插件”在免重签手游场景下无法成立。
@@ -23,7 +26,7 @@
 
 | 架构机制（源自 Geode SDK） | 非 Root Android 现实限制 | 非越狱 iOS 现实限制 | 重新评估结论 |
 | :--- | :--- | :--- | :--- |
-| **纯微内核 + 外部 `.so`/`.dylib` 免重打包安装** | Android 10+ (API 29+) SELinux 禁止从可写目录直接加载（[android_native_plugins.cpp](../platforms/android/android_native_plugins.cpp#L108-L111)）；Android 14+ 要求文件先设 `0400` 只读且永不以可写可执行方式映射 | AMFI 内核强校验**绝对禁止**从 `Documents/` 加载任何 `.dylib`（[ios_native_plugins.mm](../platforms/ios/ios_native_plugins.mm#L81-L97)）；新增原生二进制必须放入 `Frameworks/` 并随 IPA 重签 | **不可照搬**。在双端免重签前提下，运行时热插拔必须依托 W^X 安全载体（字节码/解释器/数据），不能指望外部 `.dylib` |
+| **纯微内核 + 外部 `.so`/`.dylib` 免重打包安装** | Android 10+ (API 29+) SELinux 禁止从可写目录直接加载（[android_native_plugins.cpp](../../platforms/android/android_native_plugins.cpp#L108-L111)）；Android 14+ 要求文件先设 `0400` 只读且永不以可写可执行方式映射 | AMFI 内核强校验**绝对禁止**从 `Documents/` 加载任何 `.dylib`（[ios_native_plugins.mm](../../platforms/ios/ios_native_plugins.mm#L81-L97)）；新增原生二进制必须放入 `Frameworks/` 并随 IPA 重签 | **不可照搬**。在双端免重签前提下，运行时热插拔必须依托 W^X 安全载体（字节码/解释器/数据），不能指望外部 `.dylib` |
 | **TulipHook 式运行时任意地址 Inline Hook** | `mprotect(RWX)` 易被严格 SELinux `execmem`/`execmod` 拦截；ARM64 **xOM（仅执行内存）** 禁止裸读 `.text`；PC 转译模拟器（Houdini/NDK Translation）易出现 JIT 块失步 | 无调试器挂载（零 JIT）时，内核硬件级 **W^X 不可逆**：代码页改写即失活，匿名页无法 `RW -> RX` | **不可照搬**。运行时动态挂钩应收敛至 **VTable 数据页替换 / Shadow VTable**；非虚函数挂钩必须走 **离线 AOT 静态桥接** |
 | **Broma 式声明式单源绑定与类视图生成** | 编译期 / 打包期在宿主机运行，运行时仅读只读数据表 | 同左，且可统一推算 Apple `libc++` 交替布局偏移差 | **100% 可行（高价值）**。消灭手写胶水并打通自动化跨版本升级 |
 | **`node-ids` + `AxisLayout` / `AnchorLayout`** | 纯数据标签与既有 Cocos2d-x 虚表调用，零系统权限依赖 | 同左 | **100% 可行（高价值）**。解决多 Mod UI 重叠与异形屏/Safe Area 适配 |
@@ -57,11 +60,11 @@
 ### 3. 嵌入纯解释态 WebAssembly（`Wasm3` / `WAMR` 解释器模式）——免重签的跨平台 C++20 / Rust 算力层
 - **解决痛点**：Lua 5.4.7 适合编排 UI 与事件逻辑，但面对两类场景力不从心：一是偏爱静态类型 C++20/Rust 工程化的开发者；二是 3D 轨道几何生成、大规模 `.aff` AST 变换、音频 PCM/DSP 实时处理等密集计算（容易撞上 Lua 50 万指令看门狗上限）。
 - **零权限跨端可行性**：纯解释执行模式的 WebAssembly 运行时（如 `Wasm3` 或关闭 JIT/AOT 的 `WAMR`）仅需数十 KB 体积，**完全不申请 `RWX` 内存、不触发任何动态代码签名校验**，在非越狱 iOS 上与 Lua 5.4.7 同等合法合规。
-- **无缝衔接现有 C-ABI**：基于现有的 [sdk/c_api/](../sdk/c_api/ark_api.h) 与 [ark_sdk.hpp](../sdk/cpp/ark_sdk.hpp#L1) 为 Wasm 提供轻量宿主导出桥，开发者用 Clang/Emscripten/WASI SDK 将 C++20 或 Rust 代码编译为单一 `mod.wasm` 打入 `.amod` 包，即可实现 **一次编译，Android 与非越狱 iOS 双端免重签热加载**，同时享受线性内存越界硬件级沙箱隔离与远高于解释型脚本的数值吞吐。
+- **无缝衔接现有 C-ABI**：基于现有的 [sdk/c_api/](../../sdk/c_api/ark_api.h) 与 [ark_sdk.hpp](../../sdk/cpp/ark_sdk.hpp#L1) 为 Wasm 提供轻量宿主导出桥，开发者用 Clang/Emscripten/WASI SDK 将 C++20 或 Rust 代码编译为单一 `mod.wasm` 打入 `.amod` 包，即可实现 **一次编译，Android 与非越狱 iOS 双端免重签热加载**，同时享受线性内存越界硬件级沙箱隔离与远高于解释型脚本的数值吞吐。
 
 ### 4. 分层渐进的原生直通（Progressive Native Tier）——不以最严短板自我阉割
 双端系统限制并非完全对称，不应为了迁就最严格的环境而封死另一端的能力上限：
-- **非 Root Android 解锁免重签本地只读 DCL**：当前 [android_native_plugins.cpp](../platforms/android/android_native_plugins.cpp#L49-L55) 仅允许 `dlopen` 打包在 APK `lib/arm64-v8a/` 内的 `.so`。实际上（参考 Geode Android Launcher 与 Android 14+ Safer DCL 规则），只要不以可写可执行方式映射、不从外部公开存储直接加载，在用户通过高风险确认弹窗显式授权后，加载器可将 `.amod` 内的 `.so` 解压至应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，写完关闭文件描述符后立即 `chmod 0400` 设为严格只读再调用 `dlopen`，即可在**非 Root Android 上实现原生 C++ Mod 的免重打包加载**。
+- **非 Root Android 解锁免重签本地只读 DCL**：当前 [android_native_plugins.cpp](../../platforms/android/android_native_plugins.cpp#L49-L55) 仅允许 `dlopen` 打包在 APK `lib/arm64-v8a/` 内的 `.so`。实际上（参考 Geode Android Launcher 与 Android 14+ Safer DCL 规则），只要不以可写可执行方式映射、不从外部公开存储直接加载，在用户通过高风险确认弹窗显式授权后，加载器可将 `.amod` 内的 `.so` 解压至应用私有目录 `/data/user/0/<pkg>/files/native_cache/<sha256>.so`，写完关闭文件描述符后立即 `chmod 0400` 设为严格只读再调用 `dlopen`，即可在**非 Root Android 上实现原生 C++ Mod 的免重打包加载**。
 - **非越狱 iOS 双模自适应**：普通免越狱用户走“单 `libarkloader.dylib` + Lua / Wasm 免重签热加载”；对于确有硬核需求或已通过 SideStore / StikDebug / LiveContainer 持有调试权的用户，一方面提供 `ark patch-ipa --add-mod` 离线静态合入链路，另一方面在运行时探测 `CS_DEBUGGED` 状态动态放开高阶内联能力。
 
 ---
@@ -71,50 +74,50 @@
 ### 3.1 六大架构与系统兼容不足
 
 #### 1. 物理拆分为 `1 + 8` 个动态库，在非越狱 iOS 侧载环境下制造不必要的签名摩擦
-- **现状**：[CMakeLists.txt](../CMakeLists.txt#L14-L16) 与 [macho_ipa.py](../tools/patcher/macho_ipa.py#L11-L15) 将主加载器与 8 个第一方扩展构建为 **9 个独立 `.dylib` / `.so`** 塞入 `Frameworks/` 或 `lib/arm64-v8a/`。
+- **现状**：[CMakeLists.txt](../../CMakeLists.txt#L14-L16) 与 [macho_ipa.py](../../tools/patcher/macho_ipa.py#L11-L15) 将主加载器与 8 个第一方扩展构建为 **9 个独立 `.dylib` / `.so`** 塞入 `Frameworks/` 或 `lib/arm64-v8a/`。
 - **缺陷**：源码层用 `sdk/c_api/` 隔离第一方扩展是极好的解耦实践，但**发布产物物理拆分为 9 个 `.dylib`** 在非越狱 iOS 生态下弊大于利——部分免费 Apple ID 侧载签名工具在处理嵌套二进制时会消耗每周仅 10 个的 App ID 配额并拖慢签名流程，且每个库各自承担 16 KB 页对齐体积损耗与 `dlopen` 初始化开销。
 
 #### 2. Android Hook 后端（`android_hal.cpp`）存在 RWX 风险、活跳板页并发改写与 xOM 盲区
-- **同时申请 `RWX` 与共享跳板页并发竞态**：[android_hal.cpp](../platforms/android/android_hal.cpp#L481-L512) 中 `patch_code_bytes` 直接调用 `mprotect(..., PROT_READ | PROT_WRITE | PROT_EXEC)`，易被 Android 14/15 严格 ROM 的 SELinux W^X 策略拒绝；且 `alloc_trampoline_slot_locked` 让多个 Hook 槽共享同一内存页——后安装的槽位会把**正在被其他线程执行的跳板页**临时改写权限，存在极难复现的多线程执行期崩溃隐患。
-- **未防御 ARM64 xOM（Execute-Only Memory）**：[android_hal.cpp](../platforms/android/android_hal.cpp#L195-L253) 假定 `PF_X` 代码段天然可读，后续交由签名校验直接内存读取；若游戏后续启用 `--execute-only` 编译（`PF_X` 无 `PF_R`），读取 16 字节序言将直接触发 `SIGSEGV (SEGV_ACCERR)`。
+- **同时申请 `RWX` 与共享跳板页并发竞态**：[android_hal.cpp](../../platforms/android/android_hal.cpp#L481-L512) 中 `patch_code_bytes` 直接调用 `mprotect(..., PROT_READ | PROT_WRITE | PROT_EXEC)`，易被 Android 14/15 严格 ROM 的 SELinux W^X 策略拒绝；且 `alloc_trampoline_slot_locked` 让多个 Hook 槽共享同一内存页——后安装的槽位会把**正在被其他线程执行的跳板页**临时改写权限，存在极难复现的多线程执行期崩溃隐患。
+- **未防御 ARM64 xOM（Execute-Only Memory）**：[android_hal.cpp](../../platforms/android/android_hal.cpp#L195-L253) 假定 `PF_X` 代码段天然可读，后续交由签名校验直接内存读取；若游戏后续启用 `--execute-only` 编译（`PF_X` 无 `PF_R`），读取 16 字节序言将直接触发 `SIGSEGV (SEGV_ACCERR)`。
 - **离线重打包路径未完全利用 AOT 静态桥接**：国内音游社区大量玩家使用 PC 安卓模拟器（MuMu 等 `x86_64` 转译运行 `arm64`），运行时动态修改 `.text` 容易与二进制转译器（Houdini / NDK Translation）的 JIT 块缓存失步，而离线静态打桩则天然免疫此问题。
 
 #### 3. 跨版本适配链路在非越狱 iOS 上存在“外部 Profile 失灵”断层，工具链未闭环
-- **现状断层**：[AMOD_PACKAGE_SPEC.md](AMOD_PACKAGE_SPEC.md#L134-L150) 设计了外部 `.profile.json` 分发更新机制，期望游戏小版本升级后无需重编加载器。但在非越狱 iOS 上，`__ARK_TEXT` 静态桥接桩只能在离线运行 `ark_patcher.py patch-ipa` 时注入可执行文件（[macho_ipa.py](../tools/patcher/macho_ipa.py#L747-L780)）。若玩家拿新版 IPA 打包时还没有对应 Profile，打出的包就没有静态桥接段——事后补充外部 `.profile.json`，**68 个内联 Hook 与 4 处门控补丁依然全部不可用**。
-- **工具割裂**：仓库已有相当完备的离线自动重定位分析脚本 [upgrade_game_version.py](../tools/upgrade_game_version.py#L1-L31)（支持 RTTI 提取、虚表对比与函数指令流匹配），但尚未与 [ark_patcher.py](../tools/patcher/ark_patcher.py#L1-L16) 串联，无法在打包未知新版 APK/IPA 时自动现场推导偏移并注入桥接段。
+- **现状断层**：[AMOD_PACKAGE_SPEC.md](../AMOD_PACKAGE_SPEC.md#L134-L150) 设计了外部 `.profile.json` 分发更新机制，期望游戏小版本升级后无需重编加载器。但在非越狱 iOS 上，`__ARK_TEXT` 静态桥接桩只能在离线运行 `ark_patcher.py patch-ipa` 时注入可执行文件（[macho_ipa.py](../../tools/patcher/macho_ipa.py#L747-L780)）。若玩家拿新版 IPA 打包时还没有对应 Profile，打出的包就没有静态桥接段——事后补充外部 `.profile.json`，**68 个内联 Hook 与 4 处门控补丁依然全部不可用**。
+- **工具割裂**：仓库已有相当完备的离线自动重定位分析脚本 [upgrade_game_version.py](../../tools/upgrade_game_version.py#L1-L31)（支持 RTTI 提取、虚表对比与函数指令流匹配），但尚未与 [ark_patcher.py](../../tools/patcher/ark_patcher.py#L1-L16) 串联，无法在打包未知新版 APK/IPA 时自动现场推导偏移并注入桥接段。
 
 #### 4. `bindings/` 四重手写重复且未投影为可用类抽象，原生扩展样板代码过重
-- **四重手工同步**：新增或调整一个游戏类字段/虚槽，必须手工同步 [targets.hpp](../bindings/game/targets.hpp#L1)（74.9 KB）、[node_abi.hpp](../bindings/cocos312/node_abi.hpp#L1)（22.3 KB）、[resolved_bindings.hpp](../bindings/game/resolved_bindings.hpp#L1)（28.7 KB）、[resolved_bindings.cpp](../bindings/game/resolved_bindings.cpp#L1)（73.8 KB）以及 [cocos_views.hpp](../bindings/game/views/cocos_views.hpp#L1) 等视图（约 116 KB），还需兼顾 Android 与 iOS `libc++` 布局（32B `std::function` 与交替 `std::string`）的偏移差。
-- **原生 Hook 样板原始**：以 [partners/plugin.cpp](../extensions/partners/plugin.cpp#L24-L115) 为例，第一方扩展只能手写裸 `void*` 函数指针、全局 `std::atomic` 与 256 槽 `VtableNextTable`；内核侧 [TrampolineSlotPool](../core/include/ark/core/trampoline_slot_pool.hpp#L33-L154) 依赖编译期固定容量模板槽；[Arm64TrampolineBuilder](../core/include/ark/core/arm64_trampoline.hpp#L18-L50) 硬性要求 16 字节覆写，不支持短函数与首块含分支目标的函数，且缺少统一的 `m_fields` 实例附加存储。
+- **四重手工同步**：新增或调整一个游戏类字段/虚槽，必须手工同步 [targets.hpp](../../bindings/game/targets.hpp#L1)（74.9 KB）、[node_abi.hpp](../../bindings/cocos312/node_abi.hpp#L1)（22.3 KB）、[resolved_bindings.hpp](../../bindings/game/resolved_bindings.hpp#L1)（28.7 KB）、[resolved_bindings.cpp](../../bindings/game/resolved_bindings.cpp#L1)（73.8 KB）以及 [cocos_views.hpp](../../bindings/game/views/cocos_views.hpp#L1) 等视图（约 116 KB），还需兼顾 Android 与 iOS `libc++` 布局（32B `std::function` 与交替 `std::string`）的偏移差。
+- **原生 Hook 样板原始**：以 [partners/plugin.cpp](../../extensions/partners/plugin.cpp#L24-L115) 为例，第一方扩展只能手写裸 `void*` 函数指针、全局 `std::atomic` 与 256 槽 `VtableNextTable`；内核侧 [TrampolineSlotPool](../../core/include/ark/core/trampoline_slot_pool.hpp#L33-L154) 依赖编译期固定容量模板槽；[Arm64TrampolineBuilder](../../core/include/ark/core/arm64_trampoline.hpp#L18-L50) 硬性要求 16 字节覆写，不支持短函数与首块含分支目标的函数，且缺少统一的 `m_fields` 实例附加存储。
 
 #### 5. 触屏可用性、多 Mod UI 协同与移动端资源/包体控制不足
-- **无标准节点 ID 与自动布局**：[UiTreeService](../runtime/ui_service/ui_bridge/include/ui_service/ui_tree_service.hpp#L95-L190) 依赖脆弱下标路径（如 `@ui::Button[0]`）与偏移查找，内置管理器 [ark.mod_manager/main.lua](../mods_builtin/ark.mod_manager/main.lua#L84-L150) 全靠硬编码像素尺寸（`801×691`）与手算 UTF-8 列宽排版；缺少对标 Geode `node-ids` + `AxisLayout` / `AnchorLayout` + 移动端 `Safe Area` 刘海/灵动岛适配，多 Mod 往同一界面加按钮必然互相遮挡或错位。
+- **无标准节点 ID 与自动布局**：[UiTreeService](../../runtime/ui_service/ui_bridge/include/ui_service/ui_tree_service.hpp#L95-L190) 依赖脆弱下标路径（如 `@ui::Button[0]`）与偏移查找，内置管理器 [ark.mod_manager/main.lua](../../mods_builtin/ark.mod_manager/main.lua#L84-L150) 全靠硬编码像素尺寸（`801×691`）与手算 UTF-8 列宽排版；缺少对标 Geode `node-ids` + `AxisLayout` / `AnchorLayout` + 移动端 `Safe Area` 刘海/灵动岛适配，多 Mod 往同一界面加按钮必然互相遮挡或错位。
 - **缺少启动期主动 Safe Mode 逃生手势**：非 Root Android（`Android/data` 在 Android 11+ 受限）与非越狱 iOS 下，若某款 UI Mod 未触发 `SIGSEGV` 但遮死了主菜单按钮或卡死交互，`CrashGuard` 不会激活，玩家在手机端极难自救。
-- **配置注册与资源合批缺失**：[mod.manifest.schema.json](../schemas/mod.manifest.schema.json#L1) 缺少声明式 `settings` 与 `incompatibilities` 字段；[SettingsRegistry](../runtime/storage_service/include/storage_service/settings_registry.hpp#L21) 要求 Mod 运行后注册配置且内部重复维护了两套表；内置管理器自带 **21.1 MB** 双 TTF 字体；主题示例散装近 200 张未合批高清贴图，缺少构建期 `.plist` 精灵图集打包与 `<mod_id>/` 资源前缀隔离，推高手机端纹理内存（Jetsam 风险）与 DrawCall。
+- **配置注册与资源合批缺失**：[mod.manifest.schema.json](../../schemas/mod.manifest.schema.json#L1) 缺少声明式 `settings` 与 `incompatibilities` 字段；[SettingsRegistry](../../runtime/storage_service/include/storage_service/settings_registry.hpp#L21) 要求 Mod 运行后注册配置且内部重复维护了两套表；内置管理器自带 **21.1 MB** 双 TTF 字体；主题示例散装近 200 张未合批高清贴图，缺少构建期 `.plist` 精灵图集打包与 `<mod_id>/` 资源前缀隔离，推高手机端纹理内存（Jetsam 风险）与 DrawCall。
 
 #### 6. 错误处理模型不统一，事件体系三源分裂
 - **缺乏统一 `Result<T, E>`**：核心与运行时混用 `bool`、`0`、`std::optional` 与输出字符串参数，底层落盘失败极易被上层 `void` 接口或复用 `error_code` 吞没。
-- **事件体系割裂**：内部 `TypedEventBus`、跨扩展 [ModBus](../core/include/ark/core/mod_bus.hpp#L37)（JSON + 二进制双轨）与 `LuaEventDispatcher` 各自为政，均缺少统一的监听器优先级排序、`Stop` / `Propagate` 消费拦截语义与 `EventFilter`。
+- **事件体系割裂**：内部 `TypedEventBus`、跨扩展 [ModBus](../../core/include/ark/core/mod_bus.hpp#L37)（JSON + 二进制双轨）与 `LuaEventDispatcher` 各自为政，均缺少统一的监听器优先级排序、`Stop` / `Propagate` 消费拦截语义与 `EventFilter`。
 
 ---
 
 ### 3.2 当前 `HEAD` 已核实的运行时状态与数据安全缺陷（移动后台强杀高发）
 
-在手机上切后台接电话、选文件时随时可能触发 Android LMK 或 iOS Jetsam 强杀进程，当前源码中以下已确认的事务、存档与生命周期缺陷会在移动端成倍放大（完整复现证据见 [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md)）：
+在手机上切后台接电话、选文件时随时可能触发 Android LMK 或 iOS Jetsam 强杀进程，当前源码中以下已确认的事务、存档与生命周期缺陷会在移动端成倍放大（完整复现证据见 `历史审查记录`）：
 
 | 严重级 | 缺陷简述 | 源码位置 | 对手游用户的直接风险 |
 | :---: | :--- | :--- | :--- |
-| **P1** | 安装恢复中断重跑误判状态，递归删除刚还原的旧 Mod | [hot_reload_manager.cpp](../runtime/mod_discovery/hot_reload_manager.cpp#L222-L234) | 更新过程中切后台被系统杀掉，再次恢复中断直接丢失原有 Mod |
-| **P1** | 读取新版 Schema 或 CRC 损坏存档前先置 `loaded=true`，后续保存用空桶覆写原文件 | [mod_storage_service.cpp](../runtime/storage_service/mod_storage_service.cpp#L77-L96) | 跨版本回退或半写损坏直接清空玩家/Mod 持久化配置 |
-| **P1** | `write_file` 回退复制失败后复用同一 `ec` 删临时文件，清除错误并向 Lua 返回成功 | [mod_storage_service.cpp](../runtime/storage_service/mod_storage_service.cpp#L490-L500) | 磁盘满或权限异常时静默丢数据 |
-| **P1** | `MainThreadDispatcher::drain()` 批量移出队列后无法被同帧卸载任务取消 | [main_thread_dispatcher.cpp](../runtime/host/main_thread_dispatcher.cpp#L193-L227) | 热重载或卸载 Mod 后，同帧旧回调仍在已释放资源上执行 |
-| **P2** | 调度队列满返回 `0` 时，`NetService` 与 `FmodAudioService` 丢弃完成通知 | [main_thread_dispatcher.cpp](../runtime/host/main_thread_dispatcher.cpp#L18) | 网络/波形异步请求永久卡死无回调 |
-| **P2** | `HotReloadManager` 开关/授权与 `Replay` PB 持久化丢弃写盘失败返回值 | [replay/plugin.cpp](../extensions/replay/plugin.cpp#L641) | 界面提示成功或 PB 更新，重启后回放文件缺失或授权失效 |
-| **P2** | Android `Activity` 重建后 `sWindowProxyInstalled` 全局短路导致新窗口失灵 | [ArkPlatformBridge.java](../platforms/android/java/org/arkmodloader/bridge/ArkPlatformBridge.java#L686) | 折叠屏展开、分屏或切后台重建后管理器弹窗拦截与按键失效 |
-| **P2** | `CapabilityGraph` 在注册表、扩展加载器、服务查询间三源复制同步不一致 | [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md#L127) | 前置条件变化或降级后，权限/能力查询视图互相打架 |
-| **P2** | `PlatformBridgeService::process_image` 非 JNI 后备路径返回纯色假 PNG | [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md#L75-L79) | 宿主机/缺失桥接环境下返回成功却输出错误图片 |
-| **P2** | `Replay` 写入允许 65535B 字符串但读取器硬限制 256/128B；`Partners` 倍率未接 `World` | [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md#L81-L97) | 刚录制的回放重启即报错损坏；搭档世界倍率不生效 |
-| **P2** | `third_party/` 缺少 `.gitattributes` 锁定 LF，Windows 检出致 SBOM 校验失败 | [WORKSPACE_CODE_REVIEW.md](WORKSPACE_CODE_REVIEW.md#L69-L73) | Windows 开发者本地执行静态审计误报红灯 |
+| **P1** | 安装恢复中断重跑误判状态，递归删除刚还原的旧 Mod | [hot_reload_manager.cpp](../../runtime/mod_discovery/hot_reload_manager.cpp#L222-L234) | 更新过程中切后台被系统杀掉，再次恢复中断直接丢失原有 Mod |
+| **P1** | 读取新版 Schema 或 CRC 损坏存档前先置 `loaded=true`，后续保存用空桶覆写原文件 | [mod_storage_service.cpp](../../runtime/storage_service/mod_storage_service.cpp#L77-L96) | 跨版本回退或半写损坏直接清空玩家/Mod 持久化配置 |
+| **P1** | `write_file` 回退复制失败后复用同一 `ec` 删临时文件，清除错误并向 Lua 返回成功 | [mod_storage_service.cpp](../../runtime/storage_service/mod_storage_service.cpp#L490-L500) | 磁盘满或权限异常时静默丢数据 |
+| **P1** | `MainThreadDispatcher::drain()` 批量移出队列后无法被同帧卸载任务取消 | [main_thread_dispatcher.cpp](../../runtime/host/main_thread_dispatcher.cpp#L193-L227) | 热重载或卸载 Mod 后，同帧旧回调仍在已释放资源上执行 |
+| **P2** | 调度队列满返回 `0` 时，`NetService` 与 `FmodAudioService` 丢弃完成通知 | [main_thread_dispatcher.cpp](../../runtime/host/main_thread_dispatcher.cpp#L18) | 网络/波形异步请求永久卡死无回调 |
+| **P2** | `HotReloadManager` 开关/授权与 `Replay` PB 持久化丢弃写盘失败返回值 | [replay/plugin.cpp](../../extensions/replay/plugin.cpp#L641) | 界面提示成功或 PB 更新，重启后回放文件缺失或授权失效 |
+| **P2** | Android `Activity` 重建后 `sWindowProxyInstalled` 全局短路导致新窗口失灵 | [ArkPlatformBridge.java](../../platforms/android/java/org/arkmodloader/bridge/ArkPlatformBridge.java#L686) | 折叠屏展开、分屏或切后台重建后管理器弹窗拦截与按键失效 |
+| **P2** | `CapabilityGraph` 在注册表、扩展加载器、服务查询间三源复制同步不一致 | `历史审查记录` | 前置条件变化或降级后，权限/能力查询视图互相打架 |
+| **P2** | `PlatformBridgeService::process_image` 非 JNI 后备路径返回纯色假 PNG | `历史审查记录` | 宿主机/缺失桥接环境下返回成功却输出错误图片 |
+| **P2** | `Replay` 写入允许 65535B 字符串但读取器硬限制 256/128B；`Partners` 倍率未接 `World` | `历史审查记录` | 刚录制的回放重启即报错损坏；搭档世界倍率不生效 |
+| **P2** | `third_party/` 缺少 `.gitattributes` 锁定 LF，Windows 检出致 SBOM 校验失败 | `历史审查记录` | Windows 开发者本地执行静态审计误报红灯 |
 
 ---
 

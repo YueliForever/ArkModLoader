@@ -3,6 +3,7 @@ schema_version: 1
 id: runtime
 kind: library
 layer: composition
+domain_tier: composition
 cmake_target: ark_runtime
 includes:
   - runtime/extensions/include

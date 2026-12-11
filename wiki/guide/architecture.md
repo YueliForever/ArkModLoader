@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `2.7.1-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配、免越狱 IPA 注入打包流程与 `CS_DEBUGGED` 自适应运行态探测。
+> 注：本项目处于 `2.8.0-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已完成核心架构、ABI 适配、免越狱 IPA 注入打包流程与 `CS_DEBUGGED` 自适应运行态探测。
 
 ## 一、四层单向依赖结构
 
@@ -10,14 +10,14 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager v1.2.1 · 8 个 C-ABI 扩展 │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (46 NS / 767 API) │ C-ABI v2.0 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (46 NS / 767 API) │ C-ABI v2.1 + ark_sdk_cpp │
 │              LuaScriptHost + ark_stdlib + WAMR 解释器│ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │
-│  27 个内核模块（冻结上限 27） · 27 个接口 Port · CapabilityGraph · Dispatcher │
+│  三层领域治理 (mechanism / game_adaptation / composition) · 27 个接口 Port   │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  版本适配层 (bindings/)：ark_arcaea_bindings                                  │
-│  ArkBind 生成布局与视图 · Schema v3 BindingProfile · ResolvedBindings        │
+│  ArkBind 生成布局与视图 · Schema v3.1 BindingProfile · ResolvedBindings      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  核心底层库 (core/)：ark_loader (编排/句柄表/补丁) + ark_fabric (通用原语)      │
 │  RttiResolver · SignatureResolver · Arm64Trampoline · HookRegistry · VFS   │
@@ -51,7 +51,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 - **多 Hook 串联**：支持多个模块按优先级挂载到同一 Hook 点，并在卸载时摘除。
 
 ### 3. 虚拟文件系统 (`VirtualFileSystem`) 与 `ModBus`
-- `VfsHookService` 在 Android 上挂钩 `cocos2d::FileUtilsAndroid`、在 iOS 上通过 `rtti_aliases.file_utils` 自动挂钩 `cocos2d::FileUtilsApple` 虚表槽，按优先级与作用域把逻辑路径映射到宿主文件；提供 `read_original_string` 读取原包文本，供曲库合并等逻辑使用。
+- `VfsHookService` 在 Android 上挂钩 `cocos2d::FileUtilsAndroid`、在 iOS 上通过 `rtti_aliases.file_utils` 自动挂钩 `cocos2d::FileUtilsApple` 虚表槽，按优先级与作用域把逻辑路径映射到宿主文件；核心表采用极短持锁 `shared_mutex` 仅在内存中完成候选匹配并在锁外执行宿主机磁盘 I/O，配合两代有界解析/目录缓存、`dynamic_host_dir` 热目录标记与 `ark/core/fs_utf8.hpp` 全链路 UTF-8 路径编解码；提供 `read_original_string` 读取原包文本，供曲库合并等逻辑使用。
 - `ModBus` 负责进程内版本化 C-ABI 接口表注册与二进制事件分发（检查 `type_tag` 与 `struct_size`）。
 
 ### 4. 平台桥接与 ABI 适配 (`platforms/android/` & `platforms/ios/`)
@@ -60,7 +60,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 - **Apple ARM64 `libc++` ABI 兼容**：`GameStdString` 自动按平台切换 Android 默认布局与 Apple 交替布局（`_LIBCPP_ABI_ALTERNATE_STRING_LAYOUT`）；UI 闭包桩自动适配 Apple 32 字节 `std::function`（`__f_` 位于 `+0x18`），iOS Profile 精确反映 `Node`/`Widget`/`Text`/`Button` 子类偏移前移与 `GLViewImpl` 虚表 `+1` 偏移。
 
 ### 5. 崩溃记录 (`CrashBreadcrumb`)
-- 使用固定大小原子槽位记录当前执行阶段（避免在信号处理器内分配堆内存或加锁），在发生 `SIGSEGV`/`SIGABRT` 时写入 `ARKCRASH1` 记录，供下次启动时由 `CrashGuard` 识别和隔离故障 Mod。
+- 使用带 `lease_state` 四态原子租约的固定大小无锁槽位记录当前执行阶段（避免在信号处理器内分配堆内存、加锁或高并发抢占串味），在发生 `SIGSEGV`/`SIGABRT` 时写入 `ARKCRASH1` 记录，供下次启动时由 `CrashGuard` 识别和隔离故障 Mod。
 
 ---
 
@@ -69,7 +69,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 当 Arcaea 更新版本时，函数 RVA、虚表槽位和结构体偏移会发生变化。`ark_arcaea_bindings` 将这些差异集中在三部分：
 
 1. **ArkBind 声明式代码生成（`bindings/arkbind/*.arkbind`）**：`cocos312.arkbind`、`gameplay.arkbind`、`ui_game.arkbind`、`systems.arkbind` 四份声明通过 `python tools/arkbind_codegen.py` 单源生成 `bindings/generated/` 下的 `abi_layout.generated.hpp`、`targets.generated.hpp`、`node_abi.generated.hpp`、`resolved_bindings.generated.{hpp,cpp}`、`views/*.generated.hpp`、`reflection_descriptors.generated.hpp`、`binding_profile_keys.generated.json` 以及 `tools/patcher/generated/aot_bridge_manifest.generated.json`；并支持经 `ark:binding_meta` / `ark:binding` v1.1 的 `query_class_metadata()` 在运行期只读查询类反射与虚表长度元数据。
-2. **Schema v3 `BindingProfile`**：每份内置档案保留 203–220 个命名符号（RVA + 16B 序言）、169 个虚表槽、355–364 个结构体偏移、数据 RVA 及 `code_patches` 位点描述，并补充 ArkBind `class_vtable_lengths`、`field_type_signatures` 与 `aot_bridge_requirements` 元数据（可通过 `tools/migrate_binding_profile_v3.py` 迁移与校验）。外部 Schema v2 档案仍可加载。
+2. **Schema v3.1 `BindingProfile`**：每份内置档案保留 203–220 个命名符号（RVA + 16B 序言）、169 个虚表槽、355–364 个结构体偏移、数据 RVA 及 `code_patches` 位点描述，并补充 ArkBind `class_vtable_lengths`、`field_type_signatures`、`aot_bridge_requirements` 与可选 `network_environment` 网络环境元数据（供 `NetService` 动态识别官方源前缀，支持 `8.x+`）。外部 Schema v2/v3 档案仍可加载。
 3. **只读 `ResolvedBindings`**：启动时按 `.so` / `Arc-mobile` 的 Build-ID / `LC_UUID`（优先加载 `<base_files_dir>/profiles/` 下的外部档案，其次内嵌档案与打包期 `ark_profiles/`）构建解析结果。
 4. **Native Views (`bindings/game/views/`)**：通过封装视图（如 `CocosNodeView`、`GameSceneView`、`ScoreStateView` 等）读取游戏对象字段（字段由 `bindings/generated/views/*.generated.hpp` 生成），配合 `GameStdStringBridge` 操作宿主 libc++ 字符串。
 
@@ -77,8 +77,8 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ## 四、模块化运行时宿主 (`runtime/`)
 
-### 1. `module.yaml` 拓扑与接口端口
-`runtime/` 下共有 **36 个构建目标**（6 个基础设施库 [含 `wasm_host`]、27 个内核服务模块、3 个组合层），由各自的 `module.yaml` 声明层级、依赖、端口（27 个 `I*Port`）、绑定键以及 Lua 注册入口。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.generated.cmake` 与依赖注入代码。
+### 1. `module.yaml` 三层领域治理与接口端口
+`runtime/` 下共有 **36 个构建目标**（6 个基础设施库 [含 `wasm_host`]、27 个内核服务模块、3 个组合层），全部通过 `module.yaml` 显式声明 `domain_tier`（`mechanism` 通用机制层不得依赖 `ark_arcaea_bindings`、`game_adaptation` 游戏适配层可依赖 `ark_arcaea_bindings`、`composition` 组合层负责胶水与投影）以及依赖、端口（27 个 `I*Port`）、绑定键和 Lua 注册入口。核心大服务按职责解耦（如 `LiveCatalogService` 拆出 `CatalogTreeAdapter` 与 Hook 单元，`HotReloadManager` 拆出事务引擎、签名验证器与内置包供给器，`RuntimeHost` 与 Wasm 导入经 `IUiTreePort` 访问 UI 树）。运行 `python tools/gen_module_topology.py` 可生成 `cmake/runtime_modules.generated.cmake` 与依赖注入代码。
 
 ### 2. Boot-0 / Boot-1 / Boot-2 启动流程
 - **Boot-0**：初始化日志与配置、读取崩溃记录决定是否进入安全模式、加载 `BindingProfile` 并恢复中断的安装事务（`recover_interrupted_installs`）。
@@ -93,11 +93,11 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 
 ## 五、双端 SDK 与 IDL (`sdk/`)
 
-公开接口集中在 `sdk/idl/*.yaml`（28 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
+公开接口集中在 `sdk/idl/*.yaml`（29 个领域文件），通过 `python tools/sdk_idl.py` 同步生成：
 
 | 生成文件 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| C11 ABI 头文件 | `sdk/c_api/*.h`（29 张接口表 / 493 C 函数 / 19 枚举） | C-ABI v2.0 声明，配套 `abi_v2.0.lock.json` 与布局检查宏 |
+| C11 ABI 头文件 | `sdk/c_api/*.h`（30 张接口表 / 506 C 函数 / 20 枚举） | C-ABI v2.1 声明（严格向后兼容 `abi_v2.0.lock.json` 与布局检查宏） |
 | 胶水与绑定代码 | `runtime/**/generated/`、`extensions/**/generated/` | Lua 绑定注册表、封送代码、Wasm Host Imports 与 ModBus 适配器 |
 | Wasm Guest SDK | `sdk/wasm/c/ark_wasm.h`、`sdk/wasm/cpp/ark_wasm_sdk.hpp` | 供 Freestanding C/C++20 与 Rust Wasm Mod 调用的宿主导入声明与二进制交换封装 |
 | IDE 类型存根 | `sdk/lua_meta/ark.meta.lua` | 供 LuaLS (`sumneko.lua`) 提供补全与类型提示 |

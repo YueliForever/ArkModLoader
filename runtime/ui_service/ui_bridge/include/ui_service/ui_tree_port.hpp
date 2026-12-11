@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,12 +40,45 @@ struct CsbPatchOp {
     bool remove = false;
 };
 
+struct UiTreeDumpEntry {
+    ArkNodeHandle handle = kInvalidNodeHandle;
+    int depth = 0;
+    std::string path;
+    std::string name;
+    std::string node_id;
+    std::string rtti_class;
+    int32_t tag = -1;
+    bool visible = true;
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+};
+
+struct UiHitTestResult {
+    ArkNodeHandle handle = kInvalidNodeHandle;
+    std::string node_id;
+    std::string name;
+    std::string rtti_class;
+    int32_t z_order = 0;
+    int depth = 0;
+    float cx = 0.0f;
+    float cy = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    bool visible = true;
+};
+
 /**
- * Narrow Pure-Virtual Service Port for Declarative `.csb` Load Patching (`ui_bridge`).
+ * Narrow Pure-Virtual Service Port for Declarative `.csb` Load Patching,
+ * Semantic Node IDs, Tree Inspection & Object Lifetime Tracking (`ui_bridge`).
  */
 class IUiTreePort {
 public:
     static constexpr std::string_view kPortName = "IUiTreePort";
+
+    using FieldConstructFn = bool (*)(void*, void*);
+    using FieldDestroyFn = void (*)(void*);
 
     virtual ~IUiTreePort() = default;
 
@@ -53,6 +87,23 @@ public:
                                                     int32_t priority,
                                                     std::vector<CsbPatchOp> ops) = 0;
     virtual bool unregister_csb_patch(std::string_view mod_id, uint64_t handle) = 0;
+    virtual size_t unregister_mod(std::string_view mod_id) = 0;
+
+    [[nodiscard]] virtual ArkNodeHandle get_running_scene_handle() const = 0;
+    [[nodiscard]] virtual std::string identify_rtti_class(const void* cocos_node) const = 0;
+    [[nodiscard]] virtual std::vector<UiTreeDumpEntry> dump_tree(ArkNodeHandle root, int max_depth = 8) const = 0;
+    virtual bool set_node_id_raw(void* cocos_node, void* owner_scene, std::string_view node_id) = 0;
+    virtual bool set_node_id(ArkNodeHandle handle, std::string_view node_id) = 0;
+    [[nodiscard]] virtual std::string get_node_id(ArkNodeHandle handle) const = 0;
+    [[nodiscard]] virtual ArkNodeHandle get_by_id(std::string_view node_id,
+                                                  ArkNodeHandle root = kInvalidNodeHandle) const = 0;
+    [[nodiscard]] virtual std::optional<UiHitTestResult> hit_test_node(
+        float design_x, float design_y, ArkNodeHandle root = kInvalidNodeHandle) const = 0;
+    virtual void* get_or_create_field(ArkNodeHandle handle, std::string_view owner, std::string_view key,
+                                      size_t size, size_t alignment, FieldConstructFn construct,
+                                      FieldDestroyFn destroy, void* context, bool lua = false) = 0;
+    virtual bool track_node_lifetime(void* node) = 0;
+    virtual void track_existing_class_nodes() = 0;
 };
 
 } // namespace ark::runtime

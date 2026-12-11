@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -25,6 +26,8 @@ using JsonObject = std::vector<std::pair<std::string, JsonVal>>;
 
 struct JsonVal {
     std::variant<std::nullptr_t, bool, double, std::string, JsonArray, JsonObject> v{nullptr};
+    bool has_exact_i64 = false;
+    int64_t exact_i64 = 0;
 
     [[nodiscard]] bool is_null() const noexcept { return std::holds_alternative<std::nullptr_t>(v); }
     [[nodiscard]] bool is_bool() const noexcept { return std::holds_alternative<bool>(v); }
@@ -34,9 +37,26 @@ struct JsonVal {
     [[nodiscard]] bool is_obj() const noexcept { return std::holds_alternative<JsonObject>(v); }
 
     [[nodiscard]] bool is_int() const noexcept {
+        if (has_exact_i64 && is_num()) return true;
         if (const auto* d = std::get_if<double>(&v)) {
             return std::isfinite(*d) && std::trunc(*d) == *d &&
                    *d >= -9007199254740992.0 && *d <= 9007199254740992.0;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool as_exact_i64(int64_t& out) const noexcept {
+        if (!is_num()) return false;
+        if (has_exact_i64) {
+            out = exact_i64;
+            return true;
+        }
+        if (const auto* d = std::get_if<double>(&v)) {
+            if (std::isfinite(*d) && std::trunc(*d) == *d &&
+                *d >= -9007199254740992.0 && *d <= 9007199254740992.0) {
+                out = static_cast<int64_t>(*d);
+                return true;
+            }
         }
         return false;
     }
@@ -52,6 +72,7 @@ struct JsonVal {
     }
 
     [[nodiscard]] int64_t as_int(int64_t fallback = 0) const noexcept {
+        if (has_exact_i64 && is_num()) return exact_i64;
         if (const auto* d = std::get_if<double>(&v)) {
             if (std::isfinite(*d) &&
                 *d >= static_cast<double>(std::numeric_limits<int64_t>::min()) &&
@@ -122,7 +143,9 @@ inline void serialize(const JsonVal& val, std::string& out) {
     } else if (const auto* b = std::get_if<bool>(&val.v)) {
         out += (*b ? "true" : "false");
     } else if (const auto* d = std::get_if<double>(&val.v)) {
-        if (!std::isfinite(*d)) {
+        if (val.has_exact_i64) {
+            out += std::to_string(val.exact_i64);
+        } else if (!std::isfinite(*d)) {
             out += "0";
         } else if (std::trunc(*d) == *d && *d >= -9007199254740992.0 && *d <= 9007199254740992.0) {
             out += std::to_string(static_cast<int64_t>(*d));
@@ -362,7 +385,9 @@ private:
             if (err) *err = "Leading zeros are not allowed in JSON numbers";
             return false;
         }
+        bool is_float_syntax = false;
         if (pos_ < s_.size() && s_[pos_] == '.') {
+            is_float_syntax = true;
             ++pos_;
             const size_t frac_start = pos_;
             while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
@@ -372,6 +397,7 @@ private:
             }
         }
         if (pos_ < s_.size() && (s_[pos_] == 'e' || s_[pos_] == 'E')) {
+            is_float_syntax = true;
             ++pos_;
             if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) ++pos_;
             const size_t exp_start = pos_;
@@ -385,7 +411,20 @@ private:
             if (err) *err = "JSON number token exceeds maximum length";
             return false;
         }
-        std::string num_str(s_.substr(start, pos_ - start));
+        const std::string_view token = s_.substr(start, pos_ - start);
+        out.has_exact_i64 = false;
+        out.exact_i64 = 0;
+        if (!is_float_syntax) {
+            int64_t iv = 0;
+            const auto res = std::from_chars(token.data(), token.data() + token.size(), iv);
+            if (res.ec == std::errc{} && res.ptr == token.data() + token.size()) {
+                out.v = static_cast<double>(iv);
+                out.has_exact_i64 = true;
+                out.exact_i64 = iv;
+                return true;
+            }
+        }
+        std::string num_str(token);
         char* endp = nullptr;
         const double val = std::strtod(num_str.c_str(), &endp);
         if (!endp || *endp != '\0' || !std::isfinite(val)) {

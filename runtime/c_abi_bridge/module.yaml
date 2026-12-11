@@ -4,6 +4,7 @@ schema_version: 1
 id: c_abi_bridge
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_c_abi_bridge_module
 required_in_safe_mode: true
 boot_phase: 0

@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 
+#include "ark/core/fs_utf8.hpp"
 #include "data/atomic_document_store.hpp"
 
 namespace ark::runtime {
@@ -53,7 +54,7 @@ bool CrashGuard::schedule_one_shot_safe_mode(std::string_view reason) {
     obj.emplace_back("reason", core::json::JsonVal{sanitize_single_line(
                                    reason.empty() ? std::string_view("Startup escape hatch") : reason)});
     const bool ok = data::save_versioned_document(
-        std::filesystem::path(force_safe_mode_flag_path()), "escape_safe_mode", 1,
+        core::path_from_utf8(force_safe_mode_flag_path()), "escape_safe_mode", 1,
         core::json::JsonVal{std::move(obj)});
     if (ok && logger_) {
         logger_->log(ARK_LOG_WARN, "CrashGuard", "Scheduled one-shot Safe Mode for next boot");
@@ -68,7 +69,7 @@ bool CrashGuard::schedule_disable_recent_mod(std::string_view reason) {
     obj.emplace_back("reason", core::json::JsonVal{sanitize_single_line(
                                    reason.empty() ? std::string_view("Startup escape hatch") : reason)});
     const bool ok = data::save_versioned_document(
-        std::filesystem::path(disable_recent_mod_flag_path()), "escape_disable_recent", 1,
+        core::path_from_utf8(disable_recent_mod_flag_path()), "escape_disable_recent", 1,
         core::json::JsonVal{std::move(obj)});
     if (ok && logger_) {
         logger_->log(ARK_LOG_WARN, "CrashGuard", "Scheduled disabling most recent mod on next boot");
@@ -79,7 +80,7 @@ bool CrashGuard::schedule_disable_recent_mod(std::string_view reason) {
 bool CrashGuard::consume_disable_recent_mod_request(std::string* out_reason) {
     if (cache_dir_.empty()) return false;
     std::lock_guard lock(mutex_);
-    const std::filesystem::path p(disable_recent_mod_flag_path());
+    const std::filesystem::path p = core::path_from_utf8(disable_recent_mod_flag_path());
     std::error_code ec;
     if (!std::filesystem::is_regular_file(p, ec) || ec) return false;
 
@@ -104,9 +105,9 @@ bool CrashGuard::consume_disable_recent_mod_request(std::string* out_reason) {
 
 void CrashGuard::load_quarantines_locked() {
     quarantined_.clear();
-    const std::string p = join_path(cache_dir_, "quarantine.dat");
+    const std::filesystem::path p = core::path_from_utf8(join_path(cache_dir_, "quarantine.dat"));
     const auto doc = data::load_versioned_document(
-        std::filesystem::path(p), "crash_quarantine", /*current_schema_version=*/1);
+        p, "crash_quarantine", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         if (const auto* arr = doc.payload.find("mods"); arr && arr->is_arr()) {
             for (const auto& item : *arr->as_arr()) {
@@ -168,14 +169,14 @@ void CrashGuard::save_quarantines_locked() const {
     root.emplace_back("mods", core::json::JsonVal{std::move(mods_arr)});
     const std::string p = join_path(cache_dir_, "quarantine.dat");
     (void)data::save_versioned_document(
-        std::filesystem::path(p), "crash_quarantine", /*schema_version=*/1,
+        core::path_from_utf8(p), "crash_quarantine", /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }
 
 void CrashGuard::load_sentinel_locked() {
-    const std::string p = join_path(cache_dir_, "boot_sentinel.dat");
+    const std::filesystem::path p = core::path_from_utf8(join_path(cache_dir_, "boot_sentinel.dat"));
     const auto doc = data::load_versioned_document(
-        std::filesystem::path(p), "boot_sentinel", /*current_schema_version=*/1);
+        p, "boot_sentinel", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         boot_completed_ = false;
         consecutive_crashes_ = 0;
@@ -237,7 +238,7 @@ void CrashGuard::save_sentinel_locked() const {
     root.emplace_back("loading_mod", core::json::JsonVal{sanitize_single_line(active_loading_mod_)});
     const std::string p = join_path(cache_dir_, "boot_sentinel.dat");
     (void)data::save_versioned_document(
-        std::filesystem::path(p), "boot_sentinel", /*schema_version=*/1,
+        core::path_from_utf8(p), "boot_sentinel", /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }
 
@@ -256,7 +257,7 @@ BootGuardStatus CrashGuard::begin_boot() {
     bool forced_one_shot_safe_mode = false;
     std::string forced_safe_mode_reason;
     if (!cache_dir_.empty()) {
-        const std::filesystem::path flag_path(force_safe_mode_flag_path());
+        const std::filesystem::path flag_path = core::path_from_utf8(force_safe_mode_flag_path());
         std::error_code ec;
         if (std::filesystem::is_regular_file(flag_path, ec) && !ec) {
             forced_one_shot_safe_mode = true;
@@ -285,7 +286,7 @@ BootGuardStatus CrashGuard::begin_boot() {
     int32_t signal_num = 0;
     std::string signal_registers;
     {
-        const auto crash_path = std::filesystem::path(crash_marker_path());
+        const auto crash_path = core::path_from_utf8(crash_marker_path());
         const auto doc = data::load_versioned_document(crash_path, "last_crash", /*current_schema_version=*/1);
         if (doc.ok() && doc.payload.is_obj()) {
             signal_file_present = true;

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <sstream>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/platform_bindings.hpp"
@@ -360,7 +361,7 @@ std::optional<std::string> VfsHookService::read_effective_string(std::string_vie
         if (resolved->is_virtual_alias) {
             if (auto hopped = vfs_.resolve(resolved->host_path, false);
                 hopped && !hopped->is_virtual_alias) {
-                std::ifstream ifs(hopped->host_path, std::ios::binary);
+                std::ifstream ifs(core::path_from_utf8(hopped->host_path), std::ios::binary);
                 if (ifs) {
                     std::ostringstream ss;
                     ss << ifs.rdbuf();
@@ -369,7 +370,7 @@ std::optional<std::string> VfsHookService::read_effective_string(std::string_vie
             }
             return read_original_string(nullptr, resolved->host_path);
         }
-        std::ifstream ifs(resolved->host_path, std::ios::binary);
+        std::ifstream ifs(core::path_from_utf8(resolved->host_path), std::ios::binary);
         if (ifs) {
             std::ostringstream ss;
             ss << ifs.rdbuf();
@@ -388,12 +389,12 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
             if (auto hopped = vfs_.resolve(resolved->host_path, false);
                 hopped && !hopped->is_virtual_alias &&
                 !hopped->host_path.empty() &&
-                std::filesystem::is_regular_file(hopped->host_path, ec)) {
+                std::filesystem::is_regular_file(core::path_from_utf8(hopped->host_path), ec)) {
                 return hopped->host_path;
             }
             query_path = resolved->host_path;
         } else if (!resolved->host_path.empty() &&
-                   std::filesystem::is_regular_file(resolved->host_path, ec)) {
+                   std::filesystem::is_regular_file(core::path_from_utf8(resolved->host_path), ec)) {
             return resolved->host_path;
         }
     }
@@ -414,7 +415,7 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
     bindings::GameStdStringBridge::destroy(&req);
 
     if (!candidate.empty() && candidate.front() == '/' &&
-        std::filesystem::is_regular_file(candidate, ec)) {
+        std::filesystem::is_regular_file(core::path_from_utf8(candidate), ec)) {
         return candidate;
     }
     return std::nullopt;

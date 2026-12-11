@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <sstream>
 
+#include "ark/core/fs_utf8.hpp"
 #include "data/atomic_document_store.hpp"
 
 namespace ark::runtime {
@@ -78,7 +79,7 @@ bool ModStorageService::ensure_loaded_locked(const std::string& mod_id, ModBucke
 
     const std::string ns = "mod_storage." + mod_id;
     auto doc = data::load_versioned_document(
-        std::filesystem::path(file_path_for(mod_id)), ns, /*current_schema_version=*/1);
+        core::path_from_utf8(file_path_for(mod_id)), ns, /*current_schema_version=*/1);
     switch (doc.status) {
     case data::DocumentLoadStatus::NotFound:
         break;
@@ -138,7 +139,7 @@ bool ModStorageService::flush_bucket_locked(const std::string& mod_id, ModBucket
     std::string err;
     const std::string ns = "mod_storage." + mod_id;
     if (!data::save_versioned_document(
-            std::filesystem::path(path), ns, /*schema_version=*/1,
+            core::path_from_utf8(path), ns, /*schema_version=*/1,
             core::json::JsonVal{std::move(obj)}, &err)) {
         if (logger_) {
             logger_->log(ARK_LOG_ERROR, "ModStorage",
@@ -348,8 +349,8 @@ bool is_inside_root(const fs::path& candidate, const fs::path& canon_root) {
 
 std::string ModStorageService::mod_files_root(std::string_view mod_id) const {
     if (!is_valid_mod_id(mod_id) || root_.empty()) return {};
-    const fs::path p = fs::path(root_) / std::string(mod_id) / "files";
-    return p.generic_string();
+    const fs::path p = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
+    return core::path_to_generic_utf8(p);
 }
 
 std::optional<ModStorageDirStats> ModStorageService::dir_stats(std::string_view mod_id,
@@ -357,14 +358,14 @@ std::optional<ModStorageDirStats> ModStorageService::dir_stats(std::string_view 
     if (!is_valid_mod_id(mod_id) || root_.empty() || !is_safe_rel_path(rel_dir, true)) {
         return std::nullopt;
     }
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     if (!fs::is_directory(base, ec)) {
         return ModStorageDirStats{0, 0};
     }
     const fs::path canon_root = fs::weakly_canonical(base, ec);
     if (ec) return std::nullopt;
-    const fs::path target = rel_dir.empty() ? base : (base / fs::path(std::string(rel_dir)));
+    const fs::path target = rel_dir.empty() ? base : (base / core::path_from_utf8(rel_dir));
     if (!is_inside_root(target, canon_root)) return std::nullopt;
     if (!fs::is_directory(target, ec)) {
         return ModStorageDirStats{0, 0};
@@ -390,18 +391,18 @@ std::vector<ModStorageFileEntry> ModStorageService::list_files(std::string_view 
     if (!is_valid_mod_id(mod_id) || root_.empty() || !is_safe_rel_path(rel_dir, true)) {
         return out;
     }
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     if (!fs::is_directory(base, ec)) return out;
     const fs::path canon_root = fs::weakly_canonical(base, ec);
     if (ec) return out;
-    const fs::path target = rel_dir.empty() ? base : (base / fs::path(std::string(rel_dir)));
+    const fs::path target = rel_dir.empty() ? base : (base / core::path_from_utf8(rel_dir));
     if (!is_inside_root(target, canon_root) || !fs::is_directory(target, ec)) return out;
     for (const auto& ent : fs::directory_iterator(target, ec)) {
         if (ec || out.size() >= 4096) break;
         const auto st = ent.symlink_status(ec);
         if (ec || fs::is_symlink(st)) continue;
-        const std::string rel = fs::relative(ent.path(), base, ec).generic_string();
+        const std::string rel = core::path_to_generic_utf8(fs::relative(ent.path(), base, ec));
         if (ec || rel.empty()) continue;
         ModStorageFileEntry item;
         item.rel_path = rel;
@@ -425,10 +426,10 @@ std::optional<std::string> ModStorageService::read_file(std::string_view mod_id,
         return std::nullopt;
     }
     const size_t limit = std::clamp<size_t>(max_bytes, 1u, 32u * 1024u * 1024u);
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     const fs::path canon_root = fs::weakly_canonical(base, ec);
-    const fs::path target = base / fs::path(std::string(rel_path));
+    const fs::path target = base / core::path_from_utf8(rel_path);
     if (ec || !is_inside_root(target, canon_root)) {
         if (out_error) *out_error = "File path escapes mod private directory";
         return std::nullopt;
@@ -472,7 +473,7 @@ bool ModStorageService::write_file(std::string_view mod_id,
         if (out_error) *out_error = "Payload exceeds 32 MiB write_file limit";
         return false;
     }
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     fs::create_directories(base, ec);
     if (ec) {
@@ -480,7 +481,7 @@ bool ModStorageService::write_file(std::string_view mod_id,
         return false;
     }
     const fs::path canon_root = fs::weakly_canonical(base, ec);
-    const fs::path target = base / fs::path(std::string(rel_path));
+    const fs::path target = base / core::path_from_utf8(rel_path);
     if (ec || !is_inside_root(target, canon_root)) {
         if (out_error) *out_error = "File path escapes mod private directory";
         return false;
@@ -499,10 +500,10 @@ bool ModStorageService::delete_file(std::string_view mod_id,
         if (out_error) *out_error = "Invalid mod_id or relative file path";
         return false;
     }
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     const fs::path canon_root = fs::weakly_canonical(base, ec);
-    const fs::path target = base / fs::path(std::string(rel_path));
+    const fs::path target = base / core::path_from_utf8(rel_path);
     if (ec || !is_inside_root(target, canon_root) || target == canon_root) {
         if (out_error) *out_error = "File path escapes mod private directory";
         return false;
@@ -522,11 +523,11 @@ bool ModStorageService::clear_dir(std::string_view mod_id,
         if (out_error) *out_error = "Invalid mod_id or relative directory path";
         return false;
     }
-    const fs::path base = fs::path(root_) / std::string(mod_id) / "files";
+    const fs::path base = core::path_from_utf8(root_) / core::path_from_utf8(mod_id) / "files";
     std::error_code ec;
     if (!fs::is_directory(base, ec)) return true;
     const fs::path canon_root = fs::weakly_canonical(base, ec);
-    const fs::path target = rel_dir.empty() ? base : (base / fs::path(std::string(rel_dir)));
+    const fs::path target = rel_dir.empty() ? base : (base / core::path_from_utf8(rel_dir));
     if (ec || !is_inside_root(target, canon_root)) {
         if (out_error) *out_error = "Directory path escapes mod private directory";
         return false;

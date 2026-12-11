@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <utility>
 
+#include "ark/core/fs_utf8.hpp"
+
 struct ArkModContext {
     uint64_t host_magic = 0;
 };
@@ -48,7 +50,7 @@ std::string NativeModContextRegistry::compute_mod_data_dir_locked(std::string_vi
     if (base_files_dir_.empty()) {
         return "mod_data/" + slug;
     }
-    return (std::filesystem::path(base_files_dir_) / "mod_data" / slug).generic_string();
+    return path_to_generic_utf8(path_from_utf8(base_files_dir_) / "mod_data" / slug);
 }
 
 std::string NativeModContextRegistry::compute_mod_data_dir(std::string_view mod_id) const {

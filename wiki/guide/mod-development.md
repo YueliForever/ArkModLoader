@@ -2,7 +2,7 @@
 
 ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**、**C11 / C++20 原生 Mod** 以及 **混合（Lua + Wasm / Native + Lua）Mod**，统一通过 Mod 根目录下的 `mod.json` 声明元数据。
 
-> 提示：项目当前对应 `2.7.1-beta` 版本，部分实验性接口和边缘行为仍可能微调，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
+> 提示：项目当前对应 `2.8.0-beta` 版本，部分实验性接口和边缘行为仍可能微调，编写 Mod 时建议对返回值与能力可用性做好判空处理。Lua Mod 可直接通过 `require("ark_stdlib.*")` 复用内置只读标准库（`event_helpers` / `layout_presets` / `ui_components` / `theme_kit` / `practice_kit`）。
 
 ---
 
@@ -19,7 +19,7 @@ ArkModLoader 支持 **Lua 5.4.7 脚本 Mod**、**纯解释态 WebAssembly（WAMR
 | `author` | `string` | 否 | 作者名称 |
 | `description` | `string` | 否 | 简介（在 Mod 管理器详情页显示） |
 | `loader_api` | `string` | v2+ 推荐 | 兼容的 Lua API 范围，如 `"^1.2.0"` |
-| `abi_min` | `string` | v3 原生 | 最低 C-ABI 版本，如 `"2.0"` |
+| `abi_min` | `string` | v3 原生 | 最低 C-ABI 版本，如 `"2.0"` 或 `"2.1"`（需与 `ark_mod_min_api_version()` 一致） |
 | `type` | `string` | 推荐 | Mod 分类：`VIS` / `HELP` / `FIX` / `FUN` / `HACK`（见 [沙箱隔离、权限与安全边界](/guide/sandbox-security)） |
 | `sandbox` | `boolean \| string` | 否 | 声明是否要求离线沙箱：`true` / `"offline"` 或 `false` / `"standard"` |
 | `entry_script` | `string` | 视形态 | Lua 入口脚本（如 `"main.lua"`）或纯原生插件库名（如 `"libmy_mod.so"`） |

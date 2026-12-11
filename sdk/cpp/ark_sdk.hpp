@@ -24,6 +24,7 @@
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
+#include "ark_host_json_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
@@ -84,6 +85,13 @@ struct ApiTraits<ArkHostLuaBridgeAPI> {
 };
 
 template <>
+struct ApiTraits<ArkHostJsonAPI> {
+    static constexpr const char* kModId = ARK_HOST_JSON_API_MOD_ID;
+    static constexpr const char* kName = ARK_HOST_JSON_API_NAME;
+    static constexpr uint32_t kMinVersion = ARK_HOST_JSON_API_VERSION;
+};
+
+template <>
 struct ApiTraits<ArkCapabilitiesAPI> {
     static constexpr const char* kModId = ARK_CAPABILITIES_API_MOD_ID;
     static constexpr const char* kName = ARK_CAPABILITIES_API_NAME;
@@ -108,7 +116,7 @@ template <>
 struct ApiTraits<ArkShadowVTableAPI> {
     static constexpr const char* kModId = "ark";
     static constexpr const char* kName = "shadow_vtable";
-    static constexpr uint32_t kMinVersion = ARK_SHADOW_VTABLE_API_VERSION;
+    static constexpr uint32_t kMinVersion = 0x00010000u;
 };
 
 template <>
@@ -938,7 +946,9 @@ public:
         hook_ = ark::sdk::import_api<ArkHostHookAPI>(host_);
         binding_ = ark::sdk::import_api<ArkHostBindingAPI>(host_);
         lua_ = ark::sdk::import_api<ArkHostLuaBridgeAPI>(host_);
+        json_ = ark::sdk::import_api<ArkHostJsonAPI>(host_);
         capabilities_ = ark::sdk::import_api<ArkCapabilitiesAPI>(host_);
+        shadow_vtable_ = ark::sdk::import_api<ArkShadowVTableAPI>(host_);
         return true;
     }
 
@@ -950,7 +960,9 @@ public:
         hook_ = nullptr;
         binding_ = nullptr;
         lua_ = nullptr;
+        json_ = nullptr;
         capabilities_ = nullptr;
+        shadow_vtable_ = nullptr;
     }
 
     [[nodiscard]] bool bound() const noexcept { return ctx_ != nullptr && host_ != nullptr; }
@@ -963,7 +975,9 @@ public:
     [[nodiscard]] const ArkHostHookAPI* hook() const noexcept { return hook_; }
     [[nodiscard]] const ArkHostBindingAPI* binding() const noexcept { return binding_; }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua() const noexcept { return lua_; }
+    [[nodiscard]] const ArkHostJsonAPI* json() const noexcept { return json_; }
     [[nodiscard]] const ArkCapabilitiesAPI* capabilities() const noexcept { return capabilities_; }
+    [[nodiscard]] const ArkShadowVTableAPI* shadow_vtable() const noexcept { return shadow_vtable_; }
 
     void log(ArkLogLevel level, const char* tag, std::string_view message) const {
         if (!host_ || !host_->log) return;
@@ -1167,7 +1181,9 @@ private:
     const ArkHostHookAPI* hook_ = nullptr;
     const ArkHostBindingAPI* binding_ = nullptr;
     const ArkHostLuaBridgeAPI* lua_ = nullptr;
+    const ArkHostJsonAPI* json_ = nullptr;
     const ArkCapabilitiesAPI* capabilities_ = nullptr;
+    const ArkShadowVTableAPI* shadow_vtable_ = nullptr;
 };
 
 } // namespace ark::sdk

@@ -1,6 +1,7 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
+#include "ark/core/fs_utf8.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 
 #include <algorithm>
@@ -29,15 +30,6 @@ std::string_view check_string(lua_State* L, int index) {
     return {data, size};
 }
 
-std::string path_string(const fs::path& path) {
-    const auto text = path.generic_u8string();
-    return {reinterpret_cast<const char*>(text.data()), text.size()};
-}
-
-fs::path utf8_path(std::string_view text) {
-    return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
-}
-
 bool within(const fs::path& root, const fs::path& target) {
     if (root.empty()) return false;
     return std::mismatch(root.begin(), root.end(), target.begin(), target.end()).first == root.end();
@@ -53,17 +45,17 @@ fs::path resolve_import(const PlatformBridgeStatus& status, std::string_view own
     if (directory.empty() || directory.find('\0') != std::string_view::npos) return {};
     if (!relative.empty() && !safe_import_path(relative)) return {};
     std::error_code ec;
-    const auto base = fs::canonical(utf8_path(directory), ec);
+    const auto base = fs::canonical(core::path_from_utf8(directory), ec);
     if (ec || !fs::is_directory(base, ec)) return {};
-    const auto staging = status.staging_root.empty() ? fs::path{} : fs::canonical(utf8_path(status.staging_root), ec);
+    const auto staging = status.staging_root.empty() ? fs::path{} : fs::canonical(core::path_from_utf8(status.staging_root), ec);
     ec.clear();
     fs::path store;
     if (!status.store_root.empty() && PlatformBridgeService::is_valid_store_token(owner)) {
-        store = fs::canonical(utf8_path(status.store_root) / utf8_path(owner), ec);
+        store = fs::canonical(core::path_from_utf8(status.store_root) / core::path_from_utf8(owner), ec);
     }
     if (!within(staging, base) && !within(store, base)) return {};
     if (relative.empty()) return base;
-    const auto path = fs::canonical(base / utf8_path(relative), ec);
+    const auto path = fs::canonical(base / core::path_from_utf8(relative), ec);
     return !ec && within(base, path) ? path : fs::path{};
 }
 
@@ -225,7 +217,7 @@ int lua_platform_import_entries(lua_State* L) {
         const auto status = it->symlink_status(ec);
         if (ec) break;
         if (++count > 8192) return failed(L, "Import directory has too many entries");
-        const auto name = path_string(it->path().filename());
+        const auto name = core::path_to_generic_utf8(it->path().filename());
         if (!safe_import_path(name)) continue;
         const char* kind = fs::is_directory(status) ? "directory" : fs::is_regular_file(status) ? "file" : nullptr;
         if (!kind) continue;
@@ -316,12 +308,12 @@ int lua_platform_ensure_import_dropzone(lua_State* L) {
     const auto status = host->service<PlatformBridgeService>()->status();
     if (status.staging_root.empty()) return failed(L, "Staging root unavailable");
     std::error_code ec;
-    const auto dropzone = utf8_path(status.staging_root) / "dropzone";
+    const auto dropzone = core::path_from_utf8(status.staging_root) / "dropzone";
     fs::create_directories(dropzone, ec);
     if (ec) return failed(L, "Cannot create import dropzone");
     const auto canonical = fs::canonical(dropzone, ec);
     if (ec) return failed(L, "Cannot resolve import dropzone");
-    const auto str = path_string(canonical);
+    const auto str = core::path_to_generic_utf8(canonical);
     lua_pushlstring(L, str.data(), str.size());
     return 1;
 }
@@ -336,9 +328,9 @@ int lua_platform_release_import_stage(lua_State* L) {
     const auto status = host->service<PlatformBridgeService>()->status();
     const auto stage = resolve_import(status, caller_mod_id(L), directory, {});
     std::error_code ec;
-    const auto root = status.staging_root.empty() ? fs::path{} : fs::canonical(utf8_path(status.staging_root), ec);
+    const auto root = status.staging_root.empty() ? fs::path{} : fs::canonical(core::path_from_utf8(status.staging_root), ec);
     if (ec || root.empty() || stage.empty() || stage.parent_path() != root ||
-        !path_string(stage.filename()).starts_with("tmp_")) {
+        !core::path_to_generic_utf8(stage.filename()).starts_with("tmp_")) {
         return failed(L, "Invalid picker staging root");
     }
     fs::remove_all(stage, ec);

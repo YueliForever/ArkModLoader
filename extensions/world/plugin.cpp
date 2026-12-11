@@ -1152,7 +1152,7 @@ WorldPresentationState StandaloneWorldExtension::presentation_state() const {
 } // namespace ark_world_ext
 
 ARK_SDK_PLUGIN_EXPORT uint32_t ark_mod_min_api_version(void) {
-    return ARK_API_VERSION_PACKED;
+    return ARK_API_MAKE_VERSION(2u, 0u);
 }
 
 ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,

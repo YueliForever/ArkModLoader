@@ -1,15 +1,15 @@
-# C-ABI v2.0：宿主内核接口表 (11 表)
+# C-ABI v2.1：宿主内核接口表 (12 表)
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **11 张接口表 / 98 个 C 方法**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，部分接口仍在完善中）。本页包含 **12 张接口表 / 111 个 C 方法**。
 
-ArkModLoader 核心层导出的 11 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 Shadow VTable、同步 Dispatch、Event v2、VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接与字符串能力表。
+ArkModLoader 核心层导出的 12 张接口表：包含 18 个引导方法的 `ArkHostAPI`，以及通过 ModBus 按需获取的 Shadow VTable（v1.1 含 `canonical_vtable_of`）、同步 Dispatch、Event v2、VFS、生命周期、原生挂钩、绑定档案、只读绑定与桥接元数据、原生-Lua 桥接、宿主统一 JSON 解析器（`ark:json`）与字符串能力表。
 
 ## 接口表索引
 
 | 接口表 | 头文件 (`sdk/c_api/`) | ModBus ID | 版本 | 方法数 |
 | :--- | :--- | :--- | :---: | :---: |
-| [`ArkShadowVTableAPI`](#arkshadowvtableapi) | `ark_api.h` | `ark:shadow_vtable` | `1.0` | 3 |
-| [`ArkHostAPI`](#arkhostapi) | `ark_api.h` | core (`ark_get_host_api`) | `2.0` | 18 |
+| [`ArkShadowVTableAPI`](#arkshadowvtableapi) | `ark_api.h` | `ark:shadow_vtable` | `1.1` | 4 |
+| [`ArkHostAPI`](#arkhostapi) | `ark_api.h` | core (`ark_get_host_api`) | `2.1` | 18 |
 | [`ArkDispatchAPI`](#arkdispatchapi) | `ark_api.h` | `ark:dispatch` | `1.0` | 3 |
 | [`ArkEventV2API`](#arkeventv2api) | `ark_api.h` | `ark:event_v2` | `1.0` | 3 |
 | [`ArkHostVfsAPI`](#arkhostvfsapi) | `ark_host_vfs_api.h` | `ark:vfs` | `1.2` | 11 |
@@ -18,6 +18,7 @@ ArkModLoader 核心层导出的 11 张接口表：包含 18 个引导方法的 `
 | [`ArkHostBindingAPI`](#arkhostbindingapi) | `ark_host_binding_api.h` | `ark:binding` | `1.1` | 8 |
 | [`ArkHostBindingMetaAPI`](#arkhostbindingmetaapi) | `ark_host_binding_meta_api.h` | `ark:binding_meta` | `1.0` | 2 |
 | [`ArkHostLuaBridgeAPI`](#arkhostluabridgeapi) | `ark_host_lua_bridge_api.h` | `ark:lua_bridge` | `1.0` | 19 |
+| [`ArkHostJsonAPI`](#arkhostjsonapi) | `ark_host_json_api.h` | `ark:json` | `1.0` | 12 |
 | [`ArkCapabilitiesAPI`](#arkcapabilitiesapi) | `ark_capabilities_api.h` | `ark:capabilities` | `1.0` | 8 |
 
 ---
@@ -25,24 +26,25 @@ ArkModLoader 核心层导出的 11 张接口表：包含 18 个引导方法的 `
 ## `ArkShadowVTableAPI`
 
 - **头文件**：`sdk/c_api/ark_api.h`
-- **版本**：`v1.0`
+- **版本**：`v1.1`
 - **说明**：Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
 - **ModBus 发现**：`host->import_mod_api("ark", "shadow_vtable", min_ver, &exp)`
 
-### 方法列表（3 项）
+### 方法列表（4 项）
 
 | 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
 | :--- | :--- | :--- | :--- |
 | `hook_instance_vslot` | `uint64_t` | `const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data` | - |
 | `hook_class_vslot` | `uint64_t` | `const ArkModContext* ctx, uint64_t node, const char* class_name, const char* slot_name, int32_t priority, ArkVCallCallback callback, void* user_data` | - |
 | `unhook` | `bool` | `const ArkModContext* ctx, uint64_t handle` | - |
+| `canonical_vtable_of` | `uintptr_t` | `const void* instance` | - |
 
 ---
 
 ## `ArkHostAPI`
 
 - **头文件**：`sdk/c_api/ark_api.h`
-- **版本**：`v2.0`
+- **版本**：`v2.1`
 - **说明**：Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
 - **获取方式**：`ark_mod_init(const ArkHostAPI* host, ...)` 入参，或导出符号 `ark_get_host_api()`
 
@@ -472,11 +474,11 @@ typedef struct ArkNativeLuaHookPayloadSpec {
 | 宏名 | 值 |
 | :--- | :--- |
 | `ARK_API_VERSION_MAJOR` | `2u` |
-| `ARK_API_VERSION_MINOR` | `0u` |
+| `ARK_API_VERSION_MINOR` | `1u` |
 | `ARK_API_VERSION_MAJOR_OF` | `(((uint32_t)(packed)) >> 16)` |
 | `ARK_API_VERSION_MINOR_OF` | `((uint32_t)(packed) & 0xFFFFu)` |
 | `ARK_API_VERSION_PACKED` | `ARK_API_MAKE_VERSION(ARK_API_VERSION_MAJOR, ARK_API_VERSION_MINOR)` |
-| `ARK_SHADOW_VTABLE_API_VERSION` | `0x00010000u` |
+| `ARK_SHADOW_VTABLE_API_VERSION` | `0x00010001u` |
 | `ARK_EVENT_TOPIC_SANDBOX_CHANGED` | `"ark.sandbox_changed"` |
 | `ARK_EVENT_TAG_SANDBOX_CHANGED` | `0x41534258u` |
 | `ARK_EVENT_TOPIC_MOD_UNLOADED` | `"ark.mod_unloaded"` |
@@ -703,6 +705,56 @@ typedef struct ArkVfsRewriteRuleSpec {
 | `ARK_HOST_LUA_BRIDGE_API_MOD_ID` | `"ark"` |
 | `ARK_HOST_LUA_BRIDGE_API_NAME` | `"lua_bridge"` |
 | `ARK_HOST_LUA_BRIDGE_API_VERSION` | `0x00010000u` |
+
+---
+
+## `ArkHostJsonAPI`
+
+- **头文件**：`sdk/c_api/ark_host_json_api.h`
+- **版本**：`v1.0`
+- **说明**：Layered Host RFC 8259 UTF-8 JSON Parser & String Escaper Service (ark:json)
+- **ModBus 发现**：`host->import_mod_api("ark", "json", min_ver, &exp)`
+
+### 方法列表（12 项）
+
+| 方法名 | 返回类型 | 参数列表 | 对应 Lua API |
+| :--- | :--- | :--- | :--- |
+| `parse` | `ArkJsonDoc*` | `const char* utf8, size_t len, char* out_err, size_t err_cap` | - |
+| `destroy` | `void` | `ArkJsonDoc* doc` | - |
+| `root` | `ArkJsonNodeId` | `const ArkJsonDoc* doc` | - |
+| `node_kind` | `int32_t` | `const ArkJsonDoc* doc, ArkJsonNodeId node` | - |
+| `size` | `size_t` | `const ArkJsonDoc* doc, ArkJsonNodeId node` | - |
+| `at_index` | `ArkJsonNodeId` | `const ArkJsonDoc* doc, ArkJsonNodeId node, size_t idx` | - |
+| `find_key` | `ArkJsonNodeId` | `const ArkJsonDoc* doc, ArkJsonNodeId node, const char* key` | - |
+| `as_bool` | `bool` | `const ArkJsonDoc* doc, ArkJsonNodeId node, bool* out_val` | - |
+| `as_i64` | `bool` | `const ArkJsonDoc* doc, ArkJsonNodeId node, int64_t* out_val` | - |
+| `as_f64` | `bool` | `const ArkJsonDoc* doc, ArkJsonNodeId node, double* out_val` | - |
+| `as_string_view` | `bool` | `const ArkJsonDoc* doc, ArkJsonNodeId node, ArkStringView* out_sv` | - |
+| `escape_string` | `bool` | `const char* utf8, size_t len, char* out_buf, size_t cap, size_t* out_len` | - |
+
+### `ark_host_json_api.h` 枚举定义（1 项）
+
+#### `enum ArkJsonKind`
+
+```c
+typedef enum ArkJsonKind {
+    ARK_JSON_INVALID = 0,
+    ARK_JSON_NULL = 1,
+    ARK_JSON_BOOL = 2,
+    ARK_JSON_NUMBER = 3,
+    ARK_JSON_STRING = 4,
+    ARK_JSON_ARRAY = 5,
+    ARK_JSON_OBJECT = 6,
+} ArkJsonKind;
+```
+
+### `ark_host_json_api.h` 关键常量宏
+
+| 宏名 | 值 |
+| :--- | :--- |
+| `ARK_HOST_JSON_API_MOD_ID` | `"ark"` |
+| `ARK_HOST_JSON_API_NAME` | `"json"` |
+| `ARK_HOST_JSON_API_VERSION` | `0x00010000u` |
 
 ---
 

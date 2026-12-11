@@ -62,40 +62,11 @@ struct UiNodeSnapshot {
     std::string text;
 };
 
-struct UiTreeDumpEntry {
-    ArkNodeHandle handle = kInvalidNodeHandle;
-    int depth = 0;
-    std::string path;
-    std::string name;
-    std::string node_id;
-    std::string rtti_class;
-    int32_t tag = -1;
-    bool visible = true;
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-};
-
 struct UiNodeIdEntry {
     ArkNodeHandle handle = kInvalidNodeHandle;
     std::string node_id;
     std::string name;
     std::string rtti_class;
-};
-
-struct UiHitTestResult {
-    ArkNodeHandle handle = kInvalidNodeHandle;
-    std::string node_id;
-    std::string name;
-    std::string rtti_class;
-    int32_t z_order = 0;
-    int depth = 0;
-    float cx = 0.0f;
-    float cy = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-    bool visible = true;
 };
 
 struct UiTreeQuery {
@@ -170,8 +141,8 @@ public:
 
     /* Running scene & RTTI identification */
     [[nodiscard]] void* get_running_scene_raw() const;
-    [[nodiscard]] ArkNodeHandle get_running_scene_handle() const;
-    [[nodiscard]] std::string identify_rtti_class(const void* cocos_node) const;
+    [[nodiscard]] ArkNodeHandle get_running_scene_handle() const override;
+    [[nodiscard]] std::string identify_rtti_class(const void* cocos_node) const override;
     [[nodiscard]] bool is_widget_node(const void* cocos_node) const;
     [[nodiscard]] bool is_layout_node(const void* cocos_node) const;
     [[nodiscard]] bool is_text_node(const void* cocos_node) const;
@@ -179,7 +150,7 @@ public:
     /* Inspection, traversal & querying */
     [[nodiscard]] bool inspect_raw(void* cocos_node, ArkUiNodeInfo& out_info) const;
     [[nodiscard]] std::optional<UiNodeSnapshot> inspect(ArkNodeHandle handle) const;
-    [[nodiscard]] std::vector<UiTreeDumpEntry> dump_tree(ArkNodeHandle root, int max_depth = 8) const;
+    [[nodiscard]] std::vector<UiTreeDumpEntry> dump_tree(ArkNodeHandle root, int max_depth = 8) const override;
     [[nodiscard]] void* find_by_path_raw(void* root, std::string_view path_expr) const;
     [[nodiscard]] ArkNodeHandle find_by_path(ArkNodeHandle root, std::string_view path_expr) const;
     [[nodiscard]] void* find_by_tag_raw(void* root, int32_t tag, int max_depth = 16) const;
@@ -187,16 +158,16 @@ public:
     [[nodiscard]] std::vector<ArkNodeHandle> find_all(ArkNodeHandle root, const UiTreeQuery& query) const;
 
     /* Semantic Node-ID layer (`ark.node-ids`) & Visual Node Tree Inspector backend */
-    bool set_node_id_raw(void* cocos_node, void* owner_scene, std::string_view node_id);
-    bool set_node_id(ArkNodeHandle handle, std::string_view node_id);
+    bool set_node_id_raw(void* cocos_node, void* owner_scene, std::string_view node_id) override;
+    bool set_node_id(ArkNodeHandle handle, std::string_view node_id) override;
     [[nodiscard]] std::string get_node_id_raw(void* cocos_node) const;
-    [[nodiscard]] std::string get_node_id(ArkNodeHandle handle) const;
+    [[nodiscard]] std::string get_node_id(ArkNodeHandle handle) const override;
     [[nodiscard]] ArkNodeHandle get_by_id(std::string_view node_id,
-                                          ArkNodeHandle root = kInvalidNodeHandle) const;
+                                          ArkNodeHandle root = kInvalidNodeHandle) const override;
     [[nodiscard]] std::vector<UiNodeIdEntry> list_node_ids(ArkNodeHandle root = kInvalidNodeHandle) const;
     [[nodiscard]] std::optional<UiHitTestResult> hit_test_node(float design_x,
                                                                float design_y,
-                                                               ArkNodeHandle root = kInvalidNodeHandle) const;
+                                                               ArkNodeHandle root = kInvalidNodeHandle) const override;
     void inject_scene_node_ids(std::string_view scene_name, ArkNodeHandle root_handle);
     void inject_csb_node_ids(std::string_view csb_path, void* root_node, void* owner_scene);
     void on_scene_will_exit(void* scene_ptr);
@@ -204,12 +175,12 @@ public:
     void on_node_invalidated(ArkNodeHandle handle, void* raw_node);
     void* get_or_create_field(ArkNodeHandle handle, std::string_view owner, std::string_view key,
                               size_t size, size_t alignment, NodeFieldsStore::Construct construct,
-                              NodeFieldsStore::Destroy destroy, void* context, bool lua = false);
+                              NodeFieldsStore::Destroy destroy, void* context, bool lua = false) override;
     void clear_fields() { fields_.clear(); }
     void set_shadow_vtables(core::ShadowVTableManager* shadow) { shadow_ = shadow; }
-    bool track_node_lifetime(void* node);
+    bool track_node_lifetime(void* node) override;
     void track_class_node(void* node);
-    void track_existing_class_nodes();
+    void track_existing_class_nodes() override;
 
     /* Safe scene-graph surgery & widget control */
     bool reparent_raw(void* cocos_node, void* new_parent, int32_t z_order) const;
@@ -280,7 +251,7 @@ public:
                                             int32_t priority,
                                             std::vector<CsbPatchOp> ops) override;
     bool unregister_csb_patch(std::string_view mod_id, uint64_t handle) override;
-    size_t unregister_mod(std::string_view mod_id);
+    size_t unregister_mod(std::string_view mod_id) override;
 
     /* Public entry point also usable by tests & scene-enter fallback */
     void on_csb_loaded(std::string_view csb_path, void* root_node, void* owner_scene = nullptr);

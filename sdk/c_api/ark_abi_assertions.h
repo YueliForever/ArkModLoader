@@ -23,6 +23,7 @@
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
+#include "ark_host_json_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
@@ -46,15 +47,16 @@
 #define ARK_STATIC_ASSERT(cond, msg) _Static_assert((cond), msg)
 #endif
 
-/* --- 1. Core frozen v2.0 version packing & capability bit locks --- */
+/* --- 1. Core frozen v2.x version packing & capability bit locks --- */
 ARK_STATIC_ASSERT(ARK_API_VERSION_MAJOR == 2u, "Frozen C-ABI major version must be 2");
-ARK_STATIC_ASSERT(ARK_API_VERSION_MINOR == 0u, "C-ABI v2.0 minor version check");
-ARK_STATIC_ASSERT(ARK_API_VERSION_PACKED == 0x00020000u, "Packed C-ABI v2.0 version lock");
+ARK_STATIC_ASSERT(ARK_API_VERSION_MINOR == 1u, "C-ABI v2.1 minor version check");
+ARK_STATIC_ASSERT(ARK_API_VERSION_PACKED == 0x00020001u, "Packed C-ABI v2.1 version lock");
 ARK_STATIC_ASSERT(ARK_API_VERSION_MAJOR_OF(ARK_API_VERSION_PACKED) == ARK_API_VERSION_MAJOR, "Version major unpack mismatch");
 ARK_STATIC_ASSERT(ARK_API_VERSION_MINOR_OF(ARK_API_VERSION_PACKED) == ARK_API_VERSION_MINOR, "Version minor unpack mismatch");
 ARK_STATIC_ASSERT(sizeof(ArkSceneHandle) == 8, "ArkSceneHandle must be 64-bit generation handle");
 ARK_STATIC_ASSERT(sizeof(ArkLuaTableHandle) == 8, "ArkLuaTableHandle must be 64-bit handle");
 ARK_STATIC_ASSERT(sizeof(ArkLuaCallbackRef) == 8, "ArkLuaCallbackRef must be 64-bit handle");
+ARK_STATIC_ASSERT(sizeof(ArkJsonNodeId) == 4, "ArkJsonNodeId must be 32-bit node handle");
 
 ARK_STATIC_ASSERT(ARK_CAP_NONE == 0u, "ARK_CAP_NONE bit lock");
 ARK_STATIC_ASSERT(ARK_CAP_VFS_OVERLAY == (1u << 0), "ARK_CAP_VFS_OVERLAY bit lock");
@@ -90,6 +92,7 @@ ARK_STATIC_ASSERT(sizeof(ArkRenderPassStage) == 4, "ArkRenderPassStage size lock
 ARK_STATIC_ASSERT(sizeof(ArkPartnerGaugeKind) == 4, "ArkPartnerGaugeKind size lock");
 ARK_STATIC_ASSERT(sizeof(ArkModifierCategory) == 4, "ArkModifierCategory size lock");
 ARK_STATIC_ASSERT(sizeof(ArkCourseGaugeMode) == 4, "ArkCourseGaugeMode size lock");
+ARK_STATIC_ASSERT(sizeof(ArkJsonKind) == 4, "ArkJsonKind size lock");
 
 /* --- 3. Fixed-width architecture-independent POD struct locks --- */
 ARK_STATIC_ASSERT(sizeof(ArkGameplaySnapshot) == 36, "ArkGameplaySnapshot size lock");
@@ -169,7 +172,9 @@ ARK_ASSERT_API_TABLE_HEADER(ArkHostHookAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostBindingAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostBindingMetaAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkHostLuaBridgeAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkHostJsonAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkCapabilitiesAPI);
+ARK_ASSERT_API_TABLE_HEADER(ArkShadowVTableAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGameplayAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkGeometryAPI);
 ARK_ASSERT_API_TABLE_HEADER(ArkChartPipelineAPI);
@@ -293,6 +298,10 @@ ARK_STATIC_ASSERT(sizeof(ArkAotBridgeStatus) == 20, "ArkAotBridgeStatus size loc
 ARK_STATIC_ASSERT(sizeof(ArkHostLuaBridgeAPI) == 160, "ArkHostLuaBridgeAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkHostLuaBridgeAPI, unregister_lua_hook_payload) == 152, "ArkHostLuaBridgeAPI v1.0 tail offset lock");
 
+ARK_STATIC_ASSERT(sizeof(ArkHostJsonAPI) == 104, "ArkHostJsonAPI v1.0 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostJsonAPI, parse) == 8, "ArkHostJsonAPI::parse offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkHostJsonAPI, escape_string) == 96, "ArkHostJsonAPI v1.0 tail offset lock");
+
 ARK_STATIC_ASSERT(sizeof(ArkCapabilitiesAPI) == 72, "ArkCapabilitiesAPI v1.0 size lock");
 ARK_STATIC_ASSERT(offsetof(ArkCapabilitiesAPI, is_offline_sandbox_capability_id) == 64, "ArkCapabilitiesAPI v1.0 tail offset lock");
 
@@ -342,7 +351,9 @@ ARK_STATIC_ASSERT(sizeof(ArkUiTextureMemoryStats) == 40, "ArkUiTextureMemoryStat
 ARK_STATIC_ASSERT(sizeof(ArkUiTreeAPI) == 568, "ArkUiTreeAPI v1.5 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkDispatchAPI) == 32, "ArkDispatchAPI v1.0 size lock");
 ARK_STATIC_ASSERT(sizeof(ArkEventV2API) == 32, "ArkEventV2API v1.0 size lock");
-ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 32, "ArkShadowVTableAPI v1.0 size lock");
+ARK_STATIC_ASSERT(sizeof(ArkShadowVTableAPI) == 40, "ArkShadowVTableAPI v1.1 size lock");
+ARK_STATIC_ASSERT(offsetof(ArkShadowVTableAPI, unhook) == 24, "ArkShadowVTableAPI v1.0 tail offset lock");
+ARK_STATIC_ASSERT(offsetof(ArkShadowVTableAPI, canonical_vtable_of) == 32, "ArkShadowVTableAPI v1.1 tail offset lock");
 ARK_STATIC_ASSERT(sizeof(ArkVCallFrame) == 184, "ArkVCallFrame size lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, unregister_mod) == 176, "ArkUiTreeAPI v1.0 tail offset lock");
 ARK_STATIC_ASSERT(offsetof(ArkUiTreeAPI, get_visible_rect) == 184, "ArkUiTreeAPI v1.1 get_visible_rect offset lock");

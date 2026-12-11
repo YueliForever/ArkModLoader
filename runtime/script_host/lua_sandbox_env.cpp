@@ -1,5 +1,6 @@
 #include "script_host/lua_sandbox_env.hpp"
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/manifest.hpp"
 #include "lua_stdlib_bundle.hpp"
 #include "script_host/bindings/lua_bind_common.hpp"
@@ -268,13 +269,13 @@ int lua_sandbox_require_impl(lua_State* L) {
 
         namespace fs = std::filesystem;
         std::error_code ec;
-        const fs::path root_canon = fs::weakly_canonical(fs::path(root_str), ec);
+        const fs::path root_canon = fs::weakly_canonical(core::path_from_utf8(root_str), ec);
         if (ec || root_canon.empty()) {
             return fail("require('" + std::string(raw_name) + "'): invalid mod root directory");
         }
 
-        const fs::path cand1 = root_canon / (rel + ".lua");
-        const fs::path cand2 = root_canon / rel / "init.lua";
+        const fs::path cand1 = root_canon / core::path_from_utf8(rel + ".lua");
+        const fs::path cand2 = root_canon / core::path_from_utf8(rel) / "init.lua";
         fs::path chosen;
         for (const fs::path& cand : {cand1, cand2}) {
             std::error_code cec;

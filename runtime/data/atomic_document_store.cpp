@@ -7,6 +7,7 @@
 #include <fstream>
 
 #include "ark/core/crc32.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/result.hpp"
 
 #if defined(_WIN32)
@@ -434,7 +435,7 @@ std::vector<std::string> AtomicDocumentStore::list_namespaces() const {
     if (!std::filesystem::is_directory(root_dir_, ec)) return out;
     for (const auto& entry : std::filesystem::directory_iterator(root_dir_, ec)) {
         if (!entry.is_regular_file(ec)) continue;
-        const std::string fname = entry.path().filename().string();
+        const std::string fname = core::path_to_utf8(entry.path().filename());
         if (fname.size() > kDocSuffix.size() &&
             std::string_view(fname).ends_with(kDocSuffix)) {
             out.push_back(fname.substr(0, fname.size() - kDocSuffix.size()));

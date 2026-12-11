@@ -22,6 +22,7 @@
 #include <unordered_set>
 #include "ark/core/arm64_trampoline.hpp"
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/loader.hpp"
 #include "ark_sdk.hpp"
 #include "ark_gameplay_api.h"
@@ -155,11 +156,11 @@ void test_vfs_normalization_and_layering() {
         rw.target = "vfs://songs/hascome/video.mp4";
         ARK_CHECK(disk_vfs.add_rewrite_rule(rw) != 0);
 
-        // First lookup scans dir once and verifies 1 hit; repeated lookups hit resolve cache with 0 stat calls
+        // First lookup indexes dir once; dir_index_cache_ confirms regular file without redundant stat calls
         auto h1 = disk_vfs.resolve("songs/test_song/3.aff");
         ARK_CHECK(h1.has_value());
         const size_t after_first_hit = disk_storage.exists_calls.load();
-        ARK_CHECK(after_first_hit == 1);
+        ARK_CHECK(after_first_hit == 0);
         for (int i = 0; i < 8; ++i) {
             ARK_CHECK(disk_vfs.resolve("songs/test_song/3.aff").has_value());
         }
@@ -184,6 +185,65 @@ void test_vfs_normalization_and_layering() {
         auto rw_hit2 = disk_vfs.resolve("hascome_video.mp4");
         ARK_CHECK(rw_hit2.has_value() && rw_hit2->is_virtual_alias && rw_hit2->host_path == "songs/hascome/video.mp4");
         ARK_CHECK(!disk_vfs.resolve("private/dl/not_hascome_video.mp4").has_value());
+
+        // Dynamic host directory mount never negative-caches misses: newly synced file appears immediately
+        const fs::path dyn_dir = tmp / "dyn_sync";
+        fs::create_directories(dyn_dir, ec);
+        ARK_CHECK(disk_vfs.mount_directory("test.dyn_sync", 150, "dyn",
+                                           ark::core::path_to_generic_utf8(dyn_dir),
+                                           ark::core::VfsMountOptions{.dynamic_host_dir = true}));
+        ARK_CHECK(!disk_vfs.resolve("dyn/hot.lua").has_value());
+        {
+            std::ofstream(dyn_dir / "hot.lua", std::ios::binary) << "return 1\n";
+        }
+        ARK_CHECK(disk_vfs.resolve("dyn/hot.lua").has_value());
+
+        // Two-generation resolve cache rotation at 8,192 keeps prior entries hot in `prev`
+        CountingDiskStorage gen_storage;
+        VirtualFileSystem gen_vfs(&gen_storage);
+        ARK_CHECK(gen_vfs.mount_directory("test.gen", 10, "", ark::core::path_to_generic_utf8(tmp)));
+        ARK_CHECK(gen_vfs.resolve("songs/test_song/3.aff").has_value());
+        for (int i = 0; i < 8200; ++i) {
+            (void)gen_vfs.resolve("songs/test_song/missing_" + std::to_string(i) + ".aff");
+        }
+        const size_t calls_before = gen_storage.exists_calls.load();
+        ARK_CHECK(gen_vfs.resolve("songs/test_song/3.aff").has_value());
+        ARK_CHECK(gen_storage.exists_calls.load() == calls_before);
+
+        // Concurrent resolve() readers vs mount/unmount/set_active_scene writers
+        std::atomic<bool> stop{false};
+        std::thread writer([&]() {
+            for (int i = 0; i < 64; ++i) {
+                disk_vfs.mount_file("test.race", 5, "race/item.txt", "/mock/item.txt");
+                disk_vfs.set_active_scene((i & 1) ? "GameScene" : "SongSelectScene");
+                disk_vfs.unmount_mod("test.race");
+            }
+            stop.store(true, std::memory_order_release);
+        });
+        while (!stop.load(std::memory_order_acquire)) {
+            (void)disk_vfs.resolve("songs/test_song/3.aff");
+            (void)disk_vfs.resolve("race/item.txt");
+        }
+        writer.join();
+
+        // Non-ASCII CJK + Emoji UTF-8 path round-trip via core/fs_utf8.hpp
+        const std::string u8_dir = ark::core::path_to_generic_utf8(tmp) + "/测试目录_\xF0\x9F\x8E\xB5";
+        const std::string u8_file = u8_dir + "/谱面_日本語.txt";
+        fs::create_directories(ark::core::path_from_utf8(u8_dir), ec);
+        ARK_CHECK(!ec);
+        {
+            std::ofstream ofs(ark::core::path_from_utf8(u8_file), std::ios::binary);
+            ofs << "utf8_ok";
+        }
+        ARK_CHECK(ark::core::path_to_generic_utf8(ark::core::path_from_utf8(u8_file)) == u8_file);
+        VirtualFileSystem u8_vfs;
+        ARK_CHECK(u8_vfs.mount_directory("test.u8", 50, "u8", u8_dir));
+        auto u8_res = u8_vfs.resolve("u8/谱面_日本語.txt");
+        ARK_CHECK(u8_res.has_value());
+        std::ifstream u8_in(ark::core::path_from_utf8(u8_res->host_path), std::ios::binary);
+        std::string u8_content;
+        std::getline(u8_in, u8_content);
+        ARK_CHECK(u8_content == "utf8_ok");
 
         fs::remove_all(tmp, ec);
     }

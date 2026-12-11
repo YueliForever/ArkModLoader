@@ -3,6 +3,7 @@ schema_version: 1
 id: platform_bridge
 kind: kernel
 layer: kernel
+domain_tier: mechanism
 factory: create_platform_bridge_module
 required_in_safe_mode: true
 boot_phase: 0
@@ -11,8 +12,6 @@ includes:
 sources:
   - runtime/platform_bridge/platform_bridge_service.cpp
   - runtime/platform_bridge/platform_bridge_module.cpp
-depends:
-  - isolation
 order_depends:
   - director_tick
 extra_links:

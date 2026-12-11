@@ -5,21 +5,22 @@
 
 ## Summary
 
-- **C-ABI Contract Version**: `v2.0` (FROZEN)
-- **Total C-ABI Table Methods**: `493` (`217` mapped to Lua = **44.0%**; `276` native-only ABI/hook/binary-event primitives)
+- **C-ABI Contract Version**: `v2.1` (FROZEN)
+- **Total C-ABI Table Methods**: `506` (`217` mapped to Lua = **42.9%**; `289` native-only ABI/hook/binary-event primitives)
 - **Total Lua SDK Functions**: `767` (`187` mapped directly to C-ABI = **24.4%**; `580` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
 | Domain | C-ABI Table | C Methods | C→Lua Mapped | Lua Functions | Lua→C Mapped |
 |---|---|---:|---:|---:|---:|
-| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 27 | 3 | 79 | 18 |
+| [`core`](../sdk/idl/core.yaml) | `ArkEventV2API` | 28 | 3 | 79 | 18 |
 | [`host_vfs`](../sdk/idl/host_vfs.yaml) | `ArkHostVfsAPI` | 11 | 10 | 0 | 0 |
 | [`host_lifecycle`](../sdk/idl/host_lifecycle.yaml) | `ArkHostLifecycleAPI` | 7 | 3 | 0 | 0 |
 | [`host_hook`](../sdk/idl/host_hook.yaml) | `ArkHostHookAPI` | 16 | 0 | 0 | 0 |
 | [`host_binding`](../sdk/idl/host_binding.yaml) | `ArkHostBindingAPI` | 8 | 0 | 0 | 0 |
 | [`host_binding_meta`](../sdk/idl/host_binding_meta.yaml) | `ArkHostBindingMetaAPI` | 2 | 0 | 0 | 0 |
 | [`host_lua_bridge`](../sdk/idl/host_lua_bridge.yaml) | `ArkHostLuaBridgeAPI` | 19 | 0 | 0 | 0 |
+| [`host_json`](../sdk/idl/host_json.yaml) | `ArkHostJsonAPI` | 12 | 0 | 0 | 0 |
 | [`capabilities`](../sdk/idl/capabilities.yaml) | `ArkCapabilitiesAPI` | 8 | 0 | 0 | 0 |
 | [`gameplay`](../sdk/idl/gameplay.yaml) | `ArkGameplayAPI` | 32 | 23 | 86 | 19 |
 | [`geometry`](../sdk/idl/geometry.yaml) | `ArkGeometryAPI` | 16 | 8 | 0 | 0 |
@@ -46,8 +47,8 @@
 
 ### Domain: `core` — Core Kernel Host API, Mod Lifecycle, VFS, Registry, Hooks & Event Bus
 
-- **C-ABI Table**: `ArkEventV2API` (3/27 methods mapped to Lua)
-  - Native/C-only (24): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `export_mod_api`, `import_mod_api`, `unexport_mod_api`, `publish_mod_event`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
+- **C-ABI Table**: `ArkEventV2API` (3/28 methods mapped to Lua)
+  - Native/C-only (25): `hook_instance_vslot`, `hook_class_vslot`, `unhook`, `canonical_vtable_of`, `get_mod_id`, `get_mod_data_dir`, `get_mods_root_dir`, `get_cache_dir`, `get_game_build_id`, `is_safe_mode`, `export_mod_api`, `import_mod_api`, `unexport_mod_api`, `publish_mod_event`, `subscribe_mod_event`, `unsubscribe_mod_event`, `publish_binary_event`, `subscribe_binary_event`, `unsubscribe_binary_event`, `register_handler`, `unregister_handler`, `call`, `subscribe`, `unsubscribe`, `publish`
 - **Lua Functions**: 18/79 mapped directly to C-ABI methods
 
 ### Domain: `host_vfs` — Layered Host Virtual File System Overlay Service (ark:vfs)
@@ -79,6 +80,11 @@
 
 - **C-ABI Table**: `ArkHostLuaBridgeAPI` (0/19 methods mapped to Lua)
   - Native/C-only (19): `register_lua_namespace`, `unregister_lua_namespace`, `lua_create_table`, `lua_table_get_field`, `lua_table_set_field`, `lua_table_get_index`, `lua_table_set_index`, `lua_table_length`, `lua_table_foreach`, `lua_push_result`, `lua_set_error`, `lua_retain_callback`, `lua_invoke_callback`, `lua_invoke_callback_ex`, `lua_release_callback`, `register_lua_scene_role`, `unregister_lua_scene_role`, `register_lua_hook_payload`, `unregister_lua_hook_payload`
+
+### Domain: `host_json` — Layered Host RFC 8259 UTF-8 JSON Parser & String Escaper Service (ark:json)
+
+- **C-ABI Table**: `ArkHostJsonAPI` (0/12 methods mapped to Lua)
+  - Native/C-only (12): `parse`, `destroy`, `root`, `node_kind`, `size`, `at_index`, `find_key`, `as_bool`, `as_i64`, `as_f64`, `as_string_view`, `escape_string`
 
 ### Domain: `capabilities` — Extensible String Capability IDs & 32-bit Legacy Bitmask Projection Service (ark:capabilities)
 

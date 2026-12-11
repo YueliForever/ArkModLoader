@@ -1,6 +1,7 @@
 #include "data/package_repackager.hpp"
 
 #include "ark/core/crc32.hpp"
+#include "ark/core/fs_utf8.hpp"
 
 #include <algorithm>
 #include <array>
@@ -108,7 +109,7 @@ public:
     bool open(const fs::path& path, std::string* err) {
         out_.open(path, std::ios::binary | std::ios::trunc);
         if (!out_.is_open()) {
-            if (err) *err = "Failed to open output archive for writing: " + path.string();
+            if (err) *err = "Failed to open output archive for writing: " + core::path_to_utf8(path);
             return false;
         }
         offset_ = 0;
@@ -157,19 +158,19 @@ public:
         std::error_code ec;
         const uint64_t fsize = fs::file_size(src_path, ec);
         if (ec) {
-            if (err) *err = "Failed to stat file: " + src_path.string();
+            if (err) *err = "Failed to stat file: " + core::path_to_utf8(src_path);
             return false;
         }
         // Compress smaller compressible files in memory; stream large / already-compressed files directly.
         if (try_deflate && fsize <= (16ull << 20)) {
             std::ifstream in(src_path, std::ios::binary);
             if (!in.is_open()) {
-                if (err) *err = "Failed to open input file: " + src_path.string();
+                if (err) *err = "Failed to open input file: " + core::path_to_utf8(src_path);
                 return false;
             }
             std::vector<uint8_t> buf(static_cast<size_t>(fsize));
             if (fsize > 0 && !in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(fsize))) {
-                if (err) *err = "Failed to read input file: " + src_path.string();
+                if (err) *err = "Failed to read input file: " + core::path_to_utf8(src_path);
                 return false;
             }
             return write_memory_entry(name, buf.data(), buf.size(), executable, true, err);
@@ -178,7 +179,7 @@ public:
         // Streaming pass 1: compute CRC32 without holding file in RAM
         std::ifstream in(src_path, std::ios::binary);
         if (!in.is_open()) {
-            if (err) *err = "Failed to open input file: " + src_path.string();
+            if (err) *err = "Failed to open input file: " + core::path_to_utf8(src_path);
             return false;
         }
         std::array<uint8_t, 131072> chunk{};
@@ -193,7 +194,7 @@ public:
             }
         }
         if (total != fsize) {
-            if (err) *err = "File size changed during packaging: " + src_path.string();
+            if (err) *err = "File size changed during packaging: " + core::path_to_utf8(src_path);
             return false;
         }
 
@@ -207,7 +208,7 @@ public:
             in.read(reinterpret_cast<char*>(chunk.data()), static_cast<std::streamsize>(want));
             const std::streamsize got = in.gcount();
             if (got <= 0) {
-                if (err) *err = "Unexpected EOF while streaming file: " + src_path.string();
+                if (err) *err = "Unexpected EOF while streaming file: " + core::path_to_utf8(src_path);
                 return false;
             }
             out_.write(reinterpret_cast<const char*>(chunk.data()), got);
@@ -506,13 +507,13 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
     }
 
     std::error_code ec;
-    const fs::path bundle_root(req.bundle_dir);
+    const fs::path bundle_root = core::path_from_utf8(req.bundle_dir);
     if (!fs::is_directory(bundle_root, ec) || ec) {
         res.error = "Source .app bundle directory not found: " + req.bundle_dir;
         return res;
     }
 
-    std::string app_name = req.app_dir_name.empty() ? bundle_root.filename().string() : req.app_dir_name;
+    std::string app_name = req.app_dir_name.empty() ? core::path_to_utf8(bundle_root.filename()) : req.app_dir_name;
     if (app_name.empty() || app_name.find('/') != std::string::npos || app_name.find('\\') != std::string::npos) {
         res.error = "Invalid app_dir_name: " + app_name;
         return res;
@@ -526,7 +527,7 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
             res.error = "Unsafe replacement path: " + k;
             return res;
         }
-        const fs::path src(v);
+        const fs::path src = core::path_from_utf8(v);
         if (!fs::is_regular_file(src, ec) || ec) {
             res.error = "Replacement file not found: " + v;
             return res;
@@ -542,7 +543,7 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
             return res;
         }
         if (!entry.is_regular_file(ec) || ec) continue;
-        const std::string rel = normalize_rel_path(fs::relative(entry.path(), bundle_root, ec).generic_string());
+        const std::string rel = normalize_rel_path(core::path_to_generic_utf8(fs::relative(entry.path(), bundle_root, ec)));
         if (ec || rel.empty()) continue;
         if (should_strip_bundle_rel(rel)) {
             ++res.entries_stripped;
@@ -553,7 +554,7 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
     std::sort(bundle_files.begin(), bundle_files.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
 
-    const fs::path out_path(req.output_ipa_path);
+    const fs::path out_path = core::path_from_utf8(req.output_ipa_path);
     if (out_path.has_parent_path()) {
         fs::create_directories(out_path.parent_path(), ec);
         if (ec) {
@@ -561,7 +562,7 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
             return res;
         }
     }
-    const fs::path tmp_path(req.output_ipa_path + ".tmp");
+    const fs::path tmp_path = core::path_from_utf8(req.output_ipa_path + ".tmp");
     fs::remove(tmp_path, ec);
     ec.clear();
 
@@ -617,13 +618,13 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
         if (!req.executable_name.empty() && rel == req.executable_name) {
             std::ifstream in(src_file, std::ios::binary | std::ios::ate);
             if (!in.is_open()) {
-                res.error = "Failed to open main executable: " + src_file.string();
+                res.error = "Failed to open main executable: " + core::path_to_utf8(src_file);
                 fs::remove(tmp_path, ec);
                 return res;
             }
             const auto sz = in.tellg();
             if (sz <= 0) {
-                res.error = "Empty main executable: " + src_file.string();
+                res.error = "Empty main executable: " + core::path_to_utf8(src_file);
                 fs::remove(tmp_path, ec);
                 return res;
             }
@@ -693,7 +694,7 @@ IosIpaRepackageResult repackage_ios_app_bundle_to_ipa(
     }
 
     res.ok = true;
-    res.output_path = out_path.string();
+    res.output_path = core::path_to_utf8(out_path);
     if (on_progress) on_progress(100u, "Unsigned IPA ready");
     return res;
 }

@@ -91,8 +91,7 @@ inline constexpr std::array<std::string_view, 1> kDirectorTickRequiredBindings =
 inline constexpr std::array<std::string_view, 2> kDirectorTickCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 1> kIpcDeps = {"director_tick"};
 inline constexpr std::array<std::string_view, 1> kIpcOrderDeps = {"director_tick"};
-inline constexpr std::array<std::string_view, 2> kPlatformBridgeDeps = {"director_tick", "isolation"};
-inline constexpr std::array<std::string_view, 1> kPlatformBridgePrivateDeps = {"isolation"};
+inline constexpr std::array<std::string_view, 1> kPlatformBridgeDeps = {"director_tick"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeOrderDeps = {"director_tick"};
 inline constexpr std::array<std::string_view, 3> kPlatformBridgeDeclaredCapabilities = {"platform_bridge", "platform_jni_bridge", "revisioned_asset_store"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeProvidesPorts = {"IPlatformInputPort"};
@@ -437,7 +436,7 @@ inline constexpr ModuleManifest kPlatformBridge = {
     /* required_in_safe_mode */ true,
     /* depends_on */ std::span<const std::string_view>{detail::kPlatformBridgeDeps},
     /* public_depends */ std::span<const std::string_view>{},
-    /* private_depends */ std::span<const std::string_view>{detail::kPlatformBridgePrivateDeps},
+    /* private_depends */ std::span<const std::string_view>{},
     /* order_depends */ std::span<const std::string_view>{detail::kPlatformBridgeOrderDeps},
     /* required_binding_keys */ std::span<const std::string_view>{},
     /* declared_capabilities */ std::span<const std::string_view>{detail::kPlatformBridgeDeclaredCapabilities},

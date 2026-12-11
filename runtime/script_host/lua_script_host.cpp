@@ -1,5 +1,6 @@
 #include "script_host/lua_script_host.hpp"
 
+#include "ark/core/fs_utf8.hpp"
 #include "host/reflect_host_port.hpp"
 
 #include <array>
@@ -503,15 +504,16 @@ bool LuaScriptHost::execute_file(std::string_view mod_id,
                                  int32_t priority,
                                  std::string_view file_path,
                                  std::string* out_error) {
-    std::ifstream ifs(std::string(file_path), std::ios::binary);
+    const std::filesystem::path script_path = core::path_from_utf8(file_path);
+    std::ifstream ifs(script_path, std::ios::binary);
     if (!ifs) {
         std::string err = "Failed to open Lua script: " + std::string(file_path);
         if (out_error) *out_error = err;
         return false;
     }
-    const std::filesystem::path parent_dir = std::filesystem::path(std::string(file_path)).parent_path();
+    const std::filesystem::path parent_dir = script_path.parent_path();
     if (!parent_dir.empty()) {
-        set_mod_script_root(mod_id, parent_dir.string());
+        set_mod_script_root(mod_id, core::path_to_utf8(parent_dir));
     }
     std::ostringstream ss;
     ss << ifs.rdbuf();

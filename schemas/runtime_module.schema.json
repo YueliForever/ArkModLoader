@@ -4,7 +4,7 @@
   "title": "ArkModLoader Single-Source Runtime Target Manifest (module.yaml)",
   "description": "Validates per-target DAG, architectural layering (infra <= kernel <= extension <= composition), build target isolation, service ports, and binding requirements under runtime/**/module.yaml.",
   "type": "object",
-  "required": ["schema_version", "id", "kind", "layer", "sources"],
+  "required": ["schema_version", "id", "kind", "layer", "domain_tier", "sources"],
   "additionalProperties": false,
   "properties": {
     "schema_version": {
@@ -22,6 +22,10 @@
     "layer": {
       "type": "string",
       "enum": ["infra", "kernel", "extension", "composition"]
+    },
+    "domain_tier": {
+      "type": "string",
+      "enum": ["mechanism", "game_adaptation", "composition"]
     },
     "group": {
       "type": "string",

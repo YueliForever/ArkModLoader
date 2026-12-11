@@ -311,6 +311,7 @@ def run_self_test() -> int:
         "id": "demo_mod",
         "kind": "kernel",
         "layer": "kernel",
+        "domain_tier": "mechanism",
         "factory": "create_demo_mod_module",
         "sources": ["demo.cpp"],
         "provides_ports": ["IDemoPort"],
@@ -320,6 +321,7 @@ def run_self_test() -> int:
         "id": "demo_infra",
         "kind": "library",
         "layer": "infra",
+        "domain_tier": "mechanism",
         "cmake_target": "ark_demo_infra",
         "sources": ["demo.cpp"],
     }
@@ -330,6 +332,7 @@ def run_self_test() -> int:
     assert validate_instance(valid_infra, module_schema) == []
     assert validate_instance({**valid_rt, "kind": "plugin"}, module_schema)
     assert validate_instance({**valid_rt, "layer": "unknown_layer"}, module_schema)
+    assert validate_instance({**valid_rt, "domain_tier": "unknown_tier"}, module_schema)
     assert validate_instance({**valid_rt, "provides_ports": ["NotAPort"]}, module_schema)
     assert validate_instance({**valid_rt, "core_facets": ["not_a_facet"]}, module_schema)
     assert validate_instance({**valid_rt, "capability_binding_keys": {"demo_cap": ["bogus:Foo"]}}, module_schema)

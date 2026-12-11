@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "ark/core/crash_breadcrumb.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "wasm_host/wasm_module.hpp"
 
 namespace ark::runtime {
@@ -62,7 +63,7 @@ bool WasmHostService::load(std::string_view mod_id, const std::filesystem::path&
         error = "Cannot resolve WebAssembly mod directory";
         return false;
     }
-    const auto file = fs::canonical(base / fs::path(entry), ec);
+    const auto file = fs::canonical(base / core::path_from_utf8(entry), ec);
     const auto relative = file.lexically_relative(base);
     if (ec || relative.empty() || *relative.begin() == ".." ||
         file.extension() != ".wasm" || !fs::is_regular_file(file, ec)) {

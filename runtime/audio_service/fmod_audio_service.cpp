@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark/core/vfs.hpp"
 #include "game/platform_bindings.hpp"
@@ -55,7 +56,7 @@ uint32_t read_u32_le(const uint8_t* p) noexcept {
 }
 
 bool decode_wav_waveform(const WaveformRequest& req, WaveformResult& out) {
-    std::ifstream in(req.resolved_path, std::ios::binary);
+    std::ifstream in(core::path_from_utf8(req.resolved_path), std::ios::binary);
     if (!in) {
         out.error = "Unable to open audio file: " + req.resolved_path;
         return false;

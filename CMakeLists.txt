@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.7.4 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.8.0 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-beta")
 
 set(CMAKE_C_STANDARD 11)
@@ -215,6 +215,7 @@ ark_apply_sanitizers(ark_loader)
 # -----------------------------------------------------------------------------
 add_library(ark_arcaea_bindings STATIC
     bindings/game/arctap_entry.cpp
+    bindings/game/catalog_tree_adapter.cpp
     bindings/game/embedded_profile_source.cpp
     bindings/game/platform_bindings.cpp
     bindings/generated/resolved_bindings.generated.cpp

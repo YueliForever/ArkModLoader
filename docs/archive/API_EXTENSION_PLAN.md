@@ -1,5 +1,8 @@
 # ArkModLoader SDK 接口拓展规划（API Extension Plan）
 
+> **归档说明**：本文档为历史规划/可行性研究记录，已归档至 `docs/archive/`；当前实现与接口请以根目录 `README.md`、`docs/` 及 `wiki/` 为准。
+
+
 > **文档状态**：Draft / Engineering Proposal  
 > **目标版本**：SDK v2.2+（保持 C-ABI v2.0 向后兼容，增量追加结构体与表尾方法）  
 > **基准代码库**：`ArkModLoaderDev`（对标已验证 Profile：`android-arm64-74c3213a` / `android-arm64-831159a0` / `android-arm64-bddf7389`）  

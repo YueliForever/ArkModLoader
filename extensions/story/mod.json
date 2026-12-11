@@ -4,7 +4,7 @@
   "name": "Ark Story Mode & Native VN Engine Extension",
   "version": "1.0.0",
   "loader_api": "^1.2.0",
-  "abi_min": "2.0",
+  "abi_min": "2.1",
   "extension_group": "presentation",
   "priority": 0,
   "enabled": true,

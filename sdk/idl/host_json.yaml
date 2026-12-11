@@ -1,0 +1,111 @@
+# ArkModLoader SDK Contract IDL — Domain: host_json
+# Authoritative source for layered C-ABI header (ADR-005 / ADR-R4).
+
+domain: host_json
+summary: "Layered Host RFC 8259 UTF-8 JSON Parser & String Escaper Service (ark:json)"
+stability: stable
+c_api:
+  header: ark_host_json_api.h
+  guard: ARK_HOST_JSON_API_H
+  includes:
+    - stdbool.h
+    - stddef.h
+    - stdint.h
+  local_includes:
+    - ark_api.h
+  mod_id: ark
+  api_name: json
+  version: "1.0"
+  doc: |-
+    Layered Host RFC 8259 UTF-8 JSON ModBus service (`"ark"`, `"json"`, ADR-R4).
+    Discovered via `host->import_mod_api("ark", "json", ARK_HOST_JSON_API_VERSION, &exp)`.
+    Backed by `ark::core::json` with full `\uXXXX` UTF-16 surrogate pair decoding,
+    exact 64-bit integer support, nesting depth and value count limits.
+  declarations:
+    - kind: macro
+      name: ARK_HOST_JSON_API_MOD_ID
+      value: "\"ark\""
+    - kind: macro
+      name: ARK_HOST_JSON_API_NAME
+      value: "\"json\""
+    - kind: macro
+      name: ARK_HOST_JSON_API_VERSION
+      value: "0x00010000u"
+    - kind: opaque
+      name: ArkJsonDoc
+    - kind: alias
+      name: ArkJsonNodeId
+      target: uint32_t
+    - kind: macro
+      name: ARK_JSON_INVALID_NODE
+      value: "((ArkJsonNodeId)0u)"
+    - kind: enum
+      name: ArkJsonKind
+      values:
+        - name: ARK_JSON_INVALID
+          value: "0"
+        - name: ARK_JSON_NULL
+          value: "1"
+        - name: ARK_JSON_BOOL
+          value: "2"
+        - name: ARK_JSON_NUMBER
+          value: "3"
+        - name: ARK_JSON_STRING
+          value: "4"
+        - name: ARK_JSON_ARRAY
+          value: "5"
+        - name: ARK_JSON_OBJECT
+          value: "6"
+    - kind: api_table
+      name: ArkHostJsonAPI
+      methods:
+        - name: parse
+          return_type: "ArkJsonDoc*"
+          params: "const char* utf8, size_t len, char* out_err, size_t err_cap"
+          doc: "Parse a UTF-8 JSON document into an opaque DOM handle owned by the caller (free with destroy())."
+        - name: destroy
+          return_type: void
+          params: "ArkJsonDoc* doc"
+          doc: "Destroy a parsed ArkJsonDoc handle (safe on NULL)."
+        - name: root
+          return_type: ArkJsonNodeId
+          params: "const ArkJsonDoc* doc"
+          doc: "Return the root node ID of doc, or ARK_JSON_INVALID_NODE if doc is NULL."
+        - name: node_kind
+          return_type: int32_t
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node"
+          doc: "Return an ArkJsonKind enumerator describing the node type (ARK_JSON_INVALID on bad handle)."
+        - name: size
+          return_type: size_t
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node"
+          doc: "Return element count for array/object nodes, byte length for strings, or 0 otherwise."
+        - name: at_index
+          return_type: ArkJsonNodeId
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, size_t idx"
+          doc: "Return the child node ID at zero-based index idx in an array or object, or ARK_JSON_INVALID_NODE."
+        - name: find_key
+          return_type: ArkJsonNodeId
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, const char* key"
+          doc: "Look up an object member by UTF-8 key (last-wins RFC 8259 semantics), or ARK_JSON_INVALID_NODE."
+        - name: as_bool
+          return_type: bool
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, bool* out_val"
+          doc: "Read a boolean node value."
+        - name: as_i64
+          return_type: bool
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, int64_t* out_val"
+          doc: "Read an exact 64-bit signed integer node value (fails for non-integral or out-of-range numbers)."
+        - name: as_f64
+          return_type: bool
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, double* out_val"
+          doc: "Read any JSON number node as IEEE-754 double."
+        - name: as_string_view
+          return_type: bool
+          params: "const ArkJsonDoc* doc, ArkJsonNodeId node, ArkStringView* out_sv"
+          doc: "Borrow a UTF-8 string view valid for the lifetime of doc."
+        - name: escape_string
+          return_type: bool
+          params: "const char* utf8, size_t len, char* out_buf, size_t cap, size_t* out_len"
+          doc: "Escape raw UTF-8 text as inner JSON string characters (without outer quotes). Always writes required byte length (excluding NUL) to *out_len when non-NULL; returns true iff output+NUL fit into out_buf[cap]."
+lua:
+  namespaces: []

@@ -3,12 +3,14 @@ schema_version: 1
 id: live_catalog
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_live_catalog_module
 required_in_safe_mode: true
 boot_phase: 0
 includes:
   - runtime/chart_service/live_catalog/include
 sources:
+  - runtime/chart_service/live_catalog_hooks.cpp
   - runtime/chart_service/live_catalog_json.cpp
   - runtime/chart_service/live_catalog_service.cpp
   - runtime/chart_service/live_catalog_module.cpp

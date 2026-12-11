@@ -1,5 +1,8 @@
 # six_characters_game_practice 的 Lua Mod 可行性报告
 
+> **归档说明**：本文档为历史规划/可行性研究记录，已归档至 `docs/archive/`；当前实现与接口请以根目录 `README.md`、`docs/` 及 `wiki/` 为准。
+
+
 评估日期为 2026-11-29。原项目基准为 `six_characters_game_practice` 的 `0a214f51`，以 `7.0.255c` 引擎的 fix4 与 ArcPrac 说明为功能范围。SDK 基准为 ArkModLoader `1.1.0-alpha` 的 `c12e984`。
 
 ## 结论
@@ -87,9 +90,9 @@
 | 原项目 `PRACTICE-README.txt`、`FULL-OFFLINE-PRACTICE-README.txt`、`FULL-OFFLINE-PRACTICE-FIX4-README.txt`、`ARCPRAC-README.txt` | 练习、打包、角色及原版验证范围 |
 | 原项目 `native/practice_bridge.cpp`、`native/practice_preview.h`、`native/practice_audio.cpp`、`java/low/moe/practice/Practice.java` | 帧级状态机、预览和重建、音频倍率、UI 交互 |
 | 原项目 `inspection/modifiers/path-i-report.txt`、`inspection/modifiers/path-iii-report.txt` | 原生下隐与转换的语义对照 |
-| [练习 Lua 示例](../examples/ark.practice/main.lua) · [导入 Lua 示例](../examples/ark.custom_importer/main.lua) · [历史挑战 Lua 回归样例](../tests/fixtures/mods/legacy_20261016/ark.special_challenge/main.lua) | 复用路径及已有 Lua 组合 |
-| [游玩 IDL](../sdk/idl/gameplay.yaml) · [谱面编译 IDL](../sdk/idl/chart_pipeline.yaml) · [音频 IDL](../sdk/idl/lua_services.yaml) | API、权限、线程和参数 |
-| [跳转和分段](../runtime/gameplay_service/gameplay_seek.cpp) · [时钟](../runtime/gameplay_service/gameplay_timing_service.cpp) · [热换谱](../runtime/gameplay_service/gameplay_chart.cpp) · [FMOD](../runtime/audio_service/fmod_audio_service.cpp) | 加载器实现与可确认的边界 |
-| [时间轴模块接线](../runtime/gameplay_service/timing_module.cpp) | A 前判定截止接在谱面编译后，隐藏接在渲染回调 |
-| [下隐实现](../runtime/chart_pipeline/chart_compilation_service.cpp) · [天地键转换实现](../runtime/chart_pipeline/chart_sky_geometry.cpp) · [现有 API 扩展规划](API_EXTENSION_PLAN.md) | 实现差异与扩展原则 |
-| [搭档 IDL](../sdk/idl/partners.yaml) · [搭档运行时](../extensions/partners/plugin.cpp) · [动态立绘](../extensions/live_art/plugin.cpp) | 角色资料注册、实际挂载、离线技能和原生显示覆盖范围 |
+| [练习 Lua 示例](../../examples/ark.practice/main.lua) · [导入 Lua 示例](../../examples/ark.custom_importer/main.lua) · [历史挑战 Lua 回归样例](../../tests/fixtures/mods/legacy_20261016/ark.special_challenge/main.lua) | 复用路径及已有 Lua 组合 |
+| [游玩 IDL](../../sdk/idl/gameplay.yaml) · [谱面编译 IDL](../../sdk/idl/chart_pipeline.yaml) · [音频 IDL](../../sdk/idl/lua_services.yaml) | API、权限、线程和参数 |
+| [跳转和分段](../../runtime/gameplay_service/gameplay_seek.cpp) · [时钟](../../runtime/gameplay_service/gameplay_timing_service.cpp) · [热换谱](../../runtime/gameplay_service/gameplay_chart.cpp) · [FMOD](../../runtime/audio_service/fmod_audio_service.cpp) | 加载器实现与可确认的边界 |
+| [时间轴模块接线](../../runtime/gameplay_service/timing_module.cpp) | A 前判定截止接在谱面编译后，隐藏接在渲染回调 |
+| [下隐实现](../../runtime/chart_pipeline/chart_compilation_service.cpp) · [天地键转换实现](../../runtime/chart_pipeline/chart_sky_geometry.cpp) · [现有 API 扩展规划](API_EXTENSION_PLAN.md) | 实现差异与扩展原则 |
+| [搭档 IDL](../../sdk/idl/partners.yaml) · [搭档运行时](../../extensions/partners/plugin.cpp) · [动态立绘](../../extensions/live_art/plugin.cpp) | 角色资料注册、实际挂载、离线技能和原生显示覆盖范围 |

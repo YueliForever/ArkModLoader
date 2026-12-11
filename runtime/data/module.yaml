@@ -3,6 +3,7 @@ schema_version: 1
 id: data
 kind: library
 layer: infra
+domain_tier: mechanism
 cmake_target: ark_data
 includes:
   - runtime/data/include

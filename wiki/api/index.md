@@ -1,15 +1,27 @@
 # 双端 SDK API 总览与约定
 
-ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.0 / C++20 头文件**与本 Wiki 文档。
+ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（29 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.1 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Beta 测试版说明（`2.7.1-beta`）
-以下统计反映仓库 `2.7.1-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+::: warning Beta 测试版说明（`2.8.0-beta`）
+以下统计反映仓库 `2.8.0-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
 - **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、767 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
-- **原生 C-ABI（`v2.0`）**：29 张接口表、493 个 C 函数、19 个枚举
+- **原生 C-ABI（`v2.1`，严格兼容 `v2.0`）**：30 张接口表、506 个 C 函数、20 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.8.0-beta C-ABI v2.1、三层领域治理、大服务拆分与非阻塞 UTF-8 VFS
+
+- **C-ABI v2.1 宿主原语与扩展清理**：新增 [`ArkHostJsonAPI`](/api/c-abi-host#arkhostjsonapi)（`ark:json` v1.0，12 个 RFC 8259 UTF-8 解析与字符串转义方法）与 [`ArkShadowVTableAPI`](/api/c-abi-host#arkshadowvtableapi) v1.1 `canonical_vtable_of()`；`ark.partners` / `ark.story` 全面迁移至规范虚表 API、`ark.updater` 清除内嵌私有 JSON 解析器并改用宿主 `ark:json`；各扩展按实际依赖精确声明 `abi_min`（`2.0` 或 `2.1`）。
+- **三层领域治理与核心解耦**：全部 36 份 `module.yaml` 引入 `domain_tier`（`mechanism` / `game_adaptation` / `composition`），废除机械性模块数上限与行数门禁；`RuntimeHost` 与 `wasm_host_imports` 经 `IUiTreePort` 解耦具体 `UiTreeService`；`LiveCatalogService` 拆分为 `CatalogTreeAdapter` + Hook 安装单元，`HotReloadManager` 拆分为事务引擎、签名验证器与内置包供给器。
+- **VFS 非阻塞 I/O 与全仓 UTF-8 路径**：`VirtualFileSystem` 引入极短持锁 `shared_mutex`（锁外执行全部磁盘探测）、独立场景映射锁、两代有界解析/目录缓存与 `dynamic_host_dir` 热目录标记；`core/` 与 `runtime/` 全量迁移至 `ark/core/fs_utf8.hpp`（`u8path` UTF-8 路径编解码），兼容含非 ASCII/CJK/Emoji 的跨平台路径。
+
+### 2.7.2–2.7.4-beta 跨端安全边界、Schema v3.1 与 HAL 加固
+
+- **Schema v3.1 网络环境与去硬编码（2.7.4）**：`BindingProfile` 新增可选 `network_environment` 元数据，`NetService` 按激活档案匹配官方 API 路径前缀并兼容未来 `8.x+`；`LiveCatalogService` 改由原包 `songs/packlist` 动态提取官方曲包保护集；Android 虚表原位原子写与 xOM 多 ELF 安全读、iOS `sizeofcmds` / `__ARK_TEXT` 校验及 `CrashBreadcrumb` 四态原子租约落地。
+- **沙盒预算与信任边界加固（2.7.3）**：Lua 宿主共享指令预算、Wasm 批量内存操作与局部变量数计量；内置管理器随加载器内嵌启动、冲突 ID 标记 `ReservedIdConflict`、VFS 系统字体独立作用域、逆依赖序卸载及全链路 HTTP/ZIP/APK 更新校验。
+- **ARM64 虚调用跳板与跨端稳定性（2.7.2）**：修复 ARM64 虚调用跳板 SIMD 寄存器保全与帧展开、Android/iOS 主线程桥接与 `SIGPIPE` 处理，以及 `--no-assets` 保留注入 Profile/Updater 配置。
 
 ### 2.7.1-beta 稳定性修复与打包增强
 
@@ -110,12 +122,12 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 | [剧情、世界、搭档、段位与回放](/api/lua-extensions) | `ark.story`, `ark.world`, `ark.partners`, `ark.modes`, `ark.replay` | 由独立第一方扩展提供的剧情/VN、离线 World、搭档技能、段位/修饰符与回放接口 |
 | [平台、网络、更新诊断、IPC 与管理器](/api/lua-system-net) | `ark.platform`, `ark.net`, `ark.diagnostics`, `ark.updater`, `ark.ipc`, `ark.manager` | Android/iOS 弹窗/表单/SAF/ZIP、沙箱 HTTP/下载/社区服路由、诊断日志与自更新、本地回环 IPC、管理器接口 |
 
-### 原生 C-ABI v2.0 & C++20 SDK
+### 原生 C-ABI v2.1 & C++20 SDK
 
 | 文档页面 | 涵盖内容 |
 | :--- | :--- |
-| [C-ABI v2.0 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
-| [宿主内核接口表 (11 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkCapabilitiesAPI` |
+| [C-ABI v2.1 与 C++20 指南](/api/c-abi-overview) | 三导出入口、`HostClient`、`import_api<T>`、RAII 订阅、`ArkValue` 封送与二进制事件解包 |
+| [宿主内核接口表 (12 表)](/api/c-abi-host) | `ArkHostAPI`、`ArkShadowVTableAPI`、`ArkDispatchAPI`、`ArkEventV2API`、`ArkHostVfsAPI`、`ArkHostLifecycleAPI`、`ArkHostHookAPI`、`ArkHostBindingAPI`、`ArkHostBindingMetaAPI`、`ArkHostLuaBridgeAPI`、`ArkHostJsonAPI`、`ArkCapabilitiesAPI` |
 | [运行时服务接口表 (11 表)](/api/c-abi-runtime) | `ArkGameplayAPI`、`ArkGeometryAPI`、`ArkChartPipelineAPI`、`ArkLiveCatalogAPI`、`ArkInputPipelineAPI`、`ArkUiTreeAPI`、`ArkGraphicsMediaAPI`、`ArkPlatformBridgeAPI`、`ArkI18nThemeAPI`、`ArkRuntimeServicesAPI`、`ArkNetAPI` |
 | [第一方扩展接口表 (7 表)](/api/c-abi-extensions) | `ArkLiveArtAPI`、`ArkPartnerSkillAPI`、`ArkStoryVnAPI`、`ArkModesAPI`、`ArkReplayAPI`、`ArkDiagnosticsAPI`、`ArkUpdaterAPI` |
 | [领域事件目录 (23 事件)](/api/events-catalog) | 全部跨 C++ / C ModBus / Lua 事件的频率、线程要求与数据结构 |
@@ -141,7 +153,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（28 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.7.1-beta"
+local ver = ark.get_version()         -- "2.8.0-beta"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

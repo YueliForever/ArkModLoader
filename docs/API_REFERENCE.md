@@ -4,15 +4,15 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.0` (frozen) — `29` versioned tables, `493` C functions
+- **C-ABI Version**: `v2.1` (frozen) — `30` versioned tables, `506` C functions
 - **Lua SDK**: `46` namespaces (including root `ark`), `767` functions (`682` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
 | Table | Header | ModBus ID | Version | Methods |
 |---|---|---|---|---:|
-| `ArkShadowVTableAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:shadow_vtable` | `1.0` | 3 |
-| `ArkHostAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `core` | `2.0` | 18 |
+| `ArkShadowVTableAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:shadow_vtable` | `1.1` | 4 |
+| `ArkHostAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `core` | `2.1` | 18 |
 | `ArkDispatchAPI` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:dispatch` | `1.0` | 3 |
 | `ArkEventV2API` | [`ark_api.h`](../sdk/c_api/ark_api.h) | `ark:event_v2` | `1.0` | 3 |
 | `ArkHostVfsAPI` | [`ark_host_vfs_api.h`](../sdk/c_api/ark_host_vfs_api.h) | `ark:vfs` | `1.2` | 11 |
@@ -21,6 +21,7 @@
 | `ArkHostBindingAPI` | [`ark_host_binding_api.h`](../sdk/c_api/ark_host_binding_api.h) | `ark:binding` | `1.1` | 8 |
 | `ArkHostBindingMetaAPI` | [`ark_host_binding_meta_api.h`](../sdk/c_api/ark_host_binding_meta_api.h) | `ark:binding_meta` | `1.0` | 2 |
 | `ArkHostLuaBridgeAPI` | [`ark_host_lua_bridge_api.h`](../sdk/c_api/ark_host_lua_bridge_api.h) | `ark:lua_bridge` | `1.0` | 19 |
+| `ArkHostJsonAPI` | [`ark_host_json_api.h`](../sdk/c_api/ark_host_json_api.h) | `ark:json` | `1.0` | 12 |
 | `ArkCapabilitiesAPI` | [`ark_capabilities_api.h`](../sdk/c_api/ark_capabilities_api.h) | `ark:capabilities` | `1.0` | 8 |
 | `ArkGameplayAPI` | [`ark_gameplay_api.h`](../sdk/c_api/ark_gameplay_api.h) | `ark:gameplay` | `1.6` | 32 |
 | `ArkGeometryAPI` | [`ark_geometry_api.h`](../sdk/c_api/ark_geometry_api.h) | `ark:geometry` | `1.0` | 16 |

@@ -6,6 +6,7 @@
 #include "ark_host_binding_api.h"
 #include "ark_host_binding_meta_api.h"
 #include "ark_host_hook_api.h"
+#include "ark_host_json_api.h"
 #include "ark_host_lifecycle_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_host_vfs_api.h"
@@ -33,6 +34,7 @@ public:
     [[nodiscard]] const ArkHostHookAPI& host_hook_api() const noexcept { return host_hook_api_; }
     [[nodiscard]] const ArkHostBindingAPI& host_binding_api() const noexcept { return host_binding_api_; }
     [[nodiscard]] const ArkHostLuaBridgeAPI& host_lua_bridge_api() const noexcept { return host_lua_bridge_api_; }
+    [[nodiscard]] const ArkHostJsonAPI& host_json_api() const noexcept { return host_json_api_; }
     [[nodiscard]] const ArkCapabilitiesAPI& capabilities_api() const noexcept { return capabilities_api_; }
 
 private:
@@ -43,6 +45,7 @@ private:
     ArkHostBindingAPI host_binding_api_{};
     ArkHostBindingMetaAPI host_binding_meta_api_{};
     ArkHostLuaBridgeAPI host_lua_bridge_api_{};
+    ArkHostJsonAPI host_json_api_{};
     ArkCapabilitiesAPI capabilities_api_{};
     ArkDispatchAPI dispatch_api_{};
     ArkEventV2API event_v2_api_{};

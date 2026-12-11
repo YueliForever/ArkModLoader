@@ -1,6 +1,7 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/vfs.hpp"
 #include "data/zip_archive.hpp"
 #include "sandbox_service/isolation_port.hpp"
@@ -34,10 +35,6 @@ int failed(lua_State* L, const char* message) {
     lua_pushnil(L);
     lua_pushstring(L, message);
     return 2;
-}
-
-fs::path utf8_path(std::string_view text) {
-    return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(text.data()), text.size()));
 }
 
 bool safe_import_path(std::string_view path) {
@@ -116,7 +113,7 @@ int lua_vfs_find_song_asset(lua_State* L) {
     const auto resolved = vfs->resolve("songs/" + std::string(song) + "/" + std::string(filename));
     std::error_code ec;
     if (!resolved || (resolved->owner_mod_id != owner && resolved->owner_mod_id != caller_mod_id(L)) ||
-        !fs::is_regular_file(utf8_path(resolved->host_path), ec)) {
+        !fs::is_regular_file(core::path_from_utf8(resolved->host_path), ec)) {
         return failed(L, "Song asset is not mounted");
     }
     lua_pushlstring(L, resolved->host_path.data(), resolved->host_path.size());
@@ -126,7 +123,7 @@ int lua_vfs_find_song_asset(lua_State* L) {
 int lua_vfs_read_song_text(lua_State* L) {
     const int results = lua_vfs_find_song_asset(L);
     if (results != 1) return results;
-    const fs::path path = utf8_path(arg_sv(L, -1));
+    const fs::path path = core::path_from_utf8(arg_sv(L, -1));
     std::error_code ec;
     const auto size = fs::is_regular_file(path, ec) ? fs::file_size(path, ec) : 0;
     if (ec || size == 0 || size > 2 * 1024 * 1024) return failed(L, "Invalid or oversized text asset");

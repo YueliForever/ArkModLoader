@@ -8,6 +8,7 @@
 
 #include "ark/core/binding_profile.hpp"
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "data/zip_archive.hpp"
 
@@ -192,7 +193,7 @@ bool write_bytes_atomic(const fs::path& dst, const std::string& bytes, std::stri
         if (out_err) *out_err = "Failed to create profile destination directory: " + ec.message();
         return false;
     }
-    const fs::path tmp = dst.parent_path() / (dst.filename().string() + ".tmp");
+    const fs::path tmp = dst.parent_path() / core::path_from_utf8(core::path_to_utf8(dst.filename()) + ".tmp");
     {
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
         if (!ofs.is_open()) {
@@ -336,7 +337,7 @@ bool AmodTrustStore::is_revoked(std::string_view key_id, std::string_view public
 }
 
 bool AmodPackageVerifier::has_amod_extension(const fs::path& path) noexcept {
-    return to_lower_ascii(path.extension().string()) == ".amod";
+    return to_lower_ascii(core::path_to_utf8(path.extension())) == ".amod";
 }
 
 AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_path,
@@ -346,7 +347,7 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
     AmodVerificationResult res;
     std::error_code ec;
     if (!fs::is_regular_file(amod_path, ec)) {
-        res.error = "Package file does not exist: " + amod_path.generic_string();
+        res.error = "Package file does not exist: " + core::path_to_generic_utf8(amod_path);
         return res;
     }
 
@@ -366,7 +367,7 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
         zopts.max_entry_bytes = opts.max_archive_bytes;
         zopts.max_total_bytes = opts.max_archive_bytes;
     }
-    const auto zres = SecureZipExtractor::extract(amod_path.string(), staging_dir.string(), zopts);
+    const auto zres = SecureZipExtractor::extract(core::path_to_utf8(amod_path), core::path_to_utf8(staging_dir), zopts);
     if (!zres.ok) {
         cleanup_staging();
         res.error = "Archive extraction failed: " + zres.error;
@@ -547,7 +548,7 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
     for (const auto& entry : fs::recursive_directory_iterator(staging_dir, ec)) {
         if (ec) break;
         if (!entry.is_regular_file(ec)) continue;
-        const std::string rel = fs::relative(entry.path(), staging_dir, ec).generic_string();
+        const std::string rel = core::path_to_generic_utf8(fs::relative(entry.path(), staging_dir, ec));
         if (rel == "AMOD-META/package.json" || rel == "AMOD-META/signature.json") continue;
         if (rel.starts_with("AMOD-META/")) {
             cleanup_staging();
@@ -567,7 +568,7 @@ AmodVerificationResult AmodPackageVerifier::verify_package(const fs::path& amod_
             return res;
         }
         std::string hash_err;
-        const auto sha = core::crypto::sha256_file(entry.path().string(), &hash_err);
+        const auto sha = core::crypto::sha256_file(core::path_to_utf8(entry.path()), &hash_err);
         if (!sha || *sha != it->second.sha256) {
             cleanup_staging();
             res.error = "Payload SHA-256 digest mismatch: " + rel;
@@ -799,7 +800,7 @@ AmodProfileInstallResult AmodProfileInstaller::install_profile_package(
     out.arch = target.arch;
     out.build_id = target.build_id;
     out.game_version = target.game_version;
-    out.installed_path = dst.generic_string();
+    out.installed_path = core::path_to_generic_utf8(dst);
     out.publisher = vres.publisher;
     out.key_id = vres.key_id;
     return out;

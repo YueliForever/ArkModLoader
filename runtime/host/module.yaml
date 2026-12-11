@@ -3,6 +3,7 @@ schema_version: 1
 id: kernel
 kind: library
 layer: composition
+domain_tier: composition
 cmake_target: ark_kernel
 includes:
   - runtime/host/include

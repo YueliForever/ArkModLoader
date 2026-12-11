@@ -6,6 +6,8 @@
 #include <fstream>
 #include <unordered_set>
 
+#include "ark/core/fs_utf8.hpp"
+
 namespace ark::runtime {
 
 namespace {
@@ -281,7 +283,7 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path out_dir = fs::path(cache_dir_) / "vfs_merged" / "songs";
+    fs::path out_dir = core::path_from_utf8(cache_dir_) / "vfs_merged" / "songs";
     fs::create_directories(out_dir, ec);
     if (ec) {
         res.error = "Failed to create cache dir: " + ec.message();
@@ -299,8 +301,9 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
     }
 
     vfs_.unmount_mod(kChartServiceVfsModId);
-    vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/songlist", songlist_path.generic_string());
-    res.merged_songlist_path = songlist_path.generic_string();
+    const std::string songlist_utf8 = core::path_to_generic_utf8(songlist_path);
+    vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/songlist", songlist_utf8);
+    res.merged_songlist_path = songlist_utf8;
     res.merged_songs = extra_songs.size();
 
     if (merged_packs) {
@@ -311,8 +314,9 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
             return res;
         }
         ofs.write(merged_packs->data(), static_cast<std::streamsize>(merged_packs->size()));
-        vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/packlist", packlist_path.generic_string());
-        res.merged_packlist_path = packlist_path.generic_string();
+        const std::string packlist_utf8 = core::path_to_generic_utf8(packlist_path);
+        vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/packlist", packlist_utf8);
+        res.merged_packlist_path = packlist_utf8;
         res.merged_packs = extra_packs.size();
     }
 

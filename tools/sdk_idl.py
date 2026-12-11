@@ -129,10 +129,25 @@ DOMAIN_PLAN: List[Dict[str, Any]] = [
         "stability": "stable",
     },
     {
+        "domain": "host_binding_meta",
+        "summary": "Read-only binding class and static bridge metadata (ark:binding_meta)",
+        "c_header": "ark_host_binding_meta_api.h",
+        "lua_namespaces": [],
+        "stability": "stable",
+    },
+    {
         "domain": "host_lua_bridge",
         "summary": "Layered Host Native-to-Lua Marshalling Bridge Service (ark:lua_bridge)",
         "c_header": "ark_host_lua_bridge_api.h",
         "lua_namespaces": [],
+        "stability": "stable",
+    },
+    {
+        "domain": "host_json",
+        "summary": "Layered Host RFC 8259 UTF-8 JSON Parser & String Escaper Service (ark:json)",
+        "c_header": "ark_host_json_api.h",
+        "lua_namespaces": [],
+        "parity_lua_namespaces": ["json"],
         "stability": "stable",
     },
     {

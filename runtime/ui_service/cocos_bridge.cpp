@@ -9,6 +9,7 @@
 #include <fstream>
 #include <unordered_set>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/shadow_vtable_manager.hpp"
 #include "cocos312/game_string.hpp"
@@ -340,10 +341,10 @@ size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::stri
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::path index_path = fs::path(asset_root) / std::string(mod_id) / "atlases" / "spritesheets.json";
+    fs::path index_path = core::path_from_utf8(asset_root) / core::path_from_utf8(mod_id) / "atlases" / "spritesheets.json";
     if (!fs::is_regular_file(index_path, ec)) {
         ec.clear();
-        index_path = fs::path(asset_root) / "atlases" / "spritesheets.json";
+        index_path = core::path_from_utf8(asset_root) / "atlases" / "spritesheets.json";
         if (!fs::is_regular_file(index_path, ec)) return 0;
     }
     const auto fsize = fs::file_size(index_path, ec);
@@ -2483,7 +2484,7 @@ uint64_t CocosBridge::estimate_texture_bytes(float width, float height, std::str
     // Lightweight PNG IHDR dimension probe when a real host file path is supplied.
     if (!path.empty()) {
         std::error_code ec;
-        const std::filesystem::path p{std::string(path)};
+        const std::filesystem::path p = core::path_from_utf8(path);
         if (std::filesystem::is_regular_file(p, ec)) {
             std::ifstream ifs(p, std::ios::binary);
             uint8_t hdr[24]{};

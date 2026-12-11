@@ -11,13 +11,13 @@ namespace ark::runtime {
 class CocosBridge;
 class IAudioPort;
 class IModStoragePort;
+class IUiTreePort;
 class LayoutEngine;
-class UiTreeService;
 
 struct WasmImportServices {
     core::VirtualFileSystem* vfs = nullptr;
     CocosBridge* ui = nullptr;
-    UiTreeService* tree = nullptr;
+    IUiTreePort* tree = nullptr;
     LayoutEngine* layout = nullptr;
     IAudioPort* audio = nullptr;
     IModStoragePort* storage = nullptr;

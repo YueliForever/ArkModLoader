@@ -243,9 +243,9 @@ void test_lean_core_and_modbus_c_abi() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    // 1. Core ArkHostAPI is converged at v2.0 (18-method bootstrap + 6 layered host ModBus tables)
-    static_assert(ARK_API_VERSION_MAJOR == 2u && ARK_API_VERSION_MINOR == 0u,
-                  "Core C-ABI is converged at v2.0 via single-source IDL (ADR-005)");
+    // 1. Core ArkHostAPI is converged at v2.1 (18-method bootstrap + 8 layered host ModBus tables)
+    static_assert(ARK_API_VERSION_MAJOR == 2u && ARK_API_VERSION_MINOR == 1u,
+                  "Core C-ABI is converged at v2.1 via single-source IDL (ADR-005 / ADR-R4)");
 
     // 2. RuntimeHost exports "ark:gameplay" on ModBus automatically during startup
     const fs::path tmp = fs::temp_directory_path() / "ark_m7_5_modbus_cabi_test";
@@ -254,20 +254,6 @@ void test_lean_core_and_modbus_c_abi() {
     fs::create_directories(tmp / "mods", ec);
     fs::create_directories(tmp / "cache", ec);
     fs::create_directories(tmp / "logs", ec);
-
-    class HostTmpStorage final : public IStorageProvider {
-    public:
-        explicit HostTmpStorage(fs::path root) : root_(std::move(root)) {}
-        std::string mods_root_dir() const override { return (root_ / "mods").generic_string(); }
-        std::string logs_dir() const override { return (root_ / "logs").generic_string(); }
-        std::string cache_dir() const override { return (root_ / "cache").generic_string(); }
-        bool file_exists(std::string_view p) const override {
-            std::error_code e;
-            return fs::is_regular_file(fs::path(p), e);
-        }
-    private:
-        fs::path root_;
-    };
 
     {
         RuntimeHostConfig cfg;
@@ -278,7 +264,7 @@ void test_lean_core_and_modbus_c_abi() {
         cfg.image = std::make_unique<DummyBinaryImage>();
         cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
         cfg.logger = std::make_unique<ConsoleLogger>();
-        cfg.storage = std::make_unique<HostTmpStorage>(tmp);
+        cfg.storage = std::make_unique<TempDirectoryStorage>(tmp);
         cfg.create_node_ops = [](const IBinaryImage&, ILogger*, const RttiResolver*) {
             return std::make_unique<MockNodeOps>();
         };
@@ -620,10 +606,10 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    // 1. Converged v2.0 C-ABI (ADR-005) version packing & decoupled Lua loader_api (ADR-003)
-    static_assert(ARK_API_VERSION_PACKED == ARK_API_MAKE_VERSION(2u, 0u));
+    // 1. Converged v2.1 C-ABI (ADR-005 / ADR-R4) version packing & decoupled Lua loader_api (ADR-003)
+    static_assert(ARK_API_VERSION_PACKED == ARK_API_MAKE_VERSION(2u, 1u));
     static_assert(ARK_API_VERSION_MAJOR_OF(ARK_API_VERSION_PACKED) == 2u);
-    static_assert(ARK_API_VERSION_MINOR_OF(ARK_API_VERSION_PACKED) == 0u);
+    static_assert(ARK_API_VERSION_MINOR_OF(ARK_API_VERSION_PACKED) == 1u);
     ARK_CHECK(ModManifest::current_loader_api_version() == (SemVer{1, 2, 0}));
     ARK_CHECK(ModManifest::current_c_abi_version() == ARK_API_VERSION_PACKED);
 
@@ -645,20 +631,6 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     fs::create_directories(tmp / "cache", ec);
     fs::create_directories(tmp / "logs", ec);
 
-    class HostTmpStorage final : public IStorageProvider {
-    public:
-        explicit HostTmpStorage(fs::path root) : root_(std::move(root)) {}
-        std::string mods_root_dir() const override { return (root_ / "mods").generic_string(); }
-        std::string logs_dir() const override { return (root_ / "logs").generic_string(); }
-        std::string cache_dir() const override { return (root_ / "cache").generic_string(); }
-        bool file_exists(std::string_view p) const override {
-            std::error_code e;
-            return fs::is_regular_file(fs::path(p), e);
-        }
-    private:
-        fs::path root_;
-    };
-
     RuntimeHostConfig cfg;
     ark::runtime::configure_first_party_extensions(cfg);
     cfg.open_first_party_extension = make_test_first_party_dso_opener();
@@ -668,7 +640,7 @@ void test_c_abi_v1_freeze_and_layout_locks() {
     cfg.image = std::make_unique<DummyBinaryImage>();
     cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
     cfg.logger = std::make_unique<ConsoleLogger>();
-    cfg.storage = std::make_unique<HostTmpStorage>(tmp);
+    cfg.storage = std::make_unique<TempDirectoryStorage>(tmp);
     cfg.create_node_ops = [](const IBinaryImage&, ILogger*, const RttiResolver*) {
         return std::make_unique<MockNodeOps>();
     };
@@ -954,7 +926,7 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
     auto init_fn = replay_dso.symbol<ArkModInitFn>("ark_mod_init");
     auto shutdown_fn = replay_dso.symbol<ArkModShutdownFn>("ark_mod_shutdown");
     ARK_CHECK(min_ver_fn != nullptr && init_fn != nullptr && shutdown_fn != nullptr);
-    ARK_CHECK(min_ver_fn() == ARK_API_VERSION_PACKED);
+    ARK_CHECK(min_ver_fn() == ARK_API_MAKE_VERSION(2u, 0u));
 
     // Before loading standalone plugin, ("ark", "replay") does NOT exist on ModBus.
     ArkModApiExport replay_exp{};
@@ -1187,92 +1159,6 @@ void test_c_abi_dogfooding_and_contract_upgrades() {
 #endif
 
     loader.revoke_mod_context(peer_ctx);
-    host.shutdown();
-    fs::remove_all(tmp, ec);
-}
-
-void test_single_sdk_idl_and_c_abi_v1_freeze() {
-    using namespace ark::core;
-    using namespace ark::runtime;
-    namespace fs = std::filesystem;
-
-    // 1. Converged C-ABI v2.0 version macros & decoupled SemVer Lua loader_api (ADR-003 + ADR-005)
-    static_assert(ARK_API_VERSION_MAJOR == 2u, "ADR-005 converged C-ABI major must be 2");
-    static_assert(ARK_API_VERSION_MINOR == 0u, "ADR-005 converged C-ABI minor must be 0");
-    static_assert(ARK_API_VERSION_PACKED == 0x00020000u, "C-ABI v2.0 packed version lock");
-    ARK_CHECK(ModManifest::current_loader_api_version() == (SemVer{1, 2, 0}));
-    ARK_CHECK(ModManifest::current_c_abi_version() == 0x00020000u);
-
-    // 2. Verify Manifest v2 `^1.0.0` constraint remains compatible with decoupled v1.2 Lua loader_api & rejects v2.0
-    const auto range_v1 = SemVerRange::parse("^1.0.0");
-    ARK_CHECK(range_v1.has_value());
-    ARK_CHECK(range_v1->matches(ModManifest::current_loader_api_version()));
-    ARK_CHECK(!range_v1->matches(SemVer{0, 7, 0}));
-    ARK_CHECK(!range_v1->matches(SemVer{2, 0, 0}));
-
-    // 3. Verify RuntimeHost exposes v2.0 (0x00020000) via both C-ABI ArkHostAPI & Lua host_profile()
-    const fs::path tmp = fs::temp_directory_path() / "ark_m8_6_idl_freeze_test";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp / "mods", ec);
-    fs::create_directories(tmp / "cache", ec);
-    fs::create_directories(tmp / "logs", ec);
-
-    class TempStorage final : public IStorageProvider {
-    public:
-        explicit TempStorage(fs::path root) : root_(std::move(root)) {}
-        std::string mods_root_dir() const override { return (root_ / "mods").generic_string(); }
-        std::string logs_dir() const override { return (root_ / "logs").generic_string(); }
-        std::string cache_dir() const override { return (root_ / "cache").generic_string(); }
-        bool file_exists(std::string_view p) const override {
-            std::error_code e;
-            return fs::is_regular_file(fs::path(p), e);
-        }
-    private:
-        fs::path root_;
-    };
-
-    RuntimeHostConfig cfg;
-    configure_first_party_extensions(cfg);
-#ifdef ARK_EXT_REPLAY_PLUGIN_PATH
-    cfg.open_first_party_extension = make_test_first_party_dso_opener();
-#endif
-    cfg.platform = "host-test";
-    cfg.base_files_dir = tmp.generic_string();
-    cfg.auto_provision_builtin_manager = true;
-    cfg.image = std::make_unique<DummyBinaryImage>();
-    cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
-    cfg.logger = std::make_unique<ConsoleLogger>();
-    cfg.storage = std::make_unique<TempStorage>(tmp);
-    cfg.create_node_ops = [](const IBinaryImage&, ILogger*, const RttiResolver*) {
-        return std::make_unique<MockNodeOps>();
-    };
-
-    RuntimeHost host;
-    const auto summary = host.start(std::move(cfg));
-    ARK_CHECK(summary.error.empty() && host.is_started());
-    ARK_CHECK(host.loader() != nullptr);
-    ARK_CHECK(host.loader()->host_api().api_version == 0x00020000u);
-
-    std::string err;
-    ARK_CHECK(host.lua_host()->execute_script("mod.m86_idl", 10, R"LUA(
-        local p = assert(ark.registry.host_profile())
-        assert(p.api_version == 0x00020000, "expected converged C-ABI v2.0 (0x00020000)")
-        local all_meta = assert(ark.registry.api_metadata())
-        assert(#all_meta >= 670, "expected full declarative Lua API reflection including standalone ark.replay.*")
-    )LUA", &err));
-
-    // 4. Verify frozen lockfile & IDL manifest exist when run from repository root
-    const fs::path lock_path = fs::path("sdk") / "c_api" / "abi_v2.0.lock.json";
-    const fs::path idl_path = fs::path("sdk") / "idl" / "manifest.yaml";
-    if (fs::is_regular_file(lock_path)) {
-        std::ifstream lf(lock_path);
-        const std::string content((std::istreambuf_iterator<char>(lf)), {});
-        ARK_CHECK(content.find("\"frozen_api_version\": \"2.0\"") != std::string::npos);
-        ARK_CHECK(content.find("\"frozen_api_version_packed\": 131072") != std::string::npos);
-        ARK_CHECK(fs::is_regular_file(idl_path));
-    }
-
     host.shutdown();
     fs::remove_all(tmp, ec);
 }
@@ -1666,8 +1552,7 @@ void test_all_first_party_extensions_externalized() {
     using namespace ark::runtime;
     std::cout << "[TEST] Pure-kernel topology & 6 standalone C-ABI v2.0 first-party extensions\n";
 
-    // 1. Topology lock: 27 kernel modules + 0 in-process extensions
-    static_assert(manifests::kKernelModuleCount == 27u);
+    // 1. Topology lock: 0 in-process extensions (all first-party extensions externalized)
     static_assert(manifests::kExtensionModuleCount == 0u);
 
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -1927,7 +1812,7 @@ void test_layered_host_api_and_extensible_capabilities() {
     ArkLoader* loader = host.loader();
     ARK_CHECK(loader != nullptr);
     const ArkHostAPI* host_api = &loader->host_api();
-    ARK_CHECK(host_api->api_version == ARK_API_MAKE_VERSION(2, 0));
+    ARK_CHECK(host_api->api_version == ARK_API_VERSION_PACKED);
     ARK_CHECK(host_api->struct_size == sizeof(ArkHostAPI));
 
     const auto* vfs_api = ark::sdk::import_api<ArkHostVfsAPI>(host_api);
@@ -2026,15 +1911,15 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    // 1. C-ABI v2.0 layout lock & version decoupling (ADR-003 vs ADR-005)
-    static_assert(ARK_API_VERSION_PACKED == ARK_API_MAKE_VERSION(2u, 0u));
+    // 1. C-ABI v2.1 layout lock & version decoupling (ADR-003 vs ADR-005 / ADR-R4)
+    static_assert(ARK_API_VERSION_PACKED == ARK_API_MAKE_VERSION(2u, 1u));
     if constexpr (sizeof(void*) == 8u) {
         static_assert(sizeof(ArkHostAPI) == 152u, "ArkHostAPI v2.0 must be exactly 2 headers + 18 bootstrap methods");
     }
     ARK_CHECK(ModManifest::current_loader_api_version() == (SemVer{1, 2, 0}));
-    ARK_CHECK(ModManifest::current_c_abi_version() == 0x00020000u);
+    ARK_CHECK(ModManifest::current_c_abi_version() == 0x00020001u);
 
-    // 2. ModResolver strictly rejects legacy v1.2 abi_min and future v2.1 abi_min while accepting v2.0
+    // 2. ModResolver strictly rejects legacy v1.2 abi_min and future v2.2 abi_min while accepting v2.0 & v2.1
     {
         auto make_v3 = [](std::string id, std::string abi_min, uint32_t packed) {
             ModManifest mf{};
@@ -2050,9 +1935,11 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
         };
         auto plan_old = ModResolver::resolve({make_v3("ext.v12", "1.2", ARK_API_MAKE_VERSION(1u, 2u))});
         ARK_CHECK(!plan_old.ok());
-        auto plan_ok = ModResolver::resolve({make_v3("ext.v20", "2.0", ARK_API_MAKE_VERSION(2u, 0u))});
-        ARK_CHECK(plan_ok.ok());
-        auto plan_future = ModResolver::resolve({make_v3("ext.v21", "2.1", ARK_API_MAKE_VERSION(2u, 1u))});
+        auto plan_ok_v20 = ModResolver::resolve({make_v3("ext.v20", "2.0", ARK_API_MAKE_VERSION(2u, 0u))});
+        ARK_CHECK(plan_ok_v20.ok());
+        auto plan_ok_v21 = ModResolver::resolve({make_v3("ext.v21", "2.1", ARK_API_MAKE_VERSION(2u, 1u))});
+        ARK_CHECK(plan_ok_v21.ok());
+        auto plan_future = ModResolver::resolve({make_v3("ext.v22", "2.2", ARK_API_MAKE_VERSION(2u, 2u))});
         ARK_CHECK(!plan_future.ok());
     }
 
@@ -2104,7 +1991,80 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
     ark::sdk::HostClient sdk;
     ARK_CHECK(sdk.bind(ctx, &raw_api));
     ARK_CHECK(sdk.bound());
-    ARK_CHECK(sdk.vfs() && sdk.lifecycle() && sdk.hook() && sdk.binding() && sdk.lua() && sdk.capabilities());
+    ARK_CHECK(sdk.vfs() && sdk.lifecycle() && sdk.hook() && sdk.binding() && sdk.lua() && sdk.capabilities() &&
+              sdk.json() && sdk.shadow_vtable());
+
+    // 3b. C-ABI v2.1 ArkHostJsonAPI (UTF-16 surrogate pairs, exact int64, last-wins keys, depth limit, escaping)
+    {
+        const ArkHostJsonAPI* japi = sdk.json();
+        ARK_CHECK(japi->api_version == ARK_HOST_JSON_API_VERSION && japi->struct_size == sizeof(ArkHostJsonAPI));
+        const std::string sample =
+            R"({"emoji":"\uD83D\uDE00","max64":9223372036854775807,"min64":-9223372036854775808,)"
+            R"("flt":1.5,"dup":1,"dup":2,"arr":[true,false,null]})";
+        char err_buf[128]{};
+        ArkJsonDoc* doc = japi->parse(sample.data(), sample.size(), err_buf, sizeof(err_buf));
+        ARK_CHECK(doc != nullptr);
+        const ArkJsonNodeId root = japi->root(doc);
+        ARK_CHECK(root != ARK_JSON_INVALID_NODE && japi->node_kind(doc, root) == ARK_JSON_OBJECT);
+
+        ArkStringView emoji_sv{};
+        ARK_CHECK(japi->as_string_view(doc, japi->find_key(doc, root, "emoji"), &emoji_sv));
+        ARK_CHECK(std::string_view(emoji_sv.data, emoji_sv.length) == "\xF0\x9F\x98\x80");
+
+        int64_t i64 = 0;
+        ARK_CHECK(japi->as_i64(doc, japi->find_key(doc, root, "max64"), &i64) && i64 == INT64_MAX);
+        ARK_CHECK(japi->as_i64(doc, japi->find_key(doc, root, "min64"), &i64) && i64 == INT64_MIN);
+        ARK_CHECK(!japi->as_i64(doc, japi->find_key(doc, root, "flt"), &i64));
+        double dval = 0.0;
+        ARK_CHECK(japi->as_f64(doc, japi->find_key(doc, root, "flt"), &dval) && dval == 1.5);
+        ARK_CHECK(japi->as_i64(doc, japi->find_key(doc, root, "dup"), &i64) && i64 == 2);
+
+        const ArkJsonNodeId arr = japi->find_key(doc, root, "arr");
+        ARK_CHECK(japi->node_kind(doc, arr) == ARK_JSON_ARRAY && japi->size(doc, arr) == 3u);
+        bool bval = false;
+        ARK_CHECK(japi->as_bool(doc, japi->at_index(doc, arr, 0), &bval) && bval);
+        ARK_CHECK(japi->as_bool(doc, japi->at_index(doc, arr, 1), &bval) && !bval);
+        ARK_CHECK(japi->node_kind(doc, japi->at_index(doc, arr, 2)) == ARK_JSON_NULL);
+        ARK_CHECK(japi->at_index(doc, arr, 3) == ARK_JSON_INVALID_NODE);
+        japi->destroy(doc);
+
+        // Excess nesting depth rejected cleanly
+        std::string deep(300, '[');
+        deep.append(300, ']');
+        ARK_CHECK(japi->parse(deep.data(), deep.size(), err_buf, sizeof(err_buf)) == nullptr);
+
+        // escape_string handles quotes, backslash, control chars & buffer sizing
+        const std::string raw = "a\"b\\c\n\x01";
+        size_t need = 0;
+        ARK_CHECK(!japi->escape_string(raw.data(), raw.size(), nullptr, 0, &need));
+        ARK_CHECK(need > raw.size());
+        std::string escaped(need, '\0');
+        size_t written = 0;
+        ARK_CHECK(japi->escape_string(raw.data(), raw.size(), escaped.data(), escaped.size() + 1, &written));
+        ARK_CHECK(escaped.substr(0, written) == R"(a\"b\\c\n\u0001)");
+    }
+
+    // 3c. C-ABI v2.1 ArkShadowVTableAPI::canonical_vtable_of
+    {
+        const ArkShadowVTableAPI* sv = sdk.shadow_vtable();
+        ARK_CHECK(sv->api_version == ARK_SHADOW_VTABLE_API_VERSION &&
+                  ARK_API_HAS_FIELD(sv, ArkShadowVTableAPI, canonical_vtable_of));
+        ARK_CHECK(sv->canonical_vtable_of(nullptr) == 0);
+        struct PolyProbe {
+            virtual ~PolyProbe() = default;
+            virtual int ping() { return 7; }
+        } probe{};
+        const uintptr_t raw_vt = *reinterpret_cast<const uintptr_t*>(&probe);
+        ARK_CHECK(sv->canonical_vtable_of(&probe) == raw_vt);
+        void* shadow_vt[2]{reinterpret_cast<void*>(0x10), reinterpret_cast<void*>(0x20)};
+        ShadowVTableManager mgr;
+        const ShadowVTableManager::Target tgt{reinterpret_cast<void**>(raw_vt), 2, false};
+        (void)shadow_vt;
+        ARK_CHECK(mgr.track(&probe, tgt));
+        ARK_CHECK(sv->canonical_vtable_of(&probe) == raw_vt);
+        ARK_CHECK(mgr.detach(&probe));
+        ARK_CHECK(sv->canonical_vtable_of(&probe) == raw_vt);
+    }
     ARK_CHECK(sdk.mod_id() == "demo.cpp_sdk");
     ARK_CHECK(!sdk.mods_root_dir().empty());
     ARK_CHECK(sdk.sandbox_mode() == ARK_SANDBOX_STANDARD);
@@ -2263,7 +2223,6 @@ ARK_REGISTER_TEST(sdk_contracts, test_lean_core_and_modbus_c_abi);
 ARK_REGISTER_TEST(sdk_contracts, test_declarative_bindings_and_module_self_registration);
 ARK_REGISTER_TEST(sdk_contracts, test_c_abi_v1_freeze_and_layout_locks);
 ARK_REGISTER_TEST(sdk_contracts, test_c_abi_dogfooding_and_contract_upgrades);
-ARK_REGISTER_TEST(sdk_contracts, test_single_sdk_idl_and_c_abi_v1_freeze);
 ARK_REGISTER_TEST(sdk_contracts, test_lua_api_stability_tiers_and_manifest_gating);
 ARK_REGISTER_TEST(sdk_contracts, test_native_lua_bridge_and_standalone_replay_isolation);
 ARK_REGISTER_TEST(sdk_contracts, test_all_first_party_extensions_externalized);

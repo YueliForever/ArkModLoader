@@ -636,10 +636,16 @@ def run_self_test() -> int:
     mut_host_grow["headers"]["ark_api.h"]["structs"]["ArkHostAPI"]["fields"].append(
         {"name": "forbidden_new_host_fn", "type": "bool (*)(void)"}
     )
-    mut_host_grow["headers"]["ark_api.h"]["macros"]["ARK_API_VERSION_MINOR"] = {"raw": "1u", "value": 1}
+    cur_minor = snap["headers"]["ark_api.h"]["macros"]["ARK_API_VERSION_MINOR"]["value"]
+    next_minor = cur_minor + 1
+    next_packed = (2 << 16) | (next_minor & 0xFFFF)
+    mut_host_grow["headers"]["ark_api.h"]["macros"]["ARK_API_VERSION_MINOR"] = {
+        "raw": f"{next_minor}u",
+        "value": next_minor,
+    }
     mut_host_grow["headers"]["ark_api.h"]["macros"]["ARK_API_VERSION_PACKED"] = {
-        "raw": "0x00020001u",
-        "value": 0x00020001,
+        "raw": f"0x{next_packed:08x}u",
+        "value": next_packed,
     }
     host_errs = compare_snapshots(snap, mut_host_grow)
     assert any("ADR-005" in e for e in host_errs), "ADR-005 must reject growing ArkHostAPI past v2.0"

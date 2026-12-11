@@ -6,6 +6,26 @@
 
 ---
 
+## [2.8.0-beta] — 2026-12-11
+
+### C-ABI v2.1 宿主原语与第一方扩展清理
+- 新增宿主统一 JSON 解析器接口表 `ArkHostJsonAPI`（`ark:json` v1.0，12 个 RFC 8259 UTF-8 解析、arena 查询与字符串转义方法，配合 `ark/core/json.hpp` 精确 `int64_t` 解析）与 `ArkShadowVTableAPI` v1.1 `canonical_vtable_of()`；C-ABI 升级至 `v2.1`（30 张接口表 / 506 个 C 函数 / 20 个枚举，严格向后兼容 `abi_v2.0.lock.json`）。
+- `extensions/partners` 与 `extensions/story` 迁移至 `canonical_vtable_of()`（彻底移除跨 DSO 裸 `vptr[-1]` 读取）；`extensions/updater` 删除内嵌 `MiniJson`/`MiniJsonParser` 私有实现并统一复用宿主 `ark:json`；全部 8 个第一方扩展及测试夹具按实际 ABI 需求精确对齐 `mod.json` `abi_min` 与 `ark_mod_min_api_version()`（`partners`/`story`/`updater` 为 `2.1`，其余保持 `2.0`）。
+
+### 三层领域治理、大服务拆分与冗余审计/测试精简
+- `schemas/runtime_module.schema.json`、`tools/gen_module_topology.py` 与全部 36 份 `runtime/**/module.yaml` 接入三层 `domain_tier`（`mechanism` / `game_adaptation` / `composition`）依赖治理，校验 `mechanism` 层不依赖 `ark_arcaea_bindings`，并清理 `registry_service` / `platform_bridge` 残留死依赖。
+- 解耦 `RuntimeHost` 与 `wasm_host_imports` 对具体 `UiTreeService` 的直接依赖，统一经由 `IUiTreePort` 交互。
+- 拆分巨石服务：`LiveCatalogService` 拆出 `bindings/game/catalog_tree_adapter.{hpp,cpp}` 与 `runtime/chart_service/live_catalog_hooks.cpp`；`HotReloadManager` 拆出 `install_transaction_engine.cpp`、`mod_trust_verifier.cpp` 与 `system_bundle_provisioner.cpp`。
+- 清理 `tools/audit_sdk_static.py` 中机械性的模块数/行数上限与伪操作码正则，替换为高信号架构门禁（禁止 `extensions/` 裸 `vptr[-1]` 读取、全仓单一 JSON 解析器约束与 `RuntimeHost`/`UiTreeService` 解耦约束）；移除冗余重复的 C++ 测试用例与重复临时目录脚手架；移除无用 `.github/workflows/ci.yml`。
+
+### VFS 非阻塞 I/O、两代缓存与全仓 UTF-8 路径
+- 重构 `VirtualFileSystem`：以极短持锁 `shared_mutex` 仅在内存中收集挂载候选，将全部宿主文件系统探测（`directory_iterator` / `file_exists`）移至锁外执行；场景挂载拆分独立锁与代次计数；引入两代有界解析缓存（8,192 轮转）与目录索引缓存（2,048 轮转）、目录命中零二次 `stat` 以及 `VfsMountOptions::dynamic_host_dir`（已接入 `LiveCatalogService` 热导入目录）。
+- 新增 `core/include/ark/core/fs_utf8.hpp`（`path_from_utf8` / `path_to_utf8` / `path_to_generic_utf8`），将 `core/` 与 `runtime/` 全部窄字符串路径构造与转换迁移至 UTF-8 安全接口并清理 3 处重复私有实现，补充 CJK + Emoji UTF-8 路径往返与高并发 VFS 读写压力测试。
+
+### 文档与 Wiki 同步
+- 同步全部 Wiki 页面（`wiki/api/*`、`wiki/guide/*`、`wiki/.vitepress/config.mts`、`wiki/index.md`）与 `README.md` 至 `2.8.0-beta` / C-ABI `v2.1` / Schema `v3.1`。
+- 将早期历史规划与可行性研究文档归档至 `docs/archive/`，并将本地代码审查与交接文档移出版本库追踪并纳入 `.gitignore`。
+
 ## [2.7.4-beta]
 
 - `BindingProfile` Schema v3.1 新增可选 `network_environment` 元数据（官方 API/Auth 源、精确路径前缀与版本标签），同步写入 5 份内置绑定档案。`NetService` 直接消费激活档案并支持未来 `8.x+` 版本，移除 Build-ID 与固定路径硬编码及无差别 `/词/数字` 截断。
@@ -24,7 +44,7 @@
 - 修复 ARM64 虚调用跳板的 SIMD 参数保全和帧展开。C-ABI `ArkVCallFrame` 仍为 184 字节。
 - 修复 Android/iOS 主线程平台调用卡顿、iOS HTTP 超时后的状态生命周期和回环连接的 `SIGPIPE` 处理。
 - Android `--no-assets` 保留本次注入的 Profile 和 Updater 配置。
-- Android 与 iOS CI 验证全部 8 个第一方独立扩展，宿主 CTest 增加整套同进程运行。
+- Android 与 iOS 构建校验全部 8 个第一方独立扩展，宿主 CTest 增加整套同进程运行。
 - `ark.updater` 在关停时排空飞行中回调；Safe Mode 按实际 VFS 挂载状态放行必要音频重定向，内核 Hook 在生效前绑定转发槽。
 - 修正 `wp230a` 测试中的合成 FMOD provider 生命周期，移除空转的 Boot-2 异步诊断和对应测试断言。
 

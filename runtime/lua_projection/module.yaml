@@ -3,6 +3,7 @@ schema_version: 1
 id: lua_projection
 kind: library
 layer: composition
+domain_tier: composition
 cmake_target: ark_lua_projection
 includes:
   - runtime/lua_projection/include

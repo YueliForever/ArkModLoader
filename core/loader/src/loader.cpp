@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "ark/core/crash_breadcrumb.hpp"
+#include "ark/core/fs_utf8.hpp"
 
 namespace ark::core {
 
@@ -27,7 +28,7 @@ ArkLoader::ArkLoader(std::unique_ptr<IBinaryImage> image,
         cached_cache_dir_ = storage_->cache_dir();
         if (!cached_mods_root_.empty()) {
             contexts_.set_base_files_dir(
-                std::filesystem::path(cached_mods_root_).parent_path().generic_string());
+                path_to_generic_utf8(path_from_utf8(cached_mods_root_).parent_path()));
         }
     }
     host_apis_.export_layered_tables(mod_bus_);

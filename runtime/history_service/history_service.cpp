@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "ark/core/fs_utf8.hpp"
 #include "data/atomic_document_store.hpp"
 
 namespace ark::runtime {
@@ -320,14 +321,14 @@ bool HistoryService::save() const {
         root.emplace_back("bests", core::json::JsonVal{std::move(bests_arr)});
     }
     return data::save_versioned_document(
-        std::filesystem::path(storage_path_), "offline_history", /*schema_version=*/1,
+        core::path_from_utf8(storage_path_), "offline_history", /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }
 
 bool HistoryService::load() {
     if (storage_path_.empty()) return false;
     const auto doc = data::load_versioned_document(
-        std::filesystem::path(storage_path_), "offline_history", /*current_schema_version=*/1);
+        core::path_from_utf8(storage_path_), "offline_history", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         std::lock_guard lock(mutex_);
         bests_.clear();
@@ -365,7 +366,7 @@ bool HistoryService::load() {
     if (doc.status != data::DocumentLoadStatus::LegacyFormat) return false;
 
     // Seamless fallback for pre- legacy `ARK_OFFLINE_HISTORY_V1` tab-delimited format
-    std::ifstream ifs(storage_path_, std::ios::binary);
+    std::ifstream ifs(core::path_from_utf8(storage_path_), std::ios::binary);
     if (!ifs) return false;
 
     std::string line;

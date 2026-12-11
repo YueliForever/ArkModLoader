@@ -10,6 +10,7 @@
 
 #include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/trace_marker.hpp"
 #include "audio_service/audio_port.hpp"
 #include "builtin_mod_bundle.hpp"
@@ -39,7 +40,7 @@
 #include "ui_service/settings_ui_injector.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 #include "wasm_host/wasm_host_service.hpp"
-#include "ui_service/ui_tree_service.hpp"
+#include "ui_service/ui_tree_port.hpp"
 
 namespace ark::runtime {
 
@@ -89,7 +90,7 @@ public:
 
     std::string identify_rtti_class(const void* obj) const override {
         if (!obj || !modules_) return {};
-        const auto* ui = modules_->service<UiTreeService>();
+        const auto* ui = modules_->service<IUiTreePort>();
         return ui ? ui->identify_rtti_class(obj) : std::string{};
     }
 
@@ -98,7 +99,7 @@ public:
                                void*** out_orig_vtable,
                                size_t* out_vtable_slots) override {
         if (!obj || !modules_ || !loader_) return false;
-        auto* ui = modules_->service<UiTreeService>();
+        auto* ui = modules_->service<IUiTreePort>();
         const auto profile = binding_profile();
         if (!ui || !profile) return false;
         const auto* resolved = loader_->resolver().find_class(expected_rtti);
@@ -115,7 +116,7 @@ public:
 
     void track_existing_class_objects() override {
         if (modules_) {
-            if (auto* ui = modules_->service<UiTreeService>()) {
+            if (auto* ui = modules_->service<IUiTreePort>()) {
                 ui->track_existing_class_nodes();
             }
         }
@@ -180,10 +181,10 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     const std::string cache_dir = config.storage->cache_dir();
     std::string base_files_dir = std::move(config.base_files_dir);
     if (base_files_dir.empty()) {
-        base_files_dir = std::filesystem::path(mods_root_).parent_path().generic_string();
+        base_files_dir = core::path_to_generic_utf8(core::path_from_utf8(mods_root_).parent_path());
     }
     profiles_dir_ = config.profiles_dir.empty()
-        ? (std::filesystem::path(base_files_dir) / "profiles").generic_string()
+        ? core::path_to_generic_utf8(core::path_from_utf8(base_files_dir) / "profiles")
         : std::move(config.profiles_dir);
     import_dir_ = base_files_dir + "/import";
     const std::string staging_root = base_files_dir + "/cache/platform_staging";
@@ -303,7 +304,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     active_slot_guard_.bind(this);
     export_shadow_vtable_api();
     loader_->set_native_mod_cleanup([this](std::string_view mod_id) {
-        if (auto* ui = modules_.service<UiTreeService>()) ui->unregister_mod(mod_id);
+        if (auto* ui = modules_.service<IUiTreePort>()) ui->unregister_mod(mod_id);
     });
 
     // 1.5. Bind runtime-side C-ABI scene/frame event projection to TypedEventBus.
@@ -471,7 +472,7 @@ uint64_t RuntimeHost::register_shadow_hook(const ArkModContext* ctx, uint64_t no
     const auto owner = loader_->contexts().resolve(ctx);
     if (!owner || !(owner->capabilities & ARK_CAP_NATIVE_HOOK)) return 0;
     const auto profile = image_raw_->binding_profile();
-    auto* ui = modules_.service<UiTreeService>();
+    auto* ui = modules_.service<IUiTreePort>();
     auto* bridge = modules_.service<IUiBridgePort>();
     if (!profile || !ui || !bridge || !image_raw_->supports_native_game_abi()) return 0;
 
@@ -530,6 +531,10 @@ void RuntimeHost::export_shadow_vtable_api() {
             if (!host || !host->main_thread_ || !host->main_thread_->is_main_thread()) return false;
             auto owner = host->loader_->contexts().resolve(ctx);
             return owner && host->loader_->hook_registry().shadow_vtables().unhook(id, owner->mod_id);
+        },
+        .canonical_vtable_of = [](const void* instance) -> uintptr_t {
+            if (!instance) return 0u;
+            return reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(instance));
         },
     };
     (void)loader_->mod_bus().export_native_api("ark", "shadow_vtable", api.api_version, &api, api.struct_size);
@@ -597,13 +602,13 @@ void RuntimeHost::wire_script_and_hot_reload() {
     hrc.profiles_dir = profiles_dir_;
     hrc.state_file_path = runtime_ctx_.base_files_dir + "/mods_state.dat";
     if (auto_provision_builtin_manager_) {
-        const auto cache = std::filesystem::path(private_files_dir_.empty() ? runtime_ctx_.base_files_dir : private_files_dir_) /
+        const auto cache = core::path_from_utf8(private_files_dir_.empty() ? runtime_ctx_.base_files_dir : private_files_dir_) /
                            "cache" / "builtin_mods";
         const auto manager_root = cache / "ark.mod_manager";
         std::string manifest_json;
         if (read_builtin_mod_file("ark.mod_manager/mod.json", manifest_json)) {
-            if (auto manager = ModScanner::parse_manifest_json(manifest_json, manager_root.generic_string(), nullptr)) {
-                if (!extract_builtin_mods(cache.generic_string(), true, true)) manager->manifest.asset_root.clear();
+            if (auto manager = ModScanner::parse_manifest_json(manifest_json, core::path_to_generic_utf8(manager_root), nullptr)) {
+                if (!extract_builtin_mods(core::path_to_generic_utf8(cache), true, true)) manager->manifest.asset_root.clear();
                 hrc.embedded_manager = std::move(manager->manifest);
             }
         }
@@ -727,7 +732,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
         }
     }
     if (auto* nm = modules_.service<NativeMenuService>()) {
-        if (auto* ui_tree = modules_.service<UiTreeService>()) {
+        if (auto* ui_tree = modules_.service<IUiTreePort>()) {
             nm->set_node_id_tagger([ui_tree](void* raw, void* scene, std::string_view id) {
                 (void)ui_tree->set_node_id_raw(raw, scene, id);
             });
@@ -846,7 +851,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
                 }
                 return ok(JsonVal{JsonObject{{"listeners", JsonVal{std::move(listeners)}}}});
             }
-            auto* tree = modules_.service<UiTreeService>();
+            auto* tree = modules_.service<IUiTreePort>();
             auto* ui = modules_.service<IUiBridgePort>();
             if (!tree || !ui) return fail("UI inspector unavailable", Router::kErrInternalError);
             auto root = ui->active_scene_root_handle();
@@ -1005,7 +1010,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
         modules_.events(),
         [this](const SceneInitEvent& ev) {
             if (lua_host_) {
-                const auto* ui = modules_.service<UiTreeService>();
+                const auto* ui = modules_.service<IUiTreePort>();
                 lua_host_->dispatch_scene_init(ev.scene.name, ev.scene.root,
                                              ui ? ui->get_node_id(ev.scene.root) : std::string{});
             }
@@ -1015,7 +1020,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
         modules_.events(),
         [this](const PostSceneEnterEvent& ev) {
             if (lua_host_) {
-                const auto* ui = modules_.service<UiTreeService>();
+                const auto* ui = modules_.service<IUiTreePort>();
                 lua_host_->dispatch_scene_enter(ev.scene.name, ev.scene.root,
                                              ui ? ui->get_node_id(ev.scene.root) : std::string{});
             }
@@ -1030,7 +1035,7 @@ void RuntimeHost::wire_script_and_hot_reload() {
         modules_.events(),
         [this](const SceneExitPreEvent& ev) {
             if (lua_host_) {
-                const auto* ui = modules_.service<UiTreeService>();
+                const auto* ui = modules_.service<IUiTreePort>();
                 lua_host_->dispatch_scene_exit(ev.scene.name, ev.scene.root,
                                              ui ? ui->get_node_id(ev.scene.root) : std::string{});
             }
@@ -1075,7 +1080,7 @@ WasmImportBindings RuntimeHost::make_wasm_imports() {
     imports.handle = make_wasm_domain_handler({
         modules_.service<core::VirtualFileSystem>(),
         modules_.service<CocosBridge>(),
-        modules_.service<UiTreeService>(),
+        modules_.service<IUiTreePort>(),
         modules_.service<LayoutEngine>(),
         modules_.service<IAudioPort>(),
         modules_.service<IModStoragePort>(),

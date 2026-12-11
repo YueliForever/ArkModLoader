@@ -3,6 +3,7 @@ schema_version: 1
 id: native_menu
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_native_menu_module
 required_in_safe_mode: true
 boot_phase: 1

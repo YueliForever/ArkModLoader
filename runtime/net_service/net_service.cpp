@@ -12,6 +12,7 @@
 #include <sstream>
 
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "cocos312/game_string.hpp"
@@ -414,8 +415,8 @@ bool is_path_inside_root(const std::filesystem::path& target, const std::filesys
     if (ec || canon_root.empty()) return false;
     const auto canon_target = std::filesystem::weakly_canonical(target, ec);
     if (ec || canon_target.empty()) return false;
-    const std::string r = canon_root.generic_string();
-    const std::string t = canon_target.generic_string();
+    const std::string r = core::path_to_generic_utf8(canon_root);
+    const std::string t = core::path_to_generic_utf8(canon_target);
     return t.size() > r.size() + 1 &&
            t.compare(0, r.size(), r) == 0 &&
            t[r.size()] == '/';
@@ -484,7 +485,7 @@ NetService::NetService(std::string_view config_file,
     std::optional<ArkNetworkMode> desired_mode;
     if (!config_file.empty()) {
         const auto doc = data::load_versioned_document(
-            std::filesystem::path(config_file), "net_endpoints", /*current_schema_version=*/1);
+            core::path_from_utf8(config_file), "net_endpoints", /*current_schema_version=*/1);
         if (doc.ok() && doc.payload.is_obj()) {
             if (const auto* nm = doc.payload.find("network_mode"); nm && nm->is_str()) {
                 if (auto parsed = parse_network_mode(nm->as_str())) desired_mode = *parsed;
@@ -1080,7 +1081,7 @@ bool NetService::validate_download_path_locked(std::string_view path, std::strin
             return false;
         }
     }
-    const std::filesystem::path p(path);
+    const std::filesystem::path p = core::path_from_utf8(path);
     for (const auto& part : p) {
         if (part == "..") {
             error = "download_path must not contain '..' traversal";
@@ -1090,7 +1091,7 @@ bool NetService::validate_download_path_locked(std::string_view path, std::strin
     if (!allowed_download_roots_.empty()) {
         bool inside_any = false;
         for (const auto& root : allowed_download_roots_) {
-            if (is_path_inside_root(p, std::filesystem::path(root))) {
+            if (is_path_inside_root(p, core::path_from_utf8(root))) {
                 inside_any = true;
                 break;
             }
@@ -1570,8 +1571,8 @@ void NetService::worker_loop() {
             }
             if (stream_to_disk && response.downloaded_path.empty() &&
                 response.error.empty() && response.status >= 200 && response.status < 300) {
-                const std::filesystem::path dst_path(job.request.download_path);
-                const std::filesystem::path tmp_path(job.request.download_path + ".ark_tmp");
+                const std::filesystem::path dst_path = core::path_from_utf8(job.request.download_path);
+                const std::filesystem::path tmp_path = core::path_from_utf8(job.request.download_path + ".ark_tmp");
                 std::error_code ec;
                 if (dst_path.has_parent_path()) {
                     std::filesystem::create_directories(dst_path.parent_path(), ec);
@@ -1603,7 +1604,7 @@ void NetService::worker_loop() {
                             } else {
                                 response.bytes_received = response.body.size();
                                 response.sha256 = sha;
-                                response.downloaded_path = dst_path.generic_string();
+                                response.downloaded_path = core::path_to_generic_utf8(dst_path);
                                 response.body.clear();
                                 if (job.on_progress) {
                                     dispatch_progress_to_main_thread(
@@ -1625,7 +1626,7 @@ void NetService::worker_loop() {
                 }
                 if (actual_sha.empty() || !equals_ascii_ci(actual_sha, job.request.expected_sha256)) {
                     std::error_code rm_ec;
-                    std::filesystem::remove(std::filesystem::path(response.downloaded_path), rm_ec);
+                    std::filesystem::remove(core::path_from_utf8(response.downloaded_path), rm_ec);
                     response.downloaded_path.clear();
                     response.error = "Downloaded file SHA-256 verification failed";
                 }

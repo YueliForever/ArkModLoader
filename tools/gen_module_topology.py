@@ -42,6 +42,7 @@ ALLOWED_FIELDS = {
     "id",
     "kind",
     "layer",
+    "domain_tier",
     "group",
     "cmake_target",
     "factory",
@@ -90,6 +91,7 @@ LAYER_RANKS: Dict[str, int] = {
     "composition": 3,
 }
 ALLOWED_LAYERS = set(LAYER_RANKS.keys())
+ALLOWED_DOMAIN_TIERS = {"mechanism", "game_adaptation", "composition"}
 ALLOWED_KINDS = {"library", "kernel", "extension"}
 ALLOWED_GROUPS = {"presentation", "play"}
 ALLOWED_BINDING_PREFIXES = ("symbol:", "code_patch:", "vtable_slot:", "struct_offset:", "data_rva:", "rtti:")
@@ -147,6 +149,7 @@ class ModuleSpec:
     id: str
     kind: str  # "library" | "kernel" | "extension"
     layer: str  # "infra" | "kernel" | "extension" | "composition"
+    domain_tier: str  # "mechanism" | "game_adaptation" | "composition"
     group: str  # "" | "presentation" | "play"
     factory: str
     required_in_safe_mode: bool
@@ -328,6 +331,21 @@ def discover_and_validate_manifests(
         elif kind == "library" and layer not in ("infra", "composition"):
             errors.append(
                 f"{rel_manifest}: kind 'library' must declare layer 'infra' or 'composition' (got '{layer}')"
+            )
+
+        domain_tier = data.get("domain_tier")
+        if domain_tier not in ALLOWED_DOMAIN_TIERS:
+            errors.append(
+                f"{rel_manifest}: 'domain_tier' must be one of {sorted(ALLOWED_DOMAIN_TIERS)} (got {domain_tier!r})"
+            )
+            domain_tier = "composition" if layer == "composition" else "game_adaptation"
+        elif domain_tier == "composition" and layer != "composition":
+            errors.append(
+                f"{rel_manifest}: domain_tier 'composition' requires layer 'composition' (got '{layer}')"
+            )
+        elif layer == "composition" and domain_tier != "composition":
+            errors.append(
+                f"{rel_manifest}: layer 'composition' must declare domain_tier 'composition' (got '{domain_tier}')"
             )
 
         if kind == "library":
@@ -586,6 +604,7 @@ def discover_and_validate_manifests(
             id=mid,
             kind=kind,
             layer=layer,
+            domain_tier=domain_tier,
             group=group,
             factory=factory,
             required_in_safe_mode=req_safe,
@@ -706,6 +725,40 @@ def discover_and_validate_manifests(
             for kid in kernel_ids:
                 if kid != mid:
                     graph_deps[mid].add(kid)
+
+        # ADR-R3: Enforce semantic mechanism-tier isolation (zero Arcaea bindings coupling).
+        if spec.domain_tier == "mechanism":
+            if "ark_arcaea_bindings" in spec.extra_links or "ark_arcaea_bindings" in spec.public_links:
+                errors.append(
+                    f"{spec.manifest_path}: mechanism-tier target '{mid}' cannot link 'ark_arcaea_bindings'"
+                )
+            if spec.required_binding_keys or spec.capability_binding_keys:
+                errors.append(
+                    f"{spec.manifest_path}: mechanism-tier target '{mid}' cannot declare binding keys"
+                )
+            for dep in (*spec.public_depends, *spec.depends):
+                if dep in by_id and by_id[dep].domain_tier != "mechanism":
+                    errors.append(
+                        f"{spec.manifest_path}: mechanism-tier target '{mid}' cannot link-depend on "
+                        f"{by_id[dep].domain_tier} target '{dep}'"
+                    )
+            if check_paths:
+                bindings_inc_re = re.compile(r'^\s*#\s*include\s*"(?:game|cocos312)/[^"]+"', re.M)
+                scan_files: List[pathlib.Path] = [root / s for s in spec.sources if (root / s).is_file()]
+                for inc in spec.includes:
+                    inc_dir = root / inc
+                    if inc_dir.is_dir():
+                        scan_files.extend(
+                            p for p in sorted(inc_dir.rglob("*")) if p.is_file() and p.suffix in (".h", ".hpp")
+                        )
+                for p in scan_files:
+                    txt = p.read_text(encoding="utf-8", errors="ignore")
+                    m = bindings_inc_re.search(txt)
+                    if m:
+                        errors.append(
+                            f"{spec.manifest_path}: mechanism-tier target '{mid}' leaks bindings header "
+                            f"in {p.relative_to(root).as_posix()}: {m.group(0).strip()}"
+                        )
 
     # Single-source port ownership & DAG-ordered port dependency validation
     port_providers: Dict[str, str] = {}
@@ -1528,6 +1581,7 @@ def _run_self_test() -> int:
         manifests: Dict[str, str],
         extra_files: Sequence[str] = (),
         extra_dirs: Sequence[str] = (),
+        auto_tier: bool = True,
     ) -> None:
         for d in extra_dirs:
             (tmp / d).mkdir(parents=True, exist_ok=True)
@@ -1538,6 +1592,11 @@ def _run_self_test() -> int:
         for rel, body in manifests.items():
             p = tmp / rel
             p.parent.mkdir(parents=True, exist_ok=True)
+            if auto_tier and "domain_tier:" not in body:
+                m_layer = re.search(r"^\s*layer:\s*(\S+)", body, re.M)
+                inferred = "composition" if (m_layer and m_layer.group(1) == "composition") else "game_adaptation"
+                if m_layer:
+                    body = body[: m_layer.end()] + f"\ndomain_tier: {inferred}" + body[m_layer.end() :]
             p.write_text(body, encoding="utf-8")
 
     # 1. Valid kernel + extension DAG + topological sort + C++ verification
@@ -2317,7 +2376,50 @@ lua_registrars:
         assert any("duplicate lua_registrars entry 'shared_ns'" in e for e in errs), errs
         assert any("invalid lua_registrars entry 'BadCamel'" in e for e in errs), errs
 
-    print("[PASS] gen_module_topology.py --self-test: 12/12 validator & codegen cases passed")
+    # 13. ADR-R3: domain_tier requirement & mechanism-tier bindings isolation
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        write_case(
+            tmp,
+            {
+                "runtime/mech_bad/module.yaml": """
+schema_version: 1
+id: mech_bad
+kind: kernel
+layer: kernel
+domain_tier: mechanism
+factory: create_mech_bad_module
+required_in_safe_mode: true
+includes: [runtime/mech_bad/include]
+sources: [runtime/mech_bad/mech_bad_module.cpp]
+extra_links: [ark_arcaea_bindings]
+required_binding_keys: [rtti:GameScene]
+""",
+                "runtime/missing_tier/module.yaml": """
+schema_version: 1
+id: missing_tier
+kind: kernel
+layer: kernel
+factory: create_missing_tier_module
+required_in_safe_mode: false
+includes: [runtime/missing_tier/include]
+sources: [runtime/missing_tier/missing_tier_module.cpp]
+""",
+            },
+            extra_dirs=["runtime/mech_bad/include", "runtime/missing_tier/include"],
+            extra_files=["runtime/missing_tier/missing_tier_module.cpp"],
+            auto_tier=False,
+        )
+        (tmp / "runtime/mech_bad/mech_bad_module.cpp").write_text(
+            '#include "game/targets.hpp"\n', encoding="utf-8"
+        )
+        _, errs = discover_and_validate_manifests(tmp, known_binding_keys=known_keys)
+        assert any("cannot link 'ark_arcaea_bindings'" in e for e in errs), errs
+        assert any("cannot declare binding keys" in e for e in errs), errs
+        assert any("leaks bindings header" in e for e in errs), errs
+        assert any("'domain_tier' must be one of" in e for e in errs), errs
+
+    print("[PASS] gen_module_topology.py --self-test: 13/13 validator & codegen cases passed")
     return 0
 
 

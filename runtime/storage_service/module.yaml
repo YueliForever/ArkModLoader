@@ -3,6 +3,7 @@ schema_version: 1
 id: storage
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_storage_module
 required_in_safe_mode: true
 boot_phase: 0

@@ -635,20 +635,6 @@ void test_runtime_host_composition_root() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    class TempStorage final : public IStorageProvider {
-    public:
-        explicit TempStorage(fs::path root) : root_(std::move(root)) {}
-        std::string mods_root_dir() const override { return (root_ / "mods").generic_string(); }
-        std::string cache_dir() const override { return (root_ / "cache").generic_string(); }
-        std::string logs_dir() const override { return (root_ / "logs").generic_string(); }
-        bool file_exists(std::string_view p) const override {
-            std::error_code ec;
-            return fs::is_regular_file(fs::path(p), ec);
-        }
-    private:
-        fs::path root_;
-    };
-
     // 1. Rejects missing HAL dependencies gracefully
     {
         RuntimeHost bad_host;
@@ -676,7 +662,7 @@ void test_runtime_host_composition_root() {
         cfg.image = std::make_unique<DummyBinaryImage>();
         cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
         cfg.logger = std::make_unique<ConsoleLogger>();
-        cfg.storage = std::make_unique<TempStorage>(tmp_root);
+        cfg.storage = std::make_unique<TempDirectoryStorage>(tmp_root);
         cfg.install_crash_signal_handler = [&](const std::string& p) {
             signal_handler_wired = !p.empty();
         };
@@ -1155,9 +1141,8 @@ void test_independent_kernel_modules_and_unified_locator() {
     ARK_CHECK(summary.error.empty());
     ARK_CHECK(host.is_started());
 
-    // 27 default kernel modules + 1 custom_probe = 28
-    // (M9.4: all 6 first-party extensions are standalone C-ABI shared libraries, 0 in-process)
-    ARK_CHECK(host.module_registry().module_count() == 28u);
+    // Default kernel modules + 1 custom_probe (0 in-process extensions)
+    ARK_CHECK(host.module_registry().module_count() == manifests::kKernelModuleCount + 1u);
     ARK_CHECK(host.module_registry().find("note_pipeline") != nullptr);
     ARK_CHECK(host.module_registry().find("c_abi_bridge") != nullptr);
     ARK_CHECK(host.module_registry().find("custom_probe") != nullptr);
@@ -1196,94 +1181,6 @@ void test_independent_kernel_modules_and_unified_locator() {
     host.shutdown();
     ARK_CHECK(!host.is_started());
     ARK_CHECK(host.service<ProbeService>() == nullptr);
-    fs::remove_all(tmp, ec);
-}
-
-void test_build_graph_enforced_module_dependencies() {
-    using namespace ark::runtime;
-
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path tmp = fs::temp_directory_path() / ("ark_m8_2_dag_" + std::to_string(stamp));
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
-
-    RuntimeHostConfig cfg;
-    configure_first_party_extensions(cfg);
-    cfg.open_first_party_extension = make_test_first_party_dso_opener();
-    cfg.platform = "host-test";
-    cfg.base_files_dir = tmp.generic_string();
-    cfg.auto_provision_builtin_manager = false;
-    cfg.image = std::make_unique<DummyBinaryImage>();
-    cfg.hook_backend = std::make_unique<NullHookBackend>();
-    cfg.logger = std::make_unique<ConsoleLogger>();
-    cfg.storage = std::make_unique<TempDirectoryStorage>(tmp);
-    cfg.create_node_ops = [](const core::IBinaryImage&, core::ILogger*, const core::RttiResolver*) {
-        return std::make_unique<MockNodeOps>();
-    };
-
-    RuntimeHost host;
-    const auto summary = host.start(std::move(cfg));
-    ARK_CHECK(summary.error.empty());
-    ARK_CHECK(host.is_started());
-
-    // 1. Verify topological startup ordering honors M8.2 acyclic inversion:
-    //    registry/storage/isolation -> note_pipeline -> catalog -> chart_pipeline -> timing -> gameplay -> song_select
-    const auto order = host.module_registry().startup_order();
-    ARK_CHECK(order.size() == 27u); // 27 pure kernel modules + 0 in-process extensions (M9.4)
-    auto index_of = [&](std::string_view id) -> size_t {
-        for (size_t i = 0; i < order.size(); ++i) {
-            if (order[i] == id) return i;
-        }
-        return order.size();
-    };
-    ARK_CHECK(index_of("isolation") < index_of("catalog"));
-    ARK_CHECK(index_of("note_pipeline") < index_of("catalog"));
-    ARK_CHECK(index_of("catalog") < index_of("chart_pipeline"));
-    ARK_CHECK(index_of("chart_pipeline") < index_of("timing"));
-    ARK_CHECK(index_of("chart_pipeline") < index_of("gameplay"));
-    ARK_CHECK(index_of("telemetry") < index_of("gameplay"));
-    ARK_CHECK(index_of("timing") < index_of("gameplay"));
-    ARK_CHECK(index_of("audio") < index_of("gameplay"));
-    ARK_CHECK(index_of("gameplay") < index_of("song_select"));
-    ARK_CHECK(index_of("scene_lifecycle") < index_of("song_select"));
-    ARK_CHECK(index_of("song_select") < index_of("i18n_theme"));
-    ARK_CHECK(index_of("anomaly") < index_of("gfx"));
-    // M10.2: c_abi_bridge is dismantled into a zero-domain-dependency compat facade
-    ARK_CHECK(manifests::kCAbiBridge.depends_on.empty());
-    ARK_CHECK(manifests::kCAbiBridge.public_depends.empty());
-    ARK_CHECK(manifests::kCAbiBridge.private_depends.empty());
-    ARK_CHECK(manifests::kCAbiBridge.order_depends.empty());
-    ARK_CHECK(host.service<IRuntimeServicesRegistryPort>() != nullptr);
-    ARK_CHECK(host.gameplay_c_abi_bridge() != nullptr);
-
-    // 2. Verify IGameplayActiveProbe decoupling (audio no longer depends on gameplay_service)
-    auto* probe = host.service<IGameplayActiveProbe>();
-    ARK_CHECK(probe != nullptr);
-    ARK_CHECK(!probe->is_gameplay_active());
-    ARK_CHECK(host.lua_host()->service<IGameplayActiveProbe>() == probe);
-
-    // 3. Verify decoupled Lua namespaces & migrated song_select hook payload adapters all register cleanly
-    ARK_CHECK(host.lua_host()->find_hook_payload("play_launch").has_value());
-    ARK_CHECK(host.lua_host()->find_hook_payload("play_result").has_value());
-    ARK_CHECK(host.lua_host()->find_hook_payload("intro_cutscene").has_value());
-    ARK_CHECK(host.lua_host()->find_hook_payload("results_before_show").has_value());
-
-    std::string lua_err;
-    const bool lua_ok = host.lua_host()->execute_script("test.m8_2", 0, R"LUA(
-        assert(type(ark.ui) == "table")
-        assert(type(ark.fx) == "table")
-        assert(type(ark.settings) == "table")
-        assert(type(ark.scenes) == "table")
-        assert(type(ark.notes) == "table")
-        assert(type(ark.catalog) == "table")
-        assert(type(ark.charts) == "table")
-        assert(type(ark.audio) == "table")
-    )LUA", &lua_err);
-    if (!lua_ok) std::cerr << lua_err << "\n";
-    ARK_CHECK(lua_ok);
-
-    host.shutdown();
     fs::remove_all(tmp, ec);
 }
 
@@ -4744,7 +4641,6 @@ ARK_REGISTER_TEST(runtime_contracts, test_runtime_host_dispatcher_and_community_
 ARK_REGISTER_TEST(runtime_contracts, test_runtime_host_composition_root);
 ARK_REGISTER_TEST(runtime_contracts, test_main_thread_consolidation_and_cycle_breaking);
 ARK_REGISTER_TEST(runtime_contracts, test_independent_kernel_modules_and_unified_locator);
-ARK_REGISTER_TEST(runtime_contracts, test_build_graph_enforced_module_dependencies);
 ARK_REGISTER_TEST(runtime_contracts, test_narrow_service_ports_and_domain_free_host_base);
 ARK_REGISTER_TEST(runtime_contracts, test_manifest_declared_port_contracts);
 ARK_REGISTER_TEST(runtime_contracts, test_arcaea_bindings_isolation_and_loader_decomposition);

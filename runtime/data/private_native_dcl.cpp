@@ -10,6 +10,7 @@
 #include <fstream>
 
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "data/atomic_document_store.hpp"
 #include "data/zip_archive.hpp"
@@ -183,10 +184,10 @@ bool write_fsync_close_chmod_0400_and_commit(const fs::path& cache_dir,
                                              std::string_view bytes,
                                              uint32_t* out_mode,
                                              std::string* out_error) {
-    const std::string tmp_name = "." + final_path.filename().string() + "." +
+    const std::string tmp_name = "." + core::path_to_utf8(final_path.filename()) + "." +
                                  std::to_string(current_pid()) + "." +
                                  std::to_string(next_stage_seq()) + ".tmp";
-    const fs::path tmp_path = cache_dir / tmp_name;
+    const fs::path tmp_path = cache_dir / core::path_from_utf8(tmp_name);
 
 #if defined(_WIN32)
     std::FILE* fp = nullptr;
@@ -383,7 +384,7 @@ size_t PrivateNativeDclStore::count_staged_libraries(const fs::path& private_fil
     for (const auto& entry : fs::directory_iterator(cache_dir, ec)) {
         std::error_code e_ec;
         if (entry.is_symlink(e_ec) || !entry.is_regular_file(e_ec)) continue;
-        const std::string name = entry.path().filename().string();
+        const std::string name = core::path_to_utf8(entry.path().filename());
         if (name.size() == 67 && name.ends_with(".so") &&
             is_valid_sha256_hex(std::string_view(name).substr(0, 64))) {
             ++count;
@@ -501,7 +502,7 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
 
     // 3. Resolve relative path of native library inside mod directory & look up signed SHA-256.
     std::error_code ec;
-    const fs::path raw_root(manifest.mod_directory);
+    const fs::path raw_root = core::path_from_utf8(manifest.mod_directory);
     if (raw_root.empty() || is_symlink_or_has_symlink_component(raw_root, raw_root)) {
         return fail("Refusing symlink in native mod directory");
     }
@@ -509,12 +510,12 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
     if (ec || mod_root.empty()) {
         return fail("Invalid mod directory for native library");
     }
-    const fs::path entry_path(raw_entry);
+    const fs::path entry_path = core::path_from_utf8(raw_entry);
     fs::path entry_relative = entry_path.lexically_relative(raw_root);
-    if (entry_relative.empty() || !SecureZipExtractor::is_safe_relative_entry_path(entry_relative.generic_string())) {
+    if (entry_relative.empty() || !SecureZipExtractor::is_safe_relative_entry_path(core::path_to_generic_utf8(entry_relative))) {
         entry_relative = entry_path.is_absolute() ? entry_path.lexically_relative(mod_root) : entry_path;
     }
-    if (!SecureZipExtractor::is_safe_relative_entry_path(entry_relative.generic_string())) {
+    if (!SecureZipExtractor::is_safe_relative_entry_path(core::path_to_generic_utf8(entry_relative))) {
         return fail("Native library path escapes mod directory");
     }
     const fs::path src_lib_path = mod_root / entry_relative;
@@ -526,12 +527,12 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
         return fail("Cannot resolve native library path inside mod directory");
     }
     const fs::path rel_path = src_canon.lexically_relative(mod_root);
-    const std::string rel_posix = rel_path.generic_string();
+    const std::string rel_posix = core::path_to_generic_utf8(rel_path);
     if (rel_posix.empty() || rel_posix.starts_with("..") ||
         !SecureZipExtractor::is_safe_relative_entry_path(rel_posix)) {
         return fail("Native library path escapes mod directory");
     }
-    const std::string filename = src_canon.filename().string();
+    const std::string filename = core::path_to_utf8(src_canon.filename());
     if (!is_safe_library_filename(filename)) {
         return fail("Private DCL entry must be a safe lib*.so filename: " + filename);
     }
@@ -581,7 +582,8 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
         const uint64_t existing_size = fs::file_size(final_path, ec);
         std::string hash_err;
         if (!ec && existing_size == expected_size) {
-            const auto existing_sha = core::crypto::sha256_file(final_path.string(), &hash_err);
+            const std::string final_utf8 = core::path_to_utf8(final_path);
+            const auto existing_sha = core::crypto::sha256_file(final_utf8, &hash_err);
             if (existing_sha && *existing_sha == expected_sha) {
                 if (expected_abi == "arm64-v8a") {
                     std::string header_bytes;
@@ -591,7 +593,7 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
                     }
                 }
                 return StagedPrivateNativeLib{
-                    final_path.string(),
+                    final_utf8,
                     expected_sha,
                     expected_size,
                     existing_mode,
@@ -634,7 +636,7 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
     }
 
     return StagedPrivateNativeLib{
-        final_path.string(),
+        core::path_to_utf8(final_path),
         expected_sha,
         expected_size,
         staged_mode,
@@ -678,7 +680,7 @@ bool PrivateNativeDclStore::verify_readonly_dcl_file(const fs::path& staged_path
         return false;
     }
     std::string hash_err;
-    const auto actual_sha = core::crypto::sha256_file(staged_path.string(), &hash_err);
+    const auto actual_sha = core::crypto::sha256_file(core::path_to_utf8(staged_path), &hash_err);
     if (!actual_sha || *actual_sha != expected_sha256) {
         if (out_error) *out_error = "Staged DCL binary SHA-256 verification failed before dlopen";
         return false;

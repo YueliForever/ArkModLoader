@@ -31,9 +31,21 @@ using DrainIntervalFn = float (*)(void* self);
 
 struct VtableNextEntry {
     uintptr_t vtable_vaddr = 0;
-    uintptr_t typeinfo_addr = 0;
     void* const* next_slot = nullptr;
 };
+
+std::atomic<const ArkShadowVTableAPI*> g_shadow_vtable{nullptr};
+
+uintptr_t resolve_canonical_vtable(const void* self) noexcept {
+    if (!self) return 0u;
+    if (const auto* sv = g_shadow_vtable.load(std::memory_order_acquire);
+        sv && ARK_API_HAS_FIELD(sv, ArkShadowVTableAPI, canonical_vtable_of) && sv->canonical_vtable_of) {
+        return sv->canonical_vtable_of(self);
+    }
+    uintptr_t vt = 0;
+    std::memcpy(&vt, self, sizeof(vt));
+    return vt;
+}
 
 struct VtableNextTable {
     std::array<VtableNextEntry, kMaxAbilityVtables> entries{};
@@ -44,43 +56,23 @@ struct VtableNextTable {
         return count.load(std::memory_order_relaxed) < kMaxAbilityVtables;
     }
 
-    void add(uintptr_t vt, uintptr_t typeinfo, void* const* slot) noexcept {
+    void add(uintptr_t vt, void* const* slot) noexcept {
         const size_t idx = count.load(std::memory_order_relaxed);
         if (idx >= kMaxAbilityVtables) return;
-        entries[idx] = VtableNextEntry{vt, typeinfo, slot};
+        entries[idx] = VtableNextEntry{vt, slot};
         count.store(idx + 1, std::memory_order_release);
     }
 
     template <typename Fn>
     Fn lookup(void* self) const noexcept {
-        if (!self) return nullptr;
-        const uintptr_t vt = *reinterpret_cast<const uintptr_t*>(self);
+        const uintptr_t vt = resolve_canonical_vtable(self);
         if (vt == 0) return nullptr;
         const size_t n = count.load(std::memory_order_acquire);
-        bool any_typeinfo = false;
         for (size_t i = 0; i < n; ++i) {
             if (entries[i].vtable_vaddr == vt && entries[i].next_slot) {
                 return reinterpret_cast<Fn>(*entries[i].next_slot);
             }
-            if (entries[i].typeinfo_addr != 0) any_typeinfo = true;
         }
-#if !defined(_MSC_VER)
-        // ShadowVTableManager clones the Itanium ABI prefix (vtable[-1] == typeinfo*).
-        // If a v2 mod attached a shadow vtable to this CharacterAbility instance, match
-        // via its preserved typeinfo pointer so the original virtual method is still called.
-        if (any_typeinfo) {
-            const uintptr_t ti = reinterpret_cast<const uintptr_t*>(vt)[-1];
-            if (ti != 0) {
-                for (size_t i = 0; i < n; ++i) {
-                    if (entries[i].typeinfo_addr == ti && entries[i].next_slot) {
-                        return reinterpret_cast<Fn>(*entries[i].next_slot);
-                    }
-                }
-            }
-        }
-#else
-        (void)any_typeinfo;
-#endif
         return nullptr;
     }
 };
@@ -350,6 +342,7 @@ bool StandalonePartnersExtension::init(const ArkModContext* ctx, const ArkHostAP
     services_ = sdk_.import_api<ArkRuntimeServicesAPI>(ARK_RUNTIME_SERVICES_API_MOD_ID,
                                                        ARK_RUNTIME_SERVICES_API_NAME,
                                                        0x00010000u);
+    g_shadow_vtable.store(sdk_.shadow_vtable(), std::memory_order_release);
 
     sandbox_mode_.store(sdk_.sandbox_mode(), std::memory_order_release);
 
@@ -420,7 +413,7 @@ void StandalonePartnersExtension::install_vtable_hooks() {
                     auto** va = reinterpret_cast<void**>(info->vtable_addr + idx * sizeof(void*));
                     auto reg = c->self->sdk_.hook_vtable(va, detour, 10);
                     if (!reg) return false;
-                    tbl.add(info->vtable_addr, info->typeinfo_addr, reg.next_fn_slot());
+                    tbl.add(info->vtable_addr, reg.next_fn_slot());
                     c->self->hooks_.push_back(std::move(reg));
                     return true;
                 };
@@ -447,6 +440,7 @@ void StandalonePartnersExtension::uninstall_vtable_hooks() {
     g_next_gauge_visual.clear();
     g_next_extra_lost.clear();
     g_next_drain_interval.clear();
+    g_shadow_vtable.store(nullptr, std::memory_order_release);
     ability_vtable_hooked_ = false;
     hooked_ability_subclasses_ = 0;
 }
@@ -1498,7 +1492,7 @@ PartnerServiceStatus StandalonePartnersExtension::status() const {
 } // namespace ark_partners_ext
 
 ARK_SDK_PLUGIN_EXPORT uint32_t ark_mod_min_api_version(void) {
-    return ARK_API_VERSION_PACKED;
+    return ARK_API_MAKE_VERSION(2u, 1u);
 }
 
 ARK_SDK_PLUGIN_EXPORT bool ark_mod_init(const ArkModContext* ctx,

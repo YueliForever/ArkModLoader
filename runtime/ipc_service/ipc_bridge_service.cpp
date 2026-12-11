@@ -1,6 +1,7 @@
 #include "ipc_service/ipc_bridge_service.hpp"
 
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 
 #include <algorithm>
 #include <array>
@@ -395,11 +396,11 @@ bool IpcBridgeService::persist_pairing_token_file(std::string_view token) const 
     if (path.empty() || token.empty()) return false;
 
     std::error_code ec;
-    const std::filesystem::path target(path);
+    const std::filesystem::path target = core::path_from_utf8(path);
     if (target.has_parent_path()) {
         std::filesystem::create_directories(target.parent_path(), ec);
     }
-    const std::filesystem::path tmp_path = std::filesystem::path(path + ".tmp");
+    const std::filesystem::path tmp_path = core::path_from_utf8(path + ".tmp");
     const std::string content = std::string(token) + "\n";
 
 #ifndef _WIN32
@@ -460,7 +461,7 @@ void IpcBridgeService::remove_pairing_token_file() const {
     }
     if (path.empty()) return;
     std::error_code ec;
-    std::filesystem::remove(path, ec);
+    std::filesystem::remove(core::path_from_utf8(path), ec);
 }
 
 void IpcBridgeService::bind_main_thread(MainThreadDispatcher* main_thread) {

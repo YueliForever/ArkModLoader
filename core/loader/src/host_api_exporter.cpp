@@ -8,10 +8,59 @@
 
 #include "ark/core/aot_static_bridge.hpp"
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/json.hpp"
 #include "ark/core/loader.hpp"
 #include "ark/core/manifest.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "ark_abi_assertions.h"
+
+struct ArkJsonDoc {
+    struct FlatNode {
+        const ark::core::json::JsonVal* val = nullptr;
+        std::vector<ArkJsonNodeId> children;
+    };
+    ark::core::json::JsonVal root_val;
+    std::vector<FlatNode> nodes; // Index 0 is ARK_JSON_INVALID_NODE; index 1 is root.
+};
+
+namespace {
+
+ArkJsonNodeId index_json_subtree(const ark::core::json::JsonVal& val,
+                                 std::vector<ArkJsonDoc::FlatNode>& nodes) {
+    const ArkJsonNodeId id = static_cast<ArkJsonNodeId>(nodes.size());
+    nodes.push_back(ArkJsonDoc::FlatNode{&val, {}});
+    if (const auto* arr = val.as_arr()) {
+        std::vector<ArkJsonNodeId> kids;
+        kids.reserve(arr->size());
+        for (const auto& elem : *arr) {
+            kids.push_back(index_json_subtree(elem, nodes));
+        }
+        nodes[id].children = std::move(kids);
+    } else if (const auto* obj = val.as_obj()) {
+        std::vector<ArkJsonNodeId> kids;
+        kids.reserve(obj->size());
+        for (const auto& kv : *obj) {
+            kids.push_back(index_json_subtree(kv.second, nodes));
+        }
+        nodes[id].children = std::move(kids);
+    }
+    return id;
+}
+
+const ArkJsonDoc::FlatNode* lookup_json_node(const ArkJsonDoc* doc, ArkJsonNodeId node) noexcept {
+    if (!doc || node == ARK_JSON_INVALID_NODE || node >= doc->nodes.size()) return nullptr;
+    const auto& entry = doc->nodes[node];
+    return entry.val ? &entry : nullptr;
+}
+
+void copy_json_error(char* out_err, size_t err_cap, std::string_view msg) noexcept {
+    if (!out_err || err_cap == 0) return;
+    const size_t n = std::min(msg.size(), err_cap - 1u);
+    if (n > 0) std::memcpy(out_err, msg.data(), n);
+    out_err[n] = '\0';
+}
+
+} // namespace
 
 namespace ark::core {
 
@@ -1020,6 +1069,126 @@ HostApiExporter::HostApiExporter() {
     capabilities_api_.is_offline_sandbox_capability_id = [](const char* capability_id) -> bool {
         return capability_id && capability_id[0] && ModManifest::is_offline_sandbox_capability_id(capability_id);
     };
+
+    /* Layered Host ModBus Service 7: ark:json (ArkHostJsonAPI, ADR-R4) */
+    host_json_api_ = {};
+    host_json_api_.api_version = ARK_HOST_JSON_API_VERSION;
+    host_json_api_.struct_size = sizeof(ArkHostJsonAPI);
+
+    host_json_api_.parse = [](const char* utf8, size_t len, char* out_err, size_t err_cap) -> ArkJsonDoc* {
+        if (out_err && err_cap > 0) out_err[0] = '\0';
+        if (!utf8 && len > 0) {
+            copy_json_error(out_err, err_cap, "Null UTF-8 buffer with non-zero length");
+            return nullptr;
+        }
+        std::string err;
+        auto parsed = json::parse(std::string_view(utf8 ? utf8 : "", len), &err);
+        if (!parsed.has_value()) {
+            copy_json_error(out_err, err_cap, err.empty() ? "Invalid JSON document" : err);
+            return nullptr;
+        }
+        auto* doc = new ArkJsonDoc{};
+        doc->root_val = std::move(*parsed);
+        doc->nodes.reserve(16);
+        doc->nodes.emplace_back(); // Slot 0 = ARK_JSON_INVALID_NODE
+        (void)index_json_subtree(doc->root_val, doc->nodes);
+        return doc;
+    };
+
+    host_json_api_.destroy = [](ArkJsonDoc* doc) {
+        delete doc;
+    };
+
+    host_json_api_.root = [](const ArkJsonDoc* doc) -> ArkJsonNodeId {
+        return (doc && doc->nodes.size() > 1u) ? static_cast<ArkJsonNodeId>(1u) : ARK_JSON_INVALID_NODE;
+    };
+
+    host_json_api_.node_kind = [](const ArkJsonDoc* doc, ArkJsonNodeId node) -> int32_t {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry) return ARK_JSON_INVALID;
+        const auto& v = *entry->val;
+        if (v.is_null()) return ARK_JSON_NULL;
+        if (v.is_bool()) return ARK_JSON_BOOL;
+        if (v.is_num()) return ARK_JSON_NUMBER;
+        if (v.is_str()) return ARK_JSON_STRING;
+        if (v.is_arr()) return ARK_JSON_ARRAY;
+        if (v.is_obj()) return ARK_JSON_OBJECT;
+        return ARK_JSON_INVALID;
+    };
+
+    host_json_api_.size = [](const ArkJsonDoc* doc, ArkJsonNodeId node) -> size_t {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry) return 0u;
+        const auto& v = *entry->val;
+        if (v.is_arr() || v.is_obj()) return entry->children.size();
+        if (const auto* s = std::get_if<std::string>(&v.v)) return s->size();
+        return 0u;
+    };
+
+    host_json_api_.at_index = [](const ArkJsonDoc* doc, ArkJsonNodeId node, size_t idx) -> ArkJsonNodeId {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || idx >= entry->children.size()) return ARK_JSON_INVALID_NODE;
+        return entry->children[idx];
+    };
+
+    host_json_api_.find_key = [](const ArkJsonDoc* doc, ArkJsonNodeId node, const char* key) -> ArkJsonNodeId {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || !key) return ARK_JSON_INVALID_NODE;
+        const auto* obj = entry->val->as_obj();
+        if (!obj || obj->size() != entry->children.size()) return ARK_JSON_INVALID_NODE;
+        const std::string_view needle(key);
+        for (size_t i = obj->size(); i > 0; --i) {
+            if ((*obj)[i - 1].first == needle) return entry->children[i - 1];
+        }
+        return ARK_JSON_INVALID_NODE;
+    };
+
+    host_json_api_.as_bool = [](const ArkJsonDoc* doc, ArkJsonNodeId node, bool* out_val) -> bool {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || !out_val || !entry->val->is_bool()) return false;
+        *out_val = entry->val->as_bool();
+        return true;
+    };
+
+    host_json_api_.as_i64 = [](const ArkJsonDoc* doc, ArkJsonNodeId node, int64_t* out_val) -> bool {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || !out_val) return false;
+        return entry->val->as_exact_i64(*out_val);
+    };
+
+    host_json_api_.as_f64 = [](const ArkJsonDoc* doc, ArkJsonNodeId node, double* out_val) -> bool {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || !out_val || !entry->val->is_num()) return false;
+        *out_val = entry->val->as_num();
+        return true;
+    };
+
+    host_json_api_.as_string_view = [](const ArkJsonDoc* doc, ArkJsonNodeId node, ArkStringView* out_sv) -> bool {
+        const auto* entry = lookup_json_node(doc, node);
+        if (!entry || !out_sv) return false;
+        const auto* s = std::get_if<std::string>(&entry->val->v);
+        if (!s) return false;
+        out_sv->data = s->data();
+        out_sv->length = s->size();
+        return true;
+    };
+
+    host_json_api_.escape_string = [](const char* utf8, size_t len, char* out_buf, size_t cap,
+                                      size_t* out_len) -> bool {
+        if (!utf8 && len > 0) {
+            if (out_len) *out_len = 0u;
+            return false;
+        }
+        std::string quoted;
+        quoted.reserve(len + 8u);
+        json::serialize_string(std::string_view(utf8 ? utf8 : "", len), quoted);
+        const size_t inner_len = quoted.size() >= 2u ? (quoted.size() - 2u) : 0u;
+        if (out_len) *out_len = inner_len;
+        if (!out_buf || cap <= inner_len) return false;
+        if (inner_len > 0u) std::memcpy(out_buf, quoted.data() + 1u, inner_len);
+        out_buf[inner_len] = '\0';
+        return true;
+    };
 }
 
 void HostApiExporter::export_layered_tables(ModBus& mod_bus) const {
@@ -1043,6 +1212,9 @@ void HostApiExporter::export_layered_tables(ModBus& mod_bus) const {
     (void)mod_bus.export_native_api(
         ARK_HOST_LUA_BRIDGE_API_MOD_ID, ARK_HOST_LUA_BRIDGE_API_NAME,
         host_lua_bridge_api_.api_version, &host_lua_bridge_api_, host_lua_bridge_api_.struct_size);
+    (void)mod_bus.export_native_api(
+        ARK_HOST_JSON_API_MOD_ID, ARK_HOST_JSON_API_NAME,
+        host_json_api_.api_version, &host_json_api_, host_json_api_.struct_size);
     (void)mod_bus.export_native_api(
         ARK_CAPABILITIES_API_MOD_ID, ARK_CAPABILITIES_API_NAME,
         capabilities_api_.api_version, &capabilities_api_, capabilities_api_.struct_size);

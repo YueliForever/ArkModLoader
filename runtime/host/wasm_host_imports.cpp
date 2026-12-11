@@ -13,7 +13,7 @@
 #include "storage_service/mod_storage_port.hpp"
 #include "ui_service/cocos_bridge.hpp"
 #include "ui_service/layout_engine.hpp"
-#include "ui_service/ui_tree_service.hpp"
+#include "ui_service/ui_tree_port.hpp"
 
 namespace ark::runtime {
 namespace {

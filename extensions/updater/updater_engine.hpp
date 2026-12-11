@@ -16,6 +16,7 @@
 
 #include "ark_api.h"
 #include "ark_extension_lifetime.hpp"
+#include "ark_host_json_api.h"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_net_api.h"
 #include "ark_platform_bridge_api.h"
@@ -90,11 +91,12 @@ private:
 
     static uint32_t parse_loader_version_code(std::string_view ver) noexcept;
     static bool is_allowed_http_url(std::string_view url) noexcept;
-    static std::string json_escape(std::string_view s);
+    [[nodiscard]] std::string json_escape(std::string_view s) const;
 
     const ArkModContext* ctx_ = nullptr;
     const ArkHostAPI* host_ = nullptr;
     const ArkHostLuaBridgeAPI* lua_bridge_ = nullptr;
+    const ArkHostJsonAPI* json_api_ = nullptr;
     const ArkPlatformBridgeAPI* platform_ = nullptr;
     const ArkNetAPI* net_ = nullptr;
     const ArkRuntimeServicesAPI* services_ = nullptr;

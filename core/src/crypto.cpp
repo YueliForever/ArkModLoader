@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 
+#include "ark/core/fs_utf8.hpp"
 #include "monocypher-ed25519.h"
 
 namespace ark::core::crypto {
@@ -166,7 +167,7 @@ std::string sha256_hex(const void* data, size_t len) {
 }
 
 std::optional<std::string> sha256_file(const std::string& path, std::string* out_error) {
-    std::ifstream ifs(path, std::ios::binary);
+    std::ifstream ifs(path_from_utf8(path), std::ios::binary);
     if (!ifs) {
         if (out_error) *out_error = "Failed to open file: " + path;
         return std::nullopt;

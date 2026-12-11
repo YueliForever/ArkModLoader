@@ -36,6 +36,12 @@ wiki/src/.vuepress/.cache/
 wiki/src/.vuepress/.temp/
 wiki/src/.vuepress/dist/
 
+# Local code review, audit reports & multi-agent handoff plans (NEVER commit to Git)
+docs/*-Fix-Plan/
+docs/2.7.1-Fix-Plan/
+docs/WORKSPACE_CODE_REVIEW.md
+docs/*_CODE_REVIEW*.md
+
 # IDE & OS
 .vscode/
 .idea/

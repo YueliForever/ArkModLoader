@@ -3,6 +3,7 @@ schema_version: 1
 id: net
 kind: kernel
 layer: kernel
+domain_tier: game_adaptation
 factory: create_net_module
 required_in_safe_mode: true
 boot_phase: 1

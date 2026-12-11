@@ -1,6 +1,7 @@
 #include "data/zip_archive.hpp"
 
 #include "ark/core/crc32.hpp"
+#include "ark/core/fs_utf8.hpp"
 #ifndef MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #endif
@@ -212,8 +213,8 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
     }
 
     std::error_code ec;
-    const fs::path src(zip_path);
-    const fs::path dst(dest_dir);
+    const fs::path src = core::path_from_utf8(zip_path);
+    const fs::path dst = core::path_from_utf8(dest_dir);
     if (!fs::is_regular_file(src, ec)) {
         res.error = "ZIP file does not exist";
         return res;
@@ -301,7 +302,7 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
         }
 
         const bool is_dir = st.m_is_directory || entry_name.back() == '/';
-        const fs::path target = dst / fs::path(entry_name);
+        const fs::path target = dst / core::path_from_utf8(entry_name);
         if (!path_is_inside_root(target, dst)) {
             res.error = "ZIP path escapes destination root: " + entry_name;
             return res;
@@ -409,10 +410,11 @@ std::vector<std::pair<std::string, std::string>> SecureZipExtractor::read_matchi
     if (zip_path.empty() || max_entry_bytes == 0 || max_entries == 0) return out;
 
     std::error_code ec;
-    const uint64_t fsize = fs::file_size(fs::path(zip_path), ec);
+    const fs::path zip_fs = core::path_from_utf8(zip_path);
+    const uint64_t fsize = fs::file_size(zip_fs, ec);
     if (ec || fsize < 22u) return out;
 
-    std::ifstream ifs(zip_path, std::ios::binary);
+    std::ifstream ifs(zip_fs, std::ios::binary);
     if (!ifs.is_open()) return out;
 
     StreamReadContext read_ctx{&ifs, fsize};
@@ -510,7 +512,7 @@ ZipArchiveResult SecureZipWriter::create_from_entries(
         return res;
     }
 
-    const fs::path dst(zip_path);
+    const fs::path dst = core::path_from_utf8(zip_path);
     std::error_code ec;
     if (dst.has_parent_path()) {
         fs::create_directories(dst.parent_path(), ec);
@@ -521,7 +523,7 @@ ZipArchiveResult SecureZipWriter::create_from_entries(
     }
 
     const fs::path tmp_path = dst.parent_path() /
-                              (dst.filename().string() + ".tmp." + std::to_string(next_zip_writer_seq()));
+                              core::path_from_utf8(core::path_to_utf8(dst.filename()) + ".tmp." + std::to_string(next_zip_writer_seq()));
     auto cleanup_tmp = [&]() {
         std::error_code rm_ec;
         fs::remove(tmp_path, rm_ec);
@@ -530,7 +532,7 @@ ZipArchiveResult SecureZipWriter::create_from_entries(
     {
         std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
         if (!ofs.is_open()) {
-            res.error = "Failed to open temporary ZIP output: " + tmp_path.string();
+            res.error = "Failed to open temporary ZIP output: " + core::path_to_utf8(tmp_path);
             return res;
         }
 
@@ -574,12 +576,12 @@ ZipArchiveResult SecureZipWriter::create_from_entries(
                 }
                 const uint64_t fsz = fs::file_size(entry.source_file, f_ec);
                 if (f_ec) {
-                    res.error = "Failed to stat input file: " + entry.source_file.string();
+                    res.error = "Failed to stat input file: " + core::path_to_utf8(entry.source_file);
                     return res;
                 }
                 std::ifstream ifs(entry.source_file, std::ios::binary);
                 if (!ifs.is_open()) {
-                    res.error = "Failed to open input file: " + entry.source_file.string();
+                    res.error = "Failed to open input file: " + core::path_to_utf8(entry.source_file);
                     return res;
                 }
                 StreamFileInputContext rctx{&ifs, fsz};
@@ -661,7 +663,7 @@ void SecureZipWriter::collect_directory_entries(
 
     for (const auto& f : files) {
         std::error_code rel_ec;
-        const std::string rel = fs::relative(f, root_dir, rel_ec).generic_string();
+        const std::string rel = core::path_to_generic_utf8(fs::relative(f, root_dir, rel_ec));
         if (rel_ec || rel.empty()) continue;
         if (include_filter && !include_filter(rel)) continue;
         const std::string arc = prefix.empty() ? rel : (prefix + "/" + rel);

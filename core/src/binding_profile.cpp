@@ -12,6 +12,7 @@
 #include <mutex>
 #include <unordered_set>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/signature_resolver.hpp"
 
@@ -29,6 +30,11 @@ int hex_nibble(char c) noexcept {
 }
 
 bool parse_hex_or_dec_u64(const json::JsonVal& v, uint64_t& out) {
+    if (v.has_exact_i64 && v.is_num()) {
+        if (v.exact_i64 < 0) return false;
+        out = static_cast<uint64_t>(v.exact_i64);
+        return true;
+    }
     if (const auto* d = std::get_if<double>(&v.v)) {
         if (!std::isfinite(*d) || *d < 0.0 || *d > kMaxExactJsonInteger || std::trunc(*d) != *d) {
             return false;
@@ -901,10 +907,10 @@ ProfileLoadResult BindingProfileLoader::load_for_image(const IBinaryImage& image
             for (const auto& [name, _] : baseline->code_patches) {
                 draft.code_patches.try_emplace(name, disabled_patch);
             }
-            const auto path = std::filesystem::path(profiles_dir) / (draft.profile_id + ".profile.draft.json");
+            const auto path = path_from_utf8(profiles_dir) / path_from_utf8(draft.profile_id + ".profile.draft.json");
             const bool available = write_profile_draft(path, draft);
             result.diagnostic += available ? ". Draft requires review: " : ". Could not write profile draft: ";
-            result.diagnostic += path.generic_string();
+            result.diagnostic += path_to_generic_utf8(path);
         }
     }
     if (logger) {
@@ -1008,19 +1014,19 @@ ProfileLoadResult BindingProfileLoader::load_for_target(std::string_view platfor
             return false;
         }
         std::error_code ec;
-        const fs::path dir(dir_sv);
+        const fs::path dir = path_from_utf8(dir_sv);
         std::vector<fs::path> candidates;
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code status_error;
             if (it->is_regular_file(status_error) &&
-                it->path().filename().generic_string().ends_with(".profile.json")) {
+                path_to_generic_utf8(it->path().filename()).ends_with(".profile.json")) {
                 candidates.push_back(it->path());
             }
         }
         std::sort(candidates.begin(), candidates.end());
         for (const auto& candidate : candidates) {
             const auto contents = read_file_text(candidate);
-            if (try_parse_profile_blob(candidate.generic_string(),
+            if (try_parse_profile_blob(path_to_generic_utf8(candidate),
                                        contents ? std::string_view(*contents) : std::string_view{},
                                        source_tag,
                                        merge_embedded)) {

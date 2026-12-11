@@ -3,6 +3,7 @@ schema_version: 1
 id: script_host
 kind: library
 layer: infra
+domain_tier: mechanism
 cmake_target: ark_script_host
 includes:
   - runtime/script_host/include

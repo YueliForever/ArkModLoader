@@ -162,7 +162,7 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
         auto init_fn = standalone_replay_dso.symbol<ArkModInitFn>("ark_mod_init");
         auto shutdown_fn = standalone_replay_dso.symbol<ArkModShutdownFn>("ark_mod_shutdown");
         ARK_CHECK(min_ver && init_fn && shutdown_fn);
-        ARK_CHECK(min_ver() == ARK_API_VERSION_PACKED);
+        ARK_CHECK(min_ver() == ARK_API_MAKE_VERSION(2u, 0u));
 
         core::ModManifest mf;
         mf.id = "ark.replay";
@@ -353,8 +353,10 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         ARK_CHECK(probe_cfg.first_party_extensions.size() == expected_count);
         for (const auto& mf : probe_cfg.first_party_extensions) {
             ARK_CHECK(mf.manifest_version == 3u);
-            ARK_CHECK(mf.abi_min == "2.0");
-            ARK_CHECK(mf.abi_min_packed == ARK_API_MAKE_VERSION(2u, 0u));
+            const bool needs_v21 =
+                (mf.id == "ark.partners" || mf.id == "ark.story" || mf.id == "ark.updater");
+            ARK_CHECK(mf.abi_min == (needs_v21 ? "2.1" : "2.0"));
+            ARK_CHECK(mf.abi_min_packed == ARK_API_MAKE_VERSION(2u, needs_v21 ? 1u : 0u));
             ARK_CHECK(!mf.provided_capabilities.empty());
             if (mf.id == "ark.story") {
                 ARK_CHECK(mf.dependencies.size() == 1u && mf.dependencies[0].id == "ark.live_art");
@@ -401,7 +403,7 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         // Deliberately push dependents BEFORE dependencies!
         reversed.push_back(parse_v3(R"({
             "manifest_version": 3, "id": "ark.story", "name": "Story", "version": "1.0.0",
-            "loader_api": "^1.2.0", "abi_min": "2.0", "entry_script": "libark_story_ext.so",
+            "loader_api": "^1.2.0", "abi_min": "2.1", "entry_script": "libark_story_ext.so",
             "permissions": ["vfs_overlay", "hud_overlay", "story_script", "audio_control", "song_select", "native_hook"],
             "depends": ["ark.live_art"], "provided_capabilities": ["story_graph_injection"]
         })"));

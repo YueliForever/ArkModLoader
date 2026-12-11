@@ -2,6 +2,7 @@
 #include "host/generated/ark_platform_bridge_api.generated.hpp"
 #include "ark/core/crc32.hpp"
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "data/package_repackager.hpp"
@@ -597,9 +598,9 @@ bool write_uncompressed_rgba_png(const std::string& dst_path,
     write_png_chunk(png, "IEND", nullptr, 0);
 
     std::error_code ec;
-    const fs::path dst(dst_path);
+    const fs::path dst = core::path_from_utf8(dst_path);
     if (dst.has_parent_path()) fs::create_directories(dst.parent_path(), ec);
-    const fs::path tmp = fs::path(dst_path + ".tmp");
+    const fs::path tmp = core::path_from_utf8(dst_path + ".tmp");
     {
         std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
         if (!ofs || !ofs.write(reinterpret_cast<const char*>(png.data()),
@@ -833,7 +834,8 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
         return std::nullopt;
     }
     std::error_code ec;
-    if (store_root_.empty() || !fs::is_directory(staged_dir, ec)) {
+    const fs::path staged_fs = core::path_from_utf8(staged_dir);
+    if (store_root_.empty() || !fs::is_directory(staged_fs, ec)) {
         if (out_error) *out_error = "Invalid store root or staged directory";
         return std::nullopt;
     }
@@ -846,7 +848,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
         uint64_t size = 0;
     };
     std::vector<StagedFile> files;
-    const fs::path src_root = fs::weakly_canonical(staged_dir, ec);
+    const fs::path src_root = fs::weakly_canonical(staged_fs, ec);
     if (ec) {
         if (out_error) *out_error = "Cannot canonicalize staged directory";
         return std::nullopt;
@@ -869,7 +871,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
             return std::nullopt;
         }
 
-        const std::string rel = fs::relative(it->path(), src_root, ec).generic_string();
+        const std::string rel = core::path_to_generic_utf8(fs::relative(it->path(), src_root, ec));
         if (ec || rel == ".ark_manifest.sha256" || !is_safe_relative_entry_path(rel) ||
             is_blocked_executable_filename(rel)) {
             if (out_error) *out_error = "Blocked or unsafe file in staged assets: " + rel;
@@ -888,7 +890,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
         }
 
         std::string herr;
-        auto digest = sha256_file(it->path().string(), &herr);
+        auto digest = sha256_file(core::path_to_utf8(it->path()), &herr);
         if (!digest) {
             if (out_error) *out_error = herr;
             return std::nullopt;
@@ -916,8 +918,9 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
     const std::string rev = bundle_sha.substr(0, 16);
 
     /* 2. Materialize into <store_root>/<ns>/<item_id>/rev_<rev>/ */
-    fs::create_directories(store_root_, ec);
-    const fs::path item_root = fs::path(store_root_) / std::string(ns) / std::string(item_id);
+    const fs::path store_root_fs = core::path_from_utf8(store_root_);
+    fs::create_directories(store_root_fs, ec);
+    const fs::path item_root = store_root_fs / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
     const fs::path rev_dir   = item_root / ("rev_" + rev);
     fs::create_directories(rev_dir, ec);
     if (ec) {
@@ -926,7 +929,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
     }
 
     for (const auto& f : files) {
-        const fs::path dst = rev_dir / fs::path(f.rel);
+        const fs::path dst = rev_dir / core::path_from_utf8(f.rel);
         fs::create_directories(dst.parent_path(), ec);
         fs::copy_file(f.src, dst, fs::copy_options::overwrite_existing, ec);
         if (ec) {
@@ -958,7 +961,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_
     rec.item_id = std::string(item_id);
     rec.revision = rev;
     rec.sha256 = bundle_sha;
-    rec.root_dir = rev_dir.string();
+    rec.root_dir = core::path_to_utf8(rev_dir);
     rec.file_count = static_cast<uint32_t>(files.size());
     rec.total_bytes = total_bytes;
     return rec;
@@ -969,7 +972,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_get(std::string_vie
     if (!is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
         return std::nullopt;
     }
-    const fs::path item_root = fs::path(store_root_) / std::string(ns) / std::string(item_id);
+    const fs::path item_root = core::path_from_utf8(store_root_) / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
     std::ifstream ifs(item_root / "current.rev", std::ios::binary);
     if (!ifs.is_open()) return std::nullopt;
 
@@ -988,7 +991,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_get(std::string_vie
     const fs::path rev_dir = item_root / ("rev_" + rec.revision);
     std::error_code ec;
     if (!fs::is_directory(rev_dir, ec)) return std::nullopt;
-    rec.root_dir = rev_dir.string();
+    rec.root_dir = core::path_to_utf8(rev_dir);
     return rec;
 }
 
@@ -1000,10 +1003,10 @@ bool PlatformBridgeService::store_verify(std::string_view ns, std::string_view i
     };
     const auto record = store_get(ns, item_id);
     if (!record) return fail("Asset revision is unavailable");
-    const fs::path root(record->root_dir);
+    const fs::path root = core::path_from_utf8(record->root_dir);
     std::error_code ec;
     const auto canonical_root = fs::canonical(root, ec);
-    const auto canonical_store = fs::canonical(store_root_, ec);
+    const auto canonical_store = fs::canonical(core::path_from_utf8(store_root_), ec);
     if (ec || !path_is_inside_root(canonical_root, canonical_store)) return fail("Invalid asset revision root");
     const auto manifest_path = root / ".ark_manifest.sha256";
     const auto manifest_size = fs::file_size(manifest_path, ec);
@@ -1025,12 +1028,12 @@ bool PlatformBridgeService::store_verify(std::string_view ns, std::string_view i
         }
         const std::string_view rel(line.data() + separator + 2, line.size() - separator - 2);
         if (!is_safe_relative_entry_path(rel) || is_blocked_executable_filename(rel)) return fail("Invalid asset name");
-        const fs::path path = root / fs::path(rel);
+        const fs::path path = root / core::path_from_utf8(rel);
         if (!path_is_inside_root(path, canonical_root)) return fail("Asset escapes revision root");
         const auto size = fs::file_size(path, ec);
         if (ec || std::to_string(size) != std::string_view(line).substr(kSizeStart, separator - kSizeStart) ||
             size > UINT64_MAX - total) return fail("Asset size mismatch: " + std::string(rel));
-        const auto sha = sha256_file(path.string());
+        const auto sha = sha256_file(core::path_to_utf8(path));
         if (!sha || *sha != std::string_view(line).substr(0, 64)) return fail("Asset checksum failed: " + std::string(rel));
         ++count;
         total += size;
@@ -1043,11 +1046,11 @@ std::vector<AssetStoreRecord> PlatformBridgeService::store_list(std::string_view
     std::vector<AssetStoreRecord> out;
     if (!is_valid_store_token(ns) || store_root_.empty()) return out;
     std::error_code ec;
-    const fs::path ns_dir = fs::path(store_root_) / std::string(ns);
+    const fs::path ns_dir = core::path_from_utf8(store_root_) / core::path_from_utf8(ns);
     if (!fs::is_directory(ns_dir, ec)) return out;
     for (const auto& ent : fs::directory_iterator(ns_dir, ec)) {
         if (ec || !ent.is_directory()) continue;
-        const std::string item_id = ent.path().filename().string();
+        const std::string item_id = core::path_to_utf8(ent.path().filename());
         if (auto rec = store_get(ns, item_id)) {
             out.push_back(std::move(*rec));
         }
@@ -1063,8 +1066,9 @@ bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view i
         return false;
     }
     std::error_code ec;
-    const fs::path canon_store = fs::weakly_canonical(store_root_, ec);
-    const fs::path item_root = fs::path(store_root_) / std::string(ns) / std::string(item_id);
+    const fs::path store_root_fs = core::path_from_utf8(store_root_);
+    const fs::path canon_store = fs::weakly_canonical(store_root_fs, ec);
+    const fs::path item_root = store_root_fs / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
     if (!path_is_inside_root(item_root, canon_store)) {
         if (out_error) *out_error = "Store path escapes store_root";
         return false;
@@ -1081,12 +1085,12 @@ uint32_t PlatformBridgeService::store_gc(std::string_view ns, std::string_view i
     const auto cur = store_get(ns, item_id);
     if (!cur) return 0;
     const std::string keep_name = "rev_" + cur->revision;
-    const fs::path item_root = fs::path(store_root_) / std::string(ns) / std::string(item_id);
+    const fs::path item_root = core::path_from_utf8(store_root_) / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
     std::error_code ec;
     uint32_t removed = 0;
     for (const auto& ent : fs::directory_iterator(item_root, ec)) {
         if (ec || !ent.is_directory()) continue;
-        const std::string name = ent.path().filename().string();
+        const std::string name = core::path_to_utf8(ent.path().filename());
         if (name.rfind("rev_", 0) == 0 && name != keep_name) {
             fs::remove_all(ent.path(), ec);
             if (!ec) ++removed;
@@ -1555,7 +1559,7 @@ bool PlatformBridgeService::get_host_app_info(ArkHostAppInfo& out_info) const {
     copy_cstr(data_dir, out_info.data_root, sizeof(out_info.data_root));
     if (!data_dir.empty()) {
         std::error_code ec;
-        const auto sp = fs::space(fs::path(data_dir), ec);
+        const auto sp = fs::space(core::path_from_utf8(data_dir), ec);
         if (!ec) out_info.available_storage_bytes = sp.available;
     }
 
@@ -1639,11 +1643,12 @@ bool PlatformBridgeService::collect_platform_diagnostics(const std::string& sess
     }
     // Portable host fallback: mirror arkloader.log if present in <data_root>/logs/
     std::error_code ec;
-    fs::create_directories(fs::path(session_dir), ec);
+    const fs::path session_fs = core::path_from_utf8(session_dir);
+    fs::create_directories(session_fs, ec);
     if (!data_root_.empty()) {
-        const fs::path log_src = fs::path(data_root_) / "logs" / "arkloader.log";
+        const fs::path log_src = core::path_from_utf8(data_root_) / "logs" / "arkloader.log";
         if (fs::is_regular_file(log_src, ec) && !ec) {
-            fs::copy_file(log_src, fs::path(session_dir) / "arkloader.log",
+            fs::copy_file(log_src, session_fs / "arkloader.log",
                           fs::copy_options::overwrite_existing, ec);
         }
     }
@@ -1806,11 +1811,8 @@ bool PlatformBridgeService::is_confined_import_path(std::string_view active_mod_
     if (st.staging_root.empty() && st.store_root.empty()) return true;
     if (raw_path.empty() || raw_path.find('\0') != std::string_view::npos) return false;
     namespace fs = std::filesystem;
-    auto to_u8 = [](std::string_view s) {
-        return fs::path(std::u8string_view(reinterpret_cast<const char8_t*>(s.data()), s.size()));
-    };
     std::error_code ec;
-    const fs::path target = fs::weakly_canonical(to_u8(raw_path), ec);
+    const fs::path target = fs::weakly_canonical(core::path_from_utf8(raw_path), ec);
     if (ec || target.empty()) return false;
     auto under = [&](const fs::path& base) {
         ec.clear();
@@ -1819,12 +1821,12 @@ bool PlatformBridgeService::is_confined_import_path(std::string_view active_mod_
                std::mismatch(canon.begin(), canon.end(), target.begin(), target.end()).first == canon.end() &&
                (!require_strict_subdir || target != canon);
     };
-    if (!st.staging_root.empty() && under(to_u8(st.staging_root))) return true;
+    if (!st.staging_root.empty() && under(core::path_from_utf8(st.staging_root))) return true;
     if (allow_store && !st.store_root.empty() && is_valid_store_token(active_mod_id) &&
-        under(to_u8(st.store_root) / to_u8(active_mod_id))) {
+        under(core::path_from_utf8(st.store_root) / core::path_from_utf8(active_mod_id))) {
         return true;
     }
-    if (!mod_files_root.empty() && under(to_u8(mod_files_root))) return true;
+    if (!mod_files_root.empty() && under(core::path_from_utf8(mod_files_root))) return true;
     return false;
 }
 

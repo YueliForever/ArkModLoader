@@ -8,6 +8,7 @@
 #include <sstream>
 #include <unordered_set>
 
+#include "ark/core/fs_utf8.hpp"
 #include "ark/core/manifest.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "cocos312/node_abi.hpp"
@@ -954,14 +955,14 @@ bool SettingsRegistry::save_to_file(std::string_view path) const {
     }
 
     return data::save_versioned_document(
-        std::filesystem::path(path), "settings", /*schema_version=*/1,
+        core::path_from_utf8(path), "settings", /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }
 
 bool SettingsRegistry::load_from_file(std::string_view path) {
     if (path.empty()) return false;
     const auto doc = data::load_versioned_document(
-        std::filesystem::path(path), "settings", /*current_schema_version=*/1);
+        core::path_from_utf8(path), "settings", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         std::lock_guard lock(mutex_);
         auto load_domain = [&](DomainStore& st, const char* o_key, const char* f_key, const char* t_key) {
@@ -988,7 +989,7 @@ bool SettingsRegistry::load_from_file(std::string_view path) {
     if (doc.status != data::DocumentLoadStatus::LegacyFormat) return false;
 
     // Seamless read fallback for legacy `I:/F:/MI:/MF:` line format
-    std::ifstream ifs(std::string(path), std::ios::binary);
+    std::ifstream ifs(core::path_from_utf8(path), std::ios::binary);
     if (!ifs) return false;
     std::lock_guard lock(mutex_);
     std::string line;

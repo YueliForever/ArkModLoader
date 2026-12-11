@@ -111,11 +111,11 @@ void push_json(lua_State* L, const json::JsonVal& value, bool null_as_nil) {
     if (value.is_bool()) {
         lua_pushboolean(L, std::get<bool>(value.v));
     } else if (value.is_num()) {
-        const auto n = std::get<double>(value.v);
-        if (n >= -9007199254740991.0 && n <= 9007199254740991.0 && std::trunc(n) == n) {
-            lua_pushinteger(L, static_cast<lua_Integer>(n));
+        int64_t exact = 0;
+        if (value.as_exact_i64(exact)) {
+            lua_pushinteger(L, static_cast<lua_Integer>(exact));
         } else {
-            lua_pushnumber(L, n);
+            lua_pushnumber(L, std::get<double>(value.v));
         }
     } else if (const auto* s = std::get_if<std::string>(&value.v)) {
         lua_pushlstring(L, s->data(), s->size());

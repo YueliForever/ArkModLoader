@@ -244,6 +244,9 @@ private:
     };
 
     struct RetiredIndices;
+    struct RetiredIndicesDeleter {
+        void operator()(RetiredIndices* p) const noexcept;
+    };
     struct DetourSlots;
 
     struct LastListView {
@@ -282,6 +285,11 @@ private:
 
     void log(ArkLogLevel level, std::string_view msg) const;
     bool run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error);
+    static const std::string*& temp_songlist_override() noexcept;
+    static const std::string*& temp_packlist_override() noexcept;
+    void invoke_list_update_hook(void* self, void* songs, uint32_t rc, int32_t filter,
+                                 uint32_t group, uint32_t sort, void* tags, int32_t special,
+                                 void* pack, void* query, bool flag, int32_t order);
 
     bool hot_register_pack_gl(const LivePackSpec& spec, std::string* out_error);
     bool hot_unregister_pack_gl(std::string_view owner_mod_id,
@@ -375,7 +383,7 @@ private:
     std::unordered_set<void*> retained_diff_ptrs_;
     std::vector<std::unique_ptr<TempCatalogue>> retained_catalogues_;
     std::vector<void*> retired_pack_buffers_;
-    std::vector<std::unique_ptr<RetiredIndices>> retired_indices_;
+    std::vector<std::unique_ptr<RetiredIndices, RetiredIndicesDeleter>> retired_indices_;
     uint64_t retired_index_bytes_ = 0;
     uint32_t index_swaps_ = 0;
     void* last_native_catalogue_ = nullptr;

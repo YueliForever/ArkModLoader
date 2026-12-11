@@ -91,6 +91,9 @@ function(ark_define_infra_libraries)
         SOURCES
             runtime/mod_discovery/mod_scanner.cpp
             runtime/mod_discovery/hot_reload_manager.cpp
+            runtime/mod_discovery/install_transaction_engine.cpp
+            runtime/mod_discovery/mod_trust_verifier.cpp
+            runtime/mod_discovery/system_bundle_provisioner.cpp
         PUBLIC_DEPENDS host_base safety
         DEPENDS data wasm_host
     )
@@ -140,7 +143,6 @@ function(ark_define_kernel_modules)
             runtime/registry_service/registry_service.cpp
             runtime/registry_service/registry_module.cpp
             runtime/hook_service/hook_arbitration_service.cpp
-        EXTRA_LINKS ark_arcaea_bindings
     )
 
     ark_add_runtime_module(
@@ -228,7 +230,6 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/platform_bridge/platform_bridge_service.cpp
             runtime/platform_bridge/platform_bridge_module.cpp
-        DEPENDS isolation
         ORDER_DEPENDS director_tick
         EXTRA_LINKS ark_data
     )
@@ -336,6 +337,7 @@ function(ark_define_kernel_modules)
         KIND KERNEL
         INCLUDES runtime/chart_service/live_catalog/include
         SOURCES
+            runtime/chart_service/live_catalog_hooks.cpp
             runtime/chart_service/live_catalog_json.cpp
             runtime/chart_service/live_catalog_service.cpp
             runtime/chart_service/live_catalog_module.cpp

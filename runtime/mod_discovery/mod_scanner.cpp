@@ -10,6 +10,7 @@
 
 #include "data/json.hpp"
 #include "ark/core/crypto.hpp"
+#include "ark/core/fs_utf8.hpp"
 #include "data/zip_archive.hpp"
 #include "wasm_host/wasm_host_port.hpp"
 
@@ -679,14 +680,14 @@ std::vector<core::ModManifest> ModScanner::scan_directory(
     namespace fs = std::filesystem;
 
     std::error_code ec;
-    fs::path root(mods_root_dir);
+    fs::path root = core::path_from_utf8(mods_root_dir);
     if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
         return out;
     }
 
     constexpr int kMaxScanDepth = 6;
     auto should_skip_dir = [](const fs::path& p) -> bool {
-        const std::string name = p.filename().string();
+        const std::string name = core::path_to_utf8(p.filename());
         if (name.empty()) return true;
         if (name[0] == '.') return true;
         if (name == "__MACOSX") return true;
@@ -712,17 +713,17 @@ std::vector<core::ModManifest> ModScanner::scan_directory(
             if (fs::is_regular_file(manifest_path, f_ec)) {
                 std::ifstream ifs(manifest_path, std::ios::binary);
                 if (!ifs) {
-                    if (out_warnings) out_warnings->push_back("Failed to open " + manifest_path.string());
+                    if (out_warnings) out_warnings->push_back("Failed to open " + core::path_to_utf8(manifest_path));
                     continue;
                 }
                 std::ostringstream ss;
                 ss << ifs.rdbuf();
 
                 std::string parse_err;
-                auto parsed = parse_manifest_json(ss.str(), sub.generic_string(), &parse_err);
+                auto parsed = parse_manifest_json(ss.str(), core::path_to_generic_utf8(sub), &parse_err);
                 if (!parsed) {
                     if (out_warnings) {
-                        out_warnings->push_back("Invalid manifest " + manifest_path.string() + ": " + parse_err);
+                        out_warnings->push_back("Invalid manifest " + core::path_to_utf8(manifest_path) + ": " + parse_err);
                     }
                     continue;
                 }
@@ -732,7 +733,7 @@ std::vector<core::ModManifest> ModScanner::scan_directory(
 
                 // Only keep asset_root if the directory actually exists on disk
                 if (!parsed->manifest.asset_root.empty() &&
-                    !fs::is_directory(fs::path(parsed->manifest.asset_root), f_ec)) {
+                    !fs::is_directory(core::path_from_utf8(parsed->manifest.asset_root), f_ec)) {
                     parsed->manifest.asset_root.clear();
                 }
                 out.push_back(std::move(parsed->manifest));
