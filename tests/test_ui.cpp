@@ -1391,6 +1391,7 @@ void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
         HotReloadConfig hrc;
         hrc.mods_root_dir = mods_dir.generic_string();
         hrc.state_file_path = (tmp / "mods_state.dat").generic_string();
+        hrc.system_mods_root_dir = (tmp / "system").generic_string();
         hrc.provision_builtin_manager = [](std::string_view dir) {
             return extract_builtin_mods(std::string(dir), false);
         };

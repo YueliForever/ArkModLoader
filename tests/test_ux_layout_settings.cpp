@@ -118,9 +118,9 @@ void test_escape_hatch_safe_mode_and_disable_recent_mod() {
 
     // 3. Disable most recently modified external mod via escape-hatch flag & direct API
     {
-        write_text_file(mods_dir / "ark.mod_manager" / "mod.json",
+        write_text_file(tmp / "system" / "ark.mod_manager" / "mod.json",
                         R"({"manifest_version":2,"id":"ark.mod_manager","name":"Mgr","version":"1.2.0","loader_api":"^1.0.0","priority":-1000,"entry_script":"main.lua"})");
-        write_text_file(mods_dir / "ark.mod_manager" / "main.lua", "MGR_OK = true\n");
+        write_text_file(tmp / "system" / "ark.mod_manager" / "main.lua", "MGR_OK = true\n");
 
         write_text_file(mods_dir / "demo.older" / "mod.json",
                         R"({"manifest_version":2,"id":"demo.older","name":"Older","version":"1.0.0","loader_api":"^1.0.0","entry_script":"main.lua"})");
@@ -148,6 +148,7 @@ void test_escape_hatch_safe_mode_and_disable_recent_mod() {
         HotReloadConfig hrc;
         hrc.base_files_dir = tmp.string();
         hrc.mods_root_dir = mods_dir.string();
+        hrc.system_mods_root_dir = (tmp / "system").string();
         hrc.import_dir = import_dir.string();
         hrc.state_file_path = state_file.string();
         hrc.vfs = &vfs;
@@ -204,9 +205,9 @@ void test_full_backup_and_restore_roundtrip() {
     fs::create_directories(mod_data_dir);
 
     // Seed protected manager + 2 user mods (one enabled, one disabled)
-    write_text_file(mods_dir / "ark.mod_manager" / "mod.json",
+    write_text_file(tmp / "system" / "ark.mod_manager" / "mod.json",
                     R"({"manifest_version":2,"id":"ark.mod_manager","name":"Mgr","version":"1.2.0","loader_api":"^1.0.0","priority":-1000,"entry_script":"main.lua"})");
-    write_text_file(mods_dir / "ark.mod_manager" / "main.lua", "MGR_ALIVE = true\n");
+    write_text_file(tmp / "system" / "ark.mod_manager" / "main.lua", "MGR_ALIVE = true\n");
 
     write_text_file(mods_dir / "demo.alpha" / "mod.json", R"({
         "manifest_version": 2,
@@ -250,6 +251,7 @@ void test_full_backup_and_restore_roundtrip() {
     HotReloadConfig hrc;
     hrc.base_files_dir = tmp.string();
     hrc.mods_root_dir = mods_dir.string();
+    hrc.system_mods_root_dir = (tmp / "system").string();
     hrc.import_dir = import_dir.string();
     hrc.profiles_dir = profiles_dir.string();
     hrc.state_file_path = state_file.string();
@@ -344,7 +346,7 @@ void test_full_backup_and_restore_roundtrip() {
     )LUA", &err));
 
     // 4. Wipe & mutate live environment, plus place a custom marker inside protected ark.mod_manager
-    write_text_file(mods_dir / "ark.mod_manager" / "user_custom.txt", "keep_me_intact");
+    write_text_file(tmp / "system" / "ark.mod_manager" / "user_custom.txt", "keep_me_intact");
     ARK_CHECK(mgr.delete_mod("demo.alpha"));
     ARK_CHECK(!fs::exists(mods_dir / "demo.alpha"));
     ARK_CHECK(settings.set_mod_float("demo.alpha", "gain", 0.25f) || true);
@@ -357,8 +359,8 @@ void test_full_backup_and_restore_roundtrip() {
     const auto restore_res = mgr.restore_full_backup(backup_res.archive_path);
     ARK_CHECK(restore_res.ok);
     ARK_CHECK(restore_res.restored_mods == 2);
-    ARK_CHECK(fs::is_regular_file(mods_dir / "ark.mod_manager" / "user_custom.txt"));
-    ARK_CHECK(read_text_file(mods_dir / "ark.mod_manager" / "user_custom.txt") == "keep_me_intact");
+    ARK_CHECK(fs::is_regular_file(tmp / "system" / "ark.mod_manager" / "user_custom.txt"));
+    ARK_CHECK(read_text_file(tmp / "system" / "ark.mod_manager" / "user_custom.txt") == "keep_me_intact");
     ARK_CHECK(fs::is_regular_file(mods_dir / "demo.alpha" / "mod.json"));
     ARK_CHECK(fs::is_regular_file(mods_dir / "demo.beta" / "mod.json"));
     ARK_CHECK(fs::is_regular_file(profiles_dir / "custom.profile.json"));
@@ -670,9 +672,9 @@ void test_declarative_settings_and_incompatibilities() {
     const fs::path settings_file = tmp / "settings.cfg";
     fs::create_directories(mods_dir);
 
-    write_text_file(mods_dir / "ark.mod_manager" / "mod.json",
+    write_text_file(tmp / "system" / "ark.mod_manager" / "mod.json",
                     R"({"manifest_version":2,"id":"ark.mod_manager","name":"Mgr","version":"1.2.0","loader_api":"^1.0.0","priority":-1000,"entry_script":"main.lua"})");
-    write_text_file(mods_dir / "ark.mod_manager" / "main.lua", "MGR_OK = true\n");
+    write_text_file(tmp / "system" / "ark.mod_manager" / "main.lua", "MGR_OK = true\n");
 
     // Disabled mod with full declarative SettingV3 definitions (all 7 types)
     write_text_file(mods_dir / "demo.decl_cfg" / "mod.json", R"({
@@ -738,6 +740,7 @@ void test_declarative_settings_and_incompatibilities() {
     HotReloadConfig hrc;
     hrc.base_files_dir = tmp.string();
     hrc.mods_root_dir = mods_dir.string();
+    hrc.system_mods_root_dir = (tmp / "system").string();
     hrc.import_dir = import_dir.string();
     hrc.state_file_path = state_file.string();
     hrc.on_mod_discovered = [&](const core::ModManifest& mf) {
@@ -899,6 +902,19 @@ void test_lua_sandboxed_require_and_modular_manager() {
     std::string err;
     ARK_CHECK(lua.execute_file("demo.modular", 0, (mod_dir / "main.lua").string(), &err));
     ARK_CHECK(lua.execute_script("demo.modular", 0, "assert(REQUIRE_ALL_OK == true)", &err));
+    ARK_CHECK(lua.execute_script("demo.modular", 0, R"LUA(
+        local worker = coroutine.wrap(function()
+            coroutine.yield("first")
+            return "second"
+        end)
+        assert(worker() == "first" and worker() == "second")
+        local ok, first, second = pcall(function() return 1, 2 end)
+        assert(ok and first == 1 and second == 2)
+        local success, handled = xpcall(function() error("example") end, function() return "handled" end)
+        assert(not success and handled == "handled")
+        assert(type(collectgarbage("count")) == "number")
+        assert(collectgarbage("stop") == nil)
+    )LUA", &err));
 
     // Verify bundled modular ark.mod_manager extracts all split ui/*.lua modules AND boots cleanly!
     const fs::path bundled_mods = tmp / "bundled_mods";

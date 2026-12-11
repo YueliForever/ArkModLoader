@@ -749,18 +749,11 @@ void test_c_abi_v1_freeze_and_layout_locks() {
         ARK_CHECK(exp.api_version == 0x00010002u && exp.struct_size == sizeof(ArkLiveCatalogAPI));
     }
 
-    // Built-in ark.mod_manager manifest v2 matches frozen 1.0.0 loader_api
-    std::string scan_err;
-    const fs::path mgr_dir = tmp / "mods" / "ark.mod_manager";
-    std::ifstream mgr_in(mgr_dir / "mod.json", std::ios::binary);
-    const std::string mgr_json((std::istreambuf_iterator<char>(mgr_in)), std::istreambuf_iterator<char>());
-    const auto mgr_mod = ModScanner::parse_manifest_json(mgr_json, mgr_dir.string(), &scan_err);
-    ARK_CHECK(mgr_mod.has_value());
-    if (mgr_mod) {
-        ARK_CHECK(mgr_mod->manifest.manifest_version == 2u);
-        ARK_CHECK(mgr_mod->manifest.loader_api_range.has_value());
-        ARK_CHECK(mgr_mod->manifest.loader_api_range->matches(ModManifest::current_loader_api_version()));
-    }
+    const auto loaded_mods = host.hot_reload()->list_mods();
+    const auto manager = std::ranges::find(loaded_mods, "ark.mod_manager", &ModRuntimeState::id);
+    ARK_CHECK(manager != loaded_mods.end() && manager->loaded && manager->protected_mod);
+    ARK_CHECK(manager->manifest_version == 2u && !manager->incompatible_api);
+    ARK_CHECK(!fs::exists(tmp / "mods" / "ark.mod_manager" / "main.lua"));
 
     host.shutdown();
     fs::remove_all(tmp, ec);

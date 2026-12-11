@@ -231,8 +231,8 @@
         },
         {
           "path": "third_party/lua54/lstrlib.c",
-          "bytes": 58415,
-          "sha256": "27cca4e4792b16182428aabf1d63d041c3f6289cb7ea471a2af6e04eefa5b529"
+          "bytes": 58864,
+          "sha256": "668cf7c38233a1c2f00c0c4e4ec178dd062b7251f63c2ff1e49340fe64c3e88f"
         },
         {
           "path": "third_party/lua54/ltable.c",
@@ -572,8 +572,8 @@
         },
         {
           "path": "third_party/wamr/core/iwasm/interpreter/wasm_interp_fast.c",
-          "bytes": 305979,
-          "sha256": "04a37aad63dfbaa3126b95957fd9a0f81a612f2cfbc3250651ea7718cc171969"
+          "bytes": 307115,
+          "sha256": "2a4916f603df0ba70f0014b85440c0dd178980c644fbe650b7e0744cfd13c937"
         },
         {
           "path": "third_party/wamr/core/iwasm/interpreter/wasm_loader.c",

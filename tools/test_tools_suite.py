@@ -931,6 +931,17 @@ class ToolsSelfTestSuite(unittest.TestCase):
         )
         self.assertEqual(repeat_axml, external_axml)
 
+        updater_axml, _, updater_pkg, _, injected = android_manifest.patch_manifest_bytes(
+            axml, keep_package=True, ensure_install_permission=True,
+        )
+        self.assertTrue(injected)
+        self.assertEqual(android_manifest.inspect_manifest_bytes(updater_axml)["uses_permissions"].count(
+            updater_pkg + android_manifest.INSTALL_CALLBACK_PERMISSION_SUFFIX), 1)
+        repeat_updater_axml, *_ = android_manifest.patch_manifest_bytes(
+            updater_axml, keep_package=True, ensure_install_permission=True,
+        )
+        self.assertEqual(repeat_updater_axml, updater_axml)
+
         # 3. mod.manifest.schema.json validation for declarative `settings` & `incompatibilities`
         schema = _json.loads((REPO_ROOT / "schemas" / "mod.manifest.schema.json").read_text(encoding="utf-8"))
         valid_manifest = {

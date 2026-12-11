@@ -40,8 +40,11 @@ struct WasmHostService::Instance {
 
     std::unique_ptr<WasmModule> module;
     WasmImportContext context;
+    std::mutex exec_mutex;
     uint32_t memory_mib = 0;
-    bool has_frame_callback = false;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> removed{false};
+    std::atomic<bool> has_frame_callback{false};
 };
 
 WasmHostService::WasmHostService(uint32_t fuel, WasmImportBindings bindings)
@@ -91,32 +94,50 @@ bool WasmHostService::load_bytes(std::string_view mod_id, std::vector<uint8_t> b
         return false;
     }
 
-    std::scoped_lock lock(mutex_);
-    if (instances_.contains(mod_id)) {
-        error = "WebAssembly module already loaded";
-        return false;
+    auto instance = std::make_shared<Instance>(std::move(bytes), mod_id, capabilities, bindings_);
+    std::scoped_lock exec(instance->exec_mutex);
+    {
+        std::scoped_lock lock(mutex_);
+        if (instances_.contains(mod_id)) {
+            error = "WebAssembly module already loaded";
+            return false;
+        }
+        if (!reserve_memory(memory_mib)) {
+            error = "Global WebAssembly linear memory budget exhausted";
+            return false;
+        }
+        instance->memory_mib = memory_mib;
+        instances_.emplace(std::string(mod_id), instance);
     }
-
-    auto instance = std::make_unique<Instance>(std::move(bytes), mod_id, capabilities, bindings_);
-    if (!reserve_memory(memory_mib)) {
-        error = "Global WebAssembly linear memory budget exhausted";
-        return false;
-    }
-    instance->memory_mib = memory_mib;
 
     core::CrashBreadcrumb::Scope breadcrumb(mod_id, "wasm.init");
     instance->context.begin({});
     if (!instance->module->instantiate(memory_mib * kPagesPerMiB, instance->context, error) ||
-        !instance->module->initialize(fuel_, error)) return false;
+        !instance->module->initialize(fuel_, error)) {
+        std::scoped_lock lock(mutex_);
+        const auto current = instances_.find(mod_id);
+        if (current != instances_.end() && current->second == instance) instances_.erase(current);
+        return false;
+    }
+    if (instance->removed.load(std::memory_order_acquire)) {
+        error = "WebAssembly module was unloaded during initialization";
+        return false;
+    }
+    instance->ready.store(true, std::memory_order_release);
     instance->has_frame_callback = instance->module->has_export("ark_frame");
-
-    instances_.emplace(std::string(mod_id), std::move(instance));
     return true;
 }
 
 void WasmHostService::unload(std::string_view mod_id) {
-    std::scoped_lock lock(mutex_);
-    instances_.erase(std::string(mod_id));
+    std::shared_ptr<Instance> retired;
+    {
+        std::scoped_lock lock(mutex_);
+        const auto current = instances_.find(mod_id);
+        if (current == instances_.end()) return;
+        retired = std::move(current->second);
+        retired->removed.store(true, std::memory_order_release);
+        instances_.erase(current);
+    }
 }
 
 bool WasmHostService::call_i32(std::string_view mod_id, std::string_view name,
@@ -137,45 +158,63 @@ bool WasmHostService::exchange(std::string_view mod_id, std::string_view name, s
         error = "Invalid WebAssembly export name or binary payload";
         return false;
     }
-    bool ok = false;
+    std::shared_ptr<Instance> instance;
     {
         std::scoped_lock lock(mutex_);
-        const auto instance = instances_.find(mod_id);
-        if (instance == instances_.end()) {
+        const auto found = instances_.find(mod_id);
+        if (found != instances_.end()) instance = found->second;
+    }
+    if (!instance) {
+        error = "WebAssembly module unavailable";
+        return false;
+    }
+    return exchange_instance(*instance, name, input, args, result, output, trapped, error);
+}
+
+bool WasmHostService::exchange_instance(Instance& instance, std::string_view name, std::string_view input,
+                                        std::span<const uint32_t> args, uint32_t& result, std::string& output,
+                                        bool& trapped, std::string& error) {
+    if (!instance.ready.load(std::memory_order_acquire)) {
+        error = "WebAssembly module unavailable";
+        return false;
+    }
+    bool ok = false;
+    {
+        std::scoped_lock lock(instance.exec_mutex);
+        if (instance.removed.load(std::memory_order_acquire)) {
             error = "WebAssembly module unavailable";
             return false;
         }
-        auto& context = instance->second->context;
+        auto& context = instance.context;
         context.begin(input);
-        core::CrashBreadcrumb::Scope breadcrumb(mod_id, "wasm.callback");
-        ok = instance->second->module->call_i32(name, args, fuel_, result, trapped, error);
+        core::CrashBreadcrumb::Scope breadcrumb(context.mod_id, "wasm.callback");
+        ok = instance.module->call_i32(name, args, fuel_, result, trapped, error);
         context.input = {};
         if (ok) output.swap(context.output);
     }
-    if (trapped && bindings_.on_trap) bindings_.on_trap(mod_id, error);
+    if (trapped && bindings_.on_trap && !instance.removed.load(std::memory_order_acquire)) {
+        bindings_.on_trap(instance.context.mod_id, error);
+    }
     return ok;
 }
 
 void WasmHostService::dispatch_frame(uint32_t delta_us) {
-    std::vector<std::string> ids;
+    std::vector<std::shared_ptr<Instance>> frame_instances;
     {
         std::scoped_lock lock(mutex_);
-        for (const auto& [id, instance] : instances_) {
-            if (instance->has_frame_callback) ids.push_back(id);
+        for (const auto& [_, instance] : instances_) {
+            if (instance->has_frame_callback.load(std::memory_order_acquire)) frame_instances.push_back(instance);
         }
     }
 
-    for (const auto& id : ids) {
+    for (const auto& instance : frame_instances) {
         uint32_t result = 0;
         bool trapped = false;
-        std::string error;
-        if (!call_i32(id, "ark_frame", std::span(&delta_us, 1), result, trapped, error) && !trapped) {
-            {
-                std::scoped_lock lock(mutex_);
-                const auto instance = instances_.find(id);
-                if (instance != instances_.end()) instance->second->has_frame_callback = false;
-            }
-            if (bindings_.on_trap) bindings_.on_trap(id, error);
+        std::string error, output;
+        if (!exchange_instance(*instance, "ark_frame", {}, std::span(&delta_us, 1), result, output, trapped, error) &&
+            !trapped && !instance->removed.load(std::memory_order_acquire)) {
+            instance->has_frame_callback.store(false, std::memory_order_release);
+            if (bindings_.on_trap) bindings_.on_trap(instance->context.mod_id, error);
         }
     }
 }

@@ -878,7 +878,7 @@ void test_builtin_lua_mod_manager_end_to_end() {
     fs::create_directories(demo_mod / "assets", ec);
     fs::create_directories(staged_mod / "assets", ec);
 
-    // 1. Start with NO ark.mod_manager in mods/ -> HotReloadManager MUST auto-generate it inside mods/!
+    // 1. Provision the manager fixture in the trusted system directory.
     ARK_CHECK(!fs::exists(user_mods / "ark.mod_manager"));
 
     {
@@ -952,6 +952,7 @@ void test_builtin_lua_mod_manager_end_to_end() {
     hrc.mods_root_dir = user_mods.generic_string();
     hrc.import_dir = import_dir.generic_string();
     hrc.state_file_path = (tmp / "mods_state.dat").generic_string();
+    hrc.system_mods_root_dir = (tmp / "system").generic_string();
     hrc.provision_builtin_manager = [](std::string_view dir) {
         return extract_builtin_mods(std::string(dir), false);
     };
@@ -969,13 +970,13 @@ void test_builtin_lua_mod_manager_end_to_end() {
     auto init_res = hot.load_initial_mods();
     ARK_CHECK(init_res.discovered == 2); // auto-generated ark.mod_manager + demo.ui_skin
     ARK_CHECK(init_res.loaded == 2);
-    // Rule 1 verified: default ark.mod_manager was auto-generated directly inside mods/!
-    ARK_CHECK(fs::is_regular_file(user_mods / "ark.mod_manager" / "mod.json"));
-    ARK_CHECK(fs::is_regular_file(user_mods / "ark.mod_manager" / "main.lua"));
+    // Provisioning keeps manager code and assets in the trusted system directory.
+    ARK_CHECK(fs::is_regular_file(tmp / "system" / "ark.mod_manager" / "mod.json"));
+    ARK_CHECK(fs::is_regular_file(tmp / "system" / "ark.mod_manager" / "main.lua"));
     ARK_CHECK(fs::is_regular_file(
-        user_mods / "ark.mod_manager" / "assets" / "img" / "1080" / "ark_mod_manager" / "mod_manager_button.png"));
+        tmp / "system" / "ark.mod_manager" / "assets" / "img" / "1080" / "ark_mod_manager" / "mod_manager_button.png"));
     ARK_CHECK(fs::is_regular_file(
-        user_mods / "ark.mod_manager" / "assets" / "img" / "1080" / "ark_mod_manager" / "mod_manager_button_pressed.png"));
+        tmp / "system" / "ark.mod_manager" / "assets" / "img" / "1080" / "ark_mod_manager" / "mod_manager_button_pressed.png"));
     // Built-in mod's custom button, dialog UI kit art & SIL OFL CJK fonts mounted via VFS!
     ARK_CHECK(vfs.resolve("img/1080/ark_mod_manager/mod_manager_button.png").has_value());
     ARK_CHECK(vfs.resolve("img/1080/ark_mod_manager/mod_manager_button_pressed.png").has_value());
@@ -1198,51 +1199,17 @@ void test_builtin_lua_mod_manager_end_to_end() {
     bridge.cleanup_scene(&mm_buf2.node, false);
     ARK_CHECK(bridge.live_handle_count() == 0);
 
-    // 9. Rule 2 verified: third-party customized ark.mod_manager in mods/ is loaded AS-IS
-    //    WITHOUT overwriting user scripts!
-    {
-        std::ofstream(user_mods / "ark.mod_manager" / "mod.json", std::ios::trunc) << R"({
-            "id":"ark.mod_manager","name":"Third-Party Custom Manager","version":"9.9.9",
-            "priority":-1000,"asset_root":"assets","entry_script":"main.lua",
-            "capabilities":["vfs_overlay","hud_overlay"]
-        })";
-        std::ofstream(user_mods / "ark.mod_manager" / "main.lua", std::ios::trunc)
-            << "ARK_THIRD_PARTY_UI_LOADED = true\n";
-    }
-    int provision_calls = 0;
-    HotReloadConfig hrc2;
-    hrc2.mods_root_dir = user_mods.generic_string();
-    hrc2.import_dir = import_dir.generic_string();
-    hrc2.state_file_path = (tmp / "mods_state.dat").generic_string();
-    hrc2.provision_builtin_manager = [&](std::string_view dir) {
-        ++provision_calls;
-        return extract_builtin_mods(std::string(dir), false);
-    };
-    hrc2.on_mod_unload = [&](std::string_view mid) {
-        bridge.remove_nodes_for_mod(mid);
-        fx.unregister_mod(mid);
-        touch.unregister_mod(mid);
-    };
-    hrc2.vfs = &vfs;
-    hrc2.crash_guard = &cg;
-    hrc2.script_engine = &lua;
-    HotReloadManager hot2(std::move(hrc2));
-    lua.set_manager_bindings(&hot2, &cg);
-    auto custom_res = hot2.load_initial_mods();
-    ARK_CHECK(provision_calls == 0);   // Existing manager mod NOT regenerated or overwritten!
-    ARK_CHECK(custom_res.loaded == 2);
-    auto custom_mods = hot2.list_mods();
-    bool saw_third_party = false;
-    for (const auto& m : custom_mods) {
-        if (m.id == "ark.mod_manager" && m.name == "Third-Party Custom Manager" &&
-            m.version == "9.9.9" && m.protected_mod) {
-            saw_third_party = true;
-        }
-    }
-    ARK_CHECK(saw_third_party);
-    // Verify custom script actually ran unmodified inside ark.mod_manager's isolated _ENV
-    ARK_CHECK(lua.execute_script("ark.mod_manager", 1000, "assert(ARK_THIRD_PARTY_UI_LOADED == true)", &err));
-    ARK_CHECK(lua.execute_script("test.probe3", 1, "assert(ARK_THIRD_PARTY_UI_LOADED == nil)", &err));
+    // A duplicate manifest in the user directory must not replace the trusted manager.
+    fs::create_directories(user_mods / "ark.mod_manager", ec);
+    std::ofstream(user_mods / "ark.mod_manager" / "mod.json") << R"({
+        "id":"ark.mod_manager","name":"Duplicate Manager","version":"9.9.9"
+    })";
+    const auto duplicate = hot.reload_all_mods();
+    ARK_CHECK(duplicate.loaded == 2);
+    const auto mods_after_reload = hot.list_mods();
+    const auto manager = std::ranges::find(mods_after_reload, "ark.mod_manager", &ModRuntimeState::id);
+    ARK_CHECK(manager != mods_after_reload.end() && manager->protected_mod && manager->loaded);
+    ARK_CHECK(manager->name != "Duplicate Manager" && manager->version != "9.9.9");
 
     fs::remove_all(tmp, ec);
 }
@@ -1606,6 +1573,7 @@ void test_multilevel_mods_and_zip_archive_importer() {
     hrc.mods_root_dir = mods_dir.generic_string();
     hrc.import_dir = import_dir.generic_string();
     hrc.state_file_path = (tmp / "mods_state.dat").generic_string();
+    hrc.system_mods_root_dir = (tmp / "system").generic_string();
     hrc.provision_builtin_manager = [](std::string_view dir) {
         return extract_builtin_mods(std::string(dir), false);
     };

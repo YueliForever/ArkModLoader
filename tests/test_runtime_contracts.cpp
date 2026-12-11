@@ -1264,10 +1264,10 @@ void test_build_graph_enforced_module_dependencies() {
     ARK_CHECK(host.lua_host()->service<IGameplayActiveProbe>() == probe);
 
     // 3. Verify decoupled Lua namespaces & migrated song_select hook payload adapters all register cleanly
-    ARK_CHECK(host.lua_host()->find_hook_payload("play_launch") != nullptr);
-    ARK_CHECK(host.lua_host()->find_hook_payload("play_result") != nullptr);
-    ARK_CHECK(host.lua_host()->find_hook_payload("intro_cutscene") != nullptr);
-    ARK_CHECK(host.lua_host()->find_hook_payload("results_before_show") != nullptr);
+    ARK_CHECK(host.lua_host()->find_hook_payload("play_launch").has_value());
+    ARK_CHECK(host.lua_host()->find_hook_payload("play_result").has_value());
+    ARK_CHECK(host.lua_host()->find_hook_payload("intro_cutscene").has_value());
+    ARK_CHECK(host.lua_host()->find_hook_payload("results_before_show").has_value());
 
     std::string lua_err;
     const bool lua_ok = host.lua_host()->execute_script("test.m8_2", 0, R"LUA(
@@ -3055,6 +3055,11 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
     ARK_CHECK(!NetService::is_valid_dynamic_url("https://auth-v2.lowiro.com"));
     ARK_CHECK(NetService::is_valid_dynamic_url("https://cdn.r2.community.example/bundles/abc.bin?sig=1"));
     ARK_CHECK(NetService::is_valid_dynamic_url("http://192.168.10.5:8080/bundle.zip"));
+    ARK_CHECK(NetService::is_official_url("https://AUTH.LOWIRO.COM./"));
+    ARK_CHECK(OnlineSyncIsolator::is_official_server_url("https://AUTH.LOWIRO.COM./"));
+    ARK_CHECK(NetService::is_allowed_redirect("https://cdn.example.org/index", "https://assets.example.org/file"));
+    ARK_CHECK(!NetService::is_allowed_redirect("https://cdn.example.org/index", "http://cdn.example.org/file"));
+    ARK_CHECK(NetService::is_allowed_redirect("http://192.168.10.5:8080/bundle.zip", "http://192.168.10.6/bundle.zip"));
     ARK_CHECK(!NetService::is_valid_dynamic_url("https://arcapi-v3.lowiro.com/bundle.zip"));
 
     const fs::path tmp = fs::temp_directory_path() /

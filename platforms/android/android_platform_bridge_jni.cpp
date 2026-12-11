@@ -1,4 +1,5 @@
 #include "android_platform_bridge_jni.hpp"
+#include "jni_utf8_string.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -146,7 +147,7 @@ static jstring JNICALL ark_jni_on_escape_hatch_action(JNIEnv* env, jclass /*cls*
     const std::string out = res.ok
         ? ("OK:" + (!res.artifact_path.empty() ? res.artifact_path : res.detail))
         : ("ERR:" + res.detail);
-    return env ? env->NewStringUTF(out.c_str()) : nullptr;
+    return env ? new_jni_utf8_string(env, out) : nullptr;
 }
 
 static void JNICALL ark_jni_on_external_file_imported(JNIEnv* env, jclass /*cls*/, jstring staged_path) {
@@ -235,7 +236,7 @@ void init_platform_bridge_activity(JavaVM* vm) {
                     g_platform_bridge_cls, "initialize", "(Landroid/app/Activity;Ljava/lang/String;)V");
                 clear_exc();
                 if (init_mid) {
-                    jstring jstage = env->NewStringUTF(g_bridge_staging_root.c_str());
+                    jstring jstage = new_jni_utf8_string(env, g_bridge_staging_root);
                     env->CallStaticVoidMethod(g_platform_bridge_cls, init_mid, act, jstage);
                     clear_exc();
                     if (jstage) env->DeleteLocalRef(jstage);
@@ -333,7 +334,10 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             if (g_bridge_vm->AttachCurrentThread(&jenv, nullptr) != JNI_OK || !jenv) return;
             attached = true;
         }
-        fn(jenv);
+        if (jenv->PushLocalFrame(32) == JNI_OK) {
+            fn(jenv);
+            jenv->PopLocalFrame(nullptr);
+        }
         if (jenv->ExceptionCheck()) jenv->ExceptionClear();
         if (attached) g_bridge_vm->DetachCurrentThread();
     };
@@ -343,9 +347,10 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         with_jni([&](JNIEnv* jenv) {
             if (jmethodID mid = jenv->GetStaticMethodID(
                     g_platform_bridge_cls, "showAlert", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
-                jstring jt = jenv->NewStringUTF(t.c_str());
-                jstring jm = jenv->NewStringUTF(m.c_str());
-                jstring jo = jenv->NewStringUTF(ok.c_str());
+                jstring jt = new_jni_utf8_string(jenv, t);
+                jstring jm = new_jni_utf8_string(jenv, m);
+                jstring jo = new_jni_utf8_string(jenv, ok);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jo);
                 jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jo);
             }
@@ -357,10 +362,11 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             if (jmethodID mid = jenv->GetStaticMethodID(
                     g_platform_bridge_cls, "showConfirm",
                     "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
-                jstring jt = jenv->NewStringUTF(t.c_str());
-                jstring jm = jenv->NewStringUTF(m.c_str());
-                jstring jo = jenv->NewStringUTF(ok.c_str());
-                jstring jc = jenv->NewStringUTF(can.c_str());
+                jstring jt = new_jni_utf8_string(jenv, t);
+                jstring jm = new_jni_utf8_string(jenv, m);
+                jstring jo = new_jni_utf8_string(jenv, ok);
+                jstring jc = new_jni_utf8_string(jenv, can);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jo, jc);
                 jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
             }
@@ -372,11 +378,12 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             if (jmethodID mid = jenv->GetStaticMethodID(
                     g_platform_bridge_cls, "showTextInput",
                     "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
-                jstring jt = jenv->NewStringUTF(t.c_str());
-                jstring jh = jenv->NewStringUTF(h.c_str());
-                jstring ji = jenv->NewStringUTF(init.c_str());
-                jstring jo = jenv->NewStringUTF(ok.c_str());
-                jstring jc = jenv->NewStringUTF(can.c_str());
+                jstring jt = new_jni_utf8_string(jenv, t);
+                jstring jh = new_jni_utf8_string(jenv, h);
+                jstring ji = new_jni_utf8_string(jenv, init);
+                jstring jo = new_jni_utf8_string(jenv, ok);
+                jstring jc = new_jni_utf8_string(jenv, can);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jh, ji, jo, jc);
                 jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jh); jenv->DeleteLocalRef(ji);
                 jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
@@ -389,11 +396,12 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             if (jmethodID mid = jenv->GetStaticMethodID(
                     g_platform_bridge_cls, "showForm",
                     "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V")) {
-                jstring jt = jenv->NewStringUTF(t.c_str());
-                jstring jm = jenv->NewStringUTF(msg.c_str());
-                jstring jf = jenv->NewStringUTF(fields_json.c_str());
-                jstring jo = jenv->NewStringUTF(ok.c_str());
-                jstring jc = jenv->NewStringUTF(can.c_str());
+                jstring jt = new_jni_utf8_string(jenv, t);
+                jstring jm = new_jni_utf8_string(jenv, msg);
+                jstring jf = new_jni_utf8_string(jenv, fields_json);
+                jstring jo = new_jni_utf8_string(jenv, ok);
+                jstring jc = new_jni_utf8_string(jenv, can);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jt, jm, jf, jo, jc);
                 jenv->DeleteLocalRef(jt); jenv->DeleteLocalRef(jm); jenv->DeleteLocalRef(jf);
                 jenv->DeleteLocalRef(jo); jenv->DeleteLocalRef(jc);
@@ -403,6 +411,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     disp.pick_directory = [with_jni](uint64_t id) {
         with_jni([&](JNIEnv* jenv) {
             if (jmethodID mid = jenv->GetStaticMethodID(g_platform_bridge_cls, "openSafDirectoryPicker", "(J)V")) {
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id));
             }
         });
@@ -410,7 +419,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     disp.pick_file = [with_jni](uint64_t id, const std::string& mime) {
         with_jni([&](JNIEnv* jenv) {
             if (jmethodID mid = jenv->GetStaticMethodID(g_platform_bridge_cls, "openSafFilePicker", "(JLjava/lang/String;)V")) {
-                jstring jm = jenv->NewStringUTF(mime.c_str());
+                jstring jm = new_jni_utf8_string(jenv, mime);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, mid, static_cast<jlong>(id), jm);
                 jenv->DeleteLocalRef(jm);
             }
@@ -419,7 +429,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (show_toast) {
         disp.show_toast = [with_jni, show_toast](const std::string& msg, bool long_dur) {
             with_jni([&](JNIEnv* jenv) {
-                jstring jm = jenv->NewStringUTF(msg.c_str());
+                jstring jm = new_jni_utf8_string(jenv, msg);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, show_toast, jm, long_dur ? JNI_TRUE : JNI_FALSE);
                 jenv->DeleteLocalRef(jm);
             });
@@ -428,7 +439,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (process_image) {
         disp.process_image = [with_jni, process_image](uint64_t id, const std::string& spec_json) {
             with_jni([&](JNIEnv* jenv) {
-                jstring js = jenv->NewStringUTF(spec_json.c_str());
+                jstring js = new_jni_utf8_string(jenv, spec_json);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, process_image, static_cast<jlong>(id), js);
                 jenv->DeleteLocalRef(js);
             });
@@ -437,7 +449,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (render_cover) {
         disp.render_placeholder_cover = [with_jni, render_cover](uint64_t id, const std::string& spec_json) {
             with_jni([&](JNIEnv* jenv) {
-                jstring js = jenv->NewStringUTF(spec_json.c_str());
+                jstring js = new_jni_utf8_string(jenv, spec_json);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, render_cover, static_cast<jlong>(id), js);
                 jenv->DeleteLocalRef(js);
             });
@@ -446,6 +459,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (block_window_input) {
         disp.set_window_input_block = [with_jni, block_window_input](bool bt, bool bb, bool bk) {
             with_jni([&](JNIEnv* jenv) {
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, block_window_input,
                                            bt ? JNI_TRUE : JNI_FALSE,
                                            bb ? JNI_TRUE : JNI_FALSE,
@@ -456,6 +470,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (forward_keys) {
         disp.set_key_forwarding_enabled = [with_jni, forward_keys](bool enabled) {
             with_jni([&](JNIEnv* jenv) {
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, forward_keys, enabled ? JNI_TRUE : JNI_FALSE);
             });
         };
@@ -497,7 +512,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         disp.copy_text_to_clipboard = [with_jni, copy_clip](const std::string& text, std::string& err) -> bool {
             std::string res = "Clipboard call failed";
             with_jni([&](JNIEnv* jenv) {
-                jstring jt = jenv->NewStringUTF(text.c_str());
+                jstring jt = new_jni_utf8_string(jenv, text);
                 auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, copy_clip, jt));
                 if (jres && !jenv->ExceptionCheck()) {
                     if (const char* utf = jenv->GetStringUTFChars(jres, nullptr)) {
@@ -519,7 +534,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         disp.open_url = [with_jni, open_url_m](const std::string& url, std::string& err) -> bool {
             std::string res = "openUrl call failed";
             with_jni([&](JNIEnv* jenv) {
-                jstring ju = jenv->NewStringUTF(url.c_str());
+                jstring ju = new_jni_utf8_string(jenv, url);
                 auto jres = reinterpret_cast<jstring>(jenv->CallStaticObjectMethod(g_platform_bridge_cls, open_url_m, ju));
                 if (jres && !jenv->ExceptionCheck()) {
                     if (const char* utf = jenv->GetStringUTFChars(jres, nullptr)) {
@@ -556,7 +571,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
             bool exit_crash = false;
             if (collect_exit) {
                 with_jni([&](JNIEnv* jenv) {
-                    jstring jd = jenv->NewStringUTF(session_dir.c_str());
+                    jstring jd = new_jni_utf8_string(jenv, session_dir);
                     jboolean b = jenv->CallStaticBooleanMethod(
                         g_platform_bridge_cls, collect_exit, jd,
                         static_cast<jint>(prev_pid), static_cast<jlong>(prev_start_ms),
@@ -571,7 +586,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     if (repack_apk) {
         disp.repackage_and_install_update = [with_jni, repack_apk](uint64_t id, const std::string& spec_json) {
             with_jni([&](JNIEnv* jenv) {
-                jstring js = jenv->NewStringUTF(spec_json.c_str());
+                jstring js = new_jni_utf8_string(jenv, spec_json);
+                if (jenv->ExceptionCheck()) return;
                 jenv->CallStaticVoidMethod(g_platform_bridge_cls, repack_apk, static_cast<jlong>(id), js);
                 if (js) jenv->DeleteLocalRef(js);
             });
@@ -627,7 +643,7 @@ core::VfsApkAssetLister make_android_apk_asset_lister(JavaVM* vm) {
         }
         if (mid) {
             const std::string pstr(prefix);
-            jstring jp = jenv->NewStringUTF(pstr.c_str());
+            jstring jp = new_jni_utf8_string(jenv, pstr);
             auto arr = reinterpret_cast<jobjectArray>(
                 jenv->CallStaticObjectMethod(g_platform_bridge_cls, mid, jp,
                                              recursive ? JNI_TRUE : JNI_FALSE, static_cast<jint>(8192)));

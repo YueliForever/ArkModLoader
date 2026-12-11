@@ -49,7 +49,8 @@ public:
 
     /* Watchdog hook control (caller holds mutex()) */
     void arm_watchdog_locked(bool debug_active);
-    [[nodiscard]] int consume_debug_watchdog_budget(int step) noexcept;
+    [[nodiscard]] bool consume_watchdog_budget(int step) noexcept;
+    [[nodiscard]] bool watchdog_tripped() const noexcept { return watchdog_tripped_; }
 
     /* Allocator / memory limits */
     void set_memory_limit_bytes(size_t max_bytes) noexcept;
@@ -99,7 +100,8 @@ private:
     lua_State* L_ = nullptr;
     std::shared_ptr<bool> vm_token_;
     mutable std::recursive_mutex mutex_;
-    int debug_watchdog_remaining_ = 0;
+    int watchdog_remaining_ = 0;
+    bool watchdog_tripped_ = false;
     std::unordered_map<std::string, ModResourceMetrics> mod_metrics_;
     std::vector<ActiveExecFrame> exec_stack_;
 };

@@ -114,8 +114,13 @@ void test_local_ipc_loopback_tcp_websocket_and_editor_sync_e2e() {
     ark::tests::TestLuaHost lua(std::move(sb));
     lua.dispatch_scene_enter("GameScene", gs_root);
 
-    // 3. Capability gating: unprivileged mod MUST be rejected by ark.ipc!
+    // 3. Experimental opt-in and local IPC capability are separate checks.
     std::string err;
+    ARK_CHECK(lua.execute_script("unregistered_mod", 10, R"LUA(
+        local result, message = ark.ipc.start_server(0)
+        assert(result == nil and tostring(message):find("experimental API", 1, true))
+    )LUA", &err));
+    lua.set_mod_experimental_apis("unprivileged_mod", true);
     ARK_CHECK(lua.execute_script("unprivileged_mod", 10, R"LUA(
         local ok, msg = ark.ipc.start_server(0)
         assert(not ok and tostring(msg):find("Permission denied") ~= nil)
@@ -124,8 +129,9 @@ void test_local_ipc_loopback_tcp_websocket_and_editor_sync_e2e() {
     )LUA", &err));
     ARK_CHECK(!ipc.is_running());
 
-    // 4. Grant manifest capabilities and execute examples/editor_sync_mod/main.lua on ephemeral loopback port 0
+    // 4. Apply the editor fixture's manifest before running its entry on an ephemeral port.
     lua.set_mod_capabilities(parsed_manifest.id, parsed_manifest.capabilities);
+    lua.set_mod_experimental_apis(parsed_manifest.id, parsed_manifest.allows_experimental_apis());
     ARK_CHECK(lua.execute_script(parsed_manifest.id, 50, "_G.ARK_EDITOR_SYNC_PORT = 0", &err));
     ARK_CHECK(lua.execute_file(parsed_manifest.id, 50, mod_lua_path.string(), &err));
     ARK_CHECK(ipc.is_running());
@@ -293,6 +299,7 @@ void test_ipc_jsonrpc_v1_repl_and_lua_dap() {
 
     std::string err;
     lua.set_mod_capabilities("mod.rpc_demo", ARK_CAP_LOCAL_IPC);
+    lua.set_mod_experimental_apis("mod.rpc_demo", true);
     ARK_CHECK(lua.execute_script(
         "mod.rpc_demo", 10,
         R"LUA(

@@ -147,6 +147,7 @@ public:
     [[nodiscard]] static bool is_official_url(std::string_view url) noexcept;
     [[nodiscard]] static bool is_valid_base_url(std::string_view url) noexcept;
     [[nodiscard]] static bool is_valid_dynamic_url(std::string_view url) noexcept;
+    [[nodiscard]] static bool is_allowed_redirect(std::string_view initial_url, std::string_view next_url) noexcept;
 
     bool register_mock(std::string_view owner, NetRequest request, NetResponse response, std::string& error);
     uint64_t submit(std::string_view owner,

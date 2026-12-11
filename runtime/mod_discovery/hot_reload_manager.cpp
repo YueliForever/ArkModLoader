@@ -31,6 +31,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
+bool is_reserved_system_mod_id(std::string_view id) noexcept {
+    static constexpr std::string_view ids[] = {
+        "ark.mod_manager", "ark.live_art", "ark.world", "ark.partners", "ark.story",
+        "ark.modes", "ark.replay", "ark.diagnostics", "ark.updater",
+    };
+    return std::ranges::find(ids, id) != std::end(ids);
+}
+
+
 uint64_t next_archive_stage_seq() noexcept {
     static std::atomic<uint64_t> seq{1};
     return seq.fetch_add(1, std::memory_order_relaxed);
@@ -936,6 +945,9 @@ bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::st
     b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
     b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
     b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());
+    if (mod.id == kBuiltinModManagerId && b_.embedded_manager && b_.load_embedded_manager) {
+        return b_.load_embedded_manager(mod.priority, error);
+    }
     return b_.script_engine->execute_file(mod.id, mod.priority, mod.entry_script, &error);
 }
 
@@ -950,7 +962,10 @@ void HotReloadManager::teardown_mod_resources(std::string_view mod_id) {
     if (b_.wasm_host) b_.wasm_host->unload(mod_id);
     if (b_.module_registry) b_.module_registry->notify_mod_unload(mod_id);
     if (b_.on_mod_unload)   b_.on_mod_unload(mod_id);
-    if (b_.vfs)             b_.vfs->unmount_mod(mod_id);
+    if (b_.vfs) {
+        b_.vfs->unmount_mod(mod_id);
+        if (mod_id == kBuiltinModManagerId) b_.vfs->unmount_mod("ark:system_fonts");
+    }
 }
 
 void HotReloadManager::mount_mod_assets(const core::ModManifest& mod) {
@@ -980,9 +995,12 @@ void HotReloadManager::mount_mod_assets(const core::ModManifest& mod) {
                     "Fonts/NotoSansCJKtc-Regular.otf",
                     "Fonts/NotoSansCJKtc-Bold.otf",
                     "Fonts/NotoSansCJKtc-Light.otf",
+                    "Fonts/NotoSansCJKjp-Regular.otf",
+                    "Fonts/NotoSansCJKjp-Bold.otf",
+                    "Fonts/NotoSansCJKjp-Light.otf",
                 };
                 for (const auto font_vpath : kSubsettedCjkFonts) {
-                    b_.vfs->mount_file(mod.id, mod.priority, font_vpath, host_font);
+                    b_.vfs->mount_file("ark:system_fonts", INT32_MAX - 100, font_vpath, host_font);
                 }
             }
         }
@@ -1059,12 +1077,17 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     }
 
     // 1. Clean teardown of previous user mods (and system mods only on cold initial load)
-    for (const auto& mid : prev_user_mounted) {
-        teardown_mod_resources(mid);
+    for (auto it = prev_user_mounted.rbegin(); it != prev_user_mounted.rend(); ++it) {
+        const auto running = active_native.find(*it);
+        if (running != active_native.end() && !running->second.has_lua_entry()) {
+            if (b_.vfs) b_.vfs->unmount_mod(*it);
+        } else {
+            teardown_mod_resources(*it);
+        }
     }
     if (include_protected_system_mods) {
-        for (const auto& sid : prev_sys_mounted) {
-            teardown_mod_resources(sid);
+        for (auto it = prev_sys_mounted.rbegin(); it != prev_sys_mounted.rend(); ++it) {
+            teardown_mod_resources(*it);
         }
         if (b_.script_engine) {
             b_.script_engine->reset_vm();
@@ -1077,129 +1100,22 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         b_.purge_vfs_cache();
     }
 
-    // 2. Scan mods_root_dir (+ optional legacy system_mods_root_dir).
-    //    Behavior for built-in Mod Manager UI (`ark.mod_manager`):
-    //      (1) If NO mod with id == "ark.mod_manager" is found, generate the default copy
-    //          inside `mods_root_dir/ark.mod_manager/` and re-scan normally.
-    //      (2) If one ALREADY exists in `mods_root_dir`, load it directly WITHOUT any
-    //          hash/content verification or overwrite so third-party customizers can freely edit it!
     std::vector<std::string> warnings;
-    auto scanned_extra_sys = b_.system_mods_root_dir.empty()
-                                 ? std::vector<core::ModManifest>{}
-                                 : ModScanner::scan_directory(b_.system_mods_root_dir, &warnings, /*include_disabled=*/true);
-    auto scanned_mods_dir = b_.mods_root_dir.empty()
-                                ? std::vector<core::ModManifest>{}
-                                : ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
-
-    auto has_manager_mod = [&](const std::vector<core::ModManifest>& list) {
-        return std::any_of(list.begin(), list.end(), [](const core::ModManifest& m) {
-            return m.id == kBuiltinModManagerId;
-        });
-    };
-
-    if (!b_.mods_root_dir.empty() && b_.provision_builtin_manager &&
-        !has_manager_mod(scanned_mods_dir) && !has_manager_mod(scanned_extra_sys)) {
-        if (b_.logger) {
-            b_.logger->log(ARK_LOG_INFO, "HotReload",
-                           "No Mod Manager UI found in mods/; generating default ark.mod_manager...");
-        }
-        if (b_.provision_builtin_manager(b_.mods_root_dir)) {
-            warnings.clear();
-            scanned_mods_dir = ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
-        }
-    } else {
-        if (!b_.mods_root_dir.empty() && b_.upgrade_builtin_manager && !b_.bundled_manager_version.empty()) {
-            if (const auto target_ver = core::SemVer::parse(b_.bundled_manager_version)) {
-                bool needs_upgrade = false;
-                core::SemVer current_ver{};
-                for (const auto& m : scanned_mods_dir) {
-                    if (m.id == kBuiltinModManagerId && m.version < *target_ver) {
-                        needs_upgrade = true;
-                        current_ver = m.version;
-                        break;
-                    }
-                }
-                if (needs_upgrade) {
-                    if (b_.logger) {
-                        b_.logger->log(ARK_LOG_INFO, "HotReload",
-                                       "Upgrading built-in ark.mod_manager from " + current_ver.to_string() +
-                                           " to " + b_.bundled_manager_version + "...");
-                    }
-                    if (b_.upgrade_builtin_manager(b_.mods_root_dir)) {
-                        warnings.clear();
-                        scanned_mods_dir = ModScanner::scan_directory(
-                            b_.mods_root_dir, &warnings, /*include_disabled=*/true);
-                    }
-                }
-            }
-        }
-        if (b_.repair_builtin_manager_fonts) {
-            auto repair_fonts_if_missing = [&](const std::vector<core::ModManifest>& list) {
-                namespace fs = std::filesystem;
-                for (const auto& m : list) {
-                    if (m.id != kBuiltinModManagerId) continue;
-                    const std::string mod_dir = derive_mod_dir(m);
-                    if (mod_dir.empty()) continue;
-                    std::error_code ec;
-                    const fs::path fonts_dir = fs::path(mod_dir) / "assets" / "Fonts";
-                    const bool has_semibold = fs::is_regular_file(fonts_dir / "L2-Semibold.ttf", ec);
-                    if (!has_semibold) {
-                        if (b_.logger) {
-                            b_.logger->log(ARK_LOG_INFO, "HotReload",
-                                           "Existing ark.mod_manager is missing bundled L2-Semibold.ttf font; backfilling assets/Fonts/ without overwriting user scripts");
-                        }
-                        b_.repair_builtin_manager_fonts(mod_dir);
-                    }
-                    // Reclaim legacy/superseded bundled fonts if exact stock copies remain on disk.
-                    ec.clear();
-                    if (fs::is_regular_file(fonts_dir / "L2-Semibold.ttf", ec) && !ec) {
-                        constexpr std::pair<const char*, uintmax_t> kLegacyBundledFonts[] = {
-                            {"L2-Regular.ttf", 10560076u},
-                            {"NotoSansCJKtc-Regular.otf", 17279824u},
-                        };
-                        for (const auto& [fname, legacy_size] : kLegacyBundledFonts) {
-                            const fs::path legacy_path = fonts_dir / fname;
-                            ec.clear();
-                            if (fs::is_regular_file(legacy_path, ec) && !ec) {
-                                const auto sz = fs::file_size(legacy_path, ec);
-                                if (!ec && sz == legacy_size) {
-                                    fs::remove(legacy_path, ec);
-                                }
-                            }
-                        }
-                    }
-                }
-            };
-            repair_fonts_if_missing(scanned_mods_dir);
-            repair_fonts_if_missing(scanned_extra_sys);
-        }
-    }
-
-    if (b_.logger) {
-        for (const auto& w : warnings) {
-            b_.logger->log(ARK_LOG_WARN, "HotReload", w);
-        }
-    }
-
-    // Partition into protected manager mod(s) vs regular user mods.
-    // Any mod with id == "ark.mod_manager" (whether default or third-party customized in mods/)
-    // is kept protected (cannot be disabled/deleted via UI, stays alive across Safe Mode & reloads).
     std::vector<core::ModManifest> scanned_sys;
-    std::vector<core::ModManifest> scanned_user;
-    for (auto& m : scanned_mods_dir) {
-        if (m.id == kBuiltinModManagerId) {
-            scanned_sys.push_back(std::move(m));
-        } else {
-            scanned_user.push_back(std::move(m));
-        }
+    if (b_.embedded_manager) {
+        scanned_sys.push_back(*b_.embedded_manager);
+    } else if (!b_.system_mods_root_dir.empty()) {
+        if (b_.provision_builtin_manager) b_.provision_builtin_manager(b_.system_mods_root_dir);
+        scanned_sys = ModScanner::scan_directory(b_.system_mods_root_dir, &warnings, /*include_disabled=*/true);
     }
-    for (auto& m : scanned_extra_sys) {
-        const bool already_present = std::any_of(
-            scanned_sys.begin(), scanned_sys.end(),
-            [&](const core::ModManifest& x) { return x.id == m.id; });
-        if (!already_present) {
-            scanned_sys.push_back(std::move(m));
-        }
+    auto scanned_user = ModScanner::scan_directory(b_.mods_root_dir, &warnings, /*include_disabled=*/true);
+    std::erase_if(scanned_user, [&](const core::ModManifest& manifest) {
+        if (!is_reserved_system_mod_id(manifest.id)) return false;
+        warnings.push_back("ReservedIdConflict: " + manifest.id + " at " + manifest.mod_directory);
+        return true;
+    });
+    if (b_.logger) {
+        for (const auto& warning : warnings) b_.logger->log(ARK_LOG_WARN, "HotReload", warning);
     }
 
     // Notify scan-time declarative settings listeners for ALL discovered mods (including disabled ones)
@@ -1437,7 +1353,14 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
 
         for (const auto& mod : plan.ordered_mods) {
             const bool native_already_active = active_native.contains(mod.id);
-            if (native_already_active && !mod.has_lua_entry()) continue;
+            if (native_already_active && !mod.has_lua_entry()) {
+                const auto state = std::ranges::find(next_states, mod.id, &ModRuntimeState::id);
+                if (state != next_states.end() && state->enabled && !state->requires_restart) {
+                    mount_mod_assets(mod);
+                    newly_user_mounted.push_back(mod.id);
+                }
+                continue;
+            }
 
             if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
             const bool native_mod = native_candidates.contains(mod.id) && !native_already_active;
@@ -1600,9 +1523,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     }
                     cap_graph_dirty = true;
                 }
-                if (mod.has_lua_entry() || !native_mod) {
-                    newly_user_mounted.push_back(mod.id);
-                }
+                newly_user_mounted.push_back(mod.id);
                 if (!native_already_active) {
                     ++summary.loaded;
                 }
@@ -1864,7 +1785,7 @@ SingleReloadResult HotReloadManager::reload_mod(std::string_view mod_id) {
 
     std::unordered_map<std::string, core::ModManifest> disk_manifests;
     for (auto& m : scanned) {
-        if (sys_set.contains(m.id)) continue;
+        if (sys_set.contains(m.id) || is_reserved_system_mod_id(m.id)) continue;
         disk_manifests.insert_or_assign(m.id, std::move(m));
     }
 
@@ -2217,7 +2138,11 @@ bool HotReloadManager::set_mod_enabled(std::string_view mod_id, bool enabled, st
         if (is_native) mod->requires_restart = true;
     }
     if (enabled && b_.crash_guard) (void)b_.crash_guard->clear_quarantine(id);
-    if (!is_native) (void)reload_mod(id);
+    if (!is_native) {
+        (void)reload_mod(id);
+    } else if (!enabled && b_.vfs) {
+        b_.vfs->unmount_mod(id);
+    }
     return true;
 }
 
@@ -2432,7 +2357,7 @@ bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sourc
         for (const auto& source : sources) {
             const auto mod = std::find_if(mods_.begin(), mods_.end(),
                 [&](const auto& candidate) { return candidate.id == source.id; });
-            if (source.id == kBuiltinModManagerId || (mod != mods_.end() && mod->protected_mod)) {
+            if (is_reserved_system_mod_id(source.id) || (mod != mods_.end() && mod->protected_mod)) {
                 error = "Cannot overwrite protected system mod: " + source.id;
                 return false;
             }
@@ -3482,8 +3407,8 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
         live_user_mods = mounted_user_mod_ids_;
     }
 
-    for (const auto& mid : live_user_mods) {
-        teardown_mod_resources(mid);
+    for (auto it = live_user_mods.rbegin(); it != live_user_mods.rend(); ++it) {
+        teardown_mod_resources(*it);
     }
 
     auto copy_tree = [&](const fs::path& src_root, const fs::path& dst_root,

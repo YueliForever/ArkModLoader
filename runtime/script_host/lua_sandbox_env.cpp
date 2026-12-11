@@ -253,48 +253,56 @@ int lua_sandbox_require_impl(lua_State* L) {
         return 1;
     }
 
-    const std::string root_str = id->host->mod_script_root(id->mod_id);
-    if (root_str.empty()) {
-        return fail("require('" + std::string(raw_name) + "'): mod has no script root directory");
-    }
-
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path root_canon = fs::weakly_canonical(fs::path(root_str), ec);
-    if (ec || root_canon.empty()) {
-        return fail("require('" + std::string(raw_name) + "'): invalid mod root directory");
-    }
-
-    const fs::path cand1 = root_canon / (rel + ".lua");
-    const fs::path cand2 = root_canon / rel / "init.lua";
-    fs::path chosen;
-    for (const fs::path& cand : {cand1, cand2}) {
-        std::error_code cec;
-        if (!fs::is_regular_file(cand, cec) || cec) continue;
-        const fs::path canon = fs::weakly_canonical(cand, cec);
-        if (cec || !is_path_strictly_inside_root(root_canon, canon)) continue;
-        chosen = canon;
-        break;
-    }
-    if (chosen.empty()) {
-        return fail("require('" + std::string(raw_name) + "'): module not found in mod directory");
-    }
-
-    constexpr uintmax_t kMaxModuleBytes = 2u * 1024u * 1024u;
-    const uintmax_t fsize = fs::file_size(chosen, ec);
-    if (ec || fsize > kMaxModuleBytes) {
-        return fail("require('" + std::string(raw_name) + "'): module file exceeds size limit");
-    }
-
     std::string code;
-    {
-        std::ifstream ifs(chosen, std::ios::binary);
-        if (!ifs) {
-            return fail("require('" + std::string(raw_name) + "'): failed to open module file");
+    const auto embedded = id->mod_id == "ark.mod_manager" ? id->host->embedded_manager_reader() : nullptr;
+    if (embedded) {
+        const std::string prefix = "ark.mod_manager/" + rel;
+        if (!embedded(prefix + ".lua", code) && !embedded(prefix + "/init.lua", code)) {
+            return fail("require('" + std::string(raw_name) + "'): embedded module not found");
         }
-        std::ostringstream ss;
-        ss << ifs.rdbuf();
-        code = ss.str();
+    } else {
+        const std::string root_str = id->host->mod_script_root(id->mod_id);
+        if (root_str.empty()) {
+            return fail("require('" + std::string(raw_name) + "'): mod has no script root directory");
+        }
+
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path root_canon = fs::weakly_canonical(fs::path(root_str), ec);
+        if (ec || root_canon.empty()) {
+            return fail("require('" + std::string(raw_name) + "'): invalid mod root directory");
+        }
+
+        const fs::path cand1 = root_canon / (rel + ".lua");
+        const fs::path cand2 = root_canon / rel / "init.lua";
+        fs::path chosen;
+        for (const fs::path& cand : {cand1, cand2}) {
+            std::error_code cec;
+            if (!fs::is_regular_file(cand, cec) || cec) continue;
+            const fs::path canon = fs::weakly_canonical(cand, cec);
+            if (cec || !is_path_strictly_inside_root(root_canon, canon)) continue;
+            chosen = canon;
+            break;
+        }
+        if (chosen.empty()) {
+            return fail("require('" + std::string(raw_name) + "'): module not found in mod directory");
+        }
+
+        constexpr uintmax_t kMaxModuleBytes = 2u * 1024u * 1024u;
+        const uintmax_t fsize = fs::file_size(chosen, ec);
+        if (ec || fsize > kMaxModuleBytes) {
+            return fail("require('" + std::string(raw_name) + "'): module file exceeds size limit");
+        }
+
+        {
+            std::ifstream ifs(chosen, std::ios::binary);
+            if (!ifs) {
+                return fail("require('" + std::string(raw_name) + "'): failed to open module file");
+            }
+            std::ostringstream ss;
+            ss << ifs.rdbuf();
+            code = ss.str();
+        }
     }
 
     /* Mark loading = true */
@@ -902,7 +910,7 @@ bool LuaSandboxEnv::has_capability_id_locked(std::string_view mod_id,
 
 bool LuaSandboxEnv::allows_experimental_apis_locked(std::string_view mod_id) const {
     const auto it = mod_experimental_apis_.find(std::string(mod_id));
-    return (it != mod_experimental_apis_.end()) ? it->second : true;
+    return it != mod_experimental_apis_.end() && it->second;
 }
 
 bool LuaSandboxEnv::record_deprecated_warning_locked(std::string_view mod_id,

@@ -1,4 +1,5 @@
 #include "net_service/net_service.hpp"
+#include "ark/core/http_host.hpp"
 #include "host/generated/ark_net_api.generated.hpp"
 
 #include <algorithm>
@@ -72,7 +73,7 @@ bool parse_ipv4_octets(std::string_view host, uint8_t out[4]) noexcept {
         const std::string_view seg = (dot == std::string_view::npos)
                                          ? host.substr(pos)
                                          : host.substr(pos, dot - pos);
-        if (seg.empty() || seg.size() > 3) return false;
+        if (seg.empty() || seg.size() > 3 || (seg.size() > 1 && seg.front() == '0')) return false;
         unsigned val = 0;
         const auto res = std::from_chars(seg.data(), seg.data() + seg.size(), val);
         if (res.ec != std::errc{} || res.ptr != seg.data() + seg.size() || val > 255u) {
@@ -84,37 +85,96 @@ bool parse_ipv4_octets(std::string_view host, uint8_t out[4]) noexcept {
     return true;
 }
 
-bool is_private_or_loopback_host(std::string_view host_raw) noexcept {
-    if (host_raw.empty()) return false;
-    std::string host;
-    host.reserve(host_raw.size());
-    for (unsigned char c : host_raw) {
-        host.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c));
+bool parse_ipv6_address(std::string_view folded, uint16_t (&parts)[8]) noexcept {
+    if (folded.size() < 2 || !folded.starts_with('[') || !folded.ends_with(']')) return false;
+    folded.remove_prefix(1);
+    folded.remove_suffix(1);
+    unsigned count = 0;
+    int compression = -1;
+    if (folded.starts_with("::")) {
+        compression = 0;
+        folded.remove_prefix(2);
     }
-    if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]") {
-        return true;
+    while (!folded.empty()) {
+        if (count >= 8) return false;
+        const auto separator = folded.find(':');
+        const auto group = folded.substr(0, separator);
+        if (group.empty()) return false;
+        if (group.find('.') != std::string_view::npos) {
+            uint8_t ipv4[4]{};
+            if (separator != std::string_view::npos || count > 6 || !parse_ipv4_octets(group, ipv4)) return false;
+            parts[count++] = static_cast<uint16_t>((ipv4[0] << 8) | ipv4[1]);
+            parts[count++] = static_cast<uint16_t>((ipv4[2] << 8) | ipv4[3]);
+            break;
+        }
+        if (group.size() > 4) return false;
+        const auto result = std::from_chars(group.data(), group.data() + group.size(), parts[count++], 16);
+        if (result.ec != std::errc{} || result.ptr != group.data() + group.size()) return false;
+        if (separator == std::string_view::npos) break;
+        folded.remove_prefix(separator + 1);
+        if (folded.starts_with(':')) {
+            if (compression >= 0) return false;
+            compression = static_cast<int>(count);
+            folded.remove_prefix(1);
+        } else if (folded.empty()) {
+            return false;
+        }
     }
-    uint8_t ip[4]{};
-    if (!parse_ipv4_octets(host, ip)) return false;
+    if (compression < 0) return count == 8;
+    if (count == 8) return false;
+    const auto index = static_cast<unsigned>(compression);
+    std::move_backward(parts + index, parts + count, parts + 8);
+    std::fill(parts + index, parts + index + (8 - count), 0);
+    return true;
+}
+
+bool is_local_ipv4(const uint8_t (&ip)[4]) noexcept {
+    if (ip[0] == 0) return true;
     if (ip[0] == 127) return true;                            // 127.0.0.0/8 loopback
     if (ip[0] == 10) return true;                             // 10.0.0.0/8 RFC 1918
     if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true; // 172.16.0.0/12 RFC 1918
     if (ip[0] == 192 && ip[1] == 168) return true;            // 192.168.0.0/16 RFC 1918
+    if (ip[0] == 169 && ip[1] == 254) return true;
     return false;
 }
 
+bool is_private_or_loopback_host(std::string_view host) noexcept {
+    host = core::normalize_dns_host(host);
+    if (equals_ascii_ci(host, "localhost")) return true;
+    uint8_t ip[4]{};
+    if (parse_ipv4_octets(host, ip)) return is_local_ipv4(ip);
+
+    uint16_t address[8]{};
+    if (!parse_ipv6_address(host, address)) return false;
+    if ((address[0] & 0xfe00u) == 0xfc00u || (address[0] & 0xffc0u) == 0xfe80u) return true;
+    if (std::any_of(address, address + 5, [](auto group) { return group != 0; })) return false;
+    if (address[5] == 0 && address[6] == 0 && address[7] <= 1) return true;
+    if (address[5] != 0xffffu) return false;
+    const uint8_t mapped[4]{static_cast<uint8_t>(address[6] >> 8), static_cast<uint8_t>(address[6]),
+                            static_cast<uint8_t>(address[7] >> 8), static_cast<uint8_t>(address[7])};
+    return is_local_ipv4(mapped);
+}
+
 bool valid_host_token(std::string_view host) noexcept {
+    host = core::normalize_dns_host(host);
     if (host.empty() || host.size() > 253) return false;
     if (host.front() == '[' && host.back() == ']') {
-        const auto inner = host.substr(1, host.size() - 2);
-        if (inner.empty()) return false;
-        for (const char ch : inner) {
-            const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') ||
-                             (ch >= 'A' && ch <= 'F') || ch == ':';
-            if (!hex) return false;
-        }
-        return true;
+        uint16_t address[8]{};
+        return parse_ipv6_address(host, address);
     }
+    const auto last_dot = host.find_last_of('.');
+    const auto last_label = host.substr(last_dot == std::string_view::npos ? 0 : last_dot + 1);
+    const bool hex_literal = (last_label.starts_with("0x") || last_label.starts_with("0X")) &&
+        std::all_of(last_label.begin() + 2, last_label.end(), [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+        });
+    if (!last_label.empty() && (std::all_of(last_label.begin(), last_label.end(), [](char ch) {
+            return ch >= '0' && ch <= '9';
+        }) || hex_literal)) {
+        uint8_t ipv4[4]{};
+        return parse_ipv4_octets(host, ipv4);
+    }
+    if (host.starts_with('.') || host.find("..") != std::string_view::npos) return false;
     for (const char ch : host) {
         if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
               (ch >= '0' && ch <= '9') || ch == '-' || ch == '.')) {
@@ -225,6 +285,7 @@ std::string extract_host_lowercase(std::string_view url) {
     } else {
         host_raw = authority.substr(0, authority.find(':'));
     }
+    host_raw = core::normalize_dns_host(host_raw);
     std::string out;
     out.reserve(host_raw.size());
     for (unsigned char c : host_raw) {
@@ -234,7 +295,7 @@ std::string extract_host_lowercase(std::string_view url) {
 }
 
 bool is_official_lowiro_host(std::string_view host) noexcept {
-    return host == "lowiro.com" || host.ends_with(".lowiro.com");
+    return core::is_official_http_host(host);
 }
 
 bool is_official_api_host(std::string_view host) noexcept {
@@ -335,6 +396,13 @@ bool NetService::is_valid_dynamic_url(std::string_view url) noexcept {
         return true;
     }
     return valid_path(without_scheme.substr(delim), true);
+}
+
+bool NetService::is_allowed_redirect(std::string_view initial_url, std::string_view next_url) noexcept {
+    if (!is_valid_dynamic_url(next_url)) return false;
+    if (initial_url.starts_with("https://") && !next_url.starts_with("https://")) return false;
+    return !is_private_or_loopback_host(extract_host_lowercase(next_url)) ||
+           is_private_or_loopback_host(extract_host_lowercase(initial_url));
 }
 
 NetService::NetService(std::string_view config_file,
@@ -664,6 +732,10 @@ bool NetService::configure_community_server(std::string_view owner,
     std::optional<CommunityServerProfile> snapshot;
     {
         std::lock_guard lock(mutex_);
+        if (community_mode_locked_ && owner != community_mode_lock_owner_) {
+            error = "community profile is locked by its current owner";
+            return false;
+        }
         if (activate && lock_mode) {
             community_mode_locked_ = true;
             community_mode_lock_owner_ = std::string(owner);

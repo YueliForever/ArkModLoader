@@ -853,6 +853,7 @@ void test_offline_history_pack_song_view_model_and_independent_results() {
         assert(_G.results_hook_seen == "grievouslady:EX:full_recall")
     )LUA", &err));
 
+    lua.set_mod_experimental_apis("mod_m25_results", true);
     ARK_CHECK(lua.execute_script("mod_m25_results", 30, R"LUA(
         assert(_G.cutscene_seen == nil) -- isolated per-mod _ENV
 

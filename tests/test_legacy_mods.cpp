@@ -97,6 +97,8 @@ void test_legacy_mods_can_load_independently_and_compose() {
     constexpr std::string_view ids[]{"ark.ext_notes", "ark.special_challenge", "ark.practice",
                                     "ark.custom_importer", "ark.specialscene_runtime",
                                     "ark.arctap_sfx_patch"};
+    lua.set_mod_experimental_apis("ark.ext_notes", true);
+    lua.set_mod_experimental_apis("ark.special_challenge", true);
     for (const auto id : ids) {
         const auto script = source(id);
         ARK_CHECK(!script.empty());
@@ -1438,6 +1440,7 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
     //    At t=5500ms (u=0.25): seg1 is at (-318.75, 194.5), seg2 is at (+318.75, 359.5);
     //    merged pair_a dynamic SkyXY area spans x in [-508.75, +508.75], y in [-55.5, +609.5].
     write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{5500});
+    lua.set_mod_experimental_apis("test.archold_area_reg", true);
     ARK_CHECK(lua.execute_script("test.archold_area_reg", 10, R"LUA(
         local list = ark.game.get_active_notes(200, 1200, true, false)
         for _, n in ipairs(list) do
@@ -1476,6 +1479,7 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
 
     // Verify Lua ark.game.get_active_notes exposes live `held == true` + live dynamic hitbox,
     // and ark.input_pipeline.get_active_fingers() exposes the unprojected sky coordinates!
+    lua.set_mod_experimental_apis("test.archold_live_state", true);
     ARK_CHECK(lua.execute_script("test.archold_live_state", 10, R"LUA(
         local list = ark.game.get_active_notes(200, 1200, true, false)
         assert(#list == 2)
@@ -1987,6 +1991,7 @@ void test_legacy_mulimuli_preprocess_and_3d_flick_primitives() {
         "ark.ext_notes", "ark.arctap_sfx_patch", "ark.practice",
         "ark.special_challenge", "ark.custom_importer"
     };
+    lua.set_mod_experimental_apis("ark.ext_notes", true);
     for (const auto mod_id : kConfigurableMods) {
         run_script(lua, mod_id, source(mod_id));
         ARK_CHECK(settings.has_mod_config(mod_id));

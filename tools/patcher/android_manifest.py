@@ -38,6 +38,7 @@ TYPE_INT_BOOLEAN = 0x12
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android"
 ATTR_RES_NAME = 0x01010003
+ATTR_RES_PROTECTION_LEVEL = 0x01010009
 ATTR_RES_EXPORTED = 0x01010010
 ATTR_RES_INIT_ORDER = 0x0101001A
 BOOTSTRAP_PROVIDER = "moe.arkmodloader.bootstrap.ArkLoaderInitProvider"
@@ -49,6 +50,7 @@ ATTR_RES_HOST = 0x01010028
 ATTR_RES_REQUEST_LEGACY_EXTERNAL_STORAGE = 0x01010603
 
 REQUEST_INSTALL_PACKAGES = "android.permission.REQUEST_INSTALL_PACKAGES"
+INSTALL_CALLBACK_PERMISSION_SUFFIX = ".permission.ARK_INSTALL_CALLBACK"
 MANAGE_EXTERNAL_STORAGE = "android.permission.MANAGE_EXTERNAL_STORAGE"
 READ_EXTERNAL_STORAGE = "android.permission.READ_EXTERNAL_STORAGE"
 WRITE_EXTERNAL_STORAGE = "android.permission.WRITE_EXTERNAL_STORAGE"
@@ -400,6 +402,37 @@ class AxmlDocument:
     def has_uses_permission(self, permission_name: str) -> bool:
         return permission_name in self.get_manifest_info()["uses_permissions"]
 
+    def inject_signature_permission(self, permission_name: str) -> bool:
+        for kind, chunk in self.chunks:
+            if kind != RES_XML_START_ELEMENT_TYPE:
+                continue
+            hdr_size = struct.unpack_from("<H", chunk, 2)[0]
+            _, tag = struct.unpack_from("<II", chunk, hdr_size)
+            if self._str(tag) != "permission":
+                continue
+            name, protection = None, None
+            for _, _, ns, attr, raw, dtype, value, _, _ in self._iter_start_element_attrs(chunk):
+                if self._str(ns) != ANDROID_NS:
+                    continue
+                if self._res_id(attr) == ATTR_RES_NAME and dtype == TYPE_STRING:
+                    name = self._str(raw if raw != NO_INDEX else value)
+                if self._res_id(attr) == ATTR_RES_PROTECTION_LEVEL and dtype in (TYPE_INT_DEC, 0x11):
+                    protection = value
+            if name == permission_name:
+                if protection != 2:  # android.content.pm.PermissionInfo.PROTECTION_SIGNATURE
+                    raise ValueError(f"Installer callback permission must have signature protection: {permission_name}")
+                return self.inject_uses_permission(permission_name)
+
+        ns = self._ensure_string_outside_resmap(ANDROID_NS)
+        tag = self._ensure_string_outside_resmap("permission")
+        attr = self._ensure_resmap_attr("name", ATTR_RES_NAME)
+        protection = self._ensure_resmap_attr("protectionLevel", ATTR_RES_PROTECTION_LEVEL)
+        value = self._ensure_string_outside_resmap(permission_name)
+        start, end = self._make_element_chunks(tag, [(ns, attr, value)], ((ns, protection, TYPE_INT_DEC, 2),))
+        self._insert_manifest_child(start, end)
+        self.inject_uses_permission(permission_name)
+        return True
+
     def inject_uses_permission(self, permission_name: str) -> bool:
         if self.has_uses_permission(permission_name):
             return False
@@ -449,7 +482,10 @@ class AxmlDocument:
             )
         )
 
-        # Insert immediately before </manifest>
+        self._insert_manifest_child(start_chunk, end_chunk)
+        return True
+
+    def _insert_manifest_child(self, start: bytearray, end: bytearray) -> None:
         insert_at: Optional[int] = None
         for idx in range(len(self.chunks) - 1, -1, -1):
             ctype, chunk = self.chunks[idx]
@@ -462,9 +498,8 @@ class AxmlDocument:
         if insert_at is None:
             raise ValueError("AndroidManifest.xml missing </manifest> closing tag")
 
-        self.chunks.insert(insert_at, (RES_XML_START_ELEMENT_TYPE, start_chunk))
-        self.chunks.insert(insert_at + 1, (RES_XML_END_ELEMENT_TYPE, end_chunk))
-        return True
+        self.chunks.insert(insert_at, (RES_XML_START_ELEMENT_TYPE, start))
+        self.chunks.insert(insert_at + 1, (RES_XML_END_ELEMENT_TYPE, end))
 
     def _ensure_resmap_attr(self, attr_name: str, res_id: int) -> int:
         existing = self._find_attr_name_idx(attr_name, res_id)
@@ -871,6 +906,8 @@ def patch_manifest_bytes(
 
     _, rename_changes = doc.rewrite_package(final_pkg)
     perm_injected = doc.inject_uses_permission(REQUEST_INSTALL_PACKAGES) if ensure_install_permission else False
+    callback_permission_injected = (ensure_install_permission and
+                                    doc.inject_signature_permission(final_pkg + INSTALL_CALLBACK_PERMISSION_SUFFIX))
     external_perm_injected = False
     if ensure_external_resource_permission:
         for perm in EXTERNAL_RESOURCE_PERMISSIONS:
@@ -882,6 +919,7 @@ def patch_manifest_bytes(
             external_perm_injected = True
     intents_injected = doc.inject_mod_intent_filters() if ensure_mod_intent_filters else False
     provider_injected = doc.inject_bootstrap_provider(final_pkg) if ensure_bootstrap_provider else False
-    if not any((rename_changes, perm_injected, external_perm_injected, intents_injected, provider_injected)):
+    if not any((rename_changes, perm_injected, callback_permission_injected, external_perm_injected,
+                intents_injected, provider_injected)):
         return manifest_bytes, old_pkg, final_pkg, 0, False
     return doc.serialize(), old_pkg, final_pkg, rename_changes, perm_injected

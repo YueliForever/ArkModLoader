@@ -167,7 +167,13 @@ def _extract_release_archive(raw: bytes, label: str, platform: str, cache: Path,
                 raise ValueError(f"平台发布包缺少 {name}。") from exc
             if not 0 < info.file_size <= limit:
                 raise ValueError(f"平台发布包内文件大小无效：{name}")
-            return zip_file.read(info)
+            with zip_file.open(info) as source:
+                content = bytearray()
+                while chunk := source.read(min(65536, limit + 1 - len(content))):
+                    content.extend(chunk)
+                    if len(content) > limit:
+                        raise ValueError(f"平台发布包内文件超过大小限制：{name}")
+                return bytes(content)
 
         tag = label
         if public_key:

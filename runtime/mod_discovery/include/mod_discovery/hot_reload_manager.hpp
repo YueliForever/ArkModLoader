@@ -130,7 +130,7 @@ struct HotReloadConfig {
     std::string native_abi;           /* Expected ABI for private DCL (e.g. "arm64-v8a") */
     bool supports_private_native_dcl = false;
     std::string mods_root_dir;
-    std::string system_mods_root_dir; /* Optional legacy override dir; default places ark.mod_manager in mods_root_dir */
+    std::string system_mods_root_dir; /* Optional trusted, host-configured system mod directory. */
     std::string import_dir;
     std::string profiles_dir;         /* Destination for signed binding profile .amod packages */
     std::string state_file_path;
@@ -139,13 +139,10 @@ struct HotReloadConfig {
     bool require_trusted_amod_signatures = false; /* Always enforced as true for native-code .amod packages */
     std::vector<AmodTrustedPublisher> trusted_publishers;
 
-    /* Invoked ONLY if no mod with id == kBuiltinModManagerId exists in mods_root_dir (never overwrites user edits!). */
+    /* Host-only provisioning into system_mods_root_dir. */
     std::function<bool(std::string_view mods_root_dir)> provision_builtin_manager;
-    /* Optional bundled ark.mod_manager version + upgrade hook (refreshes bundled files when on-disk version < bundled). */
-    std::string bundled_manager_version;
-    std::function<bool(std::string_view mods_root_dir)> upgrade_builtin_manager;
-    /* Non-destructively backfills missing built-in CJK font assets inside an existing ark.mod_manager dir. */
-    std::function<bool(std::string_view manager_mod_dir)> repair_builtin_manager_fonts;
+    std::optional<core::ModManifest> embedded_manager;
+    std::function<bool(int32_t priority, std::string&)> load_embedded_manager;
     std::function<bool(const core::ModManifest&, std::string&)> load_native_mod;
     /* Verified Android 14+ Safer DCL loader: invoked only after explicit user opt-in,
      * Ed25519 signature + SHA-256 verification, and 0400 read-only staging in private native_cache/. */

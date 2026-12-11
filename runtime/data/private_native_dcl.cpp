@@ -494,20 +494,32 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
     if (!api_range || !api_range->matches(loader_api_version)) {
         return fail("Signed native extension loader_api constraint not satisfied");
     }
-    if (!expected_abi.empty() && !pkg_abi.empty() && pkg_abi != expected_abi) {
+    if (expected_abi.empty() || pkg_abi != expected_abi) {
         return fail("Signed native extension ABI '" + pkg_abi + "' does not match host ABI '" +
                     std::string(expected_abi) + "'");
     }
 
     // 3. Resolve relative path of native library inside mod directory & look up signed SHA-256.
     std::error_code ec;
-    const fs::path mod_root = fs::weakly_canonical(fs::path(manifest.mod_directory), ec);
+    const fs::path raw_root(manifest.mod_directory);
+    if (raw_root.empty() || is_symlink_or_has_symlink_component(raw_root, raw_root)) {
+        return fail("Refusing symlink in native mod directory");
+    }
+    const fs::path mod_root = fs::weakly_canonical(raw_root, ec);
     if (ec || mod_root.empty()) {
         return fail("Invalid mod directory for native library");
     }
-    fs::path src_lib_path(raw_entry);
-    if (src_lib_path.is_relative()) {
-        src_lib_path = mod_root / src_lib_path;
+    const fs::path entry_path(raw_entry);
+    fs::path entry_relative = entry_path.lexically_relative(raw_root);
+    if (entry_relative.empty() || !SecureZipExtractor::is_safe_relative_entry_path(entry_relative.generic_string())) {
+        entry_relative = entry_path.is_absolute() ? entry_path.lexically_relative(mod_root) : entry_path;
+    }
+    if (!SecureZipExtractor::is_safe_relative_entry_path(entry_relative.generic_string())) {
+        return fail("Native library path escapes mod directory");
+    }
+    const fs::path src_lib_path = mod_root / entry_relative;
+    if (is_symlink_or_has_symlink_component(src_lib_path, mod_root)) {
+        return fail("Refusing symlink in native library path");
     }
     const fs::path src_canon = fs::weakly_canonical(src_lib_path, ec);
     if (ec || src_canon.empty()) {
@@ -527,6 +539,21 @@ std::optional<StagedPrivateNativeLib> PrivateNativeDclStore::verify_and_stage(
     const auto* files_obj = pkg_doc->find("files");
     if (!files_obj || !files_obj->is_obj()) {
         return fail("Signed native attestation missing files digest map");
+    }
+    const auto* manifest_entry = files_obj->find("mod.json");
+    const auto* signed_manifest_digest = manifest_entry ? manifest_entry->find("sha256") : nullptr;
+    const auto* signed_manifest_size = manifest_entry ? manifest_entry->find("size") : nullptr;
+    constexpr uint64_t max_manifest_size = 2u * 1024u * 1024u;
+    std::string manifest_raw;
+    if (!signed_manifest_digest || !signed_manifest_size ||
+        !read_bounded_file(mod_root / "mod.json", max_manifest_size, manifest_raw, &io_err)) {
+        return fail("Signed native extension requires an intact mod.json in its signed inventory");
+    }
+    const auto manifest_digest = core::crypto::sha256_hex(manifest_raw.data(), manifest_raw.size());
+    if (signed_manifest_size->as_int(-1) != static_cast<int64_t>(manifest_raw.size()) ||
+        to_lower_ascii(signed_manifest_digest->as_str()) != manifest_digest ||
+        manifest.source_sha256 != manifest_digest) {
+        return fail("Native extension mod.json no longer matches the signed manifest");
     }
     const auto* file_entry = files_obj->find(rel_posix);
     if (!file_entry || !file_entry->is_obj()) {

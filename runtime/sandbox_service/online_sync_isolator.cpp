@@ -1,4 +1,5 @@
 #include "sandbox_service/online_sync_isolator.hpp"
+#include "ark/core/http_host.hpp"
 
 #include <algorithm>
 #include <array>
@@ -594,13 +595,7 @@ bool OnlineSyncIsolator::is_official_server_url(std::string_view url) noexcept {
         authority = authority.substr(at + 1);
     }
     const auto host_raw = authority.substr(0, authority.find(':'));
-    if (host_raw.empty()) return false;
-    std::string host;
-    host.reserve(host_raw.size());
-    for (unsigned char c : host_raw) {
-        host.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : static_cast<char>(c));
-    }
-    return host == "lowiro.com" || host.ends_with(".lowiro.com");
+    return core::is_official_http_host(host_raw);
 }
 
 namespace {

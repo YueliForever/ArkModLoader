@@ -30,9 +30,12 @@ public:
 
 private:
     struct Instance;
+    bool exchange_instance(Instance& instance, std::string_view name, std::string_view input,
+                           std::span<const uint32_t> args, uint32_t& result, std::string& output,
+                           bool& trapped, std::string& error);
     std::mutex mutex_;
     WasmImportBindings bindings_;
-    std::map<std::string, std::unique_ptr<Instance>, std::less<>> instances_;
+    std::map<std::string, std::shared_ptr<Instance>, std::less<>> instances_;
     uint32_t fuel_;
 };
 

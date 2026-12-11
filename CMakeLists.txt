@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.7.2 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.7.3 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-beta")
 
 set(CMAKE_C_STANDARD 11)
@@ -445,8 +445,6 @@ if (((ANDROID OR IOS OR ARK_MONOLITHIC_BUNDLE) AND ARK_EXT_OPS) OR ARK_HOST_EXTE
     )
 endif()
 
-
-
 if (ARK_MONOLITHIC_BUNDLE)
     get_property(ark_bundled_ids GLOBAL PROPERTY ARK_BUNDLED_EXTENSION_IDS)
     list(LENGTH ark_bundled_ids ark_bundled_count)
@@ -573,11 +571,6 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ARK_EXT_DIAGNOSTICS_PLUGIN_PATH="$<TARGET_FILE:ark_ext_diagnostics_plugin>"
             ARK_EXT_UPDATER_PLUGIN_PATH="$<TARGET_FILE:ark_ext_updater_plugin>"
         )
-        if (TARGET ark_ext_resources_plugin)
-            add_dependencies(${target} ark_ext_resources_plugin)
-            target_compile_definitions(${target} PRIVATE
-                )
-        endif()
         if (CMAKE_DL_LIBS)
             target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
         endif()

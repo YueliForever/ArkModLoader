@@ -130,10 +130,12 @@ class Settings:
 
 @contextmanager
 def toolchain(settings: Settings):
-    overrides = {"ANDROID_HOME": str(settings.sdk_root())}
+    overrides = {"ANDROID_HOME": str(settings.sdk_root().resolve())}
     jdk = settings.jdk_root()
     if jdk is not None:
-        if not (jdk / "bin" / ("java.exe" if os.name == "nt" else "java")).is_file():
+        jdk = jdk.resolve()
+        java = (jdk / "bin" / ("java.exe" if os.name == "nt" else "java")).resolve()
+        if not java.is_relative_to(jdk) or not java.is_file():
             raise ValueError(f"JDK 目录缺少 java：{jdk}")
         overrides["JAVA_HOME"] = str(jdk)
     previous = {key: os.environ.get(key) for key in overrides}

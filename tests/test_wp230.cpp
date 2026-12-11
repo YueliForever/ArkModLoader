@@ -1071,6 +1071,7 @@ void test_wp230b_partner_world_step_multiplier_contract() {
 
     // 2. Register a custom world chapter & map, plus 1x / 2x / 2.5x partner skills
     std::string err;
+    lua->set_mod_experimental_apis("mod.wp230b_world", true);
     ARK_CHECK(lua->execute_script("mod.wp230b_world", 10, R"LUA(
         assert(ark.world.register_chapter({ id = "ch1", title = "WP230B Chapter" }))
         assert(ark.world.register_map({
@@ -1081,6 +1082,7 @@ void test_wp230b_partner_world_step_multiplier_contract() {
         }))
     )LUA", &err));
 
+    lua->set_mod_experimental_apis("mod.wp230b_mult", true);
     ARK_CHECK(lua->execute_script("mod.wp230b_mult", 10, R"LUA(
         assert(ark.partners.register_skill({
             id = "sk_1x", name = "1x", description = "Normal", world_step_multiplier = 1.0
@@ -1248,6 +1250,7 @@ void test_wp230b_compliant_native_display_bridge_and_restoration() {
     //    unregister_override restores 100% original text!
     std::string err;
     const std::string root_str = std::to_string(root_h);
+    lua->set_mod_experimental_apis("mod.wp230b_disp", true);
     ARK_CHECK(lua->execute_script("mod.wp230b_disp", 10,
         "local root = " + root_str + "\n" + R"LUA(
         assert(ark.partners.register_override(0, {

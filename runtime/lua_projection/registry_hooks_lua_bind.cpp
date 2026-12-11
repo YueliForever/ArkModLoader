@@ -87,7 +87,7 @@ int lua_hooks_observe(lua_State* L) {
                 const auto* lp = static_cast<const LuaHookStackPayload*>(payload.data);
                 if (lp->L == vm) lua_pushvalue(vm, lp->value_index);
                 else lua_pushnil(vm);
-            } else if (const auto* adapter = host->find_hook_payload(payload.type_tag);
+            } else if (const auto adapter = host->find_hook_payload(payload.type_tag);
                        payload.data && adapter && adapter->push) {
                 adapter->push(vm, payload.data);
             } else {
@@ -147,7 +147,7 @@ int lua_hooks_modify(lua_State* L) {
                 }
                 if (!lua_isnil(vm, -1)) lua_replace(vm, lp->value_index);
                 else lua_pop(vm, 1);
-            } else if (const auto* adapter = host->find_hook_payload(payload.type_tag);
+            } else if (const auto adapter = host->find_hook_payload(payload.type_tag);
                        payload.data && adapter && adapter->modify) {
                 adapter->modify(host, ref->ref, payload.data);
             }
@@ -234,7 +234,7 @@ int lua_hooks_claim_replace(lua_State* L) {
                 lua_replace(vm, lp->value_index);
                 return true;
             }
-            const auto* adapter = host->find_hook_payload(payload.type_tag);
+            const auto adapter = host->find_hook_payload(payload.type_tag);
             return payload.data && adapter && adapter->replace && adapter->replace(host, fn_ref->ref, payload.data);
         },
         std::move(on_release_cb));

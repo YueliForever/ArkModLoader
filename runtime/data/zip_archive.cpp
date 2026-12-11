@@ -101,7 +101,7 @@ size_t mz_secure_write_callback(void* opaque, mz_uint64 /*file_ofs*/, const void
                                 ctx->header_buf[2] == 'x' && ctx->header_buf[3] == '\n';
             if (is_dex || (!ctx->allowed_native_shlib &&
                            SecureZipExtractor::has_blocked_binary_magic(ctx->header_buf, 4u))) {
-                ctx->abort_error = "Blocked ELF/DEX binary payload: " + ctx->entry_name;
+                ctx->abort_error = "Blocked executable binary payload: " + ctx->entry_name;
                 return 0;
             }
         }
@@ -156,7 +156,7 @@ bool SecureZipExtractor::is_safe_relative_entry_path(std::string_view rel_path) 
             if (slash == rel_path.size() - 1) break;
             return false;
         }
-        if (seg == "." || seg == ".." || seg.size() > 180) return false;
+        if (seg.back() == '.' || seg.back() == ' ' || seg.size() > 180) return false;
         if (++depth > 10) return false;
         if (slash == std::string_view::npos) break;
         pos = slash + 1;
@@ -191,10 +191,15 @@ bool SecureZipExtractor::is_blocked_executable_filename(std::string_view name) n
 }
 
 bool SecureZipExtractor::has_blocked_binary_magic(const uint8_t* data, size_t len) noexcept {
-    if (!data || len < 4) return false;
+    if (!data || len < 2) return false;
+    if (data[0] == 'M' && data[1] == 'Z') return true;
+    if (len < 4) return false;
     if (data[0] == 0x7Fu && data[1] == 'E' && data[2] == 'L' && data[3] == 'F') return true;
     if (data[0] == 'd' && data[1] == 'e' && data[2] == 'x' && data[3] == '\n') return true;
-    return false;
+    const uint32_t word = (uint32_t(data[0]) << 24) | (uint32_t(data[1]) << 16) |
+                          (uint32_t(data[2]) << 8) | uint32_t(data[3]);
+    return word == 0xFEEDFACEu || word == 0xFEEDFACFu || word == 0xCEFAEDFEu || word == 0xCFFAEDFEu ||
+           word == 0xCAFEBABEu || word == 0xBEBAFECAu || word == 0xCAFEBABFu || word == 0xBFBAFECAu;
 }
 
 ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
@@ -253,7 +258,7 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
         res.error = "ZIP archive contains no entries";
         return res;
     }
-    if (opts.max_entries > 0 && num_entries > opts.max_entries) {
+    if (num_entries > 65536u || (opts.max_entries > 0 && num_entries > opts.max_entries)) {
         res.error = "ZIP archive exceeds maximum entry count limit";
         return res;
     }
@@ -288,7 +293,9 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
             res.error = "Rejected unsafe ZIP path: " + entry_name;
             return res;
         }
-        if (!seen_entries.insert(entry_name).second) {
+        std::string path_key = to_lower_ascii(entry_name);
+        if (path_key.ends_with('/')) path_key.pop_back();
+        if (!seen_entries.insert(std::move(path_key)).second) {
             res.error = "Duplicate ZIP entry rejected: " + entry_name;
             return res;
         }
@@ -301,6 +308,10 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
         }
         if (is_dir) {
             fs::create_directories(target, ec);
+            if (ec) {
+                res.error = "Failed to create ZIP directory: " + entry_name;
+                return res;
+            }
             continue;
         }
 
@@ -343,6 +354,11 @@ ZipArchiveResult SecureZipExtractor::extract(const std::string& zip_path,
 
         const mz_bool ok_extract = mz_zip_reader_extract_to_callback(
             &zip, i, &mz_secure_write_callback, &cb_ctx, 0);
+
+        if (ok_extract && !cb_ctx.magic_checked && !allowed_native_shlib &&
+            has_blocked_binary_magic(cb_ctx.header_buf, cb_ctx.header_len)) {
+            return abort_entry("Blocked executable binary payload: " + entry_name);
+        }
 
         if (!ok_extract) {
             if (!cb_ctx.abort_error.empty()) {
@@ -407,10 +423,11 @@ std::vector<std::pair<std::string, std::string>> SecureZipExtractor::read_matchi
     MzReaderGuard guard{&zip};
 
     const mz_uint num_files = mz_zip_reader_get_num_files(&zip);
+    if (num_files > 65536u) return out;
     for (mz_uint i = 0; i < num_files && out.size() < max_entries; ++i) {
         mz_zip_archive_file_stat st{};
         if (!mz_zip_reader_file_stat(&zip, i, &st)) continue;
-        if (st.m_is_directory || st.m_uncomp_size == 0 || st.m_uncomp_size > max_entry_bytes) continue;
+        if (st.m_is_directory || st.m_is_encrypted || st.m_uncomp_size == 0 || st.m_uncomp_size > max_entry_bytes) continue;
         const std::string_view name(st.m_filename);
         if (!prefix.empty() && !name.starts_with(prefix)) continue;
         if (!suffix.empty() && !name.ends_with(suffix)) continue;

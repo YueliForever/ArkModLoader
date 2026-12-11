@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import hashlib
 import io
 import os
 import sys
@@ -378,7 +379,11 @@ def _page_html(ui: Path) -> str:
     mark = (ui / "mark.png").read_bytes()
     icon = ui / "icon.png"
     preview = icon.read_bytes() if icon.is_file() and icon.stat().st_size <= 1024 * 1024 else mark
-    return (html.replace("<!-- ARK_STYLE -->", f"<style>{style}</style>")
+    style_hash = base64.b64encode(hashlib.sha256(style.encode("utf-8")).digest()).decode("ascii")
+    script_hash = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+    return (html.replace("{{ARK_STYLE_HASH}}", style_hash)
+            .replace("{{ARK_SCRIPT_HASH}}", script_hash)
+            .replace("<!-- ARK_STYLE -->", f"<style>{style}</style>")
             .replace("<!-- ARK_SCRIPT -->", f"<script>{script}</script>")
             .replace("{{ARK_MARK}}", "data:image/png;base64," + base64.b64encode(mark).decode("ascii"))
             .replace("{{ARK_ICON}}", "data:image/png;base64," + base64.b64encode(preview).decode("ascii")))
@@ -394,14 +399,24 @@ def main():
     runtime = data / "toolchain/webview2"
     if (runtime / "msedgewebview2.exe").is_file():
         webview.settings["WEBVIEW2_RUNTIME_PATH"] = str(runtime)
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
     api = DesktopAPI(data)
     api._window = webview.create_window("ArkModLoader · Patcher", html=_page_html(ui), js_api=api,
                                         width=1130, height=790, min_size=(820, 580), background_color="#faf9f7", text_select=True)
     api._window.events.closing += api._closing
+    api._window.events.before_show += _lock_navigation
     api._window.events.initialized += _check_renderer
     icon = window_icon()
     webview.start(gui="edgechromium", icon=str(icon) if icon else None,
                   storage_path=str(data / "webview"), private_mode=False)
+
+
+def _lock_navigation(window):
+    def cancel_other_documents(_sender, args):
+        if str(args.Uri) != "about:blank":
+            args.Cancel = True
+
+    window.native.browser.webview.NavigationStarting += cancel_other_documents
 
 
 def _check_renderer(renderer):

@@ -598,15 +598,24 @@ void RuntimeHost::wire_script_and_hot_reload() {
     hrc.profiles_dir = profiles_dir_;
     hrc.state_file_path = runtime_ctx_.base_files_dir + "/mods_state.dat";
     if (auto_provision_builtin_manager_) {
-        hrc.provision_builtin_manager = [](std::string_view dir) {
-            return extract_builtin_mods(std::string(dir), false);
-        };
-        hrc.bundled_manager_version = builtin_mod_manager_version();
-        hrc.upgrade_builtin_manager = [](std::string_view dir) {
-            return extract_builtin_mods(std::string(dir), true);
-        };
-        hrc.repair_builtin_manager_fonts = [](std::string_view manager_dir) {
-            return extract_builtin_manager_fonts(std::string(manager_dir), false);
+        const auto cache = std::filesystem::path(private_files_dir_.empty() ? runtime_ctx_.base_files_dir : private_files_dir_) /
+                           "cache" / "builtin_mods";
+        const auto manager_root = cache / "ark.mod_manager";
+        std::string manifest_json;
+        if (read_builtin_mod_file("ark.mod_manager/mod.json", manifest_json)) {
+            if (auto manager = ModScanner::parse_manifest_json(manifest_json, manager_root.generic_string(), nullptr)) {
+                if (!extract_builtin_mods(cache.generic_string(), true, true)) manager->manifest.asset_root.clear();
+                hrc.embedded_manager = std::move(manager->manifest);
+            }
+        }
+        lua_host_->set_embedded_manager_reader(&read_builtin_mod_file);
+        hrc.load_embedded_manager = [this](int32_t priority, std::string& error) {
+            std::string script;
+            if (!read_builtin_mod_file("ark.mod_manager/main.lua", script)) {
+                error = "Embedded Mod Manager entry unavailable";
+                return false;
+            }
+            return lua_host_->execute_script("ark.mod_manager", priority, script, &error);
         };
     }
     if (load_native_mod_cb_) {
@@ -1079,11 +1088,12 @@ WasmImportBindings RuntimeHost::make_wasm_imports() {
             owner, "wasm.reflect", image_raw_ && image_raw_->supports_native_game_abi());
     };
     imports.on_trap = [this](std::string_view owner, std::string_view message) {
-        if (!crash_guard_ || !hot_reload_) return;
-        if (crash_guard_->record_mod_error(owner, message, false)) {
-            const std::string mod_id(owner);
-            hot_reload_->rollback_and_quarantine(mod_id, message);
-        }
+        if (!main_thread_) return;
+        (void)main_thread_->post([this, id = std::string(owner), error = std::string(message)] {
+            if (crash_guard_ && hot_reload_ && crash_guard_->record_mod_error(id, error, false)) {
+                hot_reload_->rollback_and_quarantine(id, error);
+            }
+        }, owner);
     };
     return imports;
 }

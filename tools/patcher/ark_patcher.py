@@ -379,8 +379,11 @@ def _sdk_root() -> Path:
 
 
 def find_build_tool(tool_name: str) -> Optional[Path]:
-    bt_root = _sdk_root() / "build-tools"
-    if not bt_root.is_dir():
+    if tool_name not in ("aapt2", "apksigner", "d8", "zipalign"):
+        return None
+    sdk_root = _sdk_root().resolve()
+    bt_root = (sdk_root / "build-tools").resolve()
+    if not bt_root.is_relative_to(sdk_root) or not bt_root.is_dir():
         return None
     exts = [".exe", ".bat", ""] if os.name == "nt" else [""]
     for ver in sorted(bt_root.iterdir(), reverse=True):
@@ -389,7 +392,9 @@ def find_build_tool(tool_name: str) -> Optional[Path]:
         for ext in exts:
             cand = ver / f"{tool_name}{ext}"
             if cand.is_file():
-                return cand
+                resolved = cand.resolve()
+                if resolved.is_relative_to(bt_root) and resolved.name == cand.name:
+                    return resolved
     return None
 
 
@@ -730,16 +735,23 @@ def find_android_jar() -> Optional[Path]:
 
 
 def java_tool(tool: str) -> Optional[str]:
+    if tool not in ("java", "javac", "keytool"):
+        return None
     java_home = os.environ.get("JAVA_HOME")
     if java_home:
-        candidate = Path(java_home) / "bin" / (f"{tool}.exe" if os.name == "nt" else tool)
-        if candidate.is_file():
+        jdk_root = Path(java_home).resolve()
+        name = f"{tool}.exe" if os.name == "nt" else tool
+        candidate = (jdk_root / "bin" / name).resolve()
+        if candidate.is_relative_to(jdk_root) and candidate.name == name and candidate.is_file():
             return str(candidate)
+        return None
     return shutil.which(tool)
 
 
 def build_tool_command(tool: Path) -> list[str]:
-    jar = tool.parent / "lib" / f"{tool.stem}.jar"
+    jar = (tool.parent / "lib" / f"{tool.stem}.jar").resolve()
+    if not jar.is_relative_to(tool.parent):
+        raise ValueError(f"SDK tool JAR is outside its build-tools version: {jar}")
     java = java_tool("java")
     if java and jar.is_file():
         if tool.stem == "d8":
@@ -964,8 +976,6 @@ def is_apk_asset(path: str) -> bool:
 
 def is_ark_internal_asset(path: str) -> bool:
     return path.startswith((f"{APK_BUNDLED_PROFILES_DIR}/", "assets/ark_updater/"))
-
-
 
 
 def repackage_apk_zip(
@@ -1203,7 +1213,6 @@ def cmd_patch(
             print(f"[ERROR] Mod .so not found: {mod_so}", file=sys.stderr)
             return 1
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
-
 
     extra_bytes_map: Dict[str, bytes] = {}
     if app_icon is not None:

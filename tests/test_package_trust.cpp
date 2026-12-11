@@ -1262,14 +1262,14 @@ void test_monocypher_and_miniz_trust_chain() {
         std::string elf_bytes = "\x7F" "ELF" + std::string(128, '\x00');
         ARK_CHECK(write_deflate_zip(elf_zip, {{"sneaky.dat", elf_bytes}}));
         const auto elf_res = SecureZipExtractor::extract(elf_zip.string(), (tmp / "out_elf").string());
-        ARK_CHECK(!elf_res.ok && elf_res.error.find("Blocked ELF/DEX") != std::string::npos);
+        ARK_CHECK(!elf_res.ok && elf_res.error.find("Blocked executable binary payload") != std::string::npos);
         ARK_CHECK(!fs::exists(tmp / "out_elf" / "sneaky.dat"));
 
         const fs::path dex_zip = tmp / "dex_deflate.zip";
         std::string dex_bytes = "dex\n035" + std::string(128, '\x00');
         ARK_CHECK(write_deflate_zip(dex_zip, {{"classes.dat", dex_bytes}}));
         const auto dex_res = SecureZipExtractor::extract(dex_zip.string(), (tmp / "out_dex").string());
-        ARK_CHECK(!dex_res.ok && dex_res.error.find("Blocked ELF/DEX") != std::string::npos);
+        ARK_CHECK(!dex_res.ok && dex_res.error.find("Blocked executable binary payload") != std::string::npos);
         ARK_CHECK(!fs::exists(tmp / "out_dex" / "classes.dat"));
     }
 

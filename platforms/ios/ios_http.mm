@@ -322,7 +322,8 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
             nsReq.timeoutInterval = static_cast<NSTimeInterval>(remaining_ms) / 1000.0;
 
             for (const auto& [k, v] : request.headers) {
-                if (strip_auth && (equals_ascii_ci(k, "Authorization") || equals_ascii_ci(k, "Cookie"))) {
+                if (strip_auth && (equals_ascii_ci(k, "Authorization") || equals_ascii_ci(k, "Cookie") ||
+                                   equals_ascii_ci(k, "Proxy-Authorization"))) {
                     continue;
                 }
                 NSString* nk = [NSString stringWithUTF8String:k.c_str()];
@@ -396,13 +397,16 @@ runtime::NetResponse send_http_ios(const std::string& initial_url, const runtime
                     return make_err_response(code, "HTTP redirect Location URL invalid");
                 }
                 const std::string next_url(resolved.absoluteString.UTF8String);
-                if (!runtime::NetService::is_valid_dynamic_url(next_url) ||
-                    runtime::NetService::is_official_url(next_url)) {
+                if (!runtime::NetService::is_allowed_redirect(initial_url, next_url) ||
+                    (current_url.starts_with("https://") && !next_url.starts_with("https://"))) {
                     return make_err_response(code, "HTTP redirect target blocked by security policy");
                 }
-                if (extract_origin(next_url) != initial_origin) {
-                    strip_auth = true;
+                const auto next_origin = extract_origin(next_url);
+                if ((code == 307 || code == 308) && send_body && !request.body.empty() &&
+                    next_origin != extract_origin(current_url)) {
+                    return make_err_response(code, "Cross-origin redirect cannot replay request body");
                 }
+                strip_auth = strip_auth || next_origin != initial_origin;
                 if (code == 303 || ((code == 301 || code == 302) && current_method == "POST")) {
                     current_method = "GET";
                     send_body = false;

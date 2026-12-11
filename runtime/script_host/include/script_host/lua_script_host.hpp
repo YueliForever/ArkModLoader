@@ -106,6 +106,9 @@ public:
         std::lock_guard lock(vm_.mutex());
         return sandbox_.mod_script_root_locked(mod_id);
     }
+    using EmbeddedScriptReader = bool (*)(std::string_view, std::string&);
+    void set_embedded_manager_reader(EmbeddedScriptReader reader);
+    [[nodiscard]] EmbeddedScriptReader embedded_manager_reader() const;
     void set_mod_capabilities(std::string_view mod_id, uint32_t capabilities) override;
     void set_mod_capability_ids(std::string_view mod_id,
                                 const std::vector<std::string>& capability_ids) override;
@@ -151,7 +154,7 @@ public:
     void register_namespace(const LuaNamespaceSpec& spec) override;
     void register_custom_namespace_hook(std::string_view key, CustomNamespaceHook hook) override;
     void register_hook_payload(std::string_view type_tag, LuaHookPayloadSpec spec) override;
-    [[nodiscard]] const LuaHookPayloadSpec* find_hook_payload(std::string_view type_tag) const;
+    [[nodiscard]] std::optional<LuaHookPayloadSpec> find_hook_payload(std::string_view type_tag) const;
     [[nodiscard]] ServiceLocator& services() noexcept override;
     [[nodiscard]] const ServiceLocator& services() const noexcept override;
     [[nodiscard]] std::vector<LuaBindingMetaEntry> list_bindings(
@@ -250,7 +253,6 @@ public:
     [[nodiscard]] std::optional<LuaDebugStopEvent> last_debug_stop() const override;
     void clear_debug_stop() override;
     void handle_debug_line_hook(lua_State* L, void* lua_debug_ptr);
-    [[nodiscard]] int consume_debug_watchdog_budget(int step) noexcept;
 
     /* Domain-free IDL event registration & dispatch */
     void subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
@@ -314,6 +316,7 @@ private:
     ServiceLocator owned_services_;
     LuaVmCore vm_;
     LuaSandboxEnv sandbox_;
+    EmbeddedScriptReader embedded_manager_reader_ = nullptr;
     LuaEventDispatcher events_;
     LuaSceneRegistry scenes_;
     LuaModInteropRegistry mod_interop_;

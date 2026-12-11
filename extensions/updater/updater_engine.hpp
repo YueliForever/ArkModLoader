@@ -108,6 +108,8 @@ private:
     bool safe_mode_ = false;
     std::string current_version_ = "1.3.1-alpha";
     uint32_t current_version_code_ = 10301;
+    uint32_t installed_hotfix_code_ = 0;
+    std::string installed_hotfix_channel_;
 
     std::string manifest_url_;
     std::string public_key_hex_;

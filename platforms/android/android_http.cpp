@@ -1,4 +1,5 @@
 #include "android_http.hpp"
+#include "jni_utf8_string.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -189,7 +190,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             }
         } pop_hop{env};
 
-        const auto url_string = env->NewStringUTF(current_url.c_str());
+        const auto url_string = new_jni_utf8_string(env, current_url);
         if (!url_string || env->ExceptionCheck()) return transport_error;
         const auto url_object = env->NewObject(url_type, url_ctor, url_string);
         if (!url_object || env->ExceptionCheck()) return transport_error;
@@ -209,16 +210,17 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
         invoke(caches, JNI_FALSE);
         if (env->ExceptionCheck()) return transport_error;
 
-        const auto request_method = env->NewStringUTF(current_method.c_str());
+        const auto request_method = new_jni_utf8_string(env, current_method);
         if (!request_method || env->ExceptionCheck()) return transport_error;
         invoke(set_method, request_method);
         if (env->ExceptionCheck()) return transport_error;
 
-        // Apply custom headers (strip Authorization if redirected across origins).
+        // Credentials are scoped to the original origin.
         for (const auto& [hk, hv] : request.headers) {
-            if (strip_auth && equals_ascii_ci(hk, "Authorization")) continue;
-            jstring jk = env->NewStringUTF(hk.c_str());
-            jstring jv = env->NewStringUTF(hv.c_str());
+            if (strip_auth && (equals_ascii_ci(hk, "Authorization") || equals_ascii_ci(hk, "Cookie") ||
+                               equals_ascii_ci(hk, "Proxy-Authorization"))) continue;
+            jstring jk = new_jni_utf8_string(env, hk);
+            jstring jv = new_jni_utf8_string(env, hv);
             if (!jk || !jv || env->ExceptionCheck()) return transport_error;
             env->CallVoidMethod(connection, set_prop, jk, jv);
             env->DeleteLocalRef(jk);
@@ -263,7 +265,7 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
             if (raw_loc.empty()) {
                 return make_err_response(code, "HTTP redirect empty Location header");
             }
-            jstring jraw_loc = env->NewStringUTF(raw_loc.c_str());
+            jstring jraw_loc = new_jni_utf8_string(env, raw_loc);
             jobject resolved_url_obj = env->NewObject(url_type, url_rel_ctor, url_object, jraw_loc);
             if (!resolved_url_obj || env->ExceptionCheck()) {
                 return make_err_response(code, "HTTP redirect Location URL invalid");
@@ -273,13 +275,16 @@ runtime::NetResponse send_http(JavaVM* vm, const std::string& initial_url, const
                 return make_err_response(code, "HTTP redirect Location resolution failed");
             }
             const std::string next_url = jstring_to_utf8(env, next_jstr);
-            if (!runtime::NetService::is_valid_dynamic_url(next_url) ||
-                runtime::NetService::is_official_url(next_url)) {
+            if (!runtime::NetService::is_allowed_redirect(initial_url, next_url) ||
+                (current_url.starts_with("https://") && !next_url.starts_with("https://"))) {
                 return make_err_response(code, "HTTP redirect target blocked by security policy");
             }
-            if (extract_origin(next_url) != initial_origin) {
-                strip_auth = true;
+            const auto next_origin = extract_origin(next_url);
+            if ((code == 307 || code == 308) && send_body && !request.body.empty() &&
+                next_origin != extract_origin(current_url)) {
+                return make_err_response(code, "Cross-origin redirect cannot replay request body");
             }
+            strip_auth = strip_auth || next_origin != initial_origin;
             if (code == 303 || ((code == 301 || code == 302) && current_method == "POST")) {
                 current_method = "GET";
                 send_body = false;

@@ -13,6 +13,7 @@
 
 #include "updater_engine.hpp"
 
+#include <charconv>
 #include <memory>
 
 #include <algorithm>
@@ -292,7 +293,23 @@ std::string sanitize_filename(std::string_view id) {
             out.push_back('_');
         }
     }
-    return out.empty() ? "artifact.bin" : out;
+    while (!out.empty() && out.back() == '.') out.pop_back();
+    return out.empty() ? "artifact" : out;
+}
+
+std::string artifact_filename(std::string_view id) {
+    uint64_t hash = 14695981039346656037ull;
+    for (const auto ch : id) {
+        hash ^= static_cast<unsigned char>(ch);
+        hash *= 1099511628211ull;
+    }
+    std::string name = sanitize_filename(id);
+    if (name.size() > 120) name.resize(120);
+    return name + "-" + std::to_string(hash);
+}
+
+bool is_hotfix_layer(std::string_view layer) noexcept {
+    return layer == "profile_amod" || layer == "mod_amod";
 }
 
 /* C-ABI trampolines */
@@ -406,9 +423,20 @@ uint32_t StandaloneUpdaterExtension::parse_loader_version_code(std::string_view 
 
 bool StandaloneUpdaterExtension::is_allowed_http_url(std::string_view url) noexcept {
     if (url.empty()) return true;
-    if (url.starts_with("https://")) return url.size() > 8u;
-    if (url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")) return true;
-    return false;
+    const bool secure = url.starts_with("https://");
+    if (!secure && !url.starts_with("http://")) return false;
+    const auto rest = url.substr(secure ? 8 : 7);
+    const auto authority = rest.substr(0, rest.find_first_of("/?#"));
+    if (authority.empty() || authority.find_first_of("@\\\r\n\t ") != std::string_view::npos) return false;
+    if (secure) return true;
+    const auto port_start = authority.find(':');
+    const auto host = authority.substr(0, port_start);
+    if (host != "127.0.0.1" && host != "localhost") return false;
+    if (port_start == std::string_view::npos) return true;
+    const auto port = authority.substr(port_start + 1);
+    unsigned number = 0;
+    const auto result = std::from_chars(port.data(), port.data() + port.size(), number);
+    return result.ec == std::errc{} && result.ptr == port.data() + port.size() && number > 0 && number <= 65535;
 }
 
 std::string StandaloneUpdaterExtension::json_escape(std::string_view s) {
@@ -540,6 +568,23 @@ void StandaloneUpdaterExtension::load_persisted_config() {
     if (!services_ || !services_->storage_get_string) return;
     char buf[512]{};
     size_t len = 0;
+    if (services_->storage_get_string(kStorageBucket, "installed_hotfix", buf, sizeof(buf), &len) && len < sizeof(buf)) {
+        const std::string_view record(buf, len);
+        const auto first = record.find('\n');
+        const auto second = first == std::string_view::npos ? first : record.find('\n', first + 1);
+        uint32_t code = 0;
+        if (second != std::string_view::npos && first + 1 < second && second + 1 < record.size()) {
+            const auto result = std::from_chars(record.data(), record.data() + first, code);
+            if (result.ec == std::errc{} && result.ptr == record.data() + first && code != 0) {
+                installed_hotfix_code_ = code;
+                installed_hotfix_channel_ = record.substr(first + 1, second - first - 1);
+                if (code > current_version_code_) {
+                    current_version_code_ = code;
+                    current_version_ = record.substr(second + 1);
+                }
+            }
+        }
+    }
     if (services_->storage_get_string(kStorageBucket, "manifest_url", buf, sizeof(buf), &len) && len > 0) {
         manifest_url_.assign(buf, len);
     }
@@ -1082,6 +1127,17 @@ bool StandaloneUpdaterExtension::apply_update(bool allow_downgrade, std::string*
         if (out_err) *out_err = "No matching artifacts for this platform/arch in manifest";
         return false;
     }
+    const bool has_hotfix = std::any_of(candidate_.matching_artifacts.begin(), candidate_.matching_artifacts.end(),
+                                       [](const ReleaseArtifact& art) { return is_hotfix_layer(art.layer); });
+    if (has_hotfix && (!services_ || !services_->storage_set_string ||
+                       candidate_.version_code <= std::max(current_version_code_, installed_hotfix_code_) ||
+                       candidate_.channel.empty() || candidate_.channel.find_first_of("\r\n") != std::string::npos ||
+                       candidate_.version.find_first_of("\r\n") != std::string::npos ||
+                       candidate_.channel.size() + candidate_.version.size() > 480 ||
+                       (!installed_hotfix_channel_.empty() && candidate_.channel != installed_hotfix_channel_))) {
+        if (out_err) *out_err = "Hotfix requires a newer version in the installed release channel and persistent storage";
+        return false;
+    }
     if (candidate_.requires_native_repack &&
         std::string_view(host_info_.platform) == "ios" &&
         candidate_.requires_static_bridge_version > 0 &&
@@ -1110,7 +1166,9 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
         return;
     }
     auto& art = candidate_.matching_artifacts[download_cursor_];
-    const fs::path dst = data_dir_ / "staging" / sanitize_filename(art.id);
+    auto filename = artifact_filename(art.id);
+    if (is_hotfix_layer(art.layer)) filename += ".amod";
+    const fs::path dst = data_dir_ / "staging" / filename;
     art.staged_file = dst.string();
 
     const std::string url = resolve_download_url_locked(art.url);
@@ -1220,6 +1278,18 @@ void StandaloneUpdaterExtension::execute_staged_updates_locked() {
         }
     }
 
+    if (l1_applied > 0) {
+        installed_hotfix_channel_ = candidate_.channel;
+        installed_hotfix_code_ = candidate_.version_code;
+        const std::string record = std::to_string(installed_hotfix_code_) + "\n" +
+                                   installed_hotfix_channel_ + "\n" + candidate_.version;
+        if (!services_->storage_set_string(kStorageBucket, "installed_hotfix", record.c_str())) {
+            busy_ = false;
+            state_ = "error";
+            last_message_ = "Applied hotfix packages but could not persist release version";
+            return;
+        }
+    }
     if (need_reload && services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, manager_reload_all)) {
         (void)services_->manager_reload_all();
     }

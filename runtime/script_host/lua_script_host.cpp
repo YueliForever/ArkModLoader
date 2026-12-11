@@ -14,6 +14,16 @@ extern "C" {
 
 namespace ark::runtime {
 
+void LuaScriptHost::set_embedded_manager_reader(EmbeddedScriptReader reader) {
+    std::lock_guard lock(vm_.mutex());
+    embedded_manager_reader_ = reader;
+}
+
+LuaScriptHost::EmbeddedScriptReader LuaScriptHost::embedded_manager_reader() const {
+    std::lock_guard lock(vm_.mutex());
+    return embedded_manager_reader_;
+}
+
 LuaScriptHost::LuaScriptHost(ScriptHostConfig config)
     : config_(std::move(config)),
       vm_(config_.max_vm_memory_bytes) {
@@ -74,8 +84,11 @@ void LuaScriptHost::register_hook_payload(std::string_view type_tag, LuaHookPayl
     sandbox_.register_hook_payload_locked(type_tag, std::move(spec));
 }
 
-const LuaHookPayloadSpec* LuaScriptHost::find_hook_payload(std::string_view type_tag) const {
-    return sandbox_.find_hook_payload_locked(type_tag);
+std::optional<LuaHookPayloadSpec> LuaScriptHost::find_hook_payload(std::string_view type_tag) const {
+    std::lock_guard lock(vm_.mutex());
+    const auto* payload = sandbox_.find_hook_payload_locked(type_tag);
+    if (!payload) return std::nullopt;
+    return *payload;
 }
 
 ServiceLocator& LuaScriptHost::services() noexcept {
@@ -257,10 +270,6 @@ bool LuaScriptHost::is_scene_handle_alive(std::string_view role, ArkNodeHandle b
 
 void LuaScriptHost::reset_watchdog() {
     vm_.arm_watchdog_locked(debug_.has_active_hooks_locked());
-}
-
-int LuaScriptHost::consume_debug_watchdog_budget(int step) noexcept {
-    return vm_.consume_debug_watchdog_budget(step);
 }
 
 void LuaScriptHost::handle_debug_line_hook(lua_State* L, void* lua_debug_ptr) {

@@ -148,6 +148,7 @@ struct ModManifest {
     int32_t priority = 0;
     bool default_enabled = true; /* Declared mod.json `enabled` default before user toggle overrides */
     std::string mod_directory;  /* Root discovered alongside mod.json */
+    std::string source_sha256;  /* Digest of the exact JSON used to construct this manifest. */
     std::string wasm_entry;     /* Optional mod-relative WebAssembly binary */
     uint32_t wasm_memory_limit_mib = 16;
     std::string entry_script;   /* Optional Lua (or legacy native) entrypoint inside mod folder */

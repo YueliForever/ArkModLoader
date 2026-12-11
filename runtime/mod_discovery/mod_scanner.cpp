@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "data/json.hpp"
+#include "ark/core/crypto.hpp"
 #include "data/zip_archive.hpp"
 #include "wasm_host/wasm_host_port.hpp"
 
@@ -60,6 +61,7 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
     DiscoveredMod mod;
     mod.mod_dir = std::string(mod_dir);
     mod.manifest.mod_directory = mod.mod_dir;
+    mod.manifest.source_sha256 = core::crypto::sha256_hex(json_text.data(), json_text.size());
     mod.manifest.id = id_val->as_str();
 
     if (const auto* name_val = root.find("name"); name_val && name_val->is_str()) {

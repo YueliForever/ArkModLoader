@@ -20,25 +20,93 @@ namespace {
 
 int kHostRegistryKey = 0;
 constexpr int kMaxInstructionsPerCall = 500000;
-constexpr int kDebugWatchdogStep = 2000;
+constexpr int kWatchdogStep = 2000;
+constexpr char kWatchdogError[] = "ArkModLoader watchdog: script exceeded instruction budget";
 
-void lua_instruction_watchdog(lua_State* L, lua_Debug* /*ar*/) {
-    luaL_error(L, "ArkModLoader watchdog: script exceeded instruction budget");
+LuaVmCore& vm_for(lua_State* L) noexcept {
+    return **static_cast<LuaVmCore**>(lua_getextraspace(L));
 }
 
 void lua_debug_and_watchdog_hook(lua_State* L, lua_Debug* ar) {
-    if (!ar) return;
-    auto* host = lua_bind::get_host(L);
-    if (!host) return;
     if (ar->event == LUA_HOOKCOUNT) {
-        if (host->consume_debug_watchdog_budget(kDebugWatchdogStep) <= 0) {
-            luaL_error(L, "ArkModLoader watchdog: script exceeded instruction budget");
-        }
-        return;
+        if (!vm_for(L).consume_watchdog_budget(kWatchdogStep)) luaL_error(L, "%s", kWatchdogError);
+    } else if (ar->event == LUA_HOOKLINE) {
+        if (auto* host = lua_bind::get_host(L)) host->handle_debug_line_hook(L, ar);
     }
-    if (ar->event == LUA_HOOKLINE) {
-        host->handle_debug_line_hook(L, ar);
+}
+
+int checked_results(lua_State* L, int, lua_KContext) {
+    if (vm_for(L).watchdog_tripped()) return luaL_error(L, "%s", kWatchdogError);
+    return lua_gettop(L);
+}
+
+int forward_checked(lua_State* L) {
+    const int argc = lua_gettop(L);
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_callk(L, argc, LUA_MULTRET, 0, &checked_results);
+    return checked_results(L, LUA_OK, 0);
+}
+
+int protected_error_handler(lua_State* L) {
+    // Lua may call an error handler before restoring the interrupted hook state.
+    if (vm_for(L).watchdog_tripped()) return 1;
+    return forward_checked(L);
+}
+
+int checked_xpcall(lua_State* L) {
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    lua_pushvalue(L, 2);
+    lua_pushcclosure(L, &protected_error_handler, 1);
+    lua_replace(L, 2);
+    return forward_checked(L);
+}
+
+int charge_coroutine(lua_State* L) {
+    if (!vm_for(L).consume_watchdog_budget(kWatchdogStep)) return luaL_error(L, "%s", kWatchdogError);
+    return forward_checked(L);
+}
+
+int wrap_coroutine(lua_State* L) {
+    if (charge_coroutine(L) != 1) return luaL_error(L, "coroutine.wrap failed");
+    lua_pushcclosure(L, &charge_coroutine, 1);
+    return 1;
+}
+
+int query_gc(lua_State* L) {
+    if (std::string_view(luaL_optstring(L, 1, "collect")) != "count") {
+        lua_pushnil(L);
+        lua_pushliteral(L, "collectgarbage control disabled in sandbox");
+        return 2;
     }
+    const int kib = lua_gc(L, LUA_GCCOUNT);
+    const int extra = lua_gc(L, LUA_GCCOUNTB);
+    lua_pushnumber(L, static_cast<lua_Number>(kib) + static_cast<lua_Number>(extra) / 1024);
+    return 1;
+}
+
+int bounded_pattern_call(lua_State* L) {
+    size_t input_size = 0;
+    size_t pattern_size = 0;
+    luaL_checklstring(L, 1, &input_size);
+    const char* pattern = luaL_checklstring(L, 2, &pattern_size);
+    const auto work_factors = std::string_view(pattern, pattern_size);
+    size_t complexity = 0;
+    for (const char c : work_factors) {
+        if (c == '*' || c == '+' || c == '-' || c == '?') ++complexity;
+    }
+    if (complexity > 32 || (complexity != 0 && input_size > 4'000'000 / complexity)) {
+        return luaL_error(L, "pattern exceeds sandbox complexity limit");
+    }
+    const auto work = std::min<size_t>(kMaxInstructionsPerCall, kWatchdogStep + input_size / 32 + pattern_size);
+    if (!vm_for(L).consume_watchdog_budget(static_cast<int>(work))) return luaL_error(L, "%s", kWatchdogError);
+    return forward_checked(L);
+}
+
+void wrap_field(lua_State* L, const char* name, lua_CFunction wrapper) {
+    lua_getfield(L, -1, name);
+    lua_pushcclosure(L, wrapper, 1);
+    lua_setfield(L, -2, name);
 }
 
 void push_shallow_table_copy(lua_State* L, int src_idx) {
@@ -127,6 +195,7 @@ lua_State* LuaVmCore::open_vm_locked(LuaScriptHost* host_ptr,
 
     L_ = lua_newstate(&LuaVmCore::bounded_alloc, &alloc_state_);
     if (!L_) return nullptr;
+    *static_cast<LuaVmCore**>(lua_getextraspace(L_)) = this;
     vm_token_ = std::make_shared<bool>(true);
 
     static constexpr luaL_Reg kSafeLibs[] = {
@@ -146,6 +215,22 @@ lua_State* LuaVmCore::open_vm_locked(LuaScriptHost* host_ptr,
         lua_pushnil(L_);
         lua_setglobal(L_, blocked);
     }
+
+    lua_pushglobaltable(L_);
+    wrap_field(L_, "pcall", &forward_checked);
+    wrap_field(L_, "xpcall", &checked_xpcall);
+    lua_pop(L_, 1);
+    lua_pushcfunction(L_, &query_gc);
+    lua_setglobal(L_, "collectgarbage");
+
+    lua_getglobal(L_, LUA_COLIBNAME);
+    for (const char* name : {"create", "resume", "close"}) wrap_field(L_, name, &charge_coroutine);
+    wrap_field(L_, "wrap", &wrap_coroutine);
+    lua_pop(L_, 1);
+
+    lua_getglobal(L_, LUA_STRLIBNAME);
+    for (const char* name : {"find", "match", "gsub", "gmatch"}) wrap_field(L_, name, &bounded_pattern_call);
+    lua_pop(L_, 1);
 
     if (luaL_newmetatable(L_, lua_bind::kModIdentityMetaName)) {
         if (mod_identity_gc) {
@@ -216,17 +301,19 @@ void LuaVmCore::collect_garbage() {
 
 void LuaVmCore::arm_watchdog_locked(bool debug_active) {
     if (!L_) return;
-    if (!debug_active) {
-        lua_sethook(L_, &lua_instruction_watchdog, LUA_MASKCOUNT, kMaxInstructionsPerCall);
-    } else {
-        debug_watchdog_remaining_ = kMaxInstructionsPerCall;
-        lua_sethook(L_, &lua_debug_and_watchdog_hook, LUA_MASKLINE | LUA_MASKCOUNT, kDebugWatchdogStep);
-    }
+    if (exec_stack_.size() > 1) return;
+    watchdog_remaining_ = kMaxInstructionsPerCall;
+    watchdog_tripped_ = false;
+    const int mask = debug_active ? LUA_MASKLINE | LUA_MASKCOUNT : LUA_MASKCOUNT;
+    lua_sethook(L_, &lua_debug_and_watchdog_hook, mask, kWatchdogStep);
 }
 
-int LuaVmCore::consume_debug_watchdog_budget(int step) noexcept {
-    debug_watchdog_remaining_ -= step;
-    return debug_watchdog_remaining_;
+bool LuaVmCore::consume_watchdog_budget(int step) noexcept {
+    if (!watchdog_tripped_) {
+        watchdog_remaining_ -= step;
+        watchdog_tripped_ = watchdog_remaining_ <= 0;
+    }
+    return !watchdog_tripped_;
 }
 
 void LuaVmCore::set_memory_limit_bytes(size_t max_bytes) noexcept {

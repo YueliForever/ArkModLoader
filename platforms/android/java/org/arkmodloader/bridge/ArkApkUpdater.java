@@ -275,6 +275,7 @@ public final class ArkApkUpdater {
         long compSize;
         long uncompSize;
         long localHeaderOffset;
+        long centralDirectoryOffset;
         long externalAttr;
     }
 
@@ -321,6 +322,9 @@ public final class ArkApkUpdater {
                     int srcNameLen = lb.getShort(26) & 0xFFFF;
                     int srcExtraLen = lb.getShort(28) & 0xFFFF;
                     long dataPos = e.localHeaderOffset + 30L + srcNameLen + srcExtraLen;
+                    if (dataPos > e.centralDirectoryOffset || e.compSize > e.centralDirectoryOffset - dataPos) {
+                        throw new IOException("ZIP payload extends past directory: " + e.name);
+                    }
 
                     int align = 1;
                     if (e.method == 0) {
@@ -595,6 +599,10 @@ public final class ArkApkUpdater {
         int count = eb.getShort(10) & 0xFFFF;
         long cdSize = eb.getInt(12) & 0xFFFFFFFFL;
         long cdOffset = eb.getInt(16) & 0xFFFFFFFFL;
+        if (count == 0 || cdSize > 64L * 1024L * 1024L || cdOffset > eocdOff ||
+                cdSize > eocdOff - cdOffset || (long) count * 46L > cdSize) {
+            throw new IOException("ZIP central directory exceeds file bounds or size limit");
+        }
 
         byte[] cdBuf = new byte[(int) cdSize];
         raf.seek(cdOffset);
@@ -604,7 +612,7 @@ public final class ArkApkUpdater {
         List<ZipCdEntry> list = new ArrayList<>(count);
         int pos = 0;
         for (int i = 0; i < count; i++) {
-            if (pos + 46 > cdBuf.length || cb.getInt(pos) != 0x02014b50) {
+            if ((long) pos + 46 > cdBuf.length || cb.getInt(pos) != 0x02014b50) {
                 throw new IOException("Corrupt ZIP Central Directory entry #" + i);
             }
             ZipCdEntry e = new ZipCdEntry();
@@ -620,11 +628,17 @@ public final class ArkApkUpdater {
             int commentLen = cb.getShort(pos + 32) & 0xFFFF;
             e.externalAttr = cb.getInt(pos + 38) & 0xFFFFFFFFL;
             e.localHeaderOffset = cb.getInt(pos + 42) & 0xFFFFFFFFL;
+            e.centralDirectoryOffset = cdOffset;
+            final long entryEnd = (long) pos + 46 + nameLen + extraLen + commentLen;
+            if (nameLen == 0 || entryEnd > cdBuf.length || e.localHeaderOffset + 30L > cdOffset ||
+                    e.compSize > cdOffset - e.localHeaderOffset - 30L) {
+                throw new IOException("ZIP directory entry exceeds file bounds #" + i);
+            }
             e.nameBytes = new byte[nameLen];
             System.arraycopy(cdBuf, pos + 46, e.nameBytes, 0, nameLen);
             e.name = new String(e.nameBytes, StandardCharsets.UTF_8);
             list.add(e);
-            pos += 46 + nameLen + extraLen + commentLen;
+            pos = (int) entryEnd;
         }
         return list;
     }
@@ -878,16 +892,26 @@ public final class ArkApkUpdater {
         params.setAppPackageName(appCtx.getPackageName());
 
         final int sessionId = installer.createSession(params);
-        final String action = appCtx.getPackageName() + ".ARK_INSTALL_STATUS_" + sessionId;
+        final String action = appCtx.getPackageName() + ".ARK_INSTALL_STATUS_" + java.util.UUID.randomUUID();
 
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if (intent == null) return;
+                if (intent == null || !action.equals(intent.getAction()) ||
+                        intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != sessionId) return;
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
                     if (confirm != null) {
+                        android.content.pm.ResolveInfo resolved = appCtx.getPackageManager().resolveActivity(
+                            confirm, android.content.pm.PackageManager.MATCH_SYSTEM_ONLY);
+                        if (resolved == null || resolved.activityInfo == null ||
+                                (resolved.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0) {
+                            Log.w(TAG, "PackageInstaller confirmation target is not a system activity");
+                            return;
+                        }
+                        confirm.setComponent(new android.content.ComponentName(
+                            resolved.activityInfo.packageName, resolved.activityInfo.name));
                         confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         try {
                             context.startActivity(confirm);
@@ -909,7 +933,12 @@ public final class ArkApkUpdater {
         if (Build.VERSION.SDK_INT >= 33) {
             appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
-            appCtx.registerReceiver(receiver, filter);
+            final String permission = appCtx.getPackageName() + ".permission.ARK_INSTALL_CALLBACK";
+            if (appCtx.checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                installer.abandonSession(sessionId);
+                throw new IOException("Update callback permission is missing; repatch with current ArkPatcher");
+            }
+            appCtx.registerReceiver(receiver, filter, permission, null);
         }
 
         PackageInstaller.Session session = null;

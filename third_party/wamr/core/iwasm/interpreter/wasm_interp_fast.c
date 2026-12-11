@@ -98,8 +98,22 @@ typedef float64 CellType_F64;
     else if (instructions_left > 0)                               \
         instructions_left--;
 
+/* ArkModLoader caps guest work for operations that process many bytes. */
+#define CHARGE_BULK_BYTES(bytes)                                           \
+    do {                                                                   \
+        uint64 extra = ((uint64)(bytes) + 63) / 64;                          \
+        if (instructions_left >= 0) {                                      \
+            if ((uint64)instructions_left < extra) {                       \
+                wasm_set_exception(module, "instruction limit exceeded"); \
+                goto got_exception;                                        \
+            }                                                              \
+            instructions_left -= (int)extra;                               \
+        }                                                                  \
+    } while (0)
+
 #else
 #define CHECK_INSTRUCTION_LIMIT() (void)0
+#define CHARGE_BULK_BYTES(bytes) (void)0
 #endif
 
 static inline uint32
@@ -5188,6 +5202,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         if (offset + bytes > seg_len)
                             goto out_of_bounds;
 
+                        CHARGE_BULK_BYTES(bytes);
                         bh_memcpy_s(maddr, (uint32)(linear_mem_size - addr),
                                     data + offset, (uint32)bytes);
                         break;
@@ -5254,6 +5269,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                          *
                          */
                         if (len && mdst != msrc) {
+                            CHARGE_BULK_BYTES(len);
                             /* allowing the destination and source to overlap */
                             memmove(mdst, msrc, len);
                         }
@@ -5288,6 +5304,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                         }
 #endif
 
+                        CHARGE_BULK_BYTES(len);
                         memset(mdst, fill_val, len);
                         break;
                     }
@@ -5409,6 +5426,7 @@ wasm_interp_call_func_bytecode(WASMModuleInstance *module,
                             goto got_exception;
                         }
 
+                        CHARGE_BULK_BYTES((uint64)n * sizeof(table_elem_type_t));
                         /* if s >= d, copy from front to back */
                         /* if s < d, copy from back to front */
                         /* merge all together */

@@ -123,6 +123,8 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     ark::tests::TestLuaHost lua(bindings);
     lua.set_mod_capabilities("mod.unpriv", ARK_CAP_NONE);
     lua.set_mod_capabilities("mod.priv", ARK_CAP_LOCAL_IPC);
+    lua.set_mod_experimental_apis("mod.unpriv", true);
+    lua.set_mod_experimental_apis("mod.priv", true);
 
     std::string err;
 
@@ -277,7 +279,7 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     std::error_code ec;
     fs::remove_all(tmp, ec);
     const fs::path mods_dir = tmp / "mods";
-    fs::create_directories(mods_dir / "ark.mod_manager", ec);
+    fs::create_directories(tmp / "system" / "ark.mod_manager", ec);
     fs::create_directories(mods_dir / "lib.core", ec);
     fs::create_directories(mods_dir / "app.hud", ec);
     fs::create_directories(mods_dir / "demo.unrelated" / "assets" / "img", ec);
@@ -287,9 +289,9 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
         ofs.write(text.data(), static_cast<std::streamsize>(text.size()));
     };
 
-    write_text(mods_dir / "ark.mod_manager" / "mod.json",
+    write_text(tmp / "system" / "ark.mod_manager" / "mod.json",
                R"({"id":"ark.mod_manager","name":"Mgr","version":"1.0.0","priority":-1000,"entry_script":"main.lua"})");
-    write_text(mods_dir / "ark.mod_manager" / "main.lua", "MGR_ALIVE = true\n");
+    write_text(tmp / "system" / "ark.mod_manager" / "main.lua", "MGR_ALIVE = true\n");
 
     write_text(mods_dir / "lib.core" / "mod.json",
                R"({"id":"lib.core","name":"Core Lib","version":"1.0.0","priority":10,"entry_script":"main.lua"})");
@@ -337,6 +339,7 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     std::vector<std::string> unload_order;
     HotReloadConfig hrc{};
     hrc.mods_root_dir = mods_dir.generic_string();
+    hrc.system_mods_root_dir = (tmp / "system").generic_string();
     hrc.state_file_path = (tmp / "mods.state").generic_string();
     hrc.vfs = &vfs;
     hrc.main_thread = &dispatcher;
@@ -612,7 +615,7 @@ void test_manifest_v2_and_permission_consent() {
     fs::remove_all(tmp, ec);
     const fs::path mods_dir = tmp / "mods";
     const fs::path state_file = tmp / "mod_state.cfg";
-    fs::create_directories(mods_dir / "ark.mod_manager", ec);
+    fs::create_directories(tmp / "system" / "ark.mod_manager", ec);
     fs::create_directories(mods_dir / "demo.safe_v2", ec);
     fs::create_directories(mods_dir / "demo.future_api", ec);
     fs::create_directories(mods_dir / "demo.community_v2", ec);
@@ -622,7 +625,7 @@ void test_manifest_v2_and_permission_consent() {
         ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
     };
 
-    write_text(mods_dir / "ark.mod_manager" / "mod.json", R"({
+    write_text(tmp / "system" / "ark.mod_manager" / "mod.json", R"({
         "manifest_version": 2,
         "id": "ark.mod_manager",
         "name": "Mod Manager",
@@ -632,7 +635,7 @@ void test_manifest_v2_and_permission_consent() {
         "entry_script": "main.lua",
         "permissions": ["vfs_overlay", "file_import", "platform_ui"]
     })");
-    write_text(mods_dir / "ark.mod_manager" / "main.lua", "MGR_READY = true\n");
+    write_text(tmp / "system" / "ark.mod_manager" / "main.lua", "MGR_READY = true\n");
 
     write_text(mods_dir / "demo.safe_v2" / "mod.json", R"({
         "manifest_version": 2,
@@ -699,6 +702,7 @@ void test_manifest_v2_and_permission_consent() {
 
     HotReloadConfig hrc{};
     hrc.mods_root_dir = mods_dir.generic_string();
+    hrc.system_mods_root_dir = (tmp / "system").generic_string();
     hrc.state_file_path = state_file.generic_string();
     hrc.loader_api_version = {0, 5, 0};
     hrc.enforce_permission_consent = true;

@@ -17,6 +17,7 @@ namespace {
 constexpr uint32_t kStackBytes = 96u * 1024u;
 constexpr std::array<uint8_t, 8> kWasmHeader{0, 'a', 's', 'm', 1, 0, 0, 0};
 constexpr uint32_t kMaxSectionEntries = 65536u;
+constexpr uint32_t kMaxModuleLocals = 131072u;
 constexpr size_t kMaxSingleWamrAlloc = 68u * 1024u * 1024u;
 constexpr size_t kMaxTotalWamrAlloc = 96u * 1024u * 1024u;
 
@@ -107,6 +108,7 @@ bool read_uleb32(std::span<const uint8_t> data, size_t& pos, uint32_t& out) {
 // preventing small crafted binaries from triggering huge loader allocations (OOM bombs).
 bool validate_wasm_sections(std::span<const uint8_t> bytes, std::string& error) {
     size_t pos = kWasmHeader.size();
+    uint64_t module_locals = 0;
     while (pos < bytes.size()) {
         const uint8_t section_id = bytes[pos++];
         if (section_id > 12u) {
@@ -161,6 +163,11 @@ bool validate_wasm_sections(std::span<const uint8_t> bytes, std::string& error) 
                         total_locals += n;
                         if (total_locals > kMaxSectionEntries) {
                             error = "WebAssembly function local count exceeds limit";
+                            return false;
+                        }
+                        module_locals += n;
+                        if (module_locals > kMaxModuleLocals) {
+                            error = "WebAssembly module local count exceeds limit";
                             return false;
                         }
                     }
