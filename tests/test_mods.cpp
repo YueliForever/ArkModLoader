@@ -886,6 +886,8 @@ void test_builtin_lua_mod_manager_end_to_end() {
             "id":"demo.ui_skin","name":"Arcaea Dark Skin","version":"2.1.0",
             "priority":10,"asset_root":"assets","capabilities":["vfs_overlay"]
         })";
+        fs::create_directories(demo_mod / "assets" / "Fonts", ec);
+        std::ofstream(demo_mod / "assets" / "Fonts" / "L2-Regular.ttf") << "skin-font";
         std::ofstream(staged_mod / "mod.json") << R"({
             "id":"demo.imported","name":"Imported Skin","version":"1.0.0",
             "priority":20,"asset_root":"assets","capabilities":["vfs_overlay"]
@@ -933,7 +935,17 @@ void test_builtin_lua_mod_manager_end_to_end() {
     WritableVTableHookBackend hooks;
     ark::core::NativeHookRegistry hook_reg(&img, &hooks);
     TouchRouterService touch(resolver, hook_reg, &bridge);
-    VirtualFileSystem vfs(nullptr);
+    class FsCheckStorage final : public IStorageProvider {
+    public:
+        std::string mods_root_dir() const override { return {}; }
+        std::string logs_dir() const override { return {}; }
+        std::string cache_dir() const override { return {}; }
+        bool file_exists(std::string_view p) const override {
+            std::error_code e;
+            return fs::is_regular_file(fs::path(p), e);
+        }
+    } fs_store;
+    VirtualFileSystem vfs(&fs_store);
     CrashGuard cg((tmp / "cache").generic_string());
     cg.begin_boot();
 
@@ -984,6 +996,15 @@ void test_builtin_lua_mod_manager_end_to_end() {
     ARK_CHECK(vfs.resolve("img/1080/ark_mod_manager/btn_primary.png").has_value());
     ARK_CHECK(vfs.resolve("img/1080/ark_mod_manager/btn_danger.png").has_value());
     ARK_CHECK(vfs.resolve("img/1080/ark_mod_manager/footer_primary.png").has_value());
+    // Bundled manager font stays scoped to ark.mod_manager/* and must never override stock game Fonts/*.
+    const auto mgr_font = vfs.resolve("ark.mod_manager/Fonts/L2-Semibold.ttf");
+    ARK_CHECK(mgr_font.has_value() && mgr_font->owner_mod_id == "ark.mod_manager");
+    ARK_CHECK(!vfs.resolve("Fonts/L2-Semibold.ttf").has_value());
+    ARK_CHECK(!vfs.resolve("Fonts/NotoSansCJKsc-Regular.otf").has_value());
+    ARK_CHECK(!vfs.resolve("Fonts/NotoSansCJKtc-Regular.otf").has_value());
+    // Skin mods can freely override stock game Fonts/* without ark.mod_manager shadowing them.
+    const auto skin_font = vfs.resolve("Fonts/L2-Regular.ttf");
+    ARK_CHECK(skin_font.has_value() && skin_font->owner_mod_id == "demo.ui_skin");
 
     // 2. Native pre-Frame-0 injection: dispatch_scene_init("MainMenuScene") updates TopBar & creates
     //    native ui::Button BEFORE dispatch_scene_enter even runs (zero shutter flash)!

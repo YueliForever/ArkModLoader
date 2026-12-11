@@ -98,7 +98,9 @@ int bounded_pattern_call(lua_State* L) {
     if (complexity > 32 || (complexity != 0 && input_size > 4'000'000 / complexity)) {
         return luaL_error(L, "pattern exceeds sandbox complexity limit");
     }
-    const auto work = std::min<size_t>(kMaxInstructionsPerCall, kWatchdogStep + input_size / 32 + pattern_size);
+    const size_t work = (complexity == 0)
+        ? std::min<size_t>(kMaxInstructionsPerCall, 16u + input_size / 32u + pattern_size)
+        : std::min<size_t>(kMaxInstructionsPerCall, 64u + (input_size / 16u + pattern_size) * (1u + complexity));
     if (!vm_for(L).consume_watchdog_budget(static_cast<int>(work))) return luaL_error(L, "%s", kWatchdogError);
     return forward_checked(L);
 }

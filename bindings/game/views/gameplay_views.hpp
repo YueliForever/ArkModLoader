@@ -235,6 +235,9 @@ public:
         return read<uint8_t>(gl().logic_hold_touched_flag_offset);
     }
     void set_hold_touched_flag(uint8_t v) const noexcept { write<uint8_t>(gl().logic_hold_touched_flag_offset, v); }
+    void clear_started_flag() const noexcept {
+        if (const auto offset = gl().logic_arc_started_offset) write<uint8_t>(offset, 0);
+    }
 
     [[nodiscard]] uint8_t* judge_points_begin() const noexcept {
         return read<uint8_t*>(gl().logic_long_note_judge_pts_begin_offset);
@@ -342,7 +345,7 @@ public:
         LogicColorView(color_state(), bindings()).clear_red_tint();
     }
     void reset_advance_flags() const noexcept {
-        if (const auto offset = gl().logic_arc_started_offset) write<uint8_t>(offset, 0);
+        clear_started_flag();
         if (const auto offset = gl().logic_arc_end_handled_offset) write<uint8_t>(offset, 0);
     }
     [[nodiscard]] void* const* arctaps_begin() const noexcept {

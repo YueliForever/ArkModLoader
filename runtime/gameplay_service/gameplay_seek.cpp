@@ -485,6 +485,8 @@ void GameplayContext::rewind_long_notes_and_arc_groups(void* game,
                 render.clear_arc_force_clip();
                 if (rewind_arc_mesh(render.raw(), note)) ++restored_meshes;
             }
+        } else {
+            lnv.clear_started_flag();
         }
 
         lnv.set_held_flag0(0);
@@ -766,6 +768,13 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
                     restored_opacity = kSolidArcInitialOpacity;
                     if (render_note.opacity() != kSolidArcInitialOpacity) {
                         render_note.set_opacity(kSolidArcInitialOpacity);
+                    }
+                } else if (kind == NoteKind::Hold && !consumed && target_ms <= start) {
+                    // Restore full Hold opacity and rebase any cached render-transform baseline.
+                    constexpr uint8_t kHoldInitialOpacity = 220;
+                    restored_opacity = kHoldInitialOpacity;
+                    if (render_note.opacity() != kHoldInitialOpacity) {
+                        render_note.set_opacity(kHoldInitialOpacity);
                     }
                 }
                 if (note_pipeline_) note_pipeline_->rebase_render_state(render_note.raw(), visible, restored_opacity);

@@ -6,6 +6,12 @@
 
 ---
 
+## [2.8.1-beta] — 2026-12-11
+
+- 修复 `LuaVmCore::bounded_pattern_call()` 对普通字面量子串 `string.find` / `match` / `gsub` / `gmatch` 按每次调用固定扣除 `2,000` 指令导致视觉/UI 树遍历类 Mod（如 `ark.theme.gemini_hakimi` 在 `SongSelectScene` 轮询场景树）超过 250 次短子串匹配即误触发看门狗隔离的问题：无量词模式改为按实际长度计费（`16 + input_size / 32 + pattern_size`），带量词模式按复杂度缩放计费并保留 ReDoS 上限拦截。
+- 修复不重建场景的原位 Practice Mode A-B 循环回退时 `Hold` 长条保持 50% 半透明虚化的问题：`LogicLongNoteView` 新增 `clear_started_flag()` 并在 `GameplayContext::rewind_long_notes_and_arc_groups()` 重置 `LogicHoldNote` 锁存的 `started_flag`（`0x91`/`0x99`），同时在 `seek_to_ms_impl()` 中将未开始 `RenderHoldNote` 不透明度恢复至默认 `220` 并同步刷新 `NotePipelineService::rebase_render_state()` 基线。
+- 修复内置 `ark.mod_manager` 字体溢出到原版游戏内部的问题：移除 `HotReloadManager::mount_mod_assets()` 中优先级 `INT32_MAX - 100` 的 `ark:system_fonts` 12 路径全局字体覆写，并将 `ark.mod_manager` 的 `Fonts/L2-Semibold.ttf` 严格限定在 `ark.mod_manager/*` 命名空间内（仅服务于 Mod 管理器与加载器原生 UI），不再污染原版游戏 `Fonts/*` 路径，同时 `CocosNodeOps::set_text()` 尊重皮肤 Mod 已通过 VFS 提供的自定义字体。
+
 ## [2.8.0-beta] — 2026-12-11
 
 ### C-ABI v2.1 宿主原语与第一方扩展清理

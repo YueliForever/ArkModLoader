@@ -914,6 +914,18 @@ void test_lua_sandboxed_require_and_modular_manager() {
         assert(not success and handled == "handled")
         assert(type(collectgarbage("count")) == "number")
         assert(collectgarbage("stop") == nil)
+        -- Visual/UI-tree mods legitimately execute hundreds of short literal substring checks per frame.
+        local hits = 0
+        for i = 1, 1000 do
+            local rtti = (i % 50 == 0) and "packlistlayer" or "n7cocos2d2ui6buttone"
+            if rtti:find("packlist") or rtti:find("packchoice") or rtti:find("selectedsong") then
+                hits = hits + 1
+            end
+        end
+        assert(hits == 20)
+        local big = string.rep("a", 500000)
+        local ok_pat, pat_err = pcall(function() return big:find("a*a*a*a*a*a*a*a*a*b") end)
+        assert(not ok_pat and tostring(pat_err):find("complexity limit", 1, true) ~= nil)
     )LUA", &err));
 
     // Verify bundled modular ark.mod_manager extracts all split ui/*.lua modules AND boots cleanly!

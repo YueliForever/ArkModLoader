@@ -139,7 +139,7 @@ python tools/patcher/ark_patcher.py patch `
 
 > 关于两个可选网络层扩展（`ark.diagnostics` / `ark.updater`）的裁剪规则、客户端服务器设置及自建更新源/崩溃接收服务器教程，请参阅 [网络扩展：社区更新与崩溃诊断（含服务器搭建）](/guide/ops-extensions-and-server)。
 
-启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`2.8.0-beta`）：
+启动测试包后，可通过 logcat 查看加载器数据目录（`dir=`）与当前版本（`2.8.1-beta`）：
 
 ```bash
 adb logcat -s "ArkModLoader/Bootstrap:I"
@@ -219,7 +219,7 @@ python tools/patcher/ark_patcher.py inspect-ipa <Arcaea-7.3.1-Original.ipa>
 python tools/patcher/ark_patcher.py patch-ipa `
   --ipa <Arcaea-7.3.1-Original.ipa> `
   --loader build/ios-arm64-cross/libarkloader.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-2.8.0-beta-unsigned.ipa
+  --out build/Arcaea-7.3.1-ArkModLoader-2.8.1-beta-unsigned.ipa
 
 # 可选：若以 -DARK_MONOLITHIC_BUNDLE=OFF 构建独立扩展，可按需传入 --mod-dylib（或在 ArkPatcher 便携版勾选）
 python tools/patcher/ark_patcher.py patch-ipa `
@@ -233,7 +233,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --mod-dylib build/ios-arm64-cross-release/libark_replay_ext.dylib `
   --mod-dylib build/ios-arm64-cross-release/libark_diagnostics_ext.dylib `
   --mod-dylib build/ios-arm64-cross-release/libark_updater_ext.dylib `
-  --out build/Arcaea-7.3.1-ArkModLoader-2.8.0-beta-standalone-unsigned.ipa
+  --out build/Arcaea-7.3.1-ArkModLoader-2.8.1-beta-standalone-unsigned.ipa
 ```
 
 3. **重签与真机安装**：

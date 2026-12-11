@@ -644,6 +644,15 @@ private:
         if (!label || !text_set_font_name_ || !bindings_) return;
         const bindings::CocosWidgetView widget(label, *bindings_);
         if (vfs_) {
+            // Respect skin/theme mod VFS font overrides when updating existing game labels.
+            if (!force) {
+                if (const auto current = widget.text_font_name_view(); current && !current->empty()) {
+                    if (const auto existing = vfs_->resolve(*current);
+                        existing && existing->owner_mod_id != "ark.mod_manager") {
+                        return;
+                    }
+                }
+            }
             // The game ships subsetted CJK fonts under Fonts/. Resolve the manager's own
             // bundled SemiBold CJK font first so external game assets cannot shadow it.
             static constexpr std::string_view kManagerFonts[] = {

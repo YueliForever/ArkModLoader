@@ -2,14 +2,20 @@
 
 ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（29 个契约域）统一描述，并通过脚本同步生成 **Lua 5.4.7 SDK**、**原生 C-ABI v2.1 / C++20 头文件**与本 Wiki 文档。
 
-::: warning Beta 测试版说明（`2.8.0-beta`）
-以下统计反映仓库 `2.8.0-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
+::: warning Beta 测试版说明（`2.8.1-beta`）
+以下统计反映仓库 `2.8.1-beta` IDL 中的基线定义；部分接口（尤其是新增扩展域与 `experimental` 接口）的实际运行表现仍可能随反馈微调。
 - **Lua SDK（`loader_api 1.2.0`）**：46 个命名空间、767 个函数、17 个根常量（另附内置只读 `ark_stdlib` 6 模块）
 - **原生 C-ABI（`v2.1`，严格兼容 `v2.0`）**：30 张接口表、506 个 C 函数、20 个枚举
 - **领域事件目录**：23 个跨 C++ / C ModBus / Lua 事件
 :::
 
 ---
+
+### 2.8.1-beta Lua 看门狗计费、原位 A-B 循环 Hold 虚化与管理器字体作用域修复
+
+- **消除视觉/UI 遍历类 Mod 误触发看门狗**：`LuaVmCore::bounded_pattern_call()` 不再对无量词普通子串查找固定扣除 `2,000` 指令，改为按输入与模式长度线性计费，同时保持带量词模式的复杂度缩放计费与 ReDoS 上限保护。
+- **修复原位 A-B 循环 Hold 长条虚化**：不重建场景的 Practice Mode A-B 循环回退时，同步重置 `LogicHoldNote` 锁存的 `started_flag` 并恢复未开始 `RenderHoldNote` 默认不透明度（`220`）与渲染管线基线，避免第二轮起 Hold 保持 50% 虚化。
+- **收敛 Mod Manager 字体作用域**：移除 `ark:system_fonts` 对 12 条原版游戏 `Fonts/*` 路径的高优先级全局覆写，并将 `ark.mod_manager` 内置 `L2-Semibold.ttf` 严格限定在 `ark.mod_manager/*` 内供管理器与加载器 UI 使用，原版游戏字体保持原样并完全开放给皮肤/主题 Mod 自由覆写。
 
 ### 2.8.0-beta C-ABI v2.1、三层领域治理、大服务拆分与非阻塞 UTF-8 VFS
 
@@ -153,7 +159,7 @@ ArkModLoader 的公开接口由 **`sdk/idl/*.yaml`**（29 个契约域）统一�
 ### 4. 运行时能力探测示例
 
 ```lua
-local ver = ark.get_version()         -- "2.8.0-beta"
+local ver = ark.get_version()         -- "2.8.1-beta"
 local bid = ark.get_build_id()
 local mode = ark.get_sandbox_mode()   -- "standard" 或 "offline"
 

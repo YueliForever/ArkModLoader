@@ -696,6 +696,14 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     node_vtable[bindings::CocosNodeSlots::kSetOpacity] = reinterpret_cast<void*>(+[](void* node, uint8_t opacity) {
         static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = opacity;
     });
+    FakeTypeInfo ti_render_hold{0, "14RenderHoldNote"};
+    auto render_hold_vtable = node_vtable_storage;
+    render_hold_vtable[1] = &ti_render_hold;
+    std::vector<uint8_t> render_hold(0x400);
+    render_hold[opacity_offset] = 220;
+    put_val<void*>(render_hold, 0, render_hold_vtable.data() + 2);
+    put_val<void*>(render_hold, G::kRenderNoteLogicNoteOffset, hold_cross_a.data());
+    put_val<void*>(hold_cross_a, G::kLogicNoteRenderNoteOffset, render_hold.data());
     FakeTypeInfo ti_render_arc{0, "13RenderArcNote"};
     auto render_arc_vtable = node_vtable_storage;
     render_arc_vtable[1] = &ti_render_arc;
@@ -810,6 +818,12 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     // Simulate the native miss fade and the mod transform on successive passes through B.
     for (int pass = 0; pass < 2; ++pass) {
         put_val<int32_t>(rig.timeline_buf, G::kTimelineOverrideMsOffset, 12000 - 120);
+        note_pipeline.handle_native_render_update(StockNoteKind::Hold, render_hold.data(), 12000,
+            +[](void* node, int32_t) {
+                static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = 110;
+            });
+        ARK_CHECK(render_hold[opacity_offset] == 88);
+        hold_cross_a[G::kLogicArcStartedOffset] = 1;
         note_pipeline.handle_native_render_update(StockNoteKind::Arc, render_arc.data(), 12000,
             +[](void* node, int32_t) {
                 static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = 146;
@@ -828,6 +842,10 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
         arc_chain[G::kLogicArcGroupLockFlag0Offset] = 1;
         put_val<float>(arc_chain, G::kLogicArcGroupLockExpireMsOffset, 12000.0f);
         ARK_CHECK(gctx.prepare_segment(5000, opts));
+        ARK_CHECK(hold_cross_a[G::kLogicArcStartedOffset] == 0);
+        ARK_CHECK(render_hold[opacity_offset] == 220);
+        note_pipeline.handle_native_render_update(StockNoteKind::Hold, render_hold.data(), 3000, nullptr);
+        ARK_CHECK(render_hold[opacity_offset] == 176);
         ARK_CHECK(render_arc[opacity_offset] == 225);
         // The native pre-start update skips the opacity write, then the mod reapplies its transform.
         note_pipeline.handle_native_render_update(StockNoteKind::Arc, render_arc.data(), 3000, nullptr);
