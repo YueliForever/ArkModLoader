@@ -172,7 +172,7 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
 
     ArkHookResult result{};
     if (!registry.hook_inline_verified("ark:gameplay_timing", Signatures::kClockUpdate,
-                                       slots->clock_update.fn_ptr(), 10, &result)) {
+                                       slots->clock_update.fn_ptr(), 10, &result, slots->clock_update.next_slot_sink())) {
         return false;
     }
 
@@ -180,15 +180,13 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
     clock_hook_ = result.handle;
     relaunch_ = reinterpret_cast<decltype(relaunch_)>(*relaunch_addr);
     native_seek_ = seek_addr ? reinterpret_cast<decltype(native_seek_)>(*seek_addr) : nullptr;
-    slots->clock_update.bind_next(result.next_fn_slot);
 
     slots->relaunch = RelaunchPool::acquire(this);
     if (slots->relaunch) {
         ArkHookResult rel_res{};
         if (registry.hook_inline_verified("ark:gameplay_timing", Signatures::kGameRelaunch,
-                                          slots->relaunch.fn_ptr(), 10, &rel_res)) {
+                                          slots->relaunch.fn_ptr(), 10, &rel_res, slots->relaunch.next_slot_sink())) {
             relaunch_hook_ = rel_res.handle;
-            slots->relaunch.bind_next(rel_res.next_fn_slot);
         } else {
             slots->relaunch.release();
         }
@@ -198,9 +196,8 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
     if (slots->logic_chart_create) {
         ArkHookResult spd_res{};
         if (registry.hook_inline_verified("ark:gameplay_timing", Signatures::kLogicChartCreate,
-                                          slots->logic_chart_create.fn_ptr(), 10, &spd_res)) {
+                                          slots->logic_chart_create.fn_ptr(), 10, &spd_res, slots->logic_chart_create.next_slot_sink())) {
             logic_chart_create_hook_ = spd_res.handle;
-            slots->logic_chart_create.bind_next(spd_res.next_fn_slot);
         } else {
             slots->logic_chart_create.release();
         }

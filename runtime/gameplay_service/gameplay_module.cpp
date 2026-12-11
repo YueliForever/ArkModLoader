@@ -235,8 +235,7 @@ public:
                     if (lease) {
                         auto** slot_va = reinterpret_cast<void**>(gs->vtable_vaddr + init_slot * sizeof(void*));
                         ArkHookResult res{};
-                        if (reg.hook_vtable_slot(kJudgementHookOwner, slot_va, lease.fn_ptr(), 20, &res)) {
-                            lease.bind_next(res.next_fn_slot);
+                        if (reg.hook_vtable_slot(kJudgementHookOwner, slot_va, lease.fn_ptr(), 20, &res, lease.next_slot_sink())) {
                             judgement_registry_ = &reg;
                             judgement_hooks_.push_back(res.handle);
                             gs_init_hook_ = std::move(lease);
@@ -417,8 +416,7 @@ private:
         auto attach = [&](bool ready, const core::VerifiedEntry& target, auto lease, auto& stored) {
             ArkHookResult hook{};
             if (!ready || !lease ||
-                !registry.hook_inline_verified(kJudgementHookOwner, target, lease.fn_ptr(), 50, &hook)) return false;
-            lease.bind_next(hook.next_fn_slot);
+                !registry.hook_inline_verified(kJudgementHookOwner, target, lease.fn_ptr(), 50, &hook, lease.next_slot_sink())) return false;
             stored = std::move(lease);
             judgement_hooks_.push_back(hook.handle);
             return true;

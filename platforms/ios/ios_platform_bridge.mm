@@ -112,6 +112,24 @@ NSString* to_ns(const std::string& s) {
     return [NSString stringWithUTF8String:s.c_str()] ?: @"";
 }
 
+bool run_on_main_sync_bounded(int64_t timeout_ns, dispatch_block_t work) {
+    if ([NSThread isMainThread]) {
+        work();
+        return true;
+    }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_block_t queued = dispatch_block_create(static_cast<dispatch_block_flags_t>(0), ^{
+        work();
+        dispatch_semaphore_signal(done);
+    });
+    dispatch_async(dispatch_get_main_queue(), queued);
+    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, timeout_ns)) == 0) {
+        return true;
+    }
+    dispatch_block_cancel(queued);
+    return false;
+}
+
 std::string from_ns(NSString* s) {
     if (!s || !s.UTF8String) return {};
     return std::string(s.UTF8String);
@@ -824,17 +842,16 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
     dispatch.copy_text_to_clipboard = [](const std::string& text, std::string& err) -> bool {
         @autoreleasepool {
             NSData* bytes = [NSData dataWithBytes:text.data() length:text.size()];
-            dispatch_semaphore_t done = dispatch_semaphore_create(0);
             __block BOOL ok = NO;
-            dispatch_async(dispatch_get_main_queue(), ^{
+            const bool finished = run_on_main_sync_bounded(5 * NSEC_PER_SEC, ^{
                 @try {
                     [[UIPasteboard generalPasteboard] setData:bytes forPasteboardType:@"public.utf8-plain-text"];
                     ok = YES;
-                } @finally {
-                    dispatch_semaphore_signal(done);
+                } @catch (NSException* exception) {
+                    (void)exception;
                 }
             });
-            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) || !ok) {
+            if (!finished || !ok) {
                 err = "iOS pasteboard write timed out or failed";
                 return false;
             }
@@ -872,6 +889,11 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
             if (!nsUrl) {
                 err = "Invalid URL";
                 return false;
+            }
+            if ([NSThread isMainThread]) {
+                // UIKit reports the outcome asynchronously on the main queue.
+                [[UIApplication sharedApplication] openURL:nsUrl options:@{} completionHandler:nil];
+                return true;
             }
             dispatch_semaphore_t done = dispatch_semaphore_create(0);
             __block BOOL opened = NO;
@@ -1125,6 +1147,12 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
                                 for (int reqs = 0; reqs < 3; ++reqs) {
                                     int cfd = accept(listen_fd, nullptr, nullptr);
                                     if (cfd < 0) break;
+                                    int no_sigpipe = 1;
+                                    if (setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe,
+                                                   sizeof(no_sigpipe)) != 0) {
+                                        close(cfd);
+                                        continue;
+                                    }
                                     char rbuf[2048]{};
                                     const ssize_t rn = recv(cfd, rbuf, sizeof(rbuf) - 1, 0);
                                     const bool is_head = (rn >= 4 && std::strncmp(rbuf, "HEAD", 4) == 0);

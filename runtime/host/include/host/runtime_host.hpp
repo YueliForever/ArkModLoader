@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
-#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -73,7 +72,6 @@ struct RuntimeHostConfig {
     bool auto_provision_builtin_manager = true;
     bool enforce_binding_coverage = false; /* Force strict required_binding_keys enforcement even on stub images */
     bool defer_phase1_hooks_to_gl_ready = false; /* Opt-in phased boot: install boot_phase>=1 hooks on GL Ready */
-    bool async_phase2_diagnostics = false; /* Run read-only Boot-2 diagnostics on a joinable worker thread */
 
     std::unique_ptr<core::IBinaryImage> image;
     std::unique_ptr<core::IHookBackend> hook_backend;
@@ -124,7 +122,6 @@ public:
     void shutdown();
     void handle_director_frame(float dt);
     void notify_gl_ready();
-    void wait_for_phase2_diagnostics();
 
     [[nodiscard]] bool is_started() const noexcept { return started_; }
     [[nodiscard]] RuntimeHostSummary summary() const;
@@ -175,7 +172,6 @@ private:
     void sync_capability_graph_to_host();
     void unload_first_party_extensions();
     void handle_gl_ready();
-    void run_phase2_diagnostics(bool async_mode);
 
     // Core loader declared FIRST so C++ reverse destruction destroys it LAST.
     std::unique_ptr<core::ArkLoader> loader_;
@@ -215,8 +211,6 @@ private:
     std::mutex capability_sync_mutex_;
     bool started_ = false;
     bool boot_marked_stable_ = false;
-    std::future<void> phase2_diagnostics_future_;
-    std::atomic<bool> phase2_diagnostics_done_{false};
 
     // Declared LAST so its destructor runs reverse-topological module shutdown FIRST.
     core::ServiceInstanceSlot<RuntimeHost>::Guard active_slot_guard_;

@@ -84,7 +84,7 @@ bool LifecycleHookService::install(LaunchCallback on_did_finish_launching) {
             &vtable[ad.did_finish_launching_slot],
             lease.fn_ptr(),
             0,
-            &res)) {
+            &res, lease.next_slot_sink())) {
         {
             std::lock_guard lock(cb_mutex_);
             launch_cb_ = nullptr;
@@ -95,7 +95,6 @@ bool LifecycleHookService::install(LaunchCallback on_did_finish_launching) {
         return false;
     }
 
-    lease.bind_next(res.next_fn_slot);
     slots_->launch_lease = std::move(lease);
     app_launch_handle_ = res.handle;
 

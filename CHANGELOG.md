@@ -6,6 +6,15 @@
 
 ---
 
+## [2.7.2-beta]
+
+- 修复 ARM64 虚调用跳板的 SIMD 参数保全和帧展开。C-ABI `ArkVCallFrame` 仍为 184 字节。
+- 修复 Android/iOS 主线程平台调用卡顿、iOS HTTP 超时后的状态生命周期和回环连接的 `SIGPIPE` 处理。
+- Android `--no-assets` 保留本次注入的 Profile 和 Updater 配置。
+- Android 与 iOS CI 验证全部 8 个第一方独立扩展，宿主 CTest 增加整套同进程运行。
+- `ark.updater` 在关停时排空飞行中回调；Safe Mode 按实际 VFS 挂载状态放行必要音频重定向，内核 Hook 在生效前绑定转发槽。
+- 修正 `wp230a` 测试中的合成 FMOD provider 生命周期，移除空转的 Boot-2 异步诊断和对应测试断言。
+
 ## [2.7.1-beta] — 2026-12-07
 
 ### 关键缺陷修复

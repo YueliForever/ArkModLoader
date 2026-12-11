@@ -198,7 +198,8 @@ bool NativeHookRegistry::hook_vtable_slot(std::string_view owner_mod_id,
                                           void** vtable_slot_addr,
                                           void* detour_fn,
                                           int32_t priority,
-                                          ArkHookResult* out_result) {
+                                          ArkHookResult* out_result,
+                                          std::atomic<void* const*>* publish_next_slot) {
     if (owner_mod_id.empty() || !vtable_slot_addr || !detour_fn || !backend_) {
         return false;
     }
@@ -216,15 +217,18 @@ bool NativeHookRegistry::hook_vtable_slot(std::string_view owner_mod_id,
     entry->priority = priority;
     entry->detour_fn = detour_fn;
     entry->next_slot = std::make_unique<std::atomic<void*>>(nullptr);
+    void* const* next_ptr = reinterpret_cast<void* const*>(entry->next_slot.get());
 
     auto it = vtable_chains_.find(key);
     if (it == vtable_chains_.end()) {
         // Pre-seed next_slot with the current slot value before patching to prevent concurrent null call.
         void* current_fn = *vtable_slot_addr;
         entry->next_slot->store(current_fn, std::memory_order_release);
+        if (publish_next_slot) publish_next_slot->store(next_ptr, std::memory_order_release);
 
         HookHandle h = backend_->hook_vtable_slot(vtable_slot_addr, detour_fn);
         if (!h.valid()) {
+            if (publish_next_slot) publish_next_slot->store(nullptr, std::memory_order_release);
             return false;
         }
         entry->next_slot->store(h.original_fn, std::memory_order_release);
@@ -234,7 +238,6 @@ bool NativeHookRegistry::hook_vtable_slot(std::string_view owner_mod_id,
         chain->backend_handle = h;
         chain->true_original = h.original_fn;
 
-        void* const* next_ptr = reinterpret_cast<void* const*>(entry->next_slot.get());
         const uint64_t handle = entry->handle;
         void* orig_fn = chain->true_original;
 
@@ -251,11 +254,11 @@ bool NativeHookRegistry::hook_vtable_slot(std::string_view owner_mod_id,
     }
 
     auto& chain = *it->second;
-    void* const* next_ptr = reinterpret_cast<void* const*>(entry->next_slot.get());
     const uint64_t handle = entry->handle;
     void* orig_fn = chain.true_original;
 
     chain.entries.push_back(std::move(entry));
+    if (publish_next_slot) publish_next_slot->store(next_ptr, std::memory_order_release);
     rewire_vtable_chain_locked(chain);
     handle_index_.emplace(handle, HandleIndex{ARK_HOOK_VTABLE_SLOT, key, std::string(owner_mod_id)});
 
@@ -273,9 +276,11 @@ bool NativeHookRegistry::hook_inline_verified(std::string_view owner_mod_id,
                                               const uint8_t* expected_16_bytes,
                                               void* detour_fn,
                                               int32_t priority,
-                                              ArkHookResult* out_result) {
+                                              ArkHookResult* out_result,
+                                              std::atomic<void* const*>* publish_next_slot) {
     return hook_inline_verified_impl(owner_mod_id, rva_or_addr, is_rva, expected_16_bytes,
-                                     detour_fn, priority, /*allow_in_safe_mode=*/false, out_result);
+                                     detour_fn, priority, /*allow_in_safe_mode=*/false, out_result,
+                                     publish_next_slot);
 }
 
 bool NativeHookRegistry::hook_inline_essential(std::string_view owner_mod_id,
@@ -284,9 +289,11 @@ bool NativeHookRegistry::hook_inline_essential(std::string_view owner_mod_id,
                                                const uint8_t* expected_16_bytes,
                                                void* detour_fn,
                                                int32_t priority,
-                                               ArkHookResult* out_result) {
+                                               ArkHookResult* out_result,
+                                               std::atomic<void* const*>* publish_next_slot) {
     return hook_inline_verified_impl(owner_mod_id, rva_or_addr, is_rva, expected_16_bytes,
-                                     detour_fn, priority, /*allow_in_safe_mode=*/true, out_result);
+                                     detour_fn, priority, /*allow_in_safe_mode=*/true, out_result,
+                                     publish_next_slot);
 }
 
 bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id,
@@ -296,7 +303,8 @@ bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id
                                                    void* detour_fn,
                                                    int32_t priority,
                                                    bool allow_in_safe_mode,
-                                                   ArkHookResult* out_result) {
+                                                   ArkHookResult* out_result,
+                                                   std::atomic<void* const*>* publish_next_slot) {
     const bool inline_allowed = is_inline_hooking_available() ||
                                 (allow_in_safe_mode && is_safe_mode_essential_inline_hooking_available());
     if (owner_mod_id.empty() || !detour_fn || !inline_allowed) {
@@ -343,6 +351,7 @@ bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id
         void* orig_fn = chain.true_original;
 
         chain.entries.push_back(std::move(entry));
+        if (publish_next_slot) publish_next_slot->store(next_ptr, std::memory_order_release);
         rewire_inline_chain_locked(chain);
         handle_index_.emplace(handle, HandleIndex{ARK_HOOK_INLINE, target_addr, std::string(owner_mod_id)});
 
@@ -372,15 +381,29 @@ bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id
     chain->has_pristine_bytes = have_bytes;
     chain->head_slot = std::make_unique<std::atomic<void*>>(nullptr);
 
+    auto entry = std::make_unique<ChainEntry>();
+    entry->handle = next_handle_++;
+    entry->seq = next_seq_++;
+    entry->owner_mod_id = std::string(owner_mod_id);
+    entry->priority = priority;
+    entry->detour_fn = detour_fn;
+    entry->next_slot = std::make_unique<std::atomic<void*>>(reinterpret_cast<void*>(target_addr));
+    void* const* next_ptr = reinterpret_cast<void* const*>(entry->next_slot.get());
+    const uint64_t handle = entry->handle;
+    chain->entries.push_back(std::move(entry));
+
     // Prefer race-free indirect dispatch stub on ARM64 backends
     HookHandle h = backend_->hook_inline_indirect(reinterpret_cast<void*>(target_addr),
                                                   chain->head_slot.get());
     if (h.valid()) {
         chain->uses_indirect_stub = true;
     } else {
-        // Fallback for non-indirect backends (e.g. host unit test mocks)
+        // Direct-only host backends do not patch executable code. Mobile code detours
+        // use the indirect stub, which owns the original-code trampoline.
+        if (publish_next_slot) publish_next_slot->store(next_ptr, std::memory_order_release);
         h = backend_->hook_inline(reinterpret_cast<void*>(target_addr), detour_fn);
         if (!h.valid()) {
+            if (publish_next_slot) publish_next_slot->store(nullptr, std::memory_order_release);
             return false;
         }
         chain->uses_indirect_stub = false;
@@ -389,21 +412,12 @@ bool NativeHookRegistry::hook_inline_verified_impl(std::string_view owner_mod_id
     chain->backend_handle = h;
     chain->true_original = h.original_fn;
 
-    auto entry = std::make_unique<ChainEntry>();
-    entry->handle = next_handle_++;
-    entry->seq = next_seq_++;
-    entry->owner_mod_id = std::string(owner_mod_id);
-    entry->priority = priority;
-    entry->detour_fn = detour_fn;
-    entry->next_slot = std::make_unique<std::atomic<void*>>(chain->true_original);
-
-    void* const* next_ptr = reinterpret_cast<void* const*>(entry->next_slot.get());
-    const uint64_t handle = entry->handle;
+    chain->entries.front()->next_slot->store(chain->true_original, std::memory_order_release);
     void* orig_fn = chain->true_original;
 
-    chain->entries.push_back(std::move(entry));
     if (chain->uses_indirect_stub) {
         // Entry next_slot already points to true_original; now atomically publish detour as chain head.
+        if (publish_next_slot) publish_next_slot->store(next_ptr, std::memory_order_release);
         chain->head_slot->store(detour_fn, std::memory_order_release);
     }
 
@@ -436,14 +450,15 @@ bool NativeHookRegistry::hook_inline_verified(std::string_view owner_mod_id,
                                               const VerifiedEntry& entry,
                                               void* detour_fn,
                                               int32_t priority,
-                                              ArkHookResult* out_result) {
+                                              ArkHookResult* out_result,
+                                              std::atomic<void* const*>* publish_next_slot) {
     if (!image_ || !is_inline_hooking_available()) return false;
     const SignatureResolver resolver(*image_);
     const auto binding = resolver.binding_for(entry);
     if (!binding) return false;
     const auto address = resolver.executable_address(binding->rva, binding->expected_bytes.size());
     return address && hook_inline_verified(owner_mod_id, *address, false, binding->expected_bytes.data(),
-                                           detour_fn, priority, out_result);
+                                           detour_fn, priority, out_result, publish_next_slot);
 }
 
 bool NativeHookRegistry::read_pristine_bytes(uintptr_t target_addr,

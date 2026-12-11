@@ -1242,7 +1242,8 @@ def render_ext_wrapper(callback: str, binding: dict[str, Any], bridge: dict[str,
         lines.append("    (void)lua; (void)ext;")
         effective_ctx = "st->ctx"
     else:
-        lines.append(f"    auto* ext = {ext_expr};")
+        ext_type = "auto" if bridge.get("ext_returns_lease", False) else "auto*"
+        lines.append(f"    {ext_type} ext = {ext_expr};")
         if kind == "void" and not binding.get("needs_ctx"):
             lines.append("    if (!ext) return true;")
             lines.append(f"    const ArkHostLuaBridgeAPI* lua = {lua_expr};")

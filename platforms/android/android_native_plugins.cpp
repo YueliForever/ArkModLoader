@@ -36,7 +36,7 @@ bool open_packaged_library_exports(const std::string& soname,
                                    ArkModApiVersionFn& out_version,
                                    ArkModInitFn& out_init,
                                    ArkModShutdownFn& out_shutdown,
-                                   std::string& error) {
+                                   std::string& error, int extra_flags = 0) {
     out_lib = nullptr;
     out_version = nullptr;
     out_init = nullptr;
@@ -48,7 +48,7 @@ bool open_packaged_library_exports(const std::string& soname,
     }
 
     // The APK's linker namespace resolves packaged DSOs by soname.
-    void* lib = dlopen(soname.c_str(), RTLD_NOW | RTLD_LOCAL);
+    void* lib = dlopen(soname.c_str(), RTLD_NOW | RTLD_LOCAL | extra_flags);
     if (!lib) {
         const char* detail = dlerror();
         error = "Cannot open packaged native extension " + soname + (detail ? ": " + std::string(detail) : "");
@@ -85,7 +85,9 @@ bool open_first_party_extension(const core::ModManifest& manifest,
     const std::string entry = manifest.effective_native_entry();
     const std::string soname = normalize_soname(entry.empty() ? manifest.entry_script : entry);
     void* lib = nullptr;
-    if (!open_packaged_library_exports(soname, lib, out.min_api_version, out.init, out.shutdown, error)) {
+    // Native call sites can already have read a detour address when it is removed.
+    if (!open_packaged_library_exports(soname, lib, out.min_api_version, out.init, out.shutdown, error,
+                                       RTLD_NODELETE)) {
         return false;
     }
     out.close_library = [lib]() { dlclose(lib); };

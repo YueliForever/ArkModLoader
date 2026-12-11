@@ -65,7 +65,14 @@ struct FakeTypeInfo {
     const char* name = nullptr;
 };
 
+struct SyntheticAudioState;
+SyntheticAudioState* g_syn_audio = nullptr;
+
 struct SyntheticAudioState {
+    ~SyntheticAudioState() {
+        if (g_syn_audio == this) g_syn_audio = nullptr;
+    }
+
     uint32_t bgm_pos_ms = 0;
     uint32_t bgm_len_ms = 120000;
     bool bgm_paused = false;
@@ -89,8 +96,6 @@ struct SyntheticAudioState {
     int32_t max_seek_ms = 119000;
     bool reject_next_seek = false;
 };
-
-SyntheticAudioState* g_syn_audio = nullptr;
 
 int fake_group_num_ch(void* grp, int* count) {
     if (!g_syn_audio || grp != g_syn_audio->fake_group) return 30;
@@ -324,8 +329,8 @@ void test_wp230a_eligibility_and_preview_transactions() {
     auto ops = std::make_unique<MockNodeOps>();
     CocosBridge bridge(std::move(ops));
     OnlineSyncIsolator isolator;
-    FmodAudioService audio;
     SyntheticAudioState audio_st;
+    FmodAudioService audio;
     audio_st.bgm_pos_ms = 10000;
     audio_st.bgm_paused = true;
     bind_synthetic_audio(audio, audio_st);
@@ -540,7 +545,6 @@ void test_wp230a_eligibility_and_preview_transactions() {
     ARK_CHECK(gctx.scene_generation() == gen1 + 1);
     gctx.detach_game_scene(rig.scene_buf.data());
     cbridge.unexport();
-    g_syn_audio = nullptr;
 }
 
 // -----------------------------------------------------------------------------
@@ -552,8 +556,8 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     OnlineSyncIsolator isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
 
-    FmodAudioService audio;
     SyntheticAudioState audio_st;
+    FmodAudioService audio;
     audio_st.bgm_pos_ms = 10000;
     bind_synthetic_audio(audio, audio_st);
     audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
@@ -681,7 +685,9 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     put_val<void**>(arc_cross_b, G::kLogicArcArcTapsEndOffset, arc_taps_vec.data() + arc_taps_vec.size());
     put_val<void**>(arc_cross_b, G::kLogicArcArcTapsEndOffset + sizeof(void*), arc_taps_vec.data() + arc_taps_vec.size());
 
-    std::array<void*, 192> node_vtable{};
+    // The render fallback reads the Itanium RTTI pointer immediately before the address point.
+    std::array<void*, 194> node_vtable_storage{};
+    void** node_vtable = node_vtable_storage.data() + 2;
     const size_t visible_offset = bindings::CocosNodeOffsets::kVisible;
     node_vtable[bindings::CocosNodeSlots::kSetVisible] = reinterpret_cast<void*>(+[](void* node, bool visible) {
         static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kVisible] = visible;
@@ -690,11 +696,15 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     node_vtable[bindings::CocosNodeSlots::kSetOpacity] = reinterpret_cast<void*>(+[](void* node, uint8_t opacity) {
         static_cast<uint8_t*>(node)[bindings::CocosNodeOffsets::kRealOpacity] = opacity;
     });
+    FakeTypeInfo ti_render_arc{0, "13RenderArcNote"};
+    auto render_arc_vtable = node_vtable_storage;
+    render_arc_vtable[1] = &ti_render_arc;
     std::vector<uint8_t> render_arc(0x400), arc_body(0x400), arc_segment(0x400), late_segment(0x400), arc_marker(0x400);
     render_arc[opacity_offset] = 225;
-    for (auto* node : {&render_arc, &arc_body, &arc_segment, &late_segment, &arc_marker}) {
-        put_val<void*>(*node, 0, node_vtable.data());
+    for (auto* node : {&arc_body, &arc_segment, &late_segment, &arc_marker}) {
+        put_val<void*>(*node, 0, node_vtable);
     }
+    put_val<void*>(render_arc, 0, render_arc_vtable.data() + 2);
     std::array<void*, 1> segments{arc_segment.data()};
     std::array<void**, 3> segment_vector{segments.data(), segments.data() + 1, segments.data() + 1};
     put_val<void*>(arc_body, bindings::CocosNodeOffsets::kChildrenPtr, segment_vector.data());
@@ -905,7 +915,6 @@ void test_wp230a_strict_ab_cutoff_6k_negative_offset_and_low_fps_gate() {
     }
 
     gctx.detach_game_scene(rig.scene_buf.data());
-    g_syn_audio = nullptr;
 }
 
 // -----------------------------------------------------------------------------
@@ -932,8 +941,8 @@ void test_wp230a_rate_250x_dual_pitch_dsp_and_stage2_rollback() {
     // 2. Unified clock/scroll/offset/lead-in/BGM-override 2.50x pipeline
     OnlineSyncIsolator isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-    FmodAudioService audio;
     SyntheticAudioState audio_st;
+    FmodAudioService audio;
     bind_synthetic_audio(audio, audio_st);
     audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     audio.set_pitch_preserve(true);
@@ -992,7 +1001,6 @@ void test_wp230a_rate_250x_dual_pitch_dsp_and_stage2_rollback() {
         assert(math.abs(ark.game.get_clock_rate() - 2.00) < 0.01)
     )LUA", &err));
 
-    g_syn_audio = nullptr;
 }
 
 // -----------------------------------------------------------------------------

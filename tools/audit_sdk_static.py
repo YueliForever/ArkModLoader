@@ -380,8 +380,9 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
     ]
     for name, bridge_file, target in required_extensions:
         d = ext_root / name
-        if not (d / "plugin.cpp").is_file() or not (d / bridge_file).is_file() or not (d / "mod.json").is_file():
-            fail(errors, f"Missing standalone C-ABI extension extensions/{name}/{{plugin.cpp,{bridge_file},mod.json}}")
+        for filename in ("plugin.cpp", "mod.json", bridge_file):
+            if filename is not None and not (d / filename).is_file():
+                fail(errors, f"Missing standalone C-ABI extension file extensions/{name}/{filename}")
         if f"ark_add_standalone_extension({target}" not in cmake_txt:
             fail(errors, f"CMakeLists.txt missing standalone SHARED extension target {target}")
         if re.search(rf"target_link_libraries\s*\(\s*{re.escape(target)}\b[^)]*\b(?:ark_core|ark_fabric|ark_loader|ark_arcaea_bindings|ark_kernel|ark_runtime|ark_mod_)", cmake_txt, re.S):
@@ -431,6 +432,8 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
     # 5. IDL marshalling & extension Lua bridge coverage
     before = len(errors)
     for name, bridge_file, _ in required_extensions:
+        if bridge_file is None:
+            continue
         src_p = ext_root / name / bridge_file
         gen_p = ext_root / name / "generated" / f"idl_{name}_lua_bridge.generated.hpp"
         if not gen_p.is_file():
@@ -1086,7 +1089,7 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
     if missing_profiles:
         fail(errors, f"Missing required multi-version profile(s): {', '.join(missing_profiles)}")
 
-    # Unified single-pass scanner across runtime/ and extensions/ for hardcoded RVAs & opcodes
+    # Check known source patterns. The literal list covers previously removed instruction words.
     rva_re = re.compile(r"\b(?:base_address\s*\(\s*\)|host_base_|image_base_|game_base_|cocos_base_|lib_base_?)\s*\+\s*0x[0-9a-fA-F]+")
     opcode_re = re.compile(
         r"\b(?:0x34000088|0x34001129|0x340010c8|0x34ffe515|0x34001429|0x34002568|0x34ffc133|0x[dD]503201[fF])[uU]?\b"
@@ -1156,7 +1159,7 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
         live_cnt = sum(1 for s in summaries if s.get("live_so_verified"))
         ok(
             f"Multi-Build-ID profiles, code_patches & hygiene: {len(summaries)} profiles ({live_cnt}/{len(summaries)} live-.so), "
-            "0 hardcoded RVAs/opcodes, delegate thunks & CrashGuard handoff verified"
+            "known RVA and instruction-word patterns absent; delegate thunks & CrashGuard handoff verified"
         )
 
     # 3. Binding-coverage capability degradation
@@ -1252,7 +1255,7 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
     if len(errors) == before:
         ok("Whitelist reflection redline & embedded ark_stdlib: 0 forbidden classes in metadata, offline isolator guard & stdlib bundle verified")
 
-    # 2. Single JSON parser & unified atomic persistence (7/7)
+    # 2. Canonical JSON type declarations and atomic persistence consumers
     before = len(errors)
     canonical_json = (ROOT / "core/include/ark/core/json.hpp").resolve()
     dup_json = [
@@ -1280,7 +1283,7 @@ def audit_domain_sandbox_and_trust(errors: List[str]) -> None:
     if missing_atomic:
         fail(errors, f"Persistence service(s) missing AtomicDocumentStore: {', '.join(missing_atomic)}")
     if len(errors) == before:
-        ok(f"Single JSON parser & atomic persistence: 0 duplicate JSON parsers, AtomicDocumentStore wired across {len(persistence_consumers)}/{len(persistence_consumers)} services")
+        ok(f"Canonical JSON types in core/runtime and AtomicDocumentStore includes in {len(persistence_consumers)} services verified")
 
     # 3. Signal-safe crash attribution & per-mod resource accounting
     before = len(errors)
@@ -1554,24 +1557,28 @@ def audit_domain_generated_artifacts_and_hygiene(so_path: pathlib.Path, errors: 
         if not cond:
             fail(errors, label)
 
-    total_cases = 0
-    orphaned = []
+    registrations = set()
     for tf in sorted((ROOT / "tests").glob("test_*.cpp")):
         txt = tf.read_text(encoding="utf-8")
         if re.search(r'if\s*\(\s*!std::filesystem::exists\s*\(\s*"libcocos2dcpp\.so"\s*\)\s*\)\s*return\s*;', txt):
             fail(errors, f"{tf.name}: silent missing-libcocos2dcpp.so early return")
         defined = set(re.findall(r"^void\s+(test_[A-Za-z0-9_]+)\s*\(\s*\)", txt, re.M))
-        registered = set(re.findall(r"ARK_REGISTER_TEST\(\s*[A-Za-z0-9_]+\s*,\s*(test_[A-Za-z0-9_]+)\s*\)", txt))
-        total_cases += len(registered)
+        entries = re.findall(r"ARK_REGISTER_TEST\(\s*([A-Za-z0-9_]+)\s*,\s*(test_[A-Za-z0-9_]+)\s*\)", txt)
+        registered = {fn for _, fn in entries}
         for fn in sorted(defined - registered):
-            orphaned.append(f"{tf.name}:{fn}")
-    if orphaned:
-        fail(errors, f"Unregistered test functions missing ARK_REGISTER_TEST: {', '.join(orphaned)}")
+            fail(errors, f"{tf.name}:{fn}: test missing ARK_REGISTER_TEST")
+        for suite, fn in entries:
+            if fn not in defined:
+                fail(errors, f"{tf.name}:{fn}: registration has no matching test definition")
+            if (suite, fn) in registrations:
+                fail(errors, f"{tf.name}:{fn}: duplicate registration for {suite}.{fn}")
+            registrations.add((suite, fn))
     if len(errors) == before and facts is not None:
         c = facts["counts"]
         ok(
-            f"Test coverage, blind-spot closure & iOS CI: {total_cases}/{total_cases} CTests registered, "
-            f"{c['profile_symbols']} fact-snapshot symbols / {c['core_target_names']}+{c['vn_script_classes']} RTTI, QEMU ARM64 & iOS CI verified"
+            f"Test source registration: {len(registrations)} unique cases, "
+            f"{c['profile_symbols']} fact-snapshot symbols / {c['core_target_names']}+{c['vn_script_classes']} RTTI; "
+            "QEMU ARM64 and iOS workflow entries present"
         )
 
 

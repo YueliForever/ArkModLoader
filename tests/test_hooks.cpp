@@ -29,7 +29,9 @@
 #include "ark/core/manifest.hpp"
 #include "ark/core/rtti_resolver.hpp"
 #include "ark/core/signature_resolver.hpp"
+#include "ark/core/trampoline_slot_pool.hpp"
 #include "ark/core/vfs.hpp"
+#include "ark_extension_lifetime.hpp"
 #include "host/c_abi_event_projection.hpp"
 #include "host/typed_event_bus.hpp"
 #include "cocos312/game_string.hpp"
@@ -999,6 +1001,81 @@ void test_pillar3_note_settings_and_isolator_inline_signatures() {
     ARK_CHECK(android_like.unhooks == expected_unhooks);
 }
 
+void test_hook_continuation_available_during_install() {
+    using namespace ark::core;
+    using HookFn = int (*)();
+    struct TestHook {
+        using Service = int;
+        static int invoke(int* delta, HookFn next) {
+            return next && delta ? next() + *delta : 0;
+        }
+    };
+    class ImmediateHookBackend final : public IHookBackend {
+    public:
+        bool supports_strategy(HookStrategy strategy) const noexcept override {
+            return strategy == HookStrategy::InlineCode || strategy == HookStrategy::VTableSlot;
+        }
+        HookHandle hook_inline(void* original, void* replacement) override {
+            result = reinterpret_cast<HookFn>(replacement)();
+            return {1, HookStrategy::InlineCode, original};
+        }
+        HookHandle hook_vtable_slot(void** slot, void* replacement) override {
+            result = reinterpret_cast<HookFn>(replacement)();
+            return {2, HookStrategy::VTableSlot, *slot};
+        }
+        bool unhook(const HookHandle&) override { return true; }
+        int result = 0;
+    } backend;
+    using Pool = TrampolineSlotPool<TestHook, int()>;
+    NativeHookRegistry registry(nullptr, &backend);
+    int delta = 7;
+    void* original = reinterpret_cast<void*>(+[] { return 35; });
+    auto inline_lease = Pool::acquire(&delta);
+    ARK_CHECK(inline_lease);
+    ArkHookResult hook{};
+    ARK_CHECK(registry.hook_inline_verified("test.owner", reinterpret_cast<uintptr_t>(original), false,
+                                            nullptr, inline_lease.fn_ptr(), 0, &hook, inline_lease.next_slot_sink()));
+    ARK_CHECK(backend.result == 42);
+    ARK_CHECK(registry.unhook(hook.handle));
+
+    auto vtable_lease = Pool::acquire(&delta);
+    ARK_CHECK(vtable_lease);
+    ARK_CHECK(registry.hook_vtable_slot("test.owner", &original, vtable_lease.fn_ptr(), 0, &hook,
+                                       vtable_lease.next_slot_sink()));
+    ARK_CHECK(backend.result == 42);
+    ARK_CHECK(registry.unhook(hook.handle));
+}
+
+void test_extension_call_gate_drains_and_rejects_stale_callbacks() {
+    ark::sdk::ExtensionCallGate<int> gate;
+    int first_instance = 1;
+    gate.publish(&first_instance);
+    auto* first_token = gate.callback_token();
+    auto lease = gate.acquire_callback(first_token);
+    ARK_CHECK(lease && *lease == 1);
+
+    std::atomic<bool> drained{false};
+    std::jthread shutdown([&] {
+        gate.close_and_wait();
+        drained.store(true, std::memory_order_release);
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (gate.acquire() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    ARK_EXPECT(!gate.acquire());
+    ARK_EXPECT(!drained.load(std::memory_order_acquire));
+    lease.release();
+    shutdown.join();
+    ARK_CHECK(drained.load(std::memory_order_acquire));
+
+    int second_instance = 2;
+    gate.publish(&second_instance);
+    ARK_CHECK(!gate.acquire_callback(first_token));
+    auto current = gate.acquire_callback(gate.callback_token());
+    ARK_CHECK(current && *current == 2);
+    current.release();
+    gate.close_and_wait();
+}
+
 // -----------------------------------------------------------------------------
 // Test 31: DirectorTickService All-Scene Frame Driver & Real Binary RTTI Check
 // -----------------------------------------------------------------------------
@@ -1261,6 +1338,8 @@ ARK_REGISTER_TEST(core_hooks, test_arm64_binding_relocation);
 ARK_REGISTER_TEST(core_hooks, test_online_sync_isolator_and_real_binary_signatures);
 ARK_REGISTER_TEST(core_hooks, test_arm64_trampoline_relocator_against_all_12_real_prologues);
 ARK_REGISTER_TEST(core_hooks, test_pillar3_note_settings_and_isolator_inline_signatures);
+ARK_REGISTER_TEST(core_hooks, test_hook_continuation_available_during_install);
+ARK_REGISTER_TEST(core_hooks, test_extension_call_gate_drains_and_rejects_stale_callbacks);
 ARK_REGISTER_TEST(core_hooks, test_director_tick_service_and_real_binary_vtable);
 ARK_REGISTER_TEST(core_hooks, test_c_abi_v0_2_host_api_and_song_db_signature);
 

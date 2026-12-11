@@ -962,6 +962,12 @@ def is_apk_asset(path: str) -> bool:
     return path == "assets" or path.startswith("assets/")
 
 
+def is_ark_internal_asset(path: str) -> bool:
+    return path.startswith((f"{APK_BUNDLED_PROFILES_DIR}/", "assets/ark_updater/"))
+
+
+
+
 def repackage_apk_zip(
     apk_path: Path,
     out_unsigned_apk: Path,
@@ -983,9 +989,11 @@ def repackage_apk_zip(
     """Repackage an APK archive in pure Python, injecting native libs, DEX, and adapted profiles."""
     extra_bytes = extra_bytes_map or {}
     if strip_assets:
-        inject_map = {path: file for path, file in inject_map.items() if not is_apk_asset(path)}
-        extra_bytes = {path: data for path, data in extra_bytes.items() if not is_apk_asset(path)}
-        print("[ASSETS] Omitting the entire APK assets/ tree")
+        inject_map = {path: file for path, file in inject_map.items()
+                      if not is_apk_asset(path) or is_ark_internal_asset(path)}
+        extra_bytes = {path: data for path, data in extra_bytes.items()
+                       if not is_apk_asset(path) or is_ark_internal_asset(path)}
+        print("[ASSETS] Omitting source APK assets and retaining injected Ark configuration")
     out_unsigned_apk.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(apk_path, "r") as zin, zipfile.ZipFile(out_unsigned_apk, "w", allowZip64=True) as zout:
         replace_dex_name = None
@@ -1195,6 +1203,7 @@ def cmd_patch(
             print(f"[ERROR] Mod .so not found: {mod_so}", file=sys.stderr)
             return 1
         inject_map[f"lib/arm64-v8a/{mod_so.name}"] = mod_so
+
 
     extra_bytes_map: Dict[str, bytes] = {}
     if app_icon is not None:

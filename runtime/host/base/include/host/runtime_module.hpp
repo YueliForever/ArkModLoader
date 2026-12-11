@@ -52,7 +52,6 @@ struct BootTimingMetrics {
     uint64_t runtime_ready_us = 0;
     uint64_t extensions_us = 0;
     uint64_t initial_mods_us = 0;
-    uint64_t phase2_diagnostics_us = 0;
     uint64_t gl_ready_us = 0;
     uint64_t total_boot_us = 0;
     size_t phase0_modules = 0;
@@ -63,7 +62,6 @@ struct BootTimingMetrics {
     size_t phase2_hooked = 0;
     bool phase1_deferred_to_gl_ready = false;
     bool phase1_hooks_completed = false;
-    bool phase2_diagnostics_completed = false;
 };
 
 struct RuntimeHostSummary {

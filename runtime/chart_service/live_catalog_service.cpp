@@ -1006,8 +1006,7 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
                                                   slot,
                                                   slots_->get_string.fn_ptr(),
                                                   /*priority=*/50,
-                                                  &res)) {
-                        slots_->get_string.bind_next(res.next_fn_slot);
+                                                  &res, slots_->get_string.next_slot_sink())) {
                         hook_handles_.push_back(res.handle);
                         file_utils_hooked_ = true;
                     } else {
@@ -1059,8 +1058,7 @@ bool LiveCatalogService::install(const core::IBinaryImage& image,
             return;
         }
         ArkHookResult res{};
-        if (registry.hook_inline_verified("ark:live_catalog", entry, lease.fn_ptr(), priority, &res)) {
-            lease.bind_next(res.next_fn_slot);
+        if (registry.hook_inline_verified("ark:live_catalog", entry, lease.fn_ptr(), priority, &res, lease.next_slot_sink())) {
             hook_handles_.push_back(res.handle);
             ++installed_count;
         } else {

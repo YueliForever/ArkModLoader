@@ -626,6 +626,7 @@ class OfflineToolchainTests(unittest.TestCase):
             with zipfile.ZipFile(in_apk, "w") as zf:
                 zf.writestr("classes.dex", b"dex\n035\x00arkloader\x00")
                 zf.writestr("lib/arm64-v8a/libcocos2dcpp.so", new_bytes)
+                zf.writestr("assets/songs/songlist", b"stock")
 
             # Without auto_adapt: unmatched, nothing injected
             arc0, raw0, info0 = ark_patcher.prepare_apk_auto_adapt(
@@ -648,9 +649,11 @@ class OfflineToolchainTests(unittest.TestCase):
                 out_apk,
                 {"lib/arm64-v8a/libarkloader.so": fake_loader},
                 extra_bytes_map={arc1: raw1},
+                strip_assets=True,
             )
             with zipfile.ZipFile(out_apk, "r") as zout:
                 self.assertIn(expected_arc, zout.namelist())
+                self.assertNotIn("assets/songs/songlist", zout.namelist())
                 bundled_prof = json.loads(zout.read(expected_arc).decode("utf-8"))
                 self.assertEqual(bundled_prof["profile_id"], f"auto-{new_bid[:8]}")
                 self.assertEqual(bundled_prof["symbols"]["Unseeded::helper"], {"disabled": True})

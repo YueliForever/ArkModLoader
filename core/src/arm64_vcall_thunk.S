@@ -17,16 +17,20 @@ ARK_SYM(ark_vcall_thunks_begin):
 .rept 256
     hint #34 // BTI c
     mov x17, #slot
-    b .Lroute
+    b Lark_vcall_route_entry
     .set slot, slot + 1
 .endr
 
-.Lroute:
+Lark_vcall_route_entry:
 .cfi_startproc
-    sub sp, sp, #208
-.cfi_def_cfa_offset 208
-    str x30, [sp, #192]
-.cfi_offset 30, -16
+    // ArkVCallFrame occupies the first 184 bytes. Keep SIMD upper lanes private.
+    sub sp, sp, #336
+.cfi_def_cfa_offset 336
+    stp x29, x30, [sp, #320]
+.cfi_offset 29, -16
+.cfi_offset 30, -8
+    add x29, sp, #320
+.cfi_def_cfa x29, 16
     stp x0, x1, [sp, #0]
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
@@ -35,6 +39,10 @@ ARK_SYM(ark_vcall_thunks_begin):
     stp d2, d3, [sp, #80]
     stp d4, d5, [sp, #96]
     stp d6, d7, [sp, #112]
+    stp q0, q1, [sp, #192]
+    stp q2, q3, [sp, #224]
+    stp q4, q5, [sp, #256]
+    stp q6, q7, [sp, #288]
     str x8, [sp, #128]
     stp xzr, xzr, [sp, #136]
     stp xzr, xzr, [sp, #152]
@@ -43,27 +51,47 @@ ARK_SYM(ark_vcall_thunks_begin):
     mov x2, sp
     bl ARK_SYM(ark_vcall_route)
     mov x16, x0
-    cbz x16, .Lcancel
+    cbnz x16, Lark_vcall_forward
 
-    ldr x30, [sp, #192]
+    ldp x0, x1, [sp, #136]
+    ldp d0, d1, [sp, #152]
+    ldp d2, d3, [sp, #168]
+    b Lark_vcall_restore
+
+Lark_vcall_forward:
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]
     ldp x6, x7, [sp, #48]
-    ldp d0, d1, [sp, #64]
-    ldp d2, d3, [sp, #80]
-    ldp d4, d5, [sp, #96]
-    ldp d6, d7, [sp, #112]
+    ldp q0, q1, [sp, #192]
+    ldp q2, q3, [sp, #224]
+    ldp q4, q5, [sp, #256]
+    ldp q6, q7, [sp, #288]
+    // The callback can replace each low lane through the public frame.
+    ldp x14, x15, [sp, #64]
+    ins v0.d[0], x14
+    ins v1.d[0], x15
+    ldp x14, x15, [sp, #80]
+    ins v2.d[0], x14
+    ins v3.d[0], x15
+    ldp x14, x15, [sp, #96]
+    ins v4.d[0], x14
+    ins v5.d[0], x15
+    ldp x14, x15, [sp, #112]
+    ins v6.d[0], x14
+    ins v7.d[0], x15
     ldr x8, [sp, #128]
-    add sp, sp, #208
-    br x16
 
-.Lcancel:
-    ldr x30, [sp, #192]
-    ldp x0, x1, [sp, #136]
-    ldp d0, d1, [sp, #152]
-    ldp d2, d3, [sp, #168]
-    add sp, sp, #208
+Lark_vcall_restore:
+.cfi_def_cfa sp, 336
+    ldp x29, x30, [sp, #320]
+.cfi_restore 29
+.cfi_restore 30
+    add sp, sp, #336
+.cfi_def_cfa_offset 0
+    cbz x16, Lark_vcall_return
+    br x16
+Lark_vcall_return:
     ret
 .cfi_endproc
 

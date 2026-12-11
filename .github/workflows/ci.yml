@@ -73,16 +73,16 @@ jobs:
           cmake -B build/host-win64 -A x64 -DARK_BUILD_TESTS=ON
           cmake --build build/host-win64 --config Release -- /m
 
-      - name: Run all per-test CTest cases in parallel
+      - name: Run CTest cases and in-process suites
         shell: pwsh
-        run: ctest --test-dir build/host-win64 -C Release --parallel 4 --output-on-failure
+        run: ctest --test-dir build/host-win64 -C Release --parallel 4 --output-on-failure --no-tests=error
 
       - name: Configure, build & test kernel-only configuration
         shell: pwsh
         run: |
-          cmake -B build/host-win64-kernel -A x64 -DARK_BUILD_TESTS=ON -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF -DARK_EXT_OPS=OFF
+          cmake --preset host-win64-kernel
           cmake --build build/host-win64-kernel --config Release -- /m
-          ctest --test-dir build/host-win64-kernel -C Release --output-on-failure
+          ctest --test-dir build/host-win64-kernel -C Release --output-on-failure --no-tests=error
 
   host-linux-clang-sanitizers:
     name: Host Linux Clang (ASan + UBSan + miniz + Kernel-Only)
@@ -104,14 +104,14 @@ jobs:
       - name: Verify runtime host declarations with Clang AST
         run: python3 tools/audit_runtime_ast.py build/host-clang-asan/compile_commands.json
 
-      - name: Run all per-test CTest cases under ASan + UBSan
-        run: ctest --preset host-clang-asan --parallel 4 --output-on-failure
+      - name: Run CTest cases and in-process suites under ASan + UBSan
+        run: ctest --preset host-clang-asan --parallel 4 --output-on-failure --no-tests=error
 
       - name: Configure, build & test Clang kernel-only configuration
         run: |
           cmake --preset host-clang-asan -B build/host-clang-kernel -DARK_EXT_PRESENTATION=OFF -DARK_EXT_PLAY=OFF -DARK_EXT_OPS=OFF
           cmake --build build/host-clang-kernel
-          ctest --test-dir build/host-clang-kernel --output-on-failure
+          ctest --test-dir build/host-clang-kernel --output-on-failure --no-tests=error
 
       - name: Build & smoke-test untrusted input libFuzzer targets (ASan + UBSan)
         run: |
@@ -210,8 +210,9 @@ jobs:
         run: |
           mkdir -p build/arm64-exec
           aarch64-linux-gnu-g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -static \
-            -Icore/include \
+            -Icore/include -Isdk/c_api \
             core/src/arm64_trampoline.cpp \
+            core/src/arm64_vcall_thunk.S \
             tests/arm64_trampoline_exec_test.cpp \
             -o build/arm64-exec/arm64_trampoline_exec_test
           QEMU_BIN="$(command -v qemu-aarch64 || command -v qemu-aarch64-static)"
@@ -233,9 +234,10 @@ jobs:
           cmake --build --preset ios-arm64
           file build/ios-arm64/libarkloader.dylib
           python3 tools/patcher/ark_patcher.py verify-loader build/ios-arm64/libarkloader.dylib
-          for ext in live_art world partners story modes replay diagnostics updater; do
-            test ! -e "build/ios-arm64/libark_${ext}_ext.dylib"
-          done
+          if compgen -G 'build/ios-arm64/libark_*_ext.dylib' > /dev/null; then
+            echo "ERROR: monolithic iOS build unexpectedly emitted extension dylibs"
+            exit 1
+          fi
 
       - name: Build and verify the iOS loader and 8 standalone extensions
         run: |

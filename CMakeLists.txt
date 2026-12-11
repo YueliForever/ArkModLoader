@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArkModLoader VERSION 2.7.1 LANGUAGES C CXX)
+project(ArkModLoader VERSION 2.7.2 LANGUAGES C CXX)
 set(ARK_LOADER_VERSION_STRING "${PROJECT_VERSION}-beta")
 
 set(CMAKE_C_STANDARD 11)
@@ -517,7 +517,12 @@ if (ARK_BUILD_ARM64_EXEC_TEST)
     )
     target_include_directories(ark_test_arm64_trampoline_exec PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/core/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/sdk/c_api
     )
+    if (NOT WIN32)
+        enable_language(ASM)
+        target_sources(ark_test_arm64_trampoline_exec PRIVATE core/src/arm64_vcall_thunk.S)
+    endif()
     if (NOT MSVC)
         target_compile_options(ark_test_arm64_trampoline_exec PRIVATE -Wall -Wextra -Wpedantic)
     endif()
@@ -568,6 +573,11 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             ARK_EXT_DIAGNOSTICS_PLUGIN_PATH="$<TARGET_FILE:ark_ext_diagnostics_plugin>"
             ARK_EXT_UPDATER_PLUGIN_PATH="$<TARGET_FILE:ark_ext_updater_plugin>"
         )
+        if (TARGET ark_ext_resources_plugin)
+            add_dependencies(${target} ark_ext_resources_plugin)
+            target_compile_definitions(${target} PRIVATE
+                )
+        endif()
         if (CMAKE_DL_LIBS)
             target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
         endif()
@@ -588,6 +598,12 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
             target_compile_options(${target} PRIVATE -Wall -Wextra)
         endif()
         ark_apply_sanitizers(${target})
+
+        add_test(NAME "${target}.in_process"
+                 COMMAND $<TARGET_FILE:${target}>
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties("${target}.in_process" PROPERTIES
+            LABELS in_process RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
         foreach(src IN LISTS ARGN)
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${src}")

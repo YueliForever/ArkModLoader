@@ -15,9 +15,11 @@
  *   6. `LDR X0, #lit` (64-bit GPR) + `LDR W1, #lit` (32-bit GPR) + `LDR D0, #lit` (64-bit FP)
  *   7. `BL` function call inside the 16-byte prologue returning cleanly into the trampoline
  *   8. `encode_indirect_dispatch` lock-free atomic head-slot switching with zero code re-patching
+ *   9. Virtual-call thunk SIMD arguments and stack unwinding
  */
 
 #include "ark/core/arm64_trampoline.hpp"
+#include "ark_api.h"
 
 #include <atomic>
 #include <cstdint>
@@ -27,8 +29,12 @@
 #include <vector>
 
 #if defined(__aarch64__) && !defined(_WIN32)
+#include <arm_neon.h>
 #include <sys/mman.h>
+#include <unwind.h>
 #include <unistd.h>
+
+extern "C" const unsigned char ark_vcall_thunks_begin[];
 #endif
 
 namespace {
@@ -404,9 +410,58 @@ void test_8_indirect_dispatch_lock_free_rewire() {
     std::printf("  [PASS] 8. Lock-free indirect dispatch head-slot rewiring\n");
 }
 
+struct VCallProbe {
+    unsigned unwind_frames = 0;
+    bool edit_low_lane = false;
+};
+
+using Vector = uint64x2_t;
+using VCall = Vector (*)(VCallProbe*, Vector, Vector, Vector, Vector, Vector, Vector, Vector, Vector);
+
+Vector vcall_original(VCallProbe*, Vector a, Vector b, Vector c, Vector d,
+                      Vector e, Vector f, Vector g, Vector h) {
+    return a + b + c + d + e + f + g + h;
+}
+
+[[gnu::noinline]] Vector call_vcall_thunk(VCallProbe& probe) {
+    constexpr size_t kSlot = 17;
+    const auto thunk = reinterpret_cast<VCall>(reinterpret_cast<uintptr_t>(ark_vcall_thunks_begin + kSlot * 12));
+    Vector value = thunk(&probe, Vector{1, 10}, Vector{2, 20}, Vector{3, 30}, Vector{4, 40},
+                         Vector{5, 50}, Vector{6, 60}, Vector{7, 70}, Vector{8, 80});
+    return value + Vector{0, 1};
+}
+
+void test_9_vcall_thunk_simd_and_unwind() {
+    VCallProbe probe;
+    auto result = call_vcall_thunk(probe);
+    EXEC_CHECK(vgetq_lane_u64(result, 0) == 36);
+    EXEC_CHECK(vgetq_lane_u64(result, 1) == 361);
+    EXEC_CHECK(probe.unwind_frames >= 4);
+
+    probe.edit_low_lane = true;
+    probe.unwind_frames = 0;
+    result = call_vcall_thunk(probe);
+    EXEC_CHECK(vgetq_lane_u64(result, 0) == 136);
+    EXEC_CHECK(vgetq_lane_u64(result, 1) == 361);
+    EXEC_CHECK(probe.unwind_frames >= 4);
+}
+
 #endif // defined(__aarch64__) && !defined(_WIN32)
 
 } // namespace
+
+#if defined(__aarch64__) && !defined(_WIN32)
+extern "C" void* ark_vcall_route(VCallProbe* probe, size_t slot, ArkVCallFrame* frame) noexcept {
+    EXEC_CHECK(slot == 17);
+    for (size_t lane = 0; lane < 8; ++lane) EXEC_CHECK(frame->fpr[lane] == lane + 1);
+    _Unwind_Backtrace([](_Unwind_Context*, void* data) {
+        ++*static_cast<unsigned*>(data);
+        return _URC_NO_REASON;
+    }, &probe->unwind_frames);
+    if (probe->edit_low_lane) frame->fpr[7] += 100;
+    return reinterpret_cast<void*>(&vcall_original);
+}
+#endif
 
 int main() {
 #if defined(__aarch64__) && !defined(_WIN32)
@@ -419,8 +474,9 @@ int main() {
     test_6_ldr_gpr_and_fp_literals();
     test_7_bl_inside_prologue();
     test_8_indirect_dispatch_lock_free_rewire();
+    test_9_vcall_thunk_simd_and_unwind();
     if (g_failures == 0) {
-        std::printf("=== AArch64 Trampoline Execution Complete: 8/8 PASS ===\n");
+        std::printf("=== AArch64 Trampoline Execution Complete: 9 cases passed ===\n");
         return 0;
     }
     std::fprintf(stderr, "=== AArch64 Trampoline Execution FAILED: %d failure(s) ===\n", g_failures);

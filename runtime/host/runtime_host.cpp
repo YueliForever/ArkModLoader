@@ -51,6 +51,10 @@ void default_ensure_dir(const std::string& path) {
     std::filesystem::create_directories(path, ec);
 }
 
+bool has_safe_mode_vfs_mounts(core::ArkLoader& loader) {
+    return loader.vfs().mount_count() > 0;
+}
+
 class RuntimeReflectHostPort final : public IReflectHostPort {
 public:
     RuntimeReflectHostPort(core::IBinaryImage* image,
@@ -155,14 +159,12 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     summary_ = {};
     runtime_ctx_ = {};
     capability_snapshot_->publish({});
-    phase2_diagnostics_done_.store(false, std::memory_order_release);
     if (!config.image || !config.hook_backend || !config.storage) {
         summary_.error = "RuntimeHostConfig requires non-null image, hook_backend, and storage";
         return summary_;
     }
 
     const bool defer_phase1 = config.defer_phase1_hooks_to_gl_ready;
-    const bool async_phase2 = config.async_phase2_diagnostics;
 
     const std::string platform = config.platform.empty() ? "unknown" : std::move(config.platform);
     arch_ = config.arch;
@@ -368,7 +370,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         // When a safe-mode-required extension mounts VFS assets in Safe Mode (e.g. --no-assets APK),
         // FMOD still requires loadBGM / preloadSFXInternal VFS redirection to read audio from
         // external storage; disabling those hooks in Safe Mode triggers an FMOD crash boot loop.
-        if (safe_mode && loader_ && loader_->hook_backend() && loader_->vfs().mount_count() > 0) {
+        if (safe_mode && loader_ && loader_->hook_backend() && has_safe_mode_vfs_mounts(*loader_)) {
             const bool essential_inline_ok = config.probe_inline_hooks
                 ? config.probe_inline_hooks(*loader_->hook_backend(), logger_raw_)
                 : loader_->hook_backend()->supports_strategy(core::HookStrategy::InlineCode);
@@ -394,9 +396,6 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     frame_tick_ch_ = modules_.events().bind_channel<FrameTickEvent>();
     post_frame_ch_ = modules_.events().bind_channel<PostFrameEvent>();
 
-    // 6. Boot-2 read-only diagnostics snapshot (strictly race-free against Boot-0/1 hooks).
-    run_phase2_diagnostics(async_phase2);
-
     summary_.boot_timings.total_boot_us = elapsed_us_since(boot_t0);
     started_ = true;
     return summary();
@@ -414,52 +413,7 @@ RuntimeHostSummary RuntimeHost::summary() const {
     return result;
 }
 
-void RuntimeHost::wait_for_phase2_diagnostics() {
-    if (phase2_diagnostics_future_.valid()) {
-        phase2_diagnostics_future_.wait();
-        phase2_diagnostics_future_ = {};
-    }
-    if (phase2_diagnostics_done_.load(std::memory_order_acquire)) {
-        summary_.boot_timings.phase2_diagnostics_completed = true;
-    }
-}
-
-void RuntimeHost::run_phase2_diagnostics(bool async_mode) {
-    // Copy strictly immutable diagnostic state so optional background execution has zero shared
-    // mutable state with Boot-0/Boot-1 hooks, ModuleRegistry, or LuaScriptHost.
-    const auto graph_snapshot = capability_snapshot_->load();
-    const std::string profile_id = summary_.binding_profile_id;
-    const std::string build_id = summary_.build_id;
-    auto* done_flag = &phase2_diagnostics_done_;
-    auto task = [graph_snapshot, profile_id, build_id, done_flag]() -> uint64_t {
-        core::ScopedTraceSection trace_diag("ark.boot.phase2_diagnostics");
-        const auto t0 = std::chrono::steady_clock::now();
-        size_t active_count = 0;
-        if (graph_snapshot) {
-            for (const auto& mod : graph_snapshot->modules) {
-                if (!is_activation_state_degraded(mod.state)) ++active_count;
-            }
-        }
-        (void)active_count;
-        (void)profile_id;
-        (void)build_id;
-        done_flag->store(true, std::memory_order_release);
-        return static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
-    };
-
-    if (async_mode) {
-        phase2_diagnostics_future_ = std::async(std::launch::async, [task = std::move(task)]() mutable {
-            (void)task();
-        });
-    } else {
-        summary_.boot_timings.phase2_diagnostics_us = task();
-        summary_.boot_timings.phase2_diagnostics_completed = true;
-    }
-}
-
 void RuntimeHost::shutdown() {
-    wait_for_phase2_diagnostics();
     active_slot_guard_.reset();
 
     pre_frame_ch_ = {};

@@ -2946,7 +2946,8 @@ void test_phased_boot_and_atrace_observability() {
         }
     };
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_phased_boot_m12_7";
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path tmp = fs::temp_directory_path() / ("ark_test_phased_boot_m12_7_" + std::to_string(stamp));
     std::error_code ec;
     fs::remove_all(tmp, ec);
     fs::create_directories(tmp, ec);
@@ -2977,7 +2978,6 @@ void test_phased_boot_and_atrace_observability() {
         ARK_CHECK(s.boot_timings.phase2_modules == p2_cnt);
         ARK_CHECK(!s.boot_timings.phase1_deferred_to_gl_ready);
         ARK_CHECK(s.boot_timings.phase1_hooks_completed);
-        ARK_CHECK(s.boot_timings.phase2_diagnostics_completed);
         ARK_CHECK(sink.has("ark.boot"));
         ARK_CHECK(sink.has("ark.boot.early_init"));
         ARK_CHECK(sink.has("ark.boot.binding_coverage"));
@@ -2989,13 +2989,11 @@ void test_phased_boot_and_atrace_observability() {
         ARK_CHECK(sink.has("ark.boot.runtime_ready"));
         ARK_CHECK(sink.has("ark.boot.extensions"));
         ARK_CHECK(sink.has("ark.boot.initial_mods"));
-        ARK_CHECK(sink.has("ark.boot.phase2_diagnostics"));
         ARK_CHECK(sink.begins.size() == sink.ends);
         host.shutdown();
     }
 
-    // 3. Opt-in deferred Boot-1/2 + async Boot-2 diagnostics: Boot-0 installs at start(),
-    //    Boot-1/2 defer cleanly until notify_gl_ready(), and async Boot-2 joins cleanly.
+    // 3. Boot-0 installs at start(). Boot-1 and Boot-2 wait for notify_gl_ready().
     {
         RecordingTraceSink sink;
         TraceMarker::ScopedSinkGuard guard(&sink);
@@ -3005,7 +3003,6 @@ void test_phased_boot_and_atrace_observability() {
         cfg.base_files_dir = (tmp / "deferred").generic_string();
         cfg.auto_provision_builtin_manager = false;
         cfg.defer_phase1_hooks_to_gl_ready = true;
-        cfg.async_phase2_diagnostics = true;
         cfg.image = std::make_unique<DummyBinaryImage>();
         cfg.hook_backend = std::make_unique<WritableVTableHookBackend>();
         cfg.logger = std::make_unique<ConsoleLogger>();
@@ -3031,9 +3028,6 @@ void test_phased_boot_and_atrace_observability() {
         ARK_CHECK(sink.has("ark.boot.phase1_hooks"));
         ARK_CHECK(sink.has("ark.boot.phase2_hooks"));
 
-        host.wait_for_phase2_diagnostics();
-        ARK_CHECK(host.summary().boot_timings.phase2_diagnostics_completed);
-        ARK_CHECK(sink.has("ark.boot.phase2_diagnostics"));
         ARK_CHECK(sink.begins.size() == sink.ends);
         host.shutdown();
     }
@@ -3580,6 +3574,26 @@ void test_scoped_vfs_dynamic_settings_forms_files_and_lifecycle() {
     fs::remove_all(tmp, ec);
 }
 
+template <bool Mounted>
+static bool init_safe_mode_vfs_fixture(const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out) {
+    static const ArkModMetadata meta{"ark.boot_vfs", "Boot VFS", "1.0.0", ARK_CAP_VFS_OVERLAY, 0};
+    *out = &meta;
+    if constexpr (Mounted) {
+        ArkModApiExport vfs_exp{};
+        if (!host->import_mod_api(ARK_HOST_VFS_API_MOD_ID, ARK_HOST_VFS_API_NAME,
+                                  ARK_HOST_VFS_API_VERSION, &vfs_exp)) {
+            return false;
+        }
+        const auto* vfs = static_cast<const ArkHostVfsAPI*>(vfs_exp.api_table);
+        if (!vfs || !vfs->mount_file ||
+            !vfs->mount_file(ctx, std::numeric_limits<int32_t>::min(),
+                             "audio/bgm_title.ogg", "/external/audio/bgm_title.ogg")) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -3622,6 +3636,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         m.entry_script = "libstub.so";
         m.provided_capabilities = std::move(caps);
         m.safe_mode_required = safe_mode_required;
+        m.capabilities = (m.id == "ark.boot_vfs") ? ARK_CAP_VFS_OVERLAY : ARK_CAP_NONE;
         m.priority = priority;
         for (const auto& d : deps) {
             m.dependencies.push_back(ModDependency{d, SemVer{0, 0, 0}});
@@ -3632,7 +3647,6 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     static const ArkModMetadata kModesMeta{"ark.modes", "Modes", "1.0.0", ARK_CAP_NONE, 0};
     static const ArkModMetadata kReplayMeta{"ark.replay", "Replay", "1.0.0", ARK_CAP_NONE, 0};
     static const ArkModMetadata kWorldMeta{"ark.world", "World", "1.0.0", ARK_CAP_NONE, 0};
-    static const ArkModMetadata kBootVfsMeta{"ark.boot_vfs", "Boot VFS", "1.0.0", ARK_CAP_NONE, 0};
     static const ArkModMetadata kBootDepMeta{"ark.boot_dep", "Boot Dep", "1.0.0", ARK_CAP_NONE, 0};
 
     auto stub_min_abi = +[]() -> uint32_t { return ARK_API_VERSION_PACKED; };
@@ -3647,10 +3661,6 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     };
     auto init_world = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
         *out = &kWorldMeta;
-        return true;
-    };
-    auto init_boot_vfs = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
-        *out = &kBootVfsMeta;
         return true;
     };
     auto init_boot_dep = +[](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) -> bool {
@@ -3682,7 +3692,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     };
 
     auto make_host_cfg = [&](std::vector<std::string>& opened_ids,
-                             std::string& observed_breadcrumb_during_world_open) {
+                             std::string& observed_breadcrumb_during_world_open, bool mounted = false) {
         RuntimeHostConfig cfg;
         cfg.platform = "host-test";
         cfg.base_files_dir = tmp.generic_string();
@@ -3703,7 +3713,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
             make_ext_manifest("ark.boot_vfs", {}, {"boot_vfs"}, true,
                               std::numeric_limits<int32_t>::min()),
         };
-        cfg.open_first_party_extension = [&](const ModManifest& m,
+        cfg.open_first_party_extension = [&, mounted](const ModManifest& m,
                                              LoadedFirstPartyExtension& out,
                                              std::string& err) -> bool {
             opened_ids.push_back(m.id);
@@ -3718,7 +3728,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
             }
             if (m.id == "ark.boot_vfs") {
                 out.min_api_version = stub_min_abi;
-                out.init = init_boot_vfs;
+                out.init = mounted ? &init_safe_mode_vfs_fixture<true> : &init_safe_mode_vfs_fixture<false>;
                 out.shutdown = stub_shutdown;
                 return true;
             }
@@ -3804,7 +3814,20 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         host.shutdown();
     }
 
-    // 3. Safe Mode boot (after 2nd consecutive incomplete boot, while "ark.modes" stays quarantined):
+    {
+        std::vector<std::string> opened;
+        std::string world_bc;
+        RuntimeHost host;
+        const auto summary = host.start(make_host_cfg(opened, world_bc));
+        ARK_CHECK(host.is_started() && summary.safe_mode);
+        ARK_CHECK(host.loader()->is_native_mod_active("ark.boot_vfs"));
+        const auto& hooks = host.loader()->hook_registry();
+        ARK_CHECK(!hooks.is_inline_hooking_available());
+        ARK_CHECK(!hooks.is_safe_mode_essential_inline_hooking_available());
+        host.shutdown();
+    }
+
+    // 3. Safe Mode boot with mounted resources ("ark.modes" stays quarantined):
     //    - Only safe-mode-required first-party extensions are opened.
     //    - User mod "user.hello" is not loaded.
     //    - Calling ark.manager.exit_safe_mode() schedules next-boot exit WITHOUT desynchronizing
@@ -3813,7 +3836,7 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
         std::vector<std::string> opened;
         std::string world_bc;
         RuntimeHost host;
-        const auto summary = host.start(make_host_cfg(opened, world_bc));
+        const auto summary = host.start(make_host_cfg(opened, world_bc, true));
         ARK_CHECK(host.is_started() && summary.error.empty());
         ARK_CHECK(summary.safe_mode);
         ARK_CHECK(host.loader()->is_safe_mode());

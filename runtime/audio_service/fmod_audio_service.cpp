@@ -488,9 +488,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
             lease && registry.hook_inline_verified("ark:fmod_audio",
                                                    reinterpret_cast<uintptr_t>(provider_api_.load_bgm),
                                                    /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res)) {
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             load_bgm_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->load_bgm_lease = std::move(lease);
         }
     }
@@ -500,9 +499,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
             lease && registry.hook_inline_verified("ark:fmod_audio",
                                                    reinterpret_cast<uintptr_t>(provider_api_.play_bgm),
                                                    /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res)) {
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             play_bgm_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->play_bgm_lease = std::move(lease);
         }
     }
@@ -512,9 +510,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
             lease && registry.hook_inline_verified("ark:fmod_audio",
                                                    reinterpret_cast<uintptr_t>(provider_api_.unload_bgm),
                                                    /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res)) {
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             unload_bgm_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->unload_bgm_lease = std::move(lease);
         }
     }
@@ -524,9 +521,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
             lease && registry.hook_inline_verified("ark:fmod_audio",
                                                    reinterpret_cast<uintptr_t>(provider_api_.preload_sfx_internal),
                                                    /*is_rva=*/false, nullptr,
-                                                   lease.fn_ptr(), 100, &res)) {
+                                                   lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             preload_sfx_internal_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->preload_sfx_lease = std::move(lease);
         }
     }
@@ -545,9 +541,8 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
         schedule_verified) {
         if (auto lease = DetourSlots::ScheduleSfxPool::acquire(this);
             lease && registry.hook_inline_verified("ark:fmod_audio", reinterpret_cast<uintptr_t>(schedule_entry),
-                                                   false, nullptr, lease.fn_ptr(), 100, &res)) {
+                                                   false, nullptr, lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             schedule_sfx_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->schedule_sfx_lease = std::move(lease);
         }
     }
@@ -582,9 +577,8 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
             lease && registry.hook_inline_essential("ark:fmod_audio",
                                                     reinterpret_cast<uintptr_t>(provider_api_.load_bgm),
                                                     /*is_rva=*/false, nullptr,
-                                                    lease.fn_ptr(), 100, &res)) {
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             load_bgm_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->load_bgm_lease = std::move(lease);
         }
     }
@@ -594,9 +588,8 @@ bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegi
             lease && registry.hook_inline_essential("ark:fmod_audio",
                                                     reinterpret_cast<uintptr_t>(provider_api_.preload_sfx_internal),
                                                     /*is_rva=*/false, nullptr,
-                                                    lease.fn_ptr(), 100, &res)) {
+                                                    lease.fn_ptr(), 100, &res, lease.next_slot_sink())) {
             preload_sfx_internal_hook_ = res.handle;
-            lease.bind_next(res.next_fn_slot);
             slots_->preload_sfx_lease = std::move(lease);
         }
     }

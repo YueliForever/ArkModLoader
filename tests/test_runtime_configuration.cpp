@@ -350,6 +350,7 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         const size_t expected_count =
             (ARK_EXT_PRESENTATION ? 4u : 0u) +
             (ARK_EXT_PLAY ? 2u : 0u) + (ARK_EXT_OPS ? 2u : 0u);
+        ARK_CHECK(probe_cfg.first_party_extensions.size() == expected_count);
         for (const auto& mf : probe_cfg.first_party_extensions) {
             ARK_CHECK(mf.manifest_version == 3u);
             ARK_CHECK(mf.abi_min == "2.0");

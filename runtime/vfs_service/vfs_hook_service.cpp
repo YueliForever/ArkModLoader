@@ -160,9 +160,8 @@ bool VfsHookService::install_on_vtable(void** vtable_base, size_t slot_count) {
             &vtable_base[fu.full_path_for_filename_slot],
             fp_lease.fn_ptr(),
             0,
-            &full_path_res)) {
+            &full_path_res, fp_lease.next_slot_sink())) {
         full_path_handle_ = full_path_res.handle;
-        fp_lease.bind_next(full_path_res.next_fn_slot);
         slots_->full_path_lease = std::move(fp_lease);
     } else {
         log(ARK_LOG_ERROR, "Failed to hook FileUtils::fullPathForFilename");
@@ -177,9 +176,8 @@ bool VfsHookService::install_on_vtable(void** vtable_base, size_t slot_count) {
                 &vtable_base[fu.is_file_exist_internal_slot],
                 ex_lease.fn_ptr(),
                 0,
-                &exist_res)) {
+                &exist_res, ex_lease.next_slot_sink())) {
             is_exist_handle_ = exist_res.handle;
-            ex_lease.bind_next(exist_res.next_fn_slot);
             slots_->is_exist_lease = std::move(ex_lease);
         } else {
             log(ARK_LOG_WARN, "Failed to hook FileUtils::isFileExistInternal; continuing with fullPathForFilename");

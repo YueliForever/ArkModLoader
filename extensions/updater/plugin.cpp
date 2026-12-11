@@ -13,6 +13,8 @@
 
 #include "updater_engine.hpp"
 
+#include <memory>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -32,7 +34,8 @@ constexpr const char* kStorageBucket = "ark.updater";
 constexpr std::string_view kManifestSigDomain = "ARK-RELEASE-MANIFEST-V1\n";
 constexpr uint32_t kMaxArtifactDownloadBytes = 128u << 20;
 
-StandaloneUpdaterExtension* g_ext = nullptr;
+ark::sdk::ExtensionCallGate<StandaloneUpdaterExtension> g_ext;
+std::unique_ptr<StandaloneUpdaterExtension> g_owned_extension;
 
 void copy_cstr(char* dst, size_t cap, std::string_view src) noexcept {
     if (!dst || cap == 0) return;
@@ -294,20 +297,22 @@ std::string sanitize_filename(std::string_view id) {
 
 /* C-ABI trampolines */
 bool capi_get_status(ArkUpdaterStatus* out_status) {
-    if (!g_ext || !out_status) return false;
-    *out_status = g_ext->status_snapshot();
+    auto ext = g_ext.acquire();
+    if (!ext || !out_status) return false;
+    *out_status = ext->status_snapshot();
     return true;
 }
 
 bool capi_configure(const char* manifest_url, const char* pubkey_hex,
                     const char* mirror_url, const char* ios_handoff,
                     char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->configure(
+    const bool ok = ext->configure(
         manifest_url ? manifest_url : "",
         pubkey_hex ? pubkey_hex : "",
         mirror_url ? mirror_url : "",
@@ -320,59 +325,64 @@ bool capi_configure(const char* manifest_url, const char* pubkey_hex,
 bool capi_configure_android_signing(const char* ks_path, const char* alias,
                                     const char* pass, bool skip_sign,
                                     char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->configure_android_signing(
+    const bool ok = ext->configure_android_signing(
         ks_path ? ks_path : "", alias ? alias : "", pass ? pass : "", skip_sign, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_check_for_updates(char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->check_for_updates(&err);
+    const bool ok = ext->check_for_updates(&err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_verify_manifest_blob(const char* json, size_t len, const char* sig_hex,
                                char* out_err, size_t out_err_cap) {
-    if (!g_ext || !json || !sig_hex) {
+    auto ext = g_ext.acquire();
+    if (!ext || !json || !sig_hex) {
         copy_cstr(out_err, out_err_cap, "Invalid manifest or signature");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->verify_manifest_blob(std::string_view(json, len), sig_hex, &err);
+    const bool ok = ext->verify_manifest_blob(std::string_view(json, len), sig_hex, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 bool capi_apply_update(bool allow_downgrade, char* out_err, size_t out_err_cap) {
-    if (!g_ext) {
+    auto ext = g_ext.acquire();
+    if (!ext) {
         copy_cstr(out_err, out_err_cap, "Updater extension unavailable");
         return false;
     }
     std::string err;
-    const bool ok = g_ext->apply_update(allow_downgrade, &err);
+    const bool ok = ext->apply_update(allow_downgrade, &err);
     if (!ok) copy_cstr(out_err, out_err_cap, err);
     return ok;
 }
 
 uint32_t capi_cleanup_temp_packages() {
-    return g_ext ? g_ext->cleanup_temp_packages() : 0u;
+    auto ext = g_ext.acquire();
+    return ext ? ext->cleanup_temp_packages() : 0u;
 }
 
 } // namespace
 
-StandaloneUpdaterExtension* active_extension() noexcept {
-    return g_ext;
+ark::sdk::ExtensionCallGate<StandaloneUpdaterExtension>::Lease active_extension() noexcept {
+    return g_ext.acquire();
 }
 
 StandaloneUpdaterExtension::~StandaloneUpdaterExtension() {
@@ -468,25 +478,27 @@ bool StandaloneUpdaterExtension::initialize(const ArkModContext* ctx, const ArkH
         }
     }
 
-    g_ext = this;
+    g_ext.publish(this);
     load_persisted_config();
     // Clean up temporary 1.2GB APK/IPA archives left over from previous completed updates
     (void)cleanup_temp_packages();
     register_mod_settings();
 
-    api_.api_version = ARK_UPDATER_API_VERSION;
-    api_.struct_size = sizeof(ArkUpdaterAPI);
-    api_.get_status = &capi_get_status;
-    api_.configure = &capi_configure;
-    api_.configure_android_signing = &capi_configure_android_signing;
-    api_.check_for_updates = &capi_check_for_updates;
-    api_.verify_manifest_blob = &capi_verify_manifest_blob;
-    api_.apply_update = &capi_apply_update;
-    api_.cleanup_temp_packages = &capi_cleanup_temp_packages;
+    static const ArkUpdaterAPI api{
+        ARK_UPDATER_API_VERSION,
+        sizeof(ArkUpdaterAPI),
+        &capi_get_status,
+        &capi_configure,
+        &capi_configure_android_signing,
+        &capi_check_for_updates,
+        &capi_verify_manifest_blob,
+        &capi_apply_update,
+        &capi_cleanup_temp_packages,
+    };
 
     if (host->export_mod_api) {
         api_exported_ = host->export_mod_api(ctx, ARK_UPDATER_API_NAME,
-                                             ARK_UPDATER_API_VERSION, &api_, sizeof(api_));
+                                             ARK_UPDATER_API_VERSION, &api, sizeof(api));
     }
     if (lua_bridge_) {
         lua_registered_ = register_updater_lua_namespace(ctx, lua_bridge_);
@@ -516,7 +528,6 @@ void StandaloneUpdaterExtension::shutdown() {
         host_->unexport_mod_api(ctx_, ARK_UPDATER_API_NAME);
         api_exported_ = false;
     }
-    if (g_ext == this) g_ext = nullptr;
     ctx_ = nullptr;
     host_ = nullptr;
     lua_bridge_ = nullptr;
@@ -579,7 +590,7 @@ void StandaloneUpdaterExtension::register_mod_settings() {
         "从开源社区发布源拉取并验证 Ed25519 签名版本清单。",
         "检查更新", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             const bool ok = self->check_for_updates(&err);
@@ -587,13 +598,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "正在拉取并验证版本清单..." : err.c_str(), 1);
             }
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "apply_update", "updater", "下载并更新",
         "增量下载校验通过的组件，并执行免重打包热更新或本机重打包更新。",
         "开始更新", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string err;
             const bool ok = self->apply_update(false, &err);
@@ -603,13 +614,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast("已开始下载并应用更新...", 1);
             }
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "view_status", "updater", "更新状态",
         "查看当前版本、可用更新、进度及最近导出路径。",
         "查看", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self || !self->platform_ || !self->platform_->show_alert) return;
             const auto st = self->status_snapshot();
             std::ostringstream oss;
@@ -622,13 +633,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
             if (st.last_output_path[0]) oss << "\n输出: " << st.last_output_path;
             self->platform_->show_alert(kModId, "更新状态", oss.str().c_str(), "确定", nullptr, nullptr);
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_action(
         kModId, "cleanup_tmp", "updater", "清理更新缓存",
         "删除本机重打包遗留的临时 APK / IPA 安装包以释放空间。",
         "清理", nullptr,
         [](void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             const uint32_t n = self->cleanup_temp_packages();
             if (self->platform_ && self->platform_->show_toast) {
@@ -636,13 +647,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast(msg.c_str(), 0);
             }
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "manifest_url", "updater", "发布清单 URL",
         "填写 release-manifest.json 的 HTTPS 地址（如 GitHub Releases）。",
         manifest_url_.c_str(), "https://github.com/.../release-manifest.json", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string pk, mir, ho, err;
             {
@@ -656,13 +667,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已保存发布清单地址" : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "pubkey_hex", "updater", "发布者 Ed25519 公钥",
         "64 位十六进制 Ed25519 公钥，用于强制验签防止镜像投毒。",
         public_key_hex_.c_str(), "64-hex Ed25519 public key", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string mu, mir, ho, err;
             {
@@ -676,13 +687,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已保存发布者 Ed25519 公钥" : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+g_ext.callback_token());
     services_->settings_mod_register_text(
         kModId, "mirror_url", "updater", "镜像前缀（可选）",
         "国内加速镜像前缀，留空直连原链接（所有文件仍严格校验 Ed25519 与 SHA-256）。",
         mirror_url_.c_str(), "https://mirror.example.org/", true, nullptr,
         [](const char* txt, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::string mu, pk, ho, err;
             {
@@ -696,20 +707,20 @@ void StandaloneUpdaterExtension::register_mod_settings() {
                 self->platform_->show_toast(ok ? "已保存镜像前缀" : err.c_str(), ok ? 0 : 1);
             }
         },
-        this);
+g_ext.callback_token());
     static const char* kSignSkipOpts[2] = {"自动重签安装", "仅导出未签名 APK"};
     services_->settings_mod_register_toggle(
         kModId, "android_skip_sign", "updater", "Android 重打包模式",
         "自动重签后直接呼起安装，或仅导出 16KB 对齐未签名 APK 供外部工具签名。",
         kSignSkipOpts, 2, android_skip_sign_ ? 1 : 0, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lock(self->mutex_);
             self->android_skip_sign_ = (opt != 0);
             self->save_persisted_config();
         },
-        this);
+g_ext.callback_token());
     static const char* kIosHandoffs[5] = {"share", "sidestore", "altstore", "trollstore", "export_only"};
     int32_t def_ho = 0;
     for (int32_t i = 0; i < 5; ++i) {
@@ -720,13 +731,13 @@ void StandaloneUpdaterExtension::register_mod_settings() {
         "iOS 本机生成未签名 IPA 后的移交方式：分享面板 / SideStore / AltStore / TrollStore / 仅导出。",
         kIosHandoffs, 5, def_ho, nullptr,
         [](int32_t opt, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self || opt < 0 || opt >= 5) return;
             std::lock_guard lock(self->mutex_);
             self->ios_handoff_ = kIosHandoffs[opt];
             self->save_persisted_config();
         },
-        this);
+g_ext.callback_token());
 }
 
 ArkUpdaterStatus StandaloneUpdaterExtension::status_snapshot() const {
@@ -975,11 +986,11 @@ bool StandaloneUpdaterExtension::check_for_updates(std::string* out_err) {
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* resp, void* ud) {
-            if (auto* self = static_cast<StandaloneUpdaterExtension*>(ud); self && resp) {
+            if (auto self = g_ext.acquire_callback(ud); self && resp) {
                 self->handle_manifest_fetched(*resp);
             }
         },
-        nullptr, this, err_buf, sizeof(err_buf));
+        nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
     if (req == 0) {
         if (out_err) *out_err = err_buf[0] ? err_buf : "Failed submitting manifest request";
         return false;
@@ -1016,11 +1027,11 @@ void StandaloneUpdaterExtension::handle_manifest_fetched(const ArkNetResponseVie
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* r, void* ud) {
-            if (auto* self = static_cast<StandaloneUpdaterExtension*>(ud); self && r) {
+            if (auto self = g_ext.acquire_callback(ud); self && r) {
                 self->handle_signature_fetched(*r);
             }
         },
-        nullptr, this, err_buf, sizeof(err_buf));
+        nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
     if (req == 0) {
         busy_ = false;
         state_ = "error";
@@ -1118,11 +1129,11 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* resp, void* ud) {
-            if (auto* self = static_cast<StandaloneUpdaterExtension*>(ud); self && resp) {
+            if (auto self = g_ext.acquire_callback(ud); self && resp) {
                 self->handle_artifact_downloaded(*resp);
             }
         },
-        nullptr, this, err_buf, sizeof(err_buf));
+        nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
     if (req == 0) {
         busy_ = false;
         state_ = "error";
@@ -1276,14 +1287,14 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
     const uint64_t req_id = platform_->repackage_and_install_update(
         kModId, spec_str.c_str(),
         [](uint64_t /*id*/, uint32_t pct, const char* stage, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
             self->progress_percent_ = 60u + (std::min<uint32_t>(pct, 100u) * 40u) / 100u;
             if (stage && stage[0]) self->last_message_ = stage;
         },
         [](uint64_t /*id*/, int32_t ok, const char* out_path, const char* msg, void* ud) {
-            auto* self = static_cast<StandaloneUpdaterExtension*>(ud);
+            auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
             self->busy_ = false;
@@ -1292,7 +1303,7 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
             self->state_ = ok ? "completed" : "error";
             if (ok) self->progress_percent_ = 100;
         },
-        this);
+g_ext.callback_token());
 
     if (req_id == 0) {
         busy_ = false;
@@ -1333,6 +1344,7 @@ ARK_EXT_EXPORT uint32_t ark_mod_min_api_version(void) {
 }
 
 ARK_EXT_EXPORT bool ark_mod_init(const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** out_meta) {
+    if (ark_updater_ext::g_owned_extension) return false;
     static const ArkModMetadata kMeta{
         "ark.updater",
         "Ark Community Self-Updater",
@@ -1340,14 +1352,14 @@ ARK_EXT_EXPORT bool ark_mod_init(const ArkModContext* ctx, const ArkHostAPI* hos
         ARK_CAP_PLATFORM_UI | ARK_CAP_NET_ROUTE | ARK_CAP_FILE_IMPORT,
         -90,
     };
-    static ark_updater_ext::StandaloneUpdaterExtension s_instance;
-    if (!s_instance.initialize(ctx, host)) return false;
+    auto extension = std::make_unique<ark_updater_ext::StandaloneUpdaterExtension>();
+    if (!extension->initialize(ctx, host)) return false;
+    ark_updater_ext::g_owned_extension = std::move(extension);
     if (out_meta) *out_meta = &kMeta;
     return true;
 }
 
 ARK_EXT_EXPORT void ark_mod_shutdown(void) {
-    if (auto* ext = ark_updater_ext::active_extension()) {
-        ext->shutdown();
-    }
+    ark_updater_ext::g_ext.close_and_wait();
+    ark_updater_ext::g_owned_extension.reset();
 }

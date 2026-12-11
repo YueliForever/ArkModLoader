@@ -86,7 +86,8 @@ public:
                           void** vtable_slot_addr,
                           void* detour_fn,
                           int32_t priority,
-                          ArkHookResult* out_result);
+                          ArkHookResult* out_result,
+                          std::atomic<void* const*>* publish_next_slot = nullptr);
 
     /**
      * Chains a signature-verified inline hook owned by `owner_mod_id`.
@@ -100,12 +101,13 @@ public:
                               const uint8_t* expected_16_bytes,
                               void* detour_fn,
                               int32_t priority,
-                              ArkHookResult* out_result);
+                              ArkHookResult* out_result,
+                              std::atomic<void* const*>* publish_next_slot = nullptr);
 
     /**
      * Same as `hook_inline_verified`, but also permitted in CrashGuard Safe Mode when
      * `safe_mode_essential_inline_enabled_` is active (e.g. FMOD VFS audio redirection
-     * for stripped-asset APKs do not crash-loop in Safe Mode).
+     * for stripped-asset APKs so they do not crash-loop in Safe Mode).
      */
     bool hook_inline_essential(std::string_view owner_mod_id,
                                uintptr_t rva_or_addr,
@@ -113,7 +115,8 @@ public:
                                const uint8_t* expected_16_bytes,
                                void* detour_fn,
                                int32_t priority,
-                               ArkHookResult* out_result);
+                               ArkHookResult* out_result,
+                               std::atomic<void* const*>* publish_next_slot = nullptr);
 
     /**
      * Resolves a named internal binding using the active profile and pristine prologue.
@@ -127,7 +130,8 @@ public:
                               const VerifiedEntry& entry,
                               void* detour_fn,
                               int32_t priority,
-                              ArkHookResult* out_result);
+                              ArkHookResult* out_result,
+                              std::atomic<void* const*>* publish_next_slot = nullptr);
 
     /**
      * Reads `len` bytes starting at `target_addr`, transparently substituting cached pristine
@@ -196,7 +200,8 @@ private:
                                    void* detour_fn,
                                    int32_t priority,
                                    bool allow_in_safe_mode,
-                                   ArkHookResult* out_result);
+                                   ArkHookResult* out_result,
+                                   std::atomic<void* const*>* publish_next_slot);
     bool read_host_or_live_bytes(uintptr_t addr, uint8_t* out_buf, size_t len) const;
     void rewire_vtable_chain_locked(VTableChain& chain);
     void rewire_inline_chain_locked(InlineChain& chain);

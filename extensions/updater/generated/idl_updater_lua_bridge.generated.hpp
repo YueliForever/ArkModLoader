@@ -404,7 +404,7 @@ inline std::string owner_or_unknown(const char* caller_mod_id) {
 static bool lua_updater_status(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->status_snapshot();
@@ -415,7 +415,7 @@ static bool lua_updater_status(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_updater_configure(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -432,7 +432,7 @@ static bool lua_updater_configure(ArkLuaCallContext* call, const char* caller_mo
 static bool lua_updater_configure_android_signing(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const std::string_view arg1 = idl_bridge::opt_string_arg(args, argc, 0, "");
@@ -448,7 +448,7 @@ static bool lua_updater_configure_android_signing(ArkLuaCallContext* call, const
 static bool lua_updater_check(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string error;
@@ -460,7 +460,7 @@ static bool lua_updater_check(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_updater_verify_manifest(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     std::string_view arg1;
@@ -476,7 +476,7 @@ static bool lua_updater_verify_manifest(ArkLuaCallContext* call, const char* cal
 static bool lua_updater_apply(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const bool arg1 = idl_bridge::arg_to_bool(args, argc, 0, false);
@@ -489,7 +489,7 @@ static bool lua_updater_apply(ArkLuaCallContext* call, const char* caller_mod,
 static bool lua_updater_cleanup(ArkLuaCallContext* call, const char* caller_mod,
                        const ArkValue* args, size_t argc, void* ud) {
     (void)call; (void)caller_mod; (void)args; (void)argc; (void)ud;
-    auto* ext = active_extension();
+    auto ext = active_extension();
     if (!ext || !ext->lua_bridge()) return false;
     const ArkHostLuaBridgeAPI* lua = ext->lua_bridge();
     const auto value = ext->cleanup_temp_packages();

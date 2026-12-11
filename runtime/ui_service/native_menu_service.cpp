@@ -310,12 +310,11 @@ bool NativeMenuService::install(const core::IBinaryImage& image, core::NativeHoo
             return false;
         }
         ArkHookResult res{};
-        if (!registry.hook_inline_verified("ark:native_menu", entry, lease.fn_ptr(), prio, &res)) {
+        if (!registry.hook_inline_verified("ark:native_menu", entry, lease.fn_ptr(), prio, &res, lease.next_slot_sink())) {
             lease.release();
             log(ARK_LOG_WARN, "Failed to chain hook " + std::string(entry.name));
             return false;
         }
-        lease.bind_next(res.next_fn_slot);
         hook_handles_.push_back(res.handle);
         return true;
     };

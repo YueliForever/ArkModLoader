@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "ark_api.h"
+#include "ark_extension_lifetime.hpp"
 #include "ark_host_lua_bridge_api.h"
 #include "ark_net_api.h"
 #include "ark_platform_bridge_api.h"
@@ -57,7 +58,6 @@ public:
 
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return ctx_; }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return lua_bridge_; }
-    [[nodiscard]] const ArkUpdaterAPI* c_api() const noexcept { return &api_; }
 
     [[nodiscard]] ArkUpdaterStatus status_snapshot() const;
     bool configure(std::string_view manifest_url, std::string_view pubkey_hex,
@@ -101,7 +101,6 @@ private:
 
     bool api_exported_ = false;
     bool lua_registered_ = false;
-    ArkUpdaterAPI api_{};
 
     mutable std::mutex mutex_;
     std::filesystem::path data_dir_;
@@ -135,7 +134,7 @@ private:
     bool allow_downgrade_active_ = false;
 };
 
-StandaloneUpdaterExtension* active_extension() noexcept;
+ark::sdk::ExtensionCallGate<StandaloneUpdaterExtension>::Lease active_extension() noexcept;
 bool register_updater_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 void unregister_updater_lua_namespace(const ArkModContext* ctx, const ArkHostLuaBridgeAPI* lua);
 

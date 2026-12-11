@@ -67,7 +67,7 @@ bool open_packaged_dylib_exports(const std::string& dylib_name,
                                  ArkModApiVersionFn& out_version,
                                  ArkModInitFn& out_init,
                                  ArkModShutdownFn& out_shutdown,
-                                 std::string& error) {
+                                 std::string& error, int extra_flags = 0) {
     out_lib = nullptr;
     out_version = nullptr;
     out_init = nullptr;
@@ -82,11 +82,11 @@ bool open_packaged_dylib_exports(const std::string& dylib_name,
     // Frameworks/ directory (resolved via @rpath/ or privateFrameworksPath).
     void* lib = nullptr;
     const std::string rpath_spec = "@rpath/" + dylib_name;
-    lib = dlopen(rpath_spec.c_str(), RTLD_NOW | RTLD_LOCAL);
+    lib = dlopen(rpath_spec.c_str(), RTLD_NOW | RTLD_LOCAL | extra_flags);
     if (!lib) {
         const std::string bundled = resolve_bundled_frameworks_path(dylib_name);
         if (!bundled.empty()) {
-            lib = dlopen(bundled.c_str(), RTLD_NOW | RTLD_LOCAL);
+            lib = dlopen(bundled.c_str(), RTLD_NOW | RTLD_LOCAL | extra_flags);
         }
     }
     if (!lib) {
@@ -130,7 +130,9 @@ bool open_first_party_extension_ios(const core::ModManifest& manifest,
     const std::string entry = manifest.effective_native_entry();
     const std::string dylib_name = normalize_dylib_name(entry.empty() ? manifest.entry_script : entry);
     void* lib = nullptr;
-    if (!open_packaged_dylib_exports(dylib_name, lib, out.min_api_version, out.init, out.shutdown, error)) {
+    // Native call sites can already have read a detour address when it is removed.
+    if (!open_packaged_dylib_exports(dylib_name, lib, out.min_api_version, out.init, out.shutdown, error,
+                                     RTLD_NODELETE)) {
         return false;
     }
     out.close_library = [lib]() { dlclose(lib); };

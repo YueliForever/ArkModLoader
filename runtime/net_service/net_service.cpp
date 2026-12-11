@@ -1757,7 +1757,7 @@ bool NetService::install_native_observer(const core::IBinaryImage& image,
     if (!registry.hook_inline_verified("ark:net_service",
                                        bindings::HttpClientSignatures::kProcessResponse,
                                        slots->process_response.fn_ptr(),
-                                       100, &res)) {
+                                       100, &res, slots->process_response.next_slot_sink())) {
         if (logger) {
             logger->log(ARK_LOG_WARN, "NetService",
                         "Failed to install chained read-only HttpClient::processResponse observer");
@@ -1767,7 +1767,6 @@ bool NetService::install_native_observer(const core::IBinaryImage& image,
 
     registry_ = &registry;
     registry_hook_handle_ = res.handle;
-    slots->process_response.bind_next(res.next_fn_slot);
     next_process_response_.store(res.next_fn_slot, std::memory_order_release);
 
     slots->send = DetourSlots::SendPool::acquire(this);
@@ -1776,9 +1775,8 @@ bool NetService::install_native_observer(const core::IBinaryImage& image,
         if (registry.hook_inline_verified("ark:net_service",
                                           bindings::HttpClientSignatures::kSend,
                                           slots->send.fn_ptr(),
-                                          kSendRouterHookPriority, &send_res)) {
+                                          kSendRouterHookPriority, &send_res, slots->send.next_slot_sink())) {
             send_registry_hook_handle_ = send_res.handle;
-            slots->send.bind_next(send_res.next_fn_slot);
             next_send_.store(send_res.next_fn_slot, std::memory_order_release);
         } else {
             slots->send.release();

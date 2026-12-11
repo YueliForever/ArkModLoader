@@ -27,7 +27,7 @@ namespace ark::core {
  *   };
  *   using MyPool = ark::core::TrampolineSlotPool<MyHookTag, Ret(Args...), 8>;
  *   auto lease = MyPool::acquire(this);
- *   // Install `lease.fn_ptr()` via NativeHookRegistry, then call `lease.bind_next(res.next_fn_slot)`.
+ *   // Pass `lease.fn_ptr()` and `lease.next_slot_sink()` to NativeHookRegistry.
  *   // On uninstall / destruction, `lease.release()` atomically detaches the slot for reuse.
  */
 template <typename Tag, typename Signature, size_t Capacity = 8>
@@ -73,9 +73,8 @@ public:
             return reinterpret_cast<void*>(fn());
         }
 
-        void bind_next(void* const* next_fn_slot) noexcept {
-            if (!valid()) return;
-            slots()[index_].next_fn_slot.store(next_fn_slot, std::memory_order_release);
+        [[nodiscard]] std::atomic<void* const*>* next_slot_sink() noexcept {
+            return valid() ? &slots()[index_].next_fn_slot : nullptr;
         }
 
         [[nodiscard]] FnPtr load_next() const noexcept {
@@ -205,9 +204,8 @@ public:
             return reinterpret_cast<void*>(fn());
         }
 
-        void bind_next(void* const* next_fn_slot) noexcept {
-            if (!valid()) return;
-            slots()[index_].next_fn_slot.store(next_fn_slot, std::memory_order_release);
+        [[nodiscard]] std::atomic<void* const*>* next_slot_sink() noexcept {
+            return valid() ? &slots()[index_].next_fn_slot : nullptr;
         }
 
         [[nodiscard]] FnPtr load_next() const noexcept {

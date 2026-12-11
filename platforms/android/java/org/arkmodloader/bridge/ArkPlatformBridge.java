@@ -541,7 +541,11 @@ public final class ArkPlatformBridge {
             cm.setPrimaryClip(ClipData.newPlainText("ArkModLoader", text));
             return "";
         });
-        new Handler(Looper.getMainLooper()).post(task);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            task.run();
+        } else if (!MAIN_HANDLER.post(task)) {
+            return "Clipboard service unavailable";
+        }
         try {
             return task.get(6, TimeUnit.SECONDS);
         } catch (Throwable t) {
