@@ -412,6 +412,27 @@ std::optional<std::set<std::string>> CatalogService::list_original_song_ids() co
     return ids;
 }
 
+std::optional<std::set<std::string>> CatalogService::list_original_pack_ids() const {
+    AssetReaderFn reader;
+    {
+        std::lock_guard lock(mutex_);
+        reader = original_reader_;
+    }
+    const auto json_text = reader ? reader("songs/packlist") : std::nullopt;
+    if (!json_text) return std::nullopt;
+    const auto root = json::parse(*json_text);
+    const auto* entries = root ? root->find("packs") : nullptr;
+    if (!entries || !entries->is_arr()) return std::nullopt;
+    std::set<std::string> ids;
+    for (const auto& entry : *entries->as_arr()) {
+        const auto* id = entry.find("id");
+        if (id && id->is_str() && !id->as_str().empty()) {
+            ids.insert(id->as_str());
+        }
+    }
+    return ids;
+}
+
 std::string CatalogService::get_chart_path(std::string_view song_id, int32_t rating_class) const {
     return "songs/" + std::string(song_id) + "/" + std::to_string(std::clamp(rating_class, 0, 4)) + ".aff";
 }

@@ -68,6 +68,7 @@ public:
     [[nodiscard]] std::optional<CatalogSong> get_song(std::string_view song_id) const override;
     [[nodiscard]] std::optional<CatalogSong> get_local_custom_song(std::string_view song_id) const override;
     [[nodiscard]] std::optional<std::set<std::string>> list_original_song_ids() const override;
+    [[nodiscard]] std::optional<std::set<std::string>> list_original_pack_ids() const override;
 
     /* Canonical asset paths honoring jacketOverride / audioOverride / bg metadata */
     [[nodiscard]] std::string get_chart_path(std::string_view song_id, int32_t rating_class) const override;

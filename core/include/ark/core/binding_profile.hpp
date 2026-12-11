@@ -45,12 +45,25 @@ struct BindingCodePatchEntry {
     bool safe_mode_required = false;
 };
 
+struct BindingNetworkEnvironment {
+    std::string official_api_origin;
+    std::string official_auth_origin;
+    std::string official_api_path_prefix;
+    std::vector<std::string> edition_tags;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return official_api_origin.empty() && official_auth_origin.empty() &&
+               official_api_path_prefix.empty() && edition_tags.empty();
+    }
+    [[nodiscard]] bool has_edition_tag(std::string_view tag) const noexcept;
+};
+
 /**
- * Runtime Binding Profile (Schemas v2 and v3).
+ * Runtime Binding Profile (Schemas v2 and v3/v3.1).
  *
- * Symbol RVAs, 16-byte prologues, and key-addressed code-patch descriptors are selected
- * by platform, architecture and Build-ID. Layouts and platform names are recorded for
- * migration and inspection.
+ * Symbol RVAs, 16-byte prologues, key-addressed code-patch descriptors, and optional
+ * version network metadata are selected by platform, architecture and Build-ID.
+ * Layouts and platform names are recorded for migration and inspection.
  */
 struct BindingProfile {
     uint32_t schema_version = 2;
@@ -59,6 +72,7 @@ struct BindingProfile {
     std::string arch;         /* e.g. "arm64-v8a", "arm64" */
     std::string build_id;     /* Full hexadecimal ELF Build-ID / Mach-O LC_UUID */
     std::string game_version; /* Optional informational version string */
+    std::optional<BindingNetworkEnvironment> network_environment;
     std::string source = "embedded"; /* "embedded", "external", "relocated", "unmatched" */
 
     std::unordered_map<std::string, BindingSymbolEntry> symbols;

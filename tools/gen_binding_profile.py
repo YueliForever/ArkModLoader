@@ -250,13 +250,17 @@ def build_baseline_profile() -> dict:
         "fmod_lib": "libfmod.so",
     }
 
-    return migrate_profile({
+    base_profile = {
         "schema_version": 2,
         "profile_id": "android-arm64-74c3213a",
         "platform": "android-arm64",
         "arch": "arm64-v8a",
         "build_id": baseline_build_id.group(1),
         "game_version": "6.x-baseline",
+    }
+    if isinstance(raw_baseline.get("network_environment"), dict):
+        base_profile["network_environment"] = raw_baseline["network_environment"]
+    base_profile.update({
         "rtti_aliases": dict(sorted(rtti_aliases.items())),
         "platform_symbols": dict(sorted(platform_symbols.items())),
         "vtable_slots": dict(sorted(vtable_slots.items())),
@@ -265,6 +269,7 @@ def build_baseline_profile() -> dict:
         "symbols": dict(sorted(symbols.items())),
         "code_patches": dict(sorted(code_patches.items())),
     })
+    return migrate_profile(base_profile)
 
 
 def render_profile_json(profile: dict) -> str:

@@ -408,7 +408,6 @@ RuntimeHostSummary RuntimeHost::summary() const {
         for (const auto& module : graph->modules) {
             if (!module.is_active()) result.set_health(module.module_id, false);
         }
-        result.set_health("story", graph->has_capability("story") || graph->has_capability("story_graph_injection"));
     }
     return result;
 }

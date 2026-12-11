@@ -312,31 +312,100 @@ bool is_official_auth_host(std::string_view host) noexcept {
     return sub == "auth" || sub.starts_with("auth-");
 }
 
+bool is_reserved_rest_endpoint_segment(std::string_view seg) noexcept {
+    static constexpr std::string_view kBusinessSegments[] = {
+        "score", "scores", "songs", "packs", "world", "friend", "friends",
+        "users", "oauth", "serve", "games", "purchase", "present", "course",
+        "aggregate", "account", "character", "multiplayer", "download",
+        "bundle", "profile", "login", "token", "health", "status", "assets",
+        "charts", "leaderboard", "ranking", "events", "items", "store",
+        "files", "media", "story", "replay", "partner", "partners", "setting",
+        "settings", "system", "client", "server", "notification", "notifications",
+    };
+    for (const auto reserved : kBusinessSegments) {
+        if (seg == reserved) return true;
+    }
+    return false;
+}
+
+std::string normalize_api_path_prefix(std::string_view prefix) {
+    while (!prefix.empty() && prefix.back() == '/') {
+        prefix.remove_suffix(1);
+    }
+    if (prefix.size() < 2u || prefix.front() != '/' || prefix.size() > 128u) {
+        return {};
+    }
+    size_t pos = 1u;
+    while (pos < prefix.size()) {
+        const size_t slash = prefix.find('/', pos);
+        const std::string_view seg = (slash == std::string_view::npos)
+                                         ? prefix.substr(pos)
+                                         : prefix.substr(pos, slash - pos);
+        if (seg.empty()) return {};
+        for (unsigned char ch : seg) {
+            const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+            if (!ok) return {};
+        }
+        if (slash == std::string_view::npos) break;
+        pos = slash + 1u;
+    }
+    return std::string(prefix);
+}
+
 // Official Arcaea API requests carry a rotating two-segment path prefix right after the host
 // (e.g. `/steeptennis/40/...` in 6.x, `/concentrateavailable/43/...` in 7.3.1c).
-// Strip `/<codename>/<digits>` when forwarding under default official API routing so community
-// servers always receive clean endpoints regardless of the game version's rotating suffix.
-std::string_view strip_official_api_version_prefix(std::string_view remainder) noexcept {
-    if (remainder.size() < 4 || remainder.front() != '/') return remainder;
+// Prefer the exact `official_api_path_prefix` from the active BindingProfile when configured.
+// Fall back to a controlled two-segment codename match (never stripping REST business routes
+// such as `/user/123/profile` or `/pack/10`) only when no prefix is pinned for the target host.
+std::string_view strip_official_api_version_prefix(std::string_view remainder,
+                                                   std::string_view configured_prefix,
+                                                   bool exact_configured_host) noexcept {
+    if (!configured_prefix.empty()) {
+        if (remainder.starts_with(configured_prefix)) {
+            if (remainder.size() == configured_prefix.size()) {
+                return {};
+            }
+            const char boundary = remainder[configured_prefix.size()];
+            if (boundary == '/' || boundary == '?' || boundary == '#') {
+                return remainder.substr(configured_prefix.size());
+            }
+        }
+        if (exact_configured_host) {
+            return remainder;
+        }
+    }
+
+    if (remainder.size() < 8u || remainder.front() != '/') return remainder;
     const size_t seg1_end = remainder.find('/', 1);
-    if (seg1_end == std::string_view::npos || seg1_end == 1) return remainder;
+    if (seg1_end == std::string_view::npos || seg1_end <= 5u) return remainder;
     const auto seg1 = remainder.substr(1, seg1_end - 1);
     for (unsigned char ch : seg1) {
-        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-                        (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
-        if (!ok) return remainder;
+        if (ch < 'a' || ch > 'z') return remainder;
     }
+    if (is_reserved_rest_endpoint_segment(seg1)) return remainder;
+
     const size_t seg2_start = seg1_end + 1;
     if (seg2_start >= remainder.size()) return remainder;
-    const size_t seg2_end = remainder.find_first_of("/?#", seg2_start);
-    const auto seg2 = (seg2_end == std::string_view::npos)
-                          ? remainder.substr(seg2_start)
-                          : remainder.substr(seg2_start, seg2_end - seg2_start);
-    if (seg2.empty() || seg2.size() > 4) return remainder;
+    const size_t seg2_end = remainder.find('/', seg2_start);
+    // Official rotating prefixes always precede an actual endpoint path (e.g. `/<codename>/<ver>/score/song`).
+    if (seg2_end == std::string_view::npos || seg2_end + 1u >= remainder.size()) return remainder;
+    const auto seg2 = remainder.substr(seg2_start, seg2_end - seg2_start);
+    if (seg2.empty() || seg2.size() > 4u || (seg2.size() > 1u && seg2.front() == '0')) return remainder;
     for (unsigned char ch : seg2) {
         if (ch < '0' || ch > '9') return remainder;
     }
-    return (seg2_end == std::string_view::npos) ? std::string_view{} : remainder.substr(seg2_end);
+    return remainder.substr(seg2_end);
+}
+
+std::optional<unsigned> parse_major_game_version(std::string_view game_version) noexcept {
+    if (game_version.empty()) return std::nullopt;
+    const size_t dot = game_version.find('.');
+    if (dot == std::string_view::npos || dot == 0) return std::nullopt;
+    unsigned major = 0;
+    const auto res = std::from_chars(game_version.data(), game_version.data() + dot, major);
+    if (res.ec != std::errc{} || res.ptr != game_version.data() + dot) return std::nullopt;
+    return major;
 }
 
 bool is_path_inside_root(const std::filesystem::path& target, const std::filesystem::path& root) {
@@ -561,9 +630,9 @@ void NetService::bind_main_thread(MainThreadDispatcher* main_thread) noexcept {
 }
 
 void NetService::set_game_version(std::string_view game_version) {
-    if (game_version.starts_with("7.") ||
-        game_version.find("831159a0") != std::string_view::npos ||
-        game_version.find("bddf7389") != std::string_view::npos) {
+    const auto major = parse_major_game_version(game_version);
+    if (!major) return;
+    if (*major >= 7u) {
         set_default_official_origins(
             std::string(CommunityServerProfile::kDefaultOfficialApiOriginV4),
             std::string(CommunityServerProfile::kDefaultOfficialAuthOriginV2));
@@ -572,6 +641,28 @@ void NetService::set_game_version(std::string_view game_version) {
             std::string(CommunityServerProfile::kDefaultOfficialApiOrigin),
             std::string(CommunityServerProfile::kDefaultOfficialAuthOrigin));
     }
+}
+
+void NetService::configure_from_binding_profile(const core::BindingProfile& profile) {
+    if (profile.network_environment && !profile.network_environment->empty()) {
+        const auto& env = *profile.network_environment;
+        if (!env.official_api_origin.empty() || !env.official_auth_origin.empty()) {
+            set_default_official_origins(env.official_api_origin, env.official_auth_origin);
+        } else if (!profile.game_version.empty()) {
+            set_game_version(profile.game_version);
+        }
+        set_official_api_path_prefix(env.official_api_path_prefix);
+        return;
+    }
+    set_official_api_path_prefix({});
+    if (!profile.game_version.empty()) {
+        set_game_version(profile.game_version);
+    }
+}
+
+void NetService::set_official_api_path_prefix(std::string path_prefix) {
+    std::lock_guard lock(mutex_);
+    official_api_path_prefix_ = normalize_api_path_prefix(path_prefix);
 }
 
 void NetService::set_default_official_origins(std::string api_origin, std::string auth_origin) {
@@ -692,21 +783,11 @@ bool NetService::configure_community_server(std::string_view owner,
     const std::string norm_from_auth =
         profile.from_auth_origin.empty() ? std::string{} : normalize_prefix(profile.from_auth_origin);
 
-    const bool use_default_api =
-        norm_from_api.empty() ||
-        norm_from_api == CommunityServerProfile::kDefaultOfficialApiOrigin ||
-        norm_from_api == CommunityServerProfile::kDefaultOfficialApiOriginV4 ||
-        norm_from_api == "https://arcapi-v3.lowiro.com/steeptennis/40";
-    const bool use_default_auth =
-        norm_from_auth.empty() ||
-        norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOrigin ||
-        norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOriginV2;
-
-    if (!use_default_api && !is_valid_base_url(profile.from_api_origin)) {
+    if (!norm_from_api.empty() && !is_valid_base_url(profile.from_api_origin)) {
         error = "community from_api_origin must be a valid URL prefix";
         return false;
     }
-    if (!use_default_auth && !is_valid_base_url(profile.from_auth_origin)) {
+    if (!norm_from_auth.empty() && !is_valid_base_url(profile.from_auth_origin)) {
         error = "community from_auth_origin must be a valid URL prefix";
         return false;
     }
@@ -736,6 +817,18 @@ bool NetService::configure_community_server(std::string_view owner,
             error = "community profile is locked by its current owner";
             return false;
         }
+        const bool use_default_api =
+            norm_from_api.empty() ||
+            norm_from_api == default_official_api_origin_ ||
+            norm_from_api == CommunityServerProfile::kDefaultOfficialApiOrigin ||
+            norm_from_api == CommunityServerProfile::kDefaultOfficialApiOriginV4 ||
+            (!official_api_path_prefix_.empty() &&
+             norm_from_api == default_official_api_origin_ + official_api_path_prefix_);
+        const bool use_default_auth =
+            norm_from_auth.empty() ||
+            norm_from_auth == default_official_auth_origin_ ||
+            norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOrigin ||
+            norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOriginV2;
         if (activate && lock_mode) {
             community_mode_locked_ = true;
             community_mode_lock_owner_ = std::string(owner);
@@ -1324,9 +1417,14 @@ std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view ra
     }
     if (best) {
         std::string_view remainder = raw_url.substr(best->from_prefix.size());
-        if (best->owner == kCommunityRouteOwner && community_uses_default_api_ &&
-            is_official_api_host(extract_host_lowercase(best->from_prefix))) {
-            remainder = strip_official_api_version_prefix(remainder);
+        if (best->owner == kCommunityRouteOwner && community_uses_default_api_) {
+            const std::string route_host = extract_host_lowercase(best->from_prefix);
+            if (is_official_api_host(route_host)) {
+                const bool exact_host =
+                    route_host == extract_host_lowercase(default_official_api_origin_);
+                remainder = strip_official_api_version_prefix(
+                    remainder, official_api_path_prefix_, exact_host);
+            }
         }
         std::string rewritten = best->to_prefix;
         rewritten.append(remainder);
@@ -1357,8 +1455,10 @@ std::optional<std::string> NetService::rewrite_url_if_routed(std::string_view ra
     }
     if (community_uses_default_api_ && !community_profile_->api_origin.empty() &&
         is_official_api_host(host)) {
+        const bool exact_host = host == extract_host_lowercase(default_official_api_origin_);
         std::string rewritten = community_profile_->api_origin;
-        rewritten.append(strip_official_api_version_prefix(remainder));
+        rewritten.append(strip_official_api_version_prefix(
+            remainder, official_api_path_prefix_, exact_host));
         return rewritten;
     }
 

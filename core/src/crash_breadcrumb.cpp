@@ -16,12 +16,25 @@ namespace ark::core {
 
 namespace {
 
+static_assert(std::atomic<uint64_t>::is_always_lock_free,
+              "CrashBreadcrumb requires lock-free 64-bit atomics for async-signal safety");
+static_assert(std::atomic<uint32_t>::is_always_lock_free,
+              "CrashBreadcrumb requires lock-free 32-bit atomics for async-signal safety");
+
+enum LeaseState : uint32_t {
+    kLeaseFree      = 0u,
+    kLeaseAcquiring = 1u,
+    kLeaseActive    = 2u,
+    kLeaseIdle      = 3u,
+};
+
 struct BreadcrumbFrame {
     char mod_id[CrashBreadcrumb::kModIdCapacity]{};
     char phase[CrashBreadcrumb::kPhaseCapacity]{};
 };
 
 struct ThreadBreadcrumbSlot {
+    std::atomic<uint32_t> lease_state{kLeaseFree};
     std::atomic<uint64_t> thread_id{0};
     std::atomic<uint32_t> depth{0};
     std::atomic<uint32_t> overflow_depth{0};
@@ -60,10 +73,11 @@ void copy_sanitized(char* dst, size_t cap, std::string_view src) noexcept {
     dst[n] = '\0';
 }
 
-ThreadBreadcrumbSlot* find_thread_slot(uint64_t tid) noexcept {
+ThreadBreadcrumbSlot* find_active_thread_slot(uint64_t tid) noexcept {
     auto& slots = registry().slots;
     for (auto& slot : slots) {
-        if (slot.thread_id.load(std::memory_order_acquire) == tid) {
+        if (slot.lease_state.load(std::memory_order_acquire) == kLeaseActive &&
+            slot.thread_id.load(std::memory_order_acquire) == tid) {
             return &slot;
         }
     }
@@ -71,29 +85,42 @@ ThreadBreadcrumbSlot* find_thread_slot(uint64_t tid) noexcept {
 }
 
 ThreadBreadcrumbSlot* acquire_thread_slot(uint64_t tid) noexcept {
-    if (auto* existing = find_thread_slot(tid)) {
-        return existing;
-    }
     auto& slots = registry().slots;
-    // Pass 1: claim an unused slot (thread_id == 0)
+    // Fast path 1: nested push on a slot already actively owned by this thread.
+    if (auto* active = find_active_thread_slot(tid)) {
+        return active;
+    }
+    // Fast path 2: re-acquire an Idle slot still tagged with this thread's ID via atomic CAS.
     for (auto& slot : slots) {
-        uint64_t expected = 0;
-        if (slot.thread_id.compare_exchange_strong(
-                expected, tid, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        if (slot.thread_id.load(std::memory_order_acquire) != tid) continue;
+        uint32_t expected = kLeaseIdle;
+        if (slot.lease_state.compare_exchange_strong(
+                expected, kLeaseAcquiring, std::memory_order_acq_rel, std::memory_order_relaxed)) {
             slot.depth.store(0, std::memory_order_relaxed);
             slot.overflow_depth.store(0, std::memory_order_relaxed);
+            slot.thread_id.store(tid, std::memory_order_release);
             return &slot;
         }
     }
-    // Pass 2: reclaim an idle slot (depth == 0)
+    // Pass 1: claim an unused Free slot (Free -> Acquiring).
     for (auto& slot : slots) {
-        if (slot.depth.load(std::memory_order_acquire) != 0) continue;
-        uint64_t prev = slot.thread_id.load(std::memory_order_acquire);
-        if (slot.depth.load(std::memory_order_acquire) != 0) continue;
-        if (slot.thread_id.compare_exchange_strong(
-                prev, tid, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        uint32_t expected = kLeaseFree;
+        if (slot.lease_state.compare_exchange_strong(
+                expected, kLeaseAcquiring, std::memory_order_acq_rel, std::memory_order_relaxed)) {
             slot.depth.store(0, std::memory_order_relaxed);
             slot.overflow_depth.store(0, std::memory_order_relaxed);
+            slot.thread_id.store(tid, std::memory_order_release);
+            return &slot;
+        }
+    }
+    // Pass 2: reclaim an Idle slot (Idle -> Acquiring) atomically before rewriting thread_id.
+    for (auto& slot : slots) {
+        uint32_t expected = kLeaseIdle;
+        if (slot.lease_state.compare_exchange_strong(
+                expected, kLeaseAcquiring, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+            slot.depth.store(0, std::memory_order_relaxed);
+            slot.overflow_depth.store(0, std::memory_order_relaxed);
+            slot.thread_id.store(tid, std::memory_order_release);
             return &slot;
         }
     }
@@ -174,11 +201,14 @@ void CrashBreadcrumb::push(std::string_view mod_id, std::string_view phase) noex
     copy_sanitized(slot->frames[d].phase, kPhaseCapacity, phase.empty() ? "unknown" : phase);
     std::atomic_signal_fence(std::memory_order_release);
     slot->depth.store(d + 1u, std::memory_order_release);
+    if (d == 0u) {
+        slot->lease_state.store(kLeaseActive, std::memory_order_release);
+    }
 }
 
 void CrashBreadcrumb::pop() noexcept {
     const uint64_t tid = current_thread_key();
-    ThreadBreadcrumbSlot* slot = find_thread_slot(tid);
+    ThreadBreadcrumbSlot* slot = find_active_thread_slot(tid);
     if (!slot) return;
 
     const uint32_t overflow = slot->overflow_depth.load(std::memory_order_relaxed);
@@ -188,29 +218,39 @@ void CrashBreadcrumb::pop() noexcept {
     }
 
     const uint32_t d = slot->depth.load(std::memory_order_relaxed);
-    if (d > 0) {
+    if (d > 1u) {
         std::atomic_signal_fence(std::memory_order_release);
         slot->depth.store(d - 1u, std::memory_order_release);
+    } else {
+        std::atomic_signal_fence(std::memory_order_release);
+        slot->depth.store(0u, std::memory_order_release);
+        slot->lease_state.store(kLeaseIdle, std::memory_order_release);
     }
 }
 
 CrashBreadcrumb::Snapshot CrashBreadcrumb::current_thread_snapshot() noexcept {
     Snapshot snap{};
     const uint64_t tid = current_thread_key();
-    const ThreadBreadcrumbSlot* slot = find_thread_slot(tid);
-    if (!slot) return snap;
+    const auto& slots = registry().slots;
+    for (const auto& slot : slots) {
+        // Load depth with acquire first so any slot being reclaimed by another thread
+        // (thread_id stored with release before depth=1) cannot misattribute stale tid.
+        const uint32_t d = slot.depth.load(std::memory_order_acquire);
+        if (d == 0u || d > kMaxDepth) continue;
+        const uint32_t state = slot.lease_state.load(std::memory_order_acquire);
+        if (state != kLeaseActive && state != kLeaseAcquiring) continue;
+        if (slot.thread_id.load(std::memory_order_acquire) != tid) continue;
+        std::atomic_signal_fence(std::memory_order_acquire);
 
-    const uint32_t d = slot->depth.load(std::memory_order_acquire);
-    std::atomic_signal_fence(std::memory_order_acquire);
-    if (d == 0 || d > kMaxDepth) return snap;
-
-    const BreadcrumbFrame& top = slot->frames[d - 1u];
-    snap.valid = (top.mod_id[0] != '\0');
-    snap.depth = d;
-    std::memcpy(snap.mod_id, top.mod_id, kModIdCapacity);
-    snap.mod_id[kModIdCapacity - 1] = '\0';
-    std::memcpy(snap.phase, top.phase, kPhaseCapacity);
-    snap.phase[kPhaseCapacity - 1] = '\0';
+        const BreadcrumbFrame& top = slot.frames[d - 1u];
+        snap.valid = (top.mod_id[0] != '\0');
+        snap.depth = d;
+        std::memcpy(snap.mod_id, top.mod_id, kModIdCapacity);
+        snap.mod_id[kModIdCapacity - 1] = '\0';
+        std::memcpy(snap.phase, top.phase, kPhaseCapacity);
+        snap.phase[kPhaseCapacity - 1] = '\0';
+        return snap;
+    }
     return snap;
 }
 
@@ -245,6 +285,7 @@ void CrashBreadcrumb::reset_for_testing() noexcept {
             frame.mod_id[0] = '\0';
             frame.phase[0] = '\0';
         }
+        slot.lease_state.store(kLeaseFree, std::memory_order_release);
     }
 }
 

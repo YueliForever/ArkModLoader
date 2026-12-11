@@ -171,7 +171,122 @@ std::optional<BindingRelocationHint> read_relocation_hint(const json::JsonVal& v
     return hint;
 }
 
+bool is_valid_https_origin(std::string_view origin) noexcept {
+    if (!origin.starts_with("https://") || origin.size() <= 8u || origin.size() > 256u) return false;
+    const std::string_view authority = origin.substr(8u);
+    const size_t colon = authority.find(':');
+    const std::string_view host = (colon == std::string_view::npos) ? authority : authority.substr(0, colon);
+    if (host.empty() || host.front() == '.' || host.back() == '.' || host.find("..") != std::string_view::npos) {
+        return false;
+    }
+    for (unsigned char ch : host) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                        (ch >= '0' && ch <= '9') || ch == '.' || ch == '-';
+        if (!ok) return false;
+    }
+    if (colon != std::string_view::npos) {
+        const std::string_view port = authority.substr(colon + 1u);
+        if (port.empty() || port.size() > 5u) return false;
+        unsigned port_num = 0;
+        const auto res = std::from_chars(port.data(), port.data() + port.size(), port_num);
+        if (res.ec != std::errc{} || res.ptr != port.data() + port.size() || port_num == 0 || port_num > 65535u) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_valid_api_path_prefix(std::string_view prefix) noexcept {
+    if (prefix.size() < 2u || prefix.size() > 128u || prefix.front() != '/' || prefix.back() == '/') return false;
+    size_t pos = 1u;
+    while (pos < prefix.size()) {
+        const size_t next = prefix.find('/', pos);
+        const std::string_view seg = (next == std::string_view::npos)
+                                         ? prefix.substr(pos)
+                                         : prefix.substr(pos, next - pos);
+        if (seg.empty()) return false;
+        for (unsigned char ch : seg) {
+            const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+            if (!ok) return false;
+        }
+        if (next == std::string_view::npos) break;
+        pos = next + 1u;
+    }
+    return true;
+}
+
+bool is_valid_edition_tag(std::string_view tag) noexcept {
+    if (tag.empty() || tag.size() > 64u) return false;
+    const unsigned char first = static_cast<unsigned char>(tag.front());
+    if (!((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9'))) return false;
+    for (unsigned char ch : tag) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+                        ch == '.' || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+bool read_network_environment(const json::JsonVal& value,
+                              BindingNetworkEnvironment& out,
+                              std::string* out_error) {
+    if (!value.is_obj()) {
+        if (out_error) *out_error = "Field 'network_environment' must be an object";
+        return false;
+    }
+    for (const auto& [k, v] : std::get<json::JsonObject>(value.v)) {
+        if (k == "official_api_origin") {
+            if (!v.is_str() || !is_valid_https_origin(std::get<std::string>(v.v))) {
+                if (out_error) *out_error = "Invalid network_environment.official_api_origin";
+                return false;
+            }
+            out.official_api_origin = std::get<std::string>(v.v);
+        } else if (k == "official_auth_origin") {
+            if (!v.is_str() || !is_valid_https_origin(std::get<std::string>(v.v))) {
+                if (out_error) *out_error = "Invalid network_environment.official_auth_origin";
+                return false;
+            }
+            out.official_auth_origin = std::get<std::string>(v.v);
+        } else if (k == "official_api_path_prefix") {
+            if (!v.is_str() || !is_valid_api_path_prefix(std::get<std::string>(v.v))) {
+                if (out_error) *out_error = "Invalid network_environment.official_api_path_prefix";
+                return false;
+            }
+            out.official_api_path_prefix = std::get<std::string>(v.v);
+        } else if (k == "edition_tags") {
+            if (!v.is_arr()) {
+                if (out_error) *out_error = "Field 'network_environment.edition_tags' must be an array";
+                return false;
+            }
+            const auto& arr = std::get<json::JsonArray>(v.v);
+            if (arr.size() > 32u) {
+                if (out_error) *out_error = "Too many entries in network_environment.edition_tags";
+                return false;
+            }
+            out.edition_tags.clear();
+            out.edition_tags.reserve(arr.size());
+            for (const auto& item : arr) {
+                if (!item.is_str() || !is_valid_edition_tag(std::get<std::string>(item.v))) {
+                    if (out_error) *out_error = "Invalid tag in network_environment.edition_tags";
+                    return false;
+                }
+                out.edition_tags.push_back(std::get<std::string>(item.v));
+            }
+        } else {
+            if (out_error) *out_error = "Unexpected field in network_environment: '" + k + "'";
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
+
+bool BindingNetworkEnvironment::has_edition_tag(std::string_view tag) const noexcept {
+    return std::any_of(edition_tags.begin(), edition_tags.end(),
+                       [tag](const std::string& entry) { return entry == tag; });
+}
 
 bool BindingProfile::matches_target(std::string_view target_platform,
                                     std::string_view target_arch,
@@ -261,6 +376,15 @@ std::optional<BindingProfile> BindingProfile::parse_json(std::string_view json_t
     }
     if (p.profile_id.empty()) {
         p.profile_id = p.platform + "-" + p.build_id.substr(0, 8);
+    }
+    if (const auto* net_env = root.find("network_environment")) {
+        BindingNetworkEnvironment parsed_env;
+        if (!read_network_environment(*net_env, parsed_env, out_error)) {
+            return std::nullopt;
+        }
+        if (!parsed_env.empty()) {
+            p.network_environment = std::move(parsed_env);
+        }
     }
 
     const auto* symbols = root.find("symbols");
@@ -450,6 +574,27 @@ std::string BindingProfile::to_json(bool review_required) const {
     if (review_required) root.emplace_back("review_required", json::JsonVal{true});
     if (!game_version.empty()) {
         root.emplace_back("game_version", json::JsonVal{game_version});
+    }
+    if (network_environment && !network_environment->empty()) {
+        json::JsonObject net_obj;
+        if (!network_environment->official_api_origin.empty()) {
+            net_obj.emplace_back("official_api_origin", json::JsonVal{network_environment->official_api_origin});
+        }
+        if (!network_environment->official_auth_origin.empty()) {
+            net_obj.emplace_back("official_auth_origin", json::JsonVal{network_environment->official_auth_origin});
+        }
+        if (!network_environment->official_api_path_prefix.empty()) {
+            net_obj.emplace_back("official_api_path_prefix", json::JsonVal{network_environment->official_api_path_prefix});
+        }
+        if (!network_environment->edition_tags.empty()) {
+            json::JsonArray tags;
+            tags.reserve(network_environment->edition_tags.size());
+            for (const auto& tag : network_environment->edition_tags) {
+                tags.emplace_back(json::JsonVal{tag});
+            }
+            net_obj.emplace_back("edition_tags", json::JsonVal{std::move(tags)});
+        }
+        root.emplace_back("network_environment", json::JsonVal{std::move(net_obj)});
     }
 
     auto emit_str_map = [&](const char* key, const std::unordered_map<std::string, std::string>& m) {
@@ -821,6 +966,28 @@ ProfileLoadResult BindingProfileLoader::load_for_target(std::string_view platfor
             }
             for (const auto& [name, symbol] : match->platform_symbols) {
                 parsed->platform_symbols.try_emplace(name, symbol);
+            }
+            if (match->network_environment) {
+                if (!parsed->network_environment) {
+                    parsed->network_environment = match->network_environment;
+                } else {
+                    if (parsed->network_environment->official_api_origin.empty()) {
+                        parsed->network_environment->official_api_origin =
+                            match->network_environment->official_api_origin;
+                    }
+                    if (parsed->network_environment->official_auth_origin.empty()) {
+                        parsed->network_environment->official_auth_origin =
+                            match->network_environment->official_auth_origin;
+                    }
+                    if (parsed->network_environment->official_api_path_prefix.empty()) {
+                        parsed->network_environment->official_api_path_prefix =
+                            match->network_environment->official_api_path_prefix;
+                    }
+                    if (parsed->network_environment->edition_tags.empty()) {
+                        parsed->network_environment->edition_tags =
+                            match->network_environment->edition_tags;
+                    }
+                }
             }
         }
         parsed->source = std::string(source_tag);

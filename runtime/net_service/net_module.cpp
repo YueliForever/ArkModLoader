@@ -22,10 +22,10 @@ public:
             ctx.base_files_dir + "/net_endpoints.cfg",
             std::move(ctx.http_transport),
             ctx.main_thread);
-        if (ctx.summary && !ctx.summary->binding_profile_id.empty()) {
-            net_service_->set_game_version(ctx.summary->binding_profile_id);
-        } else if (!ctx.build_id.empty()) {
-            net_service_->set_game_version(ctx.build_id);
+        if (ctx.image) {
+            if (const auto profile = ctx.image->binding_profile()) {
+                net_service_->configure_from_binding_profile(*profile);
+            }
         }
         if (!ctx.base_files_dir.empty()) {
             std::vector<std::string> roots{

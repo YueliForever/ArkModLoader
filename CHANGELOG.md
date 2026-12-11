@@ -6,7 +6,14 @@
 
 ---
 
-## [2.7.3-beta] — 开发中
+## [2.7.4-beta]
+
+- `BindingProfile` Schema v3.1 新增可选 `network_environment` 元数据（官方 API/Auth 源、精确路径前缀与版本标签），同步写入 5 份内置绑定档案。`NetService` 直接消费激活档案并支持未来 `8.x+` 版本，移除 Build-ID 与固定路径硬编码及无差别 `/词/数字` 截断。
+- `LiveCatalogService` 移除 25 项硬编码官方曲包表，改为通过 `CatalogService::list_original_pack_ids()` 从原包 `songs/packlist` 动态提取官方曲包保护集（保留 `base`/`single`/`favorite` 兜底种子）；移除 `RuntimeHost::summary()` 中的 `"story"` 专项硬编码。
+- 加固 Android 与 iOS HAL：Android 虚表写回改为原子写并按 `/proc/self/maps` 原始权限仅对 RELRO 恢复只读，支持多 ELF xOM 安全文件读、`read_mapped_text = q.rx_readable` 及多 Note 遍历；iOS 补齐 `extract_macho_uuid` 的 `sizeofcmds` 边界检查与 `__ARK_TEXT`/`__ARK_DATA` 权限区间校验；双端补齐动态 Hook 冲突拦截、`change.expected` 指令核对与回写失败时跳板页保全。
+- `CrashBreadcrumb` 引入 `lease_state` 四态原子租约与无锁静态断言，消除高并发下空闲槽抢占导致的崩溃归因串味。
+
+## [2.7.3-beta]
 
 - Lua 宿主调用共享指令预算，限制协程、回收器和字符串模式的资源开销。Wasm 按批量内存操作大小计费，并限制模块累计局部变量数。
 - 内置管理器从编译进加载器的清单和脚本启动。用户目录中与管理器或第一方扩展同名的 Mod 会收到 `ReservedIdConflict`。VFS 使用独立的系统字体作用域，Mod 按逆依赖顺序卸载。

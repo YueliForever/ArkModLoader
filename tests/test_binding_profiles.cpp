@@ -174,6 +174,10 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(full_res.profile->platform_symbol("audio_provider_lib", "") == "libfmodProvider.so");
         ARK_CHECK(full_res.profile->find_symbol(ark::bindings::HttpClientSignatures::kSend.name) != nullptr);
         ARK_CHECK(full_res.profile->vtable_slot("GameplaySeams.GameSceneFinishSlot", 0) == 168);
+        ARK_CHECK(full_res.profile->network_environment.has_value());
+        ARK_CHECK(full_res.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
+        ARK_CHECK(full_res.profile->network_environment->official_auth_origin == "https://auth.lowiro.com");
+        ARK_CHECK(full_res.profile->network_environment->official_api_path_prefix == "/steeptennis/40");
 
         ARK_CHECK(!BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", "74c3213a").exact_build_match);
         ARK_CHECK(!BindingProfileLoader::load_for_target(
@@ -181,7 +185,7 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(!BindingProfileLoader::load_for_target(
             "ios-arm64", "arm64-v8a", ark::bindings::kAndroidArm64BaselineBuildId).exact_build_match);
 
-        // JSON serialize -> parse round-trip preserves counts and lookup values
+        // JSON serialize -> parse round-trip preserves counts, lookup values, and Schema v3.1 network_environment
         const std::string dumped = full_res.profile->to_json();
         std::string parse_err;
         const auto reparsed = BindingProfile::parse_json(dumped, &parse_err);
@@ -190,6 +194,18 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(reparsed->vtable_slots.size() == full_res.profile->vtable_slots.size());
         ARK_CHECK(reparsed->struct_offsets.size() == full_res.profile->struct_offsets.size());
         ARK_CHECK(reparsed->rtti_aliases == full_res.profile->rtti_aliases);
+        ARK_CHECK(reparsed->network_environment.has_value());
+        ARK_CHECK(reparsed->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
+        ARK_CHECK(reparsed->network_environment->official_api_path_prefix == "/steeptennis/40");
+
+        // Reject malformed network_environment metadata
+        const std::string net_base = R"({"schema_version":2,"platform":"android-arm64","arch":"arm64-v8a","build_id":")" +
+            std::string(ark::bindings::kAndroidArm64BaselineBuildId) + R"(","symbols":{},"network_environment":)";
+        ARK_CHECK(!BindingProfile::parse_json(net_base + R"({"official_api_origin":"http://arcapi-v4.lowiro.com"}})"));
+        ARK_CHECK(!BindingProfile::parse_json(net_base + R"({"official_api_path_prefix":"concentrateavailable/43"}})"));
+        ARK_CHECK(!BindingProfile::parse_json(net_base + R"({"official_api_path_prefix":"/a/../b"}})"));
+        ARK_CHECK(!BindingProfile::parse_json(net_base + R"({"unknown_key":"x"}})"));
+        ARK_CHECK(!BindingProfile::parse_json(net_base + R"({"edition_tags":["Bad Tag!"]}})"));
 
         // Unmatched Build-ID degrades cleanly instead of crashing
         const auto miss = BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", "00000000ffffffff");
@@ -228,6 +244,13 @@ void test_runtime_binding_profile_loader() {
             ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterUncappedOffset", 9999) == 201);
             ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterAbilityOffset", 9999) == 208);
             ARK_CHECK(res.profile->struct_offset("CommunityMode.CharacterCanUncapOffset", 9999) == 280);
+            ARK_CHECK(res.profile->network_environment.has_value());
+            ARK_CHECK(res.profile->network_environment->official_api_origin == "https://arcapi-v4.lowiro.com");
+            ARK_CHECK(res.profile->network_environment->official_auth_origin == "https://auth-v2.lowiro.com");
+            ARK_CHECK(res.profile->network_environment->official_api_path_prefix == "/concentrateavailable/43");
+            if (std::string_view(exp.profile_id) == "android-arm64-bddf7389") {
+                ARK_CHECK(res.profile->network_environment->has_edition_tag("china_content_bundle"));
+            }
         }
     }
 

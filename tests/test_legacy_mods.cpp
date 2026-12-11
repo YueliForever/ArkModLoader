@@ -18,6 +18,7 @@
 #include "chart_pipeline/chart_compilation_service.hpp"
 #include "chart_service/aff_carrier_lowering.hpp"
 #include "chart_service/aff_document.hpp"
+#include "chart_service/catalog_service.hpp"
 #include "chart_service/live_catalog_json.hpp"
 #include "chart_service/live_catalog_service.hpp"
 #include "cocos312/game_string.hpp"
@@ -888,8 +889,15 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
     // 2. Large-Library Scalability: 2,500 custom songs via batched LiveCatalogService (10 swaps) + 1-swap unregister
     {
         ark::core::VirtualFileSystem vfs;
+        CatalogService catalog;
+        catalog.set_original_asset_reader([](std::string_view path) -> std::optional<std::string> {
+            if (path == "songs/packlist") {
+                return std::string(R"({"packs":[{"id":"core"},{"id":"extend_2"},{"id":"eden"},{"id":"lasting"}]})");
+            }
+            return std::nullopt;
+        });
         OnlineSyncIsolator isolator;
-        LiveCatalogService live_cat(&vfs, nullptr, nullptr, &isolator);
+        LiveCatalogService live_cat(&vfs, &catalog, nullptr, &isolator);
         std::string err;
         LivePackSpec pack_spec;
         pack_spec.owner_mod_id = "ark.custom_importer";
@@ -898,30 +906,42 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
         pack_spec.pack_json = R"({"id":"test","section":"arcaea","is_extend_pack":false,"custom_banner":true})";
         ARK_CHECK(live_cat.hot_register_pack(pack_spec, &err));
 
-        // Verify custom pack is unlocked without login while official packs remain untouched
+        // Verify custom pack is unlocked without login while dynamically extracted official packs & fallback seeds remain protected
         {
-            bindings::GameStdString test_gs{}, core_gs{}, base_gs{};
+            bindings::GameStdString test_gs{}, core_gs{}, base_gs{}, extend2_gs{}, eden_gs{};
             ARK_CHECK(bindings::GameStdStringBridge::init_from_view(&test_gs, "test"));
             ARK_CHECK(bindings::GameStdStringBridge::init_from_view(&core_gs, "core"));
             ARK_CHECK(bindings::GameStdStringBridge::init_from_view(&base_gs, "base"));
+            ARK_CHECK(bindings::GameStdStringBridge::init_from_view(&extend2_gs, "extend_2"));
+            ARK_CHECK(bindings::GameStdStringBridge::init_from_view(&eden_gs, "eden"));
             ARK_CHECK(live_cat.handle_pack_unlocked(&test_gs));
             ARK_CHECK(!live_cat.handle_pack_unlocked(&core_gs));
             ARK_CHECK(!live_cat.handle_pack_unlocked(&base_gs));
+            ARK_CHECK(!live_cat.handle_pack_unlocked(&extend2_gs));
+            ARK_CHECK(!live_cat.handle_pack_unlocked(&eden_gs));
             const int dummy_pack = 0;
             const int dummy_song = 0;
             ARK_CHECK(!live_cat.handle_pack_ptr_unlocked(nullptr));
             ARK_CHECK(!live_cat.handle_pack_ptr_unlocked(&dummy_pack));
             ARK_CHECK(!live_cat.handle_song_owned(nullptr));
             ARK_CHECK(!live_cat.handle_song_owned(&dummy_song));
-            LivePackSpec official_attempt;
-            official_attempt.owner_mod_id = "ark.custom_importer";
-            official_attempt.pack_id = "core";
-            official_attempt.pack_json = R"({"id":"core","section":"arcaea"})";
-            ARK_CHECK(live_cat.hot_register_pack(official_attempt, &err));
+            for (const char* official_id : {"core", "extend_2", "eden"}) {
+                LivePackSpec official_attempt;
+                official_attempt.owner_mod_id = "ark.custom_importer";
+                official_attempt.pack_id = official_id;
+                official_attempt.pack_json = std::string(R"({"id":")") + official_id + R"(","section":"arcaea"})";
+                ARK_CHECK(live_cat.hot_register_pack(official_attempt, &err));
+                ARK_CHECK(!live_cat.hot_unregister_pack("ark.custom_importer", official_id, true, &err));
+                ARK_CHECK(!live_cat.set_pack_cover("ark.custom_importer", official_id, "/tmp/fake.png", &err));
+            }
             ARK_CHECK(!live_cat.handle_pack_unlocked(&core_gs));
+            ARK_CHECK(!live_cat.handle_pack_unlocked(&extend2_gs));
+            ARK_CHECK(!live_cat.handle_pack_unlocked(&eden_gs));
             bindings::GameStdStringBridge::destroy(&test_gs);
             bindings::GameStdStringBridge::destroy(&core_gs);
             bindings::GameStdStringBridge::destroy(&base_gs);
+            bindings::GameStdStringBridge::destroy(&extend2_gs);
+            bindings::GameStdStringBridge::destroy(&eden_gs);
         }
 
         constexpr size_t kBatches = 10;

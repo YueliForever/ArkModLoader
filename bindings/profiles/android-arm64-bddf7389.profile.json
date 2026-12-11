@@ -5,6 +5,14 @@
   "arch": "arm64-v8a",
   "build_id": "bddf738970cd6fb180628876195edd550cf1f763",
   "game_version": "7.3.1c",
+  "network_environment": {
+    "official_api_origin": "https://arcapi-v4.lowiro.com",
+    "official_auth_origin": "https://auth-v2.lowiro.com",
+    "official_api_path_prefix": "/concentrateavailable/43",
+    "edition_tags": [
+      "china_content_bundle"
+    ]
+  },
   "rtti_aliases": {
     "app_delegate": "AppDelegate",
     "audio_manager": "AudioManager",

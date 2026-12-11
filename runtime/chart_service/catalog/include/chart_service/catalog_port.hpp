@@ -119,6 +119,9 @@ public:
     [[nodiscard]] virtual std::optional<CatalogSong> get_song(std::string_view song_id) const = 0;
     [[nodiscard]] virtual std::optional<CatalogSong> get_local_custom_song(std::string_view song_id) const = 0;
     [[nodiscard]] virtual std::optional<std::set<std::string>> list_original_song_ids() const = 0;
+    [[nodiscard]] virtual std::optional<std::set<std::string>> list_original_pack_ids() const {
+        return std::nullopt;
+    }
 
     [[nodiscard]] virtual std::string get_chart_path(std::string_view song_id, int32_t rating_class) const = 0;
     [[nodiscard]] virtual std::string get_jacket_path(std::string_view song_id, int32_t rating_class = -1) const = 0;

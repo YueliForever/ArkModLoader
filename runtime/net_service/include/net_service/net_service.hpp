@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/binding_profile.hpp"
 #include "ark/core/hal.hpp"
 #include "ark/core/mod_bus.hpp"
 #include "ark/core/native_hook_registry.hpp"
@@ -122,7 +123,9 @@ public:
     void bind_main_thread(MainThreadDispatcher* main_thread) noexcept;
     void set_sandbox_mode(ArkSandboxMode mode);
     void set_game_version(std::string_view game_version);
+    void configure_from_binding_profile(const core::BindingProfile& profile);
     void set_default_official_origins(std::string api_origin, std::string auth_origin);
+    void set_official_api_path_prefix(std::string path_prefix);
     void set_allowed_download_roots(std::vector<std::string> roots);
 
     void set_network_mode_changed_callback(NetworkModeChangedCallback cb);
@@ -246,6 +249,7 @@ private:
     std::string connected_server_url_;
     std::string default_official_api_origin_{CommunityServerProfile::kDefaultOfficialApiOrigin};
     std::string default_official_auth_origin_{CommunityServerProfile::kDefaultOfficialAuthOrigin};
+    std::string official_api_path_prefix_;
     bool community_uses_default_api_ = true;
     bool community_uses_default_auth_ = true;
     std::optional<CommunityServerProfile> community_profile_;

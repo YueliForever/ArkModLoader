@@ -309,6 +309,7 @@ private:
     void unmount_pack_cover_vfs_locked(std::string_view pack_id);
     std::set<std::string> fetch_official_song_ids() const;
     bool is_official_song_id(std::string_view song_id) const;
+    [[nodiscard]] bool is_reserved_official_pack_id(std::string_view pack_id) const;
     void* current_native_catalogue() const;
     void notify_collisions(const CollisionReport& report) const;
     void refresh_custom_entry_flags_locked() noexcept {
@@ -355,6 +356,10 @@ private:
     void* active_song_select_scene_ = nullptr;
     LastListView last_view_{};
     void* selected_pack_ = nullptr;
+
+    mutable std::mutex official_packs_mutex_;
+    mutable bool official_pack_ids_loaded_ = false;
+    mutable std::unordered_set<std::string> official_pack_ids_;
 
     mutable std::mutex data_mutex_;
     std::atomic<bool> has_retained_songs_{false};

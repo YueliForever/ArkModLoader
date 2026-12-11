@@ -35,16 +35,75 @@ struct BridgeNote {
 };
 
 std::optional<BridgeNote> read_bridge_note(const uint8_t* bytes, size_t size) {
-    constexpr size_t kNameSize = 4;
-    if (size != sizeof(Elf64_Nhdr) + kNameSize + sizeof(BridgeNote)) return std::nullopt;
-    Elf64_Nhdr header{};
-    std::memcpy(&header, bytes, sizeof(header));
-    if (header.n_type != kArkBridgeNote || header.n_namesz != kNameSize ||
-        header.n_descsz != sizeof(BridgeNote) ||
-        std::memcmp(bytes + sizeof(header), "ARK", kNameSize) != 0) return std::nullopt;
-    BridgeNote note{};
-    std::memcpy(&note, bytes + sizeof(header) + kNameSize, sizeof(note));
-    return note;
+    if (!bytes || size < sizeof(Elf64_Nhdr)) return std::nullopt;
+    size_t off = 0;
+    while (off + sizeof(Elf64_Nhdr) <= size) {
+        Elf64_Nhdr header{};
+        std::memcpy(&header, bytes + off, sizeof(header));
+        off += sizeof(Elf64_Nhdr);
+        const size_t name_aligned = (static_cast<size_t>(header.n_namesz) + 3u) & ~size_t{3};
+        const size_t desc_aligned = (static_cast<size_t>(header.n_descsz) + 3u) & ~size_t{3};
+        if (name_aligned > size - off || desc_aligned > size - off - name_aligned) break;
+        if (header.n_type == kArkBridgeNote && header.n_namesz == 4 &&
+            header.n_descsz == sizeof(BridgeNote) &&
+            std::memcmp(bytes + off, "ARK", 4) == 0) {
+            BridgeNote note{};
+            std::memcpy(&note, bytes + off + name_aligned, sizeof(note));
+            return note;
+        }
+        off += name_aligned + desc_aligned;
+    }
+    return std::nullopt;
+}
+
+struct MapsRegionProt {
+    bool found = false;
+    bool readable = false;
+    bool writable = false;
+    bool executable = false;
+
+    [[nodiscard]] int non_writable_prot(int fallback) const noexcept {
+        if (!found) return fallback;
+        int prot = 0;
+        if (readable) prot |= PROT_READ;
+        if (executable) prot |= PROT_EXEC;
+        return prot != 0 ? prot : fallback;
+    }
+};
+
+MapsRegionProt query_maps_prot(uintptr_t address, size_t bytes) noexcept {
+    MapsRegionProt result{};
+    if (bytes == 0 || address > std::numeric_limits<uintptr_t>::max() - bytes) return result;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> maps(std::fopen("/proc/self/maps", "r"), &std::fclose);
+    if (!maps) return result;
+
+    const uint64_t target_start = static_cast<uint64_t>(address);
+    const uint64_t target_end = target_start + static_cast<uint64_t>(bytes);
+    uint64_t covered = target_start;
+    bool all_read = true;
+    bool all_write = true;
+    bool all_exec = true;
+
+    char line[8192];
+    while (std::fgets(line, sizeof(line), maps.get())) {
+        unsigned long long start = 0, end = 0;
+        char perms[5]{};
+        if (std::sscanf(line, "%llx-%llx %4s", &start, &end, perms) != 3) continue;
+        if (end <= covered) continue;
+        if (start > covered) return {};
+        all_read = all_read && (perms[0] == 'r');
+        all_write = all_write && (perms[1] == 'w');
+        all_exec = all_exec && (perms[2] == 'x');
+        covered = std::min<uint64_t>(end, target_end);
+        if (covered >= target_end) {
+            result.found = true;
+            result.readable = all_read;
+            result.writable = all_write;
+            result.executable = all_exec;
+            return result;
+        }
+    }
+    return {};
 }
 
 std::string bytes_to_hex(const uint8_t* bytes, size_t len) {
@@ -92,10 +151,11 @@ public:
     }
 
     const uint8_t* map(std::string_view loaded_name, uintptr_t address, size_t bytes) {
-        if (bytes == 0) return nullptr;
+        if (bytes == 0 || address > std::numeric_limits<uintptr_t>::max() - bytes) return nullptr;
         const std::string file(loaded_name.substr(0, loaded_name.find("!/")));
+        const bool require_exact_path = !file.empty() && file.front() == '/';
         std::unique_ptr<std::FILE, decltype(&std::fclose)> maps(std::fopen("/proc/self/maps", "r"), &std::fclose);
-        if (!maps || file.empty() || file.front() != '/') return nullptr;
+        if (!maps) return nullptr;
 
         char line[8192];
         while (std::fgets(line, sizeof(line), maps.get())) {
@@ -106,14 +166,24 @@ public:
                 path_pos == 0 || address < start || address >= end || inode == 0) {
                 continue;
             }
+            if (static_cast<uint64_t>(bytes) > static_cast<uint64_t>(end) - static_cast<uint64_t>(address)) {
+                return nullptr;
+            }
             std::string_view path(line + path_pos);
-            if (path.ends_with('\n')) path.remove_suffix(1);
-            if (path != file) return nullptr;
+            while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.remove_suffix(1);
+            if (path.empty() || path.front() != '/') return nullptr;
+            if (require_exact_path && path != file) {
+                struct stat expected_st{};
+                if (stat(file.c_str(), &expected_st) != 0 || expected_st.st_ino != inode) {
+                    return nullptr;
+                }
+            }
 
+            const std::string backing_path(path);
             const auto delta = static_cast<size_t>(address - start);
             if (bytes > std::numeric_limits<size_t>::max() - delta) return nullptr;
             const size_t map_size = delta + bytes;
-            const int fd = open(file.c_str(), O_RDONLY | O_CLOEXEC);
+            const int fd = open(backing_path.c_str(), O_RDONLY | O_CLOEXEC);
             if (fd < 0) return nullptr;
             struct stat st{};
             if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && inode == st.st_ino && st.st_size >= 0 &&
@@ -126,6 +196,10 @@ public:
             return mapping_ == MAP_FAILED ? nullptr : static_cast<const uint8_t*>(mapping_) + delta;
         }
         return nullptr;
+    }
+
+    const uint8_t* map_any_backing_file(uintptr_t address, size_t bytes) {
+        return map({}, address, bytes);
     }
 
 private:
@@ -169,10 +243,12 @@ public:
     }
 
     std::optional<uint32_t> read_effective_code_word(uintptr_t address) const override {
-        if (const auto* bridge = aot_bridge()) {
+        if (const auto* bridge = aot_bridge_for_address(address)) {
             if (auto word = bridge->read_effective_code_word(address)) return word;
         }
-        return IBinaryImage::read_effective_code_word(address);
+        if (auto word = IBinaryImage::read_effective_code_word(address)) return word;
+        const auto* provider = provider_image_for_address(address);
+        return provider ? provider->read_effective_code_word(address) : std::nullopt;
     }
 
     std::optional<core::SectionView> text_section() const override {
@@ -362,7 +438,7 @@ private:
         dl_handle_ = dlopen(resolved_name_.c_str(), RTLD_NOLOAD | RTLD_NOW);
 
         const uint8_t* text_bytes = nullptr;
-        const bool read_mapped_text = q.rx_readable && !q.bridge;
+        const bool read_mapped_text = q.rx_readable;
         const size_t text_size = read_mapped_text ? q.rx_end - q.rx_start : q.rx_file_size;
         if (q.rx_start != 0 && text_size != 0) {
             text_bytes = read_mapped_text ? reinterpret_cast<const uint8_t*>(q.rx_start)
@@ -478,7 +554,7 @@ public:
         if (!vtable_slot_addr || !replacement_fn) return {};
         std::lock_guard lock(mutex_);
 
-        void* original = *vtable_slot_addr;
+        void* original = __atomic_load_n(vtable_slot_addr, __ATOMIC_ACQUIRE);
         if (!write_vtable_slot_locked(vtable_slot_addr, replacement_fn)) {
             return {};
         }
@@ -510,37 +586,65 @@ public:
         if (!dynamic_inline_allowed()) return false;
         const uintptr_t self_page =
             reinterpret_cast<uintptr_t>(&replace_code_words_self_anchor) & ~(static_cast<uintptr_t>(page_size_) - 1u);
-        std::vector<uintptr_t> pages;
+        std::vector<std::pair<uintptr_t, int>> pages;
         pages.reserve(changes.size());
         for (const auto& change : changes) {
+            if ((change.address & 3u) != 0) return false;
+            uint32_t current_word = 0;
+            if (!read_target_prologue(reinterpret_cast<void*>(change.address),
+                                      reinterpret_cast<uint8_t*>(&current_word),
+                                      sizeof(current_word)) ||
+                current_word != change.expected) {
+                return false;
+            }
             const uintptr_t page = change.address & ~(static_cast<uintptr_t>(page_size_) - 1u);
             if (page == self_page) return false;
-            if (std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
+            const bool seen = std::any_of(pages.begin(), pages.end(),
+                                          [page](const auto& entry) { return entry.first == page; });
+            if (!seen) {
+                const auto info = query_maps_prot(page, page_size_);
+                pages.emplace_back(page, info.non_writable_prot(PROT_READ | PROT_EXEC));
+            }
         }
 
         size_t writable = 0;
-        for (const uintptr_t page : pages) {
+        for (const auto& [page, _] : pages) {
             if (mprotect(reinterpret_cast<void*>(page), page_size_, PROT_READ | PROT_WRITE) != 0) break;
             ++writable;
         }
         const bool ready = writable == pages.size();
+        bool matched = ready;
         if (ready) {
             for (const auto& change : changes) {
-                *reinterpret_cast<volatile uint32_t*>(change.address) = change.replacement;
-                auto* first = reinterpret_cast<char*>(change.address);
-                __builtin___clear_cache(first, first + sizeof(uint32_t));
+                const uint32_t live =
+                    __atomic_load_n(reinterpret_cast<const uint32_t*>(change.address), __ATOMIC_ACQUIRE);
+                if (live != change.expected) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                for (const auto& change : changes) {
+                    __atomic_store_n(reinterpret_cast<uint32_t*>(change.address),
+                                     change.replacement, __ATOMIC_RELEASE);
+                    auto* first = reinterpret_cast<char*>(change.address);
+                    __builtin___clear_cache(first, first + sizeof(uint32_t));
+                }
             }
         }
+        bool all_restored = true;
         for (size_t i = 0; i < writable; ++i) {
-            (void)mprotect(reinterpret_cast<void*>(pages[i]), page_size_, PROT_READ | PROT_EXEC);
+            if (mprotect(reinterpret_cast<void*>(pages[i].first), page_size_, pages[i].second) != 0) {
+                all_restored = false;
+            }
         }
-        if (ready) {
+        if (matched) {
             for (const auto& change : changes) {
                 auto* first = reinterpret_cast<char*>(change.address);
                 __builtin___clear_cache(first, first + sizeof(uint32_t));
             }
         }
-        return ready;
+        return matched && all_restored;
     }
 
     core::HookHandle hook_inline_indirect(void* target_fn, std::atomic<void*>* head_slot) override {
@@ -549,6 +653,7 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (has_inline_conflict_locked(target_addr)) return {};
         if (auto* bridge = image_ ? image_->aot_bridge_for_address(target_addr) : nullptr) {
             if (bridge->covers_inline(target_addr)) return install_bridge_hook(*bridge, target_fn, head_slot);
             if (overlaps_bridge(*bridge, target_addr)) return {};
@@ -603,8 +708,13 @@ public:
         core::Arm64TrampolineBuilder::encode_abs_jump(
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stub_mem)), patch);
 
-        if (!patch_code_bytes(target_fn, patch, sizeof(patch))) {
-            munmap(page_mem, page_size_);
+        bool bytes_written = false;
+        if (!patch_code_bytes(target_fn, patch, sizeof(patch), &bytes_written)) {
+            if (bytes_written) {
+                trampoline_pages_.push_back(page_mem);
+            } else {
+                munmap(page_mem, page_size_);
+            }
             return {};
         }
 
@@ -625,6 +735,7 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (has_inline_conflict_locked(target_addr)) return {};
         if (auto* bridge = image_ ? image_->aot_bridge_for_address(target_addr) : nullptr) {
             if (bridge->covers_inline(target_addr)) {
                 auto slot = std::make_unique<std::atomic<void*>>(nullptr);
@@ -670,8 +781,13 @@ public:
         core::Arm64TrampolineBuilder::encode_abs_jump(
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(replacement_fn)), patch);
 
-        if (!patch_code_bytes(target_fn, patch, sizeof(patch))) {
-            munmap(page_mem, page_size_);
+        bool bytes_written = false;
+        if (!patch_code_bytes(target_fn, patch, sizeof(patch), &bytes_written)) {
+            if (bytes_written) {
+                trampoline_pages_.push_back(page_mem);
+            } else {
+                munmap(page_mem, page_size_);
+            }
             return {};
         }
 
@@ -692,20 +808,18 @@ public:
         if (it == records_.end()) return false;
 
         if (it->second.strategy == core::HookStrategy::VTableSlot) {
-            const size_t ps = page_size();
-            const uintptr_t addr = reinterpret_cast<uintptr_t>(it->second.slot);
-            const uintptr_t page_start = addr & ~(static_cast<uintptr_t>(ps) - 1u);
-            if (mprotect(reinterpret_cast<void*>(page_start), ps, PROT_READ | PROT_WRITE) == 0) {
-                *(it->second.slot) = it->second.original;
-                mprotect(reinterpret_cast<void*>(page_start), ps, PROT_READ);
+            if (!write_vtable_slot_locked(it->second.slot, it->second.original)) {
+                return false;
             }
         } else if (it->second.strategy == core::HookStrategy::InlineCode) {
             if (it->second.bridge) {
                 if (!it->second.bridge->clear_inline_slot(it->second.inline_target)) return false;
             } else {
-                patch_code_bytes(it->second.inline_target,
-                                 it->second.saved_bytes.data(),
-                                 it->second.saved_bytes.size());
+                if (!patch_code_bytes(it->second.inline_target,
+                                      it->second.saved_bytes.data(),
+                                      it->second.saved_bytes.size())) {
+                    return false;
+                }
             }
         }
         records_.erase(it);
@@ -713,6 +827,19 @@ public:
     }
 
 private:
+    bool has_inline_conflict_locked(uintptr_t target_addr) const noexcept {
+        constexpr uintptr_t kLen = core::Arm64TrampolineBuilder::kPatchBytes;
+        if (target_addr > std::numeric_limits<uintptr_t>::max() - kLen) return true;
+        const uintptr_t target_end = target_addr + kLen;
+        for (const auto& [_, rec] : records_) {
+            if (rec.strategy != core::HookStrategy::InlineCode || !rec.inline_target) continue;
+            const uintptr_t rec_addr = reinterpret_cast<uintptr_t>(rec.inline_target);
+            const uintptr_t rec_end = rec_addr + kLen;
+            if (target_addr < rec_end && rec_addr < target_end) return true;
+        }
+        return false;
+    }
+
     static bool overlaps_bridge(const core::StaticBridgeTable& bridge, uintptr_t start) {
         for (size_t offset = 0; offset < core::Arm64TrampolineBuilder::kPatchBytes; offset += 4) {
             if (bridge.read_effective_code_word(start + offset)) return true;
@@ -722,9 +849,7 @@ private:
 
     core::HookHandle install_bridge_hook(core::StaticBridgeTable& bridge, void* target,
                                         std::atomic<void*>* head) {
-        if (std::ranges::any_of(records_, [&](const auto& item) {
-                return item.second.inline_target == target;
-            })) return {};
+        if (has_inline_conflict_locked(reinterpret_cast<uintptr_t>(target))) return {};
         const auto trampoline = bridge.install_inline_indirect(target, head);
         if (!trampoline) return {};
         const uint64_t id = next_id_++;
@@ -742,12 +867,17 @@ private:
     bool read_target_prologue(void* target_fn, uint8_t* out, size_t len) const noexcept {
         if (!target_fn || !out || len == 0) return false;
         const uintptr_t addr = reinterpret_cast<uintptr_t>(target_fn);
-        if (image_) {
-            if (const auto text = image_->text_section();
-                text && text->contains_vaddr(addr) && len <= text->size - (addr - text->vaddr)) {
-                std::memcpy(out, text->vaddr_to_ptr(addr), len);
-                return true;
-            }
+        if (image_ && image_->read_pristine_code(addr, out, len)) {
+            return true;
+        }
+        ReadOnlyLoadSegment backing;
+        if (const uint8_t* mapped = backing.map_any_backing_file(addr, len)) {
+            std::memcpy(out, mapped, len);
+            return true;
+        }
+        const auto region = query_maps_prot(addr, len);
+        if (!region.found || !region.readable) {
+            return false;
         }
         std::memcpy(out, target_fn, len);
         return true;
@@ -774,12 +904,23 @@ private:
     bool write_vtable_slot_locked(void** vtable_slot_addr, void* value) const noexcept {
         const size_t ps = page_size();
         const uintptr_t addr = reinterpret_cast<uintptr_t>(vtable_slot_addr);
+        if (ps == 0 || addr > std::numeric_limits<uintptr_t>::max() - sizeof(void*)) return false;
+        const auto region = query_maps_prot(addr, sizeof(void*));
+        if (region.found && region.writable) {
+            __atomic_store_n(vtable_slot_addr, value, __ATOMIC_RELEASE);
+            return true;
+        }
+        const bool restore_ro = region.found
+            ? !region.writable
+            : (image_ && image_->relro_section() && image_->relro_section()->contains_vaddr(addr));
         const uintptr_t page_start = addr & ~(static_cast<uintptr_t>(ps) - 1u);
         if (mprotect(reinterpret_cast<void*>(page_start), ps, PROT_READ | PROT_WRITE) != 0) {
             return false;
         }
-        *vtable_slot_addr = value;
-        mprotect(reinterpret_cast<void*>(page_start), ps, PROT_READ);
+        __atomic_store_n(vtable_slot_addr, value, __ATOMIC_RELEASE);
+        if (restore_ro) {
+            (void)mprotect(reinterpret_cast<void*>(page_start), ps, region.non_writable_prot(PROT_READ));
+        }
         return true;
     }
 
@@ -787,9 +928,12 @@ private:
         return page_size_;
     }
 
-    bool patch_code_bytes(void* target, const uint8_t* bytes, size_t len) const noexcept {
+    bool patch_code_bytes(void* target, const uint8_t* bytes, size_t len, bool* out_written = nullptr) const noexcept {
+        if (out_written) *out_written = false;
         const size_t ps = page_size();
+        if (!target || !bytes || len == 0 || ps == 0) return false;
         const uintptr_t start = reinterpret_cast<uintptr_t>(target);
+        if (start > std::numeric_limits<uintptr_t>::max() - len - ps) return false;
         const uintptr_t page_begin = start & ~(static_cast<uintptr_t>(ps) - 1u);
         const uintptr_t page_end = (start + len + ps - 1u) & ~(static_cast<uintptr_t>(ps) - 1u);
         const size_t span = static_cast<size_t>(page_end - page_begin);
@@ -798,6 +942,8 @@ private:
         if (self_page >= page_begin && self_page < page_end) {
             return false;
         }
+        const auto region = query_maps_prot(page_begin, span);
+        const int restore_prot = region.non_writable_prot(PROT_READ | PROT_EXEC);
 
         if (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_WRITE) != 0) {
             __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/HookBackend",
@@ -805,10 +951,11 @@ private:
                                 target, errno);
             return false;
         }
+        if (out_written) *out_written = true;
         std::memcpy(target, bytes, len);
         __builtin___clear_cache(static_cast<char*>(target), static_cast<char*>(target) + len);
         const bool restored =
-            (mprotect(reinterpret_cast<void*>(page_begin), span, PROT_READ | PROT_EXEC) == 0);
+            (mprotect(reinterpret_cast<void*>(page_begin), span, restore_prot) == 0);
         if (!restored) {
             __android_log_print(ANDROID_LOG_WARN, "ArkModLoader/HookBackend",
                                 "patch_code_bytes: mprotect(RX) failed addr=%p errno=%d",

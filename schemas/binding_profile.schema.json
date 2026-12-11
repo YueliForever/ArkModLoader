@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://arkmodloader.local/schemas/binding_profile.schema.json",
-  "title": "ArkModLoader Multi-Build-ID Binding Profile (Schemas v2 and v3)",
-  "description": "Validates verified game binary binding profiles under bindings/profiles/*.profile.json.",
+  "title": "ArkModLoader Multi-Build-ID Binding Profile (Schemas v2 and v3/v3.1)",
+  "description": "Validates verified game binary binding profiles under bindings/profiles/*.profile.json, including optional Schema v3.1 network_environment metadata.",
   "type": "object",
   "required": [
     "schema_version",
@@ -54,6 +54,31 @@
     "game_version": {
       "type": "string",
       "minLength": 1
+    },
+    "network_environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "official_api_origin": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
+        },
+        "official_auth_origin": {
+          "type": "string",
+          "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$"
+        },
+        "official_api_path_prefix": {
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$"
+        },
+        "edition_tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+          }
+        }
+      }
     },
     "review_required": {
       "type": "boolean"

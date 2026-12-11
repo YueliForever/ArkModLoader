@@ -5,6 +5,11 @@
   "arch": "arm64",
   "build_id": "c2e0da47ca7635848133fdd35226366f",
   "game_version": "6.15.0",
+  "network_environment": {
+    "official_api_origin": "https://arcapi-v3.lowiro.com",
+    "official_auth_origin": "https://auth.lowiro.com",
+    "official_api_path_prefix": "/steeptennis/40"
+  },
   "rtti_aliases": {
     "app_delegate": "AppDelegate",
     "audio_manager": "AudioManager",

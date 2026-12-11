@@ -1128,6 +1128,87 @@ void test_per_mod_resource_accounting_and_crash_attribution() {
     }
     ARK_CHECK(!CrashBreadcrumb::current_thread_snapshot().valid);
 
+    // 1b. High-contention slot reclamation stress test (> kMaxThreads concurrent threads)
+    {
+        CrashBreadcrumb::reset_for_testing();
+        constexpr int kThreads = 24;
+        constexpr int kIters = 400;
+        std::atomic<int> failures{0};
+        std::atomic<bool> start_flag{false};
+        std::vector<std::thread> workers;
+        workers.reserve(kThreads);
+        for (int t = 0; t < kThreads; ++t) {
+            workers.emplace_back([&, t]() {
+                const std::string outer_id = "mod.stress." + std::to_string(t);
+                const std::string inner_id = "mod.inner." + std::to_string(t);
+                while (!start_flag.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+                for (int i = 0; i < kIters; ++i) {
+                    {
+                        CrashBreadcrumb::Scope outer(outer_id, "outer");
+                        const auto s1 = CrashBreadcrumb::current_thread_snapshot();
+                        if (s1.valid && (std::string_view(s1.mod_id) != outer_id || s1.depth != 1u)) {
+                            failures.fetch_add(1, std::memory_order_relaxed);
+                        }
+                        {
+                            CrashBreadcrumb::Scope inner(inner_id, "inner");
+                            const auto s2 = CrashBreadcrumb::current_thread_snapshot();
+                            const uint32_t expected_depth = s1.valid ? 2u : 1u;
+                            if (s1.valid && !s2.valid) {
+                                failures.fetch_add(1, std::memory_order_relaxed);
+                            }
+                            if (s2.valid && (std::string_view(s2.mod_id) != inner_id || s2.depth != expected_depth)) {
+                                failures.fetch_add(1, std::memory_order_relaxed);
+                            }
+                        }
+                        const auto s3 = CrashBreadcrumb::current_thread_snapshot();
+                        if (s1.valid) {
+                            if (!s3.valid || std::string_view(s3.mod_id) != outer_id || s3.depth != 1u) {
+                                failures.fetch_add(1, std::memory_order_relaxed);
+                            }
+                        } else if (s3.valid) {
+                            failures.fetch_add(1, std::memory_order_relaxed);
+                        }
+                    }
+                    if (CrashBreadcrumb::current_thread_snapshot().valid) {
+                        failures.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+            });
+        }
+        start_flag.store(true, std::memory_order_release);
+        for (auto& w : workers) w.join();
+        ARK_CHECK(failures.load() == 0);
+
+        // All kMaxThreads slots must be cleanly reclaimable with zero stuck depth after contention.
+        std::atomic<int> active_ready{0};
+        std::atomic<bool> release_flag{false};
+        std::atomic<int> exact_ok{0};
+        std::vector<std::thread> exact_workers;
+        exact_workers.reserve(CrashBreadcrumb::kMaxThreads);
+        for (size_t t = 0; t < CrashBreadcrumb::kMaxThreads; ++t) {
+            exact_workers.emplace_back([&, t]() {
+                const std::string mid = "mod.exact." + std::to_string(t);
+                CrashBreadcrumb::Scope scope(mid, "exact");
+                const auto snap = CrashBreadcrumb::current_thread_snapshot();
+                if (snap.valid && std::string_view(snap.mod_id) == mid && snap.depth == 1u) {
+                    exact_ok.fetch_add(1, std::memory_order_relaxed);
+                }
+                active_ready.fetch_add(1, std::memory_order_release);
+                while (!release_flag.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                }
+            });
+        }
+        while (active_ready.load(std::memory_order_acquire) < static_cast<int>(CrashBreadcrumb::kMaxThreads)) {
+            std::this_thread::yield();
+        }
+        release_flag.store(true, std::memory_order_release);
+        for (auto& w : exact_workers) w.join();
+        ARK_CHECK(exact_ok.load() == static_cast<int>(CrashBreadcrumb::kMaxThreads));
+    }
+
     // 2. CrashGuard targeted single-mod quarantine via ARKCRASH1 (without needlessly triggering Safe Mode)
     const fs::path tmp = fs::temp_directory_path() / "ark_test_m8_9_attribution";
     std::error_code ec;

@@ -25,6 +25,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -82,17 +83,70 @@ std::string uuid_to_hex(const uint8_t uuid[16]) {
 
 std::string extract_macho_uuid(const mach_header_64* header) {
     if (!header || header->magic != MH_MAGIC_64) return {};
-    const uint8_t* cmd_ptr = reinterpret_cast<const uint8_t*>(header + 1);
+    const uint8_t* cmds_base = reinterpret_cast<const uint8_t*>(header + 1);
+    const size_t total_cmds = header->sizeofcmds;
+    size_t off = 0;
     for (uint32_t i = 0; i < header->ncmds; ++i) {
-        const auto* lc = reinterpret_cast<const load_command*>(cmd_ptr);
-        if (lc->cmdsize < sizeof(load_command)) break;
+        if (off > total_cmds || total_cmds - off < sizeof(load_command)) break;
+        const auto* lc = reinterpret_cast<const load_command*>(cmds_base + off);
+        if (lc->cmdsize < sizeof(load_command) || lc->cmdsize > total_cmds - off) break;
         if (lc->cmd == LC_UUID && lc->cmdsize >= sizeof(uuid_command)) {
-            const auto* ucmd = reinterpret_cast<const uuid_command*>(cmd_ptr);
+            const auto* ucmd = reinterpret_cast<const uuid_command*>(cmds_base + off);
             return uuid_to_hex(ucmd->uuid);
         }
-        cmd_ptr += lc->cmdsize;
+        off += lc->cmdsize;
     }
     return {};
+}
+
+bool validate_ios_ark_bridge_segments(const mach_header_64* header,
+                                      uint32_t text_rva,
+                                      uint32_t text_size) noexcept {
+    if (!header || header->magic != MH_MAGIC_64 || text_size == 0) return false;
+    const uint8_t* cmds_base = reinterpret_cast<const uint8_t*>(header + 1);
+    const size_t total_cmds = header->sizeofcmds;
+    size_t off = 0;
+    const segment_command_64* text_seg = nullptr;
+    const segment_command_64* ark_text_seg = nullptr;
+    const segment_command_64* ark_data_seg = nullptr;
+    for (uint32_t i = 0; i < header->ncmds; ++i) {
+        if (off > total_cmds || total_cmds - off < sizeof(load_command)) break;
+        const auto* lc = reinterpret_cast<const load_command*>(cmds_base + off);
+        if (lc->cmdsize < sizeof(load_command) || lc->cmdsize > total_cmds - off) break;
+        if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(segment_command_64)) {
+            const auto* seg = reinterpret_cast<const segment_command_64*>(cmds_base + off);
+            if (std::strncmp(seg->segname, "__TEXT", sizeof(seg->segname)) == 0) {
+                text_seg = seg;
+            } else if (std::strncmp(seg->segname, "__ARK_TEXT", sizeof(seg->segname)) == 0) {
+                ark_text_seg = seg;
+            } else if (std::strncmp(seg->segname, "__ARK_DATA", sizeof(seg->segname)) == 0) {
+                ark_data_seg = seg;
+            }
+        }
+        off += lc->cmdsize;
+    }
+    if (!text_seg || !ark_text_seg || !ark_data_seg) return false;
+    constexpr vm_prot_t kRx = VM_PROT_READ | VM_PROT_EXECUTE;
+    constexpr vm_prot_t kRw = VM_PROT_READ | VM_PROT_WRITE;
+    if ((ark_text_seg->initprot & kRx) != kRx ||
+        (ark_text_seg->initprot & VM_PROT_WRITE) != 0 ||
+        (ark_text_seg->maxprot & VM_PROT_WRITE) != 0) {
+        return false;
+    }
+    if ((ark_data_seg->initprot & kRw) != kRw ||
+        (ark_data_seg->initprot & VM_PROT_EXECUTE) != 0) {
+        return false;
+    }
+    if (ark_text_seg->vmaddr < text_seg->vmaddr) return false;
+    const uint64_t seg_rel_start = ark_text_seg->vmaddr - text_seg->vmaddr;
+    const uint64_t bridge_rva = static_cast<uint64_t>(text_rva);
+    const uint64_t bridge_len = static_cast<uint64_t>(text_size);
+    if (bridge_rva < seg_rel_start) return false;
+    const uint64_t delta = bridge_rva - seg_rel_start;
+    if (delta > ark_text_seg->vmsize || bridge_len > ark_text_seg->vmsize - delta) {
+        return false;
+    }
+    return true;
 }
 
 const char* level_label(ArkLogLevel level) noexcept {
@@ -345,6 +399,7 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (has_inline_conflict_locked(target_addr)) return {};
         if (static_bridge_ && static_bridge_->valid()) {
             if (static_bridge_->covers_inline(target_addr)) {
                 const auto tramp = static_bridge_->install_inline_indirect(target_fn, head_slot);
@@ -372,6 +427,7 @@ public:
         if ((target_addr & 3u) != 0) return {};
 
         std::lock_guard lock(mutex_);
+        if (has_inline_conflict_locked(target_addr)) return {};
         if (static_bridge_ && static_bridge_->valid()) {
             if (static_bridge_->covers_inline(target_addr)) {
                 auto owned_slot = std::make_unique<std::atomic<void*>>(nullptr);
@@ -444,14 +500,15 @@ public:
                                          it->second.saved_bytes.data(),
                                          it->second.saved_bytes.size());
             } else if (static_bridge_ && static_bridge_->valid()) {
-                (void)static_bridge_->clear_inline_slot(it->second.target_fn);
+                ok = static_bridge_->clear_inline_slot(it->second.target_fn);
             }
+            if (!ok) return false;
             if (it->second.owned_slot) {
                 it->second.owned_slot->store(handle.original_fn, std::memory_order_release);
                 retired_inline_slots_.push_back(std::move(it->second.owned_slot));
             }
             inline_records_.erase(it);
-            return ok;
+            return true;
         }
         if (handle.strategy != core::HookStrategy::VTableSlot) {
             return false;
@@ -512,9 +569,24 @@ private:
         return kr == KERN_SUCCESS;
     }
 
-    bool patch_code_bytes_wx(void* target, const uint8_t* bytes, size_t len) const noexcept {
+    bool has_inline_conflict_locked(uintptr_t target_addr) const noexcept {
+        constexpr uintptr_t kLen = core::Arm64TrampolineBuilder::kPatchBytes;
+        if (target_addr > std::numeric_limits<uintptr_t>::max() - kLen) return true;
+        const uintptr_t target_end = target_addr + kLen;
+        for (const auto& [_, rec] : inline_records_) {
+            if (!rec.target_fn) continue;
+            const uintptr_t rec_addr = reinterpret_cast<uintptr_t>(rec.target_fn);
+            const uintptr_t rec_end = rec_addr + kLen;
+            if (target_addr < rec_end && rec_addr < target_end) return true;
+        }
+        return false;
+    }
+
+    bool patch_code_bytes_wx(void* target, const uint8_t* bytes, size_t len, bool* out_written = nullptr) const noexcept {
+        if (out_written) *out_written = false;
         if (!target || !bytes || len == 0 || page_size_ == 0) return false;
         const uintptr_t start = reinterpret_cast<uintptr_t>(target);
+        if (start > std::numeric_limits<uintptr_t>::max() - len - page_size_) return false;
         const uintptr_t page_begin = start & ~(static_cast<uintptr_t>(page_size_) - 1u);
         const uintptr_t page_end =
             (start + len + page_size_ - 1u) & ~(static_cast<uintptr_t>(page_size_) - 1u);
@@ -529,6 +601,7 @@ private:
         if (!make_code_pages_writable_wx(static_cast<vm_address_t>(page_begin), span)) {
             return false;
         }
+        if (out_written) *out_written = true;
         std::memcpy(target, bytes, len);
         invalidate_ios_icache(target, len);
         // Phase 2 (W^X): restore target code page(s) to RX (never W).
@@ -546,6 +619,7 @@ private:
         constexpr size_t kSlotSize = core::Arm64TrampolineBuilder::kMaxTrampolineBytes;
         constexpr size_t kPairBytes = kSlotSize + core::Arm64TrampolineBuilder::kIndirectDispatchBytes;
         if (kPairBytes > page_size_) return {};
+        if (has_inline_conflict_locked(reinterpret_cast<uintptr_t>(target_fn))) return {};
 
         uint8_t orig_bytes[core::Arm64TrampolineBuilder::kPatchBytes]{};
         std::memcpy(orig_bytes, target_fn, sizeof(orig_bytes));
@@ -587,8 +661,13 @@ private:
         uint8_t patch[core::Arm64TrampolineBuilder::kPatchBytes]{};
         core::Arm64TrampolineBuilder::encode_abs_jump(
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(stub_mem)), patch);
-        if (!patch_code_bytes_wx(target_fn, patch, sizeof(patch))) {
-            (void)vm_deallocate(mach_task_self(), page_addr, page_size_);
+        bool bytes_written = false;
+        if (!patch_code_bytes_wx(target_fn, patch, sizeof(patch), &bytes_written)) {
+            if (bytes_written) {
+                dynamic_trampoline_pages_.push_back(page_addr);
+            } else {
+                (void)vm_deallocate(mach_task_self(), page_addr, page_size_);
+            }
             return {};
         }
 
@@ -612,6 +691,9 @@ private:
         pages.reserve(changes.size());
         for (const auto& change : changes) {
             if ((change.address & 3u) != 0) return false;
+            const uint32_t current_word =
+                __atomic_load_n(reinterpret_cast<const uint32_t*>(change.address), __ATOMIC_ACQUIRE);
+            if (current_word != change.expected) return false;
             const uintptr_t page = change.address & ~(static_cast<uintptr_t>(page_size_) - 1u);
             if (page == self_page) return false;
             if (std::find(pages.begin(), pages.end(), page) == pages.end()) {
@@ -627,10 +709,22 @@ private:
             ++writable;
         }
         const bool ready = (writable == pages.size());
+        bool matched = ready;
         if (ready) {
             for (const auto& change : changes) {
-                *reinterpret_cast<volatile uint32_t*>(change.address) = change.replacement;
-                invalidate_ios_icache(reinterpret_cast<void*>(change.address), sizeof(uint32_t));
+                const uint32_t live =
+                    __atomic_load_n(reinterpret_cast<const uint32_t*>(change.address), __ATOMIC_ACQUIRE);
+                if (live != change.expected) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                for (const auto& change : changes) {
+                    __atomic_store_n(reinterpret_cast<uint32_t*>(change.address),
+                                     change.replacement, __ATOMIC_RELEASE);
+                    invalidate_ios_icache(reinterpret_cast<void*>(change.address), sizeof(uint32_t));
+                }
             }
         }
         bool restored = true;
@@ -640,12 +734,12 @@ private:
                 restored = false;
             }
         }
-        if (ready) {
+        if (matched) {
             for (const auto& change : changes) {
                 invalidate_ios_icache(reinterpret_cast<void*>(change.address), sizeof(uint32_t));
             }
         }
-        return ready && restored;
+        return matched && restored;
     }
 
     bool make_data_page_writable(void* addr) const noexcept {
@@ -787,6 +881,11 @@ std::shared_ptr<core::StaticBridgeTable> discover_ios_static_bridge() {
         os_log_error(OS_LOG_DEFAULT,
                      "[ArkModLoader/iOS] Found __ARK_DATA,__ark_bridge (%lu B) but header validation failed",
                      sz);
+        return nullptr;
+    }
+    if (!validate_ios_ark_bridge_segments(header, table->text_rva(), table->text_size())) {
+        os_log_error(OS_LOG_DEFAULT,
+                     "[ArkModLoader/iOS] __ARK_TEXT/__ARK_DATA segment protection or range validation failed");
         return nullptr;
     }
 

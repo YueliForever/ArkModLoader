@@ -3156,10 +3156,58 @@ void test_network_sdk_overhaul_and_c_abi_ark_net() {
                   *rw_api_v5 == "http://192.168.1.50:8080/api/serve/download/me/song?url=false");
         const auto rw_api_bare = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/score/song");
         ARK_CHECK(rw_api_bare.has_value() && *rw_api_bare == "http://192.168.1.50:8080/api/score/song");
+        // Non-rotating REST business routes must NOT be blindly truncated by `/<seg>/<num>` stripping.
+        const auto rw_rest_user = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/user/123/profile");
+        ARK_CHECK(rw_rest_user.has_value() && *rw_rest_user == "http://192.168.1.50:8080/api/user/123/profile");
+        const auto rw_rest_pack = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/pack/10");
+        ARK_CHECK(rw_rest_pack.has_value() && *rw_rest_pack == "http://192.168.1.50:8080/api/pack/10");
+        const auto rw_rest_score = net.rewrite_url_if_routed("https://arcapi-v4.lowiro.com/score/42/detail");
+        ARK_CHECK(rw_rest_score.has_value() && *rw_rest_score == "http://192.168.1.50:8080/api/score/42/detail");
         const auto rw_auth = net.rewrite_url_if_routed("https://auth-v2.lowiro.com/oauth/token");
         ARK_CHECK(rw_auth.has_value() && *rw_auth == "http://192.168.1.50:8080/auth/oauth/token");
         const auto rw_auth_v3 = net.rewrite_url_if_routed("https://auth-v3.lowiro.com/auth/login");
         ARK_CHECK(rw_auth_v3.has_value() && *rw_auth_v3 == "http://192.168.1.50:8080/auth/auth/login");
+
+        // BindingProfile Schema v3.1 drives exact official origins & prefix (future 8.x+ without Build-ID hardcodes)
+        {
+            NetService net_prof((tmp / "net_prof.cfg").generic_string(), transport, &main_thread);
+            core::BindingProfile prof8;
+            prof8.schema_version = 3;
+            prof8.game_version = "8.0.0";
+            prof8.network_environment = core::BindingNetworkEnvironment{
+                "https://arcapi-v5.lowiro.com",
+                "https://auth-v3.lowiro.com",
+                "/nextgen/55",
+                {"future_8x"},
+            };
+            net_prof.configure_from_binding_profile(prof8);
+            CommunityServerProfile comm8;
+            comm8.id = "comm.v8";
+            comm8.api_origin = "http://127.0.0.1:8081/api";
+            comm8.auth_origin = "http://127.0.0.1:8081/auth";
+            std::string perr;
+            ARK_CHECK(net_prof.configure_community_server("native.comm8", comm8, true, perr));
+            const auto rw8_match = net_prof.rewrite_url_if_routed(
+                "https://arcapi-v5.lowiro.com/nextgen/55/score/song");
+            ARK_CHECK(rw8_match.has_value() && *rw8_match == "http://127.0.0.1:8081/api/score/song");
+            const auto rw8_other = net_prof.rewrite_url_if_routed(
+                "https://arcapi-v5.lowiro.com/customword/77/score/song");
+            ARK_CHECK(rw8_other.has_value() && *rw8_other == "http://127.0.0.1:8081/api/customword/77/score/song");
+            const auto rw8_user = net_prof.rewrite_url_if_routed(
+                "https://arcapi-v5.lowiro.com/user/123/profile");
+            ARK_CHECK(rw8_user.has_value() && *rw8_user == "http://127.0.0.1:8081/api/user/123/profile");
+            const auto rw8_auth = net_prof.rewrite_url_if_routed("https://auth-v3.lowiro.com/oauth/token");
+            ARK_CHECK(rw8_auth.has_value() && *rw8_auth == "http://127.0.0.1:8081/auth/oauth/token");
+
+            // set_game_version("8.0.0") without profile metadata must stay on V4/V2, never regress to 6.x
+            NetService net_v8((tmp / "net_v8.cfg").generic_string(), transport, &main_thread);
+            net_v8.set_game_version("8.0.0");
+            ARK_CHECK(net_v8.configure_community_server("native.v8", comm8, true, perr));
+            const auto prof_snap = net_v8.community_server_profile();
+            ARK_CHECK(prof_snap.has_value() &&
+                      prof_snap->from_api_origin == CommunityServerProfile::kDefaultOfficialApiOriginV4 &&
+                      prof_snap->from_auth_origin == CommunityServerProfile::kDefaultOfficialAuthOriginV2);
+        }
 
         ArkNetServerInfo sinfo{};
         ARK_CHECK(api->get_server_info(&sinfo));

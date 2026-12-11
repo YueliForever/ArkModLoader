@@ -155,17 +155,8 @@ bool has_prefix(std::string_view text, std::string_view prefix) {
     return text.size() >= prefix.size() && text.compare(0, prefix.size(), prefix) == 0;
 }
 
-bool is_reserved_official_pack_id(std::string_view pack_id) {
-    static constexpr std::string_view kReserved[] = {
-        "", "base", "single", "favorite", "core", "extend", "extend_3",
-        "prelude", "yugamu", "vs", "nihil", "observer", "epilogue", "finale",
-        "shiawase", "shiawase2", "lephon", "bing", "alice", "omatsuri",
-        "mirai", "nijuusei", "rei", "zettai", "observer_append_1",
-    };
-    for (const auto id : kReserved) {
-        if (pack_id == id) return true;
-    }
-    return false;
+bool is_fallback_reserved_pack_id(std::string_view pack_id) noexcept {
+    return pack_id.empty() || pack_id == "base" || pack_id == "single" || pack_id == "favorite";
 }
 
 std::string wrap_json_array_doc(std::string_view raw_json, std::string_view array_key) {
@@ -1145,6 +1136,25 @@ bool LiveCatalogService::is_official_song_id(std::string_view song_id) const {
     return official.find(std::string(song_id)) != official.end();
 }
 
+bool LiveCatalogService::is_reserved_official_pack_id(std::string_view pack_id) const {
+    if (is_fallback_reserved_pack_id(pack_id)) return true;
+    {
+        std::lock_guard lock(official_packs_mutex_);
+        if (official_pack_ids_loaded_) {
+            return official_pack_ids_.contains(std::string(pack_id));
+        }
+    }
+    if (!catalog_) return false;
+    auto original_packs = catalog_->list_original_pack_ids();
+    if (!original_packs) return false;
+    std::lock_guard lock(official_packs_mutex_);
+    if (!official_pack_ids_loaded_) {
+        official_pack_ids_.insert(original_packs->begin(), original_packs->end());
+        official_pack_ids_loaded_ = true;
+    }
+    return official_pack_ids_.contains(std::string(pack_id));
+}
+
 void LiveCatalogService::on_song_select_enter(void* scene) {
     if (!scene) return;
     std::lock_guard lock(view_mutex_);
@@ -1426,22 +1436,23 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
     }
     LivePackSpec safe_spec = spec;
     safe_spec.pack_json = std::move(*normalized_pack);
+    const bool is_reserved_pack = is_reserved_official_pack_id(safe_spec.pack_id);
 
     {
         std::lock_guard lock(data_mutex_);
         registered_packs_[safe_spec.pack_id] = safe_spec;
-        if (!safe_spec.cover_path.empty()) {
+        if (!is_reserved_pack && !safe_spec.cover_path.empty()) {
             mount_pack_cover_vfs_locked(safe_spec.pack_id, safe_spec.cover_path);
         }
     }
-    if (catalog_ && !safe_spec.custom_category.empty()) {
+    if (catalog_ && !is_reserved_pack && !safe_spec.custom_category.empty()) {
         catalog_->set_custom_pack_category(safe_spec.pack_id, safe_spec.custom_category);
     }
 
     void* list = current_native_catalogue();
     if (!hooks_installed_ || !file_utils_hooked_ || !list) {
         /* Host/non-native simulation mode: stored in registered_packs_ */
-        if (!is_reserved_official_pack_id(safe_spec.pack_id)) {
+        if (!is_reserved_pack) {
             std::lock_guard lock(data_mutex_);
             custom_pack_ids_.insert(safe_spec.pack_id);
             refresh_custom_entry_flags_locked();
@@ -1525,7 +1536,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
         reinterpret_cast<void* (*)(void*, const void*, const void*)>(
             native_helpers_.pack_id_insert)(&packs_by_id, &pair, &pair);
 
-        if (!is_reserved_official_pack_id(safe_spec.pack_id)) {
+        if (!is_reserved_pack) {
             created_custom_pack_ptrs_.insert(pack_ptr);
             refresh_custom_entry_flags_locked();
         }
@@ -1536,7 +1547,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
 
     /* Activate custom-pack ownership tracking ONLY for non-official Pack* created by LiveCatalogService
        (supports both first registration and mod hot-reload while never unlocking any official pack). */
-    if (pack_ptr && !is_reserved_official_pack_id(safe_spec.pack_id)) {
+    if (pack_ptr && !is_reserved_pack) {
         std::lock_guard lock(data_mutex_);
         if (created_custom_pack_ptrs_.find(pack_ptr) != created_custom_pack_ptrs_.end()) {
             custom_pack_ids_.insert(safe_spec.pack_id);
