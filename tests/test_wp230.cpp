@@ -487,6 +487,7 @@ void test_wp230a_eligibility_and_preview_transactions() {
     TestLuaHost lua(sb);
     std::string err;
 
+    lua.set_mod_capabilities("mod.practice_v23", ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(lua.execute_script("mod.practice_v23", 10, R"LUA(
         local el = ark.game.get_eligibility()
         assert(el.active == true and el.mode == "normal_single" and el.preview_eligible == true)
@@ -756,6 +757,20 @@ struct Wp230aSegmentRig {
 void test_wp230a_strict_ab_cutoff_6k_and_low_fps_gate() {
     Wp230aSegmentRig f;
     const auto opts = Wp230aSegmentRig::default_ab_opts();
+    const auto before = f.gctx.get_eligibility();
+    ARK_CHECK(before.practice.allows());
+    const auto old_a = f.timing.note_hide_before_ms();
+    const auto old_b = f.timing.note_hide_after_ms();
+    const auto old_time = f.gctx.current_time_ms();
+    f.isolator.set_playfield_controlled(true);
+    ARK_CHECK(!f.gctx.prepare_segment(5000, opts));
+    f.isolator.set_playfield_controlled(false);
+    // The timing service can revoke a write independently of the session.
+    f.timing.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    ARK_CHECK(!f.gctx.prepare_segment(5000, opts));
+    ARK_CHECK(f.timing.note_hide_before_ms() == old_a && f.timing.note_hide_after_ms() == old_b);
+    ARK_CHECK(f.gctx.current_time_ms() == old_time && !f.isolator.is_session_modified());
+    f.timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     put_val<int32_t>(f.rig.score_buf, G::kGameStateLostOffset, 3);
     put_val<int32_t>(f.rig.score_buf, G::kGameStateLostShadowOffset, 18);
     ARK_CHECK(f.gctx.prepare_segment(5000, opts));

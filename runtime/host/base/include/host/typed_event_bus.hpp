@@ -104,24 +104,31 @@ private:
     struct ChannelSlot {
         mutable std::mutex mutex;
         std::atomic<size_t> count{0};
+        std::atomic<uint64_t> generation{1};
         std::shared_ptr<const DispatchTable> table;
 
-        core::EventDelivery publish_erased(const void* event_ptr) const {
+        core::EventDelivery publish_erased(const void* event_ptr, uint64_t expected = 0) const {
             if (count.load(std::memory_order_acquire) == 0u) return {};
             std::shared_ptr<const DispatchTable> snap;
             {
                 std::lock_guard lock(mutex);
+                if (!expected) expected = generation.load(std::memory_order_relaxed);
                 snap = table;
             }
             if (!snap) return {};
+            core::EventDelivery delivery;
             if (!snap->intercepts) {
                 for (const auto& entry : snap->entries) {
+                    if (generation.load(std::memory_order_acquire) != expected) break;
                     reinterpret_cast<LegacyInvoke>(entry.invoke)(entry.ctx, event_ptr, entry.raw_fn);
+                    ++delivery.count;
                 }
-                return {snap->entries.size(), ARK_EVENT_PROPAGATE};
+                return delivery;
             }
-            core::EventDelivery delivery;
             for (const auto& entry : snap->entries) {
+                // An ordinary unsubscribe keeps COW semantics for this dispatch.
+                // A bus reset ends the lifetime of every captured module instead.
+                if (generation.load(std::memory_order_acquire) != expected) break;
                 if (entry.intercepts) {
                     const auto result = reinterpret_cast<ResultInvoke>(entry.invoke)(entry.ctx, event_ptr, entry.raw_fn);
                     if (!delivery.add(result)) break;
@@ -151,28 +158,32 @@ public:
 
     /**
      * Pre-bound zero-lookup publisher handle for hot 60-120fps paths.
-     * Valid for the lifetime of the owning `TypedEventBus`.
+     * Borrowed from the owning bus. A clear() permanently retires old handles.
      */
     template <typename EventT>
     class FastChannel {
     public:
         FastChannel() = default;
 
-        [[nodiscard]] bool bound() const noexcept { return slot_ != nullptr; }
+        [[nodiscard]] bool bound() const noexcept {
+            return slot_ && slot_->generation.load(std::memory_order_acquire) == generation_;
+        }
         [[nodiscard]] size_t subscriber_count() const noexcept {
-            return slot_ ? slot_->count.load(std::memory_order_acquire) : 0u;
+            return bound() ? slot_->count.load(std::memory_order_acquire) : 0u;
         }
         size_t publish(const EventT& event) const {
             return publish_v2(event).count;
         }
         core::EventDelivery publish_v2(const EventT& event) const {
-            return slot_ ? slot_->publish_erased(&event) : core::EventDelivery{};
+            return slot_ ? slot_->publish_erased(&event, generation_) : core::EventDelivery{};
         }
 
     private:
         friend class TypedEventBus;
-        explicit FastChannel(const ChannelSlot* slot) noexcept : slot_(slot) {}
+        explicit FastChannel(const ChannelSlot* slot) noexcept
+            : slot_(slot), generation_(slot->generation.load(std::memory_order_acquire)) {}
         const ChannelSlot* slot_ = nullptr;
+        uint64_t generation_ = 0;
     };
 
     template <typename EventT>
@@ -287,6 +298,7 @@ public:
     void clear() {
         for (auto& slot : fast_slots_) {
             std::lock_guard lock(slot.mutex);
+            slot.generation.fetch_add(1, std::memory_order_release);
             slot.table.reset();
             slot.count.store(0u, std::memory_order_release);
         }
@@ -294,6 +306,7 @@ public:
         for (auto& [_, slot] : overflow_slots_) {
             if (!slot) continue;
             std::lock_guard slock(slot->mutex);
+            slot->generation.fetch_add(1, std::memory_order_release);
             slot->table.reset();
             slot->count.store(0u, std::memory_order_release);
         }
@@ -400,8 +413,8 @@ public:
 
     void clear() {
         if (bus_) {
-            for (const auto& h : handles_) {
-                (void)bus_->unsubscribe(h);
+            for (auto it = handles_.rbegin(); it != handles_.rend(); ++it) {
+                (void)bus_->unsubscribe(*it);
             }
         }
         handles_.clear();

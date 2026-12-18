@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iomanip>
@@ -298,10 +299,29 @@ int main(int argc, char** argv) {
         const uint64_t h2 = host.c_abi_event_projection().subscribe_frame_tick(
             2, "bench.native_1", native_cb, const_cast<uint64_t*>(&native_ticks));
 
+        const auto source = host.module_registry().capability_snapshot();
+        const auto boot = source->load();
+        results.push_back(run_bench("CapabilitySnapshot::load + lookup", 200, 200000, [&] {
+            if (!source->load()->has_capability("runtime_host_modules")) std::abort();
+        }));
         results.push_back(run_bench(
             "RuntimeHost::handle_director_frame (2 Lua + 2 C-ABI)",
             200, lua_iters, [&]() { host.handle_director_frame(1.0f / 120.0f); }));
 
+        if (source->load() != boot) {
+            std::cerr << "Frame dispatch unexpectedly republished capabilities\\n";
+            return 1;
+        }
+        uint64_t generation = boot->scene_generation;
+        results.push_back(run_bench("CapabilitySnapshot::scene_changed", 5, 500, [&] {
+            source->scene_changed(++generation, true);
+        }));
+        ModuleCapabilityStatus provider;
+        provider.module_id = "bench.provider";
+        results.push_back(run_bench("CapabilitySnapshot::submit_external", 5, 500, [&] {
+            provider.active_capabilities = {generation++ % 2 ? "even" : "odd"};
+            source->submit_external(provider);
+        }));
         host.c_abi_event_projection().unsubscribe_frame_tick(1, h1);
         host.c_abi_event_projection().unsubscribe_frame_tick(2, h2);
         host.shutdown();

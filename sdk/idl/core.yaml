@@ -863,6 +863,9 @@ lua:
         source: runtime/lua_projection/registry_hooks_lua_bind.cpp
         cpp_type: HostProfile
         fields:
+          - [integer, capability_version, capability_version]
+          - [integer, scene_generation, scene_generation]
+          - [bool, scene_active, scene_active]
           - [string, platform, platform]
           - [string, build_id, build_id]
           - [string, loader_version, loader_version]
@@ -892,6 +895,8 @@ lua:
         fields:
           - [string, capability, capability]
           - [string, owner_module, owner_module_id]
+          - [bool, supported, supported]
+          - [bool, ready, active]
           - [bool, active, active]
           - [string, reason, reason]
           - [integer, required_bindings, required_bindings_total]
@@ -904,6 +909,7 @@ lua:
         cpp_type: ModuleCapabilityStatus
         fields:
           - [convert, state, module_activation_state_name, state, string]
+          - [convert, stage, module_stage_name, stage, string]
           - [method_bool, active, is_active]
           - [string, reason, reason]
           - [integer, required_bindings, required_bindings_total]

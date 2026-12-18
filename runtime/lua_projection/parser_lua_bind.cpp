@@ -1,7 +1,4 @@
-#include "chart_pipeline/chart_compilation_service.hpp"
-#include "chart_service/live_catalog_service.hpp"
-#include "host/registry_port.hpp"
-#include "song_select_service/song_select_port.hpp"
+#include "host/capability_graph.hpp"
 #include "parser_lua_helpers.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
@@ -16,39 +13,10 @@ namespace ark::runtime {
 
 using namespace parser_lua_detail;
 
-inline ParserRuntimeCapabilities collect_runtime_capabilities(LuaScriptHost* host) {
-    ParserRuntimeCapabilities caps;
-    if (!host) return caps;
-    if (auto* live = parser_ports(host).live_catalog_service) {
-        const auto st = live->status();
-        caps.live_catalog_hooks = st.hooks_installed;
-        if (st.hooks_installed) caps.provided_capabilities.insert("live_catalog.native");
-        caps.provided_capabilities.insert("live_catalog.host");
-    }
-    if (parser_ports(host).song_select) {
-        caps.song_select_available = true;
-        caps.provided_capabilities.insert("song_select");
-    }
-    if (auto* cp = parser_ports(host).chart_compilation_service) {
-        const auto st = cp->status();
-        caps.chart_pipeline_installed = st.installed;
-        caps.chart_aff_parse_hooked = st.aff_parse_hooked;
-        caps.chart_ast_parse_hooked = st.ast_parse_hooked;
-        caps.chart_logic_hooked = st.logic_stage_hooked;
-        caps.chart_render_hooked = st.render_stage_hooked;
-        if (st.installed) caps.provided_capabilities.insert("chart_pipeline.native");
-        if (st.logic_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.logic");
-        if (st.render_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.render");
-    }
-    if (auto* reg = parser_ports(host).registry) {
-        const auto hp = reg->host_profile();
-        for (const auto& cs : hp.capability_statuses) {
-            if (cs.active) caps.provided_capabilities.insert(cs.capability);
-        }
-    }
-    return caps;
+static std::shared_ptr<const CapabilityGraph> parser_capabilities(LuaScriptHost* host) {
+    const auto* snapshot = parser_ports(host).capability_snapshot;
+    return snapshot ? snapshot->load() : nullptr;
 }
-
 
 namespace {
 
@@ -166,7 +134,7 @@ int lua_parser_list(lua_State* L) {
     lua_createtable(L, 0, 6);
     if (!svc) return 1;
 
-    const auto caps = collect_runtime_capabilities(get_host(L));
+    const auto caps = parser_capabilities(get_host(L));
     lua_createtable(L, 4, 0);
     int tidx = 1;
     for (const char* t : {"song", "pack", "aff", "unlocks"}) {
@@ -264,7 +232,7 @@ int lua_parser_describe(lua_State* L) {
         lua_pushliteral(L, "ParserExtensionService unavailable");
         return 2;
     }
-    push_target_description(L, svc->describe_target(target, collect_runtime_capabilities(get_host(L))));
+    push_target_description(L, svc->describe_target(target, parser_capabilities(get_host(L))));
     return 1;
 }
 
@@ -1026,7 +994,7 @@ int lua_parser_get_diagnostics(lua_State* L) {
     lua_createtable(L, 0, 12);
     if (!svc) return 1;
 
-    const auto snap = svc->get_diagnostics(collect_runtime_capabilities(get_host(L)));
+    const auto snap = svc->get_diagnostics(parser_capabilities(get_host(L)));
 
     lua_createtable(L, 0, static_cast<int>(snap.native_parse_calls.size()));
     for (const auto& [k, v] : snap.native_parse_calls) {

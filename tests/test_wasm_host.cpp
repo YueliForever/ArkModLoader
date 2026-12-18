@@ -2,11 +2,16 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <utility>
 #include <string>
 #include <vector>
 
 #include "ark/core/crypto.hpp"
+#include "host/capability_graph.hpp"
+#include "host/wasm_host_imports.hpp"
+#include "registry_service/registry_service.hpp"
+#include "storage_service/mod_storage_service.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
 #include "mod_discovery/mod_scanner.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
@@ -129,6 +134,90 @@ void test_generated_wasm_imports() {
 
 }
 
+void test_wasm_capability_publication() {
+    using namespace ark::runtime;
+
+    // The same two live instances retain their grants while the provider changes.
+    auto audio_bytes = wasm_header;
+    audio_bytes.insert(audio_bytes.end(), {
+        1, 5, 1, 0x60, 0, 1, 0x7f,
+        2, 19, 1, 3, 'a', 'r', 'k', 11, 'a', 'u', 'd', 'i', 'o', '_', 'r', 'e', 'a', 'd', 'y', 0, 0,
+        3, 2, 1, 0, 5, 4, 1, 1, 1, 1, 7, 7, 1, 3, 'r', 'u', 'n', 0, 1,
+        10, 6, 1, 4, 0, 0x10, 0, 0x0b,
+    });
+    // run() calls ark.storage_set("k", "v") using guest linear memory.
+    auto storage_bytes = wasm_header;
+    storage_bytes.insert(storage_bytes.end(), {
+        1, 13, 2, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 1, 0x7f,
+        2, 19, 1, 3, 'a', 'r', 'k', 11, 's', 't', 'o', 'r', 'a', 'g', 'e', '_', 's', 'e', 't', 0, 0,
+        3, 2, 1, 1, 5, 4, 1, 1, 1, 1, 7, 7, 1, 3, 'r', 'u', 'n', 0, 1,
+        10, 14, 1, 12, 0, 0x41, 0, 0x41, 1, 0x41, 1, 0x41, 1, 0x10, 0, 0x0b,
+        11, 8, 1, 0, 0x41, 0, 0x0b, 2, 'k', 'v',
+    });
+
+    auto snapshot = std::make_shared<CapabilitySnapshot>();
+    RegistryService registry;
+    registry.bind_capability_snapshot(snapshot);
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = std::filesystem::temp_directory_path() / ("ark_wasm_caps_" + std::to_string(nonce));
+    ModStorageService storage(root.string());
+    bool main_thread = true;
+    WasmImportBindings imports;
+    imports.handle = make_wasm_domain_handler({.storage = &storage, .capabilities = snapshot.get()});
+    imports.on_main_thread = [&] { return main_thread; };
+    WasmHostService host(IWasmHostPort::kDefaultFuel, std::move(imports));
+    std::string error;
+    ARK_CHECK(host.load_bytes("audio.granted", audio_bytes, 1, error, ARK_CAP_AUDIO_CONTROL));
+    ARK_CHECK(host.load_bytes("audio.denied", audio_bytes, 1, error));
+    ARK_CHECK(host.load_bytes("storage.owner", storage_bytes, 1, error));
+    auto run = [&](const char* id, int32_t expected) {
+        bool trapped = false;
+        uint32_t value = 0;
+        ARK_CHECK(host.call_i32(id, "run", {}, value, trapped, error));
+        ARK_CHECK(!trapped && static_cast<int32_t>(value) == expected);
+    };
+
+    CapabilityGraph graph;
+    graph.modules.resize(2);
+    auto& audio = graph.modules[0];
+    audio.module_id = "audio";
+    audio.stage = ModuleStage::WaitingForGl;
+    auto& control = audio.capability_statuses.emplace_back();
+    control.capability = "audio_control";
+    control.active = true;
+    auto& store = graph.modules[1];
+    store.module_id = "storage";
+    auto& kv = store.capability_statuses.emplace_back();
+    kv.capability = "storage";
+    snapshot->submit_modules(graph);
+    ARK_CHECK(!registry.has_host_capability("audio_control"));
+    run("audio.granted", 0);
+    run("storage.owner", -3);
+    ARK_CHECK(!storage.get_string("storage.owner", "k"));
+
+    audio.stage = ModuleStage::GlReady;
+    kv.active = true;
+    snapshot->submit_modules(graph);
+    ARK_CHECK(registry.has_host_capability("audio_control"));
+    run("audio.granted", 1);
+    run("audio.denied", -1);
+    main_thread = false;
+    run("audio.granted", -1);
+    main_thread = true;
+    run("storage.owner", 1);
+    ARK_CHECK(storage.get_string("storage.owner", "k") == "v");
+    ARK_CHECK(!storage.get_string("audio.granted", "k"));
+
+    control.active = false;
+    snapshot->submit_modules(graph);
+    ARK_CHECK(!registry.has_host_capability("audio_control") && registry.has_host_capability("storage"));
+    run("audio.granted", 0);
+    run("storage.owner", 1);
+    snapshot->stop();
+    run("storage.owner", -3);
+    ARK_CHECK(storage.get_string("storage.owner", "k") == "v");
+}
+
 void test_wasm_memory_budget_and_manifest() {
     WasmHostService host;
     std::string error;
@@ -214,5 +303,6 @@ void test_wasm_dev_transaction() {
 
 ARK_REGISTER_TEST(wasm_host, test_wasm_fuel_and_traps);
 ARK_REGISTER_TEST(wasm_host, test_generated_wasm_imports);
+ARK_REGISTER_TEST(wasm_host, test_wasm_capability_publication);
 ARK_REGISTER_TEST(wasm_host, test_wasm_memory_budget_and_manifest);
 ARK_REGISTER_TEST(wasm_host, test_wasm_dev_transaction);

@@ -45,9 +45,14 @@ public:
     }
 
     std::vector<std::string> provided_capabilities() const override {
-        return (chart_pipeline_ && chart_pipeline_->is_installed())
-            ? std::vector<std::string>{"chart_pipeline"}
-            : std::vector<std::string>{};
+        if (!chart_pipeline_) return {};
+        const auto status = chart_pipeline_->status();
+        std::vector<std::string> out;
+        if (status.installed) out.emplace_back("chart_pipeline");
+        if (status.ast_parse_hooked) out.emplace_back("chart_ast_parse");
+        if (status.logic_stage_hooked) out.emplace_back("chart_logic_stage");
+        if (status.render_stage_hooked) out.emplace_back("chart_render_stage");
+        return out;
     }
 
 private:

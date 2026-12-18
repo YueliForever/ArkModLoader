@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -42,7 +44,7 @@ struct ModuleStartSummary {
  * Owns every registered `IRuntimeModule` and the single unified `ServiceLocator` shared
  * across C++ modules and `LuaScriptHost`.
  */
-class ModuleRegistry {
+class ModuleRegistry : private IBindingCoverage {
 public:
     ModuleRegistry() = default;
     ~ModuleRegistry();
@@ -61,9 +63,11 @@ public:
     ModuleStartSummary start(RuntimeContext& ctx);
 
     /* Lifecycle broadcasts (topological order for forward events, reverse for teardown) */
-    void notify_runtime_ready(RuntimeContext& ctx);
-    void notify_gl_ready(RuntimeContext& ctx);
-    void register_lua_bindings(ILuaBindingRegistrar& registrar);
+    // An embedding host must detach its own registrations before their borrowed
+    // providers stop. A standalone registry performs the same rollback locally.
+    void notify_runtime_ready(RuntimeContext& ctx, const std::function<void()>& on_failure = {});
+    void notify_gl_ready(RuntimeContext& ctx, const std::function<void()>& on_failure = {});
+    void register_lua_bindings(ILuaBindingRegistrar& registrar, const std::function<void()>& on_failure = {});
     void notify_sandbox_changed(ArkSandboxMode mode);
     void notify_network_mode_changed(ArkNetworkMode mode);
     void notify_frame_tick(float dt);
@@ -104,13 +108,17 @@ public:
     void set_flag(std::string_view key, bool value) { services_.set_flag(key, value); }
     [[nodiscard]] bool flag(std::string_view key) const noexcept { return services_.flag(key); }
 
+    // A nested shutdown cannot release a module or its host-owned providers
+    // while the calling module is still executing. The outer transition unwinds.
+    [[nodiscard]] bool request_stop_if_transitioning() noexcept;
     /* Shuts down all started modules in strict reverse topological order (idempotent). */
     void shutdown();
     /* Discards module registrations so the host can select a new composition at its next start. */
     void clear();
 
-    [[nodiscard]] bool is_started() const noexcept { return started_; }
-    [[nodiscard]] bool has_pending_deferred_hooks() const noexcept { return deferred_phases_pending_; }
+    [[nodiscard]] bool is_started() const noexcept;
+    [[nodiscard]] bool has_pending_deferred_hooks() const noexcept;
+    [[nodiscard]] std::optional<ModuleStage> stage(std::string_view id) const noexcept;
     [[nodiscard]] size_t module_count() const noexcept { return modules_.size(); }
     [[nodiscard]] IRuntimeModule* find(std::string_view id) const noexcept;
 
@@ -132,16 +140,22 @@ public:
         [[nodiscard]] bool ok() const noexcept { return !enforcement_active || missing.empty(); }
     };
 
-    [[nodiscard]] const CapabilityGraph& capability_graph() const noexcept { return capability_graph_; }
+    [[nodiscard]] std::shared_ptr<CapabilitySnapshot> capability_snapshot() const { return snapshot_; }
+    [[nodiscard]] CapabilityGraph capability_graph() const {
+        const auto view = snapshot_->load();
+        return view ? *view : CapabilityGraph{};
+    }
     [[nodiscard]] bool is_module_active(std::string_view id) const noexcept;
-    [[nodiscard]] bool is_module_binding_ready(std::string_view id) const noexcept;
+    [[nodiscard]] bool is_module_binding_ready(std::string_view id) const noexcept override;
     [[nodiscard]] bool is_capability_binding_ready(std::string_view module_id,
-                                                   std::string_view capability) const noexcept;
+                                                   std::string_view capability) const noexcept override;
     [[nodiscard]] BindingKeyCheckResult evaluate_binding_keys(const std::vector<std::string>& keys) const;
-    void record_external_capability_node(ModuleCapabilityStatus node);
-    void rebuild_capability_graph();
+    uint64_t record_external_capability_node(ModuleCapabilityStatus node) {
+        return snapshot_->submit_external(std::move(node));
+    }
 
 private:
+    void rebuild_capability_graph();
     struct CapabilityBindingEval {
         std::string capability;
         size_t required_bindings_total = 0;
@@ -152,9 +166,14 @@ private:
     struct Entry {
         std::string id;
         std::unique_ptr<IRuntimeModule> module;
-        bool initialized = false;
-        bool hooked = false;
+        ModuleStage stage = ModuleStage::Registered;
         ModuleActivationState activation_state = ModuleActivationState::Active;
+        [[nodiscard]] bool ready() const noexcept {
+            return is_runtime_ready(stage) && !is_activation_state_degraded(activation_state);
+        }
+        [[nodiscard]] bool hooks_pending() const noexcept {
+            return stage == ModuleStage::Deferred || stage == ModuleStage::WaitingForGl;
+        }
         size_t required_bindings_total = 0;
         size_t required_bindings_satisfied = 0;
         std::vector<std::string> missing_bindings;
@@ -163,23 +182,43 @@ private:
 
     class PublisherAdapter final : public IModulePublisher {
     public:
-        explicit PublisherAdapter(ServiceLocator& services) noexcept : services_(services) {}
+        PublisherAdapter(RuntimeContext& ctx, ServiceLocator& services, const Entry& entry,
+                         size_t step, const std::shared_ptr<CapabilitySnapshot>& source)
+            : ctx_(ctx), services_(services), owner_(entry.module.get()), source_(source) {
+            ctx_.publish = this;
+            ctx_.module_topo_order = static_cast<int32_t>(step);
+        }
+        ~PublisherAdapter() override { ctx_.publish = nullptr; }
 
         void provide_raw(std::type_index type, void* instance) override {
-            services_.provide_raw(type, instance);
+            services_.provide_raw(type, instance, owner_);
         }
         void provide_port_raw(std::string_view port_name, std::type_index type, void* instance) override {
-            services_.provide_port_raw(port_name, type, instance);
+            services_.provide_port_raw(port_name, type, instance, owner_);
         }
         void set_flag(std::string_view key, bool value) override {
-            services_.set_flag(key, value);
+            services_.set_flag(key, value, owner_);
+        }
+
+        std::function<void(bool)> readiness_sink(std::string_view capability) override {
+            return [weak = std::weak_ptr<CapabilitySnapshot>(source_), owner = std::string(owner_->id()),
+                    name = std::string(capability)](bool ready) {
+                if (auto source = weak.lock()) source->set_readiness(owner, name, ready);
+            };
         }
 
     private:
+        RuntimeContext& ctx_;
         ServiceLocator& services_;
+        const IRuntimeModule* owner_;
+        const std::shared_ptr<CapabilitySnapshot>& source_;
     };
 
     bool resolve_indices(std::vector<size_t>& out_indices, std::string* out_error) const;
+    void initialize(RuntimeContext& ctx, ModuleStartSummary& summary);
+    void advance(RuntimeContext& ctx, ModuleStage target, const std::function<void()>& on_failure);
+    void rollback(const std::function<void()>& on_failure);
+    void stop_modules();
     void evaluate_binding_coverage(const RuntimeContext& ctx, const std::vector<size_t>& indices);
     void install_hooks_for_phase(RuntimeContext& ctx,
                                  uint8_t target_phase,
@@ -191,19 +230,19 @@ private:
     std::unordered_map<std::string, size_t> index_by_id_;
     std::vector<size_t> order_;
     std::vector<size_t> teardown_order_;
-    std::vector<ModuleCapabilityStatus> external_nodes_;
-    CapabilityGraph capability_graph_{};
+    std::shared_ptr<CapabilitySnapshot> snapshot_ = std::make_shared<CapabilitySnapshot>();
     bool binding_enforcement_active_ = false;
     const core::IBinaryImage* binding_image_ = nullptr;
     core::CoreFacetBundle core_facets_{};
     size_t unique_required_bindings_ = 0;
     size_t unique_satisfied_bindings_ = 0;
     ServiceLocator services_;
-    PublisherAdapter publisher_{services_};
     TypedEventBus events_;
     TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
-    bool started_ = false;
-    bool deferred_phases_pending_ = false;
+    // Progress of the batch, including guards against reentrant callbacks.
+    enum class Phase { Idle, Starting, Initialized, RegisteringLua, NotifyingRuntime, RuntimeReady,
+                       NotifyingGl, GlReady, StopRequested, Failed, Stopping };
+    Phase phase_ = Phase::Idle;
 };
 
 } // namespace ark::runtime

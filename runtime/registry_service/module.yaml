@@ -17,6 +17,9 @@ sources:
 provides_ports:
   - IHookArbitrationPort
   - IRegistryPort
+provided_capabilities:
+  - registry
+  - hooks
 optional_ports:
   - IRuntimeServicesRegistryPort
 core_facets:

@@ -19,6 +19,7 @@
 #include <set>
 #include <sstream>
 #include <thread>
+#include <utility>
 #if defined(_WIN32)
 #include <process.h>
 #else
@@ -718,14 +719,16 @@ PlatformBridgeService::PlatformBridgeService(std::string store_root,
                                              core::ILogger* logger,
                                              MainThreadDispatcher* main_thread,
                                              std::string data_root,
-                                             UpdateBuilder build_update)
+                                             UpdateBuilder build_update,
+                                             std::function<void(bool)> readiness_sink)
     : store_root_(std::move(store_root)),
       staging_root_(std::move(staging_root)),
       data_root_(std::move(data_root)),
       logger_(logger),
       dispatcher_owner_("ark:platform_bridge#" + std::to_string(next_platform_bridge_seq())),
       alive_(std::make_shared<std::atomic<bool>>(true)),
-      build_update_(build_update ? std::move(build_update) : build_portable_update) {
+      build_update_(build_update ? std::move(build_update) : build_portable_update),
+      readiness_sink_(std::move(readiness_sink)) {
     if (main_thread) {
         dispatcher_.store(main_thread, std::memory_order_release);
     } else {
@@ -772,8 +775,8 @@ void PlatformBridgeService::shutdown() {
         idl::unexport_api(*mod_bus_, c_api_);
         mod_bus_ = nullptr;
     }
-    callback_guard_.reset();
     active_guard_.reset();
+    JniDispatch retired;
     std::vector<std::future<void>> workers;
     decltype(pending_dialogs_) dialogs;
     decltype(pending_pickers_) pickers;
@@ -782,6 +785,7 @@ void PlatformBridgeService::shutdown() {
     decltype(store_watches_) watches;
     {
         std::lock_guard lock(mutex_);
+        retired = std::exchange(jni_, JniDispatch{});
         workers.swap(update_workers_);
         dialogs.swap(pending_dialogs_);
         pickers.swap(pending_pickers_);
@@ -790,6 +794,9 @@ void PlatformBridgeService::shutdown() {
         watches.swap(store_watches_);
         store_watch_count_.store(0, std::memory_order_release);
     }
+    // Do not wait for a platform callback while holding the service mutex.
+    callback_guard_.reset();
+    if (retired.available() && readiness_sink_) readiness_sink_(false);
     // Release captured script references on the main thread, outside mutex_.
     dialogs.clear();
     pickers.clear();
@@ -827,18 +834,17 @@ void PlatformBridgeService::log(ArkLogLevel level, std::string_view msg) const {
 }
 
 void PlatformBridgeService::bind_jni_dispatch(JniDispatch dispatch) {
-    if (!alive_->load(std::memory_order_acquire)) return;
-    callback_guard_.bind(this);
+    const bool available = dispatch.available();
+    JniDispatch retired;
     bool bt = false, bb = false, bk = false;
     bool has_key_handler = false;
     std::function<void(bool, bool, bool)> block_fn;
     std::function<void(bool)> fwd_fn;
     {
         std::lock_guard lock(mutex_);
-        jni_ = std::move(dispatch);
-        jni_available_ = static_cast<bool>(jni_.show_alert || jni_.pick_directory || jni_.pick_file ||
-                                           jni_.export_file_to_directory ||
-                                           jni_.show_toast || jni_.process_image);
+        if (!alive_->load(std::memory_order_acquire)) return;
+        callback_guard_.bind(this);
+        retired = std::exchange(jni_, std::move(dispatch));
         bt = window_block_touch_;
         bb = window_block_back_;
         bk = window_block_keyboard_;
@@ -846,6 +852,7 @@ void PlatformBridgeService::bind_jni_dispatch(JniDispatch dispatch) {
         block_fn = jni_.set_window_input_block;
         fwd_fn = jni_.set_key_forwarding_enabled;
     }
+    if (retired.available() != available && readiness_sink_) readiness_sink_(available);
     if (block_fn && (bt || bb || bk)) block_fn(bt, bb, bk);
     if (fwd_fn && has_key_handler) fwd_fn(true);
 }
@@ -2224,7 +2231,7 @@ void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
 PlatformBridgeStatus PlatformBridgeService::status() const {
     std::lock_guard lock(mutex_);
     PlatformBridgeStatus st;
-    st.jni_bridge_available = jni_available_;
+    st.jni_bridge_available = jni_.available();
     st.zlib_deflate_available = SecureZipExtractor::has_zlib_deflate();
     st.pending_requests = static_cast<uint32_t>(
         pending_dialogs_.size() + pending_pickers_.size() + pending_images_.size() + pending_updates_.size());

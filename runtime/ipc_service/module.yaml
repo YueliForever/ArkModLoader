@@ -16,5 +16,7 @@ sources:
 order_depends:
   - director_tick
 optional_script_debug: true
+provided_capabilities:
+  - local_ipc
 lua_registrars:
   - ipc

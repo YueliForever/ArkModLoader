@@ -71,7 +71,6 @@
 | `ark.results` | `lua_services` | 5 | 1/5 (20%) | **1586** | 2033 | 217 | 66 | 36 | 0 | 90 | `catalog`, `gameplay`, `song_select`, `storage`, `ui_bridge` |
 | `ark.audio` | `lua_services` | 27 | 20/27 (74%) | **647** | 841 | 80 | 56 | 54 | 0 | 21 | `audio`, `isolation`, `live_catalog`, `ui_bridge`, `vfs` |
 | `ark.catalog` | `live_catalog` | 48 | 31/48 (65%) | **603** | 752 | 78 | 56 | 41 | 0 | 18 | `catalog`, `isolation`, `live_catalog`, `ui_bridge` |
-| `ark.parser` | `chart_pipeline` | 24 | 1/24 (4%) | **573** | 2161 | 67 | 12 | 57 | 3 | 18 | `catalog`, `chart_pipeline`, `live_catalog`, `registry`, `song_select` |
 | `ark.ui` | `ui_tree` | 92 | 60/92 (65%) | **504** | 2094 | 57 | 58 | 17 | 0 | 24 | `native_menu`, `touch`, `ui_bridge` |
 | `ark.reflect` | `reflect` | 5 | 0/5 (0%) | **428** | 428 | 51 | 55 | 12 | 0 | 15 | `isolation`, `ui_bridge` |
 | `ark.fx` | `ui_tree` | 11 | 5/11 (45%) | **399** | 399 | 47 | 56 | 4 | 0 | 14 | `touch`, `ui_bridge` |
@@ -93,6 +92,7 @@
 | `ark.platform` | `platform_bridge` | 30 | 26/30 (87%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `platform_bridge`, `storage` |
 | `ark.history` | `lua_services` | 10 | 5/10 (50%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `storage` |
 | `ark.profile` | `lua_services` | 4 | 0/4 (0%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `storage` |
+| `ark.parser` | `chart_pipeline` | 24 | 1/24 (4%) | **45** | 242 | 9 | 0 | 0 | 0 | 0 | `catalog` |
 | `ark.net` | `net` | 19 | 0/19 (0%) | **27** | 72 | 5 | 0 | 2 | 0 | 0 | `net` |
 | `ark.partners` | `partners` | 19 | 5/19 (26%) | **12** | 2106 | 0 | 5 | 0 | 0 | 1 | `ark.partners` |
 | `ark.live_art` | `live_art` | 15 | 3/15 (20%) | **3** | 2127 | 0 | 1 | 1 | 0 | 0 | `ark.live_art` |
@@ -208,7 +208,6 @@
 
 - `ark.song_select` (`lua_services`, 3/23 = 13% used, direct cost=**1586**, transitive=**2033**, offsets=217, churned=90)
 - `ark.results` (`lua_services`, 1/5 = 20% used, direct cost=**1586**, transitive=**2033**, offsets=217, churned=90)
-- `ark.parser` (`chart_pipeline`, 1/24 = 4% used, direct cost=**573**, transitive=**2161**, offsets=67, churned=18)
 - `ark.reflect` (`reflect`, 0/5 = 0% used, direct cost=**428**, transitive=**428**, offsets=51, churned=15)
 - `ark.input_pipeline` (`input_pipeline`, 0/14 = 0% used, direct cost=**382**, transitive=**2023**, offsets=61, churned=9)
 - `ark.ui.tree` (`ui_tree`, 3/26 = 12% used, direct cost=**374**, transitive=**374**, offsets=43, churned=13)
@@ -221,6 +220,7 @@
 - `ark.gfx` (`graphics_media`, 0/21 = 0% used, direct cost=**69**, transitive=**2021**, offsets=5, churned=5)
 - `ark.story` (`story_vn`, 1/44 = 2% used, direct cost=**56**, transitive=**2181**, offsets=3, churned=2)
 - `ark.profile` (`lua_services`, 0/4 = 0% used, direct cost=**56**, transitive=**56**, offsets=8, churned=2)
+- `ark.parser` (`chart_pipeline`, 1/24 = 4% used, direct cost=**45**, transitive=**242**, offsets=9, churned=0)
 - `ark.net` (`net`, 0/19 = 0% used, direct cost=**27**, transitive=**72**, offsets=5, churned=0)
 - `ark.live_art` (`live_art`, 3/15 = 20% used, direct cost=**3**, transitive=**2127**, offsets=0, churned=0)
 - `ark.theme` (`i18n_theme`, 2/10 = 20% used, direct cost=**2**, transitive=**2035**, offsets=0, churned=0)

@@ -137,7 +137,12 @@ bool ArkLoader::initialize_native_mod_impl(const ModManifest& manifest, ArkModIn
     bool started = false;
     {
         CrashBreadcrumb::Scope bc(manifest.id, "native.init");
-        started = init(ctx_token, &host_apis_.host_api(), &metadata);
+        try {
+            started = init(ctx_token, &host_apis_.host_api(), &metadata);
+        } catch (...) {
+            // A broken plugin must still follow the ordinary context revocation path.
+            started = false;
+        }
     }
     const bool matches_manifest = started && metadata && metadata->id && metadata->version &&
         manifest.id == metadata->id &&
@@ -148,7 +153,7 @@ bool ArkLoader::initialize_native_mod_impl(const ModManifest& manifest, ArkModIn
         cleanup_mod_resources(owner, manifest.id, scoped_before);
         {
             CrashBreadcrumb::Scope bc(manifest.id, "native.shutdown");
-            shutdown();
+            try { shutdown(); } catch (...) { /* Always revoke this context and release its resources. */ }
         }
         std::unordered_set<std::string> scoped_after;
         (void)contexts_.revoke(ctx_token, &scoped_after);
@@ -184,7 +189,7 @@ bool ArkLoader::shutdown_native_mod(std::string_view mod_id) {
     cleanup_mod_resources(target.owner, target.id, scoped_before);
     if (target.shutdown) {
         CrashBreadcrumb::Scope bc(target.id, "native.shutdown");
-        target.shutdown();
+        try { target.shutdown(); } catch (...) { /* Always revoke this context and release its resources. */ }
     }
     std::unordered_set<std::string> scoped_after;
     (void)contexts_.revoke(target.context_token, &scoped_after);
@@ -212,7 +217,7 @@ void ArkLoader::shutdown_native_mods() {
         cleanup_mod_resources(mod->owner, mod->id, scoped_owners);
         {
             CrashBreadcrumb::Scope bc(mod->id, "native.shutdown");
-            mod->shutdown();
+            try { mod->shutdown(); } catch (...) { /* Always revoke this context and release its resources. */ }
         }
         (void)contexts_.revoke(mod->context_token, &scoped_owners);
         cleanup_mod_resources(mod->owner, mod->id, scoped_owners);

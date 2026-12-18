@@ -9,9 +9,7 @@
 #include <vector>
 
 #include "ark/core/crash_breadcrumb.hpp"
-#include "game/resolved_bindings.hpp"
 #include "host/native_extension_lifecycle.hpp"
-#include "host/registry_port.hpp"
 #include "safety_service/crash_guard.hpp"
 
 namespace ark::runtime {
@@ -193,6 +191,7 @@ void RuntimeHost::load_first_party_extensions() {
         }
     };
 
+    first_party_extension_closers_.reserve(topo.ordered.size());
     std::unordered_set<std::string> active_ext_ids;
     for (const auto& manifest : topo.ordered) {
         if (!manifest.safe_mode_required && crash_guard_ && crash_guard_->is_quarantined(manifest.id)) {
@@ -232,6 +231,13 @@ void RuntimeHost::load_first_party_extensions() {
         core::CrashBreadcrumb::Scope load_bc(manifest.id, "boot.load_extension");
 
         LoadedFirstPartyExtension loaded;
+        struct PendingLibrary {
+            LoadedFirstPartyExtension& loaded;
+            ~PendingLibrary() {
+                if (!loaded.close_library) return;
+                try { loaded.close_library(); } catch (...) { /* Continue unwinding other owners. */ }
+            }
+        } pending{loaded};
         std::string err;
         if (!open_first_party_extension_cb_(manifest, loaded, err)) {
             const std::string fail_reason = err.empty() ? "Failed to open extension library" : err;
@@ -257,7 +263,6 @@ void RuntimeHost::load_first_party_extensions() {
             if (logger_raw_) {
                 logger_raw_->log(ARK_LOG_WARN, "RuntimeHost", fail_reason);
             }
-            if (loaded.close_library) loaded.close_library();
             continue;
         }
         {
@@ -271,13 +276,14 @@ void RuntimeHost::load_first_party_extensions() {
                 if (logger_raw_) {
                     logger_raw_->log(ARK_LOG_WARN, "RuntimeHost", fail_reason);
                 }
-                if (loaded.close_library) loaded.close_library();
                 continue;
             }
         }
         if (main_thread_) main_thread_->begin_mod_generation(manifest.id);
+        CapabilitySnapshot::Registration registration(modules_.capability_snapshot().get());
         if (!loader_->initialize_first_party_extension(manifest, loaded.init, loaded.shutdown, err)) {
             if (main_thread_) (void)main_thread_->end_mod_generation(manifest.id);
+            modules_.notify_mod_unload(manifest.id);
             const std::string fail_reason = err.empty() ? "Extension init failed" : err;
             unavailable_reasons[manifest.id] = fail_reason;
             modules_.record_external_capability_node(
@@ -287,16 +293,15 @@ void RuntimeHost::load_first_party_extensions() {
                 logger_raw_->log(ARK_LOG_WARN, "RuntimeHost",
                                  "First-party standalone extension '" + manifest.id + "' init failed: " + fail_reason);
             }
-            if (loaded.close_library) loaded.close_library();
             continue;
         }
         if (loaded.close_library) {
-            first_party_extension_closers_.push_back(std::move(loaded.close_library));
+            first_party_extension_closers_.push_back(std::exchange(loaded.close_library, {}));
         }
         active_ext_ids.insert(manifest.id);
-        modules_.record_external_capability_node(
-            make_native_extension_capability_node(manifest, preflight, ModuleActivationState::Active));
-        sync_capability_graph_to_host();
+        auto node = make_native_extension_capability_node(manifest, preflight, preflight.state);
+        registration.attach(node);
+        modules_.record_external_capability_node(std::move(node));
         if (logger_raw_) {
             logger_raw_->log(ARK_LOG_INFO, "RuntimeHost",
                              "First-party standalone extension '" + manifest.id + "' initialized via C-ABI v" +
@@ -306,74 +311,13 @@ void RuntimeHost::load_first_party_extensions() {
     }
 }
 
-void RuntimeHost::sync_capability_graph_to_host() {
-    std::lock_guard lock(capability_sync_mutex_);
-    modules_.rebuild_capability_graph();
-    auto graph = std::make_shared<CapabilityGraph>(modules_.capability_graph());
-    auto add_host_capability = [&](std::string_view id) {
-        if (!graph->find_capability(id)) {
-            CapabilityStatus status;
-            status.capability = id;
-            status.owner_module_id = "host";
-            status.active = true;
-            graph->capability_statuses.push_back(std::move(status));
-            graph->active_capabilities.emplace_back(id);
-        }
-    };
-
-    static constexpr std::string_view baseline[] = {
-        "registry", "hooks", "scenes", "ui", "fx", "settings", "storage",
-        "history", "profile", "results", "catalog", "aff", "local_ipc",
-        "main_thread_dispatcher", "net_community_mode", "runtime_host_modules",
-        "runtime_binding_profiles", "native_hook_chain", "mod_interop",
-    };
-    for (auto id : baseline) add_host_capability(id);
-    if (runtime_ctx_.native_plugins_available) add_host_capability("native_plugins");
-    if (runtime_ctx_.inline_hooks_available) {
-        add_host_capability("native_hook_inline");
-        add_host_capability("inline_hooks");
-    }
-
-    if (auto* registry = registry_port_) {
-        if (!runtime_ctx_.published_capabilities) {
-            registry->bind_capability_snapshot(capability_snapshot_, [this] { sync_capability_graph_to_host(); });
-        }
-        for (const auto& id : registry->registered_host_capabilities()) {
-            if (id != "world_play") add_host_capability(id);
-        }
-    }
-
-    if (!graph->find_capability("world_play")) {
-        CapabilityStatus world_play;
-        world_play.capability = "world_play";
-        world_play.owner_module_id = "host";
-        if (!summary_.health("iso_inline")) world_play.missing_prerequisites.emplace_back("iso_inline");
-        if (!graph->is_module_active("isolation")) world_play.missing_prerequisites.emplace_back("isolation");
-        if (!graph->is_module_active("song_select")) world_play.missing_prerequisites.emplace_back("song_select");
-        if (!runtime_ctx_.bindings || !runtime_ctx_.bindings->verified_layout) {
-            world_play.missing_prerequisites.emplace_back("verified_layout");
-        }
-        if (!graph->has_capability("world")) world_play.missing_prerequisites.emplace_back("world");
-        world_play.active = world_play.missing_prerequisites.empty();
-        if (world_play.active) {
-            graph->active_capabilities.emplace_back("world_play");
-        } else {
-            world_play.reason = "Missing world playback prerequisites";
-            graph->degraded_capabilities.emplace_back("world_play");
-        }
-        graph->capability_statuses.push_back(std::move(world_play));
-    }
-
-    std::ranges::sort(graph->active_capabilities);
-    std::ranges::sort(graph->degraded_capabilities);
-    std::ranges::sort(graph->capability_statuses, {}, &CapabilityStatus::capability);
-    capability_snapshot_->publish(std::move(graph));
-    runtime_ctx_.published_capabilities = capability_snapshot_.get();
-}
-
 void RuntimeHost::unload_first_party_extensions() {
     for (auto it = first_party_extension_closers_.rbegin(); it != first_party_extension_closers_.rend(); ++it) {
-        if (*it) (*it)();
+        try {
+            if (*it) (*it)();
+        } catch (...) {
+            if (logger_raw_) logger_raw_->log(ARK_LOG_ERROR, "RuntimeHost", "Extension library close failed");
+        }
     }
     first_party_extension_closers_.clear();
     first_party_extensions_.clear();

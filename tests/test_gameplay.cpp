@@ -35,9 +35,11 @@
 #include "chart_service/catalog_port.hpp"
 #include "cocos312/node_abi.hpp"
 #include "game/targets.hpp"
+#include "gameplay_service/gameplay_c_abi_bridge.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
 #include "gameplay_service/timing_port.hpp"
+#include "host/capability_graph.hpp"
 #include "host/module_registry.hpp"
 #include "net_service/net_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
@@ -1600,6 +1602,162 @@ void test_live_chart_snapshot_matches_revision_during_edits() {
     gctx.detach_game_scene(scene.data());
 }
 
+void test_gameplay_availability_rechecks_caller_scene_and_provider() {
+    using namespace ark::runtime;
+    using G = bindings::GameplaySeams;
+    CapabilitySnapshot published;
+    CapabilityGraph graph;
+    auto& gameplay = graph.modules.emplace_back();
+    gameplay.module_id = "gameplay";
+    for (const char* key : {"gameplay_preview", "gameplay_no_fail"}) {
+        auto& status = gameplay.capability_statuses.emplace_back();
+        status.capability = key;
+        status.active = true;
+    }
+    OnlineSyncIsolator isolation;
+    FmodAudioService audio;
+    GameplayContext game(nullptr, &isolation, nullptr, &published);
+    auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
+    layout->verified_layout = true;
+    layout->gameplay.game_scene_no_fail_offset = G::kGameSceneNoFailOffset;
+    game.set_bindings(layout);
+    game.bind_auxiliary_services(&audio, nullptr);
+    isolation.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(!game.get_eligibility().preview.ready);
+    published.submit_modules(graph);
+    const auto inactive = game.get_eligibility();
+    ARK_CHECK(inactive.preview.ready && !inactive.preview.eligible && inactive.preview.reason == "inactive");
+    ARK_CHECK(inactive.preview.retryable && !inactive.practice.supported);
+
+    alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> scene{};
+    alignas(16) std::array<uint8_t, 0x200> model{};
+    alignas(16) std::array<uint8_t, 0x80> timeline{};
+    auto* model_ptr = model.data();
+    auto* timeline_ptr = timeline.data();
+    std::memcpy(scene.data() + G::kGameSceneGameModelOffset, &model_ptr, sizeof(model_ptr));
+    std::memcpy(model.data() + G::kGameTimelineOffset, &timeline_ptr, sizeof(timeline_ptr));
+    timeline[G::kTimelineAudioStartedOffset] = 1;
+    game.attach_game_scene(scene.data(), "test", 2);
+    game.mark_gameplay_entered(scene.data());
+    const auto entered = published.load();
+    const auto allowed = game.get_eligibility();
+    ARK_CHECK(entered->scene_active && entered->scene_generation == allowed.scene_generation);
+    ARK_CHECK(entered->version == inactive.capability_version + 1 && allowed.capability_version == entered->version);
+    ARK_CHECK(allowed.no_fail.allows() && allowed.preview.allows() && allowed.preview_eligible);
+    game.attach_game_scene(scene.data(), "test", 2);
+    game.detach_game_scene(model.data()); // Late exit for a different scene.
+    ARK_CHECK(entered == published.load());
+
+    core::ModBus bus;
+    GameplayCAbiBridgeConfig cfg{};
+    cfg.gameplay = &game;
+    cfg.capabilities = &published;
+    GameplayCAbiBridge bridge(cfg);
+    ARK_CHECK(bridge.export_to_mod_bus(bus));
+    const auto& api = bridge.gameplay_api();
+    ArkGameplayEligibilitySnapshot native{};
+    ARK_CHECK(api.get_eligibility(&native) && native.preview_eligible && native.scene_generation == allowed.scene_generation);
+
+    TestLuaBindings bindings;
+    bindings.gameplay = &game;
+    bindings.sandbox_mode = ARK_SANDBOX_OFFLINE;
+    TestLuaHost lua(bindings);
+    lua.set_mod_capabilities("test.writer", ARK_CAP_TIMELINE_CONTROL);
+    lua.set_mod_capabilities("test.reader", ARK_CAP_NONE);
+    std::string error;
+    ARK_CHECK(lua.execute_script("test.writer", 10, R"LUA(
+        local q = ark.game.get_eligibility()
+        assert(q.capability_version > 0 and q.no_fail.permitted and q.no_fail.ready)
+        assert(q.preview.eligible and q.preview_eligible and q.preview.permitted and not q.preview.busy)
+        assert(not q.practice.supported and not q.practice.ready)
+        assert(ark.game.set_no_fail(true))
+    )LUA", &error));
+    ARK_CHECK(game.is_no_fail() && api.set_no_fail(false));
+    const char* denied = R"LUA(
+        local q = ark.game.get_eligibility()
+        assert(q.preview_eligible and q.preview.eligible and q.preview.ready and not q.preview.permitted)
+        assert(q.no_fail.supported and not q.no_fail.permitted and q.no_fail.reason == "denied")
+        assert(not q.no_fail.retryable and ark.game.set_no_fail(true) == false)
+        assert(ark.game.prepare_segment(1000) == false)
+        assert(ark.game.preview_seek(1000).error_code == "denied")
+        assert(ark.game.cancel_preview().error_code == "denied")
+    )LUA";
+    ARK_CHECK(lua.execute_script("test.reader", 10, denied, &error));
+    lua.set_mod_capabilities("test.writer", ARK_CAP_NONE);
+    ARK_CHECK(lua.execute_script("test.writer", 10, denied, &error));
+    ARK_CHECK(!game.is_no_fail() && published.load() == entered);
+
+    // Session restrictions apply to the relevant operations only. The public
+    // C fields report the same reason without depending on a Lua caller.
+    game.set_session_mode_override_for_test(GameplaySessionMode::World);
+    const auto world = game.get_eligibility();
+    ARK_CHECK(!world.preview.eligible && !world.practice.eligible && world.no_fail.eligible);
+    ARK_CHECK(world.deny_code == "mode_world" && world.preview.reason == world.deny_code);
+    ARK_CHECK(api.get_eligibility(&native) && std::string_view(native.deny_code) == world.deny_code);
+    ARK_CHECK(game.execute_preview_transaction({}).error_code == world.deny_code);
+    game.set_session_mode_override_for_test(std::nullopt);
+    ARK_CHECK(game.get_eligibility().no_fail.allows());
+    game.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    const auto standard = game.get_eligibility();
+    ARK_CHECK(standard.no_fail.reason == "not_offline" && standard.preview.reason == standard.deny_code);
+    ARK_CHECK(!api.set_no_fail(true) && game.cancel_preview().error_code == standard.deny_code);
+    game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(game.get_eligibility().practice.eligible && published.load() == entered);
+
+    isolation.set_playfield_controlled(true);
+    const auto busy = game.get_eligibility();
+    ARK_CHECK(busy.preview.eligible && busy.preview.busy && busy.preview.retryable && !busy.preview_eligible);
+    ARK_CHECK(busy.no_fail.permitted && !busy.no_fail.allows() && !api.set_no_fail(true));
+    ARK_CHECK(api.get_eligibility(&native) && !native.preview_eligible);
+    ArkGameplayPreviewResult result{};
+    ARK_CHECK(!api.cancel_preview(true, 1000, &result));
+    ARK_CHECK(std::string_view(result.error_code) == "playfield_controlled");
+    ARK_CHECK(game.execute_preview_transaction({}).error_code == "playfield_controlled");
+    isolation.set_playfield_controlled(false);
+    ARK_CHECK(game.get_eligibility().preview.allows() && published.load() == entered);
+    GameplayEligibilitySnapshot off_thread;
+    std::thread reader([&] { off_thread = game.get_eligibility(); });
+    reader.join();
+    ARK_CHECK(!off_thread.preview.eligible && off_thread.preview.reason == "wrong_thread");
+
+    gameplay.capability_statuses.front().supported = false;
+    published.submit_modules(graph);
+    const auto partial = game.get_eligibility();
+    ARK_CHECK(!partial.preview.supported && !partial.preview_eligible && partial.no_fail.allows());
+    ARK_CHECK(game.execute_preview_transaction({}).error_code == "unsupported");
+    ARK_CHECK(api.get_eligibility(&native) && !native.preview_eligible);
+    ARK_CHECK(api.set_no_fail(true));
+    gameplay.stage = ModuleStage::WaitingForGl;
+    published.submit_modules(graph);
+    const auto deferred = game.get_eligibility();
+    ARK_CHECK(deferred.no_fail.supported && !deferred.no_fail.ready && deferred.no_fail.retryable);
+    ARK_CHECK(api.set_no_fail(false) && !api.set_no_fail(true));
+    gameplay.stage = ModuleStage::GlReady;
+    gameplay.capability_statuses.front().supported = true;
+    published.submit_modules(graph);
+    ARK_CHECK(game.get_eligibility().preview.allows());
+
+    game.detach_game_scene(scene.data());
+    const auto exited = published.load();
+    ARK_CHECK(!exited->scene_active && !game.get_eligibility().preview.eligible && !api.set_no_fail(true));
+    game.detach_game_scene(scene.data());
+    ARK_CHECK(published.load() == exited);
+    game.attach_game_scene(scene.data(), "other", 3);
+    game.mark_gameplay_entered(scene.data());
+    PreviewSeekRequest stale{};
+    stale.expected_scene_generation = allowed.scene_generation;
+    ARK_CHECK(game.execute_preview_transaction(stale).stale_rejected);
+    ARK_CHECK(api.set_no_fail(true));
+    published.stop();
+    ARK_CHECK(api.set_no_fail(false) && !game.is_no_fail());
+    ARK_CHECK(!api.set_no_fail(true) && !game.get_eligibility().preview.ready);
+    ARK_CHECK(entered->scene_active && entered->has_capability("gameplay_no_fail"));
+    game.detach_game_scene(scene.data());
+    bridge.unexport();
+}
+
+ARK_REGISTER_TEST(gameplay_charts, test_gameplay_availability_rechecks_caller_scene_and_provider);
 ARK_REGISTER_TEST(gameplay_charts, test_partial_kernel_ports_and_c_abi_withdrawal);
 ARK_REGISTER_TEST(gameplay_charts, test_selection_and_touch_without_ui_or_persistence);
 ARK_REGISTER_TEST(gameplay_charts, test_telemetry_listener_restart);

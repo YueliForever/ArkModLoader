@@ -127,6 +127,22 @@ enum class GameplaySessionMode : int32_t {
     Degraded = 7,
 };
 
+// Per-call assessment only. It grants nothing and is never stored in the
+// published capability graph. Legacy eligibility bits below remain caller-neutral.
+struct GameplayAvailability {
+    bool supported = false;
+    bool ready = false;
+    bool permitted = false;
+    bool eligible = false;
+    bool busy = false;
+    std::string reason = "unavailable";
+    bool retryable = false;
+
+    [[nodiscard]] bool allows() const noexcept {
+        return supported && ready && permitted && eligible && !busy;
+    }
+};
+
 struct GameplayEligibilitySnapshot {
     bool active = false;
     GameplaySessionMode mode = GameplaySessionMode::Inactive;
@@ -140,6 +156,10 @@ struct GameplayEligibilitySnapshot {
     uint64_t chart_revision = 0;
     std::string deny_code;
     std::string deny_reason;
+    uint64_t capability_version = 0;
+    GameplayAvailability preview;
+    GameplayAvailability practice;
+    GameplayAvailability no_fail;
 };
 
 struct PreviewSeekRequest {
@@ -295,7 +315,11 @@ public:
 
     [[nodiscard]] virtual uint64_t chart_revision() const noexcept = 0;
     [[nodiscard]] virtual uint64_t scene_generation() const noexcept { return 0; }
-    [[nodiscard]] virtual GameplayEligibilitySnapshot get_eligibility() const { return {}; }
+    // Existing native entries have no caller context. Lua passes the current
+    // grant explicitly and repeats its permission check when a write is made.
+    [[nodiscard]] virtual GameplayEligibilitySnapshot get_eligibility(bool /*timeline_permitted*/ = true) const {
+        return {};
+    }
     virtual PreviewSeekResult execute_preview_transaction(const PreviewSeekRequest& req) {
         (void)req;
         return {};
@@ -348,9 +372,10 @@ public:
                                                   void* expected_root = nullptr) = 0;
 
     virtual void bind_input_delegate(IGameplayInputDelegate* input) noexcept = 0;
+    virtual bool unbind_input_delegate(IGameplayInputDelegate& input) noexcept = 0;
     [[nodiscard]] virtual GameplayLaunchBinding& launch_binding() noexcept = 0;
     virtual void set_sandbox_launcher(SandboxLauncherFn launcher) = 0;
-    virtual void set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) = 0;
+    virtual bool set_blank_sandbox_state_callback(const void* owner, BlankSandboxStateCallback cb) = 0;
     // A nonzero token reserves the next GameScene. Only its owner can confirm or cancel.
     [[nodiscard]] virtual uint64_t stage_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) = 0;
     // Token zero represents an ordinary launch with no reserved overrides.

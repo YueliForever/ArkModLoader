@@ -67,7 +67,21 @@ RuntimeHost* RuntimeHost::active_instance() noexcept {
 }
 
 RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
-    if (started_) return summary();
+    if (state_ != State::Stopped) return summary();
+    try {
+        state_ = State::Starting;
+        return start_impl(std::move(config));
+    } catch (const std::exception& e) {
+        summary_.error = std::string("Host startup failed: ") + e.what();
+    } catch (...) {
+        summary_.error = "Host startup failed";
+    }
+    summary_.healthy = false;
+    shutdown();
+    return summary_;
+}
+
+RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
 
     core::ScopedTraceSection trace_boot("ark.boot");
     const auto boot_t0 = std::chrono::steady_clock::now();
@@ -78,9 +92,9 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
 
     summary_ = {};
     runtime_ctx_ = {};
-    capability_snapshot_->publish({});
     if (!config.image || !config.hook_backend || !config.storage) {
         summary_.error = "RuntimeHostConfig requires non-null image, hook_backend, and storage";
+        shutdown();
         return summary_;
     }
 
@@ -107,6 +121,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     // A restore may have stopped between moving an old directory and publishing its replacement.
     auto reload = hot_reload_paths(base_files_dir, mods_root, profiles_dir, config.private_files_dir);
     if (!HotReloadManager::recover_interrupted_restore(reload, summary_.error)) {
+        shutdown();
         return summary_;
     }
 
@@ -118,7 +133,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         ensure_dir(dir);
     }
 
-    image_raw_ = config.image.get();
+    auto* image = config.image.get();
     logger_raw_ = config.logger.get();
 
     // 0. CrashGuard boot sentinel + optional platform crash signal handler
@@ -147,6 +162,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     loader_ = std::make_unique<core::ArkLoader>(
         std::move(config.image), std::move(config.hook_backend),
         std::move(config.logger), std::move(config.storage));
+    image_raw_ = image;
     loader_->set_base_files_dir(base_files_dir);
     loader_->set_inline_hooking_enabled(inline_hooks_ok);
     loader_->set_safe_mode_code_patching_enabled(safe_mode);
@@ -191,7 +207,7 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     summary_.binding_profile_id = profile_res.profile->profile_id;
     summary_.binding_profile_source = profile_res.profile->source;
 
-    main_thread_ = std::make_unique<MainThreadDispatcher>(
+    main_thread_ = std::make_shared<MainThreadDispatcher>(
         MainThreadDispatcher::kDefaultMaxQueueSize, logger_raw_);
     loader_->mod_bus().set_dispatch_thread_check([thread = main_thread_.get()] {
         return thread->is_main_thread();
@@ -212,7 +228,8 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     runtime_ctx_.inline_hooks_available = inline_hooks_ok;
     runtime_ctx_.native_bridge = config.native_bridge;
     runtime_ctx_.native_plugins_available =
-        static_cast<bool>(reload.load_native_mod) || static_cast<bool>(reload.load_private_dcl_native_mod);
+        static_cast<bool>(reload.load_native_mod) ||
+        (reload.supports_private_native_dcl && static_cast<bool>(reload.load_private_dcl_native_mod));
     runtime_ctx_.platform = platform;
     runtime_ctx_.build_id = diag.build_id;
     runtime_ctx_.base_files_dir = std::move(base_files_dir);
@@ -221,8 +238,14 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     runtime_ctx_.create_node_ops = std::move(config.create_node_ops);
     runtime_ctx_.http_transport = std::move(config.http_transport);
     runtime_ctx_.platform_adapters = std::move(config.platform_adapters);
-    runtime_ctx_.on_director_frame = [this](float dt) { handle_director_frame(dt); };
-    runtime_ctx_.on_gl_ready = [this]() { handle_gl_ready(); };
+    // Each boot owns a fresh dispatcher. A late notification cannot enter its successor.
+    const std::weak_ptr<MainThreadDispatcher> lifetime = main_thread_;
+    runtime_ctx_.on_director_frame = [this, lifetime](float dt) {
+        if (!lifetime.expired()) handle_director_frame(dt);
+    };
+    runtime_ctx_.on_gl_ready = [this, lifetime] {
+        if (!lifetime.expired()) handle_gl_ready();
+    };
 
     {
         std::lock_guard lock(platform_commands_mutex_);
@@ -269,20 +292,21 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         return summary_;
     }
 
+    BootPorts ports;
     // 3. All providers precede registration. A failed registrar must not
     // leave callbacks installed on an otherwise reusable host.
     try {
         {
             core::ScopedTraceSection trace_lua("ark.boot.script_host");
             const auto t_lua = std::chrono::steady_clock::now();
-            wire_script_and_hot_reload(std::move(reload), config.auto_provision_builtin_manager);
+            wire_script_and_hot_reload(ports, std::move(reload), config.auto_provision_builtin_manager);
             summary_.boot_timings.script_host_us = elapsed_us_since(t_lua);
         }
 
         // 4. Finalize runtime readiness before loading extensions.
         core::ScopedTraceSection trace_ready("ark.boot.runtime_ready");
         const auto t_ready = std::chrono::steady_clock::now();
-        modules_.notify_runtime_ready(runtime_ctx_);
+        modules_.notify_runtime_ready(runtime_ctx_, [this] { shutdown(); });
         summary_.boot_timings.runtime_ready_us = elapsed_us_since(t_ready);
     } catch (const std::exception& e) {
         summary_.healthy = false;
@@ -296,11 +320,11 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
         return summary_;
     }
 
-    // 4.5. Load bundled first-party standalone C-ABI extensions & sync final CapabilityGraph.
+    // 4.5. Publish platform facts before loading bundled standalone C-ABI extensions.
     {
         core::ScopedTraceSection trace_ext("ark.boot.extensions");
         const auto t_ext = std::chrono::steady_clock::now();
-        sync_capability_graph_to_host();
+        submit_host_capabilities(ports.isolation && ports.isolation->inline_hooks_installed());
         load_first_party_extensions();
         // When a safe-mode-required extension mounts VFS assets in Safe Mode (e.g. --no-assets APK),
         // FMOD still requires loadBGM / preloadSFXInternal VFS redirection to read audio from
@@ -311,12 +335,11 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
                 : loader_->hook_backend()->supports_strategy(core::HookStrategy::InlineCode);
             loader_->set_safe_mode_essential_inline_hooking_enabled(essential_inline_ok);
             if (essential_inline_ok) {
-                if (auto* audio = modules_.service<IAudioPort>()) {
+                if (auto* audio = ports.audio) {
                     (void)audio->install_essential_vfs_redirect_hooks(loader_->hook_registry());
                 }
             }
         }
-        sync_capability_graph_to_host();
         summary_.boot_timings.extensions_us = elapsed_us_since(t_ext);
     }
 
@@ -332,13 +355,13 @@ RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     post_frame_ch_ = modules_.events().bind_channel<PostFrameEvent>();
 
     summary_.boot_timings.total_boot_us = elapsed_us_since(boot_t0);
-    started_ = true;
+    state_ = State::Running;
     return summary();
 }
 
 RuntimeHostSummary RuntimeHost::summary() const {
     auto result = summary_;
-    if (const auto graph = capability_snapshot_->load()) {
+    if (const auto graph = modules_.capability_snapshot()->load()) {
         result.capability_graph = *graph;
         for (const auto& module : graph->modules) {
             if (!module.is_active()) result.set_health(module.module_id, false);
@@ -348,6 +371,10 @@ RuntimeHostSummary RuntimeHost::summary() const {
 }
 
 void RuntimeHost::shutdown() {
+    if (state_ == State::Stopped || state_ == State::Stopping) return;
+    if (modules_.request_stop_if_transitioning()) return;
+    state_ = State::Stopping;
+    modules_.capability_snapshot()->stop();
     {
         std::lock_guard lock(platform_commands_mutex_);
         active_slot_guard_.reset();
@@ -374,7 +401,7 @@ void RuntimeHost::shutdown() {
     if (scripts_) scripts_->detach_native_bridge();
     platform_ui_.reset();
     if (shadow_) shadow_->detach();
-    if (registry_port_) registry_port_->bind_capability_snapshot({}, {});
+    if (registry_port_) registry_port_->bind_capability_snapshot({});
     registry_port_ = nullptr;
     modules_.shutdown();
 
@@ -396,7 +423,8 @@ void RuntimeHost::shutdown() {
     main_thread_.reset();
     image_raw_ = nullptr;
     logger_raw_ = nullptr;
-    started_ = false;
+    state_ = State::Stopped;
+    summary_.healthy = false;
 }
 
 void RuntimeHost::export_shadow_vtable_api() {
@@ -438,6 +466,7 @@ void RuntimeHost::export_shadow_vtable_api() {
 }
 
 void RuntimeHost::handle_director_frame(float dt) {
+    if (!is_started()) return;
     core::ScopedTraceSection trace_frame("ark.frame");
     if (main_thread_) main_thread_->bind_current_thread_as_main();
     pre_frame_ch_.publish(PreFrameEvent{dt});
@@ -455,26 +484,38 @@ void RuntimeHost::notify_gl_ready() {
 }
 
 void RuntimeHost::handle_gl_ready() {
+    if (state_ != State::Running) return;
+    state_ = State::NotifyingGl;
     const auto t0 = std::chrono::steady_clock::now();
-    const bool had_deferred = modules_.has_pending_deferred_hooks();
-    if (on_gl_ready_platform_cb_) on_gl_ready_platform_cb_();
-    if (loader_) loader_->on_gl_ready();
-    modules_.notify_gl_ready(runtime_ctx_);
-    if (had_deferred) {
-        sync_capability_graph_to_host();
+    try {
+        auto platform = std::move(on_gl_ready_platform_cb_);
+        if (platform) platform();
+        if (state_ != State::NotifyingGl) return;
+        if (loader_) loader_->on_gl_ready();
+        modules_.notify_gl_ready(runtime_ctx_, [this] { shutdown(); });
+        if (auto* lua = lua_host()) lua->dispatch_gl_ready();
+        if (state_ != State::NotifyingGl) return;
+        state_ = State::GlReady;
+        summary_.boot_timings.gl_ready_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+        return;
+    } catch (const std::exception& e) {
+        summary_.error = std::string("GL readiness failed: ") + e.what();
+    } catch (...) {
+        summary_.error = "GL readiness failed";
     }
-    if (auto* lua = lua_host()) lua->dispatch_gl_ready();
-    summary_.boot_timings.gl_ready_us = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count());
+    shutdown();
 }
 
-void RuntimeHost::wire_script_and_hot_reload(HotReloadConfig&& config, bool provision_builtin) {
+void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&& config, bool provision_builtin) {
     auto* tree = modules_.service<IUiTreePort>();
     auto* ui = modules_.service<IUiBridgePort>();
     auto* layout = modules_.service<LayoutEngine>();
     auto* isolation = modules_.service<ISandboxIsolationPort>();
+    ports = {modules_.service<IAudioPort>(), isolation};
     auto* storage = modules_.service<IModStoragePort>();
     registry_port_ = modules_.service<IRegistryPort>();
+    if (registry_port_) registry_port_->bind_capability_snapshot(modules_.capability_snapshot());
 
     shadow_.emplace(*loader_, *image_raw_, *main_thread_, tree, ui, isolation);
     scripts_.emplace(modules_.services(), *loader_, *image_raw_, logger_raw_, *main_thread_, tree);
@@ -486,24 +527,22 @@ void RuntimeHost::wire_script_and_hot_reload(HotReloadConfig&& config, bool prov
         .ui = ui,
         .tree = tree,
         .layout = layout,
-        .audio = modules_.service<IAudioPort>(),
         .storage = storage,
+        .capabilities = runtime_ctx_.published_capabilities,
     }, *main_thread_, isolation, *image_raw_, *crash_guard_);
 
     auto hrc = std::move(config);
     hrc.vfs = &loader_->vfs();
     hrc.module_registry = &modules_;
-    hrc.published_capabilities = capability_snapshot_.get();
-    hrc.registry_port = registry_port_;
+    hrc.published_capabilities = modules_.capability_snapshot();
     hrc.main_thread = main_thread_.get();
     hrc.script_engine = lua_host();
     hrc.wasm_host = wasm_->get();
     hrc.crash_guard = crash_guard_.get();
     hrc.logger = logger_raw_;
-    hrc.on_capability_graph_changed = [this] { sync_capability_graph_to_host(); };
     configure_manager_callbacks(hrc, *lua_host(), provision_builtin, *loader_, *image_raw_,
                                 modules_.service<IVfsCachePort>(), ui, modules_.service<ISettingsPort>(), storage,
-                                modules_.capability_graph(), first_party_extensions_);
+                                first_party_extensions_);
     {
         std::lock_guard lock(platform_commands_mutex_);
         manager_.emplace(modules_.services(), modules_.service<IRuntimeServicesRegistryPort>(), std::move(hrc));
@@ -518,7 +557,7 @@ void RuntimeHost::wire_script_and_hot_reload(HotReloadConfig&& config, bool prov
         developer_tools_.emplace(*ipc, *main_thread_, loader_->mod_bus(), manager_->weak_manager(), tree, ui);
     }
     register_kernel_lua_projections(modules_, *lua_host());
-    modules_.register_lua_bindings(*lua_host());
+    modules_.register_lua_bindings(*lua_host(), [this] { shutdown(); });
     scripts_->bind_events(modules_.events(), *wasm_->get(), *crash_guard_, *hot_reload(),
                           [this](ArkSandboxMode mode) { modules_.notify_sandbox_changed(mode); });
 }

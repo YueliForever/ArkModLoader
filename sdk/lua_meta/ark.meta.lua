@@ -1189,7 +1189,7 @@ function ark.game.get_note_hide_after_ms() end
 ---@return integer
 function ark.game.get_scene_generation() end
 
----Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility
+---Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again.
 ---[stability=stable, tier=standard, thread=main_gl, since=2.3, cap=ARK_CAP_TIMELINE_CONTROL]
 ---@return table
 function ark.game.get_eligibility() end

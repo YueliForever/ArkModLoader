@@ -10,72 +10,51 @@
 
 namespace ark::runtime {
 
-// Published after binding and again when the graphics context becomes ready.
-// Consumers can observe changes without accessing the service directory.
-class RuntimeFeatureFlags {
-public:
-    void set_flag(std::string_view key, bool value) {
-        std::lock_guard lock(mutex_);
-        flags_.insert_or_assign(std::string(key), value);
-    }
-
-    [[nodiscard]] bool flag(std::string_view key) const noexcept {
-        std::lock_guard lock(mutex_);
-        const auto it = flags_.find(std::string(key));
-        return it != flags_.end() && it->second;
-    }
-
-    void clear() {
-        std::lock_guard lock(mutex_);
-        flags_.clear();
-    }
-
-private:
-    mutable std::mutex mutex_;
-    std::unordered_map<std::string, bool> flags_;
-};
-
-/**
- * Unified Type-Indexed Service Locator & Runtime Feature Flags.
- *
- * ModuleRegistry owns the assembly directory. Modules publish once during
- * on_init(). Generated module and Lua registrars borrow only the entries their
- * manifests declare. Runtime flags remain live across readiness transitions.
- */
+// Assembly only. Runtime feature availability is read through CapabilitySnapshot.
 class ServiceLocator {
 public:
-    void provide_raw(std::type_index type, void* instance) {
-        std::lock_guard lock(mutex_);
-        if (instance) {
-            services_.insert_or_assign(type, instance);
-        } else {
-            services_.erase(type);
-        }
+    void provide_raw(std::type_index type, void* instance, const void* owner = nullptr) {
+        provide_port_raw({}, type, instance, owner);
     }
 
     [[nodiscard]] void* find_raw(std::type_index type) const noexcept {
         std::lock_guard lock(mutex_);
         const auto it = services_.find(type);
-        return it != services_.end() ? it->second : nullptr;
+        return it != services_.end() ? it->second.instance : nullptr;
     }
 
     [[nodiscard]] bool has_raw(std::type_index type) const noexcept {
         return find_raw(type) != nullptr;
     }
 
-    void provide_port_raw(std::string_view port_name, std::type_index type, void* instance) {
+    void provide_port_raw(std::string_view port_name, std::type_index type, void* instance,
+                          const void* owner = nullptr) {
         std::lock_guard lock(mutex_);
-        if (instance) {
-            services_.insert_or_assign(type, instance);
-            if (!port_name.empty()) {
-                ports_.insert_or_assign(std::string(port_name), instance);
+        const auto update = [&](auto& dest, const auto& key) {
+            if (instance) {
+                dest.insert_or_assign(key, Registration{instance, owner});
+            } else if (auto it = dest.find(key); it != dest.end() && it->second.owner == owner) {
+                dest.erase(it);
             }
-        } else {
-            services_.erase(type);
-            if (!port_name.empty()) {
-                ports_.erase(std::string(port_name));
-            }
-        }
+        };
+        update(services_, type);
+        if (!port_name.empty()) update(ports_, std::string(port_name));
+    }
+
+    // A host-supplied service can satisfy a dependency, but cannot discharge
+    // a module's own promise to publish the same port during this startup.
+    [[nodiscard]] bool owns_port(std::string_view name, const void* owner) const {
+        std::lock_guard lock(mutex_);
+        const auto it = ports_.find(std::string(name));
+        return it != ports_.end() && it->second.owner == owner;
+    }
+
+    void withdraw_owner(const void* owner) {
+        std::lock_guard lock(mutex_);
+        const auto owned = [owner](const auto& item) { return item.second.owner == owner; };
+        std::erase_if(services_, owned);
+        std::erase_if(ports_, owned);
+        std::erase_if(flags_, owned);
     }
 
     template <typename PortT>
@@ -87,8 +66,7 @@ public:
 
     [[nodiscard]] bool has_port(std::string_view port_name) const noexcept {
         std::lock_guard lock(mutex_);
-        const auto it = ports_.find(std::string(port_name));
-        return it != ports_.end() && it->second != nullptr;
+        return ports_.contains(std::string(port_name));
     }
 
     template <typename T>
@@ -115,9 +93,17 @@ public:
         return *ptr;
     }
 
-    void set_flag(std::string_view key, bool value) { flags_.set_flag(key, value); }
-    [[nodiscard]] bool flag(std::string_view key) const noexcept { return flags_.flag(key); }
-    [[nodiscard]] const RuntimeFeatureFlags& flags() const noexcept { return flags_; }
+    // Private flags for custom module registration. They never grant capabilities.
+    void set_flag(std::string_view key, bool value, const void* owner = nullptr) {
+        std::lock_guard lock(mutex_);
+        flags_.insert_or_assign(std::string(key), Flag{value, owner});
+    }
+
+    [[nodiscard]] bool flag(std::string_view key) const noexcept {
+        std::lock_guard lock(mutex_);
+        const auto it = flags_.find(std::string(key));
+        return it != flags_.end() && it->second.value;
+    }
 
     void clear() {
         std::lock_guard lock(mutex_);
@@ -128,9 +114,17 @@ public:
 
 private:
     mutable std::mutex mutex_;
-    std::unordered_map<std::type_index, void*> services_;
-    std::unordered_map<std::string, void*> ports_;
-    RuntimeFeatureFlags flags_;
+    struct Registration {
+        void* instance;
+        const void* owner;
+    };
+    std::unordered_map<std::type_index, Registration> services_;
+    std::unordered_map<std::string, Registration> ports_;
+    struct Flag {
+        bool value;
+        const void* owner;
+    };
+    std::unordered_map<std::string, Flag> flags_;
 };
 
 } // namespace ark::runtime

@@ -49,7 +49,8 @@ public:
     explicit WebViewService(std::string mods_root_dir = {},
                             bool safe_mode = false,
                             core::ILogger* logger = nullptr,
-                            MainThreadDispatcher* main_thread = nullptr);
+                            MainThreadDispatcher* main_thread = nullptr,
+                            std::function<void(bool)> backend_readiness = {});
     ~WebViewService() override;
 
     WebViewService(const WebViewService&) = delete;
@@ -156,6 +157,7 @@ private:
         WebViewCallbacks callbacks;
     };
 
+    void publish_backend_change(std::unique_lock<std::mutex>& lock, bool previous);
     void log(ArkLogLevel level, std::string_view msg) const;
     void run_on_main(std::string_view owner_mod_id, std::function<void()> fn);
     bool close_internal(uint64_t handle,
@@ -187,6 +189,8 @@ private:
 
     mutable std::mutex mutex_;
     WebViewBackend backend_{};
+    const std::function<void(bool)> backend_readiness_;
+    bool publishing_backend_ = false;
     std::unordered_map<uint64_t, std::shared_ptr<ViewInstance>> views_;
 
     core::ModBus* mod_bus_ = nullptr;

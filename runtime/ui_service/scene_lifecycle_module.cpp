@@ -16,20 +16,25 @@ namespace {
 
 class SceneLifecycleModule final : public SceneLifecycleModuleBase, public ISceneDelegateRegistryPort {
 public:
-    void register_scene_delegate(
+    uint64_t register_scene_delegate(
         std::string_view scene_name,
         std::function<bool(void* scene_ptr)> is_active_fn,
         std::function<void(const RuntimeSceneEvent&)> on_exit_fn) override {
-        if (scene_name.empty()) return;
+        if (scene_name.empty()) return 0;
         std::lock_guard<std::mutex> lock(delegate_mutex_);
+        const auto token = ++last_delegate_token_;
         scene_delegates_.insert_or_assign(
             std::string(scene_name),
-            SceneDelegate{std::move(is_active_fn), std::move(on_exit_fn)});
+            SceneDelegate{std::move(is_active_fn), std::move(on_exit_fn), token});
+        return token;
     }
 
-    void unregister_scene_delegate(std::string_view scene_name) override {
+    bool unregister_scene_delegate(std::string_view scene_name, uint64_t token) override {
         std::lock_guard<std::mutex> lock(delegate_mutex_);
-        scene_delegates_.erase(std::string(scene_name));
+        const auto it = scene_delegates_.find(std::string(scene_name));
+        if (it == scene_delegates_.end() || it->second.token != token) return false;
+        scene_delegates_.erase(it);
+        return true;
     }
 
     bool on_init(RuntimeContext& ctx) override {
@@ -129,16 +134,17 @@ public:
     }
 
     std::vector<std::string> provided_capabilities() const override {
-        if (scene_lifecycle_ && scene_lifecycle_->has_native_scene_factory()) {
-            return {"custom_scenes"};
-        }
-        return {};
+        std::vector<std::string> out;
+        if (scene_lifecycle_ && scene_lifecycle_->hooked_scene_count()) out.emplace_back("scenes");
+        if (scene_lifecycle_ && scene_lifecycle_->has_native_scene_factory()) out.emplace_back("custom_scenes");
+        return out;
     }
 
 private:
     struct SceneDelegate {
         std::function<bool(void*)> is_active_fn;
         std::function<void(const RuntimeSceneEvent&)> on_exit_fn;
+        uint64_t token = 0;
     };
 
     SceneDelegate lookup_delegate(std::string_view scene_name) const {
@@ -151,6 +157,7 @@ private:
     TypedEventBus* events_ = nullptr;
     IUiBridgePort* cocos_bridge_ = nullptr;
     mutable std::mutex delegate_mutex_;
+    uint64_t last_delegate_token_ = 0;
     std::unordered_map<std::string, SceneDelegate> scene_delegates_;
     std::unique_ptr<SceneLifecycleService> scene_lifecycle_;
 };

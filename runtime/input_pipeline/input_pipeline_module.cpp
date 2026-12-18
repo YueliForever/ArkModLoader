@@ -59,8 +59,8 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (auto* gp = deps().gameplay) gp->bind_input_delegate(nullptr);
         if (input_pipeline_) {
+            if (auto* gp = deps().gameplay) gp->unbind_input_delegate(*input_pipeline_);
             input_pipeline_->set_high_risk_edit_callback({});
             input_pipeline_->uninstall();
         }

@@ -162,34 +162,23 @@ void RegistryService::set_host_profile(HostProfile profile) {
     host_profile_ = std::move(profile);
 }
 
-void RegistryService::add_host_capabilities(const std::vector<std::string>& capabilities) {
-    std::function<void()> refresh;
+bool RegistryService::add_extension_capabilities(const std::vector<std::string>& capabilities) {
+    std::shared_ptr<CapabilitySnapshot> source;
     {
         std::lock_guard lock(mutex_);
-        auto& registered = capability_snapshot_ ? registered_capabilities_ : host_profile_.supported_capabilities;
-        for (const auto& cap : capabilities) {
-            if (cap.empty() || std::ranges::find(registered, cap) != registered.end()) continue;
-            registered.push_back(cap);
-            if (capability_snapshot_) {
-                refresh = on_registration_changed_;
-            } else {
-                std::erase(host_profile_.degraded_capabilities, cap);
-            }
-        }
+        source = capability_snapshot_;
     }
-    if (refresh) refresh();
+    return source && source->add_registered(capabilities);
 }
 
-void RegistryService::bind_capability_snapshot(std::shared_ptr<const CapabilitySnapshot> snapshot,
-                                               std::function<void()> on_registration_changed) {
+void RegistryService::bind_capability_snapshot(std::shared_ptr<CapabilitySnapshot> snapshot) {
     std::lock_guard lock(mutex_);
     capability_snapshot_ = std::move(snapshot);
-    on_registration_changed_ = std::move(on_registration_changed);
 }
 
-std::vector<std::string> RegistryService::registered_host_capabilities() const {
+std::shared_ptr<const CapabilityGraph> RegistryService::capability_view() const {
     std::lock_guard lock(mutex_);
-    return registered_capabilities_;
+    return capability_snapshot_ ? capability_snapshot_->load() : nullptr;
 }
 
 void RegistryService::set_sandbox_mode(ArkSandboxMode mode) {
@@ -213,6 +202,9 @@ HostProfile RegistryService::host_profile() const {
     std::lock_guard lock(mutex_);
     auto profile = host_profile_;
     if (const auto graph = capability_snapshot_ ? capability_snapshot_->load() : nullptr) {
+        profile.capability_version = graph->version;
+        profile.scene_generation = graph->scene_generation;
+        profile.scene_active = graph->scene_active;
         profile.binding_enforcement_active = graph->binding_enforcement_active;
         profile.binding_coverage_ratio = graph->binding_coverage_ratio;
         profile.total_required_bindings = graph->total_required_bindings;

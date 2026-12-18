@@ -39,6 +39,9 @@ struct TypeDescriptor {
 };
 
 struct HostProfile {
+    uint64_t capability_version = 0;
+    uint64_t scene_generation = 0;
+    bool scene_active = false;
     std::string platform = "unknown"; /* "android-arm64", "ios-arm64", "host-win64", ... */
     std::string build_id;
     std::string loader_version;
@@ -73,10 +76,7 @@ public:
 
     virtual ~IRegistryPort() = default;
 
-    virtual void add_host_capabilities(const std::vector<std::string>& capabilities) = 0;
-    virtual void bind_capability_snapshot(std::shared_ptr<const CapabilitySnapshot> snapshot,
-                                          std::function<void()> on_registration_changed) = 0;
-    [[nodiscard]] virtual std::vector<std::string> registered_host_capabilities() const = 0;
+    virtual void bind_capability_snapshot(std::shared_ptr<CapabilitySnapshot> snapshot) = 0;
     virtual void set_network_mode(ArkNetworkMode mode, std::string_view community_server_id = {}) = 0;
     [[nodiscard]] virtual HostProfile host_profile() const = 0;
     [[nodiscard]] virtual bool has_host_capability(std::string_view capability) const = 0;

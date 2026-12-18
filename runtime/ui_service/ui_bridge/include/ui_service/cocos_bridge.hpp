@@ -170,6 +170,7 @@ public:
     explicit CocosBridge(std::unique_ptr<INodeOps> ops, core::ILogger* logger = nullptr);
     ~CocosBridge() override;
 
+    [[nodiscard]] bool has_node_ops() const noexcept { return static_cast<bool>(ops_); }
     [[nodiscard]] bool has_native_cocos_nodes() const noexcept {
         return ops_ && ops_->is_native_cocos_node_ops();
     }

@@ -67,7 +67,8 @@ struct NativeExtensionPreflightResult {
                 }
             }
             if (detail.empty() && registry) {
-                if (const auto* dep_node = registry->capability_graph().find_module(dep.id)) {
+                const auto view = registry->capability_snapshot()->load();
+                if (const auto* dep_node = view ? view->find_module(dep.id) : nullptr) {
                     if (!dep_node->reason.empty()) {
                         detail = dep_node->reason;
                     } else if (is_activation_state_degraded(dep_node->state)) {
@@ -139,6 +140,7 @@ struct NativeExtensionPreflightResult {
     ModuleCapabilityStatus node{};
     node.module_id = manifest.id;
     node.state = final_state;
+    if (is_activation_state_degraded(final_state)) node.stage = ModuleStage::Failed;
     if (!reason_override.empty()) {
         node.reason.assign(reason_override);
     } else if (is_activation_state_degraded(final_state)) {

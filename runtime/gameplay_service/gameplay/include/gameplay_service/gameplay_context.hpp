@@ -31,6 +31,7 @@
 
 namespace ark::runtime {
 
+class CapabilitySnapshot;
 class IChartPipelinePort;
 class IGameplayTimingPort;
 class IAudioPort;
@@ -54,7 +55,8 @@ class GameplayContext : public IGameplayActiveProbe, public IGameplayPort,
 public:
     GameplayContext(IUiBridgePort* cocos_bridge = nullptr,
                     ISandboxIsolationPort* isolator = nullptr,
-                    core::ILogger* logger = nullptr);
+                    core::ILogger* logger = nullptr,
+                    const CapabilitySnapshot* capabilities = nullptr);
     ~GameplayContext() override = default;
 
     void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
@@ -115,6 +117,11 @@ public:
     void bind_note_pipeline(INotePipelinePort* pipeline) noexcept { note_pipeline_ = pipeline; }
     void bind_chart_pipeline(IChartPipelinePort* pipeline) noexcept { chart_pipeline_ = pipeline; }
     void bind_input_delegate(IGameplayInputDelegate* input) noexcept override { input_delegate_ = input; }
+    bool unbind_input_delegate(IGameplayInputDelegate& input) noexcept override {
+        if (input_delegate_ != &input) return false;
+        input_delegate_ = nullptr;
+        return true;
+    }
     [[nodiscard]] GameplayLaunchBinding& launch_binding() noexcept override { return launch_binding_; }
     void bind_touch_router(ITouchRouterPort* router) noexcept { touch_router_ = router; }
     void bind_timing(IGameplayTimingPort* timing) noexcept { timing_ = timing; }
@@ -136,7 +143,7 @@ public:
                               ApplyCameraEventFn apply_cam,
                               ApplySceneEventFn apply_sc);
     void set_sandbox_launcher(SandboxLauncherFn launcher) override;
-    void set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) override;
+    bool set_blank_sandbox_state_callback(const void* owner, BlankSandboxStateCallback cb) override;
     bool launch_native_game_scene(void* song_ptr, int32_t difficulty,
                                   std::string* out_error = nullptr, bool blank = false) override;
     bool spawn_sandbox(SandboxLaunchOptions opts = {}, std::string* out_error = nullptr) override;
@@ -186,7 +193,7 @@ public:
 
     /* Gameplay preview controls run on the game thread for the attached scene. */
     [[nodiscard]] uint64_t scene_generation() const noexcept override;
-    [[nodiscard]] GameplayEligibilitySnapshot get_eligibility() const override;
+    [[nodiscard]] GameplayEligibilitySnapshot get_eligibility(bool timeline_permitted = true) const override;
     void set_session_mode_override_for_test(std::optional<GameplaySessionMode> mode);
     PreviewSeekResult execute_preview_transaction(const PreviewSeekRequest& req) override;
     PreviewSeekResult cancel_preview(std::optional<int32_t> restore_ms = std::nullopt) override;
@@ -334,6 +341,7 @@ private:
     ITouchRouterPort* touch_router_ = nullptr;
     IGameplayTimingPort* timing_ = nullptr;
     core::ILogger* logger_ = nullptr;
+    const CapabilitySnapshot* capabilities_ = nullptr;
     bindings::BindingsHolder bindings_{};
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
     std::atomic<bool> time_frozen_{false};
@@ -348,6 +356,7 @@ private:
     void* blank_hidden_pause_btn_ = nullptr;
     bool native_pause_layout_ = false;
     BlankSandboxStateCallback blank_sandbox_cb_;
+    const void* blank_sandbox_owner_ = nullptr;
     mutable std::mutex mutex_;
     void* active_scene_ = nullptr;
     bool scene_init_completed_ = false;

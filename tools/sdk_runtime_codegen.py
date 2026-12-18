@@ -1270,7 +1270,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
     allowed = {
         "service", "host_method", "function", "method", "args", "before_service", "result", "missing",
         "fields", "element", "error_encoding", "pusher", "encoder", "missing_arg", "missing_value",
-        "read_order", "host_event", "host_guard", "capability_guard", "flag_guard", "caller_guard",
+        "read_order", "host_event", "host_guard", "capability_guard", "host_capability_guard", "caller_guard",
         "missing_record_fields", "missing_error", "missing_nil_error", "fail_error", "convert_result", "nil_error_kind",
         "error_after_args", "error_at", "valid_field", "ok_field", "err_field", "ok_values",
         "optional_scene_arg", "service_pred_guard",
@@ -1297,7 +1297,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
     function = binding.get("function")
     host_guard = binding.get("host_guard")
     cap_guard = binding.get("capability_guard")
-    flag_guard = binding.get("flag_guard")
+    host_capability_guard = binding.get("host_capability_guard")
     caller_guard = binding.get("caller_guard")
     guarded = service or host_method
     target = function or host_method or binding.get("method")
@@ -1361,7 +1361,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
             call_args.append(err_arg)
     call = f"{receiver}{target}({', '.join(call_args)})"
 
-    early_host = host_guard or flag_guard or cap_guard or any(arg[0] in ("host", "lua_cb") for arg in args)
+    early_host = host_guard or host_capability_guard or cap_guard or any(arg[0] in ("host", "lua_cb") for arg in args)
     if early_host:
         lines.append("    auto* host = lua_bind::get_host(L);")
     if host_guard:
@@ -1381,8 +1381,8 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         if service:
             lines.append(f"    auto* service = {domain}_ports(host).{lua_port_field(service)};")
         guard_cond = "!service" if service else "!host"
-        if flag_guard:
-            guard_cond = f"!{domain}_flag(host, {cpp_string(flag_guard)}) || {guard_cond}"
+        if host_capability_guard:
+            guard_cond = f"!{domain}_capability(host, {cpp_string(host_capability_guard)}) || {guard_cond}"
         if opt_scene := binding.get("optional_scene_arg"):
             guard_cond = f"{guard_cond} || (!lua_isnoneornil(L, {opt_scene}) && lua_bind::check_handle(L, {opt_scene}) != service->scene_handle())"
         lines.append(f"    if ({guard_cond}) {{")

@@ -1,3 +1,4 @@
+#include "host/capability_graph.hpp"
 #include "host/wasm_host_imports.hpp"
 #include "wasm_host/wasm_host_service.hpp"
 #include "support/test_assert.hpp"
@@ -725,8 +726,16 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
             10, 22, 1, 20, 0, 0x20, 0, 0xad, 0x20, 1, 0xad, 0x42, 32, 0x86, 0x84,
             0x41, 0, 0x41, 0xb0, 0x9f, 0x01, 0x10, 0, 0x0b};
         bytes.insert(bytes.end(), std::begin(tail), std::end(tail));
+        CapabilitySnapshot capabilities;
+        CapabilityGraph graph;
+        auto& provider = graph.modules.emplace_back();
+        provider.module_id = "ui_bridge";
+        auto& ui = provider.capability_statuses.emplace_back();
+        ui.capability = "ui";
+        ui.active = true;
+        capabilities.submit_modules(std::move(graph));
         WasmImportBindings imports;
-        imports.handle = make_wasm_domain_handler({.ui = &bridge});
+        imports.handle = make_wasm_domain_handler({.ui = &bridge, .capabilities = &capabilities});
         imports.on_main_thread = [] { return true; };
         WasmHostService wasm(IWasmHostPort::kDefaultFuel, std::move(imports));
         std::string werr;
@@ -736,6 +745,9 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
         bool trapped = false;
         ARK_CHECK(wasm.call_i32("draw.wasm", "run", args, result, trapped, werr) && result == 1);
         ARK_CHECK(bridge.draw_vertex_count(wasm_node) == 1020);
+        capabilities.stop();
+        ARK_CHECK(wasm.call_i32("draw.wasm", "run", args, result, trapped, werr));
+        ARK_CHECK(static_cast<int32_t>(result) == -3 && bridge.draw_vertex_count(wasm_node) == 1020);
     }
 
     bridge.cleanup_scene(scene_root);

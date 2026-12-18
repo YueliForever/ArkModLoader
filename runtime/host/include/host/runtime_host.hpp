@@ -24,6 +24,8 @@ namespace ark::runtime {
 
 class GameplayCAbiBridge;
 class INodeOps;
+class IAudioPort;
+class ISandboxIsolationPort;
 class NetService;
 class OnlineSyncIsolator;
 class RegistryService;
@@ -120,7 +122,7 @@ public:
     void handle_director_frame(float dt);
     void notify_gl_ready();
 
-    [[nodiscard]] bool is_started() const noexcept { return started_; }
+    [[nodiscard]] bool is_started() const noexcept { return state_ == State::Running || state_ == State::NotifyingGl || state_ == State::GlReady; }
     [[nodiscard]] RuntimeHostSummary summary() const;
     [[nodiscard]] core::ArkLoader* loader() noexcept { return loader_.get(); }
     [[nodiscard]] const core::ArkLoader* loader() const noexcept { return loader_.get(); }
@@ -158,9 +160,14 @@ public:
 
 private:
     void export_shadow_vtable_api();
-    void wire_script_and_hot_reload(HotReloadConfig&& config, bool provision_builtin);
+    struct BootPorts {
+        IAudioPort* audio = nullptr;
+        ISandboxIsolationPort* isolation = nullptr;
+    };
+    void wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&& config, bool provision_builtin);
     void load_first_party_extensions();
-    void sync_capability_graph_to_host();
+    RuntimeHostSummary start_impl(RuntimeHostConfig config);
+    void submit_host_capabilities(bool isolation_inline);
     void unload_first_party_extensions();
     void handle_gl_ready();
 
@@ -178,15 +185,15 @@ private:
 
     // Core host infrastructure (all domain services live inside their own IRuntimeModule)
     std::unique_ptr<CrashGuard> crash_guard_;
-    std::unique_ptr<MainThreadDispatcher> main_thread_;
+    std::shared_ptr<MainThreadDispatcher> main_thread_;
     IRegistryPort* registry_port_ = nullptr;
     RuntimeContext runtime_ctx_{};
     RuntimeHostSummary summary_{};
-    std::shared_ptr<CapabilitySnapshot> capability_snapshot_ = std::make_shared<CapabilitySnapshot>();
-    std::mutex capability_sync_mutex_;
+    enum class State { Stopped, Starting, Running, NotifyingGl, GlReady, Stopping };
+    State state_ = State::Stopped;
     // Platform recovery commands may arrive before the full manager is available.
     std::mutex platform_commands_mutex_;
-    bool started_ = false;
+
 
     // The registry and event bus must outlive the registrations that borrow them.
     core::ServiceInstanceSlot<RuntimeHost>::Guard active_slot_guard_;

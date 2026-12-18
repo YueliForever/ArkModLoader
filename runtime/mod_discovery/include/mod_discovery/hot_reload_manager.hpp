@@ -25,7 +25,6 @@
 
 namespace ark::runtime {
 
-class IRegistryPort;
 class IWasmHostPort;
 
 struct ModRuntimeState {
@@ -156,7 +155,6 @@ struct HotReloadConfig {
      * with their exact SemVer and live activation state/reason for user mod dependency resolution. */
     std::function<std::vector<core::ProvidedDependency>()> query_host_dependencies;
     std::function<void()> purge_vfs_cache;
-    std::function<void()> on_capability_graph_changed;
     std::function<core::json::JsonObject()> binding_diagnostics;
     /* Optional per-mod teardown hook for lightweight standalone tests without a full ModuleRegistry. */
     std::function<void(std::string_view mod_id)> on_mod_unload;
@@ -176,8 +174,7 @@ struct HotReloadConfig {
 
     core::VirtualFileSystem* vfs = nullptr;
     ModuleRegistry* module_registry = nullptr;
-    const CapabilitySnapshot* published_capabilities = nullptr;
-    IRegistryPort* registry_port = nullptr;
+    std::shared_ptr<CapabilitySnapshot> published_capabilities;
     MainThreadDispatcher* main_thread = nullptr;
     IScriptEngine* script_engine = nullptr;
     IWasmHostPort* wasm_host = nullptr;
@@ -231,6 +228,7 @@ public:
     static constexpr std::string_view kBuiltinModManagerId = "ark.mod_manager";
 
     explicit HotReloadManager(HotReloadConfig config);
+    ~HotReloadManager();
 
     // Run before creating live directories or reading profiles, settings and toggles.
     [[nodiscard]] static bool recover_interrupted_restore(const HotReloadConfig& paths, std::string& error);
@@ -354,6 +352,9 @@ private:
     bool install_mod_batch(const std::vector<InstallSource>& sources,
                            std::string_view group, std::string& error);
     void teardown_mod_resources(std::string_view mod_id);
+    void record_provider(ModuleCapabilityStatus node);
+    void withdraw_provider(std::string_view id);
+    bool load_script_provider(const core::ModManifest& mod, std::string& error);
     bool load_script_entries(const core::ModManifest& mod, std::string& error);
     void mount_mod_assets(const core::ModManifest& mod);
     SingleReloadResult reload_mod_impl(std::string_view mod_id,
@@ -364,6 +365,7 @@ private:
     static bool is_safe_mod_folder_name(std::string_view id) noexcept;
 
     HotReloadConfig b_;
+    std::unordered_map<std::string, uint64_t> providers_;
     std::atomic<bool> restore_recovery_pending_ = false;
     bool pending_committed_install_ = false;
     mutable std::mutex mutex_;

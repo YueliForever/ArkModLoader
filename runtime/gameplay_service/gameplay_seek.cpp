@@ -125,9 +125,12 @@ void GameplayContext::set_sandbox_launcher(SandboxLauncherFn launcher) {
     sandbox_launcher_ = std::move(launcher);
 }
 
-void GameplayContext::set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) {
+bool GameplayContext::set_blank_sandbox_state_callback(const void* owner, BlankSandboxStateCallback cb) {
     std::lock_guard lock(mutex_);
+    if (!owner || (!cb && owner != blank_sandbox_owner_)) return false;
+    blank_sandbox_owner_ = cb ? owner : nullptr;
     blank_sandbox_cb_ = std::move(cb);
+    return true;
 }
 
 void GameplayContext::notify_blank_sandbox_state(bool active) {
@@ -860,25 +863,29 @@ int32_t GameplayContext::compute_segment_lead_start_ms(int32_t start_ms,
 }
 
 bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions opts) {
-    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
-        if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): requires ARK_SANDBOX_OFFLINE");
-        return false;
-    }
+    // Check before changing either cutoff, even when the caller already queried.
+    const auto eligibility = get_eligibility();
+    if (!eligibility.practice.allows()) return false;
     if (opts.strict_end_ms.has_value() && *opts.strict_end_ms < start_ms) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked prepare_segment(): strict_end_ms < start_ms");
         return false;
     }
 
     const auto& b = bindings_.get();
-    void* scene = active_scene();
+    void* scene = nullptr;
+    {
+        std::lock_guard lock(mutex_);
+        if (!active_scene_ || eligibility.scene_generation != scene_generation_ ||
+            eligibility.chart_revision != chart_revision_) return false;
+        scene = active_scene_;
+    }
     const bindings::GameSceneView sv(scene, b);
-    if (!sv || is_blank_sandbox_mode() || sv.is_finished()) return false;
     const auto gm = sv.game_model();
     if (!gm) return false;
     const auto timeline = gm.timeline();
     if (!timeline) return false;
 
-    const float rate = timing_ ? timing_->clock_rate() : 1.0f;
+    const float rate = timing_->clock_rate();
     const int32_t origin = timeline.audio_start_chart_ms();
     // The steady clock can hold BGM at zero while the chart clock runs below -3000.
     // Keep all three real seconds near A=0 even when the chart runs faster than 1x.
@@ -887,17 +894,15 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
         : origin;
     const int32_t seek_target = compute_segment_lead_start_ms(start_ms, opts.lead_real_ms, rate, min_allowed);
 
-    const int32_t old_a = timing_ ? timing_->note_hide_before_ms() : std::numeric_limits<int32_t>::min();
-    const int32_t old_b = timing_ ? timing_->note_hide_after_ms() : std::numeric_limits<int32_t>::max();
-    if (timing_) {
-        (void)timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min());
-        (void)timing_->set_note_hide_after_ms(opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max()));
+    const int32_t old_a = timing_->note_hide_before_ms();
+    const int32_t old_b = timing_->note_hide_after_ms();
+    if (!timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min())) {
+        return false;
     }
-    if (!seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
-        if (timing_) {
-            (void)timing_->set_note_hide_before_ms(old_a);
-            (void)timing_->set_note_hide_after_ms(old_b);
-        }
+    if (!timing_->set_note_hide_after_ms(opts.strict_end_ms.value_or(std::numeric_limits<int32_t>::max())) ||
+        !seek_to_ms(seek_target, /*reset_notes=*/true, /*reset_score=*/!opts.keep_combo)) {
+        (void)timing_->set_note_hide_before_ms(old_a);
+        (void)timing_->set_note_hide_after_ms(old_b);
         return false;
     }
 
@@ -981,49 +986,49 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     return true;
 }
 
-PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeekRequest& req) {
-    PreviewSeekResult res{};
-    const auto elig = get_eligibility();
-    res.scene_generation = elig.scene_generation;
-    res.chart_revision = elig.chart_revision;
-    res.preview_id = req.preview_id;
+namespace {
 
-    if (!elig.active) {
-        res.error_code = "inactive";
-        res.error = "No active GameScene";
-        return res;
+PreviewSeekResult preview_status(const GameplayEligibilitySnapshot& eligibility) {
+    PreviewSeekResult res{};
+    res.scene_generation = eligibility.scene_generation;
+    res.chart_revision = eligibility.chart_revision;
+    if (!eligibility.preview.allows()) {
+        res.error_code = eligibility.preview.reason;
+        res.error = eligibility.deny_code == res.error_code ? eligibility.deny_reason : "Preview transaction unavailable";
     }
-    if (!elig.offline_sandbox) {
-        res.error_code = "not_offline";
-        res.error = "Preview transaction requires ARK_SANDBOX_OFFLINE";
-        return res;
+    return res;
+}
+
+// Called with the scene lock held, immediately before changing preview state.
+bool preview_is_current(PreviewSeekResult& res, bool active, uint64_t generation, uint64_t revision,
+                        const PreviewSeekRequest* req = nullptr) {
+    if (!active || res.scene_generation != generation ||
+        (req && req->expected_scene_generation && req->expected_scene_generation != generation)) {
+        res.error_code = "stale_scene_generation";
+        res.error = "Preview request targets an outdated GameScene generation";
+    } else if (res.chart_revision != revision ||
+               (req && req->expected_chart_revision && req->expected_chart_revision != revision)) {
+        res.error_code = "stale_chart_revision";
+        res.error = "Preview request targets an outdated chart revision";
+    } else {
+        return true;
     }
-    if (!elig.preview_eligible) {
-        res.error_code = elig.deny_code.empty() ? "ineligible" : elig.deny_code;
-        res.error = elig.deny_reason.empty() ? "Session is not eligible for preview" : elig.deny_reason;
-        return res;
-    }
-    if (!is_gameplay_thread()) {
-        res.error_code = "wrong_thread";
-        res.error = "Preview transaction must run on the gameplay thread";
-        return res;
-    }
+    res.stale_rejected = true;
+    return false;
+}
+
+} // namespace
+
+PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeekRequest& req) {
+    auto res = preview_status(get_eligibility());
+    res.preview_id = req.preview_id;
+    if (!res.error_code.empty()) return res;
 
     int32_t prior_settled_ms = current_time_ms();
     uint64_t effective_preview_id = req.preview_id;
     {
         std::lock_guard lock(mutex_);
-        if (req.expected_scene_generation != 0 && req.expected_scene_generation != scene_generation_) {
-            res.stale_rejected = true;
-            res.error_code = "stale_scene_generation";
-            res.error = "Preview request targets an outdated GameScene generation";
-            res.settled_ms = prior_settled_ms;
-            return res;
-        }
-        if (req.expected_chart_revision != 0 && req.expected_chart_revision != chart_revision_) {
-            res.stale_rejected = true;
-            res.error_code = "stale_chart_revision";
-            res.error = "Preview request targets an outdated chart revision";
+        if (!preview_is_current(res, active_scene_ != nullptr, scene_generation_, chart_revision_, &req)) {
             res.settled_ms = prior_settled_ms;
             return res;
         }
@@ -1106,27 +1111,15 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
 }
 
 PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore_ms) {
-    PreviewSeekResult res{};
-    const auto elig = get_eligibility();
-    res.scene_generation = elig.scene_generation;
-    res.chart_revision = elig.chart_revision;
-
-    if (!elig.active) {
-        res.error_code = "inactive";
-        res.error = "No active GameScene";
-        return res;
-    }
-    if (!elig.offline_sandbox) {
-        res.error_code = "not_offline";
-        res.error = "Preview cancel requires ARK_SANDBOX_OFFLINE";
-        return res;
-    }
+    auto res = preview_status(get_eligibility());
+    if (!res.error_code.empty()) return res;
 
     auto target_restore = restore_ms;
     bool was_frozen = false;
     bool previewing = false;
     {
         std::lock_guard lock(mutex_);
+        if (!preview_is_current(res, active_scene_ != nullptr, scene_generation_, chart_revision_)) return res;
         previewing = preview_active_;
         if (previewing && !target_restore) target_restore = preview_return_ms_;
         was_frozen = preview_was_frozen_;

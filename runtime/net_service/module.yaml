@@ -29,11 +29,16 @@ optional_ports:
   - IRegistryPort
 win32_public_links:
   - ws2_32
-required_binding_keys:
-  - symbol:cocos2d::network::HttpClient::processResponse
-  - symbol:cocos2d::network::HttpClient::send
+capability_binding_keys:
+  net_native_observe:
+    - symbol:cocos2d::network::HttpClient::processResponse
+    - symbol:cocos2d::network::HttpClient::send
+  net_native_route:
+    - symbol:cocos2d::network::HttpClient::processResponse
+    - symbol:cocos2d::network::HttpClient::send
 provided_capabilities:
   - net_c_abi
+  - net_community_mode
   - net_native_observe
   - net_native_route
   - net_observe

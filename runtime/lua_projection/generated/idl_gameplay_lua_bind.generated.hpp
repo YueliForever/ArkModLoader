@@ -78,8 +78,26 @@ int lua_game_cancel_preview(lua_State* L);
     lua_setfield(L, -2, "finished");
 }
 
+[[maybe_unused]] inline void encode_gameplay_availability(lua_State* L, const GameplayAvailability& value) {
+    lua_createtable(L, 0, 7);
+    lua_pushboolean(L, static_cast<bool>(value.supported));
+    lua_setfield(L, -2, "supported");
+    lua_pushboolean(L, static_cast<bool>(value.ready));
+    lua_setfield(L, -2, "ready");
+    lua_pushboolean(L, static_cast<bool>(value.permitted));
+    lua_setfield(L, -2, "permitted");
+    lua_pushboolean(L, static_cast<bool>(value.eligible));
+    lua_setfield(L, -2, "eligible");
+    lua_pushboolean(L, static_cast<bool>(value.busy));
+    lua_setfield(L, -2, "busy");
+    lua_pushlstring(L, value.reason.data(), value.reason.size());
+    lua_setfield(L, -2, "reason");
+    lua_pushboolean(L, static_cast<bool>(value.retryable));
+    lua_setfield(L, -2, "retryable");
+}
+
 [[maybe_unused]] inline void encode_gameplay_eligibility(lua_State* L, const GameplayEligibilitySnapshot& value) {
-    lua_createtable(L, 0, 11);
+    lua_createtable(L, 0, 15);
     lua_pushboolean(L, static_cast<bool>(value.active));
     lua_setfield(L, -2, "active");
     lua_pushlstring(L, value.mode_name.data(), value.mode_name.size());
@@ -102,6 +120,14 @@ int lua_game_cancel_preview(lua_State* L);
     lua_setfield(L, -2, "deny_code");
     lua_pushlstring(L, value.deny_reason.data(), value.deny_reason.size());
     lua_setfield(L, -2, "deny_reason");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.capability_version));
+    lua_setfield(L, -2, "capability_version");
+    encode_gameplay_availability(L, value.preview);
+    lua_setfield(L, -2, "preview");
+    encode_gameplay_availability(L, value.practice);
+    lua_setfield(L, -2, "practice");
+    encode_gameplay_availability(L, value.no_fail);
+    lua_setfield(L, -2, "no_fail");
 }
 
 [[maybe_unused]] inline void encode_preview_seek_result(lua_State* L, const PreviewSeekResult& value) {
@@ -409,7 +435,7 @@ static int lua_game_get_track_layer(lua_State* L) {
 static int lua_game_get_track_camera_mask(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "gameplay_camera_available") || !service) {
+    if (!gameplay_capability(host, "gameplay_camera") || !service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
     }
@@ -421,7 +447,7 @@ static int lua_game_unregister_track_lane(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "track_lanes_available") || !service) {
+    if (!gameplay_capability(host, "track_lanes") || !service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
@@ -435,7 +461,7 @@ static int lua_game_register_mesh_3d(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg3 = luaL_checkstring(L, 2);
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "track_mesh_3d_available") || !service) {
+    if (!gameplay_capability(host, "track_mesh_3d") || !service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
     }
@@ -448,7 +474,7 @@ static int lua_game_unregister_mesh_3d(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "track_mesh_3d_available") || !service) {
+    if (!gameplay_capability(host, "track_mesh_3d") || !service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
@@ -462,7 +488,7 @@ static int lua_game_pick_track_lane(lua_State* L) {
     const auto arg1 = static_cast<float>(luaL_checknumber(L, 1));
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "track_lanes_available") || !service) {
+    if (!gameplay_capability(host, "track_lanes") || !service) {
         lua_pushnil(L);
         return 1;
     }
@@ -479,7 +505,7 @@ static int lua_game_get_track_lane_quad(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "track_lanes_available") || !service) {
+    if (!gameplay_capability(host, "track_lanes") || !service) {
         lua_pushnil(L);
         return 1;
     }
@@ -498,7 +524,7 @@ static int lua_game_project_world_to_screen(lua_State* L) {
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     const auto arg3 = static_cast<float>(luaL_checknumber(L, 3));
     auto* service = gameplay_ports(host).gameplay;
-    if (!gameplay_flag(host, "gameplay_camera_available") || !service) {
+    if (!gameplay_capability(host, "gameplay_camera") || !service) {
         lua_pushnumber(L, static_cast<lua_Number>(0.0));
         lua_pushnumber(L, static_cast<lua_Number>(0.0));
         lua_pushboolean(L, static_cast<bool>(false));
@@ -972,6 +998,7 @@ static int lua_game_is_relaunching(lua_State* L) {
 }
 
 static int lua_game_prepare_segment(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
     const auto arg1 = static_cast<int32_t>(luaL_checkinteger(L, 1));
     PrepareSegmentOptions arg2{};
     if (lua_istable(L, 2)) {
@@ -990,9 +1017,12 @@ static int lua_game_prepare_segment(lua_State* L) {
         lua_pop(L, 1);
         if (auto v_ = lua_bind::integer_field<int32_t>(L, 2, "strict_end_ms")) arg2.strict_end_ms = *v_;
     }
-    auto* host = lua_bind::get_host(L);
     auto* service = gameplay_ports(host).gameplay;
     if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_TIMELINE_CONTROL))) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
@@ -1033,6 +1063,10 @@ static int lua_game_set_no_fail(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = gameplay_ports(host).gameplay;
     if (!service) {
+        lua_pushboolean(L, static_cast<bool>(false));
+        return 1;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_TIMELINE_CONTROL))) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
@@ -1206,13 +1240,15 @@ static int lua_game_get_scene_generation(lua_State* L) {
 
 static int lua_game_get_eligibility(lua_State* L) {
     auto* host = lua_bind::get_host(L);
+    const auto arg1 = host;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
     auto* service = gameplay_ports(host).gameplay;
     if (!service) {
-        const auto value = decltype(service->get_eligibility()){};
+        const auto value = decltype(gameplay_eligibility_for(*service, arg1, arg2)){};
         encode_gameplay_eligibility(L, value);
         return 1;
     }
-    const auto value = service->get_eligibility();
+    const auto value = gameplay_eligibility_for(*service, arg1, arg2);
     encode_gameplay_eligibility(L, value);
     return 1;
 }
@@ -1293,7 +1329,7 @@ static void idl_register_game(ILuaBindingRegistrar& reg) {
         {"set_note_hide_after_ms", lua_game_set_note_hide_after_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(cutoff_ms?: integer) -> boolean", "2.3", "Set or clear optional strict B upper-bound cutoff so notes and judgements strictly after B are suppressed", false, LuaApiStability::Stable},
         {"get_note_hide_after_ms", lua_game_get_note_hide_after_ms, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Return the active strict B upper-bound cutoff timestamp in milliseconds (INT32_MAX when disabled)", false, LuaApiStability::Stable},
         {"get_scene_generation", lua_game_get_scene_generation, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> integer", "2.3", "Return the monotonic GameScene generation counter incremented on each scene attach", false, LuaApiStability::Stable},
-        {"get_eligibility", lua_game_get_eligibility, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "2.3", "Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility", false, LuaApiStability::Stable},
+        {"get_eligibility", lua_game_get_eligibility, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table", "2.3", "Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again.", false, LuaApiStability::Stable},
         {"preview_seek", lua_game_preview_seek, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(req: table|integer) -> table", "2.3", "Execute a confirmable paused preview seek transaction with stale-ID rejection, atomic rollback, and irreversible NOT SAVED latch", false, LuaApiStability::Stable},
         {"cancel_preview", lua_game_cancel_preview, ARK_CAP_TIMELINE_CONTROL, LuaAccessTier::OfflineOnly, LuaThreadAffinity::MainGl, "(restore_ms?: integer) -> table", "2.3", "Cancel an active preview session, restoring timeline to the original anchor while keeping BGM paused and NOT SAVED latched", false, LuaApiStability::Stable},
     };

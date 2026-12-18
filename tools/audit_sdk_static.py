@@ -858,10 +858,10 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         if "ServiceInstanceSlot" in cleaned and rel not in allowed_slot_files:
             bad_slots.append(rel)
         # Registration wrappers are generated and checked against the manifest.
-        # Host compatibility accessors forward to the shared registry. The two
-        # assembly methods are the only handwritten call sites in runtime code.
+        # Host compatibility accessors forward to the shared registry. Only
+        # the wiring method may resolve ports from handwritten runtime code.
         if rel == "runtime/host/runtime_host.cpp":
-            for method in ("start", "wire_script_and_hot_reload"):
+            for method in ("wire_script_and_hot_reload",):
                 declaration = re.search(rf"(?m)^\w+ RuntimeHost::{method}\([^{{]*\)\s*\{{", cleaned)
                 if not declaration:
                     fail(errors, f"RuntimeHost assembly entry missing: {method}")
@@ -1172,8 +1172,23 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
         for dom_inc in ("gameplay_service/", "song_select_service/", "ui_service/", "audio_service/", "chart_service/"):
             if dom_inc in cg_txt:
                 fail(errors, f"capability_graph.hpp leaks domain header '{dom_inc}'")
+    for path, forbidden in {
+        "runtime/host/first_party_extension_loader.cpp": (
+            "world_play", "baseline[]", "sync_capability_graph_to_host", "add_host_capabilities",
+            "set_host_profile", "active_capabilities.push_back", "registry_port_",
+        ),
+        "runtime/host/capability_snapshot.cpp": ("world_play", "gameplay_service/", "song_select_service/"),
+        "runtime/host/module_registry.cpp": ("world_play", "binding_graph_", "RuntimeFeatureFlags"),
+        "runtime/registry_service/registry_service.cpp": ("registered_host_capabilities", "refresh_callback_"),
+        "runtime/mod_discovery/hot_reload_manager.cpp": ("sync_capability_graph_to_host", "add_host_capabilities"),
+    }.items():
+        content = (ROOT / path).read_text(encoding="utf-8")
+        for token in forbidden:
+            if token in content:
+                fail(errors, f"{path}: capability ownership violation '{token}'")
     if len(errors) == before:
         ok("Binding-coverage capability degradation: domain-free CapabilityGraph header verified")
+        ok("Capability ownership: extension loading, module lifecycle and publication separated")
 
     # 4. Scripted game version-upgrade pipeline
     before = len(errors)

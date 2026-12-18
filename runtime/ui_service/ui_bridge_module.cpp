@@ -106,8 +106,11 @@ public:
     }
 
     std::vector<std::string> provided_capabilities() const override {
-        if (!ui_tree_ || !ui_tree_->is_ready()) return {};
-        std::vector<std::string> out{"ui_tree", "node_ids", "ui_layout"};
+        if (!cocos_bridge_ || !cocos_bridge_->has_node_ops()) return {};
+        std::vector<std::string> out{"ui"};
+        if (tween_engine_) out.emplace_back("fx");
+        if (!ui_tree_ || !ui_tree_->is_ready()) return out;
+        out.insert(out.end(), {"ui_tree", "node_ids", "ui_layout"});
         if (ui_tree_->is_csb_hook_installed()) out.emplace_back("csb_patcher");
         return out;
     }

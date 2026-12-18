@@ -4,6 +4,7 @@
 
 #include "chart_service/catalog_port.hpp"
 #include "gameplay_service/live_chart_port.hpp"
+#include "gameplay_service/gameplay_capabilities.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "gameplay_service/telemetry_port.hpp"
 #include "gameplay_service/timing_port.hpp"
@@ -46,9 +47,18 @@ static bool change_owned_timing(IGameplayTimingPort& timing, Setter setter,
     return changed;
 }
 
-static bool gameplay_flag(const LuaScriptHost* host, std::string_view key) noexcept {
-    const auto* flags = gameplay_ports(host).runtime_feature_flags;
-    return flags && flags->flag(key);
+static bool gameplay_capability(const LuaScriptHost* host, std::string_view name) noexcept {
+    return gameplay_capability_ready(gameplay_ports(host).capability_snapshot, name);
+}
+
+static bool timeline_permitted(const LuaScriptHost* host, std::string_view caller) {
+    return host && host->has_capability(caller, ARK_CAP_TIMELINE_CONTROL);
+}
+
+static GameplayEligibilitySnapshot gameplay_eligibility_for(const IGameplayPort& game,
+                                                            const LuaScriptHost* host,
+                                                            std::string_view caller) {
+    return game.get_eligibility(timeline_permitted(host, caller));
 }
 
 static int32_t current_chart_time(const LuaScriptHost* host) {
@@ -428,7 +438,7 @@ int lua_game_register_track_lane(lua_State* L) {
     size_t id_len = 0;
     const char* id = luaL_checklstring(L, 2, &id_len);
     luaL_checktype(L, 3, LUA_TTABLE);
-    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
+    auto* game = (gameplay_capability(host, "track_lanes")) ? gameplay_ports(host).gameplay : nullptr;
     if (!game) {
         lua_pushinteger(L, 0);
         return 1;
@@ -457,7 +467,7 @@ int lua_game_set_track_lane_mesh(lua_State* L) {
     auto* host = get_host(L);
     const auto lane = check_handle(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
+    auto* game = (gameplay_capability(host, "track_lanes")) ? gameplay_ports(host).gameplay : nullptr;
     std::vector<ArkTrackMeshVertex> vertices;
     const bool ok = game &&
                     read_mesh_vertices(L, ARK_TRACK_MESH_MAX_VERTICES, vertices, [L](int v) {
@@ -474,7 +484,7 @@ int lua_game_set_mesh_3d(lua_State* L) {
     auto* host = get_host(L);
     const auto mesh = check_handle(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    auto* game = (gameplay_flag(host, "track_mesh_3d_available")) ? gameplay_ports(host).gameplay : nullptr;
+    auto* game = (gameplay_capability(host, "track_mesh_3d")) ? gameplay_ports(host).gameplay : nullptr;
     std::vector<ArkTrackMesh3DVertex> vertices;
     const bool ok = game &&
                     read_mesh_vertices(L, ARK_TRACK_MESH_3D_MAX_VERTICES, vertices, [L](int v) {
@@ -492,7 +502,7 @@ int lua_game_read_track_touches(lua_State* L) {
     const lua_Integer after = luaL_optinteger(L, 1, 0);
     luaL_argcheck(L, after >= 0, 1, "sequence must be non-negative");
     std::array<ArkTrackTouch, 64> events{};
-    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
+    auto* game = (gameplay_capability(host, "track_touches")) ? gameplay_ports(host).gameplay : nullptr;
     const size_t count = game ? game->read_track_touches(static_cast<uint64_t>(after), events.data(), events.size()) : 0;
     lua_createtable(L, static_cast<int>(count), 0);
     for (size_t i = 0; i < count; ++i) {
@@ -506,9 +516,21 @@ int lua_game_read_track_touches(lua_State* L) {
     return 1;
 }
 
-int lua_game_preview_seek(lua_State* L) {
+static IGameplayPort* preview_port(lua_State* L, PreviewSeekResult& res) {
     auto* host = get_host(L);
-    auto* game = gameplay_ports(host).gameplay;
+    if (!timeline_permitted(host, caller_mod_id(L))) {
+        res.error_code = "denied";
+        res.error = "Preview requires timeline_control";
+    } else if (auto* game = gameplay_ports(host).gameplay) {
+        return game;
+    } else {
+        res.error_code = "unavailable";
+        res.error = "GameplayPort unavailable";
+    }
+    return nullptr;
+}
+
+int lua_game_preview_seek(lua_State* L) {
     PreviewSeekRequest req{};
     if (lua_istable(L, 1)) {
         req.target_ms = lua_bind::int_field(L, 1, "target_ms", 0);
@@ -532,30 +554,18 @@ int lua_game_preview_seek(lua_State* L) {
         if (lua_isnumber(L, 2) && lua_tointeger(L, 2) > 0) req.preview_id = static_cast<uint64_t>(lua_tointeger(L, 2));
     }
     PreviewSeekResult res{};
-    if (game) {
-        res = game->execute_preview_transaction(req);
-    } else {
-        res.error_code = "unavailable";
-        res.error = "GameplayPort unavailable";
-    }
+    if (auto* game = preview_port(L, res)) res = game->execute_preview_transaction(req);
     encode_preview_seek_result(L, res);
     return 1;
 }
 
 int lua_game_cancel_preview(lua_State* L) {
-    auto* host = get_host(L);
-    auto* game = gameplay_ports(host).gameplay;
     std::optional<int32_t> restore_ms;
     if (!lua_isnoneornil(L, 1)) {
         restore_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
     }
     PreviewSeekResult res{};
-    if (game) {
-        res = game->cancel_preview(restore_ms);
-    } else {
-        res.error_code = "unavailable";
-        res.error = "GameplayPort unavailable";
-    }
+    if (auto* game = preview_port(L, res)) res = game->cancel_preview(restore_ms);
     encode_preview_seek_result(L, res);
     return 1;
 }

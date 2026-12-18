@@ -1061,7 +1061,13 @@ def run_self_test() -> int:
     backing = {ns["namespace"]: set(ns["backing"]) for ns in graph["lua_namespaces"]}
     assert {"registry", "vfs"} <= backing["ark.scenes"]
     assert {"registry", "note_pipeline"} <= backing["ark.notes"]
-    assert {"registry", "catalog", "live_catalog"} <= backing["ark.parser"]
+    # Parser reads live readiness from the shared snapshot. Only the catalog
+    # owns its implementation. Reject a direct link to any other domain.
+    assert backing["ark.parser"] == {"catalog"}, backing["ark.parser"]
+    parser = (ROOT / "runtime/lua_projection/generated/parser_lua_deps.generated.hpp").read_text(encoding="utf-8")
+    assert "const CapabilitySnapshot* capability_snapshot" in parser
+    assert "ParserExtensionService* parser_extension_service" in parser
+    assert "IRegistryPort" not in parser and "LiveCatalogService" not in parser
     assert "gameplay" not in backing["ark.notes"], "Shared Lua codecs must not import whole game domains"
     # Gameplay must rank as the highest-cost component due to GameplaySeams offsets + churn
     top_comp = graph["components"][0]["id"]

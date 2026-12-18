@@ -7,10 +7,7 @@ namespace ark::runtime {
 
 struct ParserLuaPorts {
     static constexpr size_t slot = 16;
-    ChartCompilationService* chart_compilation_service = nullptr;
-    IRegistryPort* registry = nullptr;
-    ISongSelectPort* song_select = nullptr;
-    LiveCatalogService* live_catalog_service = nullptr;
+    const CapabilitySnapshot* capability_snapshot = nullptr;
     ParserExtensionService* parser_extension_service = nullptr;
 };
 
@@ -18,10 +15,7 @@ inline void bind_parser_ports(ILuaBindingRegistrar& reg) {
     auto* host = dynamic_cast<LuaScriptHost*>(&reg);
     if (!host) return;
     host->bind_projection(ParserLuaPorts{
-        .chart_compilation_service = reg.service<ChartCompilationService>(),
-        .registry = reg.service<IRegistryPort>(),
-        .song_select = reg.service<ISongSelectPort>(),
-        .live_catalog_service = reg.service<LiveCatalogService>(),
+        .capability_snapshot = reg.service<CapabilitySnapshot>(),
         .parser_extension_service = reg.service<ParserExtensionService>(),
     });
 }

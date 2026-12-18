@@ -120,11 +120,10 @@ public:
         ui_bridge_available_ = (cocos != nullptr);
         draw_node_supported_ = (cocos != nullptr && cocos->supports_draw_node());
         auto* iso = deps().sandbox_isolation;
-        scene_delegates_ = deps().scene_delegate_registry;
         touch_router_ = deps().touch_router;
         note_pipeline_ = deps().note_pipeline;
 
-        gameplay_ctx_ = std::make_unique<GameplayContext>(cocos, iso, ctx.logger);
+        gameplay_ctx_ = std::make_unique<GameplayContext>(cocos, iso, ctx.logger, ctx.published_capabilities);
         gameplay_ctx_->set_bindings(ctx.bindings);
         if (ctx.image) {
             gameplay_ctx_->bind_game_image(*ctx.image);
@@ -167,7 +166,7 @@ public:
         ctx.publish->provide_port<ILiveChartPort>(gameplay_ctx_.get());
         ctx.publish->provide_port<IGameplaySandboxPort>(gameplay_ctx_.get());
 
-        scene_delegates_->register_scene_delegate(
+        scene_delegate_token_ = deps().scene_delegate_registry->register_scene_delegate(
             "GameScene",
             [this](void* scene_ptr) -> bool {
                 return gameplay_ctx_ && scene_ptr && scene_ptr == gameplay_ctx_->active_scene();
@@ -290,8 +289,6 @@ public:
             touch_filter_bound_ = touch_router_->set_gameplay_touch_filter(tf);
         }
 
-        publish_capability_flags(ctx);
-
         if (verified_layout_ && module_bindings_ready_ && judgement_bindings_ready_ &&
             note_pipeline_ && deps().rtti_facet && deps().hook_facet) {
             const bool installed = note_pipeline_->long_note_hooks_installed();
@@ -309,17 +306,13 @@ public:
             auto* telemetry = summary_ && summary_->health("telemetry") ? deps().telemetry : nullptr;
             gameplay_ctx_->bind_auxiliary_services(deps().audio, telemetry);
         }
-        if (c_abi_bridge_) {
-            c_abi_bridge_->update_geometry_gates(
-                is_camera_active(), is_track_lanes_active(), is_track_mesh_3d_active(), is_track_touches_active());
-        }
+        // Deferred hooks may complete after the C service has registered.
+        expose_geometry();
         return true;
     }
 
     void on_runtime_ready(RuntimeContext& ctx) override {
         if (!deps().mod_bus_facet || !ctx.publish) return;
-
-        publish_capability_flags(ctx);
 
         bus_ = &deps().mod_bus_facet->mod_bus();
         GameplayCAbiBridgeConfig bcfg{};
@@ -329,13 +322,10 @@ public:
         bcfg.note_pipeline = note_pipeline_ ? note_pipeline_ : deps().note_pipeline;
         bcfg.cocos_bridge = deps().ui_bridge;
         bcfg.isolator = deps().sandbox_isolation;
-        bcfg.camera_enabled = is_camera_active();
-        bcfg.track_lanes_enabled = is_track_lanes_active();
-        bcfg.track_mesh_3d_enabled = is_track_mesh_3d_active();
-        bcfg.track_touch_ok = is_track_touches_active();
-        bcfg.geometry_enabled = bcfg.camera_enabled || bcfg.track_lanes_enabled || bcfg.track_mesh_3d_enabled;
+        bcfg.capabilities = ctx.published_capabilities;
         c_abi_bridge_ = std::make_unique<GameplayCAbiBridge>(std::move(bcfg));
         (void)c_abi_bridge_->export_to_mod_bus(*bus_);
+        if (!ctx.defer_phase1_hooks_to_gl_ready) expose_geometry();
         ctx.publish->provide_service(c_abi_bridge_.get());
 
         if (ctx.events) {
@@ -399,9 +389,9 @@ public:
         bus_ = nullptr;
         events_ = nullptr;
         subs_.clear();
-        if (scene_delegates_) {
-            scene_delegates_->unregister_scene_delegate("GameScene");
-            scene_delegates_ = nullptr;
+        if (scene_delegate_token_) {
+            deps().scene_delegate_registry->unregister_scene_delegate("GameScene", scene_delegate_token_);
+            scene_delegate_token_ = 0;
         }
         if (touch_router_) {
             if (track_touch_ok_) (void)touch_router_->set_forwarded_touch_observer({});
@@ -415,16 +405,15 @@ public:
         settled_game_scene_ = nullptr;
     }
 
-    std::vector<std::string> provided_capabilities() const override {
-        std::vector<std::string> out;
-        for (const auto& eval : evaluate_all_capabilities()) {
-            if (eval.ready) out.push_back(eval.capability);
-        }
-        return out;
-    }
-
     std::vector<CapabilityRuntimeEvaluation> capability_diagnostics() const override {
-        return evaluate_all_capabilities();
+        auto evaluations = evaluate_all_capabilities();
+        if (!verified_layout_) {
+            for (auto& evaluation : evaluations) {
+                evaluation.supported = false;
+                evaluation.reason = "Unverified gameplay layout";
+            }
+        }
+        return evaluations;
     }
 
 private:
@@ -558,18 +547,15 @@ private:
         };
     }
 
-    [[nodiscard]] bool is_camera_active() const noexcept { return eval_gameplay_camera().ready; }
-    [[nodiscard]] bool is_track_mesh_3d_active() const noexcept { return eval_track_mesh_3d().ready; }
-    [[nodiscard]] bool is_track_lanes_active() const noexcept { return eval_track_lanes().ready; }
-    [[nodiscard]] bool is_track_touches_active() const noexcept { return eval_track_touches().ready; }
-
-    void publish_capability_flags(RuntimeContext& ctx) const {
-        if (!ctx.publish) return;
-        ctx.publish->set_flag("gameplay_camera_available", is_camera_active());
-        ctx.publish->set_flag("track_mesh_3d_available", is_track_mesh_3d_active());
-        ctx.publish->set_flag("track_lanes_available", is_track_lanes_active());
-        ctx.publish->set_flag("track_touch_ok", is_track_touches_active());
+    // Export decisions precede publication. Calls through the table always
+    // recheck the current module snapshot, including after deferred startup.
+    void expose_geometry() {
+        if (c_abi_bridge_ && (eval_gameplay_camera().ready || eval_track_lanes().ready ||
+                              eval_track_mesh_3d().ready)) {
+            c_abi_bridge_->export_geometry(eval_track_touches().ready);
+        }
     }
+
     void notify_chart_ready_if_needed(void* scene_ptr, ArkNodeHandle root) {
         if (!scene_ptr || !gameplay_ctx_ || chart_services_notified_scene_ == scene_ptr) return;
         const auto chart = gameplay_ctx_->chart_identity();
@@ -827,7 +813,7 @@ private:
     TypedEventBus* events_ = nullptr;
     RuntimeHostSummary* summary_ = nullptr;
     core::ModBus* bus_ = nullptr;
-    ISceneDelegateRegistryPort* scene_delegates_ = nullptr;
+    uint64_t scene_delegate_token_ = 0;
     ITouchRouterPort* touch_router_ = nullptr;
     ITelemetryPort* finish_listener_owner_ = nullptr;
     INotePipelinePort* note_pipeline_ = nullptr;

@@ -58,11 +58,11 @@ def expand_domains(manifest: dict) -> list[tuple[dict, tuple[str, ...]]]:
 def render_ports(name: str, index: int, ports: tuple[str, ...]) -> str:
     record = "".join(s.capitalize() for s in name.split("_")) + "LuaPorts"
     def declaration(port: str) -> str:
-        qualifier = "const " if port == "RuntimeFeatureFlags" else ""
+        qualifier = "const " if port == "CapabilitySnapshot" else ""
         return f"    {qualifier}{port}* {field_name(port)} = nullptr;"
 
     def borrow(port: str) -> str:
-        value = "&reg.services().flags()" if port == "RuntimeFeatureFlags" else f"reg.service<{port}>()"
+        value = f"reg.service<{port}>()"
         return f"        .{field_name(port)} = {value},"
 
     lines = [

@@ -1,5 +1,6 @@
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/timing_port.hpp"
+#include "host/capability_graph.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,8 +21,9 @@ namespace ark::runtime {
 
 GameplayContext::GameplayContext(IUiBridgePort* cocos_bridge,
                                  ISandboxIsolationPort* isolator,
-                                 core::ILogger* logger)
-    : cocos_(cocos_bridge), isolator_(isolator), logger_(logger) {}
+                                 core::ILogger* logger,
+                                 const CapabilitySnapshot* capabilities)
+    : cocos_(cocos_bridge), isolator_(isolator), logger_(logger), capabilities_(capabilities) {}
 
 void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
     const bool leaving_offline = sandbox_mode() == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE;
@@ -54,6 +56,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
     void* previous = active_scene();
     if (previous == game_scene) return;
     if (previous) detach_game_scene(previous);
+    uint64_t generation = 0;
     {
         std::lock_guard lock(mutex_);
         if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene != game_scene) {
@@ -63,7 +66,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
         active_scene_ = game_scene;
         scene_init_completed_ = false;
         if (game_scene) {
-            ++scene_generation_;
+            generation = ++scene_generation_;
             chart_identity_ = {std::string(song_id), difficulty};
             chart_revision_ = 1;
             preview_active_ = false;
@@ -82,6 +85,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
             auto_custom_aff_checked_ = false;
         }
     }
+    if (capabilities_ && game_scene) capabilities_->scene_changed(generation, true);
     if (isolator_ && game_scene) {
         std::string resolved_song_id(song_id);
         if (resolved_song_id.empty()) {
@@ -96,12 +100,14 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
 
 void GameplayContext::detach_game_scene(void* game_scene) {
     void* detached = nullptr;
+    uint64_t generation = 0;
     std::vector<TrackLane> retired_lanes;
     std::vector<TrackMesh3D> retired_meshes_3d;
     {
         std::lock_guard lock(mutex_);
         if (!game_scene || active_scene_ == game_scene) {
             detached = active_scene_;
+            generation = scene_generation_;
             active_scene_ = nullptr;
             if (pushed_blank_sandbox_ && detached == pushed_blank_sandbox_->game_scene) {
                 pushed_blank_sandbox_.reset();
@@ -139,6 +145,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             auto_custom_aff_checked_ = false;
         }
     }
+    if (capabilities_ && detached) capabilities_->scene_changed(generation, false);
     remove_track_lane_meshes(retired_lanes);
     if (cocos_) {
         for (const auto& m : retired_meshes_3d) {
@@ -360,11 +367,16 @@ bool GameplayContext::end_game(bool track_lost) {
 }
 
 bool GameplayContext::set_no_fail(bool enabled) {
-    if (enabled && isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
+    // Revocation must still allow restoration of the original native flag.
+    const auto eligibility = get_eligibility();
+    if (enabled) {
+        if (!eligibility.no_fail.allows()) return false;
+    } else if (!eligibility.no_fail.eligible || !isolator_) {
+        return false;
+    }
     const bindings::GameSceneView scene(active_scene(), bindings_.get());
     const auto native_flag = scene.no_fail();
-    if (!native_flag || scene.is_finished()) return false;
+    if (!native_flag || eligibility.scene_generation != scene_generation()) return false;
     if (enabled) {
         if (!original_no_fail_) original_no_fail_ = native_flag;
         isolator_->mark_session_modified("no_fail");
@@ -437,7 +449,7 @@ void GameplayContext::set_session_mode_override_for_test(std::optional<GameplayS
     test_session_mode_override_ = mode;
 }
 
-GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
+GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permitted) const {
     auto mode_to_str = [](GameplaySessionMode m) -> const char* {
         switch (m) {
             case GameplaySessionMode::NormalSingle: return "normal_single";
@@ -456,6 +468,7 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
     void* scene = nullptr;
     std::optional<GameplaySessionMode> test_mode;
     bool init_completed = false;
+    bool on_gameplay_thread = false;
     {
         std::lock_guard lock(mutex_);
         scene = active_scene_;
@@ -463,11 +476,28 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
         snap.chart_revision = chart_revision_;
         test_mode = test_session_mode_override_;
         init_completed = scene_init_completed_;
+        on_gameplay_thread = gameplay_thread_ == std::this_thread::get_id();
     }
 
+    // Pin one revision. Another provider advertising the same public tag
+    // cannot make this particular service's bindings usable.
+    const auto graph = capabilities_ ? capabilities_->load() : nullptr;
+    snap.capability_version = graph ? graph->version : 0;
+    const auto* gameplay = graph ? graph->find_module("gameplay") : nullptr;
+    const auto* timing = graph ? graph->find_module("timing") : nullptr;
+    const auto status = [](const ModuleCapabilityStatus* module, std::string_view key) -> const CapabilityStatus* {
+        if (!module) return nullptr;
+        const auto& facts = module->capability_statuses;
+        const auto it = std::ranges::find(facts, key, &CapabilityStatus::capability);
+        return it != facts.end() ? &*it : nullptr;
+    };
+    const auto* timeline_status = status(timing, "gameplay_timeline");
+    const bool busy = isolator_ && isolator_->is_playfield_controlled();
     snap.active = (scene != nullptr);
     snap.offline_sandbox = (sandbox_mode() == ARK_SANDBOX_OFFLINE);
-    snap.timeline_ready = (timing_ != nullptr && timing_->clock_hooked());
+    snap.timeline_ready = capabilities_
+        ? timeline_status && timing->is_active() && timeline_status->active
+        : timing_ && timing_->clock_hooked();
     if (isolator_) {
         const auto iso = isolator_->runtime_status();
         snap.isolation_ready = (iso.result_builders_hooked >= 5 &&
@@ -476,27 +506,24 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
                                isolator_->inline_hooks_installed();
     }
 
-    if (!scene) {
-        snap.mode = GameplaySessionMode::Inactive;
-        snap.mode_name = mode_to_str(snap.mode);
-        snap.deny_code = "inactive";
-        snap.deny_reason = "No active GameScene";
-        return snap;
-    }
-
     const auto& b = bindings_.get();
-    const bindings::GameSceneView sv(scene, b);
-    const bool finished = sv.is_finished();
-    const bool has_game_model = static_cast<bool>(sv.game_model());
+    // Reading native objects is only valid on their owning thread.
+    const bindings::GameSceneView sv(on_gameplay_thread ? scene : nullptr, b);
+    const bool finished = sv && sv.is_finished();
+    const bool has_game_model = sv && sv.game_model();
     // Arcaea's GameLoadingScene invokes GameScene::onEnter() before GameScene::init()
     // constructs GameModel, while GameScene::GameScene() has already populated song_ptr_,
     // special_modifier_, and game_mode_. Classify pre-init scenes from those constructor
     // fields so practice mods attaching on on_scene_enter work cleanly, while still
     // requiring a live GameModel for preview_eligible and marking post-init missing
     // GameModel as Degraded.
-    const bool pre_init_constructed = !has_game_model && !init_completed && sv.song_ptr() != nullptr;
+    const bool pre_init_constructed = sv && !has_game_model && !init_completed && sv.song_ptr() != nullptr;
 
-    if (test_mode.has_value()) {
+    if (!scene) {
+        snap.mode = GameplaySessionMode::Inactive;
+    } else if (!on_gameplay_thread) {
+        snap.mode = GameplaySessionMode::Degraded;
+    } else if (test_mode.has_value()) {
         snap.mode = *test_mode;
     } else if (!has_game_model && !pre_init_constructed) {
         snap.mode = GameplaySessionMode::Degraded;
@@ -514,35 +541,85 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility() const {
     }
     snap.mode_name = mode_to_str(snap.mode);
 
-    if (isolator_ && isolator_->is_playfield_controlled()) {
-        snap.deny_code = "playfield_controlled";
-        snap.deny_reason = "A scene controller owns this chart and timeline";
-        return snap;
+    // The session fields and operation-specific checks share the same rules.
+    // No-Fail is independent of the single-player and live-timeline checks.
+    struct Denial {
+        std::string code;
+        std::string message;
+        bool retryable = false;
+    };
+    Denial scene_denial;
+    if (!scene) scene_denial = {"inactive", "No active GameScene", true};
+    else if (!on_gameplay_thread) scene_denial = {"wrong_thread", "Gameplay requires the gameplay thread", true};
+    else if (finished) scene_denial = {"scene_finished", "Gameplay session has already finished"};
+    else if (!snap.offline_sandbox) {
+        scene_denial = {"not_offline", "Practice & preview require ARK_SANDBOX_OFFLINE"};
+    } else if (gameplay && (!graph->scene_active || graph->scene_generation != snap.scene_generation)) {
+        scene_denial = {"stale_scene_generation", "GameScene changed during the query", true};
     }
-    if (finished) {
-        snap.deny_code = "scene_finished";
-        snap.deny_reason = "Gameplay session has already finished";
-        return snap;
+    Denial session_denial = scene_denial;
+    if (session_denial.code.empty() && snap.mode != GameplaySessionMode::NormalSingle) {
+        session_denial = {"mode_" + snap.mode_name,
+                          "Practice & preview are only permitted in normal single-player mode (current: " +
+                          snap.mode_name + ")"};
     }
-    if (!snap.offline_sandbox) {
-        snap.deny_code = "not_offline";
-        snap.deny_reason = "Practice & preview require ARK_SANDBOX_OFFLINE";
-        return snap;
+    Denial seek_denial = session_denial;
+    if (seek_denial.code.empty()) {
+        if (is_blank_sandbox_mode()) seek_denial = {"blank_sandbox", "Blank sandbox owns the timeline"};
+        else if (!has_game_model || !sv.game_model().timeline()) {
+            seek_denial = {"timeline_unavailable", "GameModel timeline is not available", true};
+        }
     }
-    if (snap.mode != GameplaySessionMode::NormalSingle) {
-        snap.deny_code = std::string("mode_") + snap.mode_name;
-        snap.deny_reason = "Practice & preview are only permitted in normal single-player mode (current: " +
-                           snap.mode_name + ")";
-        return snap;
-    }
+    static const Denial controlled{"playfield_controlled", "A scene controller owns this chart and timeline", true};
+    const auto assess = [&](const ModuleCapabilityStatus* module, const CapabilityStatus* fact,
+                            bool local_binding, bool resources, const Denial& denial) {
+        GameplayAvailability op{};
+        // A standalone context has no module registry. A configured publisher
+        // without a revision (startup or shutdown) always fails closed.
+        op.supported = capabilities_ ? fact && fact->supported : local_binding;
+        op.ready = op.supported && resources && (!capabilities_ || (module && module->is_active() && fact->active));
+        op.permitted = timeline_permitted;
+        op.eligible = denial.code.empty();
+        op.busy = busy;
+        if (capabilities_ && !graph) op.reason = "unavailable";
+        else if (!op.supported) op.reason = "unsupported";
+        else if (!op.permitted) op.reason = "denied";
+        else if (!op.ready) {
+            op.reason = fact && !fact->active && !fact->reason.empty() ? fact->reason : "not_ready";
+            op.retryable = module && (module->stage == ModuleStage::WaitingForGl ||
+                                      module->stage == ModuleStage::Deferred);
+        } else if (!op.eligible || op.busy) {
+            const auto& cause = op.eligible ? controlled : denial;
+            op.reason = cause.code;
+            op.retryable = cause.retryable;
+        } else op.reason.clear();
+        return op;
+    };
+    const bool model_binding = b.gameplay.game_scene_game_model_offset != 0;
+    const bool no_fail_binding = b.gameplay.game_scene_no_fail_offset != 0;
+    snap.preview = assess(gameplay, status(gameplay, "gameplay_preview"), model_binding,
+                          audio_ != nullptr, seek_denial);
+    snap.practice = assess(timing, timeline_status, model_binding,
+                           audio_ && timing_ && (!capabilities_ || snap.isolation_ready), seek_denial);
+    snap.no_fail = assess(gameplay, status(gameplay, "gameplay_no_fail"), no_fail_binding,
+                          no_fail_binding && isolator_, scene_denial);
 
-    snap.preview_eligible = has_game_model || test_mode.has_value();
-    if (isolator_ && !snap.isolation_ready) {
-        snap.deny_code = "isolation_unavailable";
-        snap.deny_reason = "Native result isolation hooks are incomplete";
-        return snap;
+    // Legacy fields are caller-neutral. A controller takes precedence over
+    // session restrictions, and practice registration can precede GameModel init.
+    if (busy && scene && on_gameplay_thread) session_denial = controlled;
+    if (session_denial.code.empty()) {
+        snap.preview_eligible = snap.preview.ready && snap.preview.eligible;
+        if (isolator_ && !snap.isolation_ready) {
+            session_denial = {"isolation_unavailable", "Native result isolation hooks are incomplete"};
+        } else {
+            snap.practice_eligible = !capabilities_ || snap.practice.ready;
+            if (capabilities_ && !snap.preview.ready) {
+                session_denial = {snap.preview.supported ? "not_ready" : "unsupported", "Gameplay preview is unavailable"};
+            }
+        }
     }
-    snap.practice_eligible = true;
+    snap.deny_code = std::move(session_denial.code);
+    snap.deny_reason = std::move(session_denial.message);
     return snap;
 }
 
@@ -736,11 +813,8 @@ void GameplayContext::mark_game_scene_initialized(void* game_scene) {
         scene_init_completed_ = true;
         reapply_no_fail = original_no_fail_.has_value();
     }
-    if (reapply_no_fail && sandbox_mode() == ARK_SANDBOX_OFFLINE) {
-        const bindings::GameSceneView sv(game_scene, bindings_.get());
-        if (sv && !sv.is_finished()) {
-            sv.set_no_fail_flag(true);
-        }
+    if (reapply_no_fail && get_eligibility().no_fail.allows() && active_scene() == game_scene) {
+        bindings::GameSceneView(game_scene, bindings_.get()).set_no_fail_flag(true);
     }
 }
 

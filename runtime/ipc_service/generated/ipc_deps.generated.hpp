@@ -23,6 +23,10 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
+        deps_.script_debug = nullptr;
+    }
+
+    void bind_host_services(const ServiceLocator& services) final {
         deps_.script_debug = services.get<IScriptDebugPort>();
     }
 

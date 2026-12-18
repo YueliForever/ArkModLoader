@@ -41,12 +41,21 @@ public:
     }
 
     bool install_hooks(RuntimeContext& ctx) override {
-        if (ctx.has_rtti() && !ctx.safe_mode && ctx.inline_hooks_available && deps().hook_facet) {
+        if (ctx.has_rtti() && !ctx.safe_mode && ctx.inline_hooks_available && deps().hook_facet &&
+            ctx.is_capability_binding_ready(id(), "settings_inline")) {
             const bool ok = settings_registry_->install_inline_hooks(
                 *ctx.image, deps().hook_facet->hook_registry(), ctx.logger);
             if (ctx.summary) ctx.summary->set_health("settings_inline", ok);
         }
         return true;
+    }
+
+    std::vector<std::string> provided_capabilities() const override {
+        auto caps = ManifestRuntimeModule::provided_capabilities();
+        if (!settings_registry_ || !settings_registry_->inline_hooks_installed()) {
+            std::erase(caps, "settings_inline");
+        }
+        return caps;
     }
 
     void on_runtime_ready(RuntimeContext& ctx) override {

@@ -137,8 +137,7 @@ private:
             for (size_t i = 0; i < count; ++i) {
                 if (caps[i] && caps[i][0]) vec.emplace_back(caps[i]);
             }
-            reg->add_host_capabilities(vec);
-            return true;
+            return reg->add_extension_capabilities(vec);
         };
         reg_ops.has_capability = [](void* ud, const char* capability) -> bool {
             auto* reg = static_cast<RegistryService*>(ud);
@@ -155,6 +154,11 @@ private:
                 if (out_total) *out_total = 0;
                 return 0.0;
             }
+            if (const auto view = reg->capability_view()) {
+                if (out_satisfied) *out_satisfied = view->satisfied_required_bindings;
+                if (out_total) *out_total = view->total_required_bindings;
+                return view->binding_coverage_ratio;
+            }
             const auto hp = reg->host_profile();
             if (out_satisfied) *out_satisfied = hp.satisfied_required_bindings;
             if (out_total) *out_total = hp.total_required_bindings;
@@ -163,8 +167,10 @@ private:
         reg_ops.list_capabilities = [](void* ud, bool degraded_only, ArkCapabilityVisitor visitor, void* user_data) -> size_t {
             auto* reg = static_cast<RegistryService*>(ud);
             if (!reg) return 0;
-            const auto hp = reg->host_profile();
-            const auto& list = degraded_only ? hp.degraded_capabilities : hp.supported_capabilities;
+            const auto view = reg->capability_view();
+            const auto hp = view ? HostProfile{} : reg->host_profile();
+            const auto& list = view ? (degraded_only ? view->degraded_capabilities : view->active_capabilities)
+                                    : (degraded_only ? hp.degraded_capabilities : hp.supported_capabilities);
             size_t visited = 0;
             for (const auto& cap : list) {
                 ++visited;

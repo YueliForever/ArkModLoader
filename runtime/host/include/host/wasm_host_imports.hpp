@@ -8,8 +8,8 @@ class VirtualFileSystem;
 
 namespace ark::runtime {
 
+class CapabilitySnapshot;
 class IUiBridgePort;
-class IAudioPort;
 class IModStoragePort;
 class IUiTreePort;
 class LayoutEngine;
@@ -19,8 +19,8 @@ struct WasmImportServices {
     IUiBridgePort* ui = nullptr;
     IUiTreePort* tree = nullptr;
     LayoutEngine* layout = nullptr;
-    IAudioPort* audio = nullptr;
     IModStoragePort* storage = nullptr;
+    const CapabilitySnapshot* capabilities = nullptr;
 };
 
 WasmImportBindings::Handler make_wasm_domain_handler(WasmImportServices services);

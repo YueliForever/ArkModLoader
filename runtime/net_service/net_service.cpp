@@ -543,9 +543,11 @@ void NetService::init_exported_api_table() {
 }
 
 bool NetService::export_to_mod_bus(core::ModBus& mod_bus) {
+    if (mod_bus_ && mod_bus_ != &mod_bus) return false;
+    if (!idl::export_api(mod_bus, exported_api_)) return false;
     active_slot_guard_.bind(this);
     mod_bus_ = &mod_bus;
-    return idl::export_api(mod_bus, exported_api_);
+    return true;
 }
 
 void NetService::unexport_from_mod_bus() {

@@ -11,7 +11,7 @@
 #include <cstring>
 
 #include "ark/core/vfs.hpp"
-#include "audio_service/audio_port.hpp"
+#include "host/capability_graph.hpp"
 #include "chart_service/aff_document.hpp"
 #include "data/zip_archive.hpp"
 #include "generated/reflection_descriptors.generated.hpp"
@@ -53,6 +53,12 @@ uint64_t handle_import(const WasmImportServices& services, WasmImport op, std::s
                        const WasmImportArguments& args) {
     const auto first = text(args.buffer[0]);
     const auto node = static_cast<ArkNodeHandle>(args.scalar[0]);
+    // Only service-backed imports query a capability. Local PCM, AFF and guest
+    // buffer operations do not depend on native providers.
+    const auto ready = [&](std::string_view name) {
+        const auto view = services.capabilities ? services.capabilities->load() : nullptr;
+        return view && view->has_capability(name);
+    };
     auto* ui = services.ui;
     auto* tree = services.tree;
     switch (op) {
@@ -63,14 +69,16 @@ uint64_t handle_import(const WasmImportServices& services, WasmImport op, std::s
             return resolved && resolved->owner_mod_id == mod_id;
         }
         case WasmImport::UiGetById:
-            return tree ? tree->get_by_id(first) : 0;
+            return tree && ready("ui_tree") ? tree->get_by_id(first) : 0;
         case WasmImport::LayoutUpdate: {
             auto* layout = services.layout;
-            return ui && layout && ui->is_owned_by_mod(node, mod_id) && layout->update_layout(node);
+            return ui && layout && ready("ui_layout") && ui->is_owned_by_mod(node, mod_id) &&
+                   layout->update_layout(node);
         }
         case WasmImport::NodeFieldSetI32:
         case WasmImport::NodeFieldGetI32: {
-            if (!tree || first.empty() || first.find('\0') != std::string_view::npos) return kInvalid;
+            if (!tree || !ready("ui_tree")) return kUnavailable;
+            if (first.empty() || first.find('\0') != std::string_view::npos) return kInvalid;
             if (op == WasmImport::NodeFieldGetI32 && args.buffer[1].size() != sizeof(uint32_t)) return kInvalid;
             const std::string key = "wasm.i32:" + std::string(first);
             auto* field = tree->get_or_create_field(node, mod_id, key, sizeof(uint32_t), alignof(uint32_t),
@@ -85,14 +93,12 @@ uint64_t handle_import(const WasmImportServices& services, WasmImport op, std::s
             return 1;
         }
         case WasmImport::DrawCreate:
-            return ui ? ui->create_draw_node(mod_id, node, 0) : 0;
+            return ui && ready("ui") ? ui->create_draw_node(mod_id, node, 0) : 0;
         case WasmImport::DrawReplaceTriangles:
-            return ui && ui->is_owned_by_mod(node, mod_id)
+            return ui && ready("ui") && ui->is_owned_by_mod(node, mod_id)
                 ? set_draw_vertices(*ui, node, args.buffer[0]) : kUnavailable;
-        case WasmImport::AudioReady: {
-            const auto* audio = services.audio;
-            return audio && audio->ready();
-        }
+        case WasmImport::AudioReady:
+            return ready("audio_control");
         case WasmImport::AudioPcmGain: {
             const auto bytes = args.buffer[0];
             const auto gain = std::bit_cast<float>(static_cast<uint32_t>(args.scalar[0]));
@@ -115,7 +121,7 @@ uint64_t handle_import(const WasmImportServices& services, WasmImport op, std::s
         case WasmImport::StorageGet:
         case WasmImport::StorageSet: {
             auto* storage = services.storage;
-            if (!storage || !is_valid_storage_key(first)) return kUnavailable;
+            if (!storage || !ready("storage") || !is_valid_storage_key(first)) return kUnavailable;
             if (op == WasmImport::StorageSet) {
                 return storage->set_string(mod_id, first, text(args.buffer[1]));
             }

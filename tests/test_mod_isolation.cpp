@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -32,6 +33,7 @@
 #include "ark_input_pipeline_api.h"
 #include "ark_modes_api.h"
 #include "ark_replay_api.h"
+#include "ark_runtime_services_api.h"
 #include "ark_ui_tree_api.h"
 #include "audio_service/fmod_audio_service.hpp"
 #include "chart_pipeline/chart_compilation_service.hpp"
@@ -87,6 +89,7 @@ extern "C" {
 #include "support/test_host_fixtures.hpp"
 #include "support/test_lua_host.hpp"
 #include "support/test_nodes.hpp"
+#include "support/test_runtime_config.hpp"
 #include "ui_service/cocos_bridge.hpp"
 #include "ui_service/native_menu_service.hpp"
 #include "ui_service/scene_lifecycle_service.hpp"
@@ -1966,6 +1969,181 @@ void test_reload_preserves_live_state_on_conflict_or_invalid_manifest() {
     ARK_CHECK(f.lua.mod_env_count() == 2);
     ARK_CHECK(f.lua.execute_script("theme.extra", 0, "assert(ok)", &error));
 }
+
+void test_lua_provider_publication_during_reload() {
+    using namespace ark::runtime;
+    files::ScopedTempDir root("ark_lua_provider");
+    const auto first = root / "mods/demo.private_first";
+    const auto second = root / "mods/demo.private_second";
+    const auto write_first = [&](const std::string& tag, const std::string& script = "") {
+        files::write_text_file(first / "mod.json",
+            R"({"manifest_version":3,"id":"demo.private_first","version":"1.0.0","loader_api":"^1.2.0",)"
+            R"("entry_script":"main.lua","provided_capabilities":["private_shared",")" + tag + R"("]})");
+        // A replacement must not inherit the old node or publish itself before its entry returns.
+        files::write_text_file(first / "main.lua",
+            "assert(not ark.registry.host_profile().module_capabilities['demo.private_first'])\n" + script);
+    };
+    write_first("private_old");
+    files::write_text_file(second / "mod.json",
+        R"({"manifest_version":3,"id":"demo.private_second","version":"1.0.0","loader_api":"^1.2.0",)"
+        R"("entry_script":"main.lua","provided_capabilities":["private_shared"]})");
+    files::write_text_file(second / "main.lua", "live = true");
+
+    RuntimeHost host;
+    const auto start = host.start(make_test_runtime_config(root.path()));
+    ARK_CHECK(start.error.empty() && host.is_started());
+    auto* manager = host.hot_reload();
+    auto* registry = host.module_registry().service<IRegistryPort>();
+    const auto source = host.module_registry().capability_snapshot();
+    ARK_CHECK(manager && registry && source && host.lua_host());
+    ArkModApiExport exported{};
+    ARK_CHECK(host.loader()->mod_bus().import_native_api(
+        ARK_RUNTIME_SERVICES_API_MOD_ID, ARK_RUNTIME_SERVICES_API_NAME,
+        ARK_RUNTIME_SERVICES_API_VERSION, &exported));
+    const auto* api = static_cast<const ArkRuntimeServicesAPI*>(exported.api_table);
+    ARK_CHECK(api && api->registry_has_capability && api->registry_is_module_active);
+
+    const auto check = [&](bool old_tag, bool new_tag, bool second_live) {
+        const auto view = source->load();
+        const auto profile = registry->host_profile();
+        ARK_CHECK(view && view->version == profile.capability_version);
+        ARK_CHECK(host.summary().capability_graph.version == view->version);
+        ARK_CHECK(profile.supported_capabilities == view->active_capabilities);
+        const auto mods = manager->list_mods();
+        std::string script = "local hp = ark.registry.host_profile()\nassert(hp.capability_version == " +
+                             std::to_string(view->version) + ")\n";
+        script += R"lua(
+            local loaded = {}
+            for _, mod in ipairs(ark.manager.list_mods()) do loaded[mod.id] = mod.loaded end
+            local function check_module(id, expected)
+                local m = hp.module_capabilities[id]
+                assert(loaded[id] == expected and (m and m.active or false) == expected, id)
+            end
+            local function check_capability(tag, expected)
+                local c = hp.capability_statuses[tag]
+                assert((c and c.ready or false) == expected, tag)
+            end
+        )lua";
+        const auto module = [&](const char* id, bool live) {
+            const auto state = std::ranges::find(mods, id, &ModRuntimeState::id);
+            ARK_CHECK(state != mods.end() && state->loaded == live);
+            ARK_CHECK(view->is_module_active(id) == live);
+            ARK_CHECK(registry->is_host_module_active(id) == live);
+            ARK_CHECK(api->registry_is_module_active(id) == live);
+            script += "check_module('" + std::string(id) + "', " + (live ? "true" : "false") + ")\n";
+        };
+        module("demo.private_first", old_tag || new_tag);
+        module("demo.private_second", second_live);
+        const auto capability = [&](const char* tag, bool ready) {
+            ARK_CHECK(view->has_capability(tag) == ready);
+            ARK_CHECK(registry->has_host_capability(tag) == ready);
+            ARK_CHECK(api->registry_has_capability(tag) == ready);
+            script += "check_capability('" + std::string(tag) + "', " + (ready ? "true" : "false") + ")\n";
+        };
+        capability("private_shared", old_tag || new_tag || second_live);
+        capability("private_old", old_tag);
+        capability("private_new", new_tag);
+        capability("private_failed", false);
+        std::string error;
+        ARK_CHECK(host.lua_host()->execute_script("test.cap_observer", 0, script, &error));
+    };
+    check(true, false, true);
+    const auto old = source->load();
+
+    // An invalid manifest fails before any live registration is removed.
+    files::write_text_file(first / "mod.json", "{");
+    ARK_CHECK(!manager->reload_mod("demo.private_first").ok);
+    ARK_CHECK(source->load()->version == old->version);
+    check(true, false, true);
+
+    write_first("private_new");
+    const auto replacement = manager->reload_mod("demo.private_first");
+    ARK_CHECK(replacement.ok && replacement.reloaded_ids == std::vector<std::string>{"demo.private_first"});
+    ARK_CHECK(old->has_capability("private_old") && !old->has_capability("private_new"));
+    ARK_CHECK(source->load()->version > old->version);
+    check(false, true, true);
+
+    // An entry failure after teardown withdraws the old registration. The second
+    // mod still owns the shared tag until explicitly disabled.
+    write_first("private_failed", "error('unpublished replacement')");
+    const auto failed = manager->reload_mod("demo.private_first");
+    ARK_CHECK(!failed.ok && failed.error.find("unpublished replacement") != std::string::npos);
+    check(false, false, true);
+    ARK_CHECK(manager->set_mod_enabled("demo.private_second", false));
+    check(false, false, false);
+    write_first("private_old");
+    ARK_CHECK(manager->set_mod_enabled("demo.private_first", true));
+    check(true, false, false);
+    write_first("private_new");
+    ARK_CHECK(manager->reload_all_mods().loaded == 1);
+    check(false, true, false);
+    ARK_CHECK(manager->rollback_and_quarantine("demo.private_first", "private quarantine reason"));
+    check(false, false, false);
+    host.shutdown();
+    ARK_CHECK(!source->load()->has_capability("private_shared") && old->has_capability("private_shared"));
+}
+
+void test_provider_diagnostics_preserve_anonymous_ownership() {
+    using namespace ark::runtime;
+    files::ScopedTempDir root("ark_provider_report");
+    files::write_text_file(root / "mods/demo.private_owner/mod.json",
+        R"({"manifest_version":3,"id":"demo.private_owner","version":"1.0.0","loader_api":"^1.2.0",)"
+        R"("entry_script":"main.lua","provided_capabilities":["private_feature"]})");
+    files::write_text_file(root / "mods/demo.private_owner/main.lua", "active = true");
+    RuntimeHost host;
+    const auto start = host.start(make_test_runtime_config(root.path()));
+    ARK_CHECK(start.error.empty() && host.is_started());
+    auto* manager = host.hot_reload();
+    const auto source = host.module_registry().capability_snapshot();
+    ARK_CHECK(manager && source && source->load()->has_capability("private_feature"));
+    const auto mods = manager->list_mods();
+    const auto owner = std::ranges::find(mods, "demo.private_owner", &ModRuntimeState::id);
+    ARK_CHECK(owner != mods.end());
+    const auto alias = "mod#" + std::to_string(1 + (owner - mods.begin()));
+
+    // A provider can fail before appearing in the manager list. Both its raw
+    // reason and its tag are controlled by the provider.
+    ModuleCapabilityStatus failed;
+    failed.module_id = "demo.private_error";
+    failed.user_mod = true;
+    failed.state = ModuleActivationState::DegradedHookFailed;
+    failed.reason = "sensitive path from private script";
+    failed.declared_capabilities.emplace_back("private_failure_tag");
+    ARK_CHECK(source->submit_external(std::move(failed)));
+    const auto graph = source->load();
+    const auto archive = manager->export_boot_and_crash_logs();
+    ARK_CHECK(archive.ok);
+    const auto entries = SecureZipExtractor::read_matching_entries(archive.archive_path, "", ".json");
+    bool found = false;
+    for (const auto& [name, body] : entries) {
+        ARK_CHECK(body.find("demo.private_") == std::string::npos);
+        ARK_CHECK(body.find("private_feature") == std::string::npos);
+        ARK_CHECK(body.find("private_failure_tag") == std::string::npos);
+        ARK_CHECK(body.find("sensitive path") == std::string::npos);
+        if (name != "capability_graph.json") continue;
+        const auto report = core::json::parse(body);
+        ARK_CHECK(report && report->find("version") &&
+                  report->find("version")->as_int() == static_cast<int64_t>(graph->version));
+        const auto* caps = report->find("capabilities");
+        ARK_CHECK(caps && caps->as_arr() && caps->as_arr()->size() == graph->capability_statuses.size());
+        bool ready = false, unavailable = false;
+        for (const auto& status : *caps->as_arr()) {
+            ARK_CHECK(status.find("module") && status.find("capability") && status.find("ready"));
+            const auto id = status.find("module")->as_str();
+            if (!id.starts_with("mod#")) continue;
+            ARK_CHECK(status.find("capability")->as_str().starts_with("capability#"));
+            if (id == alias) ready = status.find("ready")->as_bool();
+            else unavailable = !status.find("ready")->as_bool(true);
+        }
+        ARK_CHECK(ready && unavailable);
+        found = true;
+    }
+    ARK_CHECK(found);
+    host.shutdown();
+}
+
+ARK_REGISTER_TEST(mod_isolation, test_lua_provider_publication_during_reload);
+ARK_REGISTER_TEST(mod_isolation, test_provider_diagnostics_preserve_anonymous_ownership);
 
 void test_sandbox_observer_receives_initial_mode_and_transitions() {
     ReloadFixture f;

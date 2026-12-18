@@ -13,6 +13,7 @@
 
 namespace ark::runtime {
 
+class CapabilitySnapshot;
 class IGameplayLaunchSourcePort;
 class IGameplayPort;
 class IGameplayTimingPort;
@@ -28,11 +29,7 @@ struct GameplayCAbiBridgeConfig {
     INotePipelinePort* note_pipeline = nullptr;
     IUiBridgePort* cocos_bridge = nullptr;
     ISandboxIsolationPort* isolator = nullptr;
-    bool geometry_enabled = false;
-    bool camera_enabled = true;
-    bool track_lanes_enabled = true;
-    bool track_mesh_3d_enabled = true;
-    bool track_touch_ok = false;
+    const CapabilitySnapshot* capabilities = nullptr;
 
     /* Optional overrides (used by lightweight unit tests; default delegates to bound ports) */
     std::function<bool(ArkGameplaySnapshot*)> custom_get_snapshot;
@@ -59,10 +56,7 @@ public:
     void unexport();
 
     void dispatch_note_judged(const ArkNoteJudgedInfo& info);
-    void update_geometry_gates(bool camera_enabled,
-                               bool track_lanes_enabled,
-                               bool track_mesh_3d_enabled,
-                               bool track_touch_ok) noexcept;
+    bool export_geometry(bool with_touch_reader);
     [[nodiscard]] const ArkGameplayAPI& gameplay_api() const noexcept { return gameplay_api_; }
     [[nodiscard]] const ArkGeometryAPI& geometry_api() const noexcept { return geometry_api_; }
     [[nodiscard]] bool geometry_exported() const noexcept { return geometry_exported_; }

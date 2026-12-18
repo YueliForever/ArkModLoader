@@ -368,6 +368,7 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
         b_.script_engine->set_mod_capability_ids(id, reduced_capability_ids);
     }
     if (stop_native) {
+        withdraw_provider(id);
         const bool stopped = b_.shutdown_native_mod && b_.shutdown_native_mod(id);
         if (stopped) {
             teardown_mod_resources(id);

@@ -9,6 +9,7 @@
 
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "gameplay_service/gameplay_port.hpp"
+#include "gameplay_service/gameplay_capabilities.hpp"
 #include "gameplay_service/telemetry_port.hpp"
 #include "gameplay_service/timing_port.hpp"
 #include "host/generated/ark_gameplay_api.generated.hpp"
@@ -426,7 +427,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_project_world_to_screen = [](const ArkVec3* world, ArkProjectedPoint* out) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.camera_enabled || !world || !out || !self->cfg_.gameplay ||
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "gameplay_camera") || !world || !out || !self->cfg_.gameplay ||
             !self->cfg_.gameplay->is_gameplay_thread() ||
             !std::isfinite(world->x) || !std::isfinite(world->y) || !std::isfinite(world->z)) {
             return false;
@@ -440,7 +441,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_unproject_screen_ray = [](float x, float y, ArkWorldRay* out) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.camera_enabled || !out || !self->cfg_.gameplay) return false;
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "gameplay_camera") || !out || !self->cfg_.gameplay) return false;
         const auto ray = self->cfg_.gameplay->unproject_screen_ray(x, y);
         if (!ray) return false;
         *out = {{ray->origin.x, ray->origin.y, ray->origin.z},
@@ -468,7 +469,7 @@ void GameplayCAbiBridge::init_tables() {
     const auto geometry_register_track_lane = [](uint64_t track, const char* mod, const char* id,
                                                  const ArkTrackLaneSpec* spec) -> uint64_t {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_lanes_enabled || !track || !mod || !id || !spec || !self->cfg_.gameplay) {
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !track || !mod || !id || !spec || !self->cfg_.gameplay) {
             return 0;
         }
         return self->cfg_.gameplay->register_track_lane(track, mod, id, *spec);
@@ -476,13 +477,13 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_unregister_track_lane = [](const char* mod, uint64_t lane) -> bool {
         auto* self = active_instance();
-        return self && self->cfg_.track_lanes_enabled && mod && lane && self->cfg_.gameplay &&
+        return self && gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") && mod && lane && self->cfg_.gameplay &&
                self->cfg_.gameplay->unregister_track_lane(mod, lane);
     };
 
     const auto geometry_pick_track_lane = [](float x, float y, ArkTrackLaneHit* out) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_lanes_enabled || !out || !self->cfg_.gameplay) return false;
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !out || !self->cfg_.gameplay) return false;
         const auto hit = self->cfg_.gameplay->pick_track_lane(x, y);
         if (!hit) return false;
         *out = *hit;
@@ -491,25 +492,17 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_get_track_lane_quad = [](uint64_t lane, ArkVec3* out) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_lanes_enabled || !lane || !out || !self->cfg_.gameplay) return false;
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !lane || !out || !self->cfg_.gameplay) return false;
         const auto corners = self->cfg_.gameplay->track_lane_quad(lane);
         if (!corners) return false;
         std::copy(corners->begin(), corners->end(), out);
         return true;
     };
 
-    const auto geometry_read_track_touches = cfg_.track_touch_ok
-        ? +[](uint64_t after, ArkTrackTouch* out, size_t capacity) -> size_t {
-              auto* self = active_instance();
-              if (!self || !self->cfg_.track_touch_ok || !out || !capacity || !self->cfg_.gameplay) return 0;
-              return self->cfg_.gameplay->read_track_touches(after, out, capacity);
-          }
-        : nullptr;
-
     const auto geometry_set_track_lane_mesh = [](const char* mod, uint64_t lane,
                                                  const ArkTrackMeshVertex* vertices, size_t count) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_lanes_enabled || !mod || !lane || (count && !vertices) ||
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !mod || !lane || (count && !vertices) ||
             count > ARK_TRACK_MESH_MAX_VERTICES || !self->cfg_.gameplay) {
             return false;
         }
@@ -652,14 +645,14 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_register_track_mesh_3d = [](uint64_t track, const char* mod, const char* id) -> uint64_t {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_mesh_3d_enabled || !track || !mod || !id || !self->cfg_.gameplay) return 0;
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") || !track || !mod || !id || !self->cfg_.gameplay) return 0;
         return self->cfg_.gameplay->register_track_mesh_3d(track, mod, id);
     };
 
     const auto geometry_set_track_mesh_3d = [](const char* mod, uint64_t mesh,
                                                const ArkTrackMesh3DVertex* vertices, size_t count) -> bool {
         auto* self = active_instance();
-        if (!self || !self->cfg_.track_mesh_3d_enabled || !mod || !mesh || (count && !vertices) ||
+        if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") || !mod || !mesh || (count && !vertices) ||
             count > ARK_TRACK_MESH_3D_MAX_VERTICES || !self->cfg_.gameplay) {
             return false;
         }
@@ -668,7 +661,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_unregister_track_mesh_3d = [](const char* mod, uint64_t mesh) -> bool {
         auto* self = active_instance();
-        return self && self->cfg_.track_mesh_3d_enabled && mod && mesh && self->cfg_.gameplay &&
+        return self && gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") && mod && mesh && self->cfg_.gameplay &&
                self->cfg_.gameplay->unregister_track_mesh_3d(mod, mesh);
     };
 
@@ -681,7 +674,7 @@ void GameplayCAbiBridge::init_tables() {
         geometry_unregister_track_lane,
         geometry_pick_track_lane,
         geometry_get_track_lane_quad,
-        geometry_read_track_touches,
+        nullptr,
         geometry_set_track_lane_mesh,
         geometry_register_custom_note_type,
         geometry_unregister_mod_note_types,
@@ -692,14 +685,33 @@ void GameplayCAbiBridge::init_tables() {
 }
 
 bool GameplayCAbiBridge::export_to_mod_bus(core::ModBus& bus) {
+    if (gameplay_exported_) return bus_ == &bus;
     bus_ = &bus;
     active_guard_.bind(this);
 
     gameplay_exported_ = idl::export_api(bus, gameplay_api_);
-    if (cfg_.geometry_enabled) {
-        geometry_exported_ = idl::export_api(bus, geometry_api_);
+    if (!gameplay_exported_) {
+        active_guard_.reset();
+        bus_ = nullptr;
     }
-    return gameplay_exported_ && (!cfg_.geometry_enabled || geometry_exported_);
+    return gameplay_exported_;
+}
+
+bool GameplayCAbiBridge::export_geometry(bool with_touch_reader) {
+    if (!bus_ || !gameplay_exported_) return false;
+    if (geometry_exported_) return true;
+    if (with_touch_reader) {
+        geometry_api_.read_track_touches = [](uint64_t after, ArkTrackTouch* out, size_t capacity) -> size_t {
+            auto* self = active_instance();
+            if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_touches") ||
+                !out || !capacity || !self->cfg_.gameplay) return 0;
+            return self->cfg_.gameplay->read_track_touches(after, out, capacity);
+        };
+    } else {
+        geometry_api_.read_track_touches = nullptr;
+    }
+    geometry_exported_ = idl::export_api(*bus_, geometry_api_);
+    return geometry_exported_;
 }
 
 void GameplayCAbiBridge::unexport() {
@@ -719,16 +731,6 @@ void GameplayCAbiBridge::unexport() {
         note_subs_.clear();
     }
     active_guard_.reset();
-}
-
-void GameplayCAbiBridge::update_geometry_gates(bool camera_enabled,
-                                               bool track_lanes_enabled,
-                                               bool track_mesh_3d_enabled,
-                                               bool track_touch_ok) noexcept {
-    cfg_.camera_enabled = camera_enabled;
-    cfg_.track_lanes_enabled = track_lanes_enabled;
-    cfg_.track_mesh_3d_enabled = track_mesh_3d_enabled;
-    cfg_.track_touch_ok = track_touch_ok;
 }
 
 void GameplayCAbiBridge::dispatch_note_judged(const ArkNoteJudgedInfo& info) {

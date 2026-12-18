@@ -35,6 +35,8 @@ required_binding_keys:
   - symbol:cocos2d::Ref::release
   - symbol:cocos2d::Ref::retain
 provided_capabilities:
+  - ui
+  - fx
   - csb_patcher
   - node_ids
   - ui_layout

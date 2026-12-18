@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string_view>
 
@@ -17,12 +18,12 @@ public:
 
     virtual ~ISceneDelegateRegistryPort() = default;
 
-    virtual void register_scene_delegate(
+    [[nodiscard]] virtual uint64_t register_scene_delegate(
         std::string_view scene_name,
         std::function<bool(void* scene_ptr)> is_active_fn,
         std::function<void(const RuntimeSceneEvent&)> on_exit_fn) = 0;
 
-    virtual void unregister_scene_delegate(std::string_view scene_name) = 0;
+    virtual bool unregister_scene_delegate(std::string_view scene_name, uint64_t token) = 0;
 };
 
 /**

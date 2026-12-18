@@ -59,6 +59,9 @@ required_binding_keys:
   - symbol:cocos2d::Ref::autorelease
 provided_capabilities:
   - chart_pipeline
+  - chart_ast_parse
+  - chart_logic_stage
+  - chart_render_stage
 core_facets:
   - hook
   - mod_bus

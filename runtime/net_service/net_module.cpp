@@ -88,7 +88,13 @@ public:
 
     bool install_hooks(RuntimeContext& ctx) override {
         if (ctx.safe_mode || !ctx.has_rtti() || !ctx.inline_hooks_available || !deps().hook_facet) return true;
-        return net_service_->install_native_observer(*ctx.image, deps().hook_facet->hook_registry(), ctx.logger);
+        // One optional installer owns both native entry points. Retain its
+        // joint binding guard, while host routes and observers stay usable.
+        if (ctx.is_capability_binding_ready(id(), "net_native_observe") &&
+            ctx.is_capability_binding_ready(id(), "net_native_route")) {
+            (void)net_service_->install_native_observer(*ctx.image, deps().hook_facet->hook_registry(), ctx.logger);
+        }
+        return true;
     }
 
     void on_runtime_ready(RuntimeContext&) override {
@@ -120,9 +126,11 @@ public:
     }
 
     std::vector<std::string> provided_capabilities() const override {
-        std::vector<std::string> out{"net_route", "net_observe", "net_c_abi"};
-        if (net_service_ && net_service_->has_native_observer()) out.emplace_back("net_native_observe");
-        if (net_service_ && net_service_->has_native_router()) out.emplace_back("net_native_route");
+        if (!net_service_) return {};
+        std::vector<std::string> out{"net_route", "net_observe", "net_community_mode"};
+        if (net_service_->is_exported()) out.emplace_back("net_c_abi");
+        if (net_service_->has_native_observer()) out.emplace_back("net_native_observe");
+        if (net_service_->has_native_router()) out.emplace_back("net_native_route");
         return out;
     }
 

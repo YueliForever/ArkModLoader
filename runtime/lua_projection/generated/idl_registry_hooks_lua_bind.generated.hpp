@@ -82,7 +82,13 @@ int lua_hooks_invoke_replacement(lua_State* L);
 }
 
 [[maybe_unused]] inline void encode_host_profile_base(lua_State* L, const HostProfile& value) {
-    lua_createtable(L, 0, 19);
+    lua_createtable(L, 0, 22);
+    lua_pushinteger(L, static_cast<lua_Integer>(value.capability_version));
+    lua_setfield(L, -2, "capability_version");
+    lua_pushinteger(L, static_cast<lua_Integer>(value.scene_generation));
+    lua_setfield(L, -2, "scene_generation");
+    lua_pushboolean(L, static_cast<bool>(value.scene_active));
+    lua_setfield(L, -2, "scene_active");
     lua_pushlstring(L, value.platform.data(), value.platform.size());
     lua_setfield(L, -2, "platform");
     lua_pushlstring(L, value.build_id.data(), value.build_id.size());
@@ -139,11 +145,15 @@ int lua_hooks_invoke_replacement(lua_State* L);
 }
 
 [[maybe_unused]] inline void encode_capability_status(lua_State* L, const CapabilityStatus& value) {
-    lua_createtable(L, 0, 9);
+    lua_createtable(L, 0, 11);
     lua_pushlstring(L, value.capability.data(), value.capability.size());
     lua_setfield(L, -2, "capability");
     lua_pushlstring(L, value.owner_module_id.data(), value.owner_module_id.size());
     lua_setfield(L, -2, "owner_module");
+    lua_pushboolean(L, static_cast<bool>(value.supported));
+    lua_setfield(L, -2, "supported");
+    lua_pushboolean(L, static_cast<bool>(value.active));
+    lua_setfield(L, -2, "ready");
     lua_pushboolean(L, static_cast<bool>(value.active));
     lua_setfield(L, -2, "active");
     lua_pushlstring(L, value.reason.data(), value.reason.size());
@@ -169,11 +179,16 @@ int lua_hooks_invoke_replacement(lua_State* L);
 }
 
 [[maybe_unused]] inline void encode_module_capability(lua_State* L, const ModuleCapabilityStatus& value) {
-    lua_createtable(L, 0, 9);
+    lua_createtable(L, 0, 10);
     {
         const auto cv_ = module_activation_state_name(value.state);
         lua_pushlstring(L, cv_.data(), cv_.size());
         lua_setfield(L, -2, "state");
+    }
+    {
+        const auto cv_ = module_stage_name(value.stage);
+        lua_pushlstring(L, cv_.data(), cv_.size());
+        lua_setfield(L, -2, "stage");
     }
     lua_pushboolean(L, value.is_active());
     lua_setfield(L, -2, "active");

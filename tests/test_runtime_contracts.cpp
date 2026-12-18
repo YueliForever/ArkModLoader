@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -99,6 +100,7 @@
 #include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
+#include "webview_service/webview_service.hpp"
 #include "host/registry_port.hpp"
 #include "host/reflect_host_port.hpp"
 #include "c_abi_bridge/runtime_services_facade.hpp"
@@ -276,6 +278,8 @@ void test_module_registry_dag_and_lifecycle() {
         ARK_CHECK(reg.find("B") != nullptr && reg.find("missing") == nullptr);
         ARK_CHECK(!reg.register_module(std::make_unique<TestModule>("E", std::vector<std::string>{}, &log), &err));
 
+        ARK_CHECK(reg.collect_capabilities().empty());
+        reg.notify_runtime_ready(ctx);
         const auto caps = reg.collect_capabilities();
         ARK_CHECK(caps.size() == 4); // cap_a, cap_b, cap_shared (deduped), cap_d
 
@@ -304,7 +308,7 @@ void test_module_registry_dag_and_lifecycle() {
         const auto sst = safe_reg.start(safe_ctx);
         ARK_CHECK(sst.ok && sst.initialized == 2 && sst.hooks_installed == 1 && sst.skipped_safe_mode == 1);
 
-        // Init failure rolls back already-initialized modules in reverse order
+        // Roll back the failing module itself before its initialized providers.
         EventLog rb_log;
         ModuleRegistry rb_reg;
         ARK_CHECK(rb_reg.register_module(std::make_unique<TestModule>("m1", std::vector<std::string>{}, &rb_log)));
@@ -313,8 +317,8 @@ void test_module_registry_dag_and_lifecycle() {
         RuntimeContext rb_ctx{};
         const auto rbst = rb_reg.start(rb_ctx);
         ARK_CHECK(!rbst.ok && !rb_reg.is_started());
-        ARK_CHECK(rb_log.events.size() == 5 &&
-                  rb_log.events[3] == "shutdown:m2" && rb_log.events[4] == "shutdown:m1");
+        ARK_CHECK((rb_log.events == std::vector<std::string>{
+            "init:m1", "init:m2", "init:m3", "shutdown:m3", "shutdown:m2", "shutdown:m1"}));
 
         // Cycle & missing dependency detection
         EventLog err_log;
@@ -944,6 +948,16 @@ void test_main_thread_consolidation_and_cycle_breaking() {
         gctx.bind_input_delegate(&delegate);
         ARK_CHECK(IGameplayInputDelegate::authored_arctap_half_width(446.25f, 1.0f) == 302.0f);
         ARK_CHECK(delegate.has_dynamic_area(nullptr));
+        MockInputDelegate replacement;
+        gctx.bind_input_delegate(&replacement);
+        ARK_CHECK(!gctx.unbind_input_delegate(delegate));
+        ARK_CHECK(gctx.unbind_input_delegate(replacement));
+        ARK_CHECK(!gctx.unbind_input_delegate(replacement));
+        ARK_CHECK(gctx.set_blank_sandbox_state_callback(&delegate, [](bool) {}));
+        ARK_CHECK(gctx.set_blank_sandbox_state_callback(&replacement, [](bool) {}));
+        ARK_CHECK(!gctx.set_blank_sandbox_state_callback(&delegate, {}));
+        ARK_CHECK(gctx.set_blank_sandbox_state_callback(&replacement, {}));
+        ARK_CHECK(!gctx.set_blank_sandbox_state_callback(&replacement, {}));
     }
 
     // 4. HotReloadManager <-> IScriptEngine decoupling + ModuleRegistry::notify_mod_unload() reverse DAG teardown
@@ -1414,11 +1428,16 @@ void test_narrow_service_ports_and_domain_free_host_base() {
         const auto last_song = services.require<IGameplayLaunchSourcePort>().last_launched_song();
         ARK_CHECK(last_song.first.empty());
         auto& scene_delegates = services.require<ISceneDelegateRegistryPort>();
-        scene_delegates.register_scene_delegate(
+        const auto first = scene_delegates.register_scene_delegate(
             "M93TestScene",
             [](void*) { return false; },
             [](const RuntimeSceneEvent&) {});
-        scene_delegates.unregister_scene_delegate("M93TestScene");
+        const auto second = scene_delegates.register_scene_delegate(
+            "M93TestScene", [](void*) { return true; }, [](const RuntimeSceneEvent&) {});
+        ARK_CHECK(first && second && first != second);
+        ARK_CHECK(!scene_delegates.unregister_scene_delegate("M93TestScene", first));
+        ARK_CHECK(scene_delegates.unregister_scene_delegate("M93TestScene", second));
+        ARK_CHECK(!scene_delegates.unregister_scene_delegate("M93TestScene", second));
 
         host.shutdown();
     }
@@ -2789,8 +2808,8 @@ void test_strongly_typed_module_deps_and_narrow_core_facets() {
         ARK_CHECK(loader.network_mode() == ARK_NET_MODE_COMMUNITY);
         ARK_CHECK(bundle.network_mode->network_mode() == ARK_NET_MODE_COMMUNITY);
 
-        // 3. ModuleRegistry binds CoreFacetBundle and refreshes bind_dependencies() across
-        //    on_init -> install_hooks -> on_runtime_ready (supporting late optional ports).
+        // 3. A custom module can explicitly refresh a late optional service
+        //    without repeating its original binding work.
         struct LateOptService {
             int tag = 2026;
         };
@@ -2805,8 +2824,13 @@ void test_strongly_typed_module_deps_and_narrow_core_facets() {
                 : init_v_(init_v), hooks_v_(hooks_v), ready_v_(ready_v), facet_v_(facet_v) {}
             std::string_view id() const noexcept override { return "m12_2_early"; }
             void bind_dependencies(const ServiceLocator& services, const CoreFacetBundle& f) override {
+                ARK_EXPECT(net_ == nullptr);
                 late_ = services.get<LateOptService>();
                 net_ = f.network_mode;
+            }
+            void bind_late_services(const ServiceLocator& services) override {
+                ARK_EXPECT(!late_);
+                late_ = services.get<LateOptService>();
             }
             bool on_init(RuntimeContext&) override {
                 init_v_ = late_ ? late_->tag : 0;
@@ -3566,6 +3590,34 @@ void test_scoped_vfs_dynamic_settings_forms_files_and_lifecycle() {
             last_form_req_id = req_id;
             last_form_fields_json = fields_json;
         };
+        const auto publication = host.module_registry().capability_snapshot();
+        const auto initial = publication->load();
+        ARK_CHECK(!initial->has_capability("platform_jni_bridge"));
+        ARK_CHECK(!initial->has_capability("webview_platform_backend"));
+        pb->bind_jni_dispatch(mock_jni);
+        const auto forms = publication->load();
+        ARK_CHECK(forms->version == initial->version + 1 && forms->has_capability("platform_jni_bridge"));
+        ARK_CHECK(rs_api->registry_has_capability("platform_jni_bridge"));
+        pb->bind_jni_dispatch(mock_jni);
+        ARK_CHECK(publication->load() == forms);
+        auto* web = host.module_registry().service<WebViewService>();
+        ARK_CHECK(web != nullptr);
+        WebViewBackend backend{};
+        backend.open = [](const WebViewBackendOpenRequest&, std::string&) { return true; };
+        web->bind_backend(backend);
+        const auto both = publication->load();
+        ARK_CHECK(both->version == forms->version + 1 && both->has_capability("webview_platform_backend"));
+        ARK_CHECK(both->has_capability("platform_jni_bridge"));
+        web->bind_backend(backend);
+        ARK_CHECK(publication->load() == both);
+        pb->bind_jni_dispatch({});
+        ARK_CHECK(!rs_api->registry_has_capability("platform_jni_bridge"));
+        ARK_CHECK(rs_api->registry_has_capability("webview_platform_backend"));
+        web->bind_backend({});
+        const auto withdrawn = publication->load();
+        ARK_CHECK(withdrawn->version == both->version + 2 && withdrawn->has_capability("webview_service"));
+        ARK_CHECK(!withdrawn->has_capability("webview_platform_backend"));
+        ARK_CHECK(both->has_capability("webview_platform_backend") && both->has_capability("platform_jni_bridge"));
         pb->bind_jni_dispatch(std::move(mock_jni));
 
         // C-ABI show_form test
@@ -4613,7 +4665,11 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
                 if (lane != 55u) return std::nullopt;
                 return std::array<ArkVec3, 4>{{{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}}};
             }
-            size_t read_track_touches(uint64_t, ArkTrackTouch*, size_t) const override { return 0u; }
+            size_t read_track_touches(uint64_t, ArkTrackTouch* out, size_t capacity) const override {
+                if (!out || !capacity) return 0u;
+                *out = {};
+                return 1u;
+            }
             uint64_t register_track_mesh_3d(ArkNodeHandle track, std::string_view mod,
                                             std::string_view id) override {
                 last_mesh_track = track;
@@ -4673,10 +4729,11 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
                 return {true, 12u, {}};
             }
             void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
+            bool unbind_input_delegate(IGameplayInputDelegate&) noexcept override { return false; }
             GameplayLaunchBinding binding;
             GameplayLaunchBinding& launch_binding() noexcept override { return binding; }
             void set_sandbox_launcher(SandboxLauncherFn) override {}
-            void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
+            bool set_blank_sandbox_state_callback(const void*, BlankSandboxStateCallback) override { return false; }
             uint64_t stage_launch_options(SandboxLaunchOptions, std::string*) override { return 0; }
             bool matches_launch_reservation(uint64_t token, uint64_t) const override { return !token; }
             void cancel_launch_options(uint64_t) override {}
@@ -4773,13 +4830,35 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
         ARK_CHECK(host.execute_script("mod.port_probe", ARK_CAP_TIMELINE_CONTROL,
                                       "assert(_G.frame_combo == 321)", &err));
 
-        // Disabling gameplay_camera_available independently still keeps track_mesh_3d working!
-        host.set_flag("gameplay_camera_available", false);
+        // Both consumers must recheck the same current provider, even through a retained table.
+        ark::core::ModBus bus;
+        GameplayCAbiBridgeConfig cfg{};
+        cfg.gameplay = &stub;
+        cfg.capabilities = host.service<CapabilitySnapshot>();
+        GameplayCAbiBridge bridge(std::move(cfg));
+        ARK_CHECK(bridge.export_to_mod_bus(bus));
+        ARK_CHECK(bridge.export_geometry(true));
+        const auto& geometry = bridge.geometry_api();
+        ArkTrackTouch touch{};
+        ArkProjectedPoint projected{};
+        const ArkVec3 world{1, 2, 3};
+        ARK_CHECK(geometry.project_world_to_screen(&world, &projected));
+        ARK_CHECK(geometry.read_track_touches(0, &touch, 1) == 1);
+        ARK_CHECK(host.execute_script("mod.port_probe", ARK_CAP_TIMELINE_CONTROL,
+                                      "assert(#ark.game.read_track_touches() == 1)", &err));
+
+        host.publish_gameplay(false, true, true, false);
+        ARK_CHECK(!geometry.project_world_to_screen(&world, &projected));
+        ARK_CHECK(geometry.read_track_touches(0, &touch, 1) == 0);
+        ArkTrackLaneHit hit{};
+        ARK_CHECK(geometry.pick_track_lane(100, 200, &hit) && hit.lane == 55);
         ARK_CHECK(host.execute_script("mod.port_probe", ARK_CAP_TIMELINE_CONTROL, R"LUA(
             assert(ark.game.get_track_camera_mask() == 0)
             local sx, sy, vis = ark.game.project_world_to_screen(1, 2, 3)
             assert(sx == 0 and sy == 0 and vis == false)
             assert(ark.game.register_mesh_3d(9001, "still_ok") == 77)
+            assert(ark.game.pick_track_lane(100, 200).lane == 55)
+            assert(#ark.game.read_track_touches() == 0)
         )LUA", &err));
     }
 }
@@ -4975,6 +5054,179 @@ void test_narrow_live_chart_and_gameplay_sandbox_ports() {
     }
 }
 
+void test_extension_capability_rollback() {
+    using namespace ark::runtime;
+    using namespace ark::core;
+    const auto tmp = std::filesystem::temp_directory_path() / "ark_extension_publication";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    static const ArkModMetadata meta{"ark.registration", "Registration", "1.0.0", ARK_CAP_NONE, 0};
+    static int scenario, closed, stopped;
+    static bool staged;
+    closed = stopped = 0;
+    RuntimeHost host;
+    for (scenario = 0; scenario != 4; ++scenario) {
+        staged = false;
+        auto config = make_test_runtime_config(tmp);
+        ModManifest manifest;
+        manifest.manifest_version = 3;
+        manifest.id = meta.id;
+        manifest.name = meta.name;
+        manifest.version = SemVer{1, 0, 0};
+        manifest.abi_min_packed = ARK_API_VERSION_PACKED;
+        manifest.entry_script = "registration.so";
+        manifest.provided_capabilities = {"manifest_fact"};
+        config.first_party_extensions = {manifest};
+        config.open_first_party_extension = [](const ModManifest&, LoadedFirstPartyExtension& out, std::string&) {
+            out.close_library = [] { ++closed; };
+            if (scenario == 0) return false;
+            out.min_api_version = []() -> uint32_t { return ARK_API_VERSION_PACKED; };
+            out.init = [](const ArkModContext*, const ArkHostAPI* api, const ArkModMetadata** metadata) {
+                ArkModApiExport table{};
+                if (!api->import_mod_api(ARK_RUNTIME_SERVICES_API_MOD_ID, ARK_RUNTIME_SERVICES_API_NAME,
+                                         ARK_RUNTIME_SERVICES_API_VERSION, &table)) return false;
+                const auto* services = static_cast<const ArkRuntimeServicesAPI*>(table.api_table);
+                const char* tags[] = {"dynamic_fact"};
+                staged = services->registry_add_host_capabilities(tags, 1) &&
+                         !services->registry_has_capability(tags[0]);
+                if (scenario == 1) throw std::runtime_error("partial extension");
+                *metadata = &meta;
+                return scenario == 3;
+            };
+            out.shutdown = [] { ++stopped; };
+            return true;
+        };
+        const auto result = host.start(std::move(config));
+        ARK_CHECK(host.is_started() && result.error.empty());
+        const auto source = host.module_registry().capability_snapshot();
+        const auto view = source->load();
+        ARK_CHECK(staged == (scenario != 0));
+        ARK_CHECK(view->has_capability("manifest_fact") == (scenario == 3));
+        ARK_CHECK(view->has_capability("dynamic_fact") == (scenario == 3));
+        ARK_CHECK(view->is_module_active(meta.id) == (scenario == 3));
+        ARK_CHECK(closed == scenario + (scenario < 3));
+        ARK_CHECK(!source->add_registered({"late_tag"}));
+        host.crash_guard()->mark_boot_stable();
+        host.shutdown();
+        ARK_CHECK(closed == scenario + 1 && stopped == scenario);
+        ARK_CHECK(!source->load()->has_capability("dynamic_fact"));
+        ARK_CHECK(view->has_capability("dynamic_fact") == (scenario == 3));
+    }
+    std::filesystem::remove_all(tmp, ec);
+}
+
+ARK_REGISTER_TEST(runtime_contracts, test_extension_capability_rollback);
+
+void test_capability_snapshot_publication() {
+    using namespace ark::runtime;
+    CapabilitySnapshot source;
+    CapabilityGraph kernel;
+    auto& mod = kernel.modules.emplace_back();
+    mod.module_id = "kernel";
+    mod.stage = ModuleStage::WaitingForGl;
+    auto& service = mod.capability_statuses.emplace_back();
+    service.capability = "kernel_service";
+    service.active = true;
+    source.submit_modules(kernel);
+    const auto initial = source.load();
+    ARK_CHECK(initial && initial->version == 1 && !initial->has_capability("kernel_service"));
+    source.submit_modules(kernel);
+    ARK_CHECK(initial == source.load());
+
+    ModuleCapabilityStatus provider;
+    provider.module_id = "one";
+    provider.active_capabilities = {"shared", "kernel_service"};
+    ARK_CHECK(!source.add_registered({"unowned"}));
+    {
+        CapabilitySnapshot::Registration rejected(&source);
+        ARK_CHECK(source.add_registered({"failed_init"}));
+    }
+    {
+        CapabilitySnapshot::Registration init(&source);
+        ARK_CHECK(source.add_registered({"direct", "direct"}));
+        ARK_CHECK(source.load() == initial);
+        init.attach(provider);
+    }
+    const auto old = source.submit_external(provider);
+    const auto pin = source.load();
+    ARK_CHECK(pin->version == 2 && pin->has_capability("shared") && pin->has_capability("direct"));
+    ARK_CHECK(!pin->has_capability("failed_init") && !pin->has_capability("kernel_service"));
+    const auto replacement = source.submit_external(provider);
+    ARK_CHECK(replacement != old && pin == source.load() && !source.withdraw("one", old));
+    provider.module_id = "two";
+    provider.active_capabilities = {"shared"};
+    const auto second = source.submit_external(provider);
+    ARK_CHECK(source.withdraw("one", replacement));
+    ARK_CHECK(source.load()->has_capability("shared") && !source.load()->has_capability("direct"));
+    ARK_CHECK(source.withdraw("two", second) && !source.load()->has_capability("shared"));
+    ARK_CHECK(pin->has_capability("direct") && !initial->has_capability("shared"));
+
+    bool reentered = false;
+    source.submit_host({}, [&](const CapabilityGraph& view) {
+        if (!reentered) {
+            reentered = true;
+            source.submit_external(provider);
+        }
+        CapabilityStatus decision;
+        decision.capability = "derived";
+        decision.active = view.has_capability("shared");
+        return decision;
+    });
+    ARK_CHECK(source.load()->has_capability("derived"));
+    mod.stage = ModuleStage::GlReady;
+    source.submit_modules(kernel);
+    ARK_CHECK(source.load()->has_capability("kernel_service"));
+    source.scene_changed(4, true);
+    const auto scene = source.load();
+    source.scene_changed(3, false);
+    source.scene_changed(4, true);
+    ARK_CHECK(source.load() == scene && scene->scene_active && scene->scene_generation == 4);
+    source.stop();
+    const auto stopped = source.load();
+    source.stop();
+    source.scene_changed(5, true);
+    source.submit_modules(kernel);
+    ARK_CHECK(!source.submit_external(provider));
+    ARK_CHECK(stopped == source.load() && stopped->version == scene->version + 1);
+    ARK_CHECK(stopped->modules.empty() && stopped->active_capabilities.empty() && !stopped->scene_active);
+}
+
+void test_capability_concurrent_readers() {
+    using namespace ark::runtime;
+    CapabilitySnapshot source;
+    source.submit_modules({});
+    std::atomic<unsigned> ready = 0;
+    std::atomic<bool> done = false, violated = false;
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 4; ++i) {
+        readers.emplace_back([&] {
+            uint64_t last = 0;
+            ++ready;
+            do {
+                const auto view = source.load();
+                const bool enabled = view->has_capability("enabled");
+                if (view->version < last || enabled != view->is_module_active("producer") ||
+                    enabled != (view->find_capability("enabled") != nullptr) ||
+                    enabled != (view->version % 2 == 0)) violated = true;
+                last = view->version;
+            } while (!done);
+        });
+    }
+    while (ready != 4) std::this_thread::yield();
+    ModuleCapabilityStatus node;
+    node.module_id = "producer";
+    node.active_capabilities = {"enabled"};
+    for (int i = 0; i < 1000; ++i) {
+        const auto token = source.submit_external(node);
+        if (!source.withdraw("producer", token)) violated = true;
+    }
+    done = true;
+    for (auto& reader : readers) reader.join();
+    ARK_CHECK(!violated && source.load()->version == 2001);
+}
+
+ARK_REGISTER_TEST(runtime_contracts, test_capability_snapshot_publication);
+ARK_REGISTER_TEST(runtime_contracts, test_capability_concurrent_readers);
 ARK_REGISTER_TEST(runtime_contracts, test_module_registry_dag_and_lifecycle);
 ARK_REGISTER_TEST(runtime_contracts, test_main_thread_dispatcher_concurrency_and_isolation);
 ARK_REGISTER_TEST(runtime_contracts, test_community_net_transport_and_isolator);

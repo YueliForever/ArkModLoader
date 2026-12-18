@@ -83,7 +83,7 @@ struct RuntimeHostSummary {
     /* Binding-coverage capability graph generated at startup */
     CapabilityGraph capability_graph{};
 
-    /* Domain-free per-module health flags & counters (module states synced from capability_graph in ) */
+    /* Domain-free per-module health flags & counters (module states projected by RuntimeHost::summary) */
     std::unordered_map<std::string, bool> health_flags;
     std::unordered_map<std::string, size_t> counters;
 
@@ -127,8 +127,8 @@ template <typename T>
 }
 
 /**
- * Write-only publication surface exposed on `RuntimeContext::publish` during module
- * initialization. Modules publish their own services, ports, and feature flags through
+ * Write-only surface borrowed for one lifecycle callback. Do not retain a
+ * publisher or a copy of the context. Modules register their services and ports through
  * this interface while consuming dependencies exclusively via generated `<Module>Deps`.
  */
 class IModulePublisher {
@@ -138,6 +138,9 @@ public:
     virtual void provide_raw(std::type_index type, void* instance) = 0;
     virtual void provide_port_raw(std::string_view port_name, std::type_index type, void* instance) = 0;
     virtual void set_flag(std::string_view key, bool value) = 0;
+    // This notification may outlive the callback. It can only update an existing
+    // capability of the requesting module in this boot.
+    [[nodiscard]] virtual std::function<void(bool)> readiness_sink(std::string_view capability) = 0;
 
     template <typename T>
     void provide_service(T* instance) {
@@ -152,6 +155,13 @@ public:
     }
 };
 
+// Startup checks see the registry's binding evaluation, never an activation snapshot.
+struct IBindingCoverage {
+    virtual ~IBindingCoverage() = default;
+    [[nodiscard]] virtual bool is_module_binding_ready(std::string_view id) const noexcept = 0;
+    [[nodiscard]] virtual bool is_capability_binding_ready(std::string_view id, std::string_view cap) const noexcept = 0;
+};
+
 /**
  * Domain-free, platform-neutral context passed to every IRuntimeModule during lifecycle phases.
  * Shared identically across Android arm64, host test harnesses, and future iOS arm64.
@@ -164,7 +174,7 @@ struct RuntimeContext {
     IModulePublisher* publish = nullptr;
     TypedEventBus* events = nullptr;
     RuntimeHostSummary* summary = nullptr;
-    const CapabilityGraph* capability_graph = nullptr;
+    const IBindingCoverage* binding_coverage = nullptr;
     const CapabilitySnapshot* published_capabilities = nullptr;
 
     size_t rtti_class_count = 0;
@@ -180,31 +190,12 @@ struct RuntimeContext {
 
     [[nodiscard]] int32_t mod_unload_priority() const noexcept { return module_topo_order; }
 
-    [[nodiscard]] bool is_module_binding_ready(std::string_view module_id) const noexcept {
-        if (!capability_graph) return true;
-        const auto* st = capability_graph->find_module(module_id);
-        return !st || st->state != ModuleActivationState::DegradedMissingBindings;
+    [[nodiscard]] bool is_module_binding_ready(std::string_view id) const noexcept {
+        return !binding_coverage || binding_coverage->is_module_binding_ready(id);
     }
 
-    [[nodiscard]] bool is_capability_binding_ready(std::string_view module_id,
-                                                   std::string_view capability) const noexcept {
-        if (!capability_graph) return true;
-        if (!is_module_binding_ready(module_id)) return false;
-        const auto* mod = capability_graph->find_module(module_id);
-        if (!mod) return true;
-        for (const auto& cs : mod->capability_statuses) {
-            if (cs.capability == capability) {
-                return cs.missing_bindings.empty();
-            }
-        }
-        return true;
-    }
-
-    [[nodiscard]] std::optional<CapabilityStatus> find_capability_status(std::string_view capability) const {
-        const auto snapshot = published_capabilities ? published_capabilities->load() : nullptr;
-        const auto* graph = snapshot ? snapshot.get() : capability_graph;
-        if (const auto* status = graph ? graph->find_capability(capability) : nullptr) return *status;
-        return std::nullopt;
+    [[nodiscard]] bool is_capability_binding_ready(std::string_view id, std::string_view cap) const noexcept {
+        return !binding_coverage || binding_coverage->is_capability_binding_ready(id, cap);
     }
 
     std::string platform = "unknown"; /* e.g. "android-arm64", "ios-arm64", "host-test" */
@@ -231,6 +222,7 @@ struct CapabilityRuntimeEvaluation {
     bool ready = true;
     std::string reason;
     std::vector<std::string> missing_prerequisites;
+    bool supported = true;
 };
 
 /**
@@ -282,6 +274,14 @@ public:
         (void)facets;
     }
 
+    // Compatibility for custom compositions needing optional services that
+    // were not yet registered at bind time. Borrow only during active phases.
+    virtual void bind_late_services(const ServiceLocator&) {}
+
+    // Host-owned ports are supplied after module initialization. Generated
+    // consumers resolve only those ports immediately before on_runtime_ready.
+    virtual void bind_host_services(const ServiceLocator&) {}
+
     /* Phase 1: Construct/wire internal state after all declared dependencies are initialized. */
     virtual bool on_init(RuntimeContext& ctx) {
         (void)ctx;
@@ -309,7 +309,11 @@ public:
         (void)registrar;
     }
 
-    /* Reverse-topological shutdown */
+    // Once bind_dependencies is entered, shutdown runs exactly once per attempt,
+    // including a failed bind, rejected on_init or throwing readiness callback.
+    // Own each resource immediately (e.g. EventSubscriptionScope) and only
+    // withdraw registrations this attempt actually acquired. Providers outlive
+    // their borrowers, including during rollback. Cleanup must not throw.
     virtual void shutdown() {}
 
     /* Host capability tags contributed to HostProfile after startup. */

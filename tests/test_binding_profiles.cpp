@@ -60,6 +60,8 @@
 #include "game/views/gameplay_views.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_events.hpp"
+#include "gameplay_service/gameplay_capabilities.hpp"
+#include "song_select_service/world_play_policy.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
 #include "graphics_service/graphics_media_service.hpp"
@@ -1258,6 +1260,8 @@ void test_binding_coverage_partial_profile_degradation() {
         partial.profile_id = "android-arm64-m96-partial";
         partial.build_id = "aabbccddeeff00112233445566778899aabbccdd";
         partial.symbols["GameModel::seek"].disabled = true;
+        partial.symbols["SettingsLayerTabContent::create"].disabled = true;
+        partial.symbols["cocos2d::network::HttpClient::send"].disabled = true;
         partial.symbols["ChartCompile::aff_parse"].disabled = true;
         files::write_text_file(prof_dir / "partial.profile.json", partial.to_json());
 
@@ -1302,6 +1306,13 @@ void test_binding_coverage_partial_profile_degradation() {
         ARK_CHECK(summary.has_capability("platform_bridge"));
         ARK_CHECK(summary.is_module_active("net"));
         ARK_CHECK(summary.has_capability("net_route"));
+        ARK_CHECK(summary.has_capability("net_community_mode") && summary.has_capability("net_c_abi"));
+        ARK_CHECK(summary.has_capability("settings") && summary.has_capability("history"));
+        ARK_CHECK(summary.has_capability("storage") && summary.has_capability("profile"));
+        for (const auto* key : {"settings_inline", "net_native_observe", "net_native_route"}) {
+            const auto* status = summary.capability_graph.find_capability(key);
+            ARK_CHECK(status && !status->active && !status->supported && !status->missing_bindings.empty());
+        }
         ARK_CHECK(summary.is_module_active("vfs"));
 
         // M10.3: First-party Manifest v3 extensions with unsatisfied required_binding_keys
@@ -1378,17 +1389,26 @@ void test_binding_coverage_partial_profile_degradation() {
         const auto* world_play = summary.capability_graph.find_capability("world_play");
         ARK_CHECK(world_play && world_play->active == rs_api->registry_has_capability("world_play"));
 
-        // A capability can disappear entirely between module graph rebuilds.
+        // Replacing a provider republishes automatically, including when its last tag disappears.
+        const auto publisher = host.module_registry().capability_snapshot();
+        auto previous = publisher->load();
+        ARK_CHECK(previous && previous->version == registry->host_profile().capability_version);
         for (int phase = 0; phase < 3; ++phase) {
             const bool available = phase != 1;
             ModuleCapabilityStatus probe;
             probe.module_id = "test.snapshot_provider";
             if (available) probe.active_capabilities.emplace_back("snapshot_probe");
-            host.module_registry().record_external_capability_node(std::move(probe));
-            registry->add_host_capabilities({"snapshot_refresh_" + std::to_string(phase)});
+            ARK_CHECK(host.module_registry().record_external_capability_node(std::move(probe)) != 0);
 
             const auto updated = host.summary();
             const auto profile = registry->host_profile();
+            const auto current = publisher->load();
+            ARK_CHECK(current && current->version > previous->version);
+            ARK_CHECK(current->version == profile.capability_version);
+            ARK_CHECK(current->version == updated.capability_graph.version);
+            ARK_CHECK(previous->has_capability("snapshot_probe") != available);
+            ARK_CHECK(current->has_capability("snapshot_probe") == available);
+            previous = current;
             ARK_CHECK(updated.has_capability("snapshot_probe") == available);
             ARK_CHECK(rs_api->registry_has_capability("snapshot_probe") == available);
             ARK_CHECK(profile.supported_capabilities == updated.capability_graph.active_capabilities);
@@ -2295,9 +2315,9 @@ void test_gameplay_capability_granular_degradation() {
                 const auto* m3d = summary.capability_graph.find_capability("track_mesh_3d");
                 ARK_CHECK(cam && cam->active && cam->missing_bindings.empty() && cam->missing_prerequisites.empty());
                 ARK_CHECK(m3d && m3d->active && m3d->missing_bindings.empty() && m3d->missing_prerequisites.empty());
-                ARK_CHECK(host.module_registry().flag("gameplay_camera_available"));
-                ARK_CHECK(host.module_registry().flag("track_mesh_3d_available"));
-                ARK_CHECK(host.module_registry().flag("track_lanes_available"));
+                ARK_CHECK(gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "gameplay_camera"));
+                ARK_CHECK(gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "track_mesh_3d"));
+                ARK_CHECK(gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "track_lanes"));
             });
     }
 
@@ -2317,8 +2337,8 @@ void test_gameplay_capability_granular_degradation() {
             ARK_CHECK(!summary.has_capability("track_mesh_3d"));
             ARK_CHECK(summary.capability_graph.is_capability_degraded("track_mesh_3d"));
             ARK_CHECK(!summary.has_capability("track_lanes"));
-            ARK_CHECK(host.module_registry().flag("gameplay_camera_available"));
-            ARK_CHECK(!host.module_registry().flag("track_mesh_3d_available"));
+            ARK_CHECK(gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "gameplay_camera"));
+            ARK_CHECK(!gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "track_mesh_3d"));
 
             const auto* m3d = summary.capability_graph.find_capability("track_mesh_3d");
             ARK_CHECK(m3d && !m3d->active && m3d->missing_bindings.size() == 1u &&
@@ -2355,8 +2375,8 @@ void test_gameplay_capability_granular_degradation() {
             ARK_CHECK(summary.capability_graph.is_capability_degraded("gameplay_camera"));
             ARK_CHECK(summary.has_capability("track_mesh_3d"));
             ARK_CHECK(!summary.has_capability("track_lanes"));
-            ARK_CHECK(!host.module_registry().flag("gameplay_camera_available"));
-            ARK_CHECK(host.module_registry().flag("track_mesh_3d_available"));
+            ARK_CHECK(!gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "gameplay_camera"));
+            ARK_CHECK(gameplay_capability_ready(host.module_registry().service<CapabilitySnapshot>(), "track_mesh_3d"));
 
             const auto* cam = summary.capability_graph.find_capability("gameplay_camera");
             ARK_CHECK(cam && !cam->active && cam->missing_bindings.size() == 1u &&
@@ -3028,6 +3048,81 @@ void test_bundled_auto_adapt_profiles_and_apk_zip_reader() {
     fs::remove_all(root, ec);
 }
 
+void test_world_play_and_provider_ownership() {
+    using namespace ark::runtime;
+    CapabilityGraph graph;
+    for (const auto* id : {"isolation", "song_select", "gameplay", "storage", "catalog", "c_abi_bridge", "registry"}) {
+        auto& module = graph.modules.emplace_back();
+        module.module_id = id;
+        module.stage = ModuleStage::RuntimeReady;
+    }
+    auto result = evaluate_world_play(graph, true, true);
+    ARK_CHECK(result.supported && !result.active && result.missing_prerequisites.size() == 1);
+    ARK_CHECK(result.missing_prerequisites.front() == "world");
+    graph.active_capabilities.emplace_back("world");
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    auto& world = graph.modules.emplace_back();
+    world.module_id = "ark.world";
+    world.user_mod = true;
+    world.active_capabilities.emplace_back("world");
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    world.user_mod = false;
+    world.stage = ModuleStage::Stopped;
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    world.stage = ModuleStage::RuntimeReady;
+    world.active_capabilities.clear();
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    world.active_capabilities.emplace_back("world");
+    graph.modules.front().user_mod = true;
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    graph.modules.front().user_mod = false;
+    ARK_CHECK(evaluate_world_play(graph, true, true).active);
+    ARK_CHECK(!evaluate_world_play(graph, true, false).supported);
+    ARK_CHECK(!evaluate_world_play(graph, false, true).active);
+    graph.modules[1].stage = ModuleStage::WaitingForGl;
+    ARK_CHECK(!evaluate_world_play(graph, true, true).active);
+    graph.modules[1].stage = ModuleStage::GlReady;
+    graph.modules[2].state = ModuleActivationState::DegradedMissingBindings;
+    ARK_CHECK(!evaluate_world_play(graph, true, true).supported);
+    graph.modules[2].state = ModuleActivationState::Active;
+    ARK_CHECK(evaluate_world_play(graph, true, true).active);
+
+    // Exercise the publisher too, including a mod declaring the derived name.
+    auto kernel = graph;
+    kernel.modules.pop_back();
+    CapabilitySnapshot worlds;
+    worlds.submit_modules(std::move(kernel));
+    worlds.submit_host({}, [](const CapabilityGraph& current) {
+        return evaluate_world_play(current, true, true);
+    });
+    auto impostor = world;
+    impostor.user_mod = true;
+    impostor.active_capabilities.emplace_back("world_play");
+    const auto fake = worlds.submit_external(impostor);
+    ARK_CHECK(fake && worlds.load()->has_capability("world") && !worlds.load()->has_capability("world_play"));
+    ARK_CHECK(worlds.withdraw(impostor.module_id, fake));
+    const auto first_party = worlds.submit_external(world);
+    ARK_CHECK(first_party && worlds.load()->has_capability("world_play"));
+    impostor.module_id = "user.other";
+    ARK_CHECK(worlds.submit_external(impostor));
+    ARK_CHECK(worlds.withdraw(world.module_id, first_party));
+    ARK_CHECK(worlds.load()->has_capability("world") && !worlds.load()->has_capability("world_play"));
+
+    // An active lookalike tag cannot turn on a missing kernel binding.
+    graph.active_capabilities.clear();
+    auto& other = graph.modules.emplace_back();
+    other.module_id = "other_provider";
+    other.stage = ModuleStage::RuntimeReady;
+    auto& cap = other.capability_statuses.emplace_back();
+    cap.capability = "gameplay_camera";
+    cap.supported = cap.active = true;
+    CapabilitySnapshot publication;
+    publication.submit_modules(std::move(graph));
+    ARK_CHECK(publication.load()->has_capability("gameplay_camera"));
+    ARK_CHECK(!gameplay_capability_ready(&publication, "gameplay_camera"));
+}
+
+ARK_REGISTER_TEST(binding_profiles, test_world_play_and_provider_ownership);
 ARK_REGISTER_TEST(binding_profiles, test_runtime_binding_profile_loader);
 ARK_REGISTER_TEST(binding_profiles, test_platform_binding_boundary);
 ARK_REGISTER_TEST(binding_profiles, test_typed_native_views_and_profile_driven_layout);

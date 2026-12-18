@@ -30,7 +30,7 @@ public:
             *settings, *cocos, deps().touch_router, ctx.logger);
         settings_ui_->set_webview_port(deps().web_view);
         if (auto* gp = deps().gameplay) {
-            gp->set_blank_sandbox_state_callback([this](bool active) {
+            gp->set_blank_sandbox_state_callback(this, [this](bool active) {
                 if (native_menu_) native_menu_->set_blank_sandbox_mode(active);
             });
         }
@@ -107,10 +107,11 @@ public:
 
     void shutdown() override {
         if (auto* rs = deps().runtime_services_registry) rs->withdraw(this);
-        if (auto* gp = deps().gameplay) gp->set_blank_sandbox_state_callback({});
         subs_.clear();
         close_timeline();
+        timeline_buttons_.clear();
         if (native_menu_) native_menu_->uninstall();
+        if (auto* gp = deps().gameplay) gp->set_blank_sandbox_state_callback(this, {});
     }
 
     std::vector<std::string> provided_capabilities() const override {

@@ -4,12 +4,51 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace ark::runtime {
+
+// Lifecycle progress and degradation are orthogonal. For example a module in
+// safe mode still owns its initialized services and must unwind them on stop.
+enum class ModuleStage : uint8_t {
+    Registered,
+    Binding,
+    Bound,
+    Initialized,
+    Deferred,     // Initialized, hooks scheduled for the GL notification
+    WaitingForGl, // Runtime callback completed, deferred hooks still pending
+    RuntimeReady,
+    GlReady,
+    Stopping,
+    Stopped,
+    Failed,
+};
+
+[[nodiscard]] constexpr std::string_view module_stage_name(ModuleStage stage) noexcept {
+    switch (stage) {
+        case ModuleStage::Registered: return "registered";
+        case ModuleStage::Binding: return "binding";
+        case ModuleStage::Bound: return "bound";
+        case ModuleStage::Initialized: return "initialized";
+        case ModuleStage::Deferred: return "deferred";
+        case ModuleStage::WaitingForGl: return "waiting_for_gl";
+        case ModuleStage::RuntimeReady: return "runtime_ready";
+        case ModuleStage::GlReady: return "gl_ready";
+        case ModuleStage::Stopping: return "stopping";
+        case ModuleStage::Stopped: return "stopped";
+        case ModuleStage::Failed: return "failed";
+    }
+    return "unknown";
+}
+
+[[nodiscard]] constexpr bool is_runtime_ready(ModuleStage stage) noexcept {
+    return stage == ModuleStage::RuntimeReady || stage == ModuleStage::GlReady;
+}
 
 /**
  * Runtime activation state of a registered module or first-party extension
@@ -49,7 +88,9 @@ enum class ModuleActivationState : uint8_t {
 struct CapabilityStatus {
     std::string capability;
     std::string owner_module_id;
-    bool active = false;
+    bool supported = true;
+    bool active = false; // Compatibility spelling of runtime readiness, never permission.
+    bool operator==(const CapabilityStatus&) const = default;
     std::string reason;
     size_t required_bindings_total = 0;
     size_t required_bindings_satisfied = 0;
@@ -68,7 +109,10 @@ struct CapabilityStatus {
  */
 struct ModuleCapabilityStatus {
     std::string module_id;
+    bool user_mod = false;
+    bool operator==(const ModuleCapabilityStatus&) const = default;
     ModuleActivationState state = ModuleActivationState::Active;
+    ModuleStage stage = ModuleStage::RuntimeReady; // External nodes register on activation
     std::string reason;
     size_t required_bindings_total = 0;
     size_t required_bindings_satisfied = 0;
@@ -85,20 +129,17 @@ struct ModuleCapabilityStatus {
     }
 
     [[nodiscard]] bool is_active() const noexcept {
-        return !is_activation_state_degraded(state);
+        return is_runtime_ready(stage) && !is_activation_state_degraded(state);
     }
 };
 
-/**
- * Domain-free Binding-Coverage Capability Graph computed at RuntimeHost startup.
- *
- * Drives:
- *  - Per-module hook gating (modules with missing required_binding_keys skip install_hooks)
- *  - Per-capability binding & runtime prerequisite degradation reporting
- *  - Dynamic HostProfile capability synthesis (Lua `ark.registry.host_profile()` & C-ABI)
- *  - RuntimeHostSummary operational readiness reporting (replacing static booleans)
- */
+// A single revision contains global facts only. A caller's grants, resource
+// ownership and current operation eligibility must be checked at point of use.
 struct CapabilityGraph {
+    uint64_t version = 0;
+    uint64_t scene_generation = 0;
+    bool scene_active = false;
+    bool operator==(const CapabilityGraph&) const = default;
     bool binding_enforcement_active = false;
     size_t total_required_bindings = 0;
     size_t satisfied_required_bindings = 0;
@@ -131,11 +172,11 @@ struct CapabilityGraph {
 
     [[nodiscard]] bool is_module_degraded(std::string_view module_id) const noexcept {
         const auto* m = find_module(module_id);
-        return m != nullptr && !m->is_active();
+        return m != nullptr && is_activation_state_degraded(m->state);
     }
 
     [[nodiscard]] bool has_capability(std::string_view cap) const noexcept {
-        return std::ranges::find(active_capabilities, cap) != active_capabilities.end();
+        return std::ranges::binary_search(active_capabilities, cap);
     }
 
     [[nodiscard]] bool is_capability_degraded(std::string_view cap) const noexcept {
@@ -143,21 +184,64 @@ struct CapabilityGraph {
     }
 };
 
+// One publisher per start. Readers pin a complete immutable revision and do
+// not take the writer lock or call into a provider. Stopping is terminal.
 class CapabilitySnapshot {
 public:
-    void publish(std::shared_ptr<const CapabilityGraph> graph) {
-        std::lock_guard lock(mutex_);
-        graph_ = std::move(graph);
-    }
+    using Policy = std::function<CapabilityStatus(const CapabilityGraph&)>;
+    void submit_modules(CapabilityGraph modules);
+    void submit_host(std::vector<CapabilityStatus> facts, Policy policy);
+    uint64_t submit_external(ModuleCapabilityStatus node);
+    bool withdraw(std::string_view id, uint64_t registration);
+    void scene_changed(uint64_t generation, bool active) const;
+    void stop();
 
     [[nodiscard]] std::shared_ptr<const CapabilityGraph> load() const {
-        std::lock_guard lock(mutex_);
+        std::lock_guard lock(read_mutex_);
         return graph_;
     }
 
+    // The frozen native registration method has no context argument. Its
+    // synchronous init scope owns additions until the provider actually succeeds.
+    class Registration {
+    public:
+        explicit Registration(CapabilitySnapshot* source);
+        ~Registration();
+        Registration(const Registration&) = delete;
+        Registration& operator=(const Registration&) = delete;
+        void attach(ModuleCapabilityStatus& owner);
+        void reset();
+    private:
+        friend class CapabilitySnapshot;
+        CapabilitySnapshot* source_;
+        std::thread::id thread_;
+        std::vector<std::string> pending_;
+    };
+    bool add_registered(const std::vector<std::string>& names);
+
 private:
-    mutable std::mutex mutex_;
-    std::shared_ptr<const CapabilityGraph> graph_;
+    friend class ModuleRegistry;
+    void set_readiness(std::string_view owner, std::string_view capability, bool ready);
+    struct External {
+        uint64_t registration;
+        ModuleCapabilityStatus node;
+    };
+    void publish_locked(std::unique_lock<std::mutex>& lock);
+    void replace_locked(CapabilityGraph graph) const;
+
+    mutable std::mutex read_mutex_;
+    mutable std::shared_ptr<const CapabilityGraph> graph_;
+    mutable std::mutex writer_mutex_;
+    bool stopped_ = false;
+    uint64_t next_registration_ = 0;
+    mutable uint64_t change_ = 0;
+    CapabilityGraph modules_;
+    std::vector<External> external_;
+    std::vector<CapabilityStatus> host_;
+    std::vector<Registration*> registrations_;
+    Policy policy_ = nullptr;
+    mutable uint64_t scene_generation_ = 0;
+    mutable bool scene_active_ = false;
 };
 
 } // namespace ark::runtime

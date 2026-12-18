@@ -166,9 +166,9 @@ public:
 
     bool install_hooks(RuntimeContext& ctx) override {
         if (!ctx.has_rtti() || !song_select_service_) return true;
-        song_select_ok_ = song_select_service_->install();
-        if (ctx.summary) ctx.summary->set_health("song_select", song_select_ok_);
-        return song_select_ok_;
+        const bool installed = song_select_service_->install();
+        if (ctx.summary) ctx.summary->set_health("song_select", installed);
+        return installed;
     }
 
     void shutdown() override {
@@ -186,18 +186,19 @@ public:
             song_select_service_->bind_isolation(nullptr);
             song_select_service_->bind_parser_extensions(nullptr);
         }
-        song_select_ok_ = false;
     }
 
     std::vector<std::string> provided_capabilities() const override {
-        return song_select_ok_ ? std::vector<std::string>{"song_select"} : std::vector<std::string>{};
+        std::vector<std::string> out;
+        if (song_select_service_ && song_select_service_->installed()) out.emplace_back("song_select");
+        if (song_select_service_ && gameplay_ctx_) out.emplace_back("results");
+        return out;
     }
 
 private:
     EventSubscriptionScope subs_;
     IGameplayPort* gameplay_ctx_ = nullptr;
     std::unique_ptr<SongSelectService> song_select_service_;
-    bool song_select_ok_ = false;
     bool sandbox_bound_ = false;
 };
 

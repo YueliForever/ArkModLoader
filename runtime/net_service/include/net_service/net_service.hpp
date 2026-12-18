@@ -175,6 +175,7 @@ public:
 
     /* Export C-ABI ArkNetAPI ("ark", "net" v1.0) onto ModBus for native C++ mods */
     bool export_to_mod_bus(core::ModBus& mod_bus);
+    [[nodiscard]] bool is_exported() const noexcept { return mod_bus_ != nullptr; }
     void unexport_from_mod_bus();
 
     /* Native cocos2d::network::HttpClient::processResponse observer & HttpClient::send router.

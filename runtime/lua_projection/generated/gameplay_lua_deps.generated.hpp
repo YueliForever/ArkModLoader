@@ -15,7 +15,7 @@ struct GameplayLuaPorts {
     ISandboxIsolationPort* sandbox_isolation = nullptr;
     ITelemetryPort* telemetry = nullptr;
     IUiBridgePort* ui_bridge = nullptr;
-    const RuntimeFeatureFlags* runtime_feature_flags = nullptr;
+    const CapabilitySnapshot* capability_snapshot = nullptr;
 };
 
 inline void bind_gameplay_ports(ILuaBindingRegistrar& reg) {
@@ -30,7 +30,7 @@ inline void bind_gameplay_ports(ILuaBindingRegistrar& reg) {
         .sandbox_isolation = reg.service<ISandboxIsolationPort>(),
         .telemetry = reg.service<ITelemetryPort>(),
         .ui_bridge = reg.service<IUiBridgePort>(),
-        .runtime_feature_flags = &reg.services().flags(),
+        .capability_snapshot = reg.service<CapabilitySnapshot>(),
     });
 }
 

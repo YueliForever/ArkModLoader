@@ -55,6 +55,7 @@ bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::st
 
 void HotReloadManager::teardown_mod_resources(std::string_view mod_id) {
     if (mod_id.empty()) return;
+    withdraw_provider(mod_id);
     if (b_.main_thread) b_.main_thread->end_mod_generation(mod_id);
     {
         std::lock_guard lock(mutex_);

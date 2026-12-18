@@ -1,4 +1,5 @@
 #include "chart_service/parser_extension_internal.hpp"
+#include "host/capability_graph.hpp"
 
 #include <algorithm>
 
@@ -492,48 +493,52 @@ std::vector<ParserTypeSpec> ParserExtensionService::list_types(std::string_view 
 }
 
 ParserTargetDescription ParserExtensionService::describe_target(
-    std::string_view target, const ParserRuntimeCapabilities& caps) const {
+    std::string_view target, const std::shared_ptr<const CapabilityGraph>& caps) const {
     ParserTargetDescription d;
     d.target = std::string(target);
     d.output_ir_kind = std::string(target);
     if (target == "song" || target == "pack") {
         d.input_formats = {"json"};
-        d.supports_native_independent_construct = !caps.live_catalog_hooks;
+        const bool live = caps && caps->has_capability("live_catalog_hooks");
+        d.supports_native_independent_construct = !live;
         d.layers = {
             {"lex", "supported", "JSON tokenizer and pluggable format decoders"},
             {"parse", "supported", "Observe/Transform/Extend/Replace producing Unified IR"},
-            {"compile_construct", caps.live_catalog_hooks ? "partial" : "host_only",
-             caps.live_catalog_hooks
+            {"compile_construct", live ? "partial" : "host_only",
+             live
                  ? "Managed ark.object builds IR; native SongDatabase entry uses host parser adapter"
                  : "Managed ark.object constructs catalog record directly from IR without text re-parse"},
-            {"logic", caps.song_select_available ? "supported" : "host_only",
+            {"logic", (caps && caps->has_capability("song_select")) ? "supported" : "host_only",
              "Catalog overlay, SongSelect view model, and before_launch consumers"},
-            {"render", caps.live_catalog_hooks ? "partial" : "unsupported",
-             caps.live_catalog_hooks
+            {"render", live ? "partial" : "unsupported",
+             live
                  ? "SongSelectionCell post-update callback; custom rendering requires Mod UI/hooks"
                  : "Host build has no native game renderer"},
             {"judgement", "unsupported", "Metadata records do not define note judgement"},
             {"lifecycle", "supported", "Generation-tracked handles, atomic publish, invalidation, rollback"},
         };
-        if (caps.live_catalog_hooks) {
+        if (live) {
             d.limitations.push_back(
                 "Native SongDatabase::parseSonglist/parsePacklist still serializes normalized JSON into TempCatalogue on device.");
         }
     } else if (target == "aff") {
         d.input_formats = {"aff"};
+        const bool ast = caps && caps->has_capability("chart_ast_parse");
+        const bool logic = caps && caps->has_capability("chart_logic_stage");
+        const bool render = caps && caps->has_capability("chart_render_stage");
         d.supports_native_independent_construct = false;
         d.layers = {
             {"lex", "supported", "AffDocument parser, source spans, and on_tokenize/decoder hooks"},
             {"parse", "supported", "Observe/Transform/Extend/Replace producing Unified AFF IR"},
-            {"compile_construct", caps.chart_ast_parse_hooked ? "partial" : "host_only",
-             caps.chart_ast_parse_hooked
+            {"compile_construct", ast ? "partial" : "host_only",
+             ast
                  ? "Native AST hooks installed; independent native AST construction from arbitrary IR is partial"
                  : "Host AffDocument construction from IR; native AST hooks not installed"},
-            {"logic", caps.chart_logic_hooked ? "partial" : "host_only",
-             caps.chart_logic_hooked ? "LogicChart pre/post build hooks available" : "LogicChart hooks not installed"},
-            {"render", caps.chart_render_hooked ? "partial" : "unsupported",
-             caps.chart_render_hooked ? "RenderArcTap and opacity hooks available; custom event renderers are Mod-provided"
-                                      : "Native render hooks not installed"},
+            {"logic", logic ? "partial" : "host_only",
+             logic ? "LogicChart pre/post build hooks available" : "LogicChart hooks not installed"},
+            {"render", render ? "partial" : "unsupported",
+             render ? "RenderArcTap and opacity hooks available; custom event renderers are Mod-provided"
+                    : "Native render hooks not installed"},
             {"judgement", "unsupported", "New AFF event types require explicit custom note pipeline judgement hooks"},
             {"lifecycle", "supported", "Generation-tracked chart handles invalidated on rebuild and destroy"},
         };
@@ -570,7 +575,7 @@ ParserTargetDescription ParserExtensionService::describe_target(
     return d;
 }
 
-ParserDiagnosticsSnapshot ParserExtensionService::get_diagnostics(const ParserRuntimeCapabilities& caps) const {
+ParserDiagnosticsSnapshot ParserExtensionService::get_diagnostics(const std::shared_ptr<const CapabilityGraph>& caps) const {
     ParserDiagnosticsSnapshot snap;
     for (const char* t : {"song", "pack", "aff", "unlocks"}) {
         snap.targets.push_back(describe_target(t, caps));
@@ -612,7 +617,14 @@ ParserDiagnosticsSnapshot ParserExtensionService::get_diagnostics(const ParserRu
     for (const auto& t : types_) {
         bool met = true;
         for (const auto& req_cap : t.required_capabilities) {
-            if (!caps.provided_capabilities.contains(req_cap)) {
+            // Dotted names are legacy parser aliases, never independent providers.
+            std::string_view tag = req_cap;
+            if (tag == "live_catalog.native") tag = "live_catalog_hooks";
+            else if (tag == "live_catalog.host") tag = "live_catalog";
+            else if (tag == "chart_pipeline.native") tag = "chart_pipeline";
+            else if (tag == "chart_pipeline.logic") tag = "chart_logic_stage";
+            else if (tag == "chart_pipeline.render") tag = "chart_render_stage";
+            if (!caps || !caps->has_capability(tag)) {
                 met = false;
                 break;
             }

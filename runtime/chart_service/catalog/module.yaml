@@ -32,6 +32,9 @@ provides_ports:
   - ICatalogPort
   - ICustomChartPort
   - IParserExtensionPort
+provided_capabilities:
+  - catalog
+  - aff
 optional_ports:
   - IModStoragePort
   - IRuntimeServicesRegistryPort

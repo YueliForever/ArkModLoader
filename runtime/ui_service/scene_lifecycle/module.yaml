@@ -55,6 +55,7 @@ required_binding_keys:
   - symbol:cocos2d::TextureCache::removeUnusedTextures
   - "symbol:operator new@plt"
 provided_capabilities:
+  - scenes
   - custom_scenes
 core_facets:
   - hook

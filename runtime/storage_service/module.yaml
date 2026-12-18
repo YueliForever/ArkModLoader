@@ -24,9 +24,16 @@ provides_ports:
   - IHistoryPort
   - IModStoragePort
   - ISettingsPort
-required_binding_keys:
-  - symbol:SettingsLayerTabContent::create
-  - symbol:SettingsLayerV2TextToggle::create
+provided_capabilities:
+  - settings
+  - storage
+  - history
+  - profile
+  - settings_inline
+capability_binding_keys:
+  settings_inline:
+    - symbol:SettingsLayerTabContent::create
+    - symbol:SettingsLayerV2TextToggle::create
 optional_ports:
   - IRuntimeServicesRegistryPort
   - ISandboxIsolationPort

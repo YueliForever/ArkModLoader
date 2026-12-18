@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <set>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "ark/core/binding_profile.hpp"
@@ -24,6 +26,7 @@
 #include "support/test_assert.hpp"
 #include "support/test_dso.hpp"
 #include "support/test_host_fixtures.hpp"
+#include "support/test_runtime_config.hpp"
 
 namespace ark::tests {
 
@@ -584,7 +587,7 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         HotReloadConfig hrc;
         hrc.mods_root_dir = mods_dir.generic_string();
         hrc.module_registry = &host.module_registry();
-        hrc.registry_port = host.registry_service();
+        hrc.published_capabilities = host.module_registry().capability_snapshot();
         hrc.enforce_permission_consent = false;
         hrc.load_native_mod = [&](const core::ModManifest& m, std::string&) -> bool {
             native_loader_calls.push_back(m.id);
@@ -763,6 +766,338 @@ void test_native_extension_pre_init_abi_rejection() {
     fs::remove_all(root, ec);
 }
 
+void test_module_stage_rollback_and_restart() {
+    using namespace runtime;
+    enum class Fault { None, Bind, Reject, Init, Hook, Runtime, Gl, Cancel };
+    struct Provider { int value = 71; };
+    struct Consumer {};
+    struct State {
+        Fault fault = Fault::None;
+        int ticks = 0;
+        int runtime = 0;
+        int gl = 0;
+        int hooks = 0;
+        std::string stopped;
+        std::vector<ModuleStage> observed;
+    } state;
+    static constexpr std::array<std::string_view, 1> after{"provider"};
+    static constexpr std::array<std::string_view, 1> caps{"test.deferred"};
+    static constexpr ModuleManifest consumer{
+        .id = "consumer", .depends_on = after, .declared_capabilities = caps, .boot_phase = 1};
+    static constexpr ModuleManifest provider{.id = "provider"};
+
+    struct Probe final : ManifestRuntimeModule {
+        Probe(const ModuleManifest& mf, ModuleRegistry& reg, State& state)
+            : ManifestRuntimeModule(mf), registry(reg), seen(state) {}
+
+        void bind_dependencies(const ServiceLocator& services, const core::CoreFacetBundle&) override {
+            if (id() != "consumer") return;
+            seen.observed.push_back(registry.stage(id()).value());
+            borrowed = services.get<Provider>();
+            if (seen.fault == Fault::Bind) throw std::runtime_error("bad binding");
+        }
+        bool on_init(RuntimeContext& ctx) override {
+            if (id() == "provider") {
+                ctx.publish->provide_service(&service);
+                return true;
+            }
+            seen.observed.push_back(registry.stage(id()).value());
+            ARK_EXPECT(borrowed && borrowed->value == 71);
+            ARK_EXPECT(!registry.is_module_active(id()));
+            ARK_EXPECT(!registry.start(ctx).ok);
+            ctx.publish->provide_service(&marker);
+            ctx.publish->set_flag("probe.flag", true);
+            subs.subscribe<FrameTickEvent>(*ctx.events, [this](const auto&) { ++seen.ticks; });
+            if (seen.fault == Fault::Init) throw std::runtime_error("bad init");
+            if (seen.fault == Fault::Cancel) registry.shutdown();
+            return seen.fault != Fault::Reject;
+        }
+        bool install_hooks(RuntimeContext&) override {
+            if (id() != "consumer") return true;
+            ++seen.hooks;
+            if (seen.fault == Fault::Hook) throw std::runtime_error("bad hooks");
+            return true;
+        }
+        void on_runtime_ready(RuntimeContext& ctx) override {
+            if (id() != "consumer") return;
+            ++seen.runtime;
+            registry.notify_runtime_ready(ctx);
+            if (seen.fault == Fault::Runtime) throw std::runtime_error("bad runtime");
+        }
+        void on_gl_ready(RuntimeContext& ctx) override {
+            if (id() != "consumer") return;
+            ++seen.gl;
+            registry.notify_gl_ready(ctx);
+            if (seen.fault == Fault::Gl) throw std::runtime_error("bad gl");
+        }
+        void shutdown() override {
+            ARK_EXPECT(registry.stage(id()) == ModuleStage::Stopping);
+            ARK_EXPECT(!registry.is_started() && !registry.is_module_active(id()));
+            ARK_EXPECT(!registry.service<Consumer>() && !registry.flag("probe.flag"));
+            if (id() == "consumer") {
+                ARK_EXPECT(borrowed && borrowed == registry.service<Provider>() && borrowed->value == 71);
+                borrowed = nullptr;
+                seen.stopped += "C";
+            } else {
+                ARK_EXPECT(!registry.service<Provider>());
+                seen.stopped += "P";
+            }
+            subs.clear();
+            registry.shutdown();
+        }
+
+        ModuleRegistry& registry;
+        State& seen;
+        Provider service;
+        Provider* borrowed = nullptr;
+        Consumer marker;
+        EventSubscriptionScope subs;
+    };
+
+    ModuleRegistry reg;
+    RuntimeContext ctx;
+    ARK_CHECK(reg.register_module(std::make_unique<Probe>(consumer, reg, state)));
+    ARK_CHECK(reg.register_module(std::make_unique<Probe>(provider, reg, state)));
+    ARK_CHECK(reg.stage("consumer") == ModuleStage::Registered && !reg.stage("missing"));
+    ctx.defer_phase1_hooks_to_gl_ready = true;
+    for (const auto fault : {Fault::Bind, Fault::Reject, Fault::Init, Fault::Cancel,
+                             Fault::Runtime, Fault::Hook, Fault::Gl, Fault::None}) {
+        state = {};
+        state.fault = fault;
+        const auto result = reg.start(ctx);
+        ARK_CHECK(!ctx.publish);
+        if (fault == Fault::Bind) {
+            ARK_CHECK((state.observed == std::vector{ModuleStage::Binding}));
+        } else {
+            ARK_CHECK((state.observed == std::vector{ModuleStage::Binding, ModuleStage::Bound}));
+        }
+        if (fault == Fault::Bind || fault == Fault::Reject || fault == Fault::Init || fault == Fault::Cancel) {
+            ARK_CHECK(!result.ok && !result.error.empty());
+        } else {
+            ARK_CHECK(result.ok && result.deferred_hook_modules == 1);
+            ARK_CHECK(reg.start(ctx).ok && reg.has_pending_deferred_hooks());
+            ARK_CHECK(reg.stage("provider") == ModuleStage::Initialized);
+            ARK_CHECK(reg.stage("consumer") == ModuleStage::Deferred);
+            ARK_CHECK(!reg.is_module_active("provider") && !reg.is_module_active("consumer"));
+            ARK_CHECK(reg.service<Consumer>() && reg.flag("probe.flag"));
+            reg.notify_gl_ready(ctx);
+            ARK_CHECK(state.gl == 0 && state.hooks == 0);
+            bool threw = false;
+            try {
+                reg.notify_runtime_ready(ctx);
+                reg.notify_runtime_ready(ctx);
+                ARK_CHECK(state.runtime == 1);
+                ARK_CHECK(reg.stage("provider") == ModuleStage::RuntimeReady && reg.is_module_active("provider"));
+                ARK_CHECK(reg.stage("consumer") == ModuleStage::WaitingForGl && !reg.is_module_active("consumer"));
+                const auto before = ctx.published_capabilities->load();
+                ARK_CHECK(before && !before->has_capability("test.deferred"));
+                reg.notify_gl_ready(ctx);
+                reg.notify_gl_ready(ctx);
+                ARK_CHECK(reg.stage("consumer") == ModuleStage::GlReady && reg.is_module_active("consumer"));
+                ARK_CHECK(ctx.published_capabilities->load()->has_capability("test.deferred"));
+                ARK_CHECK(!before->has_capability("test.deferred"));
+                ARK_CHECK(state.gl == 1 && state.hooks == 1 && !reg.has_pending_deferred_hooks());
+                reg.notify_frame_tick(0.01f);
+                ARK_CHECK(state.ticks == 1);
+            } catch (const std::runtime_error&) {
+                threw = true;
+            }
+            ARK_CHECK(threw == (fault != Fault::None));
+            ARK_CHECK(reg.is_started() == (fault == Fault::None));
+        }
+        reg.shutdown();
+        reg.shutdown();
+        ARK_CHECK(state.stopped == "CP" && !reg.has_pending_deferred_hooks());
+        ARK_CHECK(reg.stage("consumer") == (fault == Fault::None ? ModuleStage::Stopped : ModuleStage::Failed));
+        ARK_CHECK(reg.events().total_subscriptions() == 0 && !reg.service<Consumer>() && !reg.service<Provider>());
+        ARK_CHECK(!reg.flag("probe.flag") && !reg.is_module_active("consumer"));
+    }
+
+    // Retire a pending boot, including a dispatch copied before shutdown.
+    state = {};
+    ARK_CHECK(reg.start(ctx).ok);
+    reg.notify_runtime_ready(ctx);
+    const auto channel = reg.events().bind_channel<FrameTickEvent>();
+    const auto old_snapshot = reg.capability_snapshot();
+    reg.events().subscribe<FrameTickEvent>([&](const auto&) { reg.shutdown(); }, 1000);
+    ARK_CHECK(channel.publish({}) == 1);
+    ARK_CHECK(state.ticks == 0 && state.stopped == "CP" && !channel.bound());
+    reg.notify_gl_ready(ctx);
+    ARK_CHECK(!state.gl && !state.hooks);
+    ARK_CHECK(reg.start(ctx).ok);
+    reg.notify_runtime_ready(ctx);
+    reg.notify_gl_ready(ctx);
+    ARK_CHECK(reg.capability_snapshot() != old_snapshot);
+    ARK_CHECK(channel.publish({}) == 0 && !state.ticks);
+    reg.notify_frame_tick(0.01f);
+    ARK_CHECK(state.ticks == 1);
+    reg.shutdown();
+}
+
+void test_module_publication_ownership() {
+    using namespace runtime;
+    static constexpr std::array<std::string_view, 1> promised{"probe.port"};
+    static constexpr ModuleManifest manifest{.id = "probe", .provides_ports = promised};
+    ModuleRegistry reg;
+    int stale = 1;
+    const auto type = std::type_index(typeid(int*));
+    reg.services().provide_port_raw("probe.port", type, &stale);
+    ARK_CHECK(reg.register_module(std::make_unique<ManifestRuntimeModule>(manifest)));
+    RuntimeContext ctx;
+    const auto failed = reg.start(ctx);
+    ARK_CHECK(!failed.ok && failed.error.find("did not publish declared port") != std::string::npos);
+    ARK_CHECK(!reg.has_port("probe.port") && !reg.service<int>());
+
+    // Same address reused by a replacement must still be distinguished by owner.
+    int owner = 0;
+    int replacement = 0;
+    auto& locator = reg.services();
+    locator.provide_port_raw("probe.port", type, &stale, &owner);
+    locator.provide_port_raw("probe.port", type, &stale, &replacement);
+    locator.provide_port_raw("probe.port", type, nullptr, &owner);
+    locator.withdraw_owner(&owner);
+    ARK_CHECK(locator.owns_port("probe.port", &replacement) && locator.get<int>() == &stale);
+    locator.withdraw_owner(&replacement);
+    ARK_CHECK(!locator.has_port("probe.port") && !locator.get<int>());
+}
+
+void test_host_gl_rollback_and_restart() {
+    using namespace runtime;
+    enum class Fault { StopInInit, StopInLua, Pending, Platform, Hook, Gl, StopInGl, None };
+    struct Observations {
+        std::function<void()> gl;
+        std::function<void(float)> frame;
+        std::string calls;
+        int ticks = 0;
+        int stopped = 0;
+    } seen;
+
+    struct Probe final : IRuntimeModule {
+        Probe(RuntimeHost& runtime, Observations& observations, Fault fault)
+            : host(runtime), state(observations), fail(fault) {}
+        std::string_view id() const noexcept override { return "host_gl_probe"; }
+        uint8_t boot_phase() const noexcept override { return 2; }
+        std::vector<std::string> provided_capabilities() const override { return {"host_gl_probe_cap"}; }
+        bool on_init(RuntimeContext& ctx) override {
+            state.gl = ctx.on_gl_ready;
+            state.frame = ctx.on_director_frame;
+            ctx.publish->provide_service(this);
+            subs.subscribe<FrameTickEvent>(*ctx.events, [this](const auto&) { ++state.ticks; });
+            if (fail == Fault::StopInInit) request_stop();
+            return true;
+        }
+        void register_lua(ILuaBindingRegistrar&) override {
+            if (fail == Fault::StopInLua) request_stop();
+        }
+        bool install_hooks(RuntimeContext&) override {
+            state.calls += "H";
+            if (fail == Fault::Hook) throw std::runtime_error("probe hook failed");
+            return true;
+        }
+        void on_gl_ready(RuntimeContext&) override {
+            state.calls += "G";
+            state.gl(); // Nested platform delivery must not re-enter the batch.
+            if (fail == Fault::Gl) throw std::runtime_error("probe gl failed");
+            if (fail == Fault::StopInGl) request_stop();
+        }
+        void request_stop() {
+            host.shutdown();
+            host.shutdown();
+            ARK_EXPECT(state.stopped == 0 && host.main_thread() && host.service<Probe>() == this);
+            ARK_EXPECT(host.binding_profile());
+        }
+        void shutdown() override {
+            ++state.stopped;
+            ARK_EXPECT(host.module_registry().stage(id()) == ModuleStage::Stopping);
+            ARK_EXPECT(!host.service<Probe>() && host.main_thread());
+            subs.clear();
+        }
+        RuntimeHost& host;
+        Observations& state;
+        Fault fail;
+        EventSubscriptionScope subs;
+    };
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("ark-host-gl-" + std::to_string(stamp));
+    {
+        RuntimeHost host;
+        int pass = 0;
+        for (const auto fault : {Fault::StopInInit, Fault::StopInLua, Fault::Pending, Fault::Platform,
+                                 Fault::Hook, Fault::Gl, Fault::StopInGl, Fault::None}) {
+            auto previous = std::move(seen);
+            seen = {};
+            auto cfg = make_test_runtime_config(root / std::to_string(++pass));
+            cfg.defer_phase1_hooks_to_gl_ready = true;
+            cfg.register_extensions = [&](ModuleRegistry& modules, std::string& error) {
+                return modules.register_module(std::make_unique<Probe>(host, seen, fault), &error);
+            };
+            cfg.on_gl_ready_platform = [&] {
+                seen.calls += "P";
+                host.notify_gl_ready();
+                if (fault == Fault::Platform) throw std::runtime_error("probe platform failed");
+            };
+            const auto boot = host.start(std::move(cfg));
+            auto& modules = host.module_registry();
+            const auto snapshot = modules.capability_snapshot();
+            ARK_CHECK(seen.gl && seen.frame);
+            if (fault == Fault::StopInInit || fault == Fault::StopInLua) {
+                ARK_CHECK(!boot.error.empty() && !boot.healthy && !host.is_started());
+            } else {
+                ARK_CHECK(boot.error.empty() && host.is_started() && !boot.boot_timings.phase1_hooks_completed);
+                ARK_CHECK(modules.stage("host_gl_probe") == ModuleStage::WaitingForGl);
+                ARK_CHECK(!boot.has_capability("host_gl_probe_cap") && modules.has_pending_deferred_hooks());
+                // An old platform callback cannot advance a new boot of the same host.
+                previous.gl();
+                previous.frame(0.01f);
+                ARK_CHECK(seen.calls.empty() && !seen.ticks && modules.has_pending_deferred_hooks());
+                if (fault == Fault::Pending) {
+                    host.shutdown();
+                } else {
+                    seen.gl();
+                    const auto after = host.summary();
+                    ARK_CHECK(seen.calls == (fault == Fault::Platform ? "P" : fault == Fault::Hook ? "PH" : "PHG"));
+                    if (fault == Fault::None) {
+                        ARK_CHECK(host.is_started() && after.error.empty() && after.boot_timings.phase1_hooks_completed);
+                        ARK_CHECK(after.has_capability("host_gl_probe_cap") && !boot.has_capability("host_gl_probe_cap"));
+                        ARK_CHECK(modules.stage("host_gl_probe") == ModuleStage::GlReady);
+                        ARK_CHECK(host.registry_service()->host_profile().supported_capabilities ==
+                                  after.capability_graph.active_capabilities);
+                        seen.gl();
+                        host.notify_gl_ready();
+                        seen.frame(0.01f);
+                        ARK_CHECK(seen.calls == "PHG" && seen.ticks == 1);
+                    } else {
+                        ARK_CHECK(!host.is_started() && !after.healthy && !after.error.empty());
+                        ARK_CHECK(!after.has_capability("host_gl_probe_cap"));
+                    }
+                }
+            }
+            host.shutdown();
+            host.shutdown();
+            const auto calls = seen.calls;
+            const auto ticks = seen.ticks;
+            seen.gl();
+            seen.frame(0.01f);
+            host.notify_gl_ready();
+            ARK_CHECK(seen.calls == calls && seen.ticks == ticks && seen.stopped == 1);
+            const auto retired = snapshot->load();
+            ARK_CHECK(retired && retired->modules.empty() && retired->active_capabilities.empty());
+            ARK_CHECK(!modules.module_count() && !modules.events().total_subscriptions());
+            ARK_CHECK(!host.main_thread() && !host.lua_host() && !host.hot_reload() && !host.service<Probe>());
+            ARK_CHECK(!host.loader()->native_event_bridge() && !host.loader()->native_lua_bridge());
+        }
+    }
+    seen.gl();
+    seen.frame(0.01f);
+    ARK_CHECK(seen.calls == "PHG" && seen.ticks == 1 && seen.stopped == 1);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+ARK_REGISTER_TEST(configuration, test_host_gl_rollback_and_restart);
+ARK_REGISTER_TEST(configuration, test_module_stage_rollback_and_restart);
+ARK_REGISTER_TEST(configuration, test_module_publication_ownership);
 ARK_REGISTER_TEST(configuration, test_runtime_selected_configuration);
 ARK_REGISTER_TEST(configuration, test_runtime_kernel_only_configuration);
 ARK_REGISTER_TEST(configuration, test_module_manifest_single_source_invariants);

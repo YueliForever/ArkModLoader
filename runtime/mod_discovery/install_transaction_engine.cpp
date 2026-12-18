@@ -1235,11 +1235,14 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
     };
 
     std::unordered_map<std::string, size_t> anonymous_ids;
+    const auto mod_index = [&](const std::string& id) {
+        return anonymous_ids.try_emplace(id, anonymous_ids.size() + 1).first->second;
+    };
     JsonArray mods;
     {
         std::lock_guard lock(mutex_);
         for (const auto& m : mods_) {
-            const size_t index = anonymous_ids.try_emplace(m.id, anonymous_ids.size() + 1).first->second;
+            const size_t index = mod_index(m.id);
             mods.emplace_back(JsonVal{JsonObject{
                 {"mod_index", JsonVal{static_cast<double>(index)}}, {"enabled", JsonVal{m.enabled}},
                 {"loaded", JsonVal{m.loaded}}, {"quarantined", JsonVal{m.quarantined}},
@@ -1258,23 +1261,42 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
         {"targeted_quarantine", JsonVal{crash.targeted_quarantine_applied}}});
 
     const auto snapshot = b_.published_capabilities ? b_.published_capabilities->load() : nullptr;
-    const auto graph = snapshot ? *snapshot : (b_.module_registry ? b_.module_registry->capability_graph() : CapabilityGraph{});
+    const CapabilityGraph empty;
+    const auto& graph = snapshot ? *snapshot : empty;
+    // A mod controls its own tags and error text. Preserve the relationship to
+    // the bundle's mod_index without exposing names, file paths or script errors.
+    std::unordered_map<std::string, std::string> private_providers;
     JsonArray modules;
     for (const auto& module : graph.modules) {
+        auto id = module.module_id;
+        if (module.user_mod) {
+            id = "mod#" + std::to_string(mod_index(module.module_id));
+            private_providers.emplace(module.module_id, id);
+        }
         modules.emplace_back(JsonVal{JsonObject{
-            {"module", JsonVal{module.module_id}},
+            {"module", JsonVal{id}},
             {"state", JsonVal{std::string(module_activation_state_name(module.state))}},
+            {"stage", JsonVal{std::string(module_stage_name(module.stage))}},
+            {"reason", JsonVal{module.user_mod ? std::string{} : module.reason}},
             {"required", JsonVal{static_cast<double>(module.required_bindings_total)}},
             {"satisfied", JsonVal{static_cast<double>(module.required_bindings_satisfied)}},
         }});
     }
     JsonArray capabilities;
+    size_t private_capability_index = 0;
     for (const auto& c : graph.capability_statuses) {
-        capabilities.emplace_back(JsonVal{JsonObject{{"capability", JsonVal{c.capability}},
-            {"module", JsonVal{c.owner_module_id}}, {"active", JsonVal{c.active}},
+        const auto owner = private_providers.find(c.owner_module_id);
+        const bool redact = owner != private_providers.end();
+        const auto name = redact ? "capability#" + std::to_string(++private_capability_index) : c.capability;
+        capabilities.emplace_back(JsonVal{JsonObject{{"capability", JsonVal{name}},
+            {"module", JsonVal{redact ? owner->second : c.owner_module_id}}, {"active", JsonVal{c.active}},
+            {"supported", JsonVal{c.supported}}, {"ready", JsonVal{c.active}},
+            {"reason", JsonVal{redact ? std::string{} : c.reason}},
             {"binding_coverage", JsonVal{c.coverage_ratio()}}}});
     }
-    add("capability_graph.json", {{"enforced", JsonVal{graph.binding_enforcement_active}},
+    add("capability_graph.json", {{"version", JsonVal{static_cast<double>(graph.version)}},
+        {"scene_generation", JsonVal{static_cast<double>(graph.scene_generation)}},
+        {"scene_active", JsonVal{graph.scene_active}}, {"enforced", JsonVal{graph.binding_enforcement_active}},
         {"binding_coverage", JsonVal{graph.binding_coverage_ratio}}, {"modules", JsonVal{std::move(modules)}},
         {"capabilities", JsonVal{std::move(capabilities)}}});
     add("binding_report.json", b_.binding_diagnostics ? b_.binding_diagnostics() : JsonObject{});
@@ -1301,7 +1323,7 @@ BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_vie
     for (const auto& m : metrics) {
         if (top.size() == 5) break;
         if (m.callback_count == 0) continue;
-        const size_t index = anonymous_ids.try_emplace(m.mod_id, anonymous_ids.size() + 1).first->second;
+        const size_t index = mod_index(m.mod_id);
         top.emplace_back(JsonVal{JsonObject{{"mod_index", JsonVal{static_cast<double>(index)}},
             {"callback_count", JsonVal{static_cast<double>(m.callback_count)}},
             {"max_call_time_us", JsonVal{static_cast<double>(m.max_call_time_us)}},

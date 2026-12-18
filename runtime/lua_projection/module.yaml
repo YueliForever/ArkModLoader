@@ -31,7 +31,7 @@ lua_domains:
     ports: [CatalogService, ICustomChartPort, IParserExtensionPort, ISandboxIsolationPort]
   gameplay:
     depends: [gameplay, timing, telemetry, note_pipeline, catalog, isolation, ui_bridge, lua_catalog_values]
-    ports: [ICatalogPort, IGameplayPort, IGameplaySandboxPort, IGameplayTimingPort, ILiveChartPort, ISandboxIsolationPort, ITelemetryPort, IUiBridgePort, RuntimeFeatureFlags]
+    ports: [ICatalogPort, IGameplayPort, IGameplaySandboxPort, IGameplayTimingPort, ILiveChartPort, ISandboxIsolationPort, ITelemetryPort, IUiBridgePort, CapabilitySnapshot]
   gfx:
     depends: [gfx]
     ports: [GraphicsMediaService]
@@ -68,8 +68,8 @@ lua_domains:
     ports: [CatalogService, LiveCatalogService, ParserExtensionService]
   parser:
     private_includes: [runtime/lua_projection/private/include]
-    depends: [catalog, live_catalog, song_select, chart_pipeline, host_base]
-    ports: [ChartCompilationService, IRegistryPort, ISongSelectPort, LiveCatalogService, ParserExtensionService]
+    depends: [catalog, host_base]
+    ports: [CapabilitySnapshot, ParserExtensionService]
   pause_ui:
     depends: [native_menu]
     ports: [NativeMenuService]

@@ -671,6 +671,17 @@ lua:
           - [integer, lost, lost]
           - [bool, paused, paused]
           - [bool, finished, finished]
+      - name: encode_gameplay_availability
+        source: runtime/lua_projection/gameplay_lua_bind.cpp
+        cpp_type: GameplayAvailability
+        fields:
+          - [bool, supported, supported]
+          - [bool, ready, ready]
+          - [bool, permitted, permitted]
+          - [bool, eligible, eligible]
+          - [bool, busy, busy]
+          - [string, reason, reason]
+          - [bool, retryable, retryable]
       - name: encode_gameplay_eligibility
         source: runtime/lua_projection/gameplay_lua_bind.cpp
         cpp_type: GameplayEligibilitySnapshot
@@ -686,6 +697,10 @@ lua:
           - [integer, chart_revision, chart_revision]
           - [string, deny_code, deny_code]
           - [string, deny_reason, deny_reason]
+          - [integer, capability_version, capability_version]
+          - [encoder, preview, encode_gameplay_availability, preview]
+          - [encoder, practice, encode_gameplay_availability, practice]
+          - [encoder, no_fail, encode_gameplay_availability, no_fail]
       - name: encode_preview_seek_result
         source: runtime/lua_projection/gameplay_lua_bind.cpp
         cpp_type: PreviewSeekResult
@@ -1027,7 +1042,7 @@ lua:
           bind:
             service: "IGameplayPort"
             method: "track_camera_mask"
-            flag_guard: gameplay_camera_available
+            host_capability_guard: gameplay_camera
             result: "integer"
           c_fn: lua_game_get_track_camera_mask
           capability: ARK_CAP_TIMELINE_CONTROL
@@ -1049,7 +1064,7 @@ lua:
           bind:
             service: IGameplayPort
             method: unregister_track_lane
-            flag_guard: track_lanes_available
+            host_capability_guard: track_lanes
             args:
               - [mod_id]
               - [handle, 1]
@@ -1077,7 +1092,7 @@ lua:
           bind:
             service: IGameplayPort
             function: register_mesh_3d_checked
-            flag_guard: track_mesh_3d_available
+            host_capability_guard: track_mesh_3d
             args:
               - [handle, 1]
               - [mod_id]
@@ -1104,7 +1119,7 @@ lua:
           bind:
             service: IGameplayPort
             method: unregister_track_mesh_3d
-            flag_guard: track_mesh_3d_available
+            host_capability_guard: track_mesh_3d
             args:
               - [mod_id]
               - [handle, 1]
@@ -1122,7 +1137,7 @@ lua:
           bind:
             service: IGameplayPort
             method: pick_track_lane
-            flag_guard: track_lanes_available
+            host_capability_guard: track_lanes
             args:
               - [float, 1]
               - [float, 2]
@@ -1141,7 +1156,7 @@ lua:
           bind:
             service: IGameplayPort
             method: track_lane_quad
-            flag_guard: track_lanes_available
+            host_capability_guard: track_lanes
             args:
               - [handle, 1]
             before_service: 1
@@ -1168,7 +1183,7 @@ lua:
           bind:
             service: IGameplayPort
             method: project_world_to_screen
-            flag_guard: gameplay_camera_available
+            host_capability_guard: gameplay_camera
             args:
               - [float, 1]
               - [float, 2]
@@ -1736,6 +1751,7 @@ lua:
           bind:
             service: IGameplayPort
             method: prepare_segment
+            capability_guard: [ARK_CAP_TIMELINE_CONTROL]
             args:
               - [i32, 1]
               - - opt_table_struct
@@ -1794,6 +1810,7 @@ lua:
           bind:
             service: IGameplayPort
             method: set_no_fail
+            capability_guard: [ARK_CAP_TIMELINE_CONTROL]
             args:
               - [bool, 1]
             result: bool
@@ -1955,7 +1972,9 @@ lua:
         - name: get_eligibility
           bind:
             service: IGameplayPort
-            method: get_eligibility
+            function: gameplay_eligibility_for
+            args: [[host], [mod_id]]
+            before_service: 2
             result: encoder
             encoder: encode_gameplay_eligibility
             missing: default
@@ -1967,7 +1986,7 @@ lua:
           stability: stable
           auto_gate: false
           signature: "() -> table"
-          doc: "Return a read-only GameplayEligibilitySnapshot classifying current session mode and practice or preview eligibility"
+          doc: "Read session eligibility and capability_version. The preview, practice and no_fail records report supported, ready, permitted, eligible, busy, reason and retryable for this caller. Writes check again."
           c_equiv: ArkGameplayAPI.get_eligibility
         - name: preview_seek
           c_fn: lua_game_preview_seek

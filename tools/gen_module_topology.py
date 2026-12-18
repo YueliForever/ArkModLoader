@@ -1404,13 +1404,18 @@ def render_module_deps_hpp(spec: ModuleSpec, port_headers: Dict[str, str]) -> st
     for port in sorted(spec.optional_ports):
         out.append(f"        deps_.{port_field_name(port)} = services.get<{port}>();")
     if spec.optional_script_debug:
-        out.append("        deps_.script_debug = services.get<IScriptDebugPort>();")
+        out.append("        deps_.script_debug = nullptr;")
     for facet_key in ALLOWED_CORE_FACETS:
         if facet_key in spec.core_facets:
             _cpp_type, field_name, bundle_member = CORE_FACET_SPECS[facet_key]
             out.append(f"        deps_.{field_name} = facets.{bundle_member};")
     out.append("    }")
     out.append("")
+    if spec.optional_script_debug:
+        out.append("    void bind_host_services(const ServiceLocator& services) final {")
+        out.append("        deps_.script_debug = services.get<IScriptDebugPort>();")
+        out.append("    }")
+        out.append("")
     out.append("protected:")
     out.append(f"    [[nodiscard]] const {deps_struct}& deps() const noexcept {{ return deps_; }}")
     out.append("")
@@ -1610,6 +1615,7 @@ def verify_cpp_manifest_usage(ordered: Sequence[ModuleSpec], root: pathlib.Path 
             (r"\bctx\.loader\b", "forbidden ctx.loader access (declare core_facets in module.yaml)"),
             (r"\bctx\.registry\b", "forbidden ctx.registry access (use deps() or ctx.publish)"),
             (r"\bModuleRegistry\b", "forbidden ModuleRegistry coupling in module unit"),
+            (r"(?:->|\.)\s*(?:set_)?flag\s*\(", "private flag access in kernel module (use manifest capabilities)"),
             (r'"ark/core/loader\.hpp"', "forbidden ArkLoader header in module unit (use narrow core facets)"),
             (r'"script_host/', "forbidden script_host/ include in kernel module (use runtime/lua_projection/)"),
             (r"\bLuaScriptHost\b", "forbidden LuaScriptHost reference in kernel module (use TypedEventBus/IScriptDebugPort)"),
@@ -1957,7 +1963,10 @@ sources: [runtime/a/a_module.cpp]
             '#include "ark/core/loader.hpp"\n'
             "class A final : public IRuntimeModule {\n"
             "  std::vector<std::string_view> depends_on() const override { return {}; }\n"
-            "  bool on_init(RuntimeContext& ctx) override { return ctx.loader != nullptr && ctx.registry != nullptr; }\n"
+            "  bool on_init(RuntimeContext& ctx) override {\n"
+            "    ctx.publish->set_flag(\"camera\", true);\n"
+            "    return ctx.loader != nullptr && ctx.registry != nullptr;\n"
+            "  }\n"
             "};\n",
             encoding="utf-8",
         )
@@ -1969,6 +1978,7 @@ sources: [runtime/a/a_module.cpp]
         assert any("ctx.loader" in e for e in cpp_errs), cpp_errs
         assert any("ctx.registry" in e for e in cpp_errs), cpp_errs
         assert any("ArkLoader header" in e for e in cpp_errs), cpp_errs
+        assert any("private flag access" in e for e in cpp_errs), cpp_errs
 
     # 6. Port schema validation: valid provides_ports/requires_ports + rejection of invalid/missing/unordered ports
     with tempfile.TemporaryDirectory() as td:
@@ -2257,6 +2267,10 @@ core_facets: [vfs]
         assert "const core::IRttiFacet* rtti_facet = nullptr;" in f1_hdr
         assert "core::IModBusFacet* mod_bus_facet = nullptr;" in f1_hdr
         assert "IScriptDebugPort* script_debug = nullptr;" in f1_hdr
+        early, host = f1_hdr.split("void bind_host_services(const ServiceLocator& services) final")
+        assert "services.get<IScriptDebugPort>()" not in early
+        assert "deps_.script_debug = services.get<IScriptDebugPort>();" in host
+        assert "bind_host_services" not in f2_hdr
         assert "LuaScriptHost" not in f1_hdr
         assert "vfs_facet" not in f1_hdr
         assert "IOnePort* one = nullptr;" in f2_hdr

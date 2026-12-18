@@ -125,6 +125,18 @@ void test_parser_four_modes_delegation_guards_and_replace_bypass() {
     lua.set_mod_capabilities("mod.parser_a", ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT);
     lua.set_mod_capabilities("mod.parser_b", ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT);
 
+    // The injected SongSelectService exists throughout, including before readiness.
+    auto* snapshot = lua.service<CapabilitySnapshot>();
+    ARK_CHECK(snapshot);
+    CapabilityGraph providers;
+    providers.modules = snapshot->load()->modules;
+    auto& songs = providers.modules.emplace_back();
+    songs.module_id = "song_select";
+    auto& selection = songs.capability_statuses.emplace_back();
+    selection.capability = "song_select";
+    selection.active = true;
+    snapshot->submit_modules(providers);
+
     std::string err;
     ARK_CHECK(lua.execute_script("mod.parser_a", 0, R"LUA(
         -- 1. List & 7-layer honest describe()
@@ -286,6 +298,14 @@ void test_parser_four_modes_delegation_guards_and_replace_bypass() {
         -- Restore by target name removes remaining caller handlers
         local restored_ok, restored_n = ark.parser.restore("song")
         assert(restored_ok and restored_n == 1)
+    )LUA", &err));
+
+    selection.active = false;
+    snapshot->submit_modules(std::move(providers));
+    ARK_CHECK(lua.execute_script("mod.parser_a", 0, R"LUA(
+        local layers = {}
+        for _, l in ipairs(ark.parser.describe("song").layers) do layers[l.layer] = l.status end
+        assert(layers.logic == "host_only" and layers.parse == "supported")
     )LUA", &err));
 }
 

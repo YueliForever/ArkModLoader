@@ -36,6 +36,7 @@ required_binding_keys:
   - symbol:SongDatabase::getSongById
 provided_capabilities:
   - song_select
+  - results
 optional_ports:
   - IUiBridgePort
   - IGameplayPort

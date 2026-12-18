@@ -19,7 +19,6 @@
 #include "ark/core/fs_utf8.hpp"
 #include "data/private_native_dcl.hpp"
 #include "host/native_extension_lifecycle.hpp"
-#include "host/registry_port.hpp"
 #include "wasm_host/wasm_host_port.hpp"
 
 namespace ark::runtime {
@@ -113,9 +112,9 @@ std::vector<core::ProvidedDependency> host_dependencies(const HotReloadConfig& c
                 provided_deps.push_back(std::move(hd));
             }
         }
-    } else if (config.module_registry) {
-        for (const auto& node : config.module_registry->capability_graph().modules) {
-            if (node.module_id.empty() || !provided_ids.insert(node.module_id).second) continue;
+    } else if (const auto view = config.published_capabilities ? config.published_capabilities->load() : nullptr) {
+        for (const auto& node : view->modules) {
+            if (node.user_mod || node.module_id.empty() || !provided_ids.insert(node.module_id).second) continue;
             core::ProvidedDependency dep{};
             dep.id = node.module_id;
             dep.version = config.loader_api_version;
@@ -156,6 +155,9 @@ fs::file_time_type newest_mod_mtime(const fs::path& mod_dir) {
 
 HotReloadManager::HotReloadManager(HotReloadConfig config)
     : b_(std::move(config)), trusted_publishers_(b_.trusted_publishers) {
+    if (!b_.published_capabilities && b_.module_registry) {
+        b_.published_capabilities = b_.module_registry->capability_snapshot();
+    }
     b_.base_files_dir = effective_base_files_dir();
     std::string error;
     if (!recover_interrupted_restore(b_, error)) {
@@ -297,11 +299,48 @@ ReloadSummary HotReloadManager::reload_all_mods() {
     return reload_after_mutation();
 }
 
+HotReloadManager::~HotReloadManager() {
+    for (const auto& [id, token] : providers_) b_.published_capabilities->withdraw(id, token);
+}
+
+void HotReloadManager::withdraw_provider(std::string_view id) {
+    if (auto owner = providers_.extract(std::string(id))) {
+        b_.published_capabilities->withdraw(id, owner.mapped());
+    }
+}
+
+void HotReloadManager::record_provider(ModuleCapabilityStatus node) {
+    if (!b_.published_capabilities) return;
+    node.user_mod = true;
+    const auto id = node.module_id;
+    if (const auto token = b_.published_capabilities->submit_external(std::move(node))) {
+        providers_.insert_or_assign(id, token);
+    }
+}
+
+bool HotReloadManager::load_script_provider(const core::ModManifest& mod, std::string& error) {
+    if (!load_script_entries(mod, error)) return false;
+    if (!mod.provided_capabilities.empty() && (!mod.has_lua_entry() || b_.script_engine) &&
+        (mod.has_lua_entry() || !mod.wasm_entry.empty())) {
+        const auto bindings = b_.module_registry ? b_.module_registry->evaluate_binding_keys(mod.required_binding_keys)
+                                                 : ModuleRegistry::BindingKeyCheckResult{};
+        NativeExtensionPreflightResult pre{};
+        pre.required_bindings_total = bindings.total;
+        pre.required_bindings_satisfied = bindings.satisfied;
+        pre.missing_bindings = bindings.missing;
+        if (!bindings.ok()) pre.error = "Missing required game bindings";
+        record_provider(make_native_extension_capability_node(mod, pre, bindings.ok()
+            ? ModuleActivationState::Active : ModuleActivationState::DegradedMissingBindings));
+    }
+    return true;
+}
+
 ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mods, bool native_startup) {
     (void)recover_interrupted_installs_gated();
     ReloadSummary summary{};
     std::vector<std::string> prev_user_mounted;
     std::vector<std::string> prev_sys_mounted;
+    std::vector<std::string> retained_system;
     std::unordered_map<std::string, bool> overrides_copy;
     std::unordered_map<std::string, uint32_t> consents_copy;
     std::unordered_map<std::string, core::ModManifest> active_native;
@@ -317,6 +356,8 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         if (include_protected_system_mods) {
             prev_sys_mounted = mounted_system_mod_ids_;
             mounted_system_mod_ids_.clear();
+        } else {
+            retained_system = mounted_system_mod_ids_;
         }
         overrides_copy = toggle_overrides_;
         consents_copy = granted_consents_;
@@ -333,6 +374,15 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             native_startup_attempted_ = true;
         }
     }
+
+    // A failed provider may have diagnostics but no mount to tear down.
+    std::vector<std::string> expired;
+    for (const auto& [id, _] : providers_) {
+        if (!active_native.contains(id) && std::ranges::find(retained_system, id) == retained_system.end() &&
+            std::ranges::find(prev_user_mounted, id) == prev_user_mounted.end() &&
+            std::ranges::find(prev_sys_mounted, id) == prev_sys_mounted.end()) expired.push_back(id);
+    }
+    for (const auto& id : expired) withdraw_provider(id);
 
     // 1. Clean teardown of previous user mods (and system mods only on cold initial load)
     for (auto it = prev_user_mounted.rbegin(); it != prev_user_mounted.rend(); ++it) {
@@ -412,7 +462,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             std::string err;
             if (b_.main_thread) b_.main_thread->begin_mod_generation(m.id);
             mount_mod_assets(m);
-            ok = load_script_entries(m, err);
+            ok = load_script_provider(m, err);
             st.loaded = ok;
             if (!ok) {
                 teardown_mod_resources(m.id);
@@ -525,6 +575,10 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         }
         for (const auto& id : removed) b_.on_mod_deleted(id);
     }
+    for (const auto& [id, _] : active_native) {
+        const auto state = std::ranges::find(next_states, id, &ModRuntimeState::id);
+        if (safe_mode || state == next_states.end() || state->requires_restart) withdraw_provider(id);
+    }
     summary.discovered = next_states.size();
 
     // 5. Resolve user mod dependency order & enforce sandbox mode
@@ -534,7 +588,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         });
     ArkSandboxMode eff_sandbox = native_needs_offline ? ARK_SANDBOX_OFFLINE : ARK_SANDBOX_STANDARD;
 
-    bool cap_graph_dirty = false;
     if (!safe_mode && !user_candidates.empty()) {
         auto provided_deps = host_dependencies(b_);
         std::unordered_set<std::string> provided_ids;
@@ -569,6 +622,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             b_.loader_api_version, core::ModManifest::current_c_abi_version(), server_is_official);
 
         for (const auto& rej : plan.rejected_mods) {
+            withdraw_provider(rej.id);
             if (b_.logger) {
                 b_.logger->log(ARK_LOG_WARN, "HotReload",
                                "Mod '" + rej.id + "' skipped: " + rej.reason);
@@ -603,13 +657,14 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
 
         for (const auto& mod : plan.ordered_mods) {
             const bool native_already_active = active_native.contains(mod.id);
-            if (native_already_active && !mod.has_lua_entry()) {
+            if (native_already_active) {
                 const auto state = std::ranges::find(next_states, mod.id, &ModRuntimeState::id);
-                if (state != next_states.end() && state->enabled && !state->requires_restart) {
+                if (state == next_states.end() || !state->enabled || state->requires_restart) continue;
+                if (!mod.has_lua_entry()) {
                     mount_mod_assets(mod);
                     newly_user_mounted.push_back(mod.id);
+                    continue;
                 }
-                continue;
             }
 
             if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
@@ -630,10 +685,8 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
             bool degraded_missing_bindings = false;
             std::string mod_err;
             NativeExtensionPreflightResult native_pre{};
-            const bool track_native_cap =
-                native_mod && b_.module_registry &&
-                (mod.manifest_version >= 3 || !mod.provided_capabilities.empty() ||
-                 !mod.required_binding_keys.empty());
+            const bool track_native_cap = native_mod && b_.published_capabilities;
+            CapabilitySnapshot::Registration registration(native_mod ? b_.published_capabilities.get() : nullptr);
 
             if (mod_ok && native_mod) {
                 std::unordered_set<std::string> active_ext_ids;
@@ -651,11 +704,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     mod_err = native_pre.error;
                     degraded_missing_bindings =
                         (native_pre.state == ModuleActivationState::DegradedMissingBindings);
-                    if (track_native_cap) {
-                        b_.module_registry->record_external_capability_node(
-                            make_native_extension_capability_node(mod, native_pre, native_pre.state));
-                        cap_graph_dirty = true;
-                    }
                 }
             }
 
@@ -697,6 +745,7 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                                     mod_err = dcl_err;
                                 } else {
                                     mod_err.clear();
+                                    registration.reset();
                                     mod_ok = b_.load_private_dcl_native_mod(
                                         mod, staged->staged_path, staged->sha256, mod_err);
                                 }
@@ -705,19 +754,12 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     }
                     native_started_this_pass = mod_ok;
                 }
-                if (mod_ok) mod_ok = load_script_entries(mod, mod_err);
+                if (mod_ok) mod_ok = native_mod ? load_script_entries(mod, mod_err)
+                                               : load_script_provider(mod, mod_err);
             } else if (mod_err.empty()) {
                 mod_err = failed_dep_reason.empty()
                     ? ("Required dependency '" + failed_dep_id + "' did not start")
                     : ("Required dependency '" + failed_dep_id + "' did not start (" + failed_dep_reason + ")");
-                if (track_native_cap) {
-                    NativeExtensionPreflightResult dep_pre{};
-                    dep_pre.state = ModuleActivationState::DegradedHookFailed;
-                    dep_pre.error = mod_err;
-                    b_.module_registry->record_external_capability_node(
-                        make_native_extension_capability_node(mod, dep_pre, ModuleActivationState::DegradedHookFailed));
-                    cap_graph_dirty = true;
-                }
             }
 
             if (b_.crash_guard) b_.crash_guard->clear_active_loading_mod();
@@ -738,11 +780,9 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     native_still_active = true;
                     mod_err = "Lua entry failed while native plugin remains active (restart required): " + mod_err;
                 }
-                if (track_native_cap && !degraded_missing_bindings) {
-                    b_.module_registry->record_external_capability_node(
-                        make_native_extension_capability_node(
-                            mod, native_pre, ModuleActivationState::DegradedHookFailed, mod_err));
-                    cap_graph_dirty = true;
+                if (track_native_cap) {
+                    record_provider(make_native_extension_capability_node(mod, native_pre, degraded_missing_bindings
+                        ? ModuleActivationState::DegradedMissingBindings : ModuleActivationState::DegradedHookFailed, mod_err));
                 }
                 const bool should_quarantine =
                     !degraded_missing_bindings && !dependency_failed && !dcl_awaiting_opt_in;
@@ -766,12 +806,10 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                     active_native.emplace(mod.id, mod);
                 }
                 if (track_native_cap) {
-                    b_.module_registry->record_external_capability_node(
-                        make_native_extension_capability_node(mod, native_pre, ModuleActivationState::Active));
-                    if (!mod.provided_capabilities.empty() && b_.registry_port) {
-                        b_.registry_port->add_host_capabilities(mod.provided_capabilities);
-                    }
-                    cap_graph_dirty = true;
+                    auto node = make_native_extension_capability_node(mod, native_pre, native_pre.state);
+                    registration.attach(node);
+                    if (!node.active_capabilities.empty() || mod.manifest_version >= 3 ||
+                        !mod.required_binding_keys.empty()) record_provider(std::move(node));
                 }
                 newly_user_mounted.push_back(mod.id);
                 if (!native_already_active) {
@@ -787,10 +825,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                 }
             }
         }
-    }
-
-    if (cap_graph_dirty && b_.on_capability_graph_changed) {
-        b_.on_capability_graph_changed();
     }
 
     if (b_.purge_vfs_cache) {
@@ -1044,7 +1078,7 @@ SingleReloadResult HotReloadManager::reload_mod_impl(std::string_view mod_id,
             std::string mod_err;
             if (b_.main_thread) b_.main_thread->begin_mod_generation(mod.id);
             mount_mod_assets(mod);
-            mod_ok = load_script_entries(mod, mod_err);
+            mod_ok = load_script_provider(mod, mod_err);
             if (b_.crash_guard) b_.crash_guard->clear_active_loading_mod();
 
             if (!mod_ok) {

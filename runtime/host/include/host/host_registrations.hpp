@@ -41,7 +41,6 @@ class ServiceLocator;
 class SettingsUiInjector;
 class WasmHostService;
 struct HotReloadConfig;
-struct CapabilityGraph;
 enum class EscapeHatchAction : uint8_t;
 struct EscapeHatchResult;
 struct WasmImportServices;
@@ -109,7 +108,7 @@ EscapeHatchResult execute_manager_recovery(EscapeHatchAction action, std::string
 void configure_manager_callbacks(HotReloadConfig& config, LuaScriptHost& lua, bool provision_builtin,
                                  core::ArkLoader& loader, core::IBinaryImage& image, IVfsCachePort* cache,
                                  IUiBridgePort* ui, ISettingsPort* settings, IModStoragePort* storage,
-                                 const CapabilityGraph& graph, const std::vector<core::ModManifest>& extensions);
+                                 const std::vector<core::ModManifest>& extensions);
 
 class ScriptEnvironment {
 public:

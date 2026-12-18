@@ -319,7 +319,7 @@ void test_lean_core_and_modbus_c_abi() {
         host.shutdown();
     }
 
-    // 3. Standalone GameplayCAbiBridge with geometry_enabled = true exports BOTH "ark:gameplay" & "ark:geometry"
+    // 3. Standalone GameplayCAbiBridge with geometry ready exports BOTH "ark:gameplay" & "ark:geometry"
     //    and routes custom note registration + track lane/mesh calls end-to-end via ModBus.
     {
         ModBus bus;
@@ -333,11 +333,13 @@ void test_lean_core_and_modbus_c_abi() {
         bcfg.gameplay = &gctx;
         bcfg.note_pipeline = &note_pipe;
         bcfg.cocos_bridge = &cocos;
-        bcfg.geometry_enabled = true;
-        bcfg.track_touch_ok = true;
+        CapabilitySnapshot capabilities;
+        bcfg.capabilities = &capabilities;
 
         GameplayCAbiBridge bridge(std::move(bcfg));
         ARK_CHECK(bridge.export_to_mod_bus(bus));
+        ARK_CHECK(!bridge.geometry_exported());
+        ARK_CHECK(bridge.export_geometry(true));
         ARK_CHECK(bridge.geometry_exported());
 
         ArkModApiExport geom_exp{};

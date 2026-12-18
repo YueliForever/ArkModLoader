@@ -23,7 +23,7 @@ namespace ark::runtime {
 void configure_manager_callbacks(HotReloadConfig& hrc, LuaScriptHost& lua, bool provision_builtin,
                                  core::ArkLoader& loader, core::IBinaryImage& image, IVfsCachePort* cache,
                                  IUiBridgePort* ui, ISettingsPort* settings, IModStoragePort* storage,
-                                 const CapabilityGraph& graph, const std::vector<core::ModManifest>& extensions) {
+                                 const std::vector<core::ModManifest>& extensions) {
     if (provision_builtin) {
         const auto& base = hrc.private_files_dir.empty() ? hrc.base_files_dir : hrc.private_files_dir;
         const auto builtin_cache = core::path_from_utf8(base) / "cache" / "builtin_mods";
@@ -60,8 +60,11 @@ void configure_manager_callbacks(HotReloadConfig& hrc, LuaScriptHost& lua, bool 
         return st;
     };
     hrc.shutdown_native_mod = [&loader](std::string_view mod_id) { return loader.shutdown_native_mod(mod_id); };
-    hrc.query_host_dependencies = [&graph, &extensions]() -> std::vector<core::ProvidedDependency> {
+    hrc.query_host_dependencies = [source = hrc.published_capabilities, &extensions]() -> std::vector<core::ProvidedDependency> {
         std::vector<core::ProvidedDependency> out;
+        const auto view = source ? source->load() : nullptr;
+        if (!view) return out;
+        const auto& graph = *view;
         std::unordered_set<std::string> seen;
         for (const auto& mf : extensions) {
             if (mf.id.empty() || !seen.insert(mf.id).second) continue;
@@ -81,7 +84,7 @@ void configure_manager_callbacks(HotReloadConfig& hrc, LuaScriptHost& lua, bool 
             out.push_back(std::move(dep));
         }
         for (const auto& node : graph.modules) {
-            if (node.module_id.empty() || !seen.insert(node.module_id).second) continue;
+            if (node.user_mod || node.module_id.empty() || !seen.insert(node.module_id).second) continue;
             core::ProvidedDependency dep{};
             dep.id = node.module_id;
             dep.version = core::ModManifest::current_loader_api_version();

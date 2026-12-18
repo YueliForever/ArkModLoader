@@ -13,7 +13,9 @@ class WebViewModule final : public WebviewModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
         const std::string mods_root = ctx.base_files_dir.empty() ? std::string{} : (ctx.base_files_dir + "/mods");
-        service_ = std::make_unique<WebViewService>(mods_root, ctx.safe_mode, ctx.logger, ctx.main_thread);
+        service_ = std::make_unique<WebViewService>(
+            mods_root, ctx.safe_mode, ctx.logger, ctx.main_thread,
+            ctx.publish->readiness_sink("webview_platform_backend"));
         if (deps().vfs_facet) {
             service_->set_vfs_facet(deps().vfs_facet);
         }

@@ -356,11 +356,13 @@ void capi_unregister_mod(const char* owner_mod_id) {
 WebViewService::WebViewService(std::string mods_root_dir,
                                bool safe_mode,
                                core::ILogger* logger,
-                               MainThreadDispatcher* main_thread)
+                               MainThreadDispatcher* main_thread,
+                               std::function<void(bool)> backend_readiness)
     : mods_root_dir_(std::move(mods_root_dir)),
       logger_(logger),
       main_thread_(main_thread),
       safe_mode_(safe_mode),
+      backend_readiness_(std::move(backend_readiness)),
       c_api_(idl::make_ArkWebViewAPI(
           &capi_get_status, &capi_open, &capi_close, &capi_post_message, &capi_reply,
           &capi_set_visible, &capi_reload, &capi_is_open, &capi_close_all_for_mod,
@@ -384,14 +386,15 @@ void WebViewService::shutdown() {
     std::vector<std::shared_ptr<ViewInstance>> closing;
     WebViewBackend backend_copy;
     {
-        std::lock_guard lock(mutex_);
-        backend_copy = backend_;
+        std::unique_lock lock(mutex_);
+        backend_copy = std::move(backend_);
         closing.reserve(views_.size());
         for (auto& [_, inst] : views_) {
             closing.push_back(std::move(inst));
         }
         views_.clear();
         backend_ = {};
+        publish_backend_change(lock, static_cast<bool>(backend_copy.open));
     }
 
     for (auto& inst : closing) {
@@ -412,8 +415,29 @@ void WebViewService::bind_main_thread(MainThreadDispatcher* main_thread) {
 }
 
 void WebViewService::bind_backend(WebViewBackend backend) {
-    std::lock_guard lock(mutex_);
-    backend_ = std::move(backend);
+    std::unique_lock lock(mutex_);
+    if (shutting_down_.load(std::memory_order_acquire)) return;
+    std::swap(backend_, backend);
+    publish_backend_change(lock, static_cast<bool>(backend.open));
+}
+
+void WebViewService::publish_backend_change(std::unique_lock<std::mutex>& lock, bool previous) {
+    if (!backend_readiness_ || publishing_backend_) return;
+    // A concurrent or reentrant bind can change the backend while the sink
+    // runs. One notifier drains those changes in order without holding mutex_.
+    while (previous != static_cast<bool>(backend_.open)) {
+        previous = static_cast<bool>(backend_.open);
+        publishing_backend_ = true;
+        lock.unlock();
+        try {
+            backend_readiness_(previous);
+        } catch (...) {
+            // Publication must not interrupt view teardown during shutdown.
+            log(ARK_LOG_ERROR, "WebView backend readiness notification failed");
+        }
+        lock.lock();
+        publishing_backend_ = false;
+    }
 }
 
 void WebViewService::set_vfs_facet(core::IVfsFacet* vfs) noexcept {

@@ -186,6 +186,15 @@ public:
         std::function<void(uint64_t, const std::string&)> repackage_and_install_update;
         /* Returns normalized display cutout / safe area inset ratios [0..0.45] relative to OS window size. */
         std::function<bool(SafeAreaInsets& out_normalized)> get_safe_area_insets_normalized;
+
+        [[nodiscard]] bool available() const noexcept {
+            return show_alert || show_confirm || show_text_input || show_form ||
+                   pick_directory || pick_file || export_file_to_directory || show_toast ||
+                   process_image || render_placeholder_cover || set_window_input_block ||
+                   set_key_forwarding_enabled || get_host_app_info || copy_text_to_clipboard ||
+                   share_file || open_url || collect_platform_diagnostics ||
+                   repackage_and_install_update || get_safe_area_insets_normalized;
+        }
     };
 
     PlatformBridgeService(std::string store_root,
@@ -193,7 +202,8 @@ public:
                           core::ILogger* logger = nullptr,
                           MainThreadDispatcher* main_thread = nullptr,
                           std::string data_root = {},
-                          UpdateBuilder build_update = {});
+                          UpdateBuilder build_update = {},
+                          std::function<void(bool)> readiness_sink = {});
     ~PlatformBridgeService();
     // Main thread. Stop admission and release captured callbacks before Lua shuts down.
     void shutdown();
@@ -410,9 +420,9 @@ private:
     std::shared_ptr<std::atomic<bool>> alive_;
 
     UpdateBuilder build_update_;
+    std::function<void(bool)> readiness_sink_;
     std::vector<std::future<void>> update_workers_;
     mutable std::mutex mutex_;
-    bool jni_available_ = false;
     JniDispatch jni_{};
     struct StoreWatchFileStamp {
         uint64_t size = 0;

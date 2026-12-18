@@ -19,7 +19,7 @@ LOADER_SOURCE = ROOT / "core/loader/src/loader.cpp"
 
 MODULE_OPERATIONS = frozenset({
     "manifest", "id", "depends_on", "required_services", "required_in_safe_mode", "boot_phase",
-    "bind_dependencies", "on_init", "install_hooks", "on_runtime_ready", "on_gl_ready",
+    "bind_dependencies", "bind_late_services", "bind_host_services", "on_init", "install_hooks", "on_runtime_ready", "on_gl_ready",
     "register_lua", "shutdown", "provided_capabilities", "capability_diagnostics",
 })
 CONTEXT_FORBIDDEN_FIELDS = frozenset({"loader", "registry"})
@@ -272,6 +272,11 @@ def check_contract(record: dict) -> list[str]:
         actual = {node["name"] for node in methods if node.get("virtual") and node.get("name")}
         unexpected = {node["name"] for node in methods if node.get("name")} - MODULE_OPERATIONS
         missing = MODULE_OPERATIONS - actual
+        for method in methods:
+            if method.get("name") in {"bind_late_services", "bind_host_services"}:
+                signature = type_of(method).replace("ark::runtime::", "")
+                if not re.fullmatch(r"void \(const ServiceLocator &\)", signature):
+                    errors.append(f"{name}::{method['name']} must only borrow a const ServiceLocator")
         if unexpected or missing:
             errors.append(f"{name} lifecycle surface differs: unexpected {sorted(unexpected)}, missing {sorted(missing)}")
     for node in members:
@@ -492,6 +497,17 @@ def check_reload_wiring(config: dict, definitions: list[dict]) -> list[str]:
 
 def run_self_test() -> int:
     """Validate AST contract checkers against positive and negative synthetic Clang AST fixtures."""
+    module = {"name": "IRuntimeModule", "kind": "CXXRecordDecl", "inner": [
+        {"kind": "CXXMethodDecl", "name": op, "virtual": True,
+         "type": {"qualType": "void (const ServiceLocator &)"}} for op in sorted(MODULE_OPERATIONS)
+    ]}
+    assert not check_contract(module)
+    for node in module["inner"]:
+        if node["name"] == "bind_host_services":
+            node["type"]["qualType"] = "void (ServiceLocator &)"
+    assert any("const ServiceLocator" in e for e in check_contract(module))
+    module["inner"].append({"kind": "CXXMethodDecl", "name": "resolve_at_frame", "virtual": True})
+    assert any("resolve_at_frame" in e for e in check_contract(module))
     # 1. LuaScriptHost: clean vs mutable container getter vs friend vs domain pusher
     clean_lua = {
         "name": "LuaScriptHost",

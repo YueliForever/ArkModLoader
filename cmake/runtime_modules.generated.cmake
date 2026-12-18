@@ -29,6 +29,7 @@ function(ark_define_infra_libraries)
             runtime/host/c_abi_event_projection.cpp
             runtime/host/main_thread_dispatcher.cpp
             runtime/host/module_registry.cpp
+            runtime/host/capability_snapshot.cpp
             runtime/host/registry_port.cpp
         PUBLIC_LINKS ark_loader
         POSIX_THREADS_PUBLIC
@@ -644,7 +645,7 @@ function(ark_define_composition_libraries)
             runtime/lua_projection/private/include
         SOURCES
             runtime/lua_projection/parser_lua_bind.cpp
-        DEPENDS script_host catalog live_catalog song_select chart_pipeline host_base
+        DEPENDS script_host catalog host_base
     )
 
     ark_add_runtime_library(
@@ -804,6 +805,7 @@ function(ark_define_composition_libraries)
             runtime/host/script_environment.cpp
             runtime/host/shadow_vtable_registration.cpp
             runtime/host/runtime_host.cpp
+            runtime/host/host_capabilities.cpp
             runtime/host/wasm_host_imports.cpp
             runtime/kernel_modules.cpp
         GENERATED_SOURCES ARK_BUILTIN_BUNDLE_CPP ARK_BUILTIN_FONT_BLOB_CPP

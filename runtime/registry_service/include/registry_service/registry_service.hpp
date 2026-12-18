@@ -33,10 +33,9 @@ public:
 
     /* Host capability profile (populated by platform bootstrap / updated on sandbox transitions) */
     void set_host_profile(HostProfile profile);
-    void add_host_capabilities(const std::vector<std::string>& capabilities) override;
-    void bind_capability_snapshot(std::shared_ptr<const CapabilitySnapshot> snapshot,
-                                  std::function<void()> on_registration_changed) override;
-    [[nodiscard]] std::vector<std::string> registered_host_capabilities() const override;
+    void bind_capability_snapshot(std::shared_ptr<CapabilitySnapshot> snapshot) override;
+    bool add_extension_capabilities(const std::vector<std::string>& capabilities);
+    [[nodiscard]] std::shared_ptr<const CapabilityGraph> capability_view() const;
     void set_sandbox_mode(ArkSandboxMode mode);
     void set_network_mode(ArkNetworkMode mode, std::string_view community_server_id = {}) override;
     void set_safe_mode(bool safe_mode);
@@ -81,9 +80,7 @@ private:
     core::ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;
     HostProfile host_profile_{};
-    std::shared_ptr<const CapabilitySnapshot> capability_snapshot_;
-    std::function<void()> on_registration_changed_;
-    std::vector<std::string> registered_capabilities_;
+    std::shared_ptr<CapabilitySnapshot> capability_snapshot_;
     /* kind -> (qualified_id -> TypeDescriptor) */
     std::unordered_map<std::string, std::unordered_map<std::string, TypeDescriptor>> registries_;
 };

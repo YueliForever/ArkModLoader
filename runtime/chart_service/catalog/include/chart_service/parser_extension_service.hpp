@@ -5,6 +5,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -161,16 +162,7 @@ struct UnknownSegmentResult {
     std::string reason;
 };
 
-struct ParserRuntimeCapabilities {
-    bool live_catalog_hooks = false;
-    bool chart_pipeline_installed = false;
-    bool chart_aff_parse_hooked = false;
-    bool chart_ast_parse_hooked = false;
-    bool chart_logic_hooked = false;
-    bool chart_render_hooked = false;
-    bool song_select_available = false;
-    std::set<std::string> provided_capabilities;
-};
+struct CapabilityGraph;
 
 /**
  * Unified Parser Replacement, Unified IR, Extension Registry, Controlled Object Lifecycle,
@@ -300,8 +292,8 @@ public:
     [[nodiscard]] std::vector<ParserFieldSpec> list_fields(std::string_view target = {}) const;
     [[nodiscard]] std::vector<ParserTypeSpec> list_types(std::string_view target = {}) const;
     [[nodiscard]] ParserTargetDescription describe_target(std::string_view target,
-                                                          const ParserRuntimeCapabilities& caps = {}) const;
-    [[nodiscard]] ParserDiagnosticsSnapshot get_diagnostics(const ParserRuntimeCapabilities& caps = {}) const;
+                                                          const std::shared_ptr<const CapabilityGraph>& caps = {}) const;
+    [[nodiscard]] ParserDiagnosticsSnapshot get_diagnostics(const std::shared_ptr<const CapabilityGraph>& caps = {}) const;
     void reset_counters_for_test();
 
     /* Unified Parse & Validate Entry Points */

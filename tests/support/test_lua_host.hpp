@@ -22,6 +22,7 @@
 #include "graphics_service/graphics_media_service.hpp"
 #include "history_service/history_service.hpp"
 #include "host/reflect_host_port.hpp"
+#include "host/capability_graph.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "i18n_theme_service/i18n_theme_service.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
@@ -117,6 +118,7 @@ struct TestLuaBindings {
 class TestLuaHostBase {
 protected:
     ark::core::ModBus owned_mod_bus_;
+    ark::runtime::CapabilitySnapshot snapshot_;
 };
 
 class TestLuaHost final : private TestLuaHostBase, public ark::runtime::LuaScriptHost {
@@ -239,14 +241,32 @@ public:
         if (b.platform_bridge) provide_service(b.platform_bridge);
         if (b.net) provide_service(b.net);
         if (b.reflect_host) provide_service<ark::runtime::IReflectHostPort>(b.reflect_host);
-        set_flag("gameplay_camera_available", b.gameplay_camera_available);
-        set_flag("track_lanes_available", b.track_lanes_available);
-        set_flag("track_mesh_3d_available", b.track_mesh_3d_available.value_or(b.track_lanes_available));
+        provide_service(&snapshot_);
+        publish_gameplay(b.gameplay_camera_available, b.track_lanes_available,
+                         b.track_mesh_3d_available.value_or(b.track_lanes_available));
         if (b.manager) provide_service(b.manager);
         if (b.crash_guard) provide_service(b.crash_guard);
 
         using namespace ark::runtime::lua_bind;
         register_kernel_bindings(*this);
+    }
+
+    void publish_gameplay(bool camera, bool lanes, bool mesh, std::optional<bool> touches = {}) {
+        ark::runtime::CapabilityGraph graph;
+        auto& module = graph.modules.emplace_back();
+        module.module_id = "gameplay";
+        module.stage = ark::runtime::ModuleStage::RuntimeReady;
+        auto add = [&](std::string_view name, bool active) {
+            auto& fact = module.capability_statuses.emplace_back();
+            fact.capability = name;
+            fact.supported = true;
+            fact.active = active;
+        };
+        add("gameplay_camera", camera);
+        add("track_lanes", lanes);
+        add("track_mesh_3d", mesh);
+        add("track_touches", touches.value_or(lanes));
+        snapshot_.submit_modules(std::move(graph));
     }
 
     // A standalone manager needs the Lua host in its constructor.

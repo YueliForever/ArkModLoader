@@ -626,12 +626,22 @@ float StandaloneWorldExtension::compute_step_progress(WorldStepFormulaContext& c
 
 bool StandaloneWorldExtension::start_attempt(std::string_view map_id, std::string_view song_id,
                                              int32_t difficulty, std::string* error) {
-    if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return fail(error, "world launch requires offline sandbox");
-    if (!gameplay_ || !gameplay_->launch_song_ex || !gameplay_->is_isolation_inline_hooks_installed ||
-        !services_ || !services_->catalog_get_local_custom_song || !services_->storage_save ||
-        !gameplay_->is_isolation_inline_hooks_installed()) {
-        return fail(error, "world launch requires native gameplay and result isolation");
-    }
+    const auto can_launch = [&] {
+        if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return fail(error, "world launch requires offline sandbox");
+        if (!gameplay_ || !gameplay_->launch_song_ex || !gameplay_->is_isolation_inline_hooks_installed ||
+            !services_ || !services_->catalog_get_local_custom_song || !services_->storage_save ||
+            !gameplay_->is_isolation_inline_hooks_installed()) {
+            return fail(error, "world launch requires native gameplay and result isolation");
+        }
+        // Standalone embedders may omit the registry. When the host publishes
+        // readiness, the extension must also honor a withdrawal or degradation.
+        if (ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, registry_has_capability) &&
+            services_->registry_has_capability && !services_->registry_has_capability("world_play")) {
+            return fail(error, "world playback is unavailable on this host");
+        }
+        return true;
+    };
+    if (!can_launch()) return false;
     ArkLocalCustomSongInfo song{};
     const std::string song_str(song_id);
     if (!services_->catalog_get_local_custom_song(song_str.c_str(), &song) || !song.found ||
@@ -664,7 +674,16 @@ bool StandaloneWorldExtension::start_attempt(std::string_view map_id, std::strin
     ArkPlayLaunchOptions opts{};
     opts.game_mode = 0;
     char err_buf[256]{};
-    const bool launched = gameplay_->launch_song_ex(song_str.c_str(), difficulty, &opts, err_buf, sizeof(err_buf));
+    // Catalog and progress callbacks can change the live sandbox or provider
+    // state. A failed recheck follows the same reservation cleanup as a failed launch.
+    bool launched = false;
+    if (can_launch()) {
+        {
+            std::lock_guard lock(mutex_);
+            if (!attempt_ || attempt_->id != attempt_id) return fail(error, "world attempt was cancelled");
+        }
+        launched = gameplay_->launch_song_ex(song_str.c_str(), difficulty, &opts, err_buf, sizeof(err_buf));
+    }
     if (!launched && error && err_buf[0]) {
         *error = err_buf;
     }

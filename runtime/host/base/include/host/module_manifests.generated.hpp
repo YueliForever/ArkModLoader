@@ -58,6 +58,7 @@ inline constexpr std::array<std::string_view, 1> kIsolationCoreFacets = {"hook"}
 inline constexpr std::array<std::string_view, 1> kAnomalyPublicDeps = {"isolation"};
 inline constexpr std::array<std::string_view, 1> kAnomalyRequiresPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 2> kAnomalyCoreFacets = {"hook", "rtti"};
+inline constexpr std::array<std::string_view, 2> kRegistryDeclaredCapabilities = {"registry", "hooks"};
 inline constexpr std::array<std::string_view, 2> kRegistryProvidesPorts = {"IHookArbitrationPort", "IRegistryPort"};
 inline constexpr std::array<std::string_view, 1> kRegistryOptionalPorts = {"IRuntimeServicesRegistryPort"};
 inline constexpr std::array<std::string_view, 2> kRegistryCoreFacets = {"mod_bus", "network_mode"};
@@ -66,34 +67,39 @@ inline constexpr std::array<std::string_view, 7> kNotePipelineRequiredBindings =
 inline constexpr std::array<std::string_view, 1> kNotePipelineDeclaredCapabilities = {"note_render_transforms"};
 inline constexpr std::array<std::string_view, 1> kNotePipelineProvidesPorts = {"INotePipelinePort"};
 inline constexpr std::array<std::string_view, 2> kNotePipelineCoreFacets = {"hook", "rtti"};
+inline constexpr std::array<std::string_view, 2> kStorageCapSettingsInlineBindings = {"symbol:SettingsLayerTabContent::create", "symbol:SettingsLayerV2TextToggle::create"};
+inline constexpr std::array<CapabilityBindingSpec, 1> kStorageCapabilityBindings = {CapabilityBindingSpec{"settings_inline", std::span<const std::string_view>{detail::kStorageCapSettingsInlineBindings}}};
 inline constexpr std::array<std::string_view, 1> kStoragePrivateDeps = {"isolation"};
-inline constexpr std::array<std::string_view, 2> kStorageRequiredBindings = {"symbol:SettingsLayerTabContent::create", "symbol:SettingsLayerV2TextToggle::create"};
+inline constexpr std::array<std::string_view, 5> kStorageDeclaredCapabilities = {"settings", "storage", "history", "profile", "settings_inline"};
 inline constexpr std::array<std::string_view, 3> kStorageProvidesPorts = {"IHistoryPort", "IModStoragePort", "ISettingsPort"};
 inline constexpr std::array<std::string_view, 2> kStorageOptionalPorts = {"IRuntimeServicesRegistryPort", "ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kStorageCoreFacets = {"hook"};
+inline constexpr std::array<std::string_view, 2> kNetCapNetNativeObserveBindings = {"symbol:cocos2d::network::HttpClient::processResponse", "symbol:cocos2d::network::HttpClient::send"};
+inline constexpr std::array<std::string_view, 2> kNetCapNetNativeRouteBindings = {"symbol:cocos2d::network::HttpClient::processResponse", "symbol:cocos2d::network::HttpClient::send"};
+inline constexpr std::array<CapabilityBindingSpec, 2> kNetCapabilityBindings = {CapabilityBindingSpec{"net_native_observe", std::span<const std::string_view>{detail::kNetCapNetNativeObserveBindings}}, CapabilityBindingSpec{"net_native_route", std::span<const std::string_view>{detail::kNetCapNetNativeRouteBindings}}};
 inline constexpr std::array<std::string_view, 1> kNetDeps = {"storage"};
 inline constexpr std::array<std::string_view, 2> kNetPrivateDeps = {"isolation", "storage"};
-inline constexpr std::array<std::string_view, 2> kNetRequiredBindings = {"symbol:cocos2d::network::HttpClient::processResponse", "symbol:cocos2d::network::HttpClient::send"};
-inline constexpr std::array<std::string_view, 5> kNetDeclaredCapabilities = {"net_c_abi", "net_native_observe", "net_native_route", "net_observe", "net_route"};
+inline constexpr std::array<std::string_view, 6> kNetDeclaredCapabilities = {"net_c_abi", "net_community_mode", "net_native_observe", "net_native_route", "net_observe", "net_route"};
 inline constexpr std::array<std::string_view, 1> kNetRequiresPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kNetOptionalPorts = {"IRegistryPort"};
 inline constexpr std::array<std::string_view, 3> kNetCoreFacets = {"hook", "mod_bus", "network_mode"};
 inline constexpr std::array<std::string_view, 1> kUiBridgeDeps = {"registry"};
 inline constexpr std::array<std::string_view, 4> kUiBridgeRequiredBindings = {"symbol:Gfx::shader_set_float", "symbol:cocos2d::Director::getInstance", "symbol:cocos2d::Ref::release", "symbol:cocos2d::Ref::retain"};
-inline constexpr std::array<std::string_view, 4> kUiBridgeDeclaredCapabilities = {"csb_patcher", "node_ids", "ui_layout", "ui_tree"};
+inline constexpr std::array<std::string_view, 6> kUiBridgeDeclaredCapabilities = {"ui", "fx", "csb_patcher", "node_ids", "ui_layout", "ui_tree"};
 inline constexpr std::array<std::string_view, 3> kUiBridgeProvidesPorts = {"ITweenPort", "IUiBridgePort", "IUiTreePort"};
 inline constexpr std::array<std::string_view, 4> kUiBridgeCoreFacets = {"hook", "rtti", "vfs", "mod_bus"};
 inline constexpr std::array<std::string_view, 1> kDirectorTickDeps = {"ui_bridge"};
 inline constexpr std::array<std::string_view, 1> kDirectorTickRequiredBindings = {"rtti:N7cocos2d19DisplayLinkDirectorE"};
 inline constexpr std::array<std::string_view, 2> kDirectorTickCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 1> kIpcDeps = {"director_tick"};
+inline constexpr std::array<std::string_view, 1> kIpcDeclaredCapabilities = {"local_ipc"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeDeps = {"director_tick"};
 inline constexpr std::array<std::string_view, 3> kPlatformBridgeDeclaredCapabilities = {"platform_bridge", "platform_jni_bridge", "revisioned_asset_store"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeProvidesPorts = {"IPlatformInputPort"};
 inline constexpr std::array<std::string_view, 1> kPlatformBridgeCoreFacets = {"mod_bus"};
 inline constexpr std::array<std::string_view, 1> kSceneLifecyclePublicDeps = {"ui_bridge"};
 inline constexpr std::array<std::string_view, 29> kSceneLifecycleRequiredBindings = {"rtti:ChapterSelectScene", "rtti:CourseGameResultScene", "rtti:CourseSelectScene", "rtti:FinaleSongIntroLayer", "rtti:GameScene", "rtti:HiddenSongIntroLayer", "rtti:MainMenuScene", "rtti:MapScene", "rtti:MapSelectScene", "rtti:NormalGameResultScene", "rtti:PartnerSelectDialog", "rtti:PauseLayer", "rtti:SettingsLayerV2", "rtti:SongSelectScene", "rtti:StartScene", "rtti:StorySceneV2", "rtti:TopBar", "rtti:VNScene", "rtti:WorldGameResultScene", "symbol:Gfx::texture_cache_get", "symbol:StartScene::StartScene", "symbol:cocos2d::Director::getInstance", "symbol:cocos2d::Director::pushScene", "symbol:cocos2d::Director::replaceScene", "symbol:cocos2d::Ref::autorelease", "symbol:cocos2d::Ref::release", "symbol:cocos2d::Scene::Scene", "symbol:cocos2d::TextureCache::removeUnusedTextures", "symbol:operator new@plt"};
-inline constexpr std::array<std::string_view, 1> kSceneLifecycleDeclaredCapabilities = {"custom_scenes"};
+inline constexpr std::array<std::string_view, 2> kSceneLifecycleDeclaredCapabilities = {"scenes", "custom_scenes"};
 inline constexpr std::array<std::string_view, 2> kSceneLifecycleProvidesPorts = {"ISceneDelegateRegistryPort", "ISceneLifecyclePort"};
 inline constexpr std::array<std::string_view, 2> kSceneLifecycleRequiresPorts = {"ITweenPort", "IUiBridgePort"};
 inline constexpr std::array<std::string_view, 1> kSceneLifecycleOptionalPorts = {"IRuntimeServicesRegistryPort"};
@@ -126,13 +132,14 @@ inline constexpr std::array<std::string_view, 2> kAudioOptionalPorts = {"IRuntim
 inline constexpr std::array<std::string_view, 2> kAudioCoreFacets = {"hook", "vfs"};
 inline constexpr std::array<std::string_view, 2> kCatalogPublicDeps = {"note_pipeline", "storage"};
 inline constexpr std::array<std::string_view, 2> kCatalogPrivateDeps = {"isolation", "vfs"};
+inline constexpr std::array<std::string_view, 2> kCatalogDeclaredCapabilities = {"catalog", "aff"};
 inline constexpr std::array<std::string_view, 3> kCatalogProvidesPorts = {"ICatalogPort", "ICustomChartPort", "IParserExtensionPort"};
 inline constexpr std::array<std::string_view, 4> kCatalogOptionalPorts = {"IModStoragePort", "IRuntimeServicesRegistryPort", "ISandboxIsolationPort", "IVfsPort"};
 inline constexpr std::array<std::string_view, 1> kCatalogCoreFacets = {"vfs"};
 inline constexpr std::array<std::string_view, 2> kChartPipelinePublicDeps = {"catalog", "isolation"};
 inline constexpr std::array<std::string_view, 1> kChartPipelinePrivateDeps = {"note_pipeline"};
 inline constexpr std::array<std::string_view, 27> kChartPipelineRequiredBindings = {"symbol:ChartCompile::aff_parse", "symbol:ChartCompile::arc_material", "symbol:ChartCompile::arc_mesh_init", "symbol:ChartCompile::arctap_position", "symbol:ChartCompile::ast_destroy", "symbol:ChartCompile::authored_arctap_gate", "symbol:ChartCompile::camera_control_gate", "symbol:ChartCompile::chart_destroy", "symbol:ChartCompile::get_or_create_arc_group", "symbol:ChartCompile::logic_factory", "symbol:ChartCompile::note_pos_resolve", "symbol:ChartCompile::parse_ast", "symbol:ChartCompile::parse_group", "symbol:ChartCompile::parse_note", "symbol:ChartCompile::parse_statement", "symbol:ChartCompile::render_arctap_ctor", "symbol:ChartCompile::render_factory", "symbol:ChartCompile::scenecontrol_gate", "symbol:ChartCompile::string_split", "symbol:ChartCompile::timing_event_ctor", "symbol:ChartCompile::timing_event_init", "symbol:ChartCompile::timing_vec_push", "symbol:ChartCompile::token_expect", "symbol:ChartCompile::token_read_float", "symbol:ChartCompile::token_read_ident", "symbol:ChartCompile::token_read_int", "symbol:cocos2d::Ref::autorelease"};
-inline constexpr std::array<std::string_view, 1> kChartPipelineDeclaredCapabilities = {"chart_pipeline"};
+inline constexpr std::array<std::string_view, 4> kChartPipelineDeclaredCapabilities = {"chart_pipeline", "chart_ast_parse", "chart_logic_stage", "chart_render_stage"};
 inline constexpr std::array<std::string_view, 1> kChartPipelineProvidesPorts = {"IChartPipelinePort"};
 inline constexpr std::array<std::string_view, 1> kChartPipelineRequiresPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 2> kChartPipelineOptionalPorts = {"INotePipelinePort", "IParserExtensionPort"};
@@ -194,7 +201,7 @@ inline constexpr std::array<std::string_view, 2> kInputPipelineCoreFacets = {"ho
 inline constexpr std::array<std::string_view, 2> kSongSelectPublicDeps = {"catalog", "storage"};
 inline constexpr std::array<std::string_view, 4> kSongSelectPrivateDeps = {"gameplay", "isolation", "registry", "ui_bridge"};
 inline constexpr std::array<std::string_view, 5> kSongSelectRequiredBindings = {"rtti:PackListLayer", "rtti:SelectedSongLayer", "rtti:SongListLayer", "rtti:SongSelectScene", "symbol:SongDatabase::getSongById"};
-inline constexpr std::array<std::string_view, 1> kSongSelectDeclaredCapabilities = {"song_select"};
+inline constexpr std::array<std::string_view, 2> kSongSelectDeclaredCapabilities = {"song_select", "results"};
 inline constexpr std::array<std::string_view, 2> kSongSelectProvidesPorts = {"IGameplayLaunchSourcePort", "ISongSelectPort"};
 inline constexpr std::array<std::string_view, 1> kSongSelectRequiresPorts = {"ICatalogPort"};
 inline constexpr std::array<std::string_view, 6> kSongSelectOptionalPorts = {"IUiBridgePort", "IGameplayPort", "IHistoryPort", "IHookArbitrationPort", "IParserExtensionPort", "ISandboxIsolationPort"};
@@ -282,7 +289,7 @@ inline constexpr ModuleManifest kRegistry = {
     /* public_depends */ std::span<const std::string_view>{},
     /* private_depends */ std::span<const std::string_view>{},
     /* required_binding_keys */ std::span<const std::string_view>{},
-    /* declared_capabilities */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kRegistryDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{detail::kRegistryProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{detail::kRegistryOptionalPorts},
@@ -317,14 +324,14 @@ inline constexpr ModuleManifest kStorage = {
     /* depends_on */ std::span<const std::string_view>{},
     /* public_depends */ std::span<const std::string_view>{},
     /* private_depends */ std::span<const std::string_view>{detail::kStoragePrivateDeps},
-    /* required_binding_keys */ std::span<const std::string_view>{detail::kStorageRequiredBindings},
-    /* declared_capabilities */ std::span<const std::string_view>{},
+    /* required_binding_keys */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kStorageDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{detail::kStorageProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{detail::kStorageOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kStorageCoreFacets},
     /* boot_phase */ 0u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kStorageCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kNet = {
@@ -335,14 +342,14 @@ inline constexpr ModuleManifest kNet = {
     /* depends_on */ std::span<const std::string_view>{detail::kNetDeps},
     /* public_depends */ std::span<const std::string_view>{},
     /* private_depends */ std::span<const std::string_view>{detail::kNetPrivateDeps},
-    /* required_binding_keys */ std::span<const std::string_view>{detail::kNetRequiredBindings},
+    /* required_binding_keys */ std::span<const std::string_view>{},
     /* declared_capabilities */ std::span<const std::string_view>{detail::kNetDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{},
     /* requires_ports */ std::span<const std::string_view>{detail::kNetRequiresPorts},
     /* optional_ports */ std::span<const std::string_view>{detail::kNetOptionalPorts},
     /* core_facets */ std::span<const std::string_view>{detail::kNetCoreFacets},
     /* boot_phase */ 1u,
-    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{},
+    /* capability_binding_keys */ std::span<const CapabilityBindingSpec>{detail::kNetCapabilityBindings},
 };
 
 inline constexpr ModuleManifest kUiBridge = {
@@ -390,7 +397,7 @@ inline constexpr ModuleManifest kIpc = {
     /* public_depends */ std::span<const std::string_view>{},
     /* private_depends */ std::span<const std::string_view>{},
     /* required_binding_keys */ std::span<const std::string_view>{},
-    /* declared_capabilities */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kIpcDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{},
@@ -516,7 +523,7 @@ inline constexpr ModuleManifest kCatalog = {
     /* public_depends */ std::span<const std::string_view>{detail::kCatalogPublicDeps},
     /* private_depends */ std::span<const std::string_view>{detail::kCatalogPrivateDeps},
     /* required_binding_keys */ std::span<const std::string_view>{},
-    /* declared_capabilities */ std::span<const std::string_view>{},
+    /* declared_capabilities */ std::span<const std::string_view>{detail::kCatalogDeclaredCapabilities},
     /* provides_ports */ std::span<const std::string_view>{detail::kCatalogProvidesPorts},
     /* requires_ports */ std::span<const std::string_view>{},
     /* optional_ports */ std::span<const std::string_view>{detail::kCatalogOptionalPorts},
