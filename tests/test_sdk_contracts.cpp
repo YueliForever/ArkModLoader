@@ -84,7 +84,7 @@
 #include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 #include "registry_service/registry_service.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "sandbox_service/isolation_port.hpp"
@@ -2141,6 +2141,34 @@ void test_c_abi_v2_convergence_and_cpp_sdk() {
     fs::remove_all(tmp, ec);
 }
 
+void test_domain_api_withdrawal_preserves_replacement() {
+    core::ModBus bus;
+    runtime::LiveCatalogService first;
+    runtime::LiveCatalogService replacement;
+    ARK_CHECK(first.export_to_mod_bus(bus));
+    ARK_CHECK(replacement.export_to_mod_bus(bus));
+    ArkModApiExport before{}, after{};
+    ARK_CHECK(bus.import_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                    ARK_LIVE_CATALOG_API_VERSION, &before));
+    first.uninstall();
+    ARK_CHECK(bus.import_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                    ARK_LIVE_CATALOG_API_VERSION, &after));
+    ARK_CHECK(before.api_table == after.api_table);
+    replacement.uninstall();
+    ARK_CHECK(!bus.import_native_api(ARK_LIVE_CATALOG_API_MOD_ID, ARK_LIVE_CATALOG_API_NAME,
+                                     ARK_LIVE_CATALOG_API_VERSION, &after));
+
+    runtime::PlatformBridgeService platform({}, {});
+    ARK_CHECK(platform.export_to_mod_bus(bus));
+    ARK_CHECK(bus.import_native_api(ARK_PLATFORM_BRIDGE_API_MOD_ID, ARK_PLATFORM_BRIDGE_API_NAME,
+                                    ARK_PLATFORM_BRIDGE_API_VERSION, &before));
+    platform.shutdown();
+    ARK_CHECK(!bus.import_native_api(ARK_PLATFORM_BRIDGE_API_MOD_ID, ARK_PLATFORM_BRIDGE_API_NAME,
+                                     ARK_PLATFORM_BRIDGE_API_VERSION, &after));
+    ARK_CHECK(!platform.export_to_mod_bus(bus));
+}
+
+ARK_REGISTER_TEST(sdk_contracts, test_domain_api_withdrawal_preserves_replacement);
 ARK_REGISTER_TEST(sdk_contracts, test_lean_core_and_modbus_c_abi);
 ARK_REGISTER_TEST(sdk_contracts, test_declarative_bindings_and_module_self_registration);
 ARK_REGISTER_TEST(sdk_contracts, test_c_abi_v1_freeze_and_layout_locks);

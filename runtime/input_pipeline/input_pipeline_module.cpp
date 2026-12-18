@@ -59,7 +59,11 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (input_pipeline_) input_pipeline_->uninstall();
+        if (auto* gp = deps().gameplay) gp->bind_input_delegate(nullptr);
+        if (input_pipeline_) {
+            input_pipeline_->set_high_risk_edit_callback({});
+            input_pipeline_->uninstall();
+        }
     }
 
     std::vector<std::string> provided_capabilities() const override {

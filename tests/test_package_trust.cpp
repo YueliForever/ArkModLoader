@@ -85,7 +85,7 @@
 #include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 #include "registry_service/registry_service.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "sandbox_service/isolation_port.hpp"
@@ -675,8 +675,8 @@ void test_amod_hot_reload_revocation_and_repository_index() {
 
         LuaScriptHost lua;
         lua_bind::register_root(lua);
+        lua.provide_service(&mgr);
         lua_bind::register_manager(lua);
-        lua.set_manager_bindings(&mgr, nullptr);
         std::string lerr;
         const std::string escaped_path = lua_amod.generic_string();
         ARK_CHECK(lua.execute_script(

@@ -70,5 +70,9 @@ inline bool export_api(core::ModBus& bus, const ArkPlatformBridgeAPI& table) {
                                  ARK_PLATFORM_BRIDGE_API_VERSION, &table, sizeof(table));
 }
 
+inline void unexport_api(core::ModBus& bus, const ArkPlatformBridgeAPI& table) {
+    (void)bus.unexport_native_api(ARK_PLATFORM_BRIDGE_API_MOD_ID, ARK_PLATFORM_BRIDGE_API_NAME, {}, &table);
+}
+
 
 } // namespace ark::runtime::idl

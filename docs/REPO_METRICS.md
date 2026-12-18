@@ -7,7 +7,7 @@
 
 | Metric | Value | Source of Truth |
 | :--- | :---: | :--- |
-| Runtime single-source targets | **37** (6 infra, 28 kernel, 0 in-process ext, 3 composition) | `runtime/**/module.yaml` |
+| Runtime single-source targets | **68** (6 infra, 28 kernel, 0 in-process ext, 34 composition) | `runtime/**/module.yaml` |
 | Runtime kernel modules | **28** (0 in-process extensions) | `runtime/**/module.yaml` |
 | Declared narrow service ports | **31** | `runtime/**/module.yaml` |
 | Standalone C-ABI first-party extensions | **8** | `extensions/*/mod.json` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **276** across **23** suites
+- **Per-test CTest registrations**: **282** across **23** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **36**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -55,15 +55,15 @@
 | `configuration` | 5 |
 | `core_hooks` | 15 |
 | `extensions` | 10 |
-| `gameplay_charts` | 13 |
+| `gameplay_charts` | 16 |
 | `hook_contracts` | 3 |
 | `mod_isolation` | 21 |
 | `mods_sandbox` | 31 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `runtime_contracts` | 25 |
+| `runtime_contracts` | 27 |
 | `sdk_audit` | 8 |
-| `sdk_contracts` | 10 |
+| `sdk_contracts` | 11 |
 | `ui_ipc` | 13 |
 | `wasm_host` | 4 |
 | `webview` | 7 |

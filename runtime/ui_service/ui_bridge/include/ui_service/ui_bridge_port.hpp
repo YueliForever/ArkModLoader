@@ -128,6 +128,7 @@ public:
 
     [[nodiscard]] virtual bool is_valid(ArkNodeHandle h) const = 0;
     [[nodiscard]] virtual void* owner_scene_of(ArkNodeHandle h) const = 0;
+    [[nodiscard]] virtual bool is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const = 0;
     [[nodiscard]] virtual void* raw_node_of(ArkNodeHandle h) const = 0;
     virtual ArkNodeHandle register_scene_root(void* scene_ptr, std::string_view scene_name) = 0;
     virtual ArkNodeHandle wrap_borrowed_node(void* native_ptr, void* owner_scene) = 0;

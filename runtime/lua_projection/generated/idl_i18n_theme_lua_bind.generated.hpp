@@ -3,7 +3,7 @@
 
 static int lua_i18n_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -14,7 +14,7 @@ static int lua_i18n_is_ready(lua_State* L) {
 
 static int lua_i18n_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         const auto value = decltype(service->status()){};
         lua_createtable(L, 0, 9);
@@ -64,7 +64,7 @@ static int lua_i18n_status(lua_State* L) {
 static int lua_i18n_set_locale(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         return 0;
     }
@@ -74,7 +74,7 @@ static int lua_i18n_set_locale(lua_State* L) {
 
 static int lua_i18n_get_locale(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushstring(L, "*");
         return 1;
@@ -91,7 +91,7 @@ static int lua_i18n_set(lua_State* L) {
     const auto arg5 = static_cast<int32_t>(luaL_optinteger(L, 4, 0));
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -104,7 +104,7 @@ static int lua_i18n_load_table(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 2, "*");
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -120,7 +120,7 @@ static int lua_i18n_load_mo(lua_State* L) {
     const auto arg4 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -134,7 +134,7 @@ static int lua_i18n_remove(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 2, "");
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -146,7 +146,7 @@ static int lua_i18n_remove(lua_State* L) {
 static int lua_i18n_clear(lua_State* L) {
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -158,7 +158,7 @@ static int lua_i18n_clear(lua_State* L) {
 static int lua_i18n_lookup(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         if (lua_gettop(L) >= 2) lua_pushvalue(L, 2);
         else lua_pushnil(L);
@@ -176,7 +176,7 @@ static int lua_i18n_lookup(lua_State* L) {
 
 static int lua_i18n_recent_keys(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -196,7 +196,7 @@ static int lua_theme_register_font(lua_State* L) {
     const auto arg4 = static_cast<int32_t>(luaL_optinteger(L, 3, 250));
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -208,7 +208,7 @@ static int lua_theme_register_font(lua_State* L) {
 static int lua_theme_register(lua_State* L) {
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -221,7 +221,7 @@ static int lua_theme_unregister(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -233,7 +233,7 @@ static int lua_theme_unregister(lua_State* L) {
 static int lua_theme_activate(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -244,7 +244,7 @@ static int lua_theme_activate(lua_State* L) {
 
 static int lua_theme_deactivate(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -255,7 +255,7 @@ static int lua_theme_deactivate(lua_State* L) {
 
 static int lua_theme_get_active(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -267,7 +267,7 @@ static int lua_theme_get_active(lua_State* L) {
 
 static int lua_theme_list(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -296,7 +296,7 @@ static int lua_theme_bind_song(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 2);
     const auto arg1 = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -309,7 +309,7 @@ static int lua_theme_unbind_song(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<I18nThemeService>() : nullptr;
+    auto* service = i18n_theme_ports(host).i18n_theme_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

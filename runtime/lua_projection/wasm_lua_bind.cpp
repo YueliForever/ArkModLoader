@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <array>
 
+#include "generated/wasm_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 namespace {
 
@@ -26,7 +28,7 @@ int lua_wasm_call(lua_State* L) {
     }
 
     auto* host = get_host(L);
-    auto* wasm = host ? host->service<WasmHostService>() : nullptr;
+    auto* wasm = wasm_ports(host).wasm_host_service;
     uint32_t result = 0;
     bool trapped = false;
     std::string error = "WebAssembly host unavailable";
@@ -49,6 +51,7 @@ int lua_wasm_call(lua_State* L) {
 namespace lua_bind {
 
 void register_wasm(ILuaBindingRegistrar& reg) {
+    bind_wasm_ports(reg);
     idl_register_wasm(reg);
 }
 

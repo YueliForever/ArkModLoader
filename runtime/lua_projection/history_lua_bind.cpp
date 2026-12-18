@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "generated/history_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 namespace {
@@ -34,7 +36,7 @@ const char* native_clear_type_to_lamp_name(int32_t clear_type, int32_t score) no
 
 int lua_history_list_native_bests(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* iso = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* iso = history_ports(host).sandbox_isolation;
     if (!iso) {
         lua_newtable(L);
         return 1;
@@ -77,8 +79,8 @@ int lua_history_list_native_bests(lua_State* L) {
 
 int lua_history_migrate_custom_st3_to_offline(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* iso = host ? host->service<ISandboxIsolationPort>() : nullptr;
-    auto* hist = host ? host->service<HistoryService>() : nullptr;
+    auto* iso = history_ports(host).sandbox_isolation;
+    auto* hist = history_ports(host).history_service;
 
     bool dry_run = false;
     bool purge_st3 = false;
@@ -209,15 +211,13 @@ int lua_history_migrate_custom_st3_to_offline(lua_State* L) {
 
 namespace lua_bind {
 
-void push_completed_run_table(lua_State* L, const CompletedRunRecord& r) {
-    encode_completed_run(L, r);
-}
-
 void register_history(ILuaBindingRegistrar& reg) {
+    bind_history_ports(reg);
     idl_register_history(reg);
 }
 
 void register_profile(ILuaBindingRegistrar& reg) {
+    bind_history_ports(reg);
     idl_register_profile(reg);
 }
 

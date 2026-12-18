@@ -106,9 +106,8 @@ public:
     }
 
     void shutdown() override {
-        if (auto* rs = deps().runtime_services_registry) {
-            rs->register_settings_ui_ops({});
-        }
+        if (auto* rs = deps().runtime_services_registry) rs->withdraw(this);
+        if (auto* gp = deps().gameplay) gp->set_blank_sandbox_state_callback({});
         subs_.clear();
         close_timeline();
         if (native_menu_) native_menu_->uninstall();

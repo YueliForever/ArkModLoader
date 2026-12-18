@@ -57,7 +57,7 @@ int lua_input_pipeline_register_dynamic_area(lua_State* L);
 
 static int lua_input_pipeline_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -68,7 +68,7 @@ static int lua_input_pipeline_is_ready(lua_State* L) {
 
 static int lua_input_pipeline_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_createtable(L, 0, 1);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -107,7 +107,7 @@ static int lua_input_pipeline_set_arctap_horizontal_span(lua_State* L) {
     const auto arg3 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const auto arg4 = static_cast<float>(luaL_checknumber(L, 2));
     const auto arg5 = static_cast<float>(luaL_checknumber(L, 3));
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -121,7 +121,7 @@ static int lua_input_pipeline_set_arctap_horizontal_span(lua_State* L) {
 static int lua_input_pipeline_on_touch_move(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -138,7 +138,7 @@ static int lua_input_pipeline_on_touch_move(lua_State* L) {
 
 static int lua_input_pipeline_get_active_fingers(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -155,7 +155,7 @@ static int lua_input_pipeline_get_active_fingers(lua_State* L) {
 static int lua_input_pipeline_on_continuous_tick(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -174,7 +174,7 @@ static int lua_input_pipeline_set_autoplay(lua_State* L) {
     const auto arg2 = lua_toboolean(L, 1) != 0;
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -192,7 +192,7 @@ static int lua_input_pipeline_set_timing_windows(lua_State* L) {
     arg2.far_ms = lua_bind::integer_field<int32_t>(L, 1, "far_ms").value_or(100);
     arg2.lost_ms = lua_bind::integer_field<int32_t>(L, 1, "lost_ms").value_or(120);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -204,7 +204,7 @@ static int lua_input_pipeline_set_timing_windows(lua_State* L) {
 
 static int lua_input_pipeline_clear_timing_windows(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -217,7 +217,7 @@ static int lua_input_pipeline_clear_timing_windows(lua_State* L) {
 static int lua_input_pipeline_unregister(lua_State* L) {
     const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -245,7 +245,7 @@ static int lua_input_pipeline_set_game_input_blocked(lua_State* L) {
         lua_pop(L, 1);
     }
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AdvancedInputService>() : nullptr;
+    auto* service = input_pipeline_ports(host).advanced_input_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -257,7 +257,7 @@ static int lua_input_pipeline_set_game_input_blocked(lua_State* L) {
 
 static int lua_input_pipeline_is_game_input_blocked(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = input_pipeline_ports(host).touch_router;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

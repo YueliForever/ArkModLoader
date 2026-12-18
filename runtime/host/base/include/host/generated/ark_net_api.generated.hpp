@@ -42,8 +42,8 @@ inline bool export_api(core::ModBus& bus, const ArkNetAPI& table) {
                                  ARK_NET_API_VERSION, &table, sizeof(table));
 }
 
-inline void unexport_api(core::ModBus& bus, const ArkNetAPI&) {
-    (void)bus.unexport_native_api(ARK_NET_API_MOD_ID, ARK_NET_API_NAME);
+inline void unexport_api(core::ModBus& bus, const ArkNetAPI& table) {
+    (void)bus.unexport_native_api(ARK_NET_API_MOD_ID, ARK_NET_API_NAME, {}, &table);
 }
 
 

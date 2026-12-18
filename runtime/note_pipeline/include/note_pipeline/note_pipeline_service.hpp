@@ -71,6 +71,7 @@ public:
                                  LongNoteContinuationHandler continuation_cb,
                                  core::ILogger* logger = nullptr) override;
     void uninstall_long_note_hooks();
+    void clear_long_note_continuation() noexcept override { long_note_continuation_ = {}; }
     [[nodiscard]] bool long_note_hooks_installed() const noexcept override { return long_note_hooks_installed_; }
     void handle_native_long_note_update(StockNoteKind kind, void* logic_note, int32_t time_ms, float floor_pos,
                                         void (*orig)(void*, int32_t, float));

@@ -17,6 +17,8 @@
 #include <string>
 #include <string_view>
 
+#include "generated/webview_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::caller_mod_id;
@@ -88,7 +90,7 @@ int lua_webview_reply_closure_call(lua_State* L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    auto* svc = st->host->service<IWebViewPort>();
+    auto* svc = webview_ports(st->host).web_view;
     if (!svc) {
         lua_pushboolean(L, 0);
         return 1;
@@ -144,7 +146,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 0)) return 2;
 
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     if (!svc) {
         lua_pushnil(L);
         lua_pushliteral(L, "webview service unavailable");
@@ -156,7 +158,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     WebViewOpenSpec spec;
     spec.owner_mod_id = mod_id.empty() ? "unknown" : mod_id;
     spec.mod_root_dir = host->mod_script_root(spec.owner_mod_id);
-    if (auto* storage = host->service<IModStoragePort>()) {
+    if (auto* storage = webview_ports(host).mod_storage) {
         spec.mod_files_root = storage->mod_files_root(spec.owner_mod_id);
     }
     if (spec.owner_mod_id == "ark.mod_manager") {
@@ -211,7 +213,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
 
     /* Optional host Cocos Scene allocation for Scene / HybridScene modes */
     if (spec.mode == WebViewMode::Scene || spec.mode == WebViewMode::HybridScene) {
-        if (auto* scenes = host->service<ISceneLifecyclePort>()) {
+        if (auto* scenes = webview_ports(host).scene_lifecycle) {
             const std::string sid = spec.scene_id.empty()
                                         ? (spec.owner_mod_id + ":webview_scene")
                                         : spec.scene_id;
@@ -298,7 +300,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
                 });
 
             if (has_sync_result && !replied->exchange(true, std::memory_order_acq_rel)) {
-                if (auto* wv = host->service<IWebViewPort>()) {
+                if (auto* wv = webview_ports(host).web_view) {
                     std::string err;
                     if (!wv->reply(h, req_id, sync_ok, sync_json, &err) && sync_ok) {
                         std::string err_json;
@@ -308,7 +310,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
                     }
                 }
             } else if (!callback_finished && !replied->exchange(true, std::memory_order_acq_rel)) {
-                if (auto* wv = host->service<IWebViewPort>()) {
+                if (auto* wv = webview_ports(host).web_view) {
                     (void)wv->reply(h, req_id, false, "\"Lua on_invoke handler failed\"");
                 }
             }
@@ -365,14 +367,14 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
 
 int lua_webview_is_available(lua_State* L) {
     auto* host = get_host(L);
-    auto* svc = host ? host->service<IWebViewPort>() : nullptr;
+    auto* svc = webview_ports(host).web_view;
     lua_pushboolean(L, (svc && svc->is_backend_available()) ? 1 : 0);
     return 1;
 }
 
 int lua_webview_status(lua_State* L) {
     auto* host = get_host(L);
-    auto* svc = host ? host->service<IWebViewPort>() : nullptr;
+    auto* svc = webview_ports(host).web_view;
     const WebViewStatus st = svc ? svc->status() : WebViewStatus{};
     lua_createtable(L, 0, 5);
     lua_pushboolean(L, st.backend_available ? 1 : 0);
@@ -401,8 +403,8 @@ int lua_webview_open_settings(lua_State* L) {
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 0)) return 2;
 
-    auto* webview = host->service<IWebViewPort>();
-    auto* settings = host->service<ISettingsPort>();
+    auto* webview = webview_ports(host).web_view;
+    auto* settings = webview_ports(host).settings;
     if (!webview || !settings) {
         lua_pushnil(L);
         lua_pushliteral(L, "webview or settings service unavailable");
@@ -449,7 +451,7 @@ int lua_webview_open_settings(lua_State* L) {
         }
         lua_pop(L, 1);
     }
-    if (auto* pb = host->service<PlatformBridgeService>()) {
+    if (auto* pb = webview_ports(host).platform_bridge_service) {
         opts.file_picker = [pb](const std::string& mime, std::function<void(bool, const std::string&)> done) {
             (void)pb->pick_file("__ark.settings_web", mime.empty() ? "*/*" : mime,
                                 [cb = std::move(done)](uint64_t, bool ok, const std::string& path, const std::string&) {
@@ -457,7 +459,7 @@ int lua_webview_open_settings(lua_State* L) {
                                 });
         };
     }
-    if (auto* inj = host->service<SettingsUiInjector>()) {
+    if (auto* inj = webview_ports(host).settings_ui_injector) {
         opts.localize_text = [inj](std::string_view s) { return inj->localize_text(s); };
     }
 
@@ -475,7 +477,7 @@ int lua_webview_close(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const char* reason = luaL_optstring(L, 2, "closed");
     if (!svc || !can_control_handle(*svc, mod_id, handle)) {
@@ -490,7 +492,7 @@ int lua_webview_post_message(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const std::string_view event_name = lua_bind::arg_sv(L, 2);
     if (!svc || !can_control_handle(*svc, mod_id, handle)) {
@@ -516,7 +518,7 @@ int lua_webview_reply(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const uint64_t req_id = static_cast<uint64_t>(luaL_checkinteger(L, 2));
     const bool ok_flag = lua_toboolean(L, 3) != 0;
@@ -551,7 +553,7 @@ int lua_webview_set_visible(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const bool visible = lua_toboolean(L, 2) != 0;
     if (!svc || !can_control_handle(*svc, mod_id, handle)) {
@@ -566,7 +568,7 @@ int lua_webview_reload(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 1)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     if (!svc || !can_control_handle(*svc, mod_id, handle)) {
         lua_pushboolean(L, 0);
@@ -578,7 +580,7 @@ int lua_webview_reload(lua_State* L) {
 
 int lua_webview_is_open(lua_State* L) {
     auto* host = get_host(L);
-    auto* svc = host ? host->service<IWebViewPort>() : nullptr;
+    auto* svc = webview_ports(host).web_view;
     const uint64_t handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     lua_pushboolean(L, (svc && svc->is_open(handle)) ? 1 : 0);
     return 1;
@@ -588,7 +590,7 @@ int lua_webview_close_all(lua_State* L) {
     auto* host = get_host(L);
     const std::string mod_id = caller_mod_id(L);
     if (!check_platform_ui_cap(L, host, mod_id, 0)) return 2;
-    auto* svc = host->service<IWebViewPort>();
+    auto* svc = webview_ports(host).web_view;
     const char* reason = luaL_optstring(L, 1, "mod_closed");
     const size_t closed = svc ? svc->close_all_for_mod(mod_id, reason ? reason : "mod_closed") : 0u;
     lua_pushinteger(L, static_cast<lua_Integer>(closed));
@@ -600,6 +602,7 @@ int lua_webview_close_all(lua_State* L) {
 namespace lua_bind {
 
 void register_webview(ILuaBindingRegistrar& reg) {
+    bind_webview_ports(reg);
     idl_register_webview(reg);
 }
 

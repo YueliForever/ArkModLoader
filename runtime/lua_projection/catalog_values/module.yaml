@@ -1,0 +1,9 @@
+schema_version: 1
+id: lua_catalog_values
+kind: library
+layer: composition
+domain_tier: composition
+cmake_target: ark_lua_catalog_values
+includes: [runtime/lua_projection/catalog_values/include]
+sources: [runtime/lua_projection/catalog_values/catalog_values.cpp]
+depends: [catalog, script_host]

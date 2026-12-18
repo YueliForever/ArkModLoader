@@ -103,11 +103,14 @@ bool ModBus::import_native_api(std::string_view owner_mod_id,
 
 bool ModBus::unexport_native_api(std::string_view owner_mod_id,
                                  std::string_view api_name,
-                                 std::string_view requester_mod_id) {
+                                 std::string_view requester_mod_id,
+                                 const void* expected_table) {
     if (owner_mod_id.empty() || api_name.empty()) return false;
     std::lock_guard lock(mutex_);
     const auto it = native_apis_.find(make_api_key(owner_mod_id, api_name));
     if (it == native_apis_.end() || !it->second) return false;
+    // An older module generation must not withdraw a replacement's table.
+    if (expected_table && it->second->api_table != expected_table) return false;
     if (!requester_mod_id.empty() &&
         it->second->registrant_mod_id != requester_mod_id &&
         it->second->owner_mod_id != requester_mod_id) {

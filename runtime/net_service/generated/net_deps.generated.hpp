@@ -13,8 +13,8 @@
 namespace ark::runtime {
 
 struct NetDeps {
-    IRegistryPort* registry = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
+    IRegistryPort* registry = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     core::IModBusFacet* mod_bus_facet = nullptr;
     core::INetworkModeFacet* network_mode_facet = nullptr;
@@ -28,8 +28,8 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
-        deps_.registry = &services.require<IRegistryPort>();
         deps_.sandbox_isolation = &services.require<ISandboxIsolationPort>();
+        deps_.registry = services.get<IRegistryPort>();
         deps_.hook_facet = facets.hook;
         deps_.mod_bus_facet = facets.mod_bus;
         deps_.network_mode_facet = facets.network_mode;

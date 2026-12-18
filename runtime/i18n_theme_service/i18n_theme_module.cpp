@@ -63,6 +63,7 @@ public:
     void shutdown() override {
         subs_.clear();
         if (i18n_theme_) {
+            i18n_theme_->set_asset_reader({});
             i18n_theme_->set_texture_cache_invalidator({});
             i18n_theme_->uninstall();
         }

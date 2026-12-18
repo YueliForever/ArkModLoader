@@ -28,7 +28,6 @@ struct GameplayCAbiBridgeConfig {
     INotePipelinePort* note_pipeline = nullptr;
     IUiBridgePort* cocos_bridge = nullptr;
     ISandboxIsolationPort* isolator = nullptr;
-    IGameplayLaunchSourcePort* launch_source = nullptr;
     bool geometry_enabled = false;
     bool camera_enabled = true;
     bool track_lanes_enabled = true;
@@ -78,6 +77,7 @@ private:
     };
 
     void init_tables();
+    [[nodiscard]] IGameplayLaunchSourcePort* launch_source() const noexcept;
 
     GameplayCAbiBridgeConfig cfg_;
     core::ModBus* bus_ = nullptr;

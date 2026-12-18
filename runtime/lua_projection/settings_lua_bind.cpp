@@ -1,13 +1,14 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
-#include "platform_bridge/platform_bridge_service.hpp"
 #include "storage_service/settings_port.hpp"
 #include "ui_service/native_menu_service.hpp"
 #include "ui_service/settings_ui_injector.hpp"
 
 #include <string>
 #include <string_view>
+
+#include "generated/settings_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -68,8 +69,8 @@ ConfigOpenState get_config_open_state_lua(SettingsUiInjector& inj) {
 
 bool enable_native_page_injection_lua(NativeMenuService& menu, LuaScriptHost* host, bool enable) {
     const bool ok = menu.enable_native_settings_pages(enable);
-    if (ok && host && host->service<SettingsUiInjector>() && menu.status().native_settings_hooked) {
-        host->service<SettingsUiInjector>()->set_native_settings_button_enabled(!enable);
+    if (ok && host && settings_ports(host).settings_ui_injector && menu.status().native_settings_hooked) {
+        settings_ports(host).settings_ui_injector->set_native_settings_button_enabled(!enable);
     }
     return ok;
 }
@@ -78,7 +79,7 @@ bool enable_native_page_injection_lua(NativeMenuService& menu, LuaScriptHost* ho
 
 int lua_settings_update_item(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* svc = host ? host->service<ISettingsPort>() : nullptr;
+    auto* svc = settings_ports(host).settings;
     if (!svc || !lua_istable(L, 1)) { lua_pushboolean(L, 0); return 1; }
     SettingItemSpec spec;
     spec.target = SettingTarget::ModConfig;
@@ -121,25 +122,8 @@ int lua_settings_update_item(lua_State* L) {
 namespace lua_bind {
 
 void register_settings(ILuaBindingRegistrar& reg) {
+    bind_settings_ports(reg);
     idl_register_settings(reg);
-    if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
-        auto* inj = host->service<SettingsUiInjector>();
-        auto* pb = host->service<PlatformBridgeService>();
-        if (inj && pb) {
-            if (!inj->has_text_input_handler()) {
-                inj->set_text_input_handler([pb](const std::string& t, const std::string& h, const std::string& cur, auto done) {
-                    (void)pb->show_text_input("__ark.settings_ui", t, h, cur, "OK", "Cancel",
-                        [cb = std::move(done)](uint64_t, bool ok, const std::string& v) { if (cb) cb(ok, v); });
-                });
-            }
-            if (!inj->has_file_pick_handler()) {
-                inj->set_file_pick_handler([pb](const std::string& m, auto done) {
-                    (void)pb->pick_file("__ark.settings_ui", m.empty() ? "*/*" : m,
-                        [cb = std::move(done)](uint64_t, bool ok, const std::string& p, const std::string&) { if (cb) cb(ok, p); });
-                });
-            }
-        }
-    }
 }
 
 } // namespace lua_bind

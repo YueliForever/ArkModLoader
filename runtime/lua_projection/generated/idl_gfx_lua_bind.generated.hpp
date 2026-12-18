@@ -27,7 +27,7 @@ int lua_gfx_play_video(lua_State* L);
 
 static int lua_gfx_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -38,7 +38,7 @@ static int lua_gfx_is_ready(lua_State* L) {
 
 static int lua_gfx_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         const auto value = decltype(service->status()){};
         lua_createtable(L, 0, 7);
@@ -81,7 +81,7 @@ static int lua_gfx_compile_shader(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -94,7 +94,7 @@ static int lua_gfx_compile_shader_file(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -107,7 +107,7 @@ static int lua_gfx_apply_node_shader(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -119,7 +119,7 @@ static int lua_gfx_apply_node_shader(lua_State* L) {
 static int lua_gfx_apply_screen_shader(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -130,7 +130,7 @@ static int lua_gfx_apply_screen_shader(lua_State* L) {
 
 static int lua_gfx_clear_screen_shader(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -143,7 +143,7 @@ static int lua_gfx_set_shader_float(lua_State* L) {
     const auto arg4 = luaL_checkstring(L, 2);
     const auto arg5 = static_cast<float>(luaL_checknumber(L, 3));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -159,7 +159,7 @@ static int lua_gfx_set_shader_vec2(lua_State* L) {
     const auto arg5 = static_cast<float>(luaL_checknumber(L, 3));
     const auto arg6 = static_cast<float>(luaL_checknumber(L, 4));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -177,7 +177,7 @@ static int lua_gfx_set_shader_vec4(lua_State* L) {
     const auto arg7 = static_cast<float>(luaL_checknumber(L, 5));
     const auto arg8 = static_cast<float>(luaL_checknumber(L, 6));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -192,7 +192,7 @@ static int lua_gfx_set_shader_texture(lua_State* L) {
     const auto arg4 = luaL_checkstring(L, 2);
     const auto arg5 = luaL_checkstring(L, 3);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -206,7 +206,7 @@ static int lua_gfx_set_shader_texture(lua_State* L) {
 static int lua_gfx_set_sprite_quad_3d(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -218,7 +218,7 @@ static int lua_gfx_set_sprite_quad_3d(lua_State* L) {
 static int lua_gfx_get_sprite_quad_3d(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -239,7 +239,7 @@ static int lua_gfx_get_sprite_quad_3d(lua_State* L) {
 static int lua_gfx_set_hud_visible(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -251,7 +251,7 @@ static int lua_gfx_set_hud_visible(lua_State* L) {
 static int lua_gfx_set_health_visible(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -263,7 +263,7 @@ static int lua_gfx_set_health_visible(lua_State* L) {
 static int lua_gfx_set_track_visible(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -275,7 +275,7 @@ static int lua_gfx_set_track_visible(lua_State* L) {
 static int lua_gfx_set_track_display(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -287,7 +287,7 @@ static int lua_gfx_set_track_display(lua_State* L) {
 static int lua_gfx_set_jacket_visible(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -299,7 +299,7 @@ static int lua_gfx_set_jacket_visible(lua_State* L) {
 static int lua_gfx_mask_song_info(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -312,7 +312,7 @@ static int lua_gfx_set_ui_group_opacity(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* service = gfx_ports(host).graphics_media_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

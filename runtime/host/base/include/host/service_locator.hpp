@@ -10,13 +10,37 @@
 
 namespace ark::runtime {
 
+// Published after binding and again when the graphics context becomes ready.
+// Consumers can observe changes without accessing the service directory.
+class RuntimeFeatureFlags {
+public:
+    void set_flag(std::string_view key, bool value) {
+        std::lock_guard lock(mutex_);
+        flags_.insert_or_assign(std::string(key), value);
+    }
+
+    [[nodiscard]] bool flag(std::string_view key) const noexcept {
+        std::lock_guard lock(mutex_);
+        const auto it = flags_.find(std::string(key));
+        return it != flags_.end() && it->second;
+    }
+
+    void clear() {
+        std::lock_guard lock(mutex_);
+        flags_.clear();
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::unordered_map<std::string, bool> flags_;
+};
+
 /**
  * Unified Type-Indexed Service Locator & Runtime Feature Flags.
  *
- * Replaces the former dual service locators in `ModuleRegistry` and `ILuaBindingRegistrar`
- * with a single thread-safe registry owned by `ModuleRegistry` and shared directly with
- * `LuaScriptHost`. Runtime modules publish their services once during `on_init()` and
- * never duplicate registration inside `register_lua()`.
+ * ModuleRegistry owns the assembly directory. Modules publish once during
+ * on_init(). Generated module and Lua registrars borrow only the entries their
+ * manifests declare. Runtime flags remain live across readiness transitions.
  */
 class ServiceLocator {
 public:
@@ -91,16 +115,9 @@ public:
         return *ptr;
     }
 
-    void set_flag(std::string_view key, bool value) {
-        std::lock_guard lock(mutex_);
-        flags_.insert_or_assign(std::string(key), value);
-    }
-
-    [[nodiscard]] bool flag(std::string_view key) const noexcept {
-        std::lock_guard lock(mutex_);
-        const auto it = flags_.find(std::string(key));
-        return it != flags_.end() && it->second;
-    }
+    void set_flag(std::string_view key, bool value) { flags_.set_flag(key, value); }
+    [[nodiscard]] bool flag(std::string_view key) const noexcept { return flags_.flag(key); }
+    [[nodiscard]] const RuntimeFeatureFlags& flags() const noexcept { return flags_; }
 
     void clear() {
         std::lock_guard lock(mutex_);
@@ -113,7 +130,7 @@ private:
     mutable std::mutex mutex_;
     std::unordered_map<std::type_index, void*> services_;
     std::unordered_map<std::string, void*> ports_;
-    std::unordered_map<std::string, bool> flags_;
+    RuntimeFeatureFlags flags_;
 };
 
 } // namespace ark::runtime

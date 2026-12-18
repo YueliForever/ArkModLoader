@@ -15,8 +15,8 @@
 namespace ark::runtime {
 
 struct TimingDeps {
-    IAudioPort* audio = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
+    IAudioPort* audio = nullptr;
     IChartPipelinePort* chart_pipeline = nullptr;
     INotePipelinePort* note_pipeline = nullptr;
     core::IHookFacet* hook_facet = nullptr;
@@ -30,8 +30,8 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
-        deps_.audio = &services.require<IAudioPort>();
         deps_.sandbox_isolation = &services.require<ISandboxIsolationPort>();
+        deps_.audio = services.get<IAudioPort>();
         deps_.chart_pipeline = services.get<IChartPipelinePort>();
         deps_.note_pipeline = services.get<INotePipelinePort>();
         deps_.hook_facet = facets.hook;

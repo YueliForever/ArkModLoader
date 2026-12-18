@@ -6,6 +6,8 @@
 #include <string>
 #include <vector>
 
+#include "generated/i18n_theme_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 namespace {
@@ -105,7 +107,7 @@ static bool register_theme_lua(I18nThemeService& svc, const std::string& owner, 
 
 int lua_theme_restore(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* svc = host ? host->service<I18nThemeService>() : nullptr;
+    auto* svc = i18n_theme_ports(host).i18n_theme_service;
     if (!svc) {
         lua_pushnil(L);
         lua_pushliteral(L, "i18n_theme service unavailable");
@@ -167,10 +169,12 @@ int lua_theme_restore(lua_State* L) {
 namespace lua_bind {
 
 void register_i18n(ILuaBindingRegistrar& reg) {
+    bind_i18n_theme_ports(reg);
     idl_register_i18n(reg);
 }
 
 void register_theme(ILuaBindingRegistrar& reg) {
+    bind_i18n_theme_ports(reg);
     idl_register_theme(reg);
 }
 

@@ -1,3 +1,4 @@
+#include "lua_catalog_values/catalog_values.hpp"
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
@@ -10,9 +11,10 @@
 #include <string>
 #include <utility>
 
+#include "generated/song_select_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
-using lua_bind::push_completed_run_table;
 using lua_bind::push_pack_table;
 using lua_bind::push_song_table;
 using lua_bind::set_string_field;
@@ -51,8 +53,8 @@ PlayLaunchOptions decode_play_launch_options(lua_State* L) {
 
 std::optional<CompletedRunRecord> get_last_completed_run_lua(LuaScriptHost* host) {
     std::optional<CompletedRunRecord> run;
-    if (host && host->service<SongSelectService>()) run = host->service<SongSelectService>()->last_completed_run();
-    if (!run && host && host->service<IHistoryPort>()) run = host->service<IHistoryPort>()->last_completed_run();
+    if (host && song_select_ports(host).song_select_service) run = song_select_ports(host).song_select_service->last_completed_run();
+    if (!run && host && song_select_ports(host).history) run = song_select_ports(host).history->last_completed_run();
     return run;
 }
 
@@ -126,6 +128,7 @@ bool run_hook_replace(LuaScriptHost* host, int callback_ref, void* data, PushFn 
 namespace lua_bind {
 
 void register_song_select(ILuaBindingRegistrar& reg) {
+    bind_song_select_ports(reg);
     reg.register_hook_payload("play_launch", {
         .push = [](lua_State* L, const void* data) {
             push_play_launch_hook_table(L, *static_cast<const PlayLaunchHookPayload*>(data));
@@ -190,10 +193,12 @@ void register_song_select(ILuaBindingRegistrar& reg) {
 }
 
 void register_play(ILuaBindingRegistrar& reg) {
+    bind_song_select_ports(reg);
     idl_register_play(reg);
 }
 
 void register_results(ILuaBindingRegistrar& reg) {
+    bind_song_select_ports(reg);
     idl_register_results(reg);
 }
 

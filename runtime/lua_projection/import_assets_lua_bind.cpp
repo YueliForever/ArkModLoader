@@ -13,6 +13,8 @@
 #include <fstream>
 #include <vector>
 
+#include "generated/import_assets_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 namespace {
 
@@ -69,7 +71,7 @@ fs::path resolve_import(const PlatformBridgeStatus& status, std::string_view own
 
 std::string resolve_mod_files_root(LuaScriptHost* host, std::string_view owner) {
     if (!host) return {};
-    if (auto* storage = host->service<IModStoragePort>()) {
+    if (auto* storage = import_assets_ports(host).mod_storage) {
         return storage->mod_files_root(owner);
     }
     return {};
@@ -204,12 +206,12 @@ bool validate_mp4(const std::vector<uint8_t>& buf, uint64_t file_size, MediaHead
 int lua_platform_import_entries(lua_State* L) {
     const auto directory = check_string(L, 1);
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Import requires file_import");
     }
     const auto owner = caller_mod_id(L);
-    const auto root = resolve_import(host->service<PlatformBridgeService>()->status(),
+    const auto root = resolve_import(import_assets_ports(host).platform_bridge_service->status(),
                                      owner, resolve_mod_files_root(host, owner), directory, {});
     if (root.empty()) return failed(L, "Invalid import directory");
 
@@ -236,12 +238,12 @@ int lua_platform_read_import_text(lua_State* L) {
     const auto directory = check_string(L, 1);
     const auto relative = check_string(L, 2);
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Import requires file_import");
     }
     const auto owner = caller_mod_id(L);
-    const auto path = resolve_import(host->service<PlatformBridgeService>()->status(),
+    const auto path = resolve_import(import_assets_ports(host).platform_bridge_service->status(),
                                      owner, resolve_mod_files_root(host, owner), directory, relative);
     auto is_large_text_asset = [](std::string_view rel) {
         const size_t slash = rel.find_last_of("/\\");
@@ -260,12 +262,12 @@ int lua_platform_validate_import_media(lua_State* L) {
     const auto relative = check_string(L, 2);
     const auto kind = check_string(L, 3);
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Import requires file_import");
     }
     const auto owner = caller_mod_id(L);
-    const auto path = resolve_import(host->service<PlatformBridgeService>()->status(),
+    const auto path = resolve_import(import_assets_ports(host).platform_bridge_service->status(),
                                      owner, resolve_mod_files_root(host, owner), directory, relative);
     std::error_code ec;
     if (path.empty() || !fs::is_regular_file(path, ec)) return failed(L, "Media file unavailable");
@@ -315,11 +317,11 @@ int lua_platform_validate_import_media(lua_State* L) {
 
 int lua_platform_ensure_import_dropzone(lua_State* L) {
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Import requires file_import");
     }
-    const auto status = host->service<PlatformBridgeService>()->status();
+    const auto status = import_assets_ports(host).platform_bridge_service->status();
     if (status.staging_root.empty()) return failed(L, "Staging root unavailable");
     std::error_code ec;
     const auto dropzone = core::path_from_utf8(status.staging_root) / "dropzone";
@@ -335,11 +337,11 @@ int lua_platform_ensure_import_dropzone(lua_State* L) {
 int lua_platform_release_import_stage(lua_State* L) {
     const auto directory = check_string(L, 1);
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Import requires file_import");
     }
-    const auto status = host->service<PlatformBridgeService>()->status();
+    const auto status = import_assets_ports(host).platform_bridge_service->status();
     const auto stage = resolve_import(status, caller_mod_id(L), {}, directory, {});
     std::error_code ec;
     const auto root = status.staging_root.empty() ? fs::path{} : fs::canonical(core::path_from_utf8(status.staging_root), ec);
@@ -357,12 +359,12 @@ int lua_platform_release_import_stage(lua_State* L) {
 int lua_platform_verify_assets(lua_State* L) {
     const auto item = check_string(L, 1);
     auto* host = get_host(L);
-    if (!host || !host->service<PlatformBridgeService>() ||
+    if (!host || !import_assets_ports(host).platform_bridge_service ||
         !host->has_capability(caller_mod_id(L), ARK_CAP_FILE_IMPORT)) {
         return failed(L, "Asset verification requires file_import");
     }
     std::string error;
-    if (!host->service<PlatformBridgeService>()->store_verify(caller_mod_id(L), item, &error)) {
+    if (!import_assets_ports(host).platform_bridge_service->store_verify(caller_mod_id(L), item, &error)) {
         return failed(L, error.c_str());
     }
     lua_pushboolean(L, true);
@@ -374,6 +376,7 @@ int lua_platform_verify_assets(lua_State* L) {
 namespace lua_bind {
 
 void register_import_assets(ILuaBindingRegistrar& reg) {
+    bind_import_assets_ports(reg);
     idl_register_import_assets(reg);
 }
 

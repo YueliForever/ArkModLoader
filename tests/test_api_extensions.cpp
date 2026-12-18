@@ -1090,8 +1090,8 @@ void test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore() {
     bindings.platform_bridge = &bridge;
     bindings.storage = &storage;
     bindings.i18n_theme = &theme_svc;
+    bindings.scene_port = &mock_scenes;
     TestLuaHost lua(bindings);
-    lua.provide_service<ISceneLifecyclePort>(&mock_scenes);
 
     const uint32_t caps = static_cast<uint32_t>(
         ARK_CAP_VFS_OVERLAY | ARK_CAP_FILE_IMPORT | ARK_CAP_HUD_OVERLAY | ARK_CAP_PLATFORM_UI);
@@ -1897,9 +1897,8 @@ void test_chart_studio_webview_frontend_end_to_end() {
     sb.ui = &ui;
     sb.touch = &touch;
     sb.settings = &settings;
+    sb.webview = &wv_svc;
     TestLuaHost lua(std::move(sb));
-    lua.provide_service<IWebViewPort>(&wv_svc);
-    lua.provide_service(&wv_svc);
     lua.set_mod_script_root("ark.chart_studio", mod_dir.generic_string());
     lua.set_mod_experimental_apis("ark.chart_studio", true);
     lua.set_mod_memory_limit("ark.chart_studio", 32);
@@ -2828,9 +2827,8 @@ void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
     sb.ui = &ui;
     sb.touch = &touch;
     sb.settings = &settings;
+    sb.webview = &wv_svc;
     TestLuaHost lua(std::move(sb));
-    lua.provide_service<IWebViewPort>(&wv_svc);
-    lua.provide_service(&wv_svc);
     lua.set_mod_script_root("ark.chart_studio", mod_dir.generic_string());
     lua.set_mod_experimental_apis("ark.chart_studio", true);
     lua.set_mod_memory_limit("ark.chart_studio", 32);

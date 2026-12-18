@@ -39,7 +39,7 @@ static int lua_anomaly_set_policy(lua_State* L) {
     if (arg2_sv == "suppress") arg2 = AnomalyPolicy::Suppress;
     else if (arg2_sv == "custom") arg2 = AnomalyPolicy::CustomHook;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<AnomalyHookService>() : nullptr;
+    auto* service = anomaly_ports(host).anomaly_hook_service;
     if (!service) {
         return 0;
     }
@@ -59,7 +59,7 @@ static int lua_anomaly_load_specialscene_json(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISpecialSceneTimelinePort>() : nullptr;
+    auto* service = anomaly_ports(host).special_scene_timeline;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "SpecialSceneTimelineEngine unavailable");
@@ -79,7 +79,7 @@ static int lua_anomaly_load_specialscene_json(lua_State* L) {
 static int lua_anomaly_unregister_specialscene(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISpecialSceneTimelinePort>() : nullptr;
+    auto* service = anomaly_ports(host).special_scene_timeline;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

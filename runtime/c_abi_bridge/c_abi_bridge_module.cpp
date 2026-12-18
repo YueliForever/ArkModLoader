@@ -557,11 +557,13 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {
+    if (bus_ && bus_ != &bus) return false;
     bus_ = &bus;
     active_guard_.bind(this);
     exported_ = idl::export_api(bus, services_api_);
     if (!exported_) {
         active_guard_.reset();
+        bus_ = nullptr;
     }
     return exported_;
 }
@@ -576,6 +578,20 @@ void RuntimeServicesFacade::unexport() {
         bus_ = nullptr;
     }
     reset_to_defaults();
+}
+
+void RuntimeServicesFacade::withdraw(void* owner) noexcept {
+    if (!owner) return;
+    if (storage_ops_.ctx == owner) storage_ops_ = {};
+    if (settings_ops_.ctx == owner) settings_ops_ = {};
+    if (registry_ops_.ctx == owner) registry_ops_ = {};
+    if (hooks_ops_.ctx == owner) hooks_ops_ = {};
+    if (catalog_ops_.ctx == owner) catalog_ops_ = {};
+    if (audio_ops_.ctx == owner) audio_ops_ = {};
+    if (vfs_ops_.ctx == owner) vfs_ops_ = {};
+    if (lifecycle_ops_.ctx == owner) lifecycle_ops_ = {};
+    if (manager_ops_.ctx == owner) manager_ops_ = {};
+    if (settings_ui_ops_.ctx == owner) settings_ui_ops_ = {};
 }
 
 void RuntimeServicesFacade::register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept {

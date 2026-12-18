@@ -7,6 +7,8 @@ domain_tier: mechanism
 cmake_target: ark_mod_discovery
 includes:
   - runtime/mod_discovery/include
+private_includes:
+  - runtime/mod_discovery/private/include
 sources:
   - runtime/mod_discovery/mod_scanner.cpp
   - runtime/mod_discovery/hot_reload_manager.cpp

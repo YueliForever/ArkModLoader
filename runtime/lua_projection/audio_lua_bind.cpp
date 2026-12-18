@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <string>
 
+#include "generated/audio_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::get_host;
@@ -21,7 +23,7 @@ using lua_bind::invoke_lua_callback_ret;
 
 static bool allow_live_gameplay_audio_mutation(const LuaScriptHost* host) noexcept {
     if (!host) return false;
-    auto* probe = host->service<IGameplayActiveProbe>();
+    auto* probe = audio_ports(host).gameplay_active_probe;
     const bool in_game = probe && probe->is_gameplay_active();
     if (!in_game) return true;
     return host->sandbox_mode() == ARK_SANDBOX_OFFLINE;
@@ -41,18 +43,18 @@ static int32_t audio_get_length_ms_lua(FmodAudioService& audio, lua_State* L) {
     return is_valid_custom_song_id(id) ? audio.loaded_song_length_ms(id) : 0;
 }
 
-template <typename Method, typename... Args>
-static bool change_gameplay_audio(FmodAudioService& audio, Method method, LuaScriptHost* host,
+template <typename Audio, typename Method, typename... Args>
+static bool change_gameplay_audio(Audio& audio, Method method, LuaScriptHost* host,
                                   std::string_view reason, Args... args) {
     const bool changed = (audio.*method)(args...);
     if (changed) {
-        latch_gameplay_audio_mutation(host->service<ISandboxIsolationPort>(),
-                                      host->service<IGameplayActiveProbe>(), reason);
+        latch_gameplay_audio_mutation(audio_ports(host).sandbox_isolation,
+                                      audio_ports(host).gameplay_active_probe, reason);
     }
     return changed;
 }
 
-static bool any_audio_backend_ready(const FmodAudioService& audio) {
+static bool any_audio_backend_ready(const IAudioPort& audio) {
     return audio.ready() || audio.provider_ready();
 }
 
@@ -76,15 +78,15 @@ int lua_audio_extract_waveform(lua_State* L) {
     const int cb_idx = lua_isfunction(L, 2) ? 2 : 3;
     const int opts_idx = (cb_idx == 2) ? 0 : 2;
     luaL_checktype(L, cb_idx, LUA_TFUNCTION);
-    auto* audio = host ? host->service<FmodAudioService>() : nullptr;
+    auto* audio = audio_ports(host).fmod_audio_service;
     if (!audio) { lua_pushnil(L); lua_pushliteral(L, "FmodAudioService unavailable"); return 2; }
     const std::string song_id = lua_bind::string_field(L, 1, "song_id");
     const int32_t diff = lua_bind::int_field(L, 1, "difficulty", -1);
     std::optional<std::string> custom_audio;
     if (!song_id.empty()) {
-        if (auto* live = host->service<LiveCatalogService>()) custom_audio = live->resolve_custom_audio_path(song_id, diff, false);
+        if (auto* live = audio_ports(host).live_catalog_service) custom_audio = live->resolve_custom_audio_path(song_id, diff, false);
     }
-    auto* vfs = host->service<IVfsPort>();
+    auto* vfs = audio_ports(host).vfs;
     const std::string resolved = FmodAudioService::resolve_waveform_source_path(
         song_id, diff, lua_bind::string_field(L, 1, "path"), custom_audio,
         [vfs](std::string_view p) { return vfs ? vfs->resolve_host_path(p) : std::nullopt; });
@@ -112,7 +114,7 @@ int lua_audio_extract_waveform(lua_State* L) {
 
 int lua_audio_acquire_bgm_control(lua_State* L) {
     auto* host = get_host(L);
-    auto* audio = host ? host->service<FmodAudioService>() : nullptr;
+    auto* audio = audio_ports(host).fmod_audio_service;
     if (!audio) {
         lua_pushboolean(L, 0);
         return 1;
@@ -124,7 +126,7 @@ int lua_audio_acquire_bgm_control(lua_State* L) {
 
 int lua_audio_release_bgm_control(lua_State* L) {
     auto* host = get_host(L);
-    auto* audio = host ? host->service<FmodAudioService>() : nullptr;
+    auto* audio = audio_ports(host).fmod_audio_service;
     if (!audio) {
         lua_pushboolean(L, 0);
         return 1;
@@ -136,7 +138,7 @@ int lua_audio_release_bgm_control(lua_State* L) {
 
 int lua_audio_stop_all_bgm(lua_State* L) {
     auto* host = get_host(L);
-    auto* audio = host ? host->service<FmodAudioService>() : nullptr;
+    auto* audio = audio_ports(host).fmod_audio_service;
     if (!audio) {
         lua_pushboolean(L, 0);
         return 1;
@@ -150,6 +152,7 @@ int lua_audio_stop_all_bgm(lua_State* L) {
 namespace lua_bind {
 
 void register_audio(ILuaBindingRegistrar& reg) {
+    bind_audio_ports(reg);
     idl_register_audio(reg);
 }
 

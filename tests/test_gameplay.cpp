@@ -25,14 +25,23 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/loader.hpp"
+#include "ark/core/loader_facets.hpp"
 #include "ark/core/rtti_resolver.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "audio_service/fmod_audio_service.hpp"
+#include "c_abi_bridge/runtime_services_facade.hpp"
+#include "chart_pipeline/chart_pipeline_port.hpp"
+#include "chart_service/catalog_port.hpp"
 #include "cocos312/node_abi.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_telemetry.hpp"
+#include "gameplay_service/timing_port.hpp"
+#include "host/module_registry.hpp"
+#include "net_service/net_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
+#include "song_select_service/song_select_port.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "support/test_lua_host.hpp"
 #include "storage_service/mod_storage_service.hpp"
@@ -40,7 +49,140 @@
 #include "storage_service/settings_registry.hpp"
 #include "ui_service/touch_router_service.hpp"
 
+namespace ark::runtime {
+#include "host/kernel_modules.generated.inc"
+}
+
 namespace ark::tests {
+
+void test_partial_kernel_ports_and_c_abi_withdrawal() {
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_partial_kernel");
+    DummyBinaryImage image;
+    RuntimeContext ctx{};
+    ctx.image = &image;
+    ctx.base_files_dir = tmp.path().generic_string();
+    RuntimeServicesFacade facade;
+    ModuleRegistry modules;
+    // An embedding can keep the facade alive longer than the domain owners.
+    modules.provide_port<IRuntimeServicesRegistryPort>(&facade);
+    ARK_CHECK(modules.register_module(create_timing_module()));
+    ARK_CHECK(modules.register_module(create_chart_pipeline_module()));
+    ARK_CHECK(modules.register_module(create_storage_module()));
+    ARK_CHECK(modules.register_module(create_registry_module()));
+    ARK_CHECK(modules.register_module(create_isolation_module()));
+    ARK_CHECK(modules.start(ctx).ok);
+    modules.notify_runtime_ready(ctx);
+    ARK_CHECK(!modules.has_port("IAudioPort") && !modules.has_port("INotePipelinePort"));
+    ARK_CHECK(modules.has_port("IGameplayTimingPort") && modules.has_port("IChartPipelinePort"));
+    auto& timing = modules.services().require<IGameplayTimingPort>();
+    auto& charts = modules.services().require<IChartPipelinePort>();
+    ARK_CHECK(!timing.initialize_music_origin());
+    ARK_CHECK(!timing.set_note_hide_before_ms(500));
+    modules.notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(timing.set_note_hide_before_ms(500) && timing.note_hide_before_ms() == 500);
+    const auto handle = charts.register_native_logic_post_build(
+        "owner", 0, [](void*, void*, uint32_t, void*) {}, nullptr);
+    ARK_CHECK(handle && !charts.unregister_callback("other", handle));
+    ARK_CHECK(charts.unregister_callback("owner", handle) && !charts.unregister_callback("owner", handle));
+    ARK_CHECK(facade.storage_ops().ctx && facade.settings_ops().ctx);
+    ARK_CHECK(facade.registry_ops().ctx && facade.hooks_ops().ctx);
+    modules.shutdown();
+    ARK_CHECK(!facade.storage_ops().ctx && !facade.settings_ops().ctx);
+    ARK_CHECK(!facade.registry_ops().ctx && !facade.hooks_ops().ctx);
+    ARK_CHECK(!facade.storage_ops().get_string && !facade.hooks_ops().run_modifiers);
+
+    // Nothing was registered before runtime-ready. Rollback must preserve host operations.
+    RuntimeServicesStorageOps external{};
+    external.ctx = &image;
+    facade.register_storage_ops(external);
+    modules.provide_port<IRuntimeServicesRegistryPort>(&facade);
+    ARK_CHECK(modules.start(ctx).ok);
+    modules.shutdown();
+    ARK_CHECK(facade.storage_ops().ctx == &image);
+    facade.withdraw(&image);
+    ARK_CHECK(!facade.storage_ops().ctx);
+}
+
+void test_selection_and_touch_without_ui_or_persistence() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_partial_selection");
+    ArkLoader loader(std::make_unique<DummyBinaryImage>(), std::make_unique<WritableVTableHookBackend>(),
+                     std::make_unique<ConsoleLogger>(), std::make_unique<TempDirectoryStorage>(tmp.path()));
+    LoaderCoreFacets facets(loader);
+    RuntimeContext ctx{};
+    ctx.image = &loader.resolver().image();
+    ctx.base_files_dir = tmp.path().generic_string();
+    ctx.cache_dir = (tmp / "cache").generic_string();
+    ModuleRegistry modules;
+    modules.bind_core_facets(facets.bundle());
+    ARK_CHECK(modules.register_module(create_song_select_module()));
+    ARK_CHECK(modules.register_module(create_net_module()));
+    ARK_CHECK(modules.register_module(create_touch_module()));
+    ARK_CHECK(modules.register_module(create_catalog_module()));
+    ARK_CHECK(modules.register_module(create_isolation_module()));
+    ARK_CHECK(modules.start(ctx).ok);
+    modules.notify_runtime_ready(ctx);
+    ARK_CHECK(!modules.has_port("IUiBridgePort") && !modules.has_port("IRegistryPort"));
+    ARK_CHECK(!modules.has_port("IHistoryPort") && !modules.has_port("IModStoragePort"));
+    auto& catalog = modules.services().require<ICatalogPort>();
+    CatalogCustomCategory category{};
+    category.owner_mod_id = "test";
+    category.id = "local";
+    ARK_CHECK(catalog.define_custom_category(category));
+    ARK_CHECK(catalog.list_custom_categories().size() == 1);
+    auto& selection = modules.services().require<ISongSelectPort>();
+    ARK_CHECK(selection.set_partner(7) && selection.get_partner() == 7);
+    ARK_CHECK(!selection.set_partner(-1) && selection.get_partner() == 7);
+    auto& touch = modules.services().require<ITouchRouterPort>();
+    touch.push_modal("modal");
+    ARK_CHECK(touch.has_active_modal());
+    ARK_CHECK(!touch.simulate_native_tap_node(1));
+    touch.pop_modal("modal");
+    ARK_CHECK(!touch.has_active_modal());
+    ARK_CHECK(modules.services().require<NetService>().network_mode() == ARK_NET_MODE_OFFICIAL);
+    modules.shutdown();
+}
+
+void test_telemetry_listener_restart() {
+    using namespace ark::bindings;
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_telemetry_restart");
+    ArkLoader loader(std::make_unique<DummyBinaryImage>(), std::make_unique<WritableVTableHookBackend>(),
+                     std::make_unique<ConsoleLogger>(), std::make_unique<TempDirectoryStorage>(tmp.path()));
+    LoaderCoreFacets facets(loader);
+    void* vtable[GameplaySeams::kGameSceneExpectedSlots]{};
+    vtable[GameplaySeams::kGameSceneUpdateSlot] = reinterpret_cast<void*>(&mock_gs_update);
+    vtable[GameplaySeams::kGameSceneNoteJudgedSlot] = reinterpret_cast<void*>(&mock_gs_note_judged);
+    std::array<uint8_t, 0x500> scene{};
+    ModuleRegistry modules;
+    ARK_CHECK(modules.register_module(create_telemetry_module()));
+    int published = 0;
+    for (int pass = 0; pass < 3; ++pass) {
+        RuntimeContext ctx{};
+        ctx.image = &loader.resolver().image();
+        modules.bind_core_facets(facets.bundle());
+        ARK_CHECK(modules.start(ctx).ok);
+        modules.notify_runtime_ready(ctx);
+        // The first pass has no installed hook. Its listener must still be removed.
+        if (pass) {
+            auto& svc = modules.services().require<GameplayTelemetryService>();
+            ARK_CHECK(svc.install_on_vtable(vtable, GameplaySeams::kGameSceneExpectedSlots,
+                                            ARK_SANDBOX_STANDARD));
+            const auto subscription = modules.events().subscribe<NoteJudgedBusEvent>(
+                [&](const NoteJudgedBusEvent&) { ++published; });
+            using Judge = void (*)(void*, void*, int, int);
+            reinterpret_cast<Judge>(vtable[GameplaySeams::kGameSceneNoteJudgedSlot])(
+                scene.data(), nullptr, GameplaySeams::kJudgePure, GameplaySeams::kEarlyLateNone);
+            ARK_CHECK(published == pass);
+            ARK_CHECK(modules.events().unsubscribe(subscription));
+        }
+        modules.shutdown();
+        ARK_CHECK(vtable[GameplaySeams::kGameSceneNoteJudgedSlot] == reinterpret_cast<void*>(&mock_gs_note_judged));
+    }
+}
 
 // -----------------------------------------------------------------------------
 // Test 9: GameplayTelemetryService on live 169-slot GameScene vtable
@@ -1458,6 +1600,9 @@ void test_live_chart_snapshot_matches_revision_during_edits() {
     gctx.detach_game_scene(scene.data());
 }
 
+ARK_REGISTER_TEST(gameplay_charts, test_partial_kernel_ports_and_c_abi_withdrawal);
+ARK_REGISTER_TEST(gameplay_charts, test_selection_and_touch_without_ui_or_persistence);
+ARK_REGISTER_TEST(gameplay_charts, test_telemetry_listener_restart);
 ARK_REGISTER_TEST(gameplay_charts, test_live_chart_rejects_reentrant_edit_and_recycled_scene);
 ARK_REGISTER_TEST(gameplay_charts, test_live_chart_snapshot_matches_revision_during_edits);
 ARK_REGISTER_TEST(gameplay_charts, test_gameplay_telemetry_live_vtable);

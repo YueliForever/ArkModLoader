@@ -30,7 +30,7 @@ public:
                            const core::CoreFacetBundle& facets) final {
         (void)services;
         (void)facets;
-        deps_.mod_storage = &services.require<IModStoragePort>();
+        deps_.mod_storage = services.get<IModStoragePort>();
         deps_.runtime_services_registry = services.get<IRuntimeServicesRegistryPort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
         deps_.vfs = services.get<IVfsPort>();

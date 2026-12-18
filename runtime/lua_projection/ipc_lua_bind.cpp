@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "generated/ipc_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::caller_mod_id;
@@ -110,7 +112,7 @@ int lua_ipc_register_rpc(lua_State* L) {
     auto* host = get_host(L);
     const char* method = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    auto* ipc = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* ipc = ipc_ports(host).ipc_bridge_service;
     if (!host || !ipc || !host->has_capability(caller_mod_id(L), ARK_CAP_LOCAL_IPC)) {
         lua_pushboolean(L, 0);
         lua_pushliteral(L, "Permission denied or IpcBridgeService unavailable (requires 'local_ipc')");
@@ -152,6 +154,7 @@ int lua_ipc_register_rpc(lua_State* L) {
 namespace lua_bind {
 
 void register_ipc(ILuaBindingRegistrar& reg) {
+    bind_ipc_ports(reg);
     idl_register_ipc(reg);
 }
 

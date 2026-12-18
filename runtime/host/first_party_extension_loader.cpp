@@ -334,7 +334,7 @@ void RuntimeHost::sync_capability_graph_to_host() {
         add_host_capability("inline_hooks");
     }
 
-    if (auto* registry = modules_.service<IRegistryPort>()) {
+    if (auto* registry = registry_port_) {
         if (!runtime_ctx_.published_capabilities) {
             registry->bind_capability_snapshot(capability_snapshot_, [this] { sync_capability_graph_to_host(); });
         }

@@ -68,8 +68,8 @@ inline bool export_api(core::ModBus& bus, const ArkGraphicsMediaAPI& table) {
                                  ARK_GRAPHICS_MEDIA_API_VERSION, &table, sizeof(table));
 }
 
-inline void unexport_api(core::ModBus& bus, const ArkGraphicsMediaAPI&) {
-    (void)bus.unexport_native_api(ARK_GRAPHICS_MEDIA_API_MOD_ID, ARK_GRAPHICS_MEDIA_API_NAME);
+inline void unexport_api(core::ModBus& bus, const ArkGraphicsMediaAPI& table) {
+    (void)bus.unexport_native_api(ARK_GRAPHICS_MEDIA_API_MOD_ID, ARK_GRAPHICS_MEDIA_API_NAME, {}, &table);
 }
 
 

@@ -511,6 +511,16 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     if re.findall(r"\$\{CMAKE_CURRENT_SOURCE_DIR\}/runtime(?:\s|\)|\"|$)", re.sub(r"#.*", "", all_cmake)):
         fail(errors, "CMake still exposes global `${CMAKE_CURRENT_SOURCE_DIR}/runtime` include root")
 
+    ordered_specs, spec_errs = discover_and_validate_manifests(ROOT)
+    if spec_errs:
+        fail(errors, f"Module manifest validation errors: {'; '.join(spec_errs[:4])}")
+        return
+    # A private root may be shared by sibling targets of the same manifest.
+    # Even files under an include/ directory need exactly one declaring owner.
+    root_owners = {}
+    for spec in ordered_specs:
+        for inc in (*spec.includes, *spec.private_includes):
+            root_owners.setdefault(ROOT / inc, set()).add(spec.manifest_path)
     private_gen_re = re.compile(
         r"^runtime/.+/generated/(?:idl_[A-Za-z0-9_]+|[a-z][a-z0-9_]*_deps|kernel_lua_registrars)\.generated\.hpp$"
     )
@@ -518,7 +528,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         p.relative_to(ROOT).as_posix()
         for p in sorted((ROOT / "runtime").rglob("*"))
         if p.suffix in (".hpp", ".h")
-        and "/include/" not in p.relative_to(ROOT).as_posix()
+        and sum(len(root_owners.get(parent, ())) for parent in p.parents) != 1
         and not private_gen_re.match(p.relative_to(ROOT).as_posix())
     ]
     leaked_lua_gen = [
@@ -527,7 +537,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         if "/include/" in p.relative_to(ROOT).as_posix()
     ]
     if stray_hdrs:
-        fail(errors, f"Stray runtime headers outside per-module include/ roots: {', '.join(stray_hdrs[:8])}")
+        fail(errors, f"Runtime headers without exactly one manifest-owned include root: {', '.join(stray_hdrs[:8])}")
     if leaked_lua_gen or (ROOT / "runtime/script_host/include/script_host/generated").exists():
         fail(errors, f"Generated Lua bindings leaked into public include/ tree: {', '.join(leaked_lua_gen[:8])}")
 
@@ -544,10 +554,6 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         fail(errors, f"Single-source module topology violation: {'; '.join((topo_proc.stderr or topo_proc.stdout).strip().splitlines()[:6])}")
         return
 
-    ordered_specs, spec_errs = discover_and_validate_manifests(ROOT)
-    if spec_errs:
-        fail(errors, f"Module manifest validation errors: {'; '.join(spec_errs[:4])}")
-        return
     by_id = {s.id: s for s in ordered_specs}
     tier_counts = {
         t: sum(1 for s in ordered_specs if s.domain_tier == t)
@@ -558,7 +564,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     mod_disc = by_id.get("mod_discovery")
     if not mod_disc or mod_disc.layer != "infra" or mod_disc.domain_tier != "mechanism" or "registry" in mod_disc.all_depends:
         fail(errors, "mod_discovery must remain in layer 'infra' / domain_tier 'mechanism' with zero dependency on 'registry'")
-    rh_src = (ROOT / "runtime/host/runtime_host.cpp").read_text(encoding="utf-8")
+    rh_src = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "runtime/host").glob("*.cpp"))
     if "ui_service/ui_tree_service.hpp" in rh_src or "service<UiTreeService>" in rh_src:
         fail(errors, "RuntimeHost must depend on narrow IUiTreePort, not concrete UiTreeService")
 
@@ -851,12 +857,22 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
             bad_active.append(rel)
         if "ServiceInstanceSlot" in cleaned and rel not in allowed_slot_files:
             bad_slots.append(rel)
-        if (
-            p.suffix == ".cpp"
-            and not p.name.endswith(("_module.cpp", "_lua_bind.cpp"))
-            and rel not in ("runtime/host/runtime_host.cpp", "runtime/host/first_party_extension_loader.cpp", "runtime/script_host/lua_script_host.cpp")
-            and re.search(r"\b(?:service|require_service)\s*<", cleaned)
-        ):
+        # Registration wrappers are generated and checked against the manifest.
+        # Host compatibility accessors forward to the shared registry. The two
+        # assembly methods are the only handwritten call sites in runtime code.
+        if rel == "runtime/host/runtime_host.cpp":
+            for method in ("start", "wire_script_and_hot_reload"):
+                declaration = re.search(rf"(?m)^\w+ RuntimeHost::{method}\([^{{]*\)\s*\{{", cleaned)
+                if not declaration:
+                    fail(errors, f"RuntimeHost assembly entry missing: {method}")
+                    continue
+                end = cleaned.find("\n}", declaration.end())
+                if end == -1:
+                    fail(errors, f"Unterminated RuntimeHost assembly method: {method}")
+                    continue
+                cleaned = cleaned[:declaration.start()] + cleaned[end + 2:]
+        if (rel != "runtime/host/include/host/runtime_host.hpp"
+                and re.search(r"\b(?:service|require_service|find_service)\s*<", cleaned)):
             bad_locators.append(rel)
 
     if bad_active:
@@ -907,8 +923,22 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
 
     # 5. Unified Event Bus, MainThreadDispatcher, service wiring & TypedEventBus::kFastSlotCapacity guard
     before = len(errors)
-    host_hpp = (ROOT / "runtime/host/include/host/runtime_host.hpp").read_text(encoding="utf-8")
-    host_cpp = (ROOT / "runtime/host/runtime_host.cpp").read_text(encoding="utf-8")
+    host_hpp = (ROOT / "runtime/host/include/host/host_registrations.hpp").read_text(encoding="utf-8")
+    host_cpp = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "runtime/host").glob("*.cpp"))
+    host_entry = strip_cpp_comments((ROOT / "runtime/host/runtime_host.cpp").read_text(encoding="utf-8"))
+    wiring = host_entry.partition("void RuntimeHost::wire_script_and_hot_reload(")[2].partition("\n}")[0]
+    shutdown = host_entry.partition("void RuntimeHost::shutdown(")[2].partition("\n}")[0]
+    for owner in ("scripts_", "wasm_", "manager_", "developer_tools_", "platform_ui_", "shadow_"):
+        if wiring.count(owner + ".emplace(") != 1 or shutdown.count(owner + ".reset()") != 1:
+            fail(errors, f"Host registration {owner} must have a single assembly and release site")
+    teardown = ["scripts_->stop_dispatch()", "manager_.reset()", "wasm_.reset()", "loader_->shutdown_native_mods()",
+                "scripts_->detach_native_bridge()", "platform_ui_.reset()", "modules_.shutdown()", "scripts_.reset()",
+                "loader_->shutdown()", "loader_->set_profile_source(nullptr)", "modules_.clear()", "main_thread_.reset()"]
+    positions = [shutdown.find(step) for step in teardown]
+    if -1 in positions or positions != sorted(positions):
+        fail(errors, "Host teardown must detach dependent callbacks before releasing their providers")
+    if re.search(r"\bloader_\s*(?:\.\s*(?:reset|release)\s*\(|=(?!=))", shutdown):
+        fail(errors, "Host shutdown must retain the stopped loader for borrowed ModBus references")
     bus_hpp = (ROOT / "runtime/host/base/include/host/typed_event_bus.hpp").read_text(encoding="utf-8")
 
     # IRuntimeModule's exact virtual surface (zero removed broadcast hooks) is enforced via Clang AST

@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 
 namespace ark::runtime {
 

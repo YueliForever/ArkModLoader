@@ -768,6 +768,10 @@ PlatformBridgeService::~PlatformBridgeService() {
 
 void PlatformBridgeService::shutdown() {
     if (!alive_->exchange(false, std::memory_order_acq_rel)) return;
+    if (mod_bus_) {
+        idl::unexport_api(*mod_bus_, c_api_);
+        mod_bus_ = nullptr;
+    }
     callback_guard_.reset();
     active_guard_.reset();
     std::vector<std::future<void>> workers;
@@ -848,8 +852,14 @@ void PlatformBridgeService::bind_jni_dispatch(JniDispatch dispatch) {
 
 bool PlatformBridgeService::export_to_mod_bus(core::ModBus& bus) {
     if (!alive_->load(std::memory_order_acquire)) return false;
+    if (mod_bus_ && mod_bus_ != &bus) return false;
     active_guard_.bind(this);
-    return idl::export_api(bus, c_api_);
+    if (!idl::export_api(bus, c_api_)) {
+        if (!mod_bus_) active_guard_.reset();
+        return false;
+    }
+    mod_bus_ = &bus;
+    return true;
 }
 
 bool PlatformBridgeService::is_valid_store_token(std::string_view token) noexcept {

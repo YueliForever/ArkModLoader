@@ -47,14 +47,17 @@
       "enum": [0, 1, 2]
     },
     "depends": {
+      "description": "Private build links. No implied startup requirement.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },
     "order_depends": {
+      "description": "Start after these modules when present. No implied link or service requirement.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },
     "public_depends": {
+      "description": "Public build links for consumers of exported headers. No implied startup requirement.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },
@@ -73,6 +76,12 @@
     "includes": {
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
+    },
+    "private_includes": {
+      "description": "Library-private headers under the declaring manifest's private/include directory.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^runtime/.+/private/include$" }
     },
     "private_generated_include": {
       "type": "boolean"
@@ -101,6 +110,21 @@
     "posix_threads_public": {
       "type": "boolean"
     },
+    "lua_domains": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["ports"],
+        "additionalProperties": false,
+        "properties": {
+          "ports": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "depends": { "type": "array", "items": { "type": "string" } },
+          "private_includes": { "$ref": "#/properties/private_includes" },
+          "extra_sources": { "type": "array", "items": { "type": "string" } },
+          "extra_links": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
     "link_all_kernel_modules": {
       "type": "boolean"
     },
@@ -109,10 +133,12 @@
       "items": { "type": "string", "pattern": "^I[A-Z][A-Za-z0-9_]*Port$" }
     },
     "requires_ports": {
+      "description": "Start after providers. The port must exist before on_init.",
       "type": "array",
       "items": { "type": "string", "pattern": "^I[A-Z][A-Za-z0-9_]*Port$" }
     },
     "optional_ports": {
+      "description": "Start after registered providers. Missing ports inject null and disable only their operations.",
       "type": "array",
       "items": { "type": "string", "pattern": "^I[A-Z][A-Za-z0-9_]*Port$" }
     },

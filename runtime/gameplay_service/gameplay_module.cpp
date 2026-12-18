@@ -158,6 +158,7 @@ public:
             tel->set_finish_listener([this](void* scene_ptr, bool is_early_or_lost) {
                 handle_game_scene_finish(scene_ptr, is_early_or_lost);
             });
+            finish_listener_owner_ = tel;
         }
 
         ctx.publish->provide_service(gameplay_ctx_.get());
@@ -286,14 +287,15 @@ public:
                     m->gameplay_ctx_->post_forward_gameplay_touch(phase);
                 }
             };
-            (void)touch_router_->set_gameplay_touch_filter(tf);
+            touch_filter_bound_ = touch_router_->set_gameplay_touch_filter(tf);
         }
 
         publish_capability_flags(ctx);
 
         if (verified_layout_ && module_bindings_ready_ && judgement_bindings_ready_ &&
             note_pipeline_ && deps().rtti_facet && deps().hook_facet) {
-            (void)note_pipeline_->install_long_note_hooks(
+            const bool installed = note_pipeline_->long_note_hooks_installed();
+            const bool ready = note_pipeline_->install_long_note_hooks(
                 deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
                 [this](StockNoteKind kind, void* logic_note, int32_t time_ms) {
                     if (gameplay_ctx_) {
@@ -301,9 +303,11 @@ public:
                     }
                 },
                 ctx.logger);
+            if (ready && !installed) long_note_bound_ = true;
         }
-        if (verified_layout_ && module_bindings_ready_ && gameplay_ctx_ && summary_ && summary_->health("telemetry")) {
-            gameplay_ctx_->bind_auxiliary_services(deps().audio, deps().telemetry);
+        if (verified_layout_ && module_bindings_ready_ && gameplay_ctx_) {
+            auto* telemetry = summary_ && summary_->health("telemetry") ? deps().telemetry : nullptr;
+            gameplay_ctx_->bind_auxiliary_services(deps().audio, telemetry);
         }
         if (c_abi_bridge_) {
             c_abi_bridge_->update_geometry_gates(
@@ -313,7 +317,6 @@ public:
     }
 
     void on_runtime_ready(RuntimeContext& ctx) override {
-        launch_source_ = deps().gameplay_launch_source;
         if (!deps().mod_bus_facet || !ctx.publish) return;
 
         publish_capability_flags(ctx);
@@ -326,7 +329,6 @@ public:
         bcfg.note_pipeline = note_pipeline_ ? note_pipeline_ : deps().note_pipeline;
         bcfg.cocos_bridge = deps().ui_bridge;
         bcfg.isolator = deps().sandbox_isolation;
-        bcfg.launch_source = launch_source_;
         bcfg.camera_enabled = is_camera_active();
         bcfg.track_lanes_enabled = is_track_lanes_active();
         bcfg.track_mesh_3d_enabled = is_track_mesh_3d_active();
@@ -366,7 +368,11 @@ public:
     }
 
     void shutdown() override {
-        if (note_pipeline_) note_pipeline_->set_pre_render_arc_hook({});
+        if (long_note_bound_) {
+            note_pipeline_->clear_long_note_continuation();
+            long_note_bound_ = false;
+        }
+        if (arc_rewind_ready_ && note_pipeline_) note_pipeline_->set_pre_render_arc_hook({});
         if (judgement_registry_) {
             for (auto handle : judgement_hooks_) judgement_registry_->unhook(handle, kJudgementHookOwner);
             judgement_hooks_.clear();
@@ -382,8 +388,9 @@ public:
             gameplay_ctx_->bind_arc_segment_set_start(nullptr);
             arc_rewind_ready_ = false;
         }
-        if (auto* tel = deps().telemetry) {
-            tel->set_finish_listener({});
+        if (finish_listener_owner_) {
+            finish_listener_owner_->set_finish_listener({});
+            finish_listener_owner_ = nullptr;
         }
         if (gameplay_ctx_) gameplay_ctx_->clear_gauge_override();
         gameplay_frame_ch_ = {};
@@ -397,11 +404,15 @@ public:
             scene_delegates_ = nullptr;
         }
         if (touch_router_) {
-            (void)touch_router_->set_forwarded_touch_observer({});
-            (void)touch_router_->set_gameplay_touch_filter({});
+            if (track_touch_ok_) (void)touch_router_->set_forwarded_touch_observer({});
+            if (touch_filter_bound_) (void)touch_router_->set_gameplay_touch_filter({});
+            track_touch_ok_ = false;
+            touch_filter_bound_ = false;
             touch_router_ = nullptr;
         }
-        launch_source_ = nullptr;
+        note_pipeline_ = nullptr;
+        chart_services_notified_scene_ = nullptr;
+        settled_game_scene_ = nullptr;
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -577,8 +588,9 @@ private:
                                                     GameplayChartIdentity chart,
                                                     bool forced_lost) const {
         // A request for the next song is never evidence about this score.
-        if ((chart.song_id.empty() || chart.difficulty < 0) && launch_source_) {
-            const auto [song, difficulty] = launch_source_->last_launched_song();
+        if (auto* source = gameplay_ctx_ ? gameplay_ctx_->launch_binding().source() : nullptr;
+            (chart.song_id.empty() || chart.difficulty < 0) && source) {
+            const auto [song, difficulty] = source->last_launched_song();
             if ((chart.song_id.empty() || chart.song_id == song) &&
                 (chart.difficulty < 0 || chart.difficulty == difficulty)) {
                 chart = {song, difficulty};
@@ -816,8 +828,8 @@ private:
     RuntimeHostSummary* summary_ = nullptr;
     core::ModBus* bus_ = nullptr;
     ISceneDelegateRegistryPort* scene_delegates_ = nullptr;
-    IGameplayLaunchSourcePort* launch_source_ = nullptr;
     ITouchRouterPort* touch_router_ = nullptr;
+    ITelemetryPort* finish_listener_owner_ = nullptr;
     INotePipelinePort* note_pipeline_ = nullptr;
     bool safe_mode_ = false;
     bool verified_layout_ = false;
@@ -832,6 +844,8 @@ private:
     bool ui_bridge_available_ = false;
     bool draw_node_supported_ = false;
     bool track_touch_ok_ = false;
+    bool touch_filter_bound_ = false;
+    bool long_note_bound_ = false;
     void* chart_services_notified_scene_ = nullptr;
     void* settled_game_scene_ = nullptr;
     std::unique_ptr<GameplayContext> gameplay_ctx_;

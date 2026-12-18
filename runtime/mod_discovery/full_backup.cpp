@@ -1,4 +1,4 @@
-#include "mod_discovery/hot_reload_internal.hpp"
+#include "hot_reload_internal.hpp"
 
 #include <algorithm>
 #include <cctype>

@@ -5,7 +5,7 @@ static int lua_vfs_mount_file(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 1);
     const auto arg4 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -20,7 +20,7 @@ static int lua_vfs_mount_dir(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 1);
     const auto arg4 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -36,7 +36,7 @@ static int lua_vfs_mount_file_scoped(lua_State* L) {
     const auto arg4 = lua_bind::arg_sv(L, 2);
     const auto arg5 = luaL_checkstring(L, 3);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -52,7 +52,7 @@ static int lua_vfs_mount_dir_scoped(lua_State* L) {
     const auto arg4 = lua_bind::arg_sv(L, 2);
     const auto arg5 = luaL_checkstring(L, 3);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -66,7 +66,7 @@ static int lua_vfs_mount_dir_scoped(lua_State* L) {
 static int lua_vfs_unmount_scoped(lua_State* L) {
     const auto arg2 = lua_bind::arg_sv(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -79,7 +79,7 @@ static int lua_vfs_unmount_scoped(lua_State* L) {
 static int lua_vfs_unmount_dir(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -107,7 +107,7 @@ static int lua_vfs_add_rewrite_rule(lua_State* L) {
     const auto arg3 = lua_bind::arg_sv(L, 2);
     const auto arg4 = lua_bind::arg_sv(L, 3);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "VFS service unavailable");
@@ -131,7 +131,7 @@ static int lua_vfs_remove_rewrite_rule(lua_State* L) {
     if (arg2_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -144,7 +144,7 @@ static int lua_vfs_remove_rewrite_rule(lua_State* L) {
 static int lua_vfs_clear_rewrite_scope(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -158,7 +158,7 @@ static int lua_vfs_list_assets(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "");
     const auto arg2 = decode_vfs_list_options(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* service = vfs_ports(host).virtual_file_system;
     if (!service) {
         lua_newtable(L);
         return 1;

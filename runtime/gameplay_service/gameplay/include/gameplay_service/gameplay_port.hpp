@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -192,6 +193,29 @@ public:
     [[nodiscard]] virtual int32_t selected_partner() const = 0;
 };
 
+// SongSelect registers during initialization and withdraws before it uninstalls.
+// The module registry retains both modules through shutdown. Only the borrowed
+// endpoint lives here. All selection and confirmation state stays in SongSelect.
+class GameplayLaunchBinding {
+public:
+    [[nodiscard]] bool bind(IGameplayLaunchSourcePort& owner) noexcept {
+        IGameplayLaunchSourcePort* expected = nullptr;
+        return source_.compare_exchange_strong(expected, &owner);
+    }
+
+    [[nodiscard]] bool unbind(IGameplayLaunchSourcePort& owner) noexcept {
+        auto* expected = &owner;
+        return source_.compare_exchange_strong(expected, nullptr);
+    }
+
+    [[nodiscard]] IGameplayLaunchSourcePort* source() const noexcept {
+        return source_.load();
+    }
+
+private:
+    std::atomic<IGameplayLaunchSourcePort*> source_{nullptr};
+};
+
 class IGameplaySandboxPort {
 public:
     static constexpr std::string_view kPortName = "IGameplaySandboxPort";
@@ -324,6 +348,7 @@ public:
                                                   void* expected_root = nullptr) = 0;
 
     virtual void bind_input_delegate(IGameplayInputDelegate* input) noexcept = 0;
+    [[nodiscard]] virtual GameplayLaunchBinding& launch_binding() noexcept = 0;
     virtual void set_sandbox_launcher(SandboxLauncherFn launcher) = 0;
     virtual void set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) = 0;
     // A nonzero token reserves the next GameScene. Only its owner can confirm or cancel.

@@ -41,7 +41,7 @@ int lua_audio_stop_all_bgm(lua_State* L);
 
 static int lua_audio_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -53,7 +53,7 @@ static int lua_audio_is_ready(lua_State* L) {
 static int lua_audio_play_sfx(lua_State* L) {
     const auto arg1 = static_cast<int>(luaL_optinteger(L, 1, 13));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = audio_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -67,7 +67,7 @@ static int lua_audio_play_sfx_file(lua_State* L) {
     const auto arg2 = lua_toboolean(L, 2) != 0;
     const auto arg3 = static_cast<float>(luaL_optnumber(L, 3, 1.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -78,7 +78,7 @@ static int lua_audio_play_sfx_file(lua_State* L) {
 
 static int lua_audio_stop_sfx_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -90,7 +90,7 @@ static int lua_audio_stop_sfx_file(lua_State* L) {
 
 static int lua_audio_preload_sfx_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -102,7 +102,7 @@ static int lua_audio_preload_sfx_file(lua_State* L) {
 
 static int lua_audio_set_sfx_volume(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -121,12 +121,12 @@ static int lua_audio_load_bgm(lua_State* L) {
     }
     const auto arg4 = luaL_checkstring(L, 1);
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = &FmodAudioService::load_bgm;
+    const auto arg1 = &IAudioPort::load_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_load_bgm";
     lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
@@ -142,12 +142,12 @@ static int lua_audio_play_bgm(lua_State* L) {
     const auto arg4 = lua_isnoneornil(L, 1) ? true : (lua_toboolean(L, 1) != 0);
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
     const auto arg6 = static_cast<int>(luaL_optinteger(L, 3, 0));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = &FmodAudioService::play_bgm;
+    const auto arg1 = &IAudioPort::play_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_play_bgm";
     lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5, arg6)));
@@ -161,12 +161,12 @@ static int lua_audio_unload_bgm(lua_State* L) {
         return 1;
     }
     const auto arg4 = static_cast<int>(luaL_optinteger(L, 1, 0));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = &FmodAudioService::unload_bgm;
+    const auto arg1 = &IAudioPort::unload_bgm;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_unload_bgm";
     lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4)));
@@ -177,7 +177,7 @@ static int lua_audio_set_bgm_volume(lua_State* L) {
     const auto arg1 = static_cast<float>(luaL_checknumber(L, 1));
     const auto arg2 = static_cast<int>(luaL_optinteger(L, 2, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -194,12 +194,12 @@ static int lua_audio_set_bgm_paused(lua_State* L) {
     }
     const auto arg4 = lua_toboolean(L, 1) != 0;
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = &FmodAudioService::set_bgm_paused;
+    const auto arg1 = &IAudioPort::set_bgm_paused;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_set_bgm_paused";
     lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
@@ -209,7 +209,7 @@ static int lua_audio_set_bgm_paused(lua_State* L) {
 static int lua_audio_get_bgm_position(lua_State* L) {
     const auto arg1 = static_cast<int>(luaL_optinteger(L, 1, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -226,12 +226,12 @@ static int lua_audio_set_bgm_position(lua_State* L) {
     }
     const auto arg4 = static_cast<int32_t>(luaL_checkinteger(L, 1));
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 2, 0));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    const auto arg1 = &FmodAudioService::set_bgm_position;
+    const auto arg1 = &IAudioPort::set_bgm_position;
     const auto arg2 = host;
     const auto arg3 = "lua_audio_set_bgm_position";
     lua_pushboolean(L, static_cast<bool>(change_gameplay_audio(*service, arg1, arg2, arg3, arg4, arg5)));
@@ -245,7 +245,7 @@ static int lua_audio_set_rate(lua_State* L) {
         return 1;
     }
     const auto arg4 = static_cast<float>(luaL_checknumber(L, 1));
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -259,7 +259,7 @@ static int lua_audio_set_rate(lua_State* L) {
 
 static int lua_audio_get_length_ms(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -272,7 +272,7 @@ static int lua_audio_add_sfx_resolver(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -292,7 +292,7 @@ static int lua_audio_add_sfx_resolver(lua_State* L) {
 static int lua_audio_remove_sfx_resolver(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -303,7 +303,7 @@ static int lua_audio_remove_sfx_resolver(lua_State* L) {
 
 static int lua_audio_has_sfx_hook(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -319,7 +319,7 @@ static int lua_audio_set_pitch_preserve(lua_State* L) {
         return 1;
     }
     const auto arg4 = lua_toboolean(L, 1) != 0;
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -333,7 +333,7 @@ static int lua_audio_set_pitch_preserve(lua_State* L) {
 
 static int lua_audio_is_pitch_preserve(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -344,7 +344,7 @@ static int lua_audio_is_pitch_preserve(lua_State* L) {
 
 static int lua_audio_get_rate_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).audio;
     if (!service) {
         const auto value = decltype(service->rate_status()){};
         encode_audio_rate_status(L, value);
@@ -365,7 +365,7 @@ static int lua_audio_set_bgm_source_override(lua_State* L) {
     const auto arg3 = static_cast<int32_t>(luaL_checkinteger(L, 2));
     const auto arg4 = static_cast<float>(luaL_checknumber(L, 3));
     const auto arg5 = luaL_optstring(L, 4, "");
-    auto* service = host ? host->service<FmodAudioService>() : nullptr;
+    auto* service = audio_ports(host).fmod_audio_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

@@ -194,11 +194,7 @@ SongSelectService::SongSelectService(const core::IBinaryImage& image,
 }
 
 SongSelectService::~SongSelectService() {
-    if (hook_arb_) {
-        hook_arb_->set_default_fallback("ark:song_select.presentation", nullptr);
-        hook_arb_->set_default_fallback("ark:pack_select.presentation", nullptr);
-        hook_arb_ = nullptr;
-    }
+    bind_hook_arbitration(nullptr);
     uninstall();
 }
 

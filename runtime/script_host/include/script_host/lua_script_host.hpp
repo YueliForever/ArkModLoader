@@ -1,5 +1,7 @@
 #pragma once
 
+#include <any>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -36,14 +38,12 @@ class ModBus;
 
 namespace ark::runtime {
 
-class HotReloadManager;
-class CrashGuard;
+class IReflectHostPort;
 
 /**
  * Lean host configuration for LuaScriptHost.
  *
- * Domain services self-register via `IRuntimeModule::register_lua(ILuaBindingRegistrar&)`
- * using type-safe `provide_service<T>()` + declarative `register_namespace()`.
+ * Only registrars resolve domain dependencies. VMs share host-owned projection records.
  */
 struct ScriptHostConfig {
     core::ModBus* mod_bus = nullptr;
@@ -227,7 +227,26 @@ public:
                                             std::string_view type_tag) override;
 
     /* Script execution & runtime controls */
-    void set_manager_bindings(HotReloadManager* manager, CrashGuard* crash_guard);
+    // Generated registrars install one record per domain before any VM starts.
+    // The slot and type come from the same manifest. Like a Lua reference, a
+    // borrow is valid under the VM lock until script environment teardown.
+    template <class Ports>
+    void bind_projection(Ports ports) {
+        std::lock_guard lock(vm_mutex());
+        if (projections_.size() <= Ports::slot) projections_.resize(Ports::slot + 1);
+        projections_[Ports::slot] = ports;
+    }
+
+    template <class Ports>
+    [[nodiscard]] static const Ports& projection(const LuaScriptHost* host) noexcept {
+        static constexpr Ports unavailable{};
+        if (!host || Ports::slot >= host->projections_.size()) return unavailable;
+        const auto* ports = std::any_cast<Ports>(&host->projections_[Ports::slot]);
+        return ports ? *ports : unavailable;
+    }
+
+    void revoke_projections();
+    void set_reflect_cleanup(IReflectHostPort* port) noexcept { reflect_cleanup_ = port; }
     [[nodiscard]] uint32_t mod_capabilities(std::string_view mod_id) const;
     [[nodiscard]] bool has_mod_capability_entry(std::string_view mod_id) const;
     [[nodiscard]] bool has_capability(std::string_view mod_id, uint32_t cap) const;
@@ -323,6 +342,8 @@ private:
 
     ScriptHostConfig config_;
     ServiceLocator owned_services_;
+    std::vector<std::any> projections_;
+    IReflectHostPort* reflect_cleanup_ = nullptr;
     mutable std::recursive_mutex vm_mutex_;
     std::shared_ptr<LuaVmCore::MemoryBudget> user_budget_;
     std::shared_ptr<LuaVmCore> system_vm_;

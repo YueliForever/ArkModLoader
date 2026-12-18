@@ -18,7 +18,7 @@
 #include "data/atomic_document_store.hpp"
 #include "game/targets.hpp"
 #include "game/views.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 #include "storage_service/mod_storage_port.hpp"
 
 namespace ark::runtime {

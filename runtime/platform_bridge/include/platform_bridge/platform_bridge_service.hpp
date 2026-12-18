@@ -452,6 +452,7 @@ private:
     VisibleSizeProvider visible_size_provider_;
     std::optional<SafeAreaInsets> safe_area_override_;
 
+    core::ModBus* mod_bus_ = nullptr;
     ArkPlatformBridgeAPI c_api_{};
     CallbackSlot::Guard callback_guard_;
     core::ServiceInstanceSlot<PlatformBridgeService>::Guard active_guard_;

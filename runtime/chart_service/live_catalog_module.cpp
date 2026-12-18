@@ -76,7 +76,13 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (live_catalog_) live_catalog_->uninstall();
+        if (live_catalog_) {
+            live_catalog_->bind_main_thread(nullptr);
+            live_catalog_->set_pack_cover_invalidator({});
+            live_catalog_->set_catalog_invalidator({});
+            live_catalog_->set_parser_extensions(nullptr);
+            live_catalog_->uninstall();
+        }
     }
 
     std::vector<std::string> provided_capabilities() const override {

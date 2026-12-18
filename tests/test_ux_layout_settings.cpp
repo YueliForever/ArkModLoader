@@ -417,8 +417,8 @@ void test_axis_anchor_layout_safe_area_and_zero_overlap() {
     lb.ui = &bridge;
     lb.ui_tree = &ui_tree;
     lb.platform_bridge = &pb;
+    lb.layout = &layout;
     TestLuaHost lua(lb);
-    lua.provide_service(&layout);
     lua.set_mod_capabilities("demo.layout_lua", ARK_CAP_HUD_OVERLAY);
 
     std::string err;

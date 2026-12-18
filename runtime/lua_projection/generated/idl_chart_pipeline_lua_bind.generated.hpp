@@ -54,7 +54,7 @@ int lua_chart_pipeline_parse_timinggroup_attrs(lua_State* L);
 
 static int lua_chart_pipeline_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -65,7 +65,7 @@ static int lua_chart_pipeline_is_ready(lua_State* L) {
 
 static int lua_chart_pipeline_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_createtable(L, 0, 1);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -82,7 +82,7 @@ static int lua_chart_pipeline_status(lua_State* L) {
 static int lua_chart_pipeline_set_extended_ast_mode(lua_State* L) {
     const auto arg2 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -95,7 +95,7 @@ static int lua_chart_pipeline_set_extended_ast_mode(lua_State* L) {
 static int lua_chart_pipeline_set_authored_arctap_spans(lua_State* L) {
     const auto arg2 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -107,7 +107,7 @@ static int lua_chart_pipeline_set_authored_arctap_spans(lua_State* L) {
 
 static int lua_chart_pipeline_get_extended_chart_rules(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         const auto value = decltype(service->active_extended_chart_rules()){};
         lua_createtable(L, 0, 4);
@@ -138,7 +138,7 @@ static int lua_chart_pipeline_on_aff_preprocess(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -158,7 +158,7 @@ static int lua_chart_pipeline_on_aff_preprocess(lua_State* L) {
 static int lua_chart_pipeline_unregister(lua_State* L) {
     const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ChartCompilationService>() : nullptr;
+    auto* service = chart_pipeline_ports(host).chart_compilation_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

@@ -27,7 +27,6 @@ depends:
   - isolation
   - vfs
   - chart_pipeline
-  - registry
   - scene_lifecycle
   - timing
   - touch
@@ -210,7 +209,6 @@ capability_binding_keys:
 optional_ports:
   - IAudioPort
   - IChartPipelinePort
-  - IGameplayLaunchSourcePort
   - IGameplayTimingPort
   - INotePipelinePort
   - ITelemetryPort

@@ -583,6 +583,7 @@ private:
     std::vector<CellListener> cell_listeners_;
     std::vector<CollisionListener> collision_listeners_;
 
+    core::ModBus* mod_bus_ = nullptr;
     ArkLiveCatalogAPI c_api_{};
 };
 

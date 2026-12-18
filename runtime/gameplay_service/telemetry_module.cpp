@@ -5,7 +5,6 @@
 
 #include "gameplay_service/gameplay_telemetry.hpp"
 #include "generated/telemetry_deps.generated.hpp"
-#include "ui_service/tween_port.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -41,14 +40,15 @@ public:
                 telemetry_->set_frame_tick_listener([this](float dt) {
                     if (frame_tick_ch_.bound()) frame_tick_ch_.publish(FrameTickEvent{dt});
                 });
+                owns_frame_tick_ = true;
             }
         }
         return telemetry_ok_;
     }
 
     void on_runtime_ready(RuntimeContext&) override {
-        if (!telemetry_) return;
-        telemetry_->add_note_judged_detail_listener(
+        if (!telemetry_ || !events_ || judged_subscription_) return;
+        judged_subscription_ = telemetry_->add_note_judged_detail_listener(
             [this](const NoteJudgedEvent& ev, const GameplayTelemetry& stats) {
                 if (events_) {
                     events_->publish(NoteJudgedBusEvent{&ev, &stats});
@@ -57,10 +57,20 @@ public:
     }
 
     void shutdown() override {
+        // These listeners belong to process-wide detours even if no vtable was installed.
+        if (judged_subscription_) {
+            telemetry_->remove_note_judged_listener(judged_subscription_);
+            judged_subscription_ = 0;
+        }
+        if (owns_frame_tick_) {
+            telemetry_->set_frame_tick_listener({});
+            owns_frame_tick_ = false;
+        }
         frame_tick_ch_ = {};
         events_ = nullptr;
         subs_.clear();
         if (telemetry_) telemetry_->uninstall();
+        telemetry_ok_ = false;
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -72,6 +82,8 @@ private:
     TypedEventBus* events_ = nullptr;
     TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
     std::unique_ptr<GameplayTelemetryService> telemetry_;
+    uint64_t judged_subscription_ = 0;
+    bool owns_frame_tick_ = false;
     bool telemetry_ok_ = false;
 };
 

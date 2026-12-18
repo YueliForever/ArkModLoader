@@ -115,6 +115,7 @@ public:
     void bind_note_pipeline(INotePipelinePort* pipeline) noexcept { note_pipeline_ = pipeline; }
     void bind_chart_pipeline(IChartPipelinePort* pipeline) noexcept { chart_pipeline_ = pipeline; }
     void bind_input_delegate(IGameplayInputDelegate* input) noexcept override { input_delegate_ = input; }
+    [[nodiscard]] GameplayLaunchBinding& launch_binding() noexcept override { return launch_binding_; }
     void bind_touch_router(ITouchRouterPort* router) noexcept { touch_router_ = router; }
     void bind_timing(IGameplayTimingPort* timing) noexcept { timing_ = timing; }
     void set_note_vtables(uintptr_t tap_vt,
@@ -329,6 +330,7 @@ private:
     INotePipelinePort* note_pipeline_ = nullptr;
     IChartPipelinePort* chart_pipeline_ = nullptr;
     IGameplayInputDelegate* input_delegate_ = nullptr;
+    GameplayLaunchBinding launch_binding_;
     ITouchRouterPort* touch_router_ = nullptr;
     IGameplayTimingPort* timing_ = nullptr;
     core::ILogger* logger_ = nullptr;

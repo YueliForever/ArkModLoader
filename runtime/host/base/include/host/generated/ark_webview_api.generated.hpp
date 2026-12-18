@@ -40,5 +40,9 @@ inline bool export_api(core::ModBus& bus, const ArkWebViewAPI& table) {
                                  ARK_WEBVIEW_API_VERSION, &table, sizeof(table));
 }
 
+inline void unexport_api(core::ModBus& bus, const ArkWebViewAPI& table) {
+    (void)bus.unexport_native_api(ARK_WEBVIEW_API_MOD_ID, ARK_WEBVIEW_API_NAME, {}, &table);
+}
+
 
 } // namespace ark::runtime::idl

@@ -67,6 +67,11 @@ public:
     void shutdown() override {
         events_ = nullptr;
         subs_.clear();
+        if (specialscene_timeline_) specialscene_timeline_->set_action_dispatcher({});
+        if (gfx_service_) {
+            gfx_service_->unexport_from_mod_bus();
+            gfx_service_->set_asset_reader({});
+        }
     }
 
     std::vector<std::string> provided_capabilities() const override {

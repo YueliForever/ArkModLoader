@@ -26,7 +26,9 @@
 #include "i18n_theme_service/i18n_theme_service.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
 #include "net_service/net_service.hpp"
+#include "safety_service/crash_guard.hpp"
 #include "note_pipeline/note_pipeline_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "registry_service/registry_service.hpp"
@@ -36,6 +38,8 @@
 #include "song_select_service/song_select_service.hpp"
 #include "storage_service/mod_storage_service.hpp"
 #include "ui_service/cocos_bridge.hpp"
+#include "ui_service/layout_engine.hpp"
+#include "webview_service/webview_port.hpp"
 #include "ui_service/native_menu_service.hpp"
 #include "ui_service/scene_lifecycle_service.hpp"
 #include "storage_service/settings_registry.hpp"
@@ -75,6 +79,9 @@ struct TestLuaBindings {
     ark::runtime::GraphicsMediaService* gfx = nullptr;
     ark::runtime::I18nThemeService* i18n_theme = nullptr;
     ark::runtime::SceneLifecycleService* scenes = nullptr;
+    ark::runtime::ISceneLifecyclePort* scene_port = nullptr;
+    ark::runtime::IWebViewPort* webview = nullptr;
+    ark::runtime::LayoutEngine* layout = nullptr;
     ark::runtime::TweenEngine* fx = nullptr;
     ark::runtime::TouchRouterService* touch = nullptr;
     ark::runtime::SettingsRegistry* settings = nullptr;
@@ -174,6 +181,9 @@ public:
             provide_service(b.scenes);
             provide_service<ark::runtime::ISceneLifecyclePort>(b.scenes);
         }
+        if (b.scene_port) provide_service(b.scene_port);
+        if (b.webview) provide_service(b.webview);
+        if (b.layout) provide_service(b.layout);
         if (b.fx) {
             provide_service(b.fx);
             provide_service<ark::runtime::ITweenPort>(b.fx);
@@ -232,10 +242,18 @@ public:
         set_flag("gameplay_camera_available", b.gameplay_camera_available);
         set_flag("track_lanes_available", b.track_lanes_available);
         set_flag("track_mesh_3d_available", b.track_mesh_3d_available.value_or(b.track_lanes_available));
-        if (b.manager || b.crash_guard) set_manager_bindings(b.manager, b.crash_guard);
+        if (b.manager) provide_service(b.manager);
+        if (b.crash_guard) provide_service(b.crash_guard);
 
         using namespace ark::runtime::lua_bind;
         register_kernel_bindings(*this);
+    }
+
+    // A standalone manager needs the Lua host in its constructor.
+    void set_manager_bindings(ark::runtime::HotReloadManager* manager, ark::runtime::CrashGuard* guard) {
+        provide_service(manager);
+        provide_service(guard);
+        ark::runtime::lua_bind::register_manager(*this);
     }
 
     void dispatch_note_judged(int judge_type,

@@ -92,7 +92,7 @@
 
 static int lua_ui_tree_is_ready(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -103,7 +103,7 @@ static int lua_ui_tree_is_ready(lua_State* L) {
 
 static int lua_ui_tree_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         const auto value = decltype(service->status()){};
         lua_createtable(L, 0, 6);
@@ -140,7 +140,7 @@ static int lua_ui_tree_status(lua_State* L) {
 
 static int lua_ui_tree_running_scene(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -152,7 +152,7 @@ static int lua_ui_tree_running_scene(lua_State* L) {
 static int lua_ui_tree_inspect(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -226,7 +226,7 @@ static int lua_ui_tree_inspect(lua_State* L) {
 static int lua_ui_tree_children(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<CocosBridge>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_bridge;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -244,7 +244,7 @@ static int lua_ui_tree_dump(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = static_cast<int>(luaL_optinteger(L, 2, 8));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -286,7 +286,7 @@ static int lua_ui_tree_find_path(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -317,7 +317,7 @@ static int lua_ui_tree_find_all(lua_State* L) {
     if (lua_isinteger(L, -1)) arg2.limit = static_cast<size_t>(std::max<lua_Integer>(1, lua_tointeger(L, -1)));
     lua_pop(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -336,7 +336,7 @@ static int lua_ui_tree_reparent(lua_State* L) {
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 2));
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -351,7 +351,7 @@ static int lua_ui_tree_clone_widget(lua_State* L) {
     const auto arg4 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -364,7 +364,7 @@ static int lua_ui_tree_on_widget_click(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    auto* service = host ? host->service<CocosBridge>() : nullptr;
+    auto* service = ui_tree_ports(host).cocos_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -383,7 +383,7 @@ static int lua_ui_tree_create_container(lua_State* L) {
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -400,7 +400,7 @@ static int lua_ui_tree_create_layout(lua_State* L) {
     const auto arg5 = lua_toboolean(L, 4) != 0;
     const auto arg6 = static_cast<int32_t>(luaL_optinteger(L, 5, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -415,7 +415,7 @@ static int lua_ui_tree_create_clipping_node(lua_State* L) {
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 2, kInvalidNodeHandle));
     const auto arg4 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -429,7 +429,7 @@ static int lua_ui_tree_create_scale9_sprite(lua_State* L) {
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -441,7 +441,7 @@ static int lua_ui_tree_create_scale9_sprite(lua_State* L) {
 
 static int lua_ui_tree_set_name(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -454,7 +454,7 @@ static int lua_ui_tree_set_name(lua_State* L) {
 
 static int lua_ui_tree_set_tag(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -467,7 +467,7 @@ static int lua_ui_tree_set_tag(lua_State* L) {
 
 static int lua_ui_tree_set_skew(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -481,7 +481,7 @@ static int lua_ui_tree_set_skew(lua_State* L) {
 
 static int lua_ui_tree_set_cascade_color(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -495,7 +495,7 @@ static int lua_ui_tree_set_cascade_color(lua_State* L) {
 static int lua_ui_tree_remove_all_children(lua_State* L) {
     const auto arg2 = lua_isnoneornil(L, 2) ? true : (lua_toboolean(L, 2) != 0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -507,7 +507,7 @@ static int lua_ui_tree_remove_all_children(lua_State* L) {
 
 static int lua_ui_tree_set_widget_enabled(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -520,7 +520,7 @@ static int lua_ui_tree_set_widget_enabled(lua_State* L) {
 
 static int lua_ui_tree_set_widget_touch_enabled(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -533,7 +533,7 @@ static int lua_ui_tree_set_widget_touch_enabled(lua_State* L) {
 
 static int lua_ui_tree_set_widget_swallow_touches(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -546,7 +546,7 @@ static int lua_ui_tree_set_widget_swallow_touches(lua_State* L) {
 
 static int lua_ui_tree_set_layout_clipping(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -559,7 +559,7 @@ static int lua_ui_tree_set_layout_clipping(lua_State* L) {
 
 static int lua_ui_tree_set_layout_type(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -572,7 +572,7 @@ static int lua_ui_tree_set_layout_type(lua_State* L) {
 
 static int lua_ui_tree_force_do_layout(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -587,7 +587,7 @@ static int lua_ui_csb_on_load(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -615,7 +615,7 @@ static int lua_ui_csb_add_patch(lua_State* L) {
     }
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -629,7 +629,7 @@ static int lua_ui_csb_remove_patch(lua_State* L) {
     const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const auto& arg1 = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -640,7 +640,7 @@ static int lua_ui_csb_remove_patch(lua_State* L) {
 
 static int lua_ui_csb_recent_loads(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_tree_ports(host).ui_tree_service;
     if (!service) {
         lua_newtable(L);
         return 1;

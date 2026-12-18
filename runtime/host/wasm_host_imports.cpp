@@ -1,5 +1,10 @@
 #include "host/wasm_host_imports.hpp"
 
+#include "host/host_registrations.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
+#include "sandbox_service/isolation_port.hpp"
+#include "wasm_host/wasm_host_service.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -11,7 +16,7 @@
 #include "data/zip_archive.hpp"
 #include "generated/reflection_descriptors.generated.hpp"
 #include "storage_service/mod_storage_port.hpp"
-#include "ui_service/cocos_bridge.hpp"
+#include "ui_service/ui_bridge_port.hpp"
 #include "ui_service/layout_engine.hpp"
 #include "ui_service/ui_tree_port.hpp"
 
@@ -33,7 +38,7 @@ size_t copy_output(std::span<uint8_t> output, std::string_view source) {
     return source.size();
 }
 
-uint64_t set_draw_vertices(CocosBridge& ui, ArkNodeHandle node, std::span<const uint8_t> bytes) {
+uint64_t set_draw_vertices(IUiBridgePort& ui, ArkNodeHandle node, std::span<const uint8_t> bytes) {
     if (bytes.size() % (3 * sizeof(DrawVertex)) != 0) return kInvalid;
     std::vector<DrawVertex> vertices(bytes.size() / sizeof(DrawVertex));
     if (!bytes.empty()) std::memcpy(vertices.data(), bytes.data(), bytes.size());
@@ -135,6 +140,32 @@ WasmImportBindings::Handler make_wasm_domain_handler(WasmImportServices services
     return [services](WasmImport operation, std::string_view owner, const WasmImportArguments& args) {
         return handle_import(services, operation, owner, args);
     };
+}
+
+WasmEnvironment::WasmEnvironment(ServiceLocator& services, WasmImportServices imports,
+                                 MainThreadDispatcher& main_thread, ISandboxIsolationPort* isolation,
+                                 core::IBinaryImage& image, CrashGuard& guard)
+    : services_(services) {
+    WasmImportBindings bindings;
+    bindings.handle = make_wasm_domain_handler(imports);
+    bindings.on_main_thread = [&main_thread] { return main_thread.is_main_thread(); };
+    bindings.allow_offline = [isolation, &image](std::string_view owner) {
+        return isolation && isolation->enforce_offline_reflect_guard(
+            owner, "wasm.reflect", image.supports_native_game_abi());
+    };
+    bindings.on_trap = [this, &main_thread, &guard](std::string_view owner, std::string_view message) {
+        (void)main_thread.post([weak = manager_, &guard, id = std::string(owner), error = std::string(message)] {
+            if (const auto manager = weak.lock(); manager && guard.record_mod_error(id, error, false)) {
+                manager->rollback_and_quarantine(id, error);
+            }
+        }, owner);
+    };
+    wasm_ = std::make_unique<WasmHostService>(WasmHostService::kDefaultFuel, std::move(bindings));
+    services_.provide(wasm_.get());
+}
+
+WasmEnvironment::~WasmEnvironment() {
+    services_.provide<WasmHostService>(nullptr);
 }
 
 } // namespace ark::runtime

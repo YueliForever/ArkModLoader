@@ -12,7 +12,7 @@ includes:
 sources:
   - runtime/note_pipeline/note_pipeline_service.cpp
   - runtime/note_pipeline/note_pipeline_module.cpp
-depends:
+order_depends:
   - registry
 public_links:
   - ark_arcaea_bindings

@@ -10,7 +10,7 @@
 
 #include "ark/core/crypto.hpp"
 #include "ark/core/fs_utf8.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 #include "storage_service/mod_storage_port.hpp"
 
 namespace ark::runtime {

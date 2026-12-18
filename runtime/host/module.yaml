@@ -10,6 +10,11 @@ includes:
 sources:
   - runtime/host/builtin_mod_bundle.cpp
   - runtime/host/first_party_extension_loader.cpp
+  - runtime/host/platform_ui_registration.cpp
+  - runtime/host/developer_tools_registration.cpp
+  - runtime/host/manager_commands.cpp
+  - runtime/host/script_environment.cpp
+  - runtime/host/shadow_vtable_registration.cpp
   - runtime/host/runtime_host.cpp
   - runtime/host/wasm_host_imports.cpp
   - runtime/kernel_modules.cpp

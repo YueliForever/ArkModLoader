@@ -5,6 +5,8 @@
 
 #include <string>
 
+#include "generated/net_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 static uint64_t submit_lua_net_download(NetService& svc,
@@ -25,6 +27,7 @@ static uint64_t submit_lua_net_download(NetService& svc,
 namespace lua_bind {
 
 void register_net(ILuaBindingRegistrar& reg) {
+    bind_net_ports(reg);
     idl_register_net(reg);
 }
 

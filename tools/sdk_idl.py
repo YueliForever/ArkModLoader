@@ -1599,6 +1599,11 @@ def run_generate_or_check(check_only: bool) -> int:
 
     if check_only:
         drift = False
+        expected_paths = {path for path, _ in expected_files}
+        for path in sorted((ROOT / "runtime/lua_projection").rglob("idl_*.generated.hpp")):
+            if path not in expected_paths:
+                print(f"[FAIL] Obsolete IDL projection: {path.relative_to(ROOT).as_posix()}", file=sys.stderr)
+                drift = True
         for path, expected in expected_files:
             if not path.is_file():
                 print(f"[FAIL] Missing generated file: {path.relative_to(ROOT).as_posix()}", file=sys.stderr)
@@ -1676,6 +1681,21 @@ def run_self_test() -> int:
     # multi-return values, and required C table entries.
     outputs, errors = sdk_runtime_codegen.render_runtime(modules, ROOT)
     assert not errors and outputs, errors
+    # Two consumers share one encoder without linking each other's registrar.
+    for encoder, users in (("encode_completed_run", ("history", "song_select")),
+                           ("encode_note_hitbox", ("gameplay", "note_pipeline"))):
+        folder = pathlib.Path("runtime/lua_projection/generated")
+        header = f"idl_{encoder}.generated.hpp"
+        assert f"void {encoder}(" in outputs[folder / header]
+        for user in users:
+            code = outputs[folder / f"idl_{user}_lua_bind.generated.hpp"]
+            assert f'#include "{header}"' in code and f"void {encoder}(" not in code
+    invalid = copy.deepcopy(modules)
+    shared = next(e for m in invalid for e in m.get("lua", {}).get("codecs", {}).get("encoders", [])
+                  if "shared_with" in e)
+    shared["shared_with"] = [shared["source"]]
+    _, errors = sdk_runtime_codegen.render_runtime(invalid, ROOT)
+    assert any("invalid shared codec consumers" in e for e in errors), errors
     wrapper = "\n".join(sdk_runtime_codegen.lua_wrapper("lua_sample", {
         "service": "SampleService", "method": "position", "args": [["handle", 1], ["float", 2, 0.5]],
         "before_service": 1, "result": "optional_tuple", "fields": ["x", "y"],

@@ -17,9 +17,9 @@ int lua_json_decode(lua_State* L) {
     }
     std::string_view text(data, size);
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    json::JsonVal value;
+    core::json::JsonVal value;
     std::string error;
-    if (!json::MiniJsonParser(text).parse(value, &error) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
+    if (!core::json::MiniJsonParser(text).parse(value, &error) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
         lua_pushnil(L);
         if (error.empty()) error = "Invalid JSON";
         lua_pushlstring(L, error.data(), error.size());
@@ -237,9 +237,9 @@ int lua_json_decode_lenient(lua_State* L) {
     const bool had_bom = raw.starts_with("\xef\xbb\xbf");
     std::string_view raw_no_bom = had_bom ? raw.substr(3) : raw;
 
-    json::JsonVal value;
+    core::json::JsonVal value;
     std::string strict_error;
-    if (json::MiniJsonParser(raw_no_bom).parse(value, &strict_error)) {
+    if (core::json::MiniJsonParser(raw_no_bom).parse(value, &strict_error)) {
         if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
             lua_pushnil(L);
             lua_pushliteral(L, "Lua stack overflow decoding JSON");
@@ -261,7 +261,7 @@ int lua_json_decode_lenient(lua_State* L) {
     }
 
     std::string clean_error;
-    if (json::MiniJsonParser(cleaned).parse(value, &clean_error)) {
+    if (core::json::MiniJsonParser(cleaned).parse(value, &clean_error)) {
         if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
             lua_pushnil(L);
             lua_pushliteral(L, "Lua stack overflow decoding JSON");
@@ -280,7 +280,7 @@ int lua_json_decode_lenient(lua_State* L) {
         wrapped.push_back('{');
         wrapped.append(cleaned);
         wrapped.push_back('}');
-        if (json::MiniJsonParser(wrapped).parse(value)) {
+        if (core::json::MiniJsonParser(wrapped).parse(value)) {
             if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
                 lua_pushnil(L);
                 lua_pushliteral(L, "Lua stack overflow decoding JSON");
@@ -307,7 +307,7 @@ int lua_json_decode_lenient(lua_State* L) {
         }
 
         if (bracket_pos != std::string_view::npos) {
-            json::JsonArray salvaged;
+            core::json::JsonArray salvaged;
             size_t skipped = 0;
             size_t item_index = 0;
             std::vector<std::string> warnings;
@@ -322,9 +322,9 @@ int lua_json_decode_lenient(lua_State* L) {
                 if (end_excl <= start || end_excl > cleaned.size()) return;
                 ++item_index;
                 const std::string_view slice(cleaned.data() + start, end_excl - start);
-                json::JsonVal item;
+                core::json::JsonVal item;
                 std::string item_err;
-                if (json::MiniJsonParser(slice).parse(item, &item_err)) {
+                if (core::json::MiniJsonParser(slice).parse(item, &item_err)) {
                     salvaged.push_back(std::move(item));
                 } else {
                     ++skipped;
@@ -399,13 +399,13 @@ int lua_json_decode_lenient(lua_State* L) {
                     return 2;
                 }
                 const size_t salvaged_count = salvaged.size();
-                json::JsonVal root;
+                core::json::JsonVal root;
                 if (array_key.empty()) {
-                    root = json::JsonVal{std::move(salvaged)};
+                    root = core::json::JsonVal{std::move(salvaged)};
                 } else {
-                    json::JsonObject obj;
-                    obj.emplace_back(array_key, json::JsonVal{std::move(salvaged)});
-                    root = json::JsonVal{std::move(obj)};
+                    core::json::JsonObject obj;
+                    obj.emplace_back(array_key, core::json::JsonVal{std::move(salvaged)});
+                    root = core::json::JsonVal{std::move(obj)};
                 }
                 push_json(L, root);
                 push_decode_info(L, "salvaged", array_key, salvaged_count, skipped, warnings, skipped_slices);
@@ -465,15 +465,15 @@ int lua_dispatch_register(lua_State* L) {
             LuaScriptHost::ScopedVm selected(*host, guard->vm_token.lock());
             auto* vm = selected.state();
             if (!vm) return ARK_DISPATCH_NOT_FOUND;
-            json::JsonVal payload;
-            if (!json::MiniJsonParser(request).parse(payload) || !lua_checkstack(vm, 2)) {
+            core::json::JsonVal payload;
+            if (!core::json::MiniJsonParser(request).parse(payload) || !lua_checkstack(vm, 2)) {
                 return ARK_DISPATCH_INVALID_ARGUMENT;
             }
             const int top = lua_gettop(vm);
             LuaScriptHost::ScopedModExecution exec(host, owner, "lua.dispatch");
             struct Call {
                 int ref;
-                const json::JsonVal& payload;
+                const core::json::JsonVal& payload;
             } call{guard->ref, payload};
             lua_pushcfunction(vm, [](lua_State* state) {
                 const auto& call = *static_cast<const Call*>(lua_touserdata(state, 1));
@@ -516,8 +516,8 @@ int lua_dispatch_call(lua_State* L) {
         case ARK_DISPATCH_RECURSION_LIMIT: return dispatch_error(L, "recursion_limit");
         default: return dispatch_error(L, "handler_error");
     }
-    json::JsonVal value;
-    if (!json::MiniJsonParser(response).parse(value) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
+    core::json::JsonVal value;
+    if (!core::json::MiniJsonParser(response).parse(value) || !lua_checkstack(L, kJsonDecodeStackSlots)) {
         return dispatch_error(L, "invalid_response");
     }
     if (value.is_null()) lua_pushnil(L);
@@ -536,7 +536,7 @@ void register_json(ILuaBindingRegistrar& reg) {
         initialize_json_array_tag(L);
         lua_getfield(L, ark_idx, "json");
         if (lua_istable(L, -1)) {
-            push_json(L, json::JsonVal{nullptr});
+            push_json(L, core::json::JsonVal{nullptr});
             lua_setfield(L, -2, "null");
         }
         lua_pop(L, 1);

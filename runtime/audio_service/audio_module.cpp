@@ -91,6 +91,7 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) rs->withdraw(fmod_audio_.get());
         subs_.clear();
         if (fmod_audio_) fmod_audio_->uninstall_provider_hooks();
     }

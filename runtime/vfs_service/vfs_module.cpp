@@ -20,6 +20,7 @@ public:
             if (const auto* lister =
                     ctx.platform_adapters.get<core::VfsApkAssetLister>(kApkAssetListerAdapterKey)) {
                 deps().vfs_facet->vfs().set_apk_asset_lister(*lister);
+                lister_owner_ = &deps().vfs_facet->vfs();
             }
         }
         if (deps().rtti_facet && deps().hook_facet && deps().vfs_facet) {
@@ -70,8 +71,13 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) rs->withdraw(this);
         subs_.clear();
         if (vfs_hooks_) vfs_hooks_->uninstall();
+        if (lister_owner_) {
+            lister_owner_->set_apk_asset_lister({});
+            lister_owner_ = nullptr;
+        }
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -80,6 +86,7 @@ public:
 
 private:
     EventSubscriptionScope subs_;
+    core::VirtualFileSystem* lister_owner_ = nullptr;
     std::unique_ptr<VfsHookService> vfs_hooks_;
     bool vfs_ok_ = false;
 };

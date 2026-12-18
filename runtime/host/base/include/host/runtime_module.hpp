@@ -247,11 +247,13 @@ public:
     /**
      * Optional authoritative manifest descriptor generated from `runtime/<module>/module.yaml`.
      * Built-in runtime modules inherit `ManifestRuntimeModule` so `id()`, `depends_on()`, and
-     * `required_in_safe_mode()` cannot drift from the CMake build graph.
+     * `required_in_safe_mode()` come from the startup manifest. Link dependencies have no lifecycle semantics.
      */
     [[nodiscard]] virtual const ModuleManifest* manifest() const noexcept { return nullptr; }
 
     [[nodiscard]] virtual std::string_view id() const noexcept = 0;
+    // Manifest modules expose order_depends here. Required and optional ports
+    // add their own ordering edges when a provider is present in the registry.
     [[nodiscard]] virtual std::vector<std::string_view> depends_on() const { return {}; }
 
     /**
@@ -324,7 +326,7 @@ public:
  *
  * All built-in kernel and extension modules inherit from `ManifestRuntimeModule` and bind to
  * their generated `manifests::k<Module>` descriptor. `id()`, `depends_on()`, and
- * `required_in_safe_mode()` are marked `final` to make C++/CMake topology drift impossible.
+ * `required_in_safe_mode()` are final so lifecycle metadata always comes from the manifest.
  */
 class ManifestRuntimeModule : public IRuntimeModule {
 public:

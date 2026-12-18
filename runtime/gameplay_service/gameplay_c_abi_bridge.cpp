@@ -59,6 +59,10 @@ GameplayCAbiBridge* GameplayCAbiBridge::active_instance() noexcept {
     return core::ServiceInstanceSlot<GameplayCAbiBridge>::get();
 }
 
+IGameplayLaunchSourcePort* GameplayCAbiBridge::launch_source() const noexcept {
+    return cfg_.gameplay ? cfg_.gameplay->launch_binding().source() : nullptr;
+}
+
 void GameplayCAbiBridge::init_tables() {
     const auto gameplay_get_gameplay_snapshot = [](ArkGameplaySnapshot* out) -> bool {
         auto* self = active_instance();
@@ -117,7 +121,8 @@ void GameplayCAbiBridge::init_tables() {
         if (self->cfg_.custom_launch_song) {
             return self->cfg_.custom_launch_song(song_id, diff, game_mode);
         }
-        return self->cfg_.launch_source && self->cfg_.launch_source->launch_song(song_id, diff, game_mode);
+        auto* source = self->launch_source();
+        return source && source->launch_song(song_id, diff, game_mode);
     };
 
     const auto gameplay_apply_chart_aff = [](const char* aff_text) -> bool {
@@ -193,7 +198,8 @@ void GameplayCAbiBridge::init_tables() {
             if (!ok) copy_cstr_out(out_err, out_err_cap, "launch_song failed");
             return ok;
         }
-        if (!self->cfg_.launch_source) {
+        auto* source = self->launch_source();
+        if (!source) {
             copy_cstr_out(out_err, out_err_cap, "SongSelectService unavailable");
             return false;
         }
@@ -207,10 +213,10 @@ void GameplayCAbiBridge::init_tables() {
             if (options->has_scroll_speed) req.scroll_speed = options->scroll_speed;
             if (options->aff_override && options->aff_override[0]) req.aff_override = options->aff_override;
             if (options->title_override && options->title_override[0]) req.title_override = options->title_override;
-            ok = self->cfg_.launch_source->launch_song_with_options(song_id, difficulty, req, &err);
+            ok = source->launch_song_with_options(song_id, difficulty, req, &err);
         } else {
             const int32_t mode = options ? options->game_mode : 0;
-            ok = self->cfg_.launch_source->launch_song(song_id, difficulty, mode, &err);
+            ok = source->launch_song(song_id, difficulty, mode, &err);
         }
         if (!ok) copy_cstr_out(out_err, out_err_cap, err);
         return ok;
@@ -222,7 +228,8 @@ void GameplayCAbiBridge::init_tables() {
             const auto gc = self->cfg_.gameplay->read_gauge_context();
             if (gc.valid && gc.partner_id >= 0) return gc.partner_id;
         }
-        return (self && self->cfg_.launch_source) ? self->cfg_.launch_source->selected_partner() : 0;
+        auto* source = self ? self->launch_source() : nullptr;
+        return source ? source->selected_partner() : 0;
     };
 
     const auto gameplay_add_note_render_transform = [](const char* owner_mod_id, int32_t priority,
@@ -302,8 +309,8 @@ void GameplayCAbiBridge::init_tables() {
         auto* self = active_instance();
         if (!self || !out_ctx || !self->cfg_.gameplay) return false;
         *out_ctx = self->cfg_.gameplay->read_gauge_context();
-        if (!out_ctx->valid && self->cfg_.launch_source) {
-            const int32_t fallback_pid = self->cfg_.launch_source->selected_partner();
+        if (auto* source = self->launch_source(); !out_ctx->valid && source) {
+            const int32_t fallback_pid = source->selected_partner();
             if (fallback_pid >= 0) out_ctx->partner_id = fallback_pid;
         }
         return out_ctx->valid != 0 || out_ctx->partner_id >= 0;

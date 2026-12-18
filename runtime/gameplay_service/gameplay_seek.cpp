@@ -20,7 +20,6 @@
 #include "game/platform_bindings.hpp"
 #include "game/targets.hpp"
 #include "gameplay_service/timing_port.hpp"
-#include "registry_service/registry_port.hpp"
 #include "ui_service/touch_port.hpp"
 
 namespace ark::runtime {

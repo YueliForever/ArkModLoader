@@ -133,7 +133,6 @@ c_api:
     - kind: api_table
       name: ArkWebViewAPI
       runtime_export: ARK_WEBVIEW_API
-      runtime_unexport: false
       methods:
         - name: get_status
           return_type: bool

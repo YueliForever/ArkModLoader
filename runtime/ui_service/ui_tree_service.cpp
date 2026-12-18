@@ -659,6 +659,14 @@ bool UiTreeService::install_csb_hook(const core::IBinaryImage& /*image*/, core::
     return true;
 }
 
+void UiTreeService::unexport_from_mod_bus() {
+    if (mod_bus_) {
+        idl::unexport_api(*mod_bus_, exported_api_);
+        mod_bus_ = nullptr;
+    }
+    // The CSB detour still needs active_guard_ until unbind() releases the hook.
+}
+
 void UiTreeService::unbind() {
     if (hooks_ && csb_hook_installed_) {
         hooks_->unhook(csb_hook_reg_.handle, "ark.ui_tree");
@@ -667,10 +675,7 @@ void UiTreeService::unbind() {
         next_csloader_create_node_.store(nullptr, std::memory_order_release);
         hooks_ = nullptr;
     }
-    if (mod_bus_) {
-        idl::unexport_api(*mod_bus_, exported_api_);
-        mod_bus_ = nullptr;
-    }
+    unexport_from_mod_bus();
     active_guard_.reset();
     bound_ = false;
     std::lock_guard lock(mutex_);

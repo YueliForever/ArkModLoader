@@ -9,6 +9,8 @@
 #include <cmath>
 #include <string>
 
+#include "generated/input_pipeline_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::caller_mod_id;
@@ -23,7 +25,7 @@ inline ArkGestureRuleSpec decode_gesture_rule_spec(lua_State* L, int idx);
 int lua_input_pipeline_register_gesture_rule(lua_State* L) {
     auto* host = get_host(L);
     luaL_checktype(L, 1, LUA_TTABLE);
-    if (!host || !host->service<AdvancedInputService>()) { lua_pushinteger(L, 0); return 1; }
+    if (!host || !input_pipeline_ports(host).advanced_input_service) { lua_pushinteger(L, 0); return 1; }
     ArkGestureRuleSpec spec = decode_gesture_rule_spec(L, 1);
     const std::string owner = caller_mod_id(L).empty() ? "unknown" : caller_mod_id(L);
     raw_get_field(L, 1, "note_handle");
@@ -31,7 +33,7 @@ int lua_input_pipeline_register_gesture_rule(lua_State* L) {
     if (!lua_isnil(L, -1)) {
         const auto handle = static_cast<uint64_t>(lua_tointeger(L, -1));
         lua_pop(L, 1);
-        auto* notes = host->service<INotePipelinePort>();
+        auto* notes = input_pipeline_ports(host).note_pipeline;
         if (!notes || host->sandbox_mode() != ARK_SANDBOX_OFFLINE || !notes->resolve_owned_note(handle, owner)) {
             lua_pushinteger(L, 0); return 1;
         }
@@ -51,15 +53,15 @@ int lua_input_pipeline_register_gesture_rule(lua_State* L) {
         };
     }
     lua_pushinteger(L, static_cast<lua_Integer>(
-        host->service<AdvancedInputService>()->register_lua_gesture_rule(owner, spec, std::move(cb), std::move(resolve_note))));
+        input_pipeline_ports(host).advanced_input_service->register_lua_gesture_rule(owner, spec, std::move(cb), std::move(resolve_note))));
     return 1;
 }
 
 static bool set_arctap_horizontal_span_lua(AdvancedInputService& svc, LuaScriptHost* host, const std::string& owner,
                                            uint64_t handle, float center_x, float half_width) {
-    void* note = (host && host->service<INotePipelinePort>() &&
+    void* note = (host && input_pipeline_ports(host).note_pipeline &&
                   host->sandbox_mode() == ARK_SANDBOX_OFFLINE && handle != 0)
-                     ? host->service<INotePipelinePort>()->resolve_live_note(handle) : nullptr;
+                     ? input_pipeline_ports(host).note_pipeline->resolve_live_note(handle) : nullptr;
     return note && svc.set_arctap_horizontal_span(owner, note, center_x, half_width);
 }
 
@@ -67,8 +69,8 @@ int lua_input_pipeline_register_dynamic_area(lua_State* L) {
     auto* host = get_host(L);
     const auto handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    auto* notes = host ? host->service<INotePipelinePort>() : nullptr;
-    void* initial = (host && host->service<AdvancedInputService>() && notes &&
+    auto* notes = input_pipeline_ports(host).note_pipeline;
+    void* initial = (host && input_pipeline_ports(host).advanced_input_service && notes &&
                      host->sandbox_mode() == ARK_SANDBOX_OFFLINE && handle != 0)
                         ? notes->resolve_live_note(handle) : nullptr;
     if (!initial) { lua_pushinteger(L, 0); return 1; }
@@ -105,7 +107,7 @@ int lua_input_pipeline_register_dynamic_area(lua_State* L) {
         return ok;
     };
     lua_pushinteger(L, static_cast<lua_Integer>(
-        host->service<AdvancedInputService>()->register_lua_dynamic_area(
+        input_pipeline_ports(host).advanced_input_service->register_lua_dynamic_area(
             owner, initial, std::move(eval), [notes, handle]() { return notes->resolve_live_note(handle); })));
     return 1;
 }
@@ -114,7 +116,10 @@ int lua_input_pipeline_register_dynamic_area(lua_State* L) {
 
 namespace lua_bind {
 
-void register_input_pipeline(ILuaBindingRegistrar& reg) { idl_register_input_pipeline(reg); }
+void register_input_pipeline(ILuaBindingRegistrar& reg) {
+    bind_input_pipeline_ports(reg);
+    idl_register_input_pipeline(reg);
+}
 
 } // namespace lua_bind
 

@@ -94,6 +94,7 @@ public:
 
     void shutdown() override {
         subs_.clear();
+        if (ui_tree_) ui_tree_->unexport_from_mod_bus();
         if (cocos_bridge_) {
             cocos_bridge_->set_children_changed_callback({});
             cocos_bridge_->set_node_invalidated_callback({});

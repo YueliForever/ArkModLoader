@@ -12,8 +12,6 @@ namespace {
 class TimingModule final : public TimingModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
-        chart_pipeline_ = deps().chart_pipeline;
-        note_pipeline_ = deps().note_pipeline;
         timing_ = std::make_unique<GameplayTimingService>(
             deps().audio,
             deps().sandbox_isolation, ctx.logger);
@@ -44,20 +42,21 @@ public:
     bool install_hooks(RuntimeContext& ctx) override {
         if (!timing_ || !ctx.has_rtti() || !ctx.inline_hooks_available || !deps().hook_facet) return true;
         const bool ok = timing_->install(*ctx.image, deps().hook_facet->hook_registry());
-        if (chart_pipeline_) {
-            (void)chart_pipeline_->register_native_logic_post_build(
-                "ark:gameplay_timing", -1000,
+        if (auto* charts = deps().chart_pipeline) {
+            post_build_handle_ = charts->register_native_logic_post_build(
+                kCallbackOwner, -1000,
                 [](void* logic_chart, void*, uint32_t, void* ud) {
                     auto* self = static_cast<TimingModule*>(ud);
                     if (self && self->timing_) self->timing_->apply_note_cutoff_to_logic_chart(logic_chart);
                 },
                 this);
+            if (post_build_handle_) post_build_owner_ = charts;
         }
-        if (note_pipeline_) {
-            note_pipeline_->set_post_render_note_hook(
-                [this](void* render_note, void* logic_note, StockNoteKind kind) {
-                    if (chart_pipeline_) {
-                        chart_pipeline_->apply_render_note_effects(
+        if (auto* notes = deps().note_pipeline) {
+            notes->set_post_render_note_hook(
+                [this, charts = deps().chart_pipeline](void* render_note, void* logic_note, StockNoteKind kind) {
+                    if (charts) {
+                        charts->apply_render_note_effects(
                             render_note, logic_note, static_cast<uint8_t>(kind));
                     }
                     if (timing_) {
@@ -65,12 +64,22 @@ public:
                             render_note, logic_note, static_cast<uint8_t>(kind));
                     }
                 });
+            post_render_owner_ = notes;
         }
         return ok;
     }
 
     void shutdown() override {
         subs_.clear();
+        if (post_render_owner_) {
+            post_render_owner_->set_post_render_note_hook({});
+            post_render_owner_ = nullptr;
+        }
+        if (post_build_owner_) {
+            (void)post_build_owner_->unregister_callback(kCallbackOwner, post_build_handle_);
+            post_build_owner_ = nullptr;
+            post_build_handle_ = 0;
+        }
         if (timing_) timing_->uninstall();
     }
 
@@ -83,8 +92,10 @@ public:
 
 private:
     EventSubscriptionScope subs_;
-    IChartPipelinePort* chart_pipeline_ = nullptr;
-    INotePipelinePort* note_pipeline_ = nullptr;
+    static constexpr std::string_view kCallbackOwner = "ark:gameplay_timing";
+    uint64_t post_build_handle_ = 0;
+    IChartPipelinePort* post_build_owner_ = nullptr;
+    INotePipelinePort* post_render_owner_ = nullptr;
     std::unique_ptr<GameplayTimingService> timing_;
 };
 

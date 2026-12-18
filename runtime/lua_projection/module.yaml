@@ -9,45 +9,102 @@ includes:
   - runtime/lua_projection/include
 sources:
   - runtime/lua_projection/lua_projection.cpp
-  - runtime/lua_projection/anomaly_lua_bind.cpp
-  - runtime/lua_projection/audio_lua_bind.cpp
-  - runtime/lua_projection/chart_pipeline_lua_bind.cpp
-  - runtime/lua_projection/charts_lua_bind.cpp
-  - runtime/lua_projection/gameplay_lua_bind.cpp
-  - runtime/lua_projection/gfx_lua_bind.cpp
-  - runtime/lua_projection/history_lua_bind.cpp
-  - runtime/lua_projection/i18n_theme_lua_bind.cpp
-  - runtime/lua_projection/import_assets_lua_bind.cpp
-  - runtime/lua_projection/input_pipeline_lua_bind.cpp
-  - runtime/lua_projection/ipc_lua_bind.cpp
-  - runtime/lua_projection/live_catalog_lua_bind.cpp
-  - runtime/lua_projection/manager_lua_bind.cpp
-  - runtime/lua_projection/net_lua_bind.cpp
-  - runtime/lua_projection/note_pipeline_lua_bind.cpp
-  - runtime/lua_projection/object_lua_bind.cpp
-  - runtime/lua_projection/parser_lua_bind.cpp
-  - runtime/lua_projection/pause_ui_lua_bind.cpp
-  - runtime/lua_projection/platform_lua_bind.cpp
-  - runtime/lua_projection/reflect_engine.cpp
-  - runtime/lua_projection/reflect_lua_bind.cpp
-  - runtime/lua_projection/registry_hooks_lua_bind.cpp
-  - runtime/lua_projection/scenes_lua_bind.cpp
-  - runtime/lua_projection/settings_lua_bind.cpp
-  - runtime/lua_projection/song_select_lua_bind.cpp
-  - runtime/lua_projection/storage_lua_bind.cpp
-  - runtime/lua_projection/ui_fx_lua_bind.cpp
-  - runtime/lua_projection/ui_tree_lua_bind.cpp
-  - runtime/lua_projection/vfs_lua_bind.cpp
-  - runtime/lua_projection/wasm_lua_bind.cpp
-  - runtime/lua_projection/webview_lua_bind.cpp
-public_depends:
-  - host_base
-  - script_host
-depends:
-  - data
-  - safety
-  - mod_discovery
-  - wasm_host
-link_all_kernel_modules: true
-extra_links:
-  - ark_arcaea_bindings
+public_depends: [host_base, script_host]
+depends: [anomaly, telemetry]
+# Each entry owns <domain>_lua_bind.cpp. The generator expands these into
+# independent ark_lua_<domain> targets. The kernel manifests own activation.
+lua_domains:
+  song_select:
+    depends: [song_select, gameplay, catalog, storage, ui_bridge, lua_catalog_values]
+    ports: [IHistoryPort, ISongSelectPort, SongSelectService]
+  audio:
+    depends: [audio, isolation, ui_bridge, vfs, live_catalog, host_base]
+    ports: [FmodAudioService, IAudioPort, IGameplayActiveProbe, ISandboxIsolationPort, IUiBridgePort, IVfsPort, LiveCatalogService]
+  anomaly:
+    depends: [anomaly]
+    ports: [AnomalyHookService, ISpecialSceneTimelinePort]
+  chart_pipeline:
+    depends: [chart_pipeline]
+    ports: [ChartCompilationService]
+  charts:
+    depends: [catalog, isolation, lua_catalog_values]
+    ports: [CatalogService, ICustomChartPort, IParserExtensionPort, ISandboxIsolationPort]
+  gameplay:
+    depends: [gameplay, timing, telemetry, note_pipeline, catalog, isolation, ui_bridge, lua_catalog_values]
+    ports: [ICatalogPort, IGameplayPort, IGameplaySandboxPort, IGameplayTimingPort, ILiveChartPort, ISandboxIsolationPort, ITelemetryPort, IUiBridgePort, RuntimeFeatureFlags]
+  gfx:
+    depends: [gfx]
+    ports: [GraphicsMediaService]
+  history:
+    depends: [storage, isolation]
+    ports: [HistoryService, IHistoryPort, ISandboxIsolationPort]
+  i18n_theme:
+    depends: [i18n_theme]
+    ports: [I18nThemeService]
+  import_assets:
+    depends: [storage, platform_bridge]
+    ports: [IModStoragePort, PlatformBridgeService]
+  input_pipeline:
+    depends: [input_pipeline, note_pipeline, touch]
+    ports: [AdvancedInputService, INotePipelinePort, ITouchRouterPort]
+  ipc:
+    depends: [ipc]
+    ports: [IpcBridgeService]
+  live_catalog:
+    depends: [live_catalog, catalog, isolation, ui_bridge, lua_catalog_values]
+    ports: [ICatalogPort, ISandboxIsolationPort, IUiBridgePort, LiveCatalogService]
+  manager:
+    depends: [safety, mod_discovery]
+    ports: [CrashGuard, HotReloadManager]
+  net:
+    depends: [net]
+    ports: [NetService]
+  note_pipeline:
+    depends: [note_pipeline, host_base]
+    ports: [IRegistryPort, NotePipelineService]
+  object:
+    private_includes: [runtime/lua_projection/private/include]
+    depends: [catalog, live_catalog]
+    ports: [CatalogService, LiveCatalogService, ParserExtensionService]
+  parser:
+    private_includes: [runtime/lua_projection/private/include]
+    depends: [catalog, live_catalog, song_select, chart_pipeline, host_base]
+    ports: [ChartCompilationService, IRegistryPort, ISongSelectPort, LiveCatalogService, ParserExtensionService]
+  pause_ui:
+    depends: [native_menu]
+    ports: [NativeMenuService]
+  platform:
+    depends: [platform_bridge, storage, isolation]
+    ports: [IModStoragePort, PlatformBridgeService]
+  reflect:
+    depends: [ui_bridge, isolation, host_base]
+    ports: [IReflectHostPort, ISandboxIsolationPort, IUiBridgePort, IUiTreePort]
+    extra_sources: [runtime/lua_projection/reflect_engine.cpp]
+    extra_links: [ark_arcaea_bindings]
+  registry_hooks:
+    depends: [registry, host_base]
+    ports: [IHookArbitrationPort, IRegistryPort]
+  scenes:
+    depends: [gameplay, scene_lifecycle, ui_bridge, song_select, host_base]
+    ports: [IGameplayPort, IRegistryPort, ISceneLifecyclePort, ITweenPort, IUiBridgePort, IVfsCachePort, SongSelectService]
+  settings:
+    depends: [native_menu, storage]
+    ports: [ISettingsPort, NativeMenuService, SettingsUiInjector]
+  storage:
+    depends: [storage]
+    ports: [IModStoragePort]
+  ui_fx:
+    depends: [touch, ui_bridge]
+    ports: [ITouchRouterPort, ITweenPort, IUiBridgePort, LayoutEngine, UiTreeService]
+  ui_tree:
+    depends: [ui_bridge]
+    ports: [CocosBridge, IUiBridgePort, UiTreeService]
+  vfs:
+    depends: [vfs, storage, isolation, data, platform_bridge, scene_lifecycle]
+    ports: [IModStoragePort, ISceneLifecyclePort, PlatformBridgeService, VfsHookService, core::VirtualFileSystem]
+  wasm:
+    depends: [wasm_host]
+    ports: [WasmHostService]
+  webview:
+    depends: [native_menu, platform_bridge, scene_lifecycle, storage, webview]
+    ports: [IModStoragePort, ISceneLifecyclePort, ISettingsPort, IWebViewPort, PlatformBridgeService, SettingsUiInjector]

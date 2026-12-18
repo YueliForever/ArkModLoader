@@ -37,7 +37,7 @@ function(ark_add_runtime_library)
     cmake_parse_arguments(LIB
         "PRIVATE_GENERATED_INCLUDE;POSIX_THREADS_PUBLIC;LINK_ALL_KERNEL_MODULES"
         "ID;CMAKE_TARGET;LAYER"
-        "INCLUDES;SOURCES;GENERATED_SOURCES;CODEGEN_DEPENDENCIES;PUBLIC_DEPENDS;DEPENDS;PUBLIC_LINKS;EXTRA_LINKS;COMPILE_DEFINITIONS;PUBLIC_COMPILE_DEFINITIONS"
+        "INCLUDES;PRIVATE_INCLUDES;SOURCES;GENERATED_SOURCES;CODEGEN_DEPENDENCIES;PUBLIC_DEPENDS;DEPENDS;PUBLIC_LINKS;EXTRA_LINKS;COMPILE_DEFINITIONS;PUBLIC_COMPILE_DEFINITIONS"
         ${ARGN}
     )
 
@@ -62,6 +62,9 @@ function(ark_add_runtime_library)
 
     foreach(_inc IN LISTS LIB_INCLUDES)
         target_include_directories(${_target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")
+    endforeach()
+    foreach(_inc IN LISTS LIB_PRIVATE_INCLUDES)
+        target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")
     endforeach()
     if (LIB_PRIVATE_GENERATED_INCLUDE)
         target_include_directories(${_target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -121,7 +124,7 @@ function(ark_add_runtime_module)
     cmake_parse_arguments(MOD
         ""
         "ID;KIND;GROUP"
-        "INCLUDES;SOURCES;PUBLIC_DEPENDS;DEPENDS;ORDER_DEPENDS;EXTRA_LINKS;PUBLIC_LINKS"
+        "INCLUDES;SOURCES;PUBLIC_DEPENDS;DEPENDS;EXTRA_LINKS;PUBLIC_LINKS"
         ${ARGN}
     )
 
@@ -161,14 +164,6 @@ function(ark_add_runtime_module)
             message(FATAL_ERROR "Module '${MOD_ID}' DEPENDS on undeclared/out-of-order module '${_dep}'")
         endif()
         target_link_libraries(${_target} PRIVATE ${_dep_tgt})
-    endforeach()
-
-    foreach(_dep IN LISTS MOD_ORDER_DEPENDS)
-        get_property(_dep_tgt GLOBAL PROPERTY "ARK_MODULE_TARGET_${_dep}")
-        if (NOT _dep_tgt)
-            message(FATAL_ERROR "Module '${MOD_ID}' ORDER_DEPENDS on undeclared/out-of-order module '${_dep}'")
-        endif()
-        target_link_libraries(${_target} PRIVATE $<LINK_ONLY:${_dep_tgt}>)
     endforeach()
 
     if (MOD_PUBLIC_LINKS)

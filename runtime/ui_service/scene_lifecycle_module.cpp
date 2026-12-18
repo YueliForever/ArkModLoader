@@ -118,6 +118,7 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) rs->withdraw(scene_lifecycle_.get());
         if (cocos_bridge_) cocos_bridge_->set_texture_purge_callback({});
         events_ = nullptr;
         {

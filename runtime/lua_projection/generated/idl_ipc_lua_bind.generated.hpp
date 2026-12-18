@@ -4,7 +4,7 @@
 static int lua_ipc_start_server(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<lua_Integer>(luaL_optinteger(L, 1, IpcBridgeService::kDefaultPort));
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "IpcBridgeService unavailable");
@@ -28,7 +28,7 @@ static int lua_ipc_start_server(lua_State* L) {
 
 static int lua_ipc_stop_server(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -44,7 +44,7 @@ static int lua_ipc_stop_server(lua_State* L) {
 
 static int lua_ipc_is_running(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -55,7 +55,7 @@ static int lua_ipc_is_running(lua_State* L) {
 
 static int lua_ipc_port(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -66,7 +66,7 @@ static int lua_ipc_port(lua_State* L) {
 
 static int lua_ipc_client_count(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -81,7 +81,7 @@ static int lua_ipc_send(lua_State* L) {
     if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
     const auto arg2 = lua_bind::arg_sv(L, 2);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -97,7 +97,7 @@ static int lua_ipc_send(lua_State* L) {
 static int lua_ipc_broadcast(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg1 = lua_bind::arg_sv(L, 1);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -113,7 +113,7 @@ static int lua_ipc_broadcast(lua_State* L) {
 static int lua_ipc_on_message(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "Permission denied or IpcBridgeService unavailable (requires 'local_ipc')");
@@ -137,7 +137,7 @@ static int lua_ipc_on_message(lua_State* L) {
 static int lua_ipc_on_client(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "Permission denied or IpcBridgeService unavailable (requires 'local_ipc')");
@@ -163,7 +163,7 @@ static int lua_ipc_off(lua_State* L) {
     if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -181,7 +181,7 @@ static int lua_ipc_protocol_version(lua_State* L) {
 static int lua_ipc_unregister_rpc(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg1 = luaL_checkstring(L, 1);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -198,7 +198,7 @@ static int lua_ipc_unregister_rpc(lua_State* L) {
 static int lua_ipc_notify(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg1 = luaL_checkstring(L, 1);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -215,7 +215,7 @@ static int lua_ipc_notify(lua_State* L) {
 
 static int lua_ipc_pairing_info(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "IpcBridgeService unavailable");
@@ -255,7 +255,7 @@ static int lua_ipc_pairing_info(lua_State* L) {
 
 static int lua_ipc_rotate_token(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "IpcBridgeService unavailable");
@@ -280,7 +280,7 @@ static int lua_ipc_rotate_token(lua_State* L) {
 static int lua_ipc_set_developer_mode(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "IpcBridgeService unavailable");
@@ -298,7 +298,7 @@ static int lua_ipc_set_developer_mode(lua_State* L) {
 
 static int lua_ipc_set_dev_mod_scope(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IpcBridgeService>() : nullptr;
+    auto* service = ipc_ports(host).ipc_bridge_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "IpcBridgeService unavailable");

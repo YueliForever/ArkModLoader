@@ -394,9 +394,11 @@ void LuaScriptHost::set_sandbox_mode(ArkSandboxMode mode) {
     config_.sandbox_mode = mode;
 }
 
-void LuaScriptHost::set_manager_bindings(HotReloadManager* manager, CrashGuard* crash_guard) {
-    provide_service(manager);
-    provide_service(crash_guard);
+void LuaScriptHost::revoke_projections() {
+    std::lock_guard lock(vm_mutex());
+    projections_.clear();
+    descriptor_unregistrar_ = {};
+    reflect_cleanup_ = nullptr;
 }
 
 void LuaScriptHost::set_mod_capabilities(std::string_view mod_id, uint32_t capabilities) {
@@ -496,7 +498,7 @@ void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
     native_bridge_.prune_callbacks_for_caller_locked(L, mod_id);
     mod_interop_.prune_mod(config_.mod_bus, mod_id);
     events_.prune_mod_locked(L, mod_id);
-    if (auto* reflect = service<IReflectHostPort>()) reflect->on_mod_unloaded(mod_id);
+    if (reflect_cleanup_) reflect_cleanup_->on_mod_unloaded(mod_id);
     sandbox_.forget_vm_locked(L);
     if (mod_id == kManagerId) {
         system_vm_ = std::make_shared<LuaVmCore>(kSystemMemory);

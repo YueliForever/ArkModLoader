@@ -80,6 +80,7 @@ public:
                         orig_packs ? std::string_view(*orig_packs) : std::string_view{});
                 }
             });
+            pre_resolve_bound_ = true;
         }
         return true;
     }
@@ -125,13 +126,24 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) rs->withdraw(catalog_service_.get());
         subs_.clear();
+        if (pre_resolve_bound_) {
+            vfs_hooks_->set_pre_resolve_callback({});
+            pre_resolve_bound_ = false;
+        }
+        effective_sandbox_mode_ = {};
+        if (catalog_service_) {
+            catalog_service_->set_asset_reader({});
+            catalog_service_->set_original_asset_reader({});
+        }
         vfs_hooks_ = nullptr;
     }
 
 private:
     EventSubscriptionScope subs_;
     IVfsPort* vfs_hooks_ = nullptr;
+    bool pre_resolve_bound_ = false;
     std::atomic<bool> charts_materialized_{false};
     std::function<ArkSandboxMode()> effective_sandbox_mode_;
     std::unique_ptr<CustomChartService> chart_service_;

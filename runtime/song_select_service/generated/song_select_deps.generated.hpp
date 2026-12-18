@@ -19,12 +19,12 @@ namespace ark::runtime {
 
 struct SongSelectDeps {
     ICatalogPort* catalog = nullptr;
+    IGameplayPort* gameplay = nullptr;
     IHistoryPort* history = nullptr;
     IHookArbitrationPort* hook_arbitration = nullptr;
-    IUiBridgePort* ui_bridge = nullptr;
-    IGameplayPort* gameplay = nullptr;
     IParserExtensionPort* parser_extension = nullptr;
     ISandboxIsolationPort* sandbox_isolation = nullptr;
+    IUiBridgePort* ui_bridge = nullptr;
     core::IHookFacet* hook_facet = nullptr;
     const core::IRttiFacet* rtti_facet = nullptr;
 };
@@ -38,12 +38,12 @@ public:
         (void)services;
         (void)facets;
         deps_.catalog = &services.require<ICatalogPort>();
-        deps_.history = &services.require<IHistoryPort>();
-        deps_.hook_arbitration = &services.require<IHookArbitrationPort>();
-        deps_.ui_bridge = &services.require<IUiBridgePort>();
         deps_.gameplay = services.get<IGameplayPort>();
+        deps_.history = services.get<IHistoryPort>();
+        deps_.hook_arbitration = services.get<IHookArbitrationPort>();
         deps_.parser_extension = services.get<IParserExtensionPort>();
         deps_.sandbox_isolation = services.get<ISandboxIsolationPort>();
+        deps_.ui_bridge = services.get<IUiBridgePort>();
         deps_.hook_facet = facets.hook;
         deps_.rtti_facet = facets.rtti;
     }

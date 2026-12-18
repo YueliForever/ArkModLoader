@@ -2,11 +2,14 @@
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include "ui_service/cocos_bridge.hpp"
+#include "ui_service/ui_bridge_port.hpp"
 #include "ui_service/ui_tree_service.hpp"
 
 #include <algorithm>
 #include <string>
 #include <utility>
+
+#include "generated/ui_tree_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -15,6 +18,7 @@ namespace ark::runtime {
 namespace lua_bind {
 
 void register_ui_extensions(ILuaBindingRegistrar& reg) {
+    bind_ui_tree_ports(reg);
     idl_register_ui_tree(reg);
     idl_register_ui_csb(reg);
 }

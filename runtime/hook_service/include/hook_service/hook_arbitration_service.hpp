@@ -11,7 +11,7 @@
 
 #include "ark/core/hal.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 
 namespace ark::runtime {
 

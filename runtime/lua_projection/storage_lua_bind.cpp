@@ -1,15 +1,17 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
-#include "storage_service/mod_storage_service.hpp"
+#include "storage_service/mod_storage_port.hpp"
 
 #include <filesystem>
 #include <optional>
 #include <string>
 
+#include "generated/storage_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
-static std::optional<std::string> storage_data_dir_lua(ModStorageService& svc, const std::string& mod_id) {
+static std::optional<std::string> storage_data_dir_lua(IModStoragePort& svc, const std::string& mod_id) {
     if (mod_id.empty()) return std::nullopt;
     const std::string dir = svc.mod_files_root(mod_id);
     if (dir.empty()) return std::nullopt;
@@ -23,6 +25,7 @@ static std::optional<std::string> storage_data_dir_lua(ModStorageService& svc, c
 namespace lua_bind {
 
 void register_storage(ILuaBindingRegistrar& reg) {
+    bind_storage_ports(reg);
     idl_register_storage(reg);
 }
 

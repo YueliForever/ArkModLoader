@@ -361,6 +361,10 @@ WebViewService::WebViewService(std::string mods_root_dir,
       logger_(logger),
       main_thread_(main_thread),
       safe_mode_(safe_mode),
+      c_api_(idl::make_ArkWebViewAPI(
+          &capi_get_status, &capi_open, &capi_close, &capi_post_message, &capi_reply,
+          &capi_set_visible, &capi_reload, &capi_is_open, &capi_close_all_for_mod,
+          &capi_mount_virtual_file, &capi_unregister_mod)),
       callback_registration_(this),
       capi_registration_(this) {}
 
@@ -369,7 +373,11 @@ WebViewService::~WebViewService() {
 }
 
 void WebViewService::shutdown() {
-    shutting_down_.store(true, std::memory_order_release);
+    if (shutting_down_.exchange(true, std::memory_order_acq_rel)) return;
+    if (mod_bus_) {
+        idl::unexport_api(*mod_bus_, c_api_);
+        mod_bus_ = nullptr;
+    }
     callback_registration_.reset();
     capi_registration_.reset();
 
@@ -423,19 +431,11 @@ void WebViewService::set_max_concurrent(uint32_t max_concurrent) noexcept {
 }
 
 bool WebViewService::export_to_mod_bus(core::ModBus& bus) {
-    static const ArkWebViewAPI kApi = idl::make_ArkWebViewAPI(
-        &capi_get_status,
-        &capi_open,
-        &capi_close,
-        &capi_post_message,
-        &capi_reply,
-        &capi_set_visible,
-        &capi_reload,
-        &capi_is_open,
-        &capi_close_all_for_mod,
-        &capi_mount_virtual_file,
-        &capi_unregister_mod);
-    return idl::export_api(bus, kApi);
+    if (shutting_down_.load(std::memory_order_acquire)) return false;
+    if (mod_bus_ && mod_bus_ != &bus) return false;
+    if (!idl::export_api(bus, c_api_)) return false;
+    mod_bus_ = &bus;
+    return true;
 }
 
 void WebViewService::drain_on_main_thread() {

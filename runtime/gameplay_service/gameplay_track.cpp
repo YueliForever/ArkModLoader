@@ -12,7 +12,7 @@
 #include <utility>
 
 #include "ark/core/shadow_vtable_manager.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 
 namespace ark::runtime {
 /* ========================================================================= */

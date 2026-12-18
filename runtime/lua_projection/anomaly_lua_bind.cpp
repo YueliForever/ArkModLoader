@@ -4,6 +4,8 @@
 #include "anomaly_service/anomaly_service.hpp"
 #include "anomaly_service/specialscene_port.hpp"
 
+#include "generated/anomaly_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 #include "generated/idl_anomaly_lua_bind.generated.hpp"
@@ -11,6 +13,7 @@ namespace ark::runtime {
 namespace lua_bind {
 
 void register_anomaly(ILuaBindingRegistrar& reg) {
+    bind_anomaly_ports(reg);
     idl_register_anomaly(reg);
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         host->set_event_payload_pusher(

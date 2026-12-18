@@ -40,8 +40,8 @@ inline bool export_api(core::ModBus& bus, const ArkI18nThemeAPI& table) {
                                  ARK_I18N_THEME_API_VERSION, &table, sizeof(table));
 }
 
-inline void unexport_api(core::ModBus& bus, const ArkI18nThemeAPI&) {
-    (void)bus.unexport_native_api(ARK_I18N_THEME_API_MOD_ID, ARK_I18N_THEME_API_NAME);
+inline void unexport_api(core::ModBus& bus, const ArkI18nThemeAPI& table) {
+    (void)bus.unexport_native_api(ARK_I18N_THEME_API_MOD_ID, ARK_I18N_THEME_API_NAME, {}, &table);
 }
 
 

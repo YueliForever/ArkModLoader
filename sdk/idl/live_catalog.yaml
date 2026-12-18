@@ -99,7 +99,6 @@ c_api:
     - kind: api_table
       name: ArkLiveCatalogAPI
       runtime_export: ARK_LIVE_CATALOG_API
-      runtime_unexport: false
       methods:
         - name: get_status
           return_type: void

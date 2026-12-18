@@ -132,7 +132,7 @@ static int lua_net_register_mock(lua_State* L) {
     lua_getfield(L, 2, "body");
     if (const char* s_ = lua_tostring(L, -1)) arg3.body = s_;
     lua_pop(L, 1);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "NetService unavailable");
@@ -158,7 +158,7 @@ static int lua_net_request(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TTABLE);
     auto arg2 = decode_net_request(L, 1);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "NetService unavailable");
@@ -201,7 +201,7 @@ static int lua_net_download(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TTABLE);
     auto arg2 = decode_net_request(L, 1);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "NetService unavailable");
@@ -243,7 +243,7 @@ static int lua_net_download(lua_State* L) {
 static int lua_net_cancel(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -260,7 +260,7 @@ static int lua_net_cancel(lua_State* L) {
 static int lua_net_poll(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "net_route capability and NetService required");
@@ -285,7 +285,7 @@ static int lua_net_poll(lua_State* L) {
 
 static int lua_net_diagnostics(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "net_observe capability and NetService required");
@@ -322,7 +322,7 @@ static int lua_net_diagnostics(lua_State* L) {
 
 static int lua_net_native_diagnostics(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "net_observe capability and NetService required");
@@ -356,7 +356,7 @@ static int lua_net_native_diagnostics(lua_State* L) {
 
 static int lua_net_has_native_observer(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -367,7 +367,7 @@ static int lua_net_has_native_observer(lua_State* L) {
 
 static int lua_net_has_native_router(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -380,7 +380,7 @@ static int lua_net_register_backend_route(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = luaL_checkstring(L, 2);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "NetService unavailable");
@@ -404,7 +404,7 @@ static int lua_net_register_backend_route(lua_State* L) {
 
 static int lua_net_clear_backend_routes(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -420,7 +420,7 @@ static int lua_net_clear_backend_routes(lua_State* L) {
 
 static int lua_net_list_backend_routes(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "net_route or net_observe capability required");
@@ -448,7 +448,7 @@ static int lua_net_list_backend_routes(lua_State* L) {
 
 static int lua_net_get_mode(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushstring(L, "official");
         return 1;
@@ -460,7 +460,7 @@ static int lua_net_get_mode(lua_State* L) {
 
 static int lua_net_set_mode(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "NetService unavailable");
@@ -487,7 +487,7 @@ static int lua_net_set_mode(lua_State* L) {
 
 static int lua_net_server_info(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_createtable(L, 0, 4);
         lua_pushboolean(L, static_cast<bool>(true));
@@ -518,7 +518,7 @@ static int lua_net_server_info(lua_State* L) {
 
 static int lua_net_set_community_profile(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "NetService unavailable");
@@ -573,7 +573,7 @@ static int lua_net_set_community_profile(lua_State* L) {
 
 static int lua_net_get_community_profile(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -589,7 +589,7 @@ static int lua_net_get_community_profile(lua_State* L) {
 
 static int lua_net_clear_community_profile(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NetService>() : nullptr;
+    auto* service = net_ports(host).net_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "NetService unavailable");

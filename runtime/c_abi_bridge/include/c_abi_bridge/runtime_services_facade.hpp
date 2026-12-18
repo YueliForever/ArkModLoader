@@ -24,6 +24,7 @@ public:
 
     bool export_to_mod_bus(core::ModBus& bus);
     void unexport();
+    void withdraw(void* owner) noexcept override;
 
     void register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept override;
     void register_settings_ops(const RuntimeServicesSettingsOps& ops) noexcept override;

@@ -1063,6 +1063,8 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
             ChartEditResult set_scroll_speed(float, uint64_t, void*) override { return {}; }
             ChartEditResult set_bpm_base_override(std::optional<float>, uint64_t, void*) override { return {}; }
             void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
+            GameplayLaunchBinding binding;
+            GameplayLaunchBinding& launch_binding() noexcept override { return binding; }
             void set_sandbox_launcher(SandboxLauncherFn) override {}
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
             uint64_t stage_launch_options(SandboxLaunchOptions, std::string*) override { return 0; }

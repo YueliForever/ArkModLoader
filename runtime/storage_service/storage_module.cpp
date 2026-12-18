@@ -91,6 +91,10 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) {
+            rs->withdraw(settings_registry_.get());
+            rs->withdraw(mod_storage_.get());
+        }
         subs_.clear();
         if (history_service_) history_service_->set_change_callback({});
         if (settings_registry_) settings_registry_->uninstall_inline_hooks();

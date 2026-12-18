@@ -206,7 +206,6 @@ c_api:
     - kind: api_table
       name: ArkPlatformBridgeAPI
       runtime_export: ARK_PLATFORM_BRIDGE_API
-      runtime_unexport: false
       methods:
         - name: get_status
           return_type: void
@@ -1007,7 +1006,7 @@ lua:
       functions:
         - name: get
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "get_string"
             args:
               - ["mod_id"]
@@ -1025,7 +1024,7 @@ lua:
           auto_gate: false
         - name: set
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "set_string"
             result: "bool"
             args: [["mod_id"], ["cstr", 1], ["string_view", 2]]
@@ -1039,7 +1038,7 @@ lua:
           auto_gate: false
         - name: get_num
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "get_number"
             args:
               - ["mod_id"]
@@ -1057,7 +1056,7 @@ lua:
           auto_gate: false
         - name: set_num
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "set_number"
             result: "bool"
             args: [["mod_id"], ["cstr", 1], ["double", 2]]
@@ -1071,7 +1070,7 @@ lua:
           auto_gate: false
         - name: get_bool
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "get_bool"
             args:
               - ["mod_id"]
@@ -1089,7 +1088,7 @@ lua:
           auto_gate: false
         - name: set_bool
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "set_bool"
             result: "bool"
             args: [["mod_id"], ["cstr", 1], ["bool", 2]]
@@ -1103,7 +1102,7 @@ lua:
           auto_gate: false
         - name: remove
           bind:
-            service: "ModStorageService"
+            service: "IModStoragePort"
             method: "remove_key"
             result: "bool"
             args: [["mod_id"], ["cstr", 1]]
@@ -1117,7 +1116,7 @@ lua:
           auto_gate: false
         - name: save
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: save_mod
             args:
               - [mod_id]
@@ -1131,7 +1130,7 @@ lua:
           auto_gate: false
         - name: data_dir
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             function: storage_data_dir_lua
             args:
               - [mod_id]
@@ -1145,7 +1144,7 @@ lua:
           auto_gate: false
         - name: dir_stats
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: dir_stats
             args:
               - [mod_id]
@@ -1165,7 +1164,7 @@ lua:
           auto_gate: false
         - name: list_files
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: list_files
             args:
               - [mod_id]
@@ -1186,7 +1185,7 @@ lua:
           auto_gate: false
         - name: read_file
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: read_file
             args:
               - [mod_id]
@@ -1206,7 +1205,7 @@ lua:
           auto_gate: false
         - name: write_file
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: write_file
             args:
               - [mod_id]
@@ -1225,7 +1224,7 @@ lua:
           auto_gate: false
         - name: delete_file
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: delete_file
             args:
               - [mod_id]
@@ -1243,7 +1242,7 @@ lua:
           auto_gate: false
         - name: clear_dir
           bind:
-            service: ModStorageService
+            service: IModStoragePort
             method: clear_dir
             args:
               - [mod_id]

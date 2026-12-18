@@ -716,8 +716,14 @@ void LiveCatalogService::log(ArkLogLevel level, std::string_view msg) const {
 }
 
 bool LiveCatalogService::export_to_mod_bus(core::ModBus& bus) {
+    if (mod_bus_ && mod_bus_ != &bus) return false;
     slots_->bus_guard.bind(this);
-    return idl::export_api(bus, c_api_);
+    if (!idl::export_api(bus, c_api_)) {
+        if (!mod_bus_ && !registry_) slots_->bus_guard.reset();
+        return false;
+    }
+    mod_bus_ = &bus;
+    return true;
 }
 
 bool LiveCatalogService::install(const core::IBinaryImage& image,
@@ -937,6 +943,10 @@ LiveCatalogService::query_song_unlock_state(std::string_view song_id) const {
 }
 
 void LiveCatalogService::uninstall() {
+    if (mod_bus_) {
+        idl::unexport_api(*mod_bus_, c_api_);
+        mod_bus_ = nullptr;
+    }
     if (registry_) {
         for (uint64_t h : hook_handles_) {
             registry_->unhook(h, "ark:live_catalog");

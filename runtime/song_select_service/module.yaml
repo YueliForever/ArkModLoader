@@ -20,8 +20,6 @@ depends:
   - gameplay
   - isolation
   - registry
-  - scene_lifecycle
-  - telemetry
   - ui_bridge
 extra_links:
   - ark_arcaea_bindings
@@ -30,9 +28,6 @@ provides_ports:
   - ISongSelectPort
 requires_ports:
   - ICatalogPort
-  - IHistoryPort
-  - IHookArbitrationPort
-  - IUiBridgePort
 required_binding_keys:
   - rtti:PackListLayer
   - rtti:SelectedSongLayer
@@ -42,7 +37,10 @@ required_binding_keys:
 provided_capabilities:
   - song_select
 optional_ports:
+  - IUiBridgePort
   - IGameplayPort
+  - IHistoryPort
+  - IHookArbitrationPort
   - IParserExtensionPort
   - ISandboxIsolationPort
 core_facets:

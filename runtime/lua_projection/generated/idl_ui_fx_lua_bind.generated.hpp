@@ -58,7 +58,7 @@ static int lua_ui_find_child(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -72,7 +72,7 @@ static int lua_ui_find_child_recursive(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 2);
     const auto arg3 = static_cast<int>(luaL_optinteger(L, 3, 12));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -83,7 +83,7 @@ static int lua_ui_find_child_recursive(lua_State* L) {
 
 static int lua_ui_get_parent(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -95,7 +95,7 @@ static int lua_ui_get_parent(lua_State* L) {
 
 static int lua_ui_get_customize_button(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -107,7 +107,7 @@ static int lua_ui_get_customize_button(lua_State* L) {
 
 static int lua_ui_get_dialog_content_container(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -119,7 +119,7 @@ static int lua_ui_get_dialog_content_container(lua_State* L) {
 
 static int lua_ui_get_visible_size(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnumber(L, static_cast<lua_Number>(1280.0));
         lua_pushnumber(L, static_cast<lua_Number>(720.0));
@@ -133,7 +133,7 @@ static int lua_ui_get_visible_size(lua_State* L) {
 
 static int lua_ui_get_visible_rect(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnumber(L, static_cast<lua_Number>(0.0));
         lua_pushnumber(L, static_cast<lua_Number>(0.0));
@@ -152,7 +152,7 @@ static int lua_ui_get_visible_rect(lua_State* L) {
 static int lua_ui_play_sfx(lua_State* L) {
     const auto arg1 = static_cast<int>(luaL_optinteger(L, 1, 13));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -163,7 +163,7 @@ static int lua_ui_play_sfx(lua_State* L) {
 
 static int lua_ui_get_content_size(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -181,7 +181,7 @@ static int lua_ui_get_content_size(lua_State* L) {
 
 static int lua_ui_get_scale(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -199,7 +199,7 @@ static int lua_ui_get_scale(lua_State* L) {
 
 static int lua_ui_get_anchor(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -217,7 +217,7 @@ static int lua_ui_get_anchor(lua_State* L) {
 
 static int lua_ui_get_design_bounds(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -240,7 +240,7 @@ static int lua_ui_size_sprite(lua_State* L) {
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     const auto arg3 = static_cast<float>(luaL_checknumber(L, 3));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -254,7 +254,7 @@ static int lua_ui_register_button(lua_State* L) {
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg4 = lua_toboolean(L, 2) != 0;
     luaL_checktype(L, 3, LUA_TFUNCTION);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -281,7 +281,7 @@ static int lua_ui_register_button(lua_State* L) {
 static int lua_ui_unregister_button(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -295,7 +295,7 @@ static int lua_ui_register_scroll_area(lua_State* L) {
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg4 = lua_toboolean(L, 2) != 0;
     luaL_checktype(L, 3, LUA_TFUNCTION);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -317,7 +317,7 @@ static int lua_ui_register_scroll_rect(lua_State* L) {
     const auto arg4 = DesignRect{static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5))};
     const auto arg5 = lua_toboolean(L, 6) != 0;
     luaL_checktype(L, 7, LUA_TFUNCTION);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -339,7 +339,7 @@ static int lua_ui_register_drag_rect(lua_State* L) {
     const auto arg4 = DesignRect{static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)), static_cast<float>(luaL_checknumber(L, 5))};
     const auto arg5 = lua_toboolean(L, 6) != 0;
     luaL_checktype(L, 7, LUA_TFUNCTION);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -360,7 +360,7 @@ static int lua_ui_register_drag_rect(lua_State* L) {
 static int lua_ui_unregister_scroll_area(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -374,7 +374,7 @@ static int lua_ui_create_sprite(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 2);
     const auto arg4 = static_cast<int>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -389,7 +389,7 @@ static int lua_ui_load_csb(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 2);
     const auto arg4 = static_cast<int>(luaL_optinteger(L, 3, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -405,7 +405,7 @@ static int lua_ui_create_label(lua_State* L) {
     const auto arg4 = static_cast<float>(luaL_optnumber(L, 3, 1.0));
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 4, 10));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -419,7 +419,7 @@ static int lua_ui_set_text(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -432,7 +432,7 @@ static int lua_ui_set_font(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -445,7 +445,7 @@ static int lua_ui_set_sprite_texture(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -459,7 +459,7 @@ static int lua_ui_create_dialog_panel(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 2);
     const auto arg4 = static_cast<int>(luaL_optinteger(L, 3, 50));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -475,7 +475,7 @@ static int lua_ui_create_native_button(lua_State* L) {
     const auto arg3 = luaL_checkstring(L, 2);
     const char* arg4 = luaL_optstring(L, 3, arg3);
     const auto arg5 = static_cast<int>(luaL_optinteger(L, 4, 0));
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -496,7 +496,7 @@ static int lua_ui_create_native_button(lua_State* L) {
 static int lua_ui_push_modal(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = luaL_checkstring(L, 1);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -510,7 +510,7 @@ static int lua_ui_push_modal(lua_State* L) {
 static int lua_ui_pop_modal(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         return 0;
     }
@@ -527,7 +527,7 @@ static int lua_ui_create_bar(lua_State* L) {
     const auto arg7 = lua_isnoneornil(L, 6) ? true : (lua_toboolean(L, 6) != 0);
     const auto arg8 = static_cast<int>(luaL_optinteger(L, 7, 10));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -541,7 +541,7 @@ static int lua_ui_set_bar_progress(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -553,7 +553,7 @@ static int lua_ui_set_bar_progress(lua_State* L) {
 static int lua_ui_get_bar_progress(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -569,7 +569,7 @@ static int lua_ui_get_bar_progress(lua_State* L) {
 
 static int lua_ui_remove(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -581,7 +581,7 @@ static int lua_ui_remove(lua_State* L) {
 
 static int lua_ui_is_valid(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -593,7 +593,7 @@ static int lua_ui_is_valid(lua_State* L) {
 
 static int lua_ui_set_pos(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -607,7 +607,7 @@ static int lua_ui_set_pos(lua_State* L) {
 
 static int lua_ui_get_pos(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -627,7 +627,7 @@ static int lua_ui_set_scale(lua_State* L) {
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     const float arg3 = lua_isnoneornil(L, 3) ? arg2 : static_cast<float>(luaL_checknumber(L, 3));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -639,7 +639,7 @@ static int lua_ui_set_scale(lua_State* L) {
 
 static int lua_ui_set_rotation(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -655,7 +655,7 @@ static int lua_ui_set_position_3d(lua_State* L) {
     const auto arg2 = ARK_NODE_POSITION_3D;
     const auto arg3 = ArkVec3{static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4))};
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -669,7 +669,7 @@ static int lua_ui_set_rotation_3d(lua_State* L) {
     const auto arg2 = ARK_NODE_ROTATION_3D;
     const auto arg3 = ArkVec3{static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4))};
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -683,7 +683,7 @@ static int lua_ui_set_scale_3d(lua_State* L) {
     const auto arg2 = ARK_NODE_SCALE_3D;
     const auto arg3 = ArkVec3{static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4))};
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -694,7 +694,7 @@ static int lua_ui_set_scale_3d(lua_State* L) {
 
 static int lua_ui_set_anchor(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -708,7 +708,7 @@ static int lua_ui_set_anchor(lua_State* L) {
 
 static int lua_ui_set_size(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -722,7 +722,7 @@ static int lua_ui_set_size(lua_State* L) {
 
 static int lua_ui_set_visible(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -736,7 +736,7 @@ static int lua_ui_set_visible(lua_State* L) {
 static int lua_ui_set_opacity(lua_State* L) {
     const auto arg2 = static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -748,7 +748,7 @@ static int lua_ui_set_opacity(lua_State* L) {
 
 static int lua_ui_set_cascade_opacity(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -762,7 +762,7 @@ static int lua_ui_set_cascade_opacity(lua_State* L) {
 static int lua_ui_set_color(lua_State* L) {
     const auto arg2 = Color3u8{static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255)), static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 3)), 0, 255)), static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 4)), 0, 255))};
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -774,7 +774,7 @@ static int lua_ui_set_color(lua_State* L) {
 
 static int lua_ui_set_z(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -787,7 +787,7 @@ static int lua_ui_set_z(lua_State* L) {
 
 static int lua_ui_get_z(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -809,7 +809,7 @@ static int lua_ui_set_camera_mask(lua_State* L) {
     const uint16_t arg2 = static_cast<uint16_t>(arg2_raw);
     const auto arg3 = lua_toboolean(L, 3) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -820,7 +820,7 @@ static int lua_ui_set_camera_mask(lua_State* L) {
 
 static int lua_ui_get_camera_mask(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -837,7 +837,7 @@ static int lua_ui_get_camera_mask(lua_State* L) {
 
 static int lua_ui_set_shader_float(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -853,7 +853,7 @@ static int lua_ui_create_draw_node(lua_State* L) {
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg3 = static_cast<int>(luaL_optinteger(L, 2, 0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -865,7 +865,7 @@ static int lua_ui_create_draw_node(lua_State* L) {
 
 static int lua_ui_draw_clear(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -877,7 +877,7 @@ static int lua_ui_draw_clear(lua_State* L) {
 
 static int lua_ui_draw_solid_rect(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -894,7 +894,7 @@ static int lua_ui_draw_solid_rect(lua_State* L) {
 
 static int lua_ui_draw_rect(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -912,7 +912,7 @@ static int lua_ui_draw_rect(lua_State* L) {
 
 static int lua_ui_draw_line(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -931,7 +931,7 @@ static int lua_ui_draw_line(lua_State* L) {
 static int lua_ui_draw_circle(lua_State* L) {
     const auto arg6 = static_cast<int>(luaL_optinteger(L, 9, 24));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -949,7 +949,7 @@ static int lua_ui_draw_poly(lua_State* L) {
     const auto arg2_p1 = 2;
     const auto arg2 = read_point_list(L, arg2_p1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -966,7 +966,7 @@ static int lua_ui_draw_poly_outline(lua_State* L) {
     const auto arg3 = static_cast<float>(luaL_checknumber(L, 3));
     const auto arg5 = lua_isnoneornil(L, 8) ? true : (lua_toboolean(L, 8) != 0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -979,7 +979,7 @@ static int lua_ui_draw_poly_outline(lua_State* L) {
 
 static int lua_ui_on_key_event(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -993,7 +993,7 @@ static int lua_ui_on_key_event(lua_State* L) {
 static int lua_ui_unregister_key_event(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* service = ui_fx_ports(host).touch_router;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1005,7 +1005,7 @@ static int lua_ui_unregister_key_event(lua_State* L) {
 static int lua_ui_show_toast(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = lua_bind::arg_sv(L, 1);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1019,7 +1019,7 @@ static int lua_ui_show_toast(lua_State* L) {
 static int lua_ui_create_persistent_overlay(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "UI bridge unavailable");
@@ -1051,7 +1051,7 @@ static int lua_ui_set_persistent_overlay_scenes(lua_State* L) {
         }
     }
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1064,7 +1064,7 @@ static int lua_ui_set_persistent_overlay_scenes(lua_State* L) {
 static int lua_ui_destroy_persistent_overlay(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1079,7 +1079,7 @@ static int lua_ui_get_texture_stats(lua_State* L) {
     const char* arg1_ptr = luaL_optlstring(L, 1, "", &arg1_len);
     const std::string_view arg1(arg1_ptr ? arg1_ptr : "", arg1_len);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         const auto value = decltype(service->get_texture_memory_stats(arg1)){};
         lua_createtable(L, 0, 8);
@@ -1155,7 +1155,7 @@ static int lua_ui_set_texture_memory_budget(lua_State* L) {
     if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1166,7 +1166,7 @@ static int lua_ui_set_texture_memory_budget(lua_State* L) {
 
 static int lua_ui_purge_unused_textures(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -1180,7 +1180,7 @@ static int lua_ui_create_slider(lua_State* L) {
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     luaL_checktype(L, 2, LUA_TTABLE);
     auto arg4 = decode_slider_spec_base(L, 2);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -1200,7 +1200,7 @@ static int lua_ui_set_slider_value(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1212,7 +1212,7 @@ static int lua_ui_set_slider_value(lua_State* L) {
 static int lua_ui_get_slider_value(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_bridge;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -1230,7 +1230,7 @@ static int lua_ui_get_by_id(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 2, kInvalidNodeHandle));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_tree_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidNodeHandle));
         return 1;
@@ -1243,7 +1243,7 @@ static int lua_ui_set_node_id(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_tree_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1255,7 +1255,7 @@ static int lua_ui_set_node_id(lua_State* L) {
 static int lua_ui_get_node_id(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_tree_service;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -1268,7 +1268,7 @@ static int lua_ui_get_node_id(lua_State* L) {
 static int lua_ui_list_node_ids(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 1, kInvalidNodeHandle));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_tree_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -1295,7 +1295,7 @@ static int lua_ui_hit_test_node(lua_State* L) {
     const auto arg2 = static_cast<float>(luaL_checknumber(L, 2));
     const auto arg3 = static_cast<ArkNodeHandle>(luaL_optinteger(L, 3, kInvalidNodeHandle));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<UiTreeService>() : nullptr;
+    auto* service = ui_fx_ports(host).ui_tree_service;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -1334,7 +1334,7 @@ static int lua_ui_hit_test_node(lua_State* L) {
 static int lua_ui_set_axis_layout(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    auto* service = ui_fx_ports(host).layout_engine;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1346,7 +1346,7 @@ static int lua_ui_set_axis_layout(lua_State* L) {
 static int lua_ui_set_anchor_layout(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    auto* service = ui_fx_ports(host).layout_engine;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1362,7 +1362,7 @@ static int lua_ui_set_anchor_layout_child(lua_State* L) {
     const auto arg4 = static_cast<float>(luaL_optnumber(L, 4, 0.0));
     const auto arg5 = static_cast<float>(luaL_optnumber(L, 5, 0.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    auto* service = ui_fx_ports(host).layout_engine;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1374,7 +1374,7 @@ static int lua_ui_set_anchor_layout_child(lua_State* L) {
 static int lua_ui_clear_layout(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    auto* service = ui_fx_ports(host).layout_engine;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1386,7 +1386,7 @@ static int lua_ui_clear_layout(lua_State* L) {
 static int lua_ui_update_layout(lua_State* L) {
     const auto arg1 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LayoutEngine>() : nullptr;
+    auto* service = ui_fx_ports(host).layout_engine;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1403,7 +1403,7 @@ static int lua_fx_fade(lua_State* L) {
     const auto arg7 = parse_tween_ease(luaL_optstring(L, 5, "out_quad"));
     const auto arg8 = static_cast<float>(luaL_optnumber(L, 6, 0.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1422,7 +1422,7 @@ static int lua_fx_move(lua_State* L) {
     const auto arg7 = parse_tween_ease(luaL_optstring(L, 5, "out_cubic"));
     const auto arg8 = static_cast<float>(luaL_optnumber(L, 6, 0.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1441,7 +1441,7 @@ static int lua_fx_scale(lua_State* L) {
     const auto arg7 = parse_tween_ease(luaL_optstring(L, 5, "out_back"));
     const auto arg8 = static_cast<float>(luaL_optnumber(L, 6, 0.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1460,7 +1460,7 @@ static int lua_fx_rotate(lua_State* L) {
     const auto arg7 = parse_tween_ease(luaL_optstring(L, 5, "out_cubic"));
     const auto arg8 = static_cast<float>(luaL_optnumber(L, 6, 0.0));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1473,7 +1473,7 @@ static int lua_fx_rotate(lua_State* L) {
 
 static int lua_fx_shake(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1490,7 +1490,7 @@ static int lua_fx_shake(lua_State* L) {
 static int lua_fx_flash(lua_State* L) {
     const auto arg4 = static_cast<uint8_t>(std::clamp(static_cast<int>(luaL_checkinteger(L, 2)), 0, 255));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1505,7 +1505,7 @@ static int lua_fx_flash(lua_State* L) {
 
 static int lua_fx_pulse(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1522,7 +1522,7 @@ static int lua_fx_pulse(lua_State* L) {
 
 static int lua_fx_bar_to(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1539,7 +1539,7 @@ static int lua_fx_bar_to(lua_State* L) {
 
 static int lua_fx_shader_float(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(kInvalidTweenHandle));
         return 1;
@@ -1558,7 +1558,7 @@ static int lua_fx_shader_float(lua_State* L) {
 
 static int lua_fx_cancel(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -1570,7 +1570,7 @@ static int lua_fx_cancel(lua_State* L) {
 
 static int lua_fx_cancel_node(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ITweenPort>() : nullptr;
+    auto* service = ui_fx_ports(host).tween;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;

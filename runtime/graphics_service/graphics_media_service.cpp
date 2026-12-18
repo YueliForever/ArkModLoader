@@ -294,12 +294,16 @@ bool GraphicsMediaService::bind_host(const core::IBinaryImage& image,
     return bound_;
 }
 
-void GraphicsMediaService::unbind() {
+void GraphicsMediaService::unexport_from_mod_bus() {
     if (mod_bus_) {
         idl::unexport_api(*mod_bus_, exported_api_);
         mod_bus_ = nullptr;
     }
     active_guard_.reset();
+}
+
+void GraphicsMediaService::unbind() {
+    unexport_from_mod_bus();
     bound_ = false;
     std::vector<void*> to_release;
     {

@@ -64,12 +64,17 @@ public:
             song_select_service_ = std::make_unique<SongSelectService>(
                 *ctx.image, deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
                 deps().ui_bridge, deps().catalog, ctx.logger);
-            song_select_service_->bind_hook_arbitration(deps().hook_arbitration);
             song_select_service_->bind_parser_extensions(deps().parser_extension);
             song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);
             song_select_service_->bind_gameplay(gameplay_ctx_);
         }
+        if (gameplay_ctx_ && !gameplay_ctx_->launch_binding().bind(*this)) {
+            song_select_service_.reset();
+            gameplay_ctx_ = nullptr;
+            return false;
+        }
+        if (song_select_service_) song_select_service_->bind_hook_arbitration(deps().hook_arbitration);
         if (gameplay_ctx_ && ctx.bindings && ctx.bindings->verified_layout) {
             gameplay_ctx_->set_sandbox_launcher(
                 [this](const SandboxLaunchOptions& sandbox, std::string* error) {
@@ -79,6 +84,7 @@ public:
                     }
                     return song_select_service_->launch_sandbox(sandbox, error);
                 });
+            sandbox_bound_ = true;
         }
         ctx.publish->provide_service(song_select_service_.get());
         ctx.publish->provide_port<ISongSelectPort>(song_select_service_.get());
@@ -167,8 +173,20 @@ public:
 
     void shutdown() override {
         subs_.clear();
-        if (gameplay_ctx_) gameplay_ctx_->set_sandbox_launcher({});
-        if (song_select_service_) song_select_service_->uninstall();
+        if (gameplay_ctx_ && gameplay_ctx_->launch_binding().unbind(*this) && sandbox_bound_) {
+            gameplay_ctx_->set_sandbox_launcher({});
+        }
+        sandbox_bound_ = false;
+        gameplay_ctx_ = nullptr;
+        if (song_select_service_) {
+            song_select_service_->bind_hook_arbitration(nullptr);
+            song_select_service_->uninstall();
+            song_select_service_->bind_gameplay(nullptr);
+            song_select_service_->bind_history(nullptr);
+            song_select_service_->bind_isolation(nullptr);
+            song_select_service_->bind_parser_extensions(nullptr);
+        }
+        song_select_ok_ = false;
     }
 
     std::vector<std::string> provided_capabilities() const override {
@@ -180,6 +198,7 @@ private:
     IGameplayPort* gameplay_ctx_ = nullptr;
     std::unique_ptr<SongSelectService> song_select_service_;
     bool song_select_ok_ = false;
+    bool sandbox_bound_ = false;
 };
 
 } // namespace

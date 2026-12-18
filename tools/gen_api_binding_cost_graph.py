@@ -640,7 +640,20 @@ def build_cost_graph() -> dict[str, Any]:
         for bkey in comp["direct_keys"]:
             key_consumers[bkey].append(cid)
 
-    # Also check lua_projection/*_lua_bind.cpp for direct bindings & module backing
+    # A port can be declared by a shared contract target and implemented by
+    # another module. Count the declared provider even if the binding source
+    # never includes its implementation header. Lua helper targets are adapters,
+    # not backing components. Their per-domain inputs are counted separately.
+    port_providers = {port: spec.id for spec in specs for port in spec.provides_ports}
+    lua_backing: dict[str, set[str]] = {}
+    for spec in specs:
+        if not spec.lua_ports:
+            continue
+        direct_links = {dep for dep in spec.build_depends if dep in components and dep not in ("host_base", "script_host")}
+        providers = {port_providers[p] for p in spec.lua_ports if p in port_providers}
+        for source in spec.sources:
+            lua_backing[source] = direct_links | providers
+
     lua_usage = _scan_mod_lua_usage()
     c_abi_usage = _scan_mod_c_abi_usage()
 
@@ -703,10 +716,11 @@ def build_cost_graph() -> dict[str, Any]:
             fns = ns.get("functions") or []
             c_table = str(ns.get("c_abi_table") or "")
 
-            # Determine backing components from source_files (#include prefixes + extensions/ dir + c_abi_table)
+            # Combine manifest evidence with IDL source files, includes and C-ABI table ownership.
             backing_set: set[str] = set()
             src_paths: list[pathlib.Path] = []
             for s in srcs:
+                backing_set.update(lua_backing.get(s, ()))
                 sp = ROOT / s
                 src_paths.append(sp)
                 parts = pathlib.PurePosixPath(s).parts
@@ -866,7 +880,7 @@ def render_markdown(graph: dict[str, Any]) -> str:
         f"  - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): "
         f"`code_patch=+{CHURN_BONUS['code_patch']}`, `struct_offset=+{CHURN_BONUS['struct_offset']}`, "
         f"`vtable_slot=+{CHURN_BONUS['vtable_slot']}`.",
-        "- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys` + DAG), "
+        "- **Provenance Sources**: `module.yaml` / `extensions/*/mod.json` (`required_binding_keys`, build links, Lua domain port providers), "
         "`bindings/generated/` and `bindings/game/views/` (typed View method attribution), "
         f"`sdk/idl/*.yaml` ({len(graph['lua_namespaces'])} Lua namespaces, {len(graph['c_abi_tables'])} C-ABI headers), "
         "and `mods_builtin/` + `examples/` Lua call sites.",
@@ -1042,6 +1056,13 @@ def run_self_test() -> int:
     assert len(graph["c_abi_tables"]) == 28, f"Expected 28 C-ABI tables, got {len(graph['c_abi_tables'])}"
     total_fns = sum(n["function_count"] for n in graph["lua_namespaces"])
     assert total_fns >= 650, f"Unexpectedly low Lua function count: {total_fns}"
+    # These providers are declared in host_base and do not require a link
+    # from the binding target to the concrete game module.
+    backing = {ns["namespace"]: set(ns["backing"]) for ns in graph["lua_namespaces"]}
+    assert {"registry", "vfs"} <= backing["ark.scenes"]
+    assert {"registry", "note_pipeline"} <= backing["ark.notes"]
+    assert {"registry", "catalog", "live_catalog"} <= backing["ark.parser"]
+    assert "gameplay" not in backing["ark.notes"], "Shared Lua codecs must not import whole game domains"
     # Gameplay must rank as the highest-cost component due to GameplaySeams offsets + churn
     top_comp = graph["components"][0]["id"]
     assert top_comp == "gameplay", f"Expected gameplay to lead direct binding cost, got {top_comp}"

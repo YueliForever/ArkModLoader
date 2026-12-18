@@ -1,9 +1,10 @@
 #pragma once
 
-#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,7 @@
 #include "ark/core/loader.hpp"
 #include "ark/core/loader_facets.hpp"
 #include "host/c_abi_event_projection.hpp"
+#include "host/host_registrations.hpp"
 #include "host/main_thread_dispatcher.hpp"
 #include "host/module_registry.hpp"
 #include "host/net_transport.hpp"
@@ -20,17 +22,12 @@
 
 namespace ark::runtime {
 
-class CrashGuard;
 class GameplayCAbiBridge;
-class HotReloadManager;
 class INodeOps;
-class LuaScriptHost;
-class WasmHostService;
-struct WasmImportBindings;
 class NetService;
 class OnlineSyncIsolator;
 class RegistryService;
-class IReflectHostPort;
+class IRegistryPort;
 
 struct LoadedFirstPartyExtension {
     ArkModApiVersionFn min_api_version = nullptr;
@@ -132,8 +129,8 @@ public:
     [[nodiscard]] CAbiEventProjection& c_abi_event_projection() noexcept { return c_abi_events_; }
     [[nodiscard]] const CAbiEventProjection& c_abi_event_projection() const noexcept { return c_abi_events_; }
     [[nodiscard]] MainThreadDispatcher* main_thread() noexcept { return main_thread_.get(); }
-    [[nodiscard]] LuaScriptHost* lua_host() noexcept { return lua_host_.get(); }
-    [[nodiscard]] HotReloadManager* hot_reload() noexcept { return hot_reload_.get(); }
+    [[nodiscard]] LuaScriptHost* lua_host() noexcept { return scripts_ ? scripts_->get() : nullptr; }
+    [[nodiscard]] HotReloadManager* hot_reload() noexcept { return manager_ ? manager_->get() : nullptr; }
     [[nodiscard]] CrashGuard* crash_guard() noexcept { return crash_guard_.get(); }
 
     /* Executes a native view-layer Escape Hatch recovery action (thread-safe). */
@@ -161,19 +158,7 @@ public:
 
 private:
     void export_shadow_vtable_api();
-    bool can_modify_virtual_calls() const;
-    uint64_t register_shadow_hook(const ArkModContext* ctx, uint64_t node, const char* class_name,
-                                  const char* slot_name, int32_t priority, ArkVCallCallback callback,
-                                  void* user_data, bool whole_class, ArkVCallAroundCallback around = nullptr);
-
-    void wire_script_and_hot_reload();
-    void initialize_script_host();
-    void bind_platform_ui();
-    void initialize_mod_manager();
-    void bind_developer_tools();
-    void register_manager_operations();
-    void bind_runtime_events();
-    WasmImportBindings make_wasm_imports();
+    void wire_script_and_hot_reload(HotReloadConfig&& config, bool provision_builtin);
     void load_first_party_extensions();
     void sync_capability_graph_to_host();
     void unload_first_party_extensions();
@@ -185,19 +170,7 @@ private:
     core::IBinaryImage* image_raw_ = nullptr;
     core::ILogger* logger_raw_ = nullptr;
 
-    std::string arch_;
-    std::string private_files_dir_;
-    bool supports_private_native_dcl_ = false;
-    std::string mods_root_;
-    std::string import_dir_;
-    std::string profiles_dir_;
-    bool auto_provision_builtin_manager_ = true;
-
     std::function<void()> on_gl_ready_platform_cb_;
-    std::function<bool(const core::ModManifest&, std::string&)> load_native_mod_cb_;
-    std::function<bool(const core::ModManifest&, std::string_view, std::string_view, std::string&)>
-        load_private_dcl_mod_cb_;
-    std::function<PlatformSecurityStatus()> query_platform_security_cb_;
     std::vector<core::ModManifest> first_party_extensions_;
     std::function<bool(const core::ModManifest&, LoadedFirstPartyExtension&, std::string&)>
         open_first_party_extension_cb_;
@@ -206,23 +179,25 @@ private:
     // Core host infrastructure (all domain services live inside their own IRuntimeModule)
     std::unique_ptr<CrashGuard> crash_guard_;
     std::unique_ptr<MainThreadDispatcher> main_thread_;
-    std::unique_ptr<IReflectHostPort> reflect_port_;
-    std::unique_ptr<LuaScriptHost> lua_host_;
-    std::unique_ptr<WasmHostService> wasm_host_;
-    std::unique_ptr<HotReloadManager> hot_reload_;
-
+    IRegistryPort* registry_port_ = nullptr;
     RuntimeContext runtime_ctx_{};
     RuntimeHostSummary summary_{};
     std::shared_ptr<CapabilitySnapshot> capability_snapshot_ = std::make_shared<CapabilitySnapshot>();
     std::mutex capability_sync_mutex_;
+    // Platform recovery commands may arrive before the full manager is available.
+    std::mutex platform_commands_mutex_;
     bool started_ = false;
-    bool boot_marked_stable_ = false;
 
-    // Declared LAST so its destructor runs reverse-topological module shutdown FIRST.
+    // The registry and event bus must outlive the registrations that borrow them.
     core::ServiceInstanceSlot<RuntimeHost>::Guard active_slot_guard_;
     ModuleRegistry modules_;
     CAbiEventProjection c_abi_events_;
-    EventSubscriptionScope host_subs_;
+    std::optional<ShadowVTableRegistration> shadow_;
+    std::optional<ScriptEnvironment> scripts_;
+    std::optional<PlatformUiRegistration> platform_ui_;
+    std::optional<WasmEnvironment> wasm_;
+    std::optional<ManagerCommands> manager_;
+    std::optional<DeveloperToolsRegistration> developer_tools_;
     TypedEventBus::FastChannel<PreFrameEvent> pre_frame_ch_;
     TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
     TypedEventBus::FastChannel<PostFrameEvent> post_frame_ch_;

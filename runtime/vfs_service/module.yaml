@@ -12,12 +12,9 @@ includes:
 sources:
   - runtime/vfs_service/vfs_hook_service.cpp
   - runtime/vfs_service/vfs_module.cpp
-depends:
-  - isolation
 order_depends:
   - storage
 extra_links:
-  - ark_data
   - ark_arcaea_bindings
 provides_ports:
   - IVfsCachePort

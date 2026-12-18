@@ -76,6 +76,11 @@ public:
     }
 
     void shutdown() override {
+        if (auto* rs = deps().runtime_services_registry) {
+            rs->withdraw(hook_arbitration_.get());
+            rs->withdraw(registry_service_.get());
+        }
+        if (hook_arbitration_) hook_arbitration_->set_high_risk_hook_callback({});
         subs_.clear();
     }
 

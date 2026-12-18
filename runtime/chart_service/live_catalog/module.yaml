@@ -18,11 +18,11 @@ sources:
   - runtime/chart_service/live_catalog_songs.cpp
   - runtime/chart_service/live_catalog_transactions.cpp
   - runtime/chart_service/live_catalog_module.cpp
-depends:
+public_depends:
   - catalog
+depends:
   - isolation
   - scene_lifecycle
-  - ui_bridge
 order_depends:
   - vfs
 public_links:

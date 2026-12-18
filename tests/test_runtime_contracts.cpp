@@ -99,7 +99,9 @@
 #include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
+#include "host/reflect_host_port.hpp"
+#include "c_abi_bridge/runtime_services_facade.hpp"
 #include "registry_service/registry_service.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "sandbox_service/isolation_port.hpp"
@@ -1107,6 +1109,115 @@ void test_independent_kernel_modules_and_unified_locator() {
     fs::remove_all(tmp, ec);
 }
 
+void test_host_registration_lifetimes() {
+    using namespace ark::runtime;
+
+    // Inspect teardown before ModuleRegistry clears the locator and event bus.
+    // The dependency order keeps providers alive while the probe checks them.
+    struct Observations {
+        bool fail_ready = false;
+        bool assembled = false;
+        bool detached = false;
+        size_t frame_listeners = 0;
+        size_t sandbox_listeners = 0;
+        std::function<ArkSandboxMode()> read_mode;
+    };
+
+    class BindingProbe final : public IRuntimeModule {
+    public:
+        BindingProbe(RuntimeHost& host, Observations& seen) : host_(host), seen_(seen) {}
+        std::string_view id() const noexcept override { return "registration_probe"; }
+        uint8_t boot_phase() const noexcept override { return 2; }
+        std::vector<std::string_view> depends_on() const override {
+            return {"c_abi_bridge", "platform_bridge", "native_menu"};
+        }
+
+        bool on_init(RuntimeContext& ctx) override {
+            settings_ = host_.service<SettingsUiInjector>();
+            facade_ = dynamic_cast<RuntimeServicesFacade*>(host_.service<IRuntimeServicesRegistryPort>());
+            if (!settings_ || !facade_ || !ctx.events || settings_->has_file_pick_handler()) return false;
+            settings_->set_text_input_handler([](const auto&, const auto&, const auto&, auto) {});
+            events_ = ctx.events;
+            return true;
+        }
+
+        void on_runtime_ready(RuntimeContext& ctx) override {
+            seen_.read_mode = ctx.effective_sandbox_mode;
+            seen_.frame_listeners = events_->subscriber_count<FrameTickEvent>();
+            seen_.sandbox_listeners = events_->subscriber_count<SandboxChangedEvent>();
+            const auto& ops = facade_->manager_ops();
+            ArkCrashStatusSnapshot status{};
+            seen_.assembled = ops.ctx && ops.get_crash_status && ops.get_crash_status(ops.ctx, &status) &&
+                status.struct_size == sizeof(status) && settings_->has_text_input_handler() &&
+                settings_->has_file_pick_handler() && host_.service<WasmHostService>() &&
+                host_.service<LuaScriptHost>() == host_.lua_host() &&
+                host_.service<HotReloadManager>() == host_.hot_reload() &&
+                host_.service<CrashGuard>() == host_.crash_guard() &&
+                host_.service<IScriptDebugPort>() && host_.service<IReflectHostPort>() &&
+                host_.loader()->native_lua_bridge() && host_.loader()->native_event_bridge();
+            if (seen_.fail_ready) throw std::runtime_error("registration rollback probe");
+        }
+
+        void shutdown() override {
+            if (!seen_.assembled) return;
+            seen_.detached = settings_->has_text_input_handler() && !settings_->has_file_pick_handler() &&
+                !facade_->manager_ops().ctx && !facade_->manager_ops().reload_all &&
+                !host_.service<WasmHostService>() && !host_.service<HotReloadManager>() &&
+                !host_.service<CrashGuard>() && !host_.service<LuaScriptHost>() &&
+                !host_.service<IScriptDebugPort>() && !host_.service<IReflectHostPort>() &&
+                !host_.loader()->native_lua_bridge() && !host_.loader()->native_event_bridge() &&
+                events_->subscriber_count<FrameTickEvent>() < seen_.frame_listeners &&
+                events_->subscriber_count<SandboxChangedEvent>() < seen_.sandbox_listeners;
+        }
+
+    private:
+        RuntimeHost& host_;
+        Observations& seen_;
+        SettingsUiInjector* settings_ = nullptr;
+        RuntimeServicesFacade* facade_ = nullptr;
+        TypedEventBus* events_ = nullptr;
+    };
+
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("ark_host_registrations_" + std::to_string(stamp));
+    Observations seen;
+    RuntimeHost host;
+    for (int pass = 0; pass < 3; ++pass) {
+        seen = {};
+        seen.fail_ready = pass == 0;
+        auto cfg = make_test_runtime_config(root / std::to_string(pass));
+        cfg.register_extensions = [&](ModuleRegistry& registry, std::string& error) {
+            return registry.register_module(std::make_unique<BindingProbe>(host, seen), &error);
+        };
+        const auto boot = host.start(std::move(cfg));
+        ARK_CHECK(seen.assembled && seen.read_mode);
+        if (seen.fail_ready) {
+            ARK_CHECK(!boot.healthy && !host.is_started());
+            ARK_CHECK(boot.error.find("registration rollback probe") != std::string::npos);
+        } else {
+            ARK_CHECK(boot.error.empty() && host.is_started());
+            ARK_CHECK(seen.read_mode() == host.hot_reload()->effective_sandbox_mode());
+            host.notify_external_archive_dropped("pending.amod");
+            ARK_CHECK(host.main_thread()->pending_count() > 0);
+            host.shutdown();
+        }
+        ARK_CHECK(seen.detached);
+        ARK_CHECK(seen.read_mode() == ARK_SANDBOX_STANDARD);
+        ARK_CHECK(host.module_registry().events().total_subscriptions() == 0);
+        ARK_CHECK(!host.main_thread() && !host.lua_host() && !host.hot_reload() && !host.crash_guard());
+        ARK_CHECK(host.loader() && core::ArkLoader::active_instance() != host.loader());
+        ARK_CHECK(!host.loader()->profile_source() && !host.binding_profile());
+        ARK_CHECK(!host.loader()->native_lua_bridge() && !host.loader()->native_event_bridge());
+        ArkModApiExport removed{};
+        ARK_CHECK(!host.loader()->mod_bus().import_native_api("ark", "shadow_vtable", 0, &removed));
+        ARK_CHECK(!host.execute_escape_hatch_action(EscapeHatchAction::SafeModeRestart).ok);
+        host.notify_external_archive_dropped("late.amod");
+        host.shutdown();
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 void test_narrow_service_ports_and_domain_free_host_base() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -1369,9 +1480,9 @@ void test_manifest_declared_port_contracts() {
         static constexpr std::array<std::string_view, 1> kDownDeps = {"m10_up"};
         static constexpr std::array<std::string_view, 1> kMissingReqs = {"IMissingManifestPort"};
         static constexpr ModuleManifest kUpManifest{
-            "m10_up", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, {}, {}};
+            "m10_up", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, {}};
         static constexpr ModuleManifest kDownManifest{
-            "m10_down", ModuleKind::Kernel, {}, false, kDownDeps, {}, {}, {}, {}, {}, {}, kMissingReqs};
+            "m10_down", ModuleKind::Kernel, {}, false, kDownDeps, {}, {}, {}, {}, {}, kMissingReqs};
         (void)kUpDeps;
 
         bool up_init = false;
@@ -1414,9 +1525,9 @@ void test_manifest_declared_port_contracts() {
         static constexpr std::array<std::string_view, 1> kDeps = {"m10_base"};
         static constexpr std::array<std::string_view, 1> kProv = {"IUnpublishedManifestPort"};
         static constexpr ModuleManifest kBaseManifest{
-            "m10_base", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, {}, {}};
+            "m10_base", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, {}};
         static constexpr ModuleManifest kForgotManifest{
-            "m10_forgot", ModuleKind::Kernel, {}, false, kDeps, {}, {}, {}, {}, {}, kProv, {}};
+            "m10_forgot", ModuleKind::Kernel, {}, false, kDeps, {}, {}, {}, {}, kProv, {}};
 
         bool base_shutdown = false;
         bool forgot_init = false;
@@ -1455,12 +1566,11 @@ void test_manifest_declared_port_contracts() {
 
     // 3. Satisfied manifest provides_ports -> requires_ports handshake via provide_port<T>()
     {
-        static constexpr std::array<std::string_view, 1> kDeps = {"m10_prov"};
         static constexpr std::array<std::string_view, 1> kPorts = {"IDummyManifestPort"};
         static constexpr ModuleManifest kProvManifest{
-            "m10_prov", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, kPorts, {}};
+            "m10_prov", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, kPorts, {}};
         static constexpr ModuleManifest kConsManifest{
-            "m10_cons", ModuleKind::Kernel, {}, false, kDeps, {}, {}, {}, {}, {}, {}, kPorts};
+            "m10_cons", ModuleKind::Kernel, {}, false, {}, {}, {}, {}, {}, {}, kPorts};
 
         DummyManifestPortImpl impl;
         int observed = 0;
@@ -1491,14 +1601,87 @@ void test_manifest_declared_port_contracts() {
         };
 
         ModuleRegistry reg;
-        ARK_CHECK(reg.register_module(std::make_unique<ProvMod>(impl)));
+        // No named predecessor or link edge. The required port must establish ordering.
         ARK_CHECK(reg.register_module(std::make_unique<ConsMod>(observed)));
+        ARK_CHECK(reg.register_module(std::make_unique<ProvMod>(impl)));
         RuntimeContext ctx{};
         const auto res = reg.start(ctx);
         ARK_CHECK(res.ok);
         ARK_CHECK(observed == 4242);
         ARK_CHECK(reg.has_port("IDummyManifestPort"));
         reg.shutdown();
+    }
+
+    // An optional capability orders a present provider before its consumer and
+    // releases the consumer first. A missing provider affects only that capability.
+    {
+        static constexpr std::array<std::string_view, 1> kPort{"IDummyManifestPort"};
+        static constexpr std::array<std::string_view, 1> kOrder{"before"};
+        static constexpr std::array<std::string_view, 1> kLink{"link_only"};
+        static constexpr ModuleManifest consumer{
+            .id = "use", .depends_on = kOrder, .private_depends = kLink, .optional_ports = kPort};
+        static constexpr ModuleManifest provider{.id = "alt", .provides_ports = kPort};
+        static constexpr ModuleManifest duplicate{.id = "another", .provides_ports = kPort};
+        static constexpr ModuleManifest before{.id = "before"};
+        static constexpr ModuleManifest linked{.id = "link_only"};
+        static constexpr std::array<std::string_view, 1> kBackEdge{"use"};
+        static constexpr ModuleManifest cycle{.id = "cycle", .depends_on = kBackEdge, .provides_ports = kPort};
+
+        class OptionalConsumer final : public ManifestRuntimeModule {
+        public:
+            OptionalConsumer(int& observed, std::string& log)
+                : ManifestRuntimeModule(consumer), observed_(observed), log_(log) {}
+            void bind_dependencies(const ServiceLocator& services, const CoreFacetBundle&) override {
+                dep_ = services.get<IDummyManifestPort>();
+            }
+            bool on_init(RuntimeContext&) override {
+                observed_ = dep_ ? dep_->value() : 0;
+                return true;
+            }
+            void shutdown() override { log_ += "use "; }
+        private:
+            int& observed_;
+            std::string& log_;
+            IDummyManifestPort* dep_ = nullptr;
+        };
+        class OptionalProvider final : public ManifestRuntimeModule {
+        public:
+            explicit OptionalProvider(std::string& log) : ManifestRuntimeModule(provider), log_(log) {}
+            bool on_init(RuntimeContext& ctx) override {
+                ctx.publish->provide_port<IDummyManifestPort>(&port_);
+                return true;
+            }
+            void shutdown() override { log_ += "alt "; }
+        private:
+            DummyManifestPortImpl port_;
+            std::string& log_;
+        };
+
+        int observed = -1;
+        std::string log;
+        RuntimeContext ctx{};
+        ModuleRegistry reg;
+        ARK_CHECK(reg.register_module(std::make_unique<OptionalConsumer>(observed, log)));
+        const auto alone = reg.start(ctx);
+        ARK_CHECK(alone.ok && alone.degraded_modules.empty() && observed == 0);
+        reg.shutdown();
+        log.clear();
+        ARK_CHECK(reg.register_module(std::make_unique<OptionalProvider>(log)));
+        ARK_CHECK(reg.register_module(std::make_unique<ManifestRuntimeModule>(before)));
+        ARK_CHECK(reg.register_module(std::make_unique<ManifestRuntimeModule>(linked)));
+        const auto all = reg.start(ctx);
+        ARK_CHECK(all.ok && observed == 4242);
+        ARK_CHECK((all.startup_order == std::vector<std::string>{"alt", "before", "use", "link_only"}));
+        reg.shutdown();
+        ARK_CHECK(log == "use alt ");
+        ARK_CHECK(reg.register_module(std::make_unique<ManifestRuntimeModule>(duplicate)));
+        const auto bad = reg.start(ctx);
+        ARK_CHECK(!bad.ok && bad.error.find("duplicate provider") != std::string::npos);
+        reg.clear();
+        ARK_CHECK(reg.register_module(std::make_unique<OptionalConsumer>(observed, log)));
+        ARK_CHECK(reg.register_module(std::make_unique<ManifestRuntimeModule>(cycle)));
+        const auto cyclic = reg.start(ctx);
+        ARK_CHECK(!cyclic.ok && cyclic.error.find("cycle") != std::string::npos);
     }
 
     // 4. Full RuntimeHost startup satisfies every provides_ports and requires_ports across all 27 kernel manifests
@@ -1771,6 +1954,17 @@ void test_launch_confirmation_through_runtime_events() {
     auto& gameplay = modules.services().require<GameplayContext>();
     auto& lifecycle = modules.services().require<SceneLifecycleService>();
     songs.set_retry_launcher([](std::string_view, int32_t, int32_t, std::string*) { return true; });
+    // Both C launch methods borrow the same owner as the settlement fallback.
+    // Revocation must take effect even after the C table has been published.
+    auto& binding = gameplay.launch_binding();
+    ARK_CHECK(binding.source() == &source && !binding.bind(source));
+    ARK_CHECK(binding.unbind(source) && !binding.unbind(source));
+    char unavailable[96]{};
+    ARK_CHECK(!api.launch_song("withdrawn", 2, 0));
+    ARK_CHECK(!api.launch_song_ex("withdrawn", 2, nullptr, unavailable, sizeof(unavailable)));
+    ARK_CHECK(std::string_view(unavailable) == "SongSelectService unavailable");
+    ARK_CHECK(songs.last_launched_session().song_id.empty());
+    ARK_CHECK(binding.bind(source));
     ARK_CHECK(lifecycle.install_scene_vtable("GameScene", table, G::kGameSceneExpectedSlots));
     using SceneFn = void (*)(void*);
     const auto init = reinterpret_cast<bool (*)(void*)>(table[Slots::kInit]);
@@ -4257,6 +4451,30 @@ void test_partial_dependency_resolution_and_host_provided_extensions() {
     fs::remove_all(tmp, ec);
 }
 
+void test_lua_projection_borrow_scope() {
+    using namespace runtime;
+    HistoryService first, second;
+    LuaScriptHost a(ScriptHostConfig{}), b(ScriptHostConfig{});
+    a.provide_service<IHistoryPort>(&first);
+    b.provide_service<IHistoryPort>(&second);
+    lua_bind::register_kernel_bindings(a);
+    lua_bind::register_kernel_bindings(b);
+    // Alter and clear the registration inputs. Neither action may redirect a running VM.
+    a.provide_service<IHistoryPort>(&second);
+    b.provide_service<IHistoryPort>(nullptr);
+    std::string err;
+    ARK_CHECK(a.execute_script("scope", 0,
+        "set = ark.profile.set_partner; assert(set(17) and ark.profile.get_partner() == 17)", &err));
+    ARK_CHECK(b.execute_script("scope", 0, "assert(ark.profile.set_partner(23))", &err));
+    ARK_CHECK(first.selected_partner() == 17 && second.selected_partner() == 23);
+    a.revoke_projections();
+    a.revoke_projections();
+    ARK_CHECK(a.execute_script("scope", 0,
+        "assert(not set(31) and ark.profile.get_partner() == 0)", &err));
+    ARK_CHECK(b.execute_script("scope", 0, "assert(ark.profile.set_partner(29))", &err));
+    ARK_CHECK(first.selected_partner() == 17 && second.selected_partner() == 29);
+}
+
 void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
     using namespace ark::runtime;
 
@@ -4455,6 +4673,8 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
                 return {true, 12u, {}};
             }
             void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
+            GameplayLaunchBinding binding;
+            GameplayLaunchBinding& launch_binding() noexcept override { return binding; }
             void set_sandbox_launcher(SandboxLauncherFn) override {}
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
             uint64_t stage_launch_options(SandboxLaunchOptions, std::string*) override { return 0; }
@@ -4761,6 +4981,7 @@ ARK_REGISTER_TEST(runtime_contracts, test_community_net_transport_and_isolator);
 ARK_REGISTER_TEST(runtime_contracts, test_community_net_lua_policy_and_lock);
 ARK_REGISTER_TEST(runtime_contracts, test_main_thread_consolidation_and_cycle_breaking);
 ARK_REGISTER_TEST(runtime_contracts, test_independent_kernel_modules_and_unified_locator);
+ARK_REGISTER_TEST(runtime_contracts, test_host_registration_lifetimes);
 ARK_REGISTER_TEST(runtime_contracts, test_narrow_service_ports_and_domain_free_host_base);
 ARK_REGISTER_TEST(runtime_contracts, test_manifest_declared_port_contracts);
 ARK_REGISTER_TEST(runtime_contracts, test_arcaea_bindings_isolation_and_loader_decomposition);
@@ -4778,6 +4999,7 @@ ARK_REGISTER_TEST(runtime_contracts, test_scoped_vfs_dynamic_settings_forms_file
 ARK_REGISTER_TEST(runtime_contracts, test_first_party_extension_boot_guard_and_safe_mode_lifecycle);
 ARK_REGISTER_TEST(runtime_contracts, test_hybrid_mod_lua_failure_native_teardown_and_fallback);
 ARK_REGISTER_TEST(runtime_contracts, test_partial_dependency_resolution_and_host_provided_extensions);
+ARK_REGISTER_TEST(runtime_contracts, test_lua_projection_borrow_scope);
 ARK_REGISTER_TEST(runtime_contracts, test_manifest_lua_registrar_table_and_narrow_gameplay_port);
 ARK_REGISTER_TEST(runtime_contracts, test_narrow_live_chart_and_gameplay_sandbox_ports);
 

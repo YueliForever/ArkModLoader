@@ -1,3 +1,4 @@
+#include "lua_catalog_values/catalog_values.hpp"
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
@@ -6,6 +7,7 @@
 #include "gameplay_service/gameplay_port.hpp"
 #include "gameplay_service/telemetry_port.hpp"
 #include "gameplay_service/timing_port.hpp"
+#include "note_pipeline/note_pipeline_port.hpp"
 #include "sandbox_service/isolation_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
@@ -16,14 +18,14 @@
 #include <utility>
 #include <vector>
 
+#include "generated/gameplay_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::get_host;
 using lua_bind::caller_mod_id;
 using lua_bind::check_handle;
 using lua_bind::float_field;
-using lua_bind::push_live_game_state;
-using lua_bind::push_telemetry_table;
 
 static void push_active_note(lua_State* L, const LiveNoteSnapshot& n);
 static void push_track_quad(lua_State* L, const std::array<ArkVec3, 4>& quad);
@@ -44,30 +46,30 @@ static bool change_owned_timing(IGameplayTimingPort& timing, Setter setter,
     return changed;
 }
 
+static bool gameplay_flag(const LuaScriptHost* host, std::string_view key) noexcept {
+    const auto* flags = gameplay_ports(host).runtime_feature_flags;
+    return flags && flags->flag(key);
+}
+
 static int32_t current_chart_time(const LuaScriptHost* host) {
-    const auto* timing = host ? host->service<IGameplayTimingPort>() : nullptr;
-    const auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    const auto* timing = gameplay_ports(host).gameplay_timing;
+    const auto* game = gameplay_ports(host).gameplay;
     return timing && timing->clock_hooked() ? timing->chart_time_ms()
                                             : (game ? game->current_time_ms() : 0);
 }
 
+static void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats);
+static void push_live_game_state(lua_State* L, const LiveGameplayState& st);
+
 #include "generated/idl_gameplay_lua_bind.generated.hpp"
 
-namespace lua_bind {
-
-void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats) {
+static void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats) {
     encode_telemetry(L, stats);
 }
 
-void push_live_game_state(lua_State* L, const LiveGameplayState& st) {
+static void push_live_game_state(lua_State* L, const LiveGameplayState& st) {
     encode_live_game_state(L, st);
 }
-
-void push_note_hitbox(lua_State* L, const NoteHitbox& box) {
-    encode_note_hitbox(L, box);
-}
-
-} // namespace lua_bind
 
 static void push_active_note(lua_State* L, const LiveNoteSnapshot& n) {
     encode_active_note(L, n);
@@ -128,12 +130,16 @@ template <typename ServiceT>
 bool prepare_chart_edit(lua_State* L, int opts_idx, ServiceT*& out_game,
                         LuaChartEditOpts& out_opts, int& out_err_ret) {
     auto* host = get_host(L);
-    out_game = host ? host->service<ServiceT>() : nullptr;
+    if constexpr (std::is_same_v<ServiceT, ILiveChartPort>) {
+        out_game = gameplay_ports(host).live_chart;
+    } else {
+        out_game = gameplay_ports(host).gameplay;
+    }
     if (!out_game) {
         out_err_ret = push_chart_edit_result(L, {false, 0, "GameplayContext unavailable"});
         return false;
     }
-    out_opts = parse_chart_edit_opts(L, opts_idx, host->service<IUiBridgePort>());
+    out_opts = parse_chart_edit_opts(L, opts_idx, gameplay_ports(host).ui_bridge);
     if (out_opts.error) {
         out_err_ret = push_chart_edit_result(L, {false, out_game->chart_revision(), out_opts.error});
         return false;
@@ -192,7 +198,7 @@ void push_note_judged_event_table(lua_State* L, int judge_type, int early_late, 
 
 int lua_game_get_scene(lua_State* L) {
     auto* host = get_host(L);
-    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    auto* game = gameplay_ports(host).gameplay;
     const auto root = game ? game->scene_handle() : kInvalidNodeHandle;
     if (root == kInvalidNodeHandle || (!lua_isnoneornil(L, 1) && check_handle(L, 1) != root)) {
         lua_pushnil(L);
@@ -212,7 +218,7 @@ int lua_game_get_scene(lua_State* L) {
     lua_pushboolean(L, game->chart_is_mirrored()); lua_setfield(L, -2, "mirror");
     if (!identity.song_id.empty()) {
         lua_bind::set_string_field(L, "song_id", identity.song_id);
-        if (auto* cat = host->service<ICatalogPort>()) {
+        if (auto* cat = gameplay_ports(host).catalog) {
             if (const auto song = cat->get_song(identity.song_id); song && song->bpm_base > 0.0) {
                 lua_pushnumber(L, song->bpm_base);
                 lua_setfield(L, -2, "bpm_base");
@@ -225,7 +231,7 @@ int lua_game_get_scene(lua_State* L) {
 
 int lua_game_get_not_saved_state(lua_State* L) {
     auto* host = get_host(L);
-    auto* iso = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* iso = gameplay_ports(host).sandbox_isolation;
     if (!iso) {
         lua_newtable(L);
         lua_pushboolean(L, 0); lua_setfield(L, -2, "not_saved");
@@ -255,7 +261,7 @@ int lua_game_set_side(lua_State* L) {
     const auto side = luaL_checkinteger(L, 1);
     const char* track_tex = luaL_optstring(L, 2, "");
     const char* bg_tex = luaL_optstring(L, 3, "");
-    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    auto* game = gameplay_ports(host).gameplay;
     const bool ok = side >= 0 && side <= 2 && matches_optional_scene(L, 4, game) &&
                     game->set_side(static_cast<int32_t>(side), track_tex, bg_tex);
     lua_pushboolean(L, ok ? 1 : 0);
@@ -264,7 +270,7 @@ int lua_game_set_side(lua_State* L) {
 
 int lua_game_get_chart_doc(lua_State* L) {
     auto* host = get_host(L);
-    auto* game = host ? host->service<ILiveChartPort>() : nullptr;
+    auto* game = gameplay_ports(host).live_chart;
     if (matches_optional_scene(L, 1, game)) {
         if (auto chart = game->live_chart_snapshot()) {
             lua_bind::push_aff_document(L, chart->document);
@@ -422,7 +428,7 @@ int lua_game_register_track_lane(lua_State* L) {
     size_t id_len = 0;
     const char* id = luaL_checklstring(L, 2, &id_len);
     luaL_checktype(L, 3, LUA_TTABLE);
-    auto* game = (host && host->flag("track_lanes_available")) ? host->service<IGameplayPort>() : nullptr;
+    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
     if (!game) {
         lua_pushinteger(L, 0);
         return 1;
@@ -451,7 +457,7 @@ int lua_game_set_track_lane_mesh(lua_State* L) {
     auto* host = get_host(L);
     const auto lane = check_handle(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    auto* game = (host && host->flag("track_lanes_available")) ? host->service<IGameplayPort>() : nullptr;
+    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
     std::vector<ArkTrackMeshVertex> vertices;
     const bool ok = game &&
                     read_mesh_vertices(L, ARK_TRACK_MESH_MAX_VERTICES, vertices, [L](int v) {
@@ -468,7 +474,7 @@ int lua_game_set_mesh_3d(lua_State* L) {
     auto* host = get_host(L);
     const auto mesh = check_handle(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    auto* game = (host && host->flag("track_mesh_3d_available")) ? host->service<IGameplayPort>() : nullptr;
+    auto* game = (gameplay_flag(host, "track_mesh_3d_available")) ? gameplay_ports(host).gameplay : nullptr;
     std::vector<ArkTrackMesh3DVertex> vertices;
     const bool ok = game &&
                     read_mesh_vertices(L, ARK_TRACK_MESH_3D_MAX_VERTICES, vertices, [L](int v) {
@@ -486,7 +492,7 @@ int lua_game_read_track_touches(lua_State* L) {
     const lua_Integer after = luaL_optinteger(L, 1, 0);
     luaL_argcheck(L, after >= 0, 1, "sequence must be non-negative");
     std::array<ArkTrackTouch, 64> events{};
-    auto* game = (host && host->flag("track_lanes_available")) ? host->service<IGameplayPort>() : nullptr;
+    auto* game = (gameplay_flag(host, "track_lanes_available")) ? gameplay_ports(host).gameplay : nullptr;
     const size_t count = game ? game->read_track_touches(static_cast<uint64_t>(after), events.data(), events.size()) : 0;
     lua_createtable(L, static_cast<int>(count), 0);
     for (size_t i = 0; i < count; ++i) {
@@ -502,7 +508,7 @@ int lua_game_read_track_touches(lua_State* L) {
 
 int lua_game_preview_seek(lua_State* L) {
     auto* host = get_host(L);
-    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    auto* game = gameplay_ports(host).gameplay;
     PreviewSeekRequest req{};
     if (lua_istable(L, 1)) {
         req.target_ms = lua_bind::int_field(L, 1, "target_ms", 0);
@@ -538,7 +544,7 @@ int lua_game_preview_seek(lua_State* L) {
 
 int lua_game_cancel_preview(lua_State* L) {
     auto* host = get_host(L);
-    auto* game = host ? host->service<IGameplayPort>() : nullptr;
+    auto* game = gameplay_ports(host).gameplay;
     std::optional<int32_t> restore_ms;
     if (!lua_isnoneornil(L, 1)) {
         restore_ms = static_cast<int32_t>(luaL_checkinteger(L, 1));
@@ -557,11 +563,12 @@ int lua_game_cancel_preview(lua_State* L) {
 namespace lua_bind {
 
 void register_game(ILuaBindingRegistrar& reg) {
+    bind_gameplay_ports(reg);
     idl_register_game(reg);
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         host->set_event_payload_pusher(idl::LuaEventSlot::FrameTick, [host](lua_State* L, const void* raw) {
             lua_pushnumber(L, static_cast<lua_Number>(raw ? *static_cast<const float*>(raw) : 0.0f));
-            auto* gp = host->service<IGameplayPort>();
+            auto* gp = gameplay_ports(host).gameplay;
             push_live_game_state(L, gp ? gp->read_state() : LiveGameplayState{});
         });
         host->set_event_payload_pusher(idl::LuaEventSlot::NoteJudged, [](lua_State* L, const void* raw) {

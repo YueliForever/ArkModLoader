@@ -1,3 +1,4 @@
+#include "lua_catalog_values/catalog_values.hpp"
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_json_codec.hpp"
@@ -11,6 +12,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+
+#include "generated/live_catalog_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -132,7 +135,7 @@ const char* custom_score_policy_name(CustomSongScorePolicy pol) noexcept {
 
 int lua_catalog_get_score_isolation_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* iso = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* iso = live_catalog_ports(host).sandbox_isolation;
     lua_createtable(L, 0, 8);
     if (!iso) {
         lua_pushstring(L, "not_saved");
@@ -174,14 +177,14 @@ std::optional<std::string> read_record_json_lua(ICatalogPort& catalog, LuaScript
                                                 std::string_view kind, std::string_view id) {
     if (id.empty() || (kind != "song" && kind != "pack")) return std::nullopt;
     const auto type = kind == "song" ? CatalogRecordKind::Song : CatalogRecordKind::Pack;
-    if (auto* live = host->service<LiveCatalogService>()) {
+    if (auto* live = live_catalog_ports(host).live_catalog_service) {
         if (auto json = live->live_record_json(type, id)) return json;
     }
     return catalog.read_record_json(type, id);
 }
 
 int64_t get_catalog_revision_lua(ICatalogPort& catalog, LuaScriptHost* host) {
-    if (auto* live = host->service<LiveCatalogService>()) {
+    if (auto* live = live_catalog_ports(host).live_catalog_service) {
         return static_cast<int64_t>(live->catalog_revision());
     }
     return static_cast<int64_t>(catalog.catalog_revision());
@@ -191,7 +194,7 @@ int lua_catalog_hot_update_song(lua_State* L) {
     const char* sid = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     if (!live) {
         lua_pushboolean(L, 0);
         lua_pushliteral(L, "live_catalog unavailable");
@@ -251,8 +254,8 @@ int lua_catalog_hot_update_song(lua_State* L) {
 
 int lua_catalog_invalidate(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
-    auto* catalog = host ? host->service<ICatalogPort>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
+    auto* catalog = live_catalog_ports(host).catalog;
     CatalogInvalidation scope{};
     if (lua_istable(L, 1)) {
         auto read_bool = [&](const char* key) {
@@ -654,7 +657,7 @@ void push_transaction_result(lua_State* L, const CatalogTransactionResult& res) 
 int lua_catalog_validate_changes(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     if (!live) {
         CatalogTransactionResult res;
         res.error = "live_catalog unavailable";
@@ -678,7 +681,7 @@ int lua_catalog_validate_changes(lua_State* L) {
 int lua_catalog_apply_changes(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     if (!live) {
         CatalogTransactionResult res;
         res.error = "live_catalog unavailable";
@@ -701,7 +704,7 @@ int lua_catalog_apply_changes(lua_State* L) {
 
 int lua_catalog_undo_changes(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     if (!live) {
         CatalogTransactionResult res;
         res.error = "live_catalog unavailable";
@@ -757,7 +760,7 @@ bool read_cascade_flag(lua_State* L) {
 
 int lua_catalog_set_pack_order(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     if (!live) {
         lua_pushboolean(L, 0);
         lua_pushliteral(L, "LiveCatalogService unavailable");
@@ -792,7 +795,7 @@ int lua_catalog_set_pack_order(lua_State* L) {
 
 int lua_catalog_get_pack_order(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     lua_newtable(L);
     if (!live) return 1;
     const auto ids = live->get_pack_order();
@@ -807,7 +810,7 @@ int lua_catalog_get_pack_order(lua_State* L) {
 int lua_catalog_get_difficulty_unlocks(lua_State* L) {
     const std::string_view song_id = lua_bind::arg_sv(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* live = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* live = live_catalog_ports(host).live_catalog_service;
     lua_createtable(L, 5, 2);
     if (!live || song_id.empty()) {
         lua_pushboolean(L, 0);
@@ -835,6 +838,7 @@ int lua_catalog_get_difficulty_unlocks(lua_State* L) {
 namespace lua_bind {
 
 void register_catalog(ILuaBindingRegistrar& reg) {
+    bind_live_catalog_ports(reg);
     idl_register_catalog(reg);
 }
 

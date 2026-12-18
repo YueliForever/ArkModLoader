@@ -18,7 +18,6 @@ public_depends:
 depends:
   - chart_pipeline
   - isolation
-  - registry
 public_links:
   - ark_arcaea_bindings
 requires_ports:

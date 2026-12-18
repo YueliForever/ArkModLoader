@@ -314,13 +314,13 @@ void test_webview_lifecycle_gameplay_safemode_and_crash_recovery() {
 
 void test_webview_lua_projection_rpc_and_c_abi() {
     runtime::MainThreadDispatcher mt;
+    core::ModBus bus;
     mt.bind_current_thread_as_main();
     runtime::WebViewService svc({}, false, nullptr, &mt);
     MockWebViewRecorder rec;
     svc.bind_backend(rec.make_backend());
 
     // 1. C-ABI ModBus export smoke test
-    core::ModBus bus;
     ARK_CHECK(svc.export_to_mod_bus(bus));
     ArkModApiExport exp{};
     ARK_CHECK(bus.import_native_api(ARK_WEBVIEW_API_MOD_ID, ARK_WEBVIEW_API_NAME,
@@ -346,9 +346,7 @@ void test_webview_lua_projection_rpc_and_c_abi() {
     ARK_CHECK(!api->is_open(ch));
 
     // 2. Lua projection + capability gate + sync/async RPC round-trip
-    TestLuaHost lua;
-    lua.provide_service<runtime::IWebViewPort>(&svc);
-    lua.provide_service(&svc);
+    TestLuaHost lua({.webview = &svc});
 
     std::string lua_err;
     // Unprivileged mod cannot open WebView
@@ -438,6 +436,9 @@ void test_webview_lua_projection_rpc_and_c_abi() {
     )lua", &lua_err));
 
     svc.shutdown();
+    ARK_CHECK(!bus.import_native_api(ARK_WEBVIEW_API_MOD_ID, ARK_WEBVIEW_API_NAME,
+                                     ARK_WEBVIEW_API_VERSION, &exp));
+    ARK_CHECK(!svc.export_to_mod_bus(bus));
 }
 
 void test_webview_settings_renderer_all_controls_and_fallback() {
@@ -629,9 +630,7 @@ void test_webview_mod_manager_embedded_web_bundle() {
     MockWebViewRecorder rec;
     svc.bind_backend(rec.make_backend());
 
-    TestLuaHost lua;
-    lua.provide_service<runtime::IWebViewPort>(&svc);
-    lua.provide_service(&svc);
+    TestLuaHost lua({.webview = &svc});
     lua.set_embedded_manager_reader(&runtime::read_builtin_mod_file);
     lua.set_mod_capabilities("ark.mod_manager", ARK_CAP_PLATFORM_UI);
 
@@ -706,10 +705,7 @@ void test_webview_custom_and_hybrid_scene_lifecycle() {
     svc.bind_backend(rec.make_backend());
 
     MockScenePort scenes;
-    TestLuaHost lua;
-    lua.provide_service<runtime::IWebViewPort>(&svc);
-    lua.provide_service<runtime::ISceneLifecyclePort>(&scenes);
-    lua.provide_service(&svc);
+    TestLuaHost lua({.scene_port = &scenes, .webview = &svc});
 
     std::string lua_err;
     // 1. Open transparent hybrid scene with VFS cap absent -> VFS route must be blocked (403)
@@ -808,9 +804,7 @@ void test_webview_limits_error_reply_and_settings_close() {
     for (uint64_t h : concurrent_handles) ARK_CHECK(svc.close(h));
 
     // 2. Large (>512 KiB) payload succeeds; oversized replies & Lua errors send ok:false error replies (never hang)
-    TestLuaHost lua;
-    lua.provide_service<runtime::IWebViewPort>(&svc);
-    lua.provide_service(&svc);
+    TestLuaHost lua({.webview = &svc});
     lua.set_mod_capabilities("demo.rpc", ARK_CAP_PLATFORM_UI);
 
     std::string lua_err;
@@ -942,10 +936,7 @@ void test_webview_limits_error_reply_and_settings_close() {
 
     // 5. platform_ui mod can open another mod's registered settings panel via ark.webview.open_settings
     {
-        TestLuaHost lua_cfg;
-        lua_cfg.provide_service<runtime::IWebViewPort>(&svc);
-        lua_cfg.provide_service<runtime::ISettingsPort>(&settings);
-        lua_cfg.provide_service(&svc);
+        TestLuaHost lua_cfg({.webview = &svc, .settings = &settings});
         lua_cfg.set_mod_capabilities("ark.chart_studio", ARK_CAP_PLATFORM_UI);
 
         std::string cfg_err;

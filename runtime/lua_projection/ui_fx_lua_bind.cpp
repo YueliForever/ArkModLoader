@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "generated/ui_fx_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::caller_mod_id;
@@ -38,7 +40,7 @@ void* resolve_touch_owner_scene(IUiBridgePort* ui, ArkNodeHandle h) {
 template <typename ClickCb>
 uint64_t register_button_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string& mod_id,
                              ArkNodeHandle h, bool modal_only, ClickCb click_cb, ButtonPressCallback press_cb) {
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     if (!ui || h == kInvalidNodeHandle) return 0;
     DesignRect fb{};
     if (auto b = ui->get_design_bounds(h)) fb = {b->cx, b->cy, b->width, b->height};
@@ -49,7 +51,7 @@ uint64_t register_button_lua(ITouchRouterPort& tr, LuaScriptHost* host, const st
 template <typename Cb>
 uint64_t register_scroll_area_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string& mod_id,
                                   ArkNodeHandle bh, bool modal_only, Cb cb) {
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     if (!ui || bh == kInvalidNodeHandle) return 0;
     DesignRect fb{};
     if (auto b = ui->get_design_bounds(bh)) fb = {b->cx, b->cy, b->width, b->height};
@@ -59,14 +61,14 @@ uint64_t register_scroll_area_lua(ITouchRouterPort& tr, LuaScriptHost* host, con
 template <typename Cb>
 uint64_t register_scroll_rect_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string& mod_id,
                                   ArkNodeHandle oh, DesignRect rect, bool modal_only, Cb cb) {
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     return ui ? tr.register_scroll_area(mod_id, resolve_touch_owner_scene(ui, oh), kInvalidNodeHandle, rect, modal_only, std::move(cb)) : 0;
 }
 
 template <typename Cb>
 uint64_t register_drag_rect_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string& mod_id,
                                 ArkNodeHandle oh, DesignRect rect, bool modal_only, Cb cb) {
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     return ui ? tr.register_drag_area_filter(mod_id, resolve_touch_owner_scene(ui, oh), kInvalidNodeHandle, rect, modal_only, std::move(cb)) : 0;
 }
 
@@ -102,7 +104,7 @@ bool read_opt_bool_field(lua_State* L, int idx, const char* key, bool fb) {
 }
 
 bool push_modal_lua(ITouchRouterPort& tr, LuaScriptHost* host, const std::string& mod_id, const char* modal_id, lua_State* L) {
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     ModalOptions opts{}; opts.owner_mod_id = mod_id; opts.block_back_key = true;
     if (lua_istable(L, 2)) {
         if (const auto oh = static_cast<ArkNodeHandle>(lua_bind::int_field(L, 2, "owner", 0)); ui && oh != 0) opts.owner_scene = resolve_touch_owner_scene(ui, oh);
@@ -160,12 +162,12 @@ bool show_toast_lua(IUiBridgePort& ui, LuaScriptHost* host, const std::string& m
     }
     const ArkNodeHandle root = ui.create_toast_banner(mod_id, msg, bottom, parent);
     if (root == kInvalidNodeHandle) return false;
-    if (auto* fx = host ? host->service<ITweenPort>() : nullptr) {
+    if (auto* fx = ui_fx_ports(host).tween) {
         TweenSpec fade{}; fade.target = root; fade.property = TweenProperty::Opacity; fade.ease = EaseType::OutQuad;
         fade.from_a = 240.0f; fade.to_a = 0.0f; fade.duration_sec = 0.25f;
         fade.delay_sec = std::clamp(std::isfinite(dur) ? dur : 2.0f, 0.4f, 10.0f); fade.owner_mod_id = mod_id;
         std::weak_ptr<LuaVmToken> tok = host->vm_token();
-        fade.on_complete = [host, tok, root]() { if (!tok.expired() && host->service<IUiBridgePort>()) (void)host->service<IUiBridgePort>()->remove_node(root); };
+        fade.on_complete = [host, tok, root]() { if (!tok.expired() && ui_fx_ports(host).ui_bridge) (void)ui_fx_ports(host).ui_bridge->remove_node(root); };
         (void)fx->start(std::move(fade));
     }
     return true;
@@ -192,7 +194,7 @@ std::optional<ArkNodeHandle> create_slider_lua(IUiBridgePort& ui, LuaScriptHost*
     const bool modal_only = read_opt_bool_field(L, 2, "modal_only", false);
     const ArkNodeHandle h = ui.create_slider(mod_id, parent, spec);
     if (h == kInvalidNodeHandle) return std::nullopt;
-    if (auto* tr = host ? host->service<ITouchRouterPort>() : nullptr) {
+    if (auto* tr = ui_fx_ports(host).touch_router) {
         SliderChangeCallback cb;
         if (lua_gettop(L) >= 3 && lua_isfunction(L, 3)) {
             auto g = retain_lua_ref(L, host, 3);
@@ -294,12 +296,12 @@ int lua_ui_create_button(lua_State* L) {
     const int z = static_cast<int>(luaL_optinteger(L, 8, 20));
     luaL_checktype(L, 9, LUA_TFUNCTION);
     const bool modal_only = lua_toboolean(L, 10) != 0;
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     if (!ui) { lua_pushinteger(L, 0); return 1; }
     const std::string mod_id = caller_mod_id(L);
     const ArkNodeHandle btn = ui->create_labeled_button_visual(mod_id, parent, bg_tex, label ? label : "", x, y, w, h, z);
     if (btn == kInvalidNodeHandle) { lua_pushinteger(L, 0); return 1; }
-    if (auto* tr = host->service<ITouchRouterPort>()) {
+    if (auto* tr = ui_fx_ports(host).touch_router) {
         auto g = retain_lua_ref(L, host, 9);
         const auto sc = ui->get_scale(btn);
         const float bsx = sc ? sc->x : 1.0f, bsy = sc ? sc->y : 1.0f;
@@ -309,14 +311,14 @@ int lua_ui_create_button(lua_State* L) {
         tr->register_button(mod_id, resolve_touch_owner_scene(ui, btn), btn, hr, modal_only,
             [host, g, mod_id]() {
                 invoke_lua_callback(host, g, mod_id, "Button click error", 0, [host](lua_State*) {
-                    if (auto* u = host->service<IUiBridgePort>()) u->play_ui_sfx(13);
+                    if (auto* u = ui_fx_ports(host).ui_bridge) u->play_ui_sfx(13);
                 });
             },
             [host, tok, btn, bsx, bsy](bool pressed) {
-                auto* u = (!tok.expired()) ? host->service<IUiBridgePort>() : nullptr;
+                auto* u = (!tok.expired()) ? ui_fx_ports(host).ui_bridge : nullptr;
                 if (!u || !u->is_valid(btn)) return;
                 const float k = pressed ? 0.94f : 1.0f;
-                if (auto* fx = host->service<ITweenPort>()) {
+                if (auto* fx = ui_fx_ports(host).tween) {
                     fx->cancel_for_node(btn);
                     fx->fx_scale(btn, bsx * k, bsy * k, 0.06f, EaseType::OutQuad);
                 } else { u->set_scale(btn, bsx * k, bsy * k); }
@@ -329,7 +331,7 @@ int lua_ui_create_button(lua_State* L) {
 int lua_ui_fields(lua_State* L) {
     const auto handle = check_handle(L, 1);
     auto* host = get_host(L);
-    auto* ui = host ? host->service<UiTreeService>() : nullptr;
+    auto* ui = ui_fx_ports(host).ui_tree_service;
     if (!ui) { lua_pushnil(L); return 1; }
     struct Ctx { lua_State* vm; LuaScriptHost* host; } ctx{L, host};
     using Field = lua_bind::LuaRefGuard;
@@ -355,7 +357,7 @@ int lua_ui_fields(lua_State* L) {
 int lua_ui_tap_node(lua_State* L) {
     const auto handle = check_handle(L, 1);
     auto* host = get_host(L);
-    auto* tr = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* tr = ui_fx_ports(host).touch_router;
     const bool ok = (tr != nullptr) && tr->simulate_native_tap_node(handle);
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
@@ -365,8 +367,8 @@ int lua_ui_intercept_node_tap(lua_State* L) {
     const auto handle = check_handle(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
     auto* host = get_host(L);
-    auto* tr = host ? host->service<ITouchRouterPort>() : nullptr;
-    auto* ui = host ? host->service<IUiBridgePort>() : nullptr;
+    auto* tr = ui_fx_ports(host).touch_router;
+    auto* ui = ui_fx_ports(host).ui_bridge;
     if (!tr || !ui || handle == kInvalidNodeHandle || !ui->is_valid(handle)) {
         lua_pushinteger(L, 0);
         return 1;
@@ -395,7 +397,7 @@ int lua_ui_intercept_node_tap(lua_State* L) {
 int lua_ui_remove_node_interceptor(lua_State* L) {
     const uint64_t id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = get_host(L);
-    auto* tr = host ? host->service<ITouchRouterPort>() : nullptr;
+    auto* tr = ui_fx_ports(host).touch_router;
     const bool ok = (tr != nullptr && id != 0) && tr->unregister_button(id);
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
@@ -404,7 +406,13 @@ int lua_ui_remove_node_interceptor(lua_State* L) {
 #include "generated/idl_ui_fx_lua_bind.generated.hpp"
 
 namespace lua_bind {
-void register_ui(ILuaBindingRegistrar& reg) { idl_register_ui(reg); }
-void register_fx(ILuaBindingRegistrar& reg) { idl_register_fx(reg); }
+void register_ui(ILuaBindingRegistrar& reg) {
+    bind_ui_fx_ports(reg);
+    idl_register_ui(reg);
+}
+void register_fx(ILuaBindingRegistrar& reg) {
+    bind_ui_fx_ports(reg);
+    idl_register_fx(reg);
+}
 } // namespace lua_bind
 } // namespace ark::runtime

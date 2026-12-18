@@ -209,7 +209,7 @@ static int lua_registry_register(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "RegistryService unavailable");
@@ -268,7 +268,7 @@ static int lua_registry_unregister(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -282,7 +282,7 @@ static int lua_registry_get(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -300,7 +300,7 @@ static int lua_registry_has(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -312,7 +312,7 @@ static int lua_registry_has(lua_State* L) {
 static int lua_registry_list(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -328,7 +328,7 @@ static int lua_registry_list(lua_State* L) {
 
 static int lua_registry_kinds(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<RegistryService>() : nullptr;
+    auto* service = registry_hooks_ports(host).registry;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -344,7 +344,7 @@ static int lua_registry_kinds(lua_State* L) {
 
 static int lua_hooks_list_points(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HookArbitrationService>() : nullptr;
+    auto* service = registry_hooks_ports(host).hook_arbitration;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -361,7 +361,7 @@ static int lua_hooks_list_points(lua_State* L) {
 static int lua_hooks_describe(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HookArbitrationService>() : nullptr;
+    auto* service = registry_hooks_ports(host).hook_arbitration;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -378,7 +378,7 @@ static int lua_hooks_describe(lua_State* L) {
 static int lua_hooks_active_claim(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HookArbitrationService>() : nullptr;
+    auto* service = registry_hooks_ports(host).hook_arbitration;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -395,7 +395,7 @@ static int lua_hooks_active_claim(lua_State* L) {
 static int lua_hooks_release(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HookArbitrationService>() : nullptr;
+    auto* service = registry_hooks_ports(host).hook_arbitration;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

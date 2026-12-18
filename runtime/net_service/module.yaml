@@ -16,15 +16,17 @@ sources:
   - runtime/net_service/net_module.cpp
 depends:
   - isolation
-  - registry
+  - storage
+order_depends:
   - storage
 public_links:
   - ark_arcaea_bindings
 extra_links:
   - ark_data
 requires_ports:
-  - IRegistryPort
   - ISandboxIsolationPort
+optional_ports:
+  - IRegistryPort
 win32_public_links:
   - ws2_32
 required_binding_keys:

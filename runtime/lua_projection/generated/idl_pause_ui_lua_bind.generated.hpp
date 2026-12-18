@@ -4,7 +4,7 @@
 static int lua_ui_on_pause_overlay(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = pause_ui_ports(host).native_menu_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -22,7 +22,7 @@ static int lua_ui_on_pause_overlay(lua_State* L) {
 static int lua_ui_unregister_pause_overlay(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = pause_ui_ports(host).native_menu_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -36,7 +36,7 @@ static int lua_ui_add_pause_button(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = luaL_checkstring(L, 2);
     luaL_checktype(L, 3, LUA_TFUNCTION);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = pause_ui_ports(host).native_menu_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -54,7 +54,7 @@ static int lua_ui_add_pause_button(lua_State* L) {
 static int lua_ui_remove_pause_button(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = pause_ui_ports(host).native_menu_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;

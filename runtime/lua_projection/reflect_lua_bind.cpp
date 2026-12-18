@@ -4,16 +4,19 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 #include "ui_service/ui_bridge_port.hpp"
-#include "ui_service/ui_tree_service.hpp"
+#include "ui_service/ui_tree_port.hpp"
+
+#include "generated/reflect_lua_deps.generated.hpp"
 
 namespace ark::runtime {
-ReflectServices resolve_reflect_services(LuaScriptHost* h) {
-    if (!h) return {};
-    return {h->service<IReflectHostPort>(), h->service<IUiBridgePort>(),
-            h->service<ISandboxIsolationPort>(), h->service<UiTreeService>()};
-}
 #include "generated/idl_reflect_lua_bind.generated.hpp"
 namespace lua_bind {
-void register_reflect(ILuaBindingRegistrar& reg) { idl_register_reflect(reg); }
+void register_reflect(ILuaBindingRegistrar& reg) {
+    bind_reflect_ports(reg);
+    idl_register_reflect(reg);
+    if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
+        host->set_reflect_cleanup(reflect_ports(host).reflect_host);
+    }
+}
 } // namespace lua_bind
 } // namespace ark::runtime

@@ -9,7 +9,7 @@ static int lua_settings_add_category(lua_State* L) {
     arg2.target = SettingTarget::ModConfig;
     arg2.owner_mod_id = lua_bind::caller_mod_id(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -39,7 +39,7 @@ static int lua_settings_add_toggle(lua_State* L) {
     arg1.default_option = static_cast<int32_t>(luaL_optinteger(L, 6, 0));
     arg1.submenu_id = luaL_optstring(L, 7, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -62,7 +62,7 @@ static int lua_settings_add_slider(lua_State* L) {
     arg1.default_float = static_cast<float>(luaL_optnumber(L, 7, arg1.min_value));
     arg1.submenu_id = luaL_optstring(L, 8, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -79,7 +79,7 @@ static int lua_settings_add_action(lua_State* L) {
     const auto arg5 = luaL_optstring(L, 4, "");
     const auto arg7 = (lua_type(L, 6) == LUA_TSTRING ? lua_tostring(L, 6) : "");
     const auto arg8 = (lua_type(L, 7) == LUA_TSTRING ? lua_tostring(L, 7) : "");
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -109,7 +109,7 @@ static int lua_settings_add_text(lua_State* L) {
     arg1.default_text = luaL_optstring(L, 5, "");
     arg1.submenu_id = luaL_optstring(L, 6, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -127,7 +127,7 @@ static int lua_settings_add_text_input(lua_State* L) {
     const auto arg6 = luaL_optstring(L, 5, "");
     const auto arg8 = (lua_type(L, 7) == LUA_TSTRING ? lua_tostring(L, 7) : "");
     const auto arg9 = (lua_type(L, 8) == LUA_TSTRING ? lua_tostring(L, 8) : "");
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -154,7 +154,7 @@ static int lua_settings_add_submenu(lua_State* L) {
     const auto arg6 = luaL_checkstring(L, 5);
     const auto arg8 = (lua_type(L, 7) == LUA_TSTRING ? lua_tostring(L, 7) : "");
     const auto arg9 = (lua_type(L, 8) == LUA_TSTRING ? lua_tostring(L, 8) : "");
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -178,7 +178,7 @@ static int lua_settings_remove_item(lua_State* L) {
     const auto arg1_p2 = 2;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -194,7 +194,7 @@ static int lua_settings_clear_items(lua_State* L) {
     const auto arg1_p2 = 3;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -205,7 +205,7 @@ static int lua_settings_clear_items(lua_State* L) {
 
 static int lua_settings_refresh(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         return 0;
     }
@@ -217,7 +217,7 @@ static int lua_settings_open_submenu(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_optstring(L, 2, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -228,7 +228,7 @@ static int lua_settings_open_submenu(lua_State* L) {
 
 static int lua_settings_go_back(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -243,7 +243,7 @@ static int lua_settings_get_text(lua_State* L) {
     const auto arg1_p2 = 2;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -264,7 +264,7 @@ static int lua_settings_set_text(lua_State* L) {
     const auto arg1_p2 = 3;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -279,7 +279,7 @@ static int lua_settings_get_option(lua_State* L) {
     const auto arg1_p2 = 2;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -300,7 +300,7 @@ static int lua_settings_set_option(lua_State* L) {
     const auto arg1_p2 = 3;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -315,7 +315,7 @@ static int lua_settings_get_float(lua_State* L) {
     const auto arg1_p2 = 2;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -336,7 +336,7 @@ static int lua_settings_set_float(lua_State* L) {
     const auto arg1_p2 = 3;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -349,7 +349,7 @@ static int lua_settings_on_change(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -369,7 +369,7 @@ static int lua_settings_off_change(lua_State* L) {
     if (arg1_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg1 = static_cast<uint64_t>(arg1_raw);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -385,7 +385,7 @@ static int lua_settings_trigger_action(lua_State* L) {
     const auto arg1_p2 = 2;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -399,7 +399,7 @@ static int lua_settings_has_config(lua_State* L) {
     const auto arg1_p2 = 1;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -413,7 +413,7 @@ static int lua_settings_list_categories(lua_State* L) {
     const auto arg1_p2 = 1;
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -439,7 +439,7 @@ static int lua_settings_list_items(lua_State* L) {
     const auto arg1 = resolve_settings_owner(L, arg1_p1, arg1_p2);
     const auto arg2 = luaL_optstring(L, 2, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISettingsPort>() : nullptr;
+    auto* service = settings_ports(host).settings;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -500,7 +500,7 @@ static int lua_settings_open_config(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<ArkNodeHandle>(luaL_checkinteger(L, 2));
     const auto arg3 = luaL_optstring(L, 3, "");
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -520,7 +520,7 @@ static int lua_settings_open_config(lua_State* L) {
 static int lua_settings_close_config(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         return 0;
     }
@@ -530,7 +530,7 @@ static int lua_settings_close_config(lua_State* L) {
 
 static int lua_settings_is_config_open(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<SettingsUiInjector>() : nullptr;
+    auto* service = settings_ports(host).settings_ui_injector;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         lua_pushnil(L);
@@ -550,7 +550,7 @@ static int lua_settings_is_config_open(lua_State* L) {
 static int lua_settings_enable_native_page_injection(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg2 = lua_toboolean(L, 1) != 0;
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = settings_ports(host).native_menu_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -562,7 +562,7 @@ static int lua_settings_enable_native_page_injection(lua_State* L) {
 
 static int lua_settings_native_page_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<NativeMenuService>() : nullptr;
+    auto* service = settings_ports(host).native_menu_service;
     if (!service) {
         lua_newtable(L);
         return 1;

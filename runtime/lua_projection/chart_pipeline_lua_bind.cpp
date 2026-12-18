@@ -2,12 +2,13 @@
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include "chart_pipeline/chart_compilation_service.hpp"
-#include "registry_service/registry_service.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <utility>
+
+#include "generated/chart_pipeline_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -76,7 +77,7 @@ void push_timinggroup_props(lua_State* L, const ArkTimingGroupProps& p) {
 
 int lua_chart_pipeline_set_extended_chart_rules(lua_State* L) {
     auto* host = get_host(L);
-    if (!host || !host->service<ChartCompilationService>()) {
+    if (!host || !chart_pipeline_ports(host).chart_compilation_service) {
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -97,7 +98,7 @@ int lua_chart_pipeline_set_extended_chart_rules(lua_State* L) {
         cfg.all_scenecontrol = cfg.all_camera = cfg.extended_arc_colors = cfg.extended_arc_rules = all;
     }
     const std::string owner = caller_mod_id(L).empty() ? "unknown" : caller_mod_id(L);
-    lua_pushboolean(L, host->service<ChartCompilationService>()->set_extended_chart_rules(owner, cfg) ? 1 : 0);
+    lua_pushboolean(L, chart_pipeline_ports(host).chart_compilation_service->set_extended_chart_rules(owner, cfg) ? 1 : 0);
     return 1;
 }
 
@@ -105,13 +106,13 @@ int lua_chart_pipeline_register_directive(lua_State* L) {
     auto* host = get_host(L);
     const char* kw = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    if (!host || !host->service<ChartCompilationService>()) {
+    if (!host || !chart_pipeline_ports(host).chart_compilation_service) {
         lua_pushinteger(L, 0);
         return 1;
     }
     const std::string owner = caller_mod_id(L).empty() ? "unknown" : caller_mod_id(L);
     auto fn_ref = retain_lua_ref(L, host, 2);
-    const uint64_t h = host->service<ChartCompilationService>()->register_lua_directive(
+    const uint64_t h = chart_pipeline_ports(host).chart_compilation_service->register_lua_directive(
         owner, kw,
         [host, fn_ref, owner](uintptr_t ast_token, std::string_view keyword,
                               const std::vector<std::string>& args,
@@ -149,13 +150,13 @@ int lua_chart_pipeline_register_directive(lua_State* L) {
 int lua_chart_pipeline_on_timinggroup_attrs(lua_State* L) {
     auto* host = get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (!host || !host->service<ChartCompilationService>()) {
+    if (!host || !chart_pipeline_ports(host).chart_compilation_service) {
         lua_pushinteger(L, 0);
         return 1;
     }
     const std::string owner = caller_mod_id(L).empty() ? "unknown" : caller_mod_id(L);
     auto fn_ref = retain_lua_ref(L, host, 1);
-    const uint64_t h = host->service<ChartCompilationService>()->register_lua_timinggroup_hook(
+    const uint64_t h = chart_pipeline_ports(host).chart_compilation_service->register_lua_timinggroup_hook(
         owner,
         [host, fn_ref, owner](int32_t group_index, std::string_view raw_attrs, ArkTimingGroupProps& io_props) {
             invoke_lua_callback_ret(
@@ -195,13 +196,13 @@ int lua_chart_pipeline_on_chart_build(lua_State* L) {
     auto* host = get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
     const int32_t priority = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
-    if (!host || !host->service<ChartCompilationService>()) {
+    if (!host || !chart_pipeline_ports(host).chart_compilation_service) {
         lua_pushinteger(L, 0);
         return 1;
     }
     const std::string owner = caller_mod_id(L).empty() ? "unknown" : caller_mod_id(L);
     auto fn_ref = retain_lua_ref(L, host, 1);
-    const uint64_t h = host->service<ChartCompilationService>()->register_lua_chart_build_hook(
+    const uint64_t h = chart_pipeline_ports(host).chart_compilation_service->register_lua_chart_build_hook(
         owner, priority,
         [host, fn_ref, owner](const LuaChartBuildSummary& summary, LuaChartBuildMutations& out_mut) {
             invoke_lua_callback_ret(
@@ -306,13 +307,13 @@ int lua_chart_pipeline_on_chart_build(lua_State* L) {
 int lua_chart_pipeline_sky_ranges(lua_State* L) {
     auto* host = get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (!host || !host->service<ChartCompilationService>()) {
+    if (!host || !chart_pipeline_ports(host).chart_compilation_service) {
         lua_pushinteger(L, 0);
         return 1;
     }
     const std::string owner = caller_mod_id(L);
     auto ref = retain_lua_ref(L, host, 1);
-    const uint64_t handle = host->service<ChartCompilationService>()->register_sky_ranges(
+    const uint64_t handle = chart_pipeline_ports(host).chart_compilation_service->register_sky_ranges(
         owner, [host, ref, owner](const ChartPrepareSummary& chart) {
             std::vector<ChartTimeRange> ranges;
             if (host->sandbox_mode() != ARK_SANDBOX_OFFLINE) return ranges;
@@ -347,6 +348,7 @@ int lua_chart_pipeline_parse_timinggroup_attrs(lua_State* L) {
 namespace lua_bind {
 
 void register_chart_pipeline(ILuaBindingRegistrar& reg) {
+    bind_chart_pipeline_ports(reg);
     idl_register_chart_pipeline(reg);
 }
 

@@ -2,16 +2,17 @@
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include "note_pipeline/note_pipeline_service.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 
 #include <limits>
 #include <string>
+
+#include "generated/note_pipeline_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
 using lua_bind::get_host;
 using lua_bind::caller_mod_id;
-using lua_bind::push_note_hitbox;
 using lua_bind::raw_get_field;
 using lua_bind::retain_lua_ref;
 using lua_bind::invoke_lua_callback_ret;
@@ -126,7 +127,7 @@ RenderTransformHandler capture_note_renderer(LuaScriptHost* host, lua_State* L, 
                         lua_setfield(vm, -2, "track_lane");
                     }
                     if (ctx.custom_meta->hitbox) {
-                        push_note_hitbox(vm, *ctx.custom_meta->hitbox);
+                        encode_note_hitbox(vm, *ctx.custom_meta->hitbox);
                         lua_setfield(vm, -2, "hitbox");
                     }
                 }
@@ -200,8 +201,8 @@ int lua_notes_register_aff_keyword(lua_State* L) {
     auto* host = get_host(L);
     const char* keyword = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    const bool ok = host && host->service<NotePipelineService>() &&
-                    host->service<NotePipelineService>()->register_aff_keyword(
+    const bool ok = host && note_pipeline_ports(host).note_pipeline_service &&
+                    note_pipeline_ports(host).note_pipeline_service->register_aff_keyword(
                         caller_mod_id(L), keyword, capture_aff_handler(host, L, 2));
     lua_pushboolean(L, ok);
     return 1;
@@ -211,7 +212,7 @@ int lua_notes_register_type(lua_State* L) {
     auto* host = get_host(L);
     const char* id = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TTABLE);
-    auto* pipeline = host ? host->service<NotePipelineService>() : nullptr;
+    auto* pipeline = note_pipeline_ports(host).note_pipeline_service;
     if (!pipeline) {
         lua_pushboolean(L, 0);
         return 1;
@@ -260,7 +261,7 @@ int lua_notes_register_type(lua_State* L) {
 
     const std::string& owner = caller_mod_id(L);
     const bool ok = pipeline->register_type(owner, std::move(definition));
-    if (ok && host->service<IRegistryPort>() && !owner.empty()) {
+    if (ok && note_pipeline_ports(host).registry && !owner.empty()) {
         if (auto qid = qualify_registry_id(owner, id, false)) {
             TypeDescriptor td;
             td.kind = "note_type";
@@ -275,7 +276,7 @@ int lua_notes_register_type(lua_State* L) {
                 {"early_ms", std::to_string(early)},
                 {"late_ms", std::to_string(late)},
             };
-            (void)host->service<IRegistryPort>()->register_or_update_internal(std::move(td));
+            (void)note_pipeline_ports(host).registry->register_or_update_internal(std::move(td));
         }
     }
     lua_pushboolean(L, ok ? 1 : 0);
@@ -286,8 +287,8 @@ int lua_notes_add_render_transform(lua_State* L) {
     auto* host = get_host(L);
     const int32_t prio = static_cast<int32_t>(luaL_checkinteger(L, 1));
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    const auto tid = host && host->service<NotePipelineService>()
-                         ? host->service<NotePipelineService>()->add_render_transform(
+    const auto tid = host && note_pipeline_ports(host).note_pipeline_service
+                         ? note_pipeline_ports(host).note_pipeline_service->add_render_transform(
                                caller_mod_id(L), prio, capture_note_renderer(host, L, 2))
                          : 0;
     lua_pushinteger(L, static_cast<lua_Integer>(tid));
@@ -297,6 +298,7 @@ int lua_notes_add_render_transform(lua_State* L) {
 namespace lua_bind {
 
 void register_notes(ILuaBindingRegistrar& reg) {
+    bind_note_pipeline_ports(reg);
     idl_register_notes(reg);
 }
 

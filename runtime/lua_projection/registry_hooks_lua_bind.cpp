@@ -2,13 +2,15 @@
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_json_codec.hpp"
 
-#include "hook_service/hook_arbitration_service.hpp"
+#include "hook_service/hook_arbitration_port.hpp"
 #include "host/net_transport.hpp"
-#include "registry_service/registry_service.hpp"
+#include "host/registry_port.hpp"
 
 #include <optional>
 #include <string>
 #include <string_view>
+
+#include "generated/registry_hooks_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -24,8 +26,8 @@ inline void encode_module_capability(lua_State* L, const ModuleCapabilityStatus&
 int lua_registry_host_profile(lua_State* L) {
     auto* host = get_host(L);
     HostProfile p{};
-    if (host && host->service<RegistryService>()) {
-        p = host->service<RegistryService>()->host_profile();
+    if (host && registry_hooks_ports(host).registry) {
+        p = registry_hooks_ports(host).registry->host_profile();
     } else if (host) {
         p.build_id = host->build_id();
         p.loader_version = host->loader_version();
@@ -86,12 +88,12 @@ bool invoke_stack_hook(LuaScriptHost& host, lua_State* vm, int ref, const LuaHoo
     }
 
     std::string encoded;
-    json::JsonVal value;
+    core::json::JsonVal value;
     if (!lua_bind::encode_json(payload.L, payload.value_index, encoded) ||
-        !json::MiniJsonParser(encoded).parse(value) || !lua_checkstack(vm, 2)) return false;
+        !core::json::MiniJsonParser(encoded).parse(value) || !lua_checkstack(vm, 2)) return false;
 
     struct Call {
-        const json::JsonVal& arg;
+        const core::json::JsonVal& arg;
         int ref;
         StackHook operation;
     } call{value, ref, operation};
@@ -115,7 +117,7 @@ bool invoke_stack_hook(LuaScriptHost& host, lua_State* vm, int ref, const LuaHoo
     }
     if (!returns_value) return true;
     encoded.clear();
-    const bool converted = lua_bind::encode_json(vm, -1, encoded) && json::MiniJsonParser(encoded).parse(value);
+    const bool converted = lua_bind::encode_json(vm, -1, encoded) && core::json::MiniJsonParser(encoded).parse(value);
     lua_pop(vm, 1);
     if (!converted || !lua_checkstack(payload.L, lua_bind::kJsonDecodeStackSlots)) return false;
     lua_bind::push_json(payload.L, value, true);
@@ -146,13 +148,13 @@ int lua_hooks_observe(lua_State* L) {
     const char* point_id = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
     const int32_t prio = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
-    if (!host || !host->service<HookArbitrationService>()) {
+    if (!host || !registry_hooks_ports(host).hook_arbitration) {
         lua_pushnil(L); lua_pushliteral(L, "HookArbitrationService unavailable"); return 2;
     }
     auto ref = retain_lua_ref(L, host, 2);
     const std::string mod_id = caller_mod_id(L);
     std::string err;
-    const HookHandle handle = host->service<HookArbitrationService>()->add_observer(
+    const HookHandle handle = registry_hooks_ports(host).hook_arbitration->add_observer(
         point_id, mod_id, prio,
         [host, ref, mod_id](const HookPayload& payload) {
             run_in_hook_vm(host, ref, mod_id, "lua.hooks.observe", [&](lua_State* vm, auto& exec) {
@@ -186,13 +188,13 @@ int lua_hooks_modify(lua_State* L) {
     const char* point_id = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
     const int32_t prio = static_cast<int32_t>(luaL_optinteger(L, 3, 0));
-    if (!host || !host->service<HookArbitrationService>()) {
+    if (!host || !registry_hooks_ports(host).hook_arbitration) {
         lua_pushnil(L); lua_pushliteral(L, "HookArbitrationService unavailable"); return 2;
     }
     auto ref = retain_lua_ref(L, host, 2);
     const std::string mod_id = caller_mod_id(L);
     std::string err;
-    const HookHandle handle = host->service<HookArbitrationService>()->add_modifier(
+    const HookHandle handle = registry_hooks_ports(host).hook_arbitration->add_modifier(
         point_id, mod_id, prio,
         [host, ref, mod_id](HookPayload& payload) {
             run_in_hook_vm(host, ref, mod_id, "lua.hooks.modify", [&](lua_State* vm, auto& exec) {
@@ -230,7 +232,7 @@ int lua_hooks_claim_replace(lua_State* L) {
         }
     }
 
-    if (!host || !host->service<HookArbitrationService>()) {
+    if (!host || !registry_hooks_ports(host).hook_arbitration) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, 0); lua_setfield(L, -2, "ok");
         lua_pushliteral(L, "HookArbitrationService unavailable"); lua_setfield(L, -2, "reason");
@@ -256,7 +258,7 @@ int lua_hooks_claim_replace(lua_State* L) {
         };
     }
 
-    const auto res = host->service<HookArbitrationService>()->claim_replace(
+    const auto res = registry_hooks_ports(host).hook_arbitration->claim_replace(
         point_id, mod_id, std::move(opts),
         [host, fn_ref, mod_id](HookPayload& payload) -> bool {
             return run_in_hook_vm(host, fn_ref, mod_id, "lua.hooks.replace", [&](lua_State* vm, auto& exec) -> bool {
@@ -285,14 +287,14 @@ int lua_hooks_claim_replace(lua_State* L) {
 int lua_hooks_dispatch_observers(lua_State* L) {
     auto* host = get_host(L);
     const char* point_id = luaL_checkstring(L, 1);
-    if (!host || !host->service<HookArbitrationService>()) {
+    if (!host || !registry_hooks_ports(host).hook_arbitration) {
         lua_pushinteger(L, 0);
         return 1;
     }
     if (lua_gettop(L) < 2) lua_pushnil(L);
     LuaHookStackPayload lp{L, 2};
     HookPayload payload{"lua_stack", &lp};
-    lua_pushinteger(L, static_cast<lua_Integer>(host->service<HookArbitrationService>()->dispatch_observers(point_id, payload)));
+    lua_pushinteger(L, static_cast<lua_Integer>(registry_hooks_ports(host).hook_arbitration->dispatch_observers(point_id, payload)));
     return 1;
 }
 
@@ -301,10 +303,10 @@ int lua_hooks_run_modifiers(lua_State* L) {
     const char* point_id = luaL_checkstring(L, 1);
     if (lua_gettop(L) < 2) lua_pushnil(L);
     size_t count = 0;
-    if (host && host->service<HookArbitrationService>()) {
+    if (host && registry_hooks_ports(host).hook_arbitration) {
         LuaHookStackPayload lp{L, 2};
         HookPayload payload{"lua_stack", &lp};
-        count = host->service<HookArbitrationService>()->run_modifiers(point_id, payload);
+        count = registry_hooks_ports(host).hook_arbitration->run_modifiers(point_id, payload);
     }
     lua_pushvalue(L, 2);
     lua_pushinteger(L, static_cast<lua_Integer>(count));
@@ -316,10 +318,10 @@ int lua_hooks_invoke_replacement(lua_State* L) {
     const char* point_id = luaL_checkstring(L, 1);
     if (lua_gettop(L) < 2) lua_pushnil(L);
     bool handled = false;
-    if (host && host->service<HookArbitrationService>()) {
+    if (host && registry_hooks_ports(host).hook_arbitration) {
         LuaHookStackPayload lp{L, 2};
         HookPayload payload{"lua_stack", &lp};
-        handled = host->service<HookArbitrationService>()->invoke_replacement(point_id, payload);
+        handled = registry_hooks_ports(host).hook_arbitration->invoke_replacement(point_id, payload);
     }
     lua_pushboolean(L, handled ? 1 : 0);
     lua_pushvalue(L, 2);
@@ -367,15 +369,17 @@ int lua_registry_api_metadata(lua_State* L) {
 namespace lua_bind {
 
 void register_registry(ILuaBindingRegistrar& reg) {
+    bind_registry_hooks_ports(reg);
     idl_register_registry(reg);
     if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
         host->set_descriptor_unregistrar([host](std::string_view kind, std::string_view id, std::string_view owner) {
-            if (auto* rs = host->service<RegistryService>()) rs->unregister_descriptor(kind, id, owner);
+            if (auto* rs = registry_hooks_ports(host).registry) rs->unregister_descriptor(kind, id, owner);
         });
     }
 }
 
 void register_hooks(ILuaBindingRegistrar& reg) {
+    bind_registry_hooks_ports(reg);
     idl_register_hooks(reg);
 }
 

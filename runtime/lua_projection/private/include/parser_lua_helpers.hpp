@@ -3,11 +3,7 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/lua_json_codec.hpp"
 
-#include "chart_pipeline/chart_compilation_service.hpp"
-#include "chart_service/live_catalog_service.hpp"
 #include "chart_service/parser_extension_service.hpp"
-#include "registry_service/registry_service.hpp"
-#include "song_select_service/song_select_service.hpp"
 
 #include <optional>
 #include <string>
@@ -75,7 +71,7 @@ inline void push_json_string(lua_State* L, std::string_view json_str, bool null_
         lua_pushnil(L);
         return;
     }
-    if (auto parsed = json::parse(json_str)) {
+    if (auto parsed = core::json::parse(json_str)) {
         luaL_checkstack(L, lua_bind::kJsonDecodeStackSlots, "parser JSON push");
         lua_bind::push_json(L, *parsed, null_as_nil);
     } else {
@@ -265,37 +261,5 @@ inline void push_target_description(lua_State* L, const ParserTargetDescription&
     push_string_array(L, d.limitations); lua_setfield(L, -2, "limitations");
 }
 
-inline ParserRuntimeCapabilities collect_runtime_capabilities(LuaScriptHost* host) {
-    ParserRuntimeCapabilities caps;
-    if (!host) return caps;
-    if (auto* live = host->service<LiveCatalogService>()) {
-        const auto st = live->status();
-        caps.live_catalog_hooks = st.hooks_installed;
-        if (st.hooks_installed) caps.provided_capabilities.insert("live_catalog.native");
-        caps.provided_capabilities.insert("live_catalog.host");
-    }
-    if (auto* ss = host->service<SongSelectService>()) {
-        caps.song_select_available = true;
-        caps.provided_capabilities.insert("song_select");
-    }
-    if (auto* cp = host->service<ChartCompilationService>()) {
-        const auto st = cp->status();
-        caps.chart_pipeline_installed = st.installed;
-        caps.chart_aff_parse_hooked = st.aff_parse_hooked;
-        caps.chart_ast_parse_hooked = st.ast_parse_hooked;
-        caps.chart_logic_hooked = st.logic_stage_hooked;
-        caps.chart_render_hooked = st.render_stage_hooked;
-        if (st.installed) caps.provided_capabilities.insert("chart_pipeline.native");
-        if (st.logic_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.logic");
-        if (st.render_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.render");
-    }
-    if (auto* reg = host->service<RegistryService>()) {
-        const auto hp = reg->host_profile();
-        for (const auto& cs : hp.capability_statuses) {
-            if (cs.active) caps.provided_capabilities.insert(cs.capability);
-        }
-    }
-    return caps;
-}
 
 } // namespace ark::runtime::parser_lua_detail

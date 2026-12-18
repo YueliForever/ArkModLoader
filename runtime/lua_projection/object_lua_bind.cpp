@@ -1,4 +1,4 @@
-#include "lua_projection/parser_lua_helpers.hpp"
+#include "parser_lua_helpers.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include "chart_service/aff_document.hpp"
@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "generated/object_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using namespace parser_lua_detail;
@@ -19,7 +21,7 @@ namespace {
 
 ParserExtensionService* get_object_service(lua_State* L) {
     auto* host = get_host(L);
-    return host ? host->service<ParserExtensionService>() : nullptr;
+    return object_ports(host).parser_extension_service;
 }
 
 std::string object_caller(lua_State* L) {
@@ -27,7 +29,7 @@ std::string object_caller(lua_State* L) {
     return id.empty() ? std::string("unknown") : id;
 }
 
-void read_rc_map_from_json(const json::JsonVal& assets, const char* key, std::map<int32_t, std::string>& out) {
+void read_rc_map_from_json(const core::json::JsonVal& assets, const char* key, std::map<int32_t, std::string>& out) {
     const auto* m = assets.find(key);
     if (!m || !m->is_obj()) return;
     for (const auto& [k, v] : *m->as_obj()) {
@@ -39,7 +41,7 @@ void read_rc_map_from_json(const json::JsonVal& assets, const char* key, std::ma
 
 void populate_song_assets_from_json(const std::string& assets_json, LiveSongSpec& spec) {
     if (assets_json.empty()) return;
-    auto parsed = json::parse(assets_json);
+    auto parsed = core::json::parse(assets_json);
     if (!parsed || !parsed->is_obj()) return;
     auto read_s = [&](const char* k, std::string& dst) {
         if (const auto* v = parsed->find(k); v && v->is_str()) dst = v->as_str();
@@ -70,7 +72,7 @@ void populate_song_assets_from_json(const std::string& assets_json, LiveSongSpec
 
 void populate_song_update_assets_from_json(const std::string& assets_json, LiveSongUpdateSpec& upd) {
     if (assets_json.empty()) return;
-    auto parsed = json::parse(assets_json);
+    auto parsed = core::json::parse(assets_json);
     if (!parsed || !parsed->is_obj()) return;
     auto read_opt = [&](const char* k, std::optional<std::string>& dst) {
         if (const auto* v = parsed->find(k); v && v->is_str()) dst = v->as_str();
@@ -108,7 +110,7 @@ void populate_song_update_assets_from_json(const std::string& assets_json, LiveS
 
 void populate_pack_assets_from_json(const std::string& assets_json, LivePackSpec& spec) {
     if (assets_json.empty()) return;
-    auto parsed = json::parse(assets_json);
+    auto parsed = core::json::parse(assets_json);
     if (!parsed || !parsed->is_obj()) return;
     if (const auto* v = parsed->find("cover_path"); v && v->is_str()) spec.cover_path = v->as_str();
     if (const auto* v = parsed->find("custom_category"); v && v->is_str()) spec.custom_category = v->as_str();
@@ -118,7 +120,7 @@ void populate_pack_assets_from_json(const std::string& assets_json, LivePackSpec
 
 void populate_pack_update_assets_from_json(const std::string& assets_json, LivePackUpdateSpec& upd) {
     if (assets_json.empty()) return;
-    auto parsed = json::parse(assets_json);
+    auto parsed = core::json::parse(assets_json);
     if (!parsed || !parsed->is_obj()) return;
     if (const auto* v = parsed->find("cover_path"); v && v->is_str()) upd.cover_path = v->as_str();
     if (const auto* v = parsed->find("custom_category"); v && v->is_str()) upd.custom_category = v->as_str();
@@ -135,7 +137,7 @@ ParserExtensionService::PublishBackendResult publish_object_backend(
     }
 
     if (obj.kind == "song" || obj.kind == "pack") {
-        auto* live = host->service<LiveCatalogService>();
+        auto* live = object_ports(host).live_catalog_service;
         if (!live) {
             res.error = "LiveCatalogService unavailable";
             return res;
@@ -155,7 +157,7 @@ ParserExtensionService::PublishBackendResult publish_object_backend(
         op.op = exists ? CatalogChangeOpKind::Update : CatalogChangeOpKind::Insert;
         if (obj.kind == "song") {
             std::string pack_id;
-            if (auto pf = json::parse(obj.fields_json); pf && pf->is_obj()) {
+            if (auto pf = core::json::parse(obj.fields_json); pf && pf->is_obj()) {
                 if (const auto* sv = pf->find("set"); sv && sv->is_str()) pack_id = sv->as_str();
             }
             if (!exists) {
@@ -214,12 +216,12 @@ ParserExtensionService::PublishBackendResult publish_object_backend(
     }
 
     if (obj.kind == "unlock_rule") {
-        auto* catalog = host->service<CatalogService>();
+        auto* catalog = object_ports(host).catalog_service;
         if (!catalog) {
             res.error = "CatalogService unavailable";
             return res;
         }
-        auto parsed = json::parse(obj.fields_json);
+        auto parsed = core::json::parse(obj.fields_json);
         if (!parsed || !parsed->is_obj()) {
             res.error = "unlock_rule fields must be a JSON object";
             return res;
@@ -386,7 +388,7 @@ int lua_object_validate(lua_State* L) {
             std::vector<CatalogValidationIssue> issues;
             if (info.kind == "song") {
                 std::string pid;
-                if (auto pf = json::parse(info.fields_json); pf && pf->is_obj()) {
+                if (auto pf = core::json::parse(info.fields_json); pf && pf->is_obj()) {
                     if (const auto* s = pf->find("set"); s && s->is_str()) pid = s->as_str();
                 }
                 (void)validate_and_normalize_live_song_json(info.fields_json, info.id, pid, -1, issues);
@@ -484,6 +486,7 @@ int lua_object_inspect(lua_State* L) {
 namespace lua_bind {
 
 void register_object(ILuaBindingRegistrar& reg) {
+    bind_object_ports(reg);
     idl_register_object(reg);
 }
 

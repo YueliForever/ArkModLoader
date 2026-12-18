@@ -144,15 +144,17 @@ struct RuntimeServicesSettingsUiOps {
 /**
  * Domain-free Pure-Virtual Port for Assembling the Frozen `ark:runtime_services` C-ABI Table.
  *
- * Published by the zero-dependency `c_abi_bridge` compatibility facade module during `on_init()`;
- * each owning kernel module (`storage`, `registry`, `catalog`, `audio`, `vfs`) registers only its
- * own function slice during `on_runtime_ready()` without adding any cross-module DAG edge.
+ * Published by the zero-dependency `c_abi_bridge` compatibility facade module during `on_init()`.
+ * The manifest's optional port orders each consumer after the facade when present.
+ * Each consumer withdraws its own slices before their backing services become
+ * invalid. Match by operations context so rollback cannot erase a replacement.
  */
 class IRuntimeServicesRegistryPort {
 public:
     static constexpr std::string_view kPortName = "IRuntimeServicesRegistryPort";
 
     virtual ~IRuntimeServicesRegistryPort() = default;
+    virtual void withdraw(void* owner) noexcept = 0;
 
     virtual void register_storage_ops(const RuntimeServicesStorageOps& ops) noexcept = 0;
     virtual void register_settings_ops(const RuntimeServicesSettingsOps& ops) noexcept = 0;

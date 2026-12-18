@@ -27,15 +27,13 @@ depends:
   - vfs
 public_links:
   - ark_arcaea_bindings
-extra_links:
   - ark_data
 provides_ports:
   - ICatalogPort
   - ICustomChartPort
   - IParserExtensionPort
-requires_ports:
-  - IModStoragePort
 optional_ports:
+  - IModStoragePort
   - IRuntimeServicesRegistryPort
   - ISandboxIsolationPort
   - IVfsPort

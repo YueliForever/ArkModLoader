@@ -73,6 +73,7 @@ public:
     bool bind_host(const core::IBinaryImage& image,
                    core::ModBus* mod_bus = nullptr,
                    const core::RttiResolver* rtti = nullptr);
+    void unexport_from_mod_bus();
     void unbind();
 
     [[nodiscard]] GraphicsMediaStatus status() const;

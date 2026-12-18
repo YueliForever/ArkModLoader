@@ -138,8 +138,8 @@ inline bool export_api(core::ModBus& bus, const ArkRuntimeServicesAPI& table) {
                                  ARK_RUNTIME_SERVICES_API_VERSION, &table, sizeof(table));
 }
 
-inline void unexport_api(core::ModBus& bus, const ArkRuntimeServicesAPI&) {
-    (void)bus.unexport_native_api(ARK_RUNTIME_SERVICES_API_MOD_ID, ARK_RUNTIME_SERVICES_API_NAME);
+inline void unexport_api(core::ModBus& bus, const ArkRuntimeServicesAPI& table) {
+    (void)bus.unexport_native_api(ARK_RUNTIME_SERVICES_API_MOD_ID, ARK_RUNTIME_SERVICES_API_NAME, {}, &table);
 }
 
 

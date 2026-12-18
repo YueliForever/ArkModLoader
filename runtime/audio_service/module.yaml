@@ -14,7 +14,6 @@ sources:
   - runtime/audio_service/audio_module.cpp
 depends:
   - isolation
-  - ui_bridge
 order_depends:
   - vfs
 public_links:

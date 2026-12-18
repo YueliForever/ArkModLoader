@@ -2140,7 +2140,7 @@ lua:
       functions:
         - name: register
           bind:
-            service: RegistryService
+            service: IRegistryPort
             method: register_descriptor
             args:
               - [mod_id]
@@ -2170,7 +2170,7 @@ lua:
           auto_gate: false
         - name: unregister
           bind:
-            service: RegistryService
+            service: IRegistryPort
             method: unregister_descriptor
             args:
               - [cstr, 1]
@@ -2187,7 +2187,7 @@ lua:
           auto_gate: false
         - name: get
           bind:
-            service: "RegistryService"
+            service: "IRegistryPort"
             method: "get"
             args:
               - ["cstr", 1]
@@ -2212,7 +2212,7 @@ lua:
           auto_gate: false
         - name: has
           bind:
-            service: RegistryService
+            service: IRegistryPort
             method: has
             args:
               - [cstr, 1]
@@ -2228,7 +2228,7 @@ lua:
           auto_gate: false
         - name: list
           bind:
-            service: "RegistryService"
+            service: "IRegistryPort"
             method: "list"
             args:
               - ["cstr", 1, ""]
@@ -2244,7 +2244,7 @@ lua:
           auto_gate: false
         - name: kinds
           bind:
-            service: "RegistryService"
+            service: "IRegistryPort"
             method: "list_kinds"
             result: "array"
             element: "string"
@@ -2287,7 +2287,7 @@ lua:
       functions:
         - name: list_points
           bind:
-            service: "HookArbitrationService"
+            service: "IHookArbitrationPort"
             method: "list_points"
             result: "array"
             pusher: "push_hook_point_status"
@@ -2300,7 +2300,7 @@ lua:
           auto_gate: false
         - name: describe
           bind:
-            service: "HookArbitrationService"
+            service: "IHookArbitrationPort"
             method: "describe_point"
             args:
               - ["cstr", 1]
@@ -2316,7 +2316,7 @@ lua:
           auto_gate: false
         - name: active_claim
           bind:
-            service: "HookArbitrationService"
+            service: "IHookArbitrationPort"
             method: "active_claim"
             args:
               - ["cstr", 1]
@@ -2356,7 +2356,7 @@ lua:
           auto_gate: false
         - name: release
           bind:
-            service: HookArbitrationService
+            service: IHookArbitrationPort
             method: release
             args:
               - [u64, 1]

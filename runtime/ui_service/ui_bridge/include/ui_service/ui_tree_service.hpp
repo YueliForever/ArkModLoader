@@ -133,6 +133,7 @@ public:
     /* Optionally installs chained inline hook on CSLoader::createNode (0x0D7A080) on ARM64. */
     bool install_csb_hook(const core::IBinaryImage& image, core::NativeHookRegistry& hooks);
 
+    void unexport_from_mod_bus();
     void unbind();
 
     [[nodiscard]] bool is_ready() const noexcept { return bound_; }

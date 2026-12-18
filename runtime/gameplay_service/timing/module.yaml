@@ -23,7 +23,6 @@ public_links:
 provides_ports:
   - IGameplayTimingPort
 requires_ports:
-  - IAudioPort
   - ISandboxIsolationPort
 required_binding_keys:
   - symbol:GameModel::seek
@@ -34,6 +33,7 @@ provided_capabilities:
   - gameplay_timeline
   - scroll_speed_hold
 optional_ports:
+  - IAudioPort
   - IChartPipelinePort
   - INotePipelinePort
 core_facets:

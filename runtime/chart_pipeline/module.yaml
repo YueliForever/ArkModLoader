@@ -20,15 +20,14 @@ public_depends:
   - isolation
 depends:
   - note_pipeline
-  - registry
 public_links:
   - ark_arcaea_bindings
 provides_ports:
   - IChartPipelinePort
 requires_ports:
-  - INotePipelinePort
   - ISandboxIsolationPort
 optional_ports:
+  - INotePipelinePort
   - IParserExtensionPort
 required_binding_keys:
   - symbol:ChartCompile::aff_parse

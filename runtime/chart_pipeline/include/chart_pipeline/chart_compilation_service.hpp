@@ -266,7 +266,7 @@ public:
         return hooks_.logic_stage_hooked && aff_parse_addr_ && ast_destroy_addr_ && note_pos_resolve_addr_;
     }
 
-    bool unregister_callback(std::string_view mod_id, uint64_t handle);
+    bool unregister_callback(std::string_view mod_id, uint64_t handle) override;
     size_t unregister_mod(std::string_view mod_id);
 
     /* Composable chart & note metadata / mutation primitives */

@@ -19,9 +19,8 @@ public_links:
   - ark_arcaea_bindings
 provides_ports:
   - ITouchRouterPort
-requires_ports:
-  - IUiBridgePort
 optional_ports:
+  - IUiBridgePort
   - IPlatformInputPort
 required_binding_keys:
   - rtti:N7cocos2d10GLViewImplE

@@ -2,25 +2,13 @@
 
 #include <string_view>
 
-struct lua_State;
-
 namespace ark::runtime {
 
 class ILuaBindingRegistrar;
-struct AffDocument;
-struct AffSourceMap;
-struct AffEvent;
-struct CatalogPack;
-struct CatalogSong;
-struct GameplayTelemetry;
-struct LiveGameplayState;
-struct NoteHitbox;
-struct CompletedRunRecord;
 
 namespace lua_bind {
 
-// Declarative modular registrars — each runtime module calls its own registrar
-// inside `IRuntimeModule::register_lua(ILuaBindingRegistrar&)`.
+// Built-in registrars are invoked by the generated projection table in startup order.
 void register_root(ILuaBindingRegistrar& reg);
 void register_wasm(ILuaBindingRegistrar& reg);
 void register_vfs(ILuaBindingRegistrar& reg);
@@ -68,15 +56,6 @@ void register_webview(ILuaBindingRegistrar& reg);
 void register_kernel_bindings(ILuaBindingRegistrar& reg);
 
 std::string_view scene_api_name(std::string_view native_name);
-void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats);
-void push_live_game_state(lua_State* L, const LiveGameplayState& state);
-void push_note_hitbox(lua_State* L, const NoteHitbox& box);
-
-void push_completed_run_table(lua_State* L, const CompletedRunRecord& run);
-void push_pack_table(lua_State* L, const CatalogPack& pack);
-void push_song_table(lua_State* L, const CatalogSong& song);
-void push_aff_document(lua_State* L, const AffDocument& doc, const AffSourceMap* source = nullptr);
-AffEvent parse_aff_event(lua_State* L, int idx);
 
 } // namespace lua_bind
 } // namespace ark::runtime

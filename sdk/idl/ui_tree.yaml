@@ -2415,7 +2415,7 @@ lua:
           auto_gate: false
         - name: children
           bind:
-            service: "CocosBridge"
+            service: "IUiBridgePort"
             method: "get_children"
             args:
               - ["handle", 1]

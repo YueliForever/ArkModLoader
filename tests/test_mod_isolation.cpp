@@ -1331,8 +1331,8 @@ void test_lua_per_mod_resource_accounting_and_manager_metrics() {
         lua_bind::register_root(host);
         lua_bind::register_events(host);
         lua_bind::register_json(host);
+        host.provide_service(&cg);
         lua_bind::register_manager(host);
-        host.set_manager_bindings(nullptr, &cg);
 
         std::string err;
         ARK_CHECK(host.execute_script(

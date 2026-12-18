@@ -83,7 +83,7 @@
 #include "mod_discovery/mod_scanner.hpp"
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
-#include "registry_service/registry_port.hpp"
+#include "host/registry_port.hpp"
 #include "registry_service/registry_service.hpp"
 #include "safety_service/crash_guard.hpp"
 #include "sandbox_service/isolation_port.hpp"
@@ -1200,7 +1200,7 @@ static constexpr runtime::ModuleManifest kSpyManifest = {
     runtime::ModuleKind::Kernel,
     "",
     false,
-    {}, {}, {}, {},
+    {}, {}, {},
     std::span<const std::string_view>{kSpyReqBindings},
     std::span<const std::string_view>{kSpyDeclaredCaps},
     {},

@@ -43,9 +43,7 @@ CABI_BRIDGE_FORBIDDEN_TYPES = frozenset({
 })
 HOST_OWNED_TYPES = frozenset({
     "ark::core::ArkLoader", "ark::core::LoaderCoreFacets", "ark::runtime::CrashGuard",
-    "ark::runtime::MainThreadDispatcher", "ark::runtime::IReflectHostPort",
-    "ark::runtime::LuaScriptHost", "ark::runtime::WasmHostService",
-    "ark::runtime::HotReloadManager", "ark::runtime::CapabilitySnapshot",
+    "ark::runtime::MainThreadDispatcher", "ark::runtime::CapabilitySnapshot",
 })
 OWNING_POINTER = re.compile(r"^std::(?:__\w+::)?(?:unique_ptr|shared_ptr)<([^,>]+)")
 MUTABLE_CONTAINER_REF = re.compile(
@@ -435,7 +433,6 @@ def check_scene_handle_table_contract(record: dict) -> list[str]:
 
 
 WIRING_ENTRY = "wire_script_and_hot_reload"
-WIRING_HELPERS = ("initialize_script_host", "initialize_mod_manager")
 
 
 def check_reload_wiring(config: dict, definitions: list[dict]) -> list[str]:
@@ -452,51 +449,44 @@ def check_reload_wiring(config: dict, definitions: list[dict]) -> list[str]:
     if entry is None:
         return [f"RuntimeHost has no definition for {WIRING_ENTRY}"]
 
-    # Only include helpers called on this host. Unreferenced methods cannot satisfy wiring.
-    reachable = [entry]
-    for node in descendants(entry):
-        if node.get("kind") != "CXXMemberCallExpr" or not node.get("inner"):
-            continue
-        target = node["inner"][0]
-        name = target.get("name")
-        if name in WIRING_HELPERS and any(base.get("kind") == "CXXThisExpr" for base in target.get("inner", [])):
-            if name not in bodies:
-                return [f"RuntimeHost has no definition for {name}"]
-            reachable.append(bodies[name])
-
-    # Declaration IDs are local to each clang invocation.
+    # Assembly is now one function. A stale helper, a second local config or
+    # a duplicate registration cannot satisfy the wiring contract.
     configs = [
-        (body, node["id"]) for body in reachable for node in descendants(body)
-        if node.get("kind") == "VarDecl" and node.get("id") and type_of(node) in ("HotReloadConfig", "ark::runtime::HotReloadConfig")
+        node["id"] for node in descendants(entry)
+        if node.get("kind") == "VarDecl" and node.get("id")
+        and type_of(node) in ("HotReloadConfig", "ark::runtime::HotReloadConfig")
     ]
     if len(configs) != 1:
         return ["RuntimeHost wiring must contain exactly one HotReloadConfig"]
-    config_body, config_id = configs[0]
     assigned: set[str] = set()
-    registers_lua = False
-    for body in reachable:
-        for node in descendants(body):
-            kind = node.get("kind")
-            inner = node.get("inner") or []
-            if body is config_body and kind == "BinaryOperator" and node.get("opcode") == "=" and inner:
-                lhs = inner[0]
-                if isinstance(lhs, dict) and lhs.get("kind") == "MemberExpr" and any(
-                    isinstance(base, dict) and base.get("referencedDecl", {}).get("id") == config_id
-                    for base in lhs.get("inner", [])
-                ):
-                    if lhs_name := lhs.get("name"):
-                        assigned.add(lhs_name)
-            if kind == "CXXMemberCallExpr" and inner:
-                target = inner[0]
-                if isinstance(target, dict) and target.get("name") == "register_lua_bindings":
-                    registers_lua |= any(
-                        isinstance(base, dict) and type_of(base) in ("ModuleRegistry", "ark::runtime::ModuleRegistry")
-                        for base in target.get("inner", [])
-                    )
+    registrations = 0
+    for node in descendants(entry):
+        kind = node.get("kind")
+        inner = node.get("inner") or []
+        if kind == "BinaryOperator" and node.get("opcode") == "=" and inner:
+            lhs = inner[0]
+            if isinstance(lhs, dict) and lhs.get("kind") == "MemberExpr" and any(
+                isinstance(base, dict) and base.get("referencedDecl", {}).get("id") == configs[0]
+                for base in lhs.get("inner", [])
+            ):
+                if lhs_name := lhs.get("name"):
+                    assigned.add(lhs_name)
+        if kind == "CXXMemberCallExpr" and inner:
+            target = inner[0]
+            if isinstance(target, dict) and target.get("name") == "register_lua_bindings":
+                registrations += any(
+                    isinstance(base, dict) and type_of(base) in ("ModuleRegistry", "ark::runtime::ModuleRegistry")
+                    for base in target.get("inner", [])
+                )
 
     errors = [f"RuntimeHost does not assign HotReloadConfig::{name}" for name in sorted(fields - assigned)]
-    if not registers_lua:
-        errors.append("RuntimeHost does not register runtime module Lua bindings")
+    if registrations != 1:
+        errors.append("RuntimeHost must register runtime module Lua bindings exactly once")
+    for callback in (node for node in descendants(entry) if node.get("kind") == "LambdaExpr"):
+        if any(node.get("kind") == "MemberExpr" and node.get("name") in {"service", "require_service", "services"}
+               for node in descendants(callback)):
+            errors.append("RuntimeHost callback must capture its port at assembly")
+            break
     return errors
 
 
@@ -675,26 +665,31 @@ def run_self_test() -> int:
     assert check_reload_wiring(hrc_cfg, wiring_defs) == []
     entry_body = wiring_defs[0]["inner"][-1]
     registration = entry_body["inner"].pop()
-    setup = entry_body["inner"]
-    entry_body["inner"] = []
-    for method, statements in zip(WIRING_HELPERS, ([registration], setup)):
-        wiring_defs.append({"kind": "CXXMethodDecl", "name": method,
-                            "inner": [{"kind": "CompoundStmt", "inner": statements}]})
-        entry_body["inner"].append({
-            "kind": "CXXMemberCallExpr",
-            "inner": [{"kind": "MemberExpr", "name": method, "inner": [{"kind": "CXXThisExpr"}]}],
-        })
+    wiring_defs.append({"kind": "CXXMethodDecl", "name": "unreachable",
+                        "inner": [{"kind": "CompoundStmt", "inner": [registration]}]})
+    bad_registration = ["RuntimeHost must register runtime module Lua bindings exactly once"]
+    assert check_reload_wiring(hrc_cfg, wiring_defs) == bad_registration
+    entry_body["inner"].extend([registration, registration])
+    assert check_reload_wiring(hrc_cfg, wiring_defs) == bad_registration
+    entry_body["inner"].pop()
     assert check_reload_wiring(hrc_cfg, wiring_defs) == []
-    entry_body["inner"].pop(0)
-    assert check_reload_wiring(hrc_cfg, wiring_defs) == ["RuntimeHost does not register runtime module Lua bindings"]
+    callback = {"kind": "LambdaExpr", "inner": [{"kind": "MemberExpr", "name": "service"}]}
+    entry_body["inner"].append(callback)
+    assert check_reload_wiring(hrc_cfg, wiring_defs) == ["RuntimeHost callback must capture its port at assembly"]
+    entry_body["inner"].pop()
+    entry_body["inner"].append({"kind": "VarDecl", "id": "0xalt", "type": {"qualType": "HotReloadConfig"}})
+    assert check_reload_wiring(hrc_cfg, wiring_defs) == ["RuntimeHost wiring must contain exactly one HotReloadConfig"]
+    entry_body["inner"].pop()
+    del entry_body["inner"][2]
+    assert check_reload_wiring(hrc_cfg, wiring_defs) == ["RuntimeHost does not assign HotReloadConfig::vfs"]
 
     # 9. RuntimeHost owns only core host infrastructure, never domain services
     clean_host = {
         "name": "RuntimeHost",
         "kind": "CXXRecordDecl",
         "inner": [
-            {"kind": "FieldDecl", "name": "reflect_port_", "type": {"qualType": "std::unique_ptr<ark::runtime::IReflectHostPort>"}},
-            {"kind": "FieldDecl", "name": "wasm_host_", "type": {"qualType": "std::unique_ptr<ark::runtime::WasmHostService>"}},
+            {"kind": "FieldDecl", "name": "loader_", "type": {"qualType": "std::unique_ptr<ark::core::ArkLoader>"}},
+            {"kind": "FieldDecl", "name": "scripts_", "type": {"qualType": "std::optional<ark::runtime::ScriptEnvironment>"}},
             {"kind": "FieldDecl", "name": "capability_snapshot_", "type": {"qualType": "std::shared_ptr<ark::runtime::CapabilitySnapshot>"}},
         ],
     }
@@ -707,6 +702,9 @@ def run_self_test() -> int:
         ],
     }
     assert len(check_contract(bad_host)) == 1
+    for retired in ("LuaScriptHost", "IReflectHostPort", "WasmHostService", "HotReloadManager"):
+        bad_host["inner"][0]["type"]["qualType"] = f"std::unique_ptr<ark::runtime::{retired}>"
+        assert len(check_contract(bad_host)) == 1
 
     symbol_lookup = {
         "kind": "CallExpr",
@@ -756,13 +754,13 @@ def main() -> int:
         ]
         errors.extend(check_reload_wiring(
             read_record(command, cwd, "HotReloadConfig"),
-            [decl for method in (WIRING_ENTRY, *WIRING_HELPERS)
-             for decl in read_declarations(command, cwd, f"ark::runtime::RuntimeHost::{method}")],
+            read_declarations(command, cwd, f"ark::runtime::RuntimeHost::{WIRING_ENTRY}"),
         ))
         errors.extend(check_ark_host_api_freeze(read_record(command, cwd, "ArkHostAPI", namespace="")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IScriptEngine")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IScriptDebugPort")))
-        errors.extend(check_pure_port_interface(read_record(command, cwd, "IReflectHostPort")))
+        script_cwd, script_cmd = compile_command_for(args.compile_db, ROOT / "runtime/host/script_environment.cpp")
+        errors.extend(check_pure_port_interface(read_record(script_cmd, script_cwd, "IReflectHostPort")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IRegistryPort")))
         errors.extend(check_pure_port_interface(read_record(command, cwd, "IModulePublisher")))
         for facet_name in (

@@ -112,6 +112,8 @@ public:
         subs_.clear();
         events_ = nullptr;
         if (net_service_) {
+            net_service_->set_server_environment_changed_callback({});
+            net_service_->set_network_mode_changed_callback({});
             net_service_->unexport_from_mod_bus();
             net_service_->uninstall_native_observer();
         }

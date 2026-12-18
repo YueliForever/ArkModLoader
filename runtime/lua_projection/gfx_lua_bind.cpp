@@ -2,12 +2,13 @@
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include "graphics_service/graphics_media_service.hpp"
-#include "ui_service/cocos_bridge.hpp"
 
 #include <algorithm>
 #include <array>
 #include <optional>
 #include <string_view>
+
+#include "generated/gfx_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 
@@ -62,7 +63,7 @@ std::optional<std::array<ArkQuadVertex3D, 4>> get_sprite_quad_3d_lua(GraphicsMed
 
 int lua_gfx_play_video(lua_State* L) {
     auto* host = get_host(L);
-    auto* gfx = host ? host->service<GraphicsMediaService>() : nullptr;
+    auto* gfx = gfx_ports(host).graphics_media_service;
     const char* res_id = luaL_checkstring(L, 1);
     const int32_t offset_ms = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     if (!lua_isnoneornil(L, 3)) {
@@ -82,6 +83,7 @@ int lua_gfx_play_video(lua_State* L) {
 namespace lua_bind {
 
 void register_gfx(ILuaBindingRegistrar& reg) {
+    bind_gfx_ports(reg);
     idl_register_gfx(reg);
 }
 

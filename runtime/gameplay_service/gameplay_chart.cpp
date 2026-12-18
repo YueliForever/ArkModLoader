@@ -12,7 +12,6 @@
 #include "chart_service/aff_carrier_lowering.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/targets.hpp"
-#include "registry_service/registry_port.hpp"
 
 namespace ark::runtime {
 

@@ -478,7 +478,7 @@ bool NotePipelineService::install_long_note_hooks(const core::RttiResolver& reso
     if (hooked == 0) {
         g.owner.store(nullptr, std::memory_order_release);
         long_note_hook_registry_ = nullptr;
-        long_note_continuation_ = nullptr;
+        clear_long_note_continuation();
         return false;
     }
 
@@ -506,7 +506,7 @@ void NotePipelineService::uninstall_long_note_hooks() {
     }
     long_note_hooks_installed_ = false;
     long_note_hook_registry_ = nullptr;
-    long_note_continuation_ = nullptr;
+    clear_long_note_continuation();
 }
 
 void NotePipelineService::handle_native_long_note_update(StockNoteKind kind,

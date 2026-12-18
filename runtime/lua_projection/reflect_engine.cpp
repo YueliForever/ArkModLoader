@@ -20,7 +20,8 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "ui_service/ui_bridge_port.hpp"
-#include "ui_service/ui_tree_service.hpp"
+#include "ui_service/ui_tree_port.hpp"
+#include "generated/reflect_lua_deps.generated.hpp"
 
 namespace ark::runtime {
 namespace {
@@ -71,7 +72,7 @@ bool class_is_a(const refl::Class& cls, std::string_view target_rtti) noexcept {
 }
 
 const refl::Class* resolve_whitelisted_class(const IReflectHostPort* rhost,
-                                             const UiTreeService* ui_tree,
+                                             const IUiTreePort* ui_tree,
                                              const void* raw,
                                              std::string_view expected = {}) {
     std::string detected_rtti = rhost ? rhost->identify_rtti_class(raw) : std::string{};
@@ -178,7 +179,7 @@ bool enforce_offline_mutation_guard(LuaScriptHost* host,
     if (rhost->is_safe_mode()) return fail("reflection mutation disabled in safe mode");
     if (!rhost->is_main_thread()) return fail("reflection mutation must run on main GL thread");
     if (host->sandbox_mode() != ARK_SANDBOX_OFFLINE) return fail("ark.reflect mutation requires ARK_SANDBOX_OFFLINE");
-    auto* iso = resolve_reflect_services(host).isolator;
+    auto* iso = reflect_ports(host).sandbox_isolation;
     if (!iso) return fail("OnlineSyncIsolator unavailable (fail-closed)");
     return iso->enforce_offline_reflect_guard(mod_id, action, rhost->supports_native_game_abi(), out_err);
 }
@@ -196,11 +197,11 @@ void push_reflect_ref(lua_State* L, LuaScriptHost* host, ArkNodeHandle handle,
 void push_wrapped_object_ptr(lua_State* L, LuaScriptHost* host, void* ptr, void* owner_scene,
                              std::string_view fallback_rtti, const std::string& owner_mod_id) {
     if (!ptr || !host) { lua_pushnil(L); return; }
-    const auto svc = resolve_reflect_services(host);
-    if (!svc.bridge) { lua_pushnil(L); return; }
-    const refl::Class* cls = resolve_whitelisted_class(svc.rhost, svc.ui_tree, ptr);
+    const auto svc = reflect_ports(host);
+    if (!svc.ui_bridge) { lua_pushnil(L); return; }
+    const refl::Class* cls = resolve_whitelisted_class(svc.reflect_host, svc.ui_tree, ptr);
     if (!cls && !fallback_rtti.empty()) cls = find_class(fallback_rtti);
-    const ArkNodeHandle child = cls ? svc.bridge->wrap_borrowed_node(ptr, owner_scene ? owner_scene : ptr)
+    const ArkNodeHandle child = cls ? svc.ui_bridge->wrap_borrowed_node(ptr, owner_scene ? owner_scene : ptr)
                                     : kInvalidNodeHandle;
     if (child == kInvalidNodeHandle) { lua_pushnil(L); return; }
     push_reflect_ref(L, host, child, cls->id, owner_mod_id);
@@ -215,12 +216,12 @@ void* resolve_live_object(const ReflectRefUd& ud, const refl::Class** out_cls, s
     if (!ud.host) return fail("host unavailable");
     const auto* cls = find_class_by_id(ud.class_id);
     if (!cls) return fail("invalid class descriptor");
-    const auto svc = resolve_reflect_services(ud.host);
-    if (svc.rhost && !svc.rhost->is_main_thread()) return fail("reflection object access must run on main GL thread");
-    if (!svc.bridge) return fail("UI bridge unavailable");
-    void* raw = svc.bridge->raw_node_of(ud.handle);
+    const auto svc = reflect_ports(ud.host);
+    if (svc.reflect_host && !svc.reflect_host->is_main_thread()) return fail("reflection object access must run on main GL thread");
+    if (!svc.ui_bridge) return fail("UI bridge unavailable");
+    void* raw = svc.ui_bridge->raw_node_of(ud.handle);
     if (!raw) return fail("object handle is invalid or destroyed");
-    const auto* live_cls = resolve_whitelisted_class(svc.rhost, svc.ui_tree, raw);
+    const auto* live_cls = resolve_whitelisted_class(svc.reflect_host, svc.ui_tree, raw);
     if (!live_cls || !class_is_a(*live_cls, cls->rtti)) {
         return fail("object RTTI identity no longer matches whitelisted class");
     }
@@ -245,7 +246,7 @@ bool resolve_ref_context(lua_State* L, RefCallContext& ctx, std::string& err) {
     if (!check_reflect_permission(*ctx.ud, &err)) return false;
     ctx.raw = resolve_live_object(*ctx.ud, &ctx.cls, &err);
     if (!ctx.raw || !ctx.cls) return false;
-    ctx.rhost = resolve_reflect_services(ctx.ud->host).rhost;
+    ctx.rhost = reflect_ports(ctx.ud->host).reflect_host;
     ctx.profile = ctx.rhost ? ctx.rhost->binding_profile() : nullptr;
     if (!ctx.profile) { err = "BindingProfile unavailable"; return false; }
     return true;
@@ -337,7 +338,7 @@ int lua_ref_get(lua_State* L) {
         return 1;
     }
     if (t == "void*") {
-        auto* bridge = resolve_reflect_services(ctx.ud->host).bridge;
+        auto* bridge = reflect_ports(ctx.ud->host).ui_bridge;
         void* owner_scene = bridge ? bridge->owner_scene_of(ctx.ud->handle) : nullptr;
         push_wrapped_object_ptr(L, ctx.ud->host, read_mem<void*>(base), owner_scene,
                                 fld->target_rtti, effective_caller_mod(*ctx.ud));
@@ -437,7 +438,7 @@ int lua_ref_call(lua_State* L) {
             lua_pushinteger(L, static_cast<lua_Integer>(reinterpret_cast<uint8_t (*)(void*)>(fn)(ctx.raw))); return 1;
         case VCallSignature::Ptr_This: {
             void* res = reinterpret_cast<void* (*)(void*)>(fn)(ctx.raw);
-            auto* bridge = resolve_reflect_services(ctx.ud->host).bridge;
+            auto* bridge = reflect_ports(ctx.ud->host).ui_bridge;
             push_wrapped_object_ptr(L, ctx.ud->host, res, bridge ? bridge->owner_scene_of(ctx.ud->handle) : nullptr,
                                     "N7cocos2d4NodeE", effective_caller_mod(*ctx.ud));
             return 1;
@@ -635,9 +636,9 @@ int lua_reflect_describe(lua_State* L) {
 int lua_reflect_wrap(lua_State* L) {
     auto* host = get_host(L);
     if (!host) return push_nil_err(L, "LuaScriptHost unavailable");
-    const auto svc = resolve_reflect_services(host);
-    if (svc.rhost && !svc.rhost->is_main_thread()) return push_nil_err(L, "ark.reflect.wrap must run on main GL thread");
-    if (!svc.bridge) return push_nil_err(L, "UI bridge unavailable");
+    const auto svc = reflect_ports(host);
+    if (svc.reflect_host && !svc.reflect_host->is_main_thread()) return push_nil_err(L, "ark.reflect.wrap must run on main GL thread");
+    if (!svc.ui_bridge) return push_nil_err(L, "UI bridge unavailable");
 
     const ArkNodeHandle handle = check_handle(L, 1);
     std::string_view expected;
@@ -646,9 +647,9 @@ int lua_reflect_wrap(lua_State* L) {
         const char* s = luaL_checklstring(L, 2, &len);
         expected = std::string_view(s, len);
     }
-    void* raw = svc.bridge->raw_node_of(handle);
+    void* raw = svc.ui_bridge->raw_node_of(handle);
     if (!raw) return push_nil_err(L, "invalid or destroyed node handle");
-    const refl::Class* cls = resolve_whitelisted_class(svc.rhost, svc.ui_tree, raw, expected);
+    const refl::Class* cls = resolve_whitelisted_class(svc.reflect_host, svc.ui_tree, raw, expected);
     if (!cls) return push_nil_err(L, "object class is not in reflection whitelist");
 
     push_reflect_ref(L, host, handle, cls->id, caller_mod_id(L));
@@ -658,9 +659,9 @@ int lua_reflect_wrap(lua_State* L) {
 int lua_reflect_hook_vmethod(lua_State* L) {
     auto* host = get_host(L);
     if (!host) return push_nil_err(L, "LuaScriptHost unavailable");
-    const auto svc = resolve_reflect_services(host);
-    auto* rhost = svc.rhost;
-    auto* bridge = svc.bridge;
+    const auto svc = reflect_ports(host);
+    auto* rhost = svc.reflect_host;
+    auto* bridge = svc.ui_bridge;
     if (!rhost || !bridge) return push_nil_err(L, "reflection host or UI bridge unavailable");
 
     ArkNodeHandle target_handle = kInvalidNodeHandle;
@@ -726,7 +727,7 @@ int lua_reflect_hook_vmethod(lua_State* L) {
         if (!host || !rhost || !bridge || rhost->is_safe_mode() || host->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
             return ARK_EVENT_PROPAGATE;
         }
-        auto* iso = resolve_reflect_services(host).isolator;
+        auto* iso = reflect_ports(host).sandbox_isolation;
         if (!iso || !iso->is_reflect_isolation_latched()) return ARK_EVENT_PROPAGATE;
 
         std::string err_msg;
@@ -802,7 +803,7 @@ int lua_reflect_hook_vmethod(lua_State* L) {
 int lua_reflect_unhook(lua_State* L) {
     auto* host = get_host(L);
     const auto handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
-    auto* rhost = host ? resolve_reflect_services(host).rhost : nullptr;
+    auto* rhost = host ? reflect_ports(host).reflect_host : nullptr;
     auto* shadow = rhost ? rhost->shadow_vtables() : nullptr;
     const bool ok = rhost && shadow && rhost->is_main_thread() && shadow->unhook(handle, caller_mod_id(L));
     lua_pushboolean(L, ok ? 1 : 0);

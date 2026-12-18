@@ -226,28 +226,51 @@ void test_module_manifest_single_source_invariants() {
         }
     }
 
+    std::unordered_map<std::string_view, std::string_view> providers;
+    for (const ModuleManifest* m : manifests::kAllManifests) {
+        for (const auto port : m->provides_ports) {
+            ARK_CHECK(providers.emplace(port, m->id).second);
+        }
+    }
+
     for (size_t i = 0; i < manifests::kAllManifests.size(); ++i) {
         const ModuleManifest* m = manifests::kAllManifests[i];
-        std::set<std::string_view> union_buckets;
-        auto add_bucket = [&](std::span<const std::string_view> bucket) {
-            for (const std::string_view dep : bucket) {
-                ARK_CHECK(union_buckets.insert(dep).second);
-            }
-        };
-        add_bucket(m->public_depends);
-        add_bucket(m->private_depends);
-        add_bucket(m->order_depends);
-        ARK_CHECK(union_buckets.size() == m->depends_on.size());
-
-        for (const std::string_view dep : m->depends_on) {
-            ARK_CHECK(union_buckets.count(dep) == 1);
+        auto check_target = [&](std::string_view dep) {
+            ARK_CHECK(dep != m->id);
             const auto it = topo_index.find(dep);
             ARK_CHECK(it != topo_index.end());
-            // Topological order: every dependency appears strictly earlier in kAllManifests
-            ARK_CHECK(it->second < i);
-            // Kernel modules may never depend on extension modules
             if (m->kind == ModuleKind::Kernel) {
                 ARK_CHECK(manifests::kAllManifests[it->second]->kind == ModuleKind::Kernel);
+            }
+        };
+
+        // Build visibility is disjoint. Only the startup graph constrains
+        // factory order, hook phases and reverse teardown.
+        std::set<std::string_view> links;
+        for (auto bucket : {m->public_depends, m->private_depends}) {
+            for (const auto dep : bucket) {
+                ARK_CHECK(links.insert(dep).second);
+                check_target(dep);
+            }
+        }
+        auto check_startup = [&](std::string_view dep) {
+            check_target(dep);
+            ARK_CHECK(topo_index.contains(dep));
+            const size_t index = topo_index.at(dep);
+            ARK_CHECK(index < i);
+            ARK_CHECK(manifests::kAllManifests[index]->boot_phase <= m->boot_phase);
+        };
+        std::set<std::string_view> ordered;
+        for (const auto dep : m->depends_on) {
+            ARK_CHECK(ordered.insert(dep).second);
+            check_startup(dep);
+        }
+        std::set<std::string_view> ports;
+        for (auto bucket : {m->requires_ports, m->optional_ports}) {
+            for (const auto port : bucket) {
+                ARK_CHECK(ports.insert(port).second);
+                ARK_CHECK(providers.contains(port));
+                check_startup(providers.at(port));
             }
         }
 
@@ -289,6 +312,9 @@ void test_module_manifest_single_source_invariants() {
     const auto order = modules.startup_order();
     ARK_CHECK(order.size() >= manifests::kKernelModuleCount);
 
+    for (size_t i = 0; i < manifests::kKernelModuleCount; ++i) {
+        ARK_CHECK(order[i] == manifests::kAllManifests[i]->id);
+    }
     for (const std::string_view mod_id : order) {
         const IRuntimeModule* mod = modules.find(mod_id);
         ARK_CHECK(mod != nullptr);

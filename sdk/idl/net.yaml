@@ -159,7 +159,6 @@ c_api:
     - kind: api_table
       name: ArkNetAPI
       runtime_export: ARK_NET_API
-      runtime_unexport: true
       methods:
         - name: get_mode
           return_type: ArkNetworkMode

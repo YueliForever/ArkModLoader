@@ -141,29 +141,66 @@ bool ModuleRegistry::resolve_indices(std::vector<size_t>& out_indices, std::stri
     std::vector<std::vector<size_t>> dependents(n);
     std::vector<size_t> indegree(n, 0);
 
+    // Assembly may omit a provider or supply a replacement. Resolve ownership
+    // from the actual manifests, independent of static library linkage.
+    std::unordered_map<std::string_view, size_t> providers;
     for (size_t i = 0; i < n; ++i) {
-        std::unordered_set<size_t> seen_deps;
-        const auto deps = modules_[i].module->depends_on();
-        for (const std::string_view dep_id : deps) {
-            if (dep_id == modules_[i].id) {
+        const auto* manifest = modules_[i].module->manifest();
+        if (!manifest) continue;
+        for (const auto port : manifest->provides_ports) {
+            const auto [it, inserted] = providers.emplace(port, i);
+            if (!inserted) {
                 if (out_error) {
-                    *out_error = "module '" + modules_[i].id + "' cannot depend on itself";
+                    *out_error = "duplicate provider of port '" + std::string(port) + "': " +
+                                 modules_[it->second].id + ", " + modules_[i].id;
                 }
                 return false;
             }
+        }
+    }
+
+    for (size_t i = 0; i < n; ++i) {
+        const auto& module = *modules_[i].module;
+        const auto* manifest = module.manifest();
+        std::unordered_set<size_t> predecessors;
+        for (const auto dep_id : module.depends_on()) {
             const auto it = index_by_id_.find(std::string(dep_id));
             if (it == index_by_id_.end()) {
+                // Manifest order_depends only constrains present modules. A
+                // custom module's explicit depends_on() retains its hard contract.
+                if (manifest) continue;
                 if (out_error) {
                     *out_error = "module '" + modules_[i].id +
                                  "' depends on missing module '" + std::string(dep_id) + "'";
                 }
                 return false;
             }
-            const size_t dep_idx = it->second;
-            if (seen_deps.insert(dep_idx).second) {
-                dependents[dep_idx].push_back(i);
-                ++indegree[i];
+            predecessors.insert(it->second);
+        }
+        if (manifest) {
+            // Both types bind before on_init. Only requires_ports is checked
+            // for presence at that boundary, including host-supplied services.
+            for (const auto ports : {manifest->requires_ports, manifest->optional_ports}) {
+                for (const auto port : ports) {
+                    if (const auto it = providers.find(port); it != providers.end()) {
+                        predecessors.insert(it->second);
+                    }
+                }
             }
+        }
+        for (const auto dep_idx : predecessors) {
+            if (dep_idx == i) {
+                if (out_error) *out_error = "module '" + modules_[i].id + "' cannot depend on itself";
+                return false;
+            }
+            if (manifest && modules_[dep_idx].module->boot_phase() > module.boot_phase()) {
+                if (out_error) {
+                    *out_error = "boot_phase inversion: " + modules_[i].id + " after " + modules_[dep_idx].id;
+                }
+                return false;
+            }
+            dependents[dep_idx].push_back(i);
+            ++indegree[i];
         }
     }
 
@@ -378,6 +415,9 @@ ModuleStartSummary ModuleRegistry::start(RuntimeContext& ctx) {
         return summary;
     }
 
+    // A failed start must still destroy dependent objects before their providers.
+    teardown_order_ = indices;
+
     // Phase 0: Evaluate module.yaml required_binding_keys against active image/profile/RTTI.
     external_nodes_.clear();
     {
@@ -469,7 +509,6 @@ ModuleStartSummary ModuleRegistry::start(RuntimeContext& ctx) {
     }
 
     order_ = std::move(indices);
-    teardown_order_ = order_;
     started_ = true;
     deferred_phases_pending_ = false;
 

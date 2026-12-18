@@ -69,7 +69,7 @@
 
 static int lua_platform_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -91,7 +91,7 @@ static int lua_platform_status(lua_State* L) {
 
 static int lua_platform_show_alert(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -120,7 +120,7 @@ static int lua_platform_show_alert(lua_State* L) {
 
 static int lua_platform_show_confirm(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -150,7 +150,7 @@ static int lua_platform_show_confirm(lua_State* L) {
 
 static int lua_platform_show_input(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -181,7 +181,7 @@ static int lua_platform_show_input(lua_State* L) {
 
 static int lua_platform_show_form(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -200,7 +200,7 @@ static int lua_platform_show_form(lua_State* L) {
 
 static int lua_platform_pick_directory(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -221,7 +221,7 @@ static int lua_platform_pick_directory(lua_State* L) {
 
 static int lua_platform_pick_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -262,7 +262,7 @@ static int lua_platform_extract_zip_secure(lua_State* L) {
 
 static int lua_platform_sha256_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -289,7 +289,7 @@ static int lua_platform_sha256_file(lua_State* L) {
 
 static int lua_platform_store_commit(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -318,7 +318,7 @@ static int lua_platform_store_commit(lua_State* L) {
 
 static int lua_platform_copy_import_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -345,7 +345,7 @@ static int lua_platform_copy_import_file(lua_State* L) {
 
 static int lua_platform_store_patch_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -375,7 +375,7 @@ static int lua_platform_store_patch_file(lua_State* L) {
 
 static int lua_platform_store_get(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -403,7 +403,7 @@ static int lua_platform_store_get(lua_State* L) {
 
 static int lua_platform_store_list(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -430,7 +430,7 @@ static int lua_platform_store_list(lua_State* L) {
 
 static int lua_platform_store_delete(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -456,7 +456,7 @@ static int lua_platform_store_delete(lua_State* L) {
 
 static int lua_platform_store_gc(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -479,7 +479,7 @@ static int lua_platform_store_gc(lua_State* L) {
 
 static int lua_platform_show_toast(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -497,7 +497,7 @@ static int lua_platform_show_toast(lua_State* L) {
 
 static int lua_platform_process_image(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -533,7 +533,7 @@ static int lua_platform_process_image(lua_State* L) {
 
 static int lua_platform_render_placeholder_cover(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -569,7 +569,7 @@ static int lua_platform_render_placeholder_cover(lua_State* L) {
 
 static int lua_platform_get_safe_area_insets(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_createtable(L, 0, 4);
         lua_pushnumber(L, static_cast<lua_Number>(0.0));
@@ -597,7 +597,7 @@ static int lua_platform_get_safe_area_insets(lua_State* L) {
 
 static int lua_platform_export_file_to_directory(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -623,7 +623,7 @@ static int lua_platform_export_file_to_directory(lua_State* L) {
 
 static int lua_platform_watch_store(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "platform_bridge unavailable");
@@ -652,7 +652,7 @@ static int lua_platform_unwatch_store(lua_State* L) {
     const auto arg2_raw = luaL_checkinteger(L, 1);
     if (arg2_raw <= 0) { lua_pushboolean(L, false); return 1; }
     const uint64_t arg2 = static_cast<uint64_t>(arg2_raw);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -669,7 +669,7 @@ static int lua_platform_unwatch_store(lua_State* L) {
 
 static int lua_platform_poll_store_watches(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* service = platform_ports(host).platform_bridge_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;

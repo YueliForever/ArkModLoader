@@ -64,7 +64,8 @@ public:
 
     bool unexport_native_api(std::string_view owner_mod_id,
                              std::string_view api_name,
-                             std::string_view requester_mod_id = {});
+                             std::string_view requester_mod_id = {},
+                             const void* expected_table = nullptr);
 
     [[nodiscard]] std::vector<NativeModApiRecord> list_native_apis(std::string_view owner_filter = {}) const;
 

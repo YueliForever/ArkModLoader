@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <string>
 
+#include "generated/platform_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::caller_mod_id;
@@ -96,14 +98,14 @@ bool is_privileged_store_caller(std::string_view m, std::string_view ns) noexcep
 bool is_confined_import_path(LuaScriptHost* host, const PlatformBridgeService* b, std::string_view m,
                              std::string_view p, bool allow_store, bool strict_sub) {
     if (!b) return true;
-    const std::string root = (host && host->service<IModStoragePort>()) ? host->service<IModStoragePort>()->mod_files_root(m) : "";
+    const std::string root = (host && platform_ports(host).mod_storage) ? platform_ports(host).mod_storage->mod_files_root(m) : "";
     return b->is_confined_import_path(m, p, root, allow_store, strict_sub);
 }
 } // namespace
 
 static ZipExtractResult extract_zip_secure_lua(LuaScriptHost* host, const std::string& mod_id,
                                                const char* zp, const char* dp, lua_State* L) {
-    auto* b = host ? host->service<PlatformBridgeService>() : nullptr;
+    auto* b = platform_ports(host).platform_bridge_service;
     if (!is_confined_import_path(host, b, mod_id, zp, true, false) ||
         !is_confined_import_path(host, b, mod_id, dp, false, true)) {
         return {false, 0, 0, "ZIP extraction paths must stay within import staging or mod private data directory"};
@@ -267,7 +269,7 @@ static std::optional<uint64_t> watch_store_lua(PlatformBridgeService& b, LuaScri
         });
     };
     const std::string mod_files_root =
-        (host && host->service<IModStoragePort>()) ? host->service<IModStoragePort>()->mod_files_root(m) : "";
+        (host && platform_ports(host).mod_storage) ? platform_ports(host).mod_storage->mod_files_root(m) : "";
     return b.watch_store(m, opts, mod_files_root, std::move(cb), err);
 }
 
@@ -285,6 +287,7 @@ static uint32_t poll_store_watches_lua(PlatformBridgeService& b, const std::stri
 namespace lua_bind {
 
 void register_platform(ILuaBindingRegistrar& reg) {
+    bind_platform_ports(reg);
     idl_register_platform(reg);
 }
 

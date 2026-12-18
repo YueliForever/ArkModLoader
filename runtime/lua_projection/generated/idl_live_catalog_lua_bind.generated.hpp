@@ -119,7 +119,7 @@ int lua_catalog_get_difficulty_unlocks(lua_State* L);
 
 static int lua_catalog_reload(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -130,7 +130,7 @@ static int lua_catalog_reload(lua_State* L) {
 
 static int lua_catalog_list_packs(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -147,7 +147,7 @@ static int lua_catalog_list_packs(lua_State* L) {
 static int lua_catalog_get_pack(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -163,7 +163,7 @@ static int lua_catalog_get_pack(lua_State* L) {
 
 static int lua_catalog_list_songs(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -195,7 +195,7 @@ static int lua_catalog_list_songs(lua_State* L) {
 static int lua_catalog_get_song(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -213,7 +213,7 @@ static int lua_catalog_get_chart_path(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, 2));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -227,7 +227,7 @@ static int lua_catalog_get_jacket_path(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, -1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -241,7 +241,7 @@ static int lua_catalog_get_audio_path(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, -1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -253,7 +253,7 @@ static int lua_catalog_get_audio_path(lua_State* L) {
 
 static int lua_catalog_read_record_json(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -274,7 +274,7 @@ static int lua_catalog_read_aff(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = static_cast<int32_t>(luaL_optinteger(L, 2, 2));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -290,7 +290,7 @@ static int lua_catalog_read_aff(lua_State* L) {
 
 static int lua_catalog_resolve_bg_path(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -335,7 +335,7 @@ static int lua_catalog_define_custom_category(lua_State* L) {
     if (const char* s_ = lua_tostring(L, -1)) arg1.title_fallback = s_;
     lua_pop(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "catalog unavailable");
@@ -354,7 +354,7 @@ static int lua_catalog_define_custom_category(lua_State* L) {
 static int lua_catalog_remove_custom_category(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -366,7 +366,7 @@ static int lua_catalog_remove_custom_category(lua_State* L) {
 
 static int lua_catalog_list_custom_categories(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -394,7 +394,7 @@ static int lua_catalog_list_custom_categories(lua_State* L) {
 
 static int lua_catalog_set_custom_score_policy(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* service = live_catalog_ports(host).sandbox_isolation;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "isolator unavailable");
@@ -411,7 +411,7 @@ static int lua_catalog_set_custom_score_policy(lua_State* L) {
 
 static int lua_catalog_get_custom_score_policy(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* service = live_catalog_ports(host).sandbox_isolation;
     if (!service) {
         lua_pushstring(L, "not_saved");
         return 1;
@@ -422,7 +422,7 @@ static int lua_catalog_get_custom_score_policy(lua_State* L) {
 
 static int lua_catalog_purge_custom_scores(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    auto* service = live_catalog_ports(host).sandbox_isolation;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "isolator unavailable");
@@ -482,7 +482,7 @@ static int lua_catalog_hot_register_pack(lua_State* L) {
     }
     lua_pop(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -502,7 +502,7 @@ static int lua_catalog_hot_unregister_pack(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = read_cascade_flag(L);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -548,7 +548,7 @@ static int lua_catalog_hot_update_pack(lua_State* L) {
     if (const char* s_ = lua_tostring(L, -1)) arg1.custom_category = std::string(s_);
     lua_pop(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -568,7 +568,7 @@ static int lua_catalog_move_custom_song(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -589,7 +589,7 @@ static int lua_catalog_set_pack_cover(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = luaL_checkstring(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -610,7 +610,7 @@ static int lua_catalog_set_pack_hidden(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = lua_toboolean(L, 2) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -630,7 +630,7 @@ static int lua_catalog_set_pack_hidden(lua_State* L) {
 static int lua_catalog_is_pack_hidden(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -641,7 +641,7 @@ static int lua_catalog_is_pack_hidden(lua_State* L) {
 
 static int lua_catalog_list_hidden_packs(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -660,7 +660,7 @@ static int lua_catalog_hot_register_song(lua_State* L) {
     luaL_checktype(L, 1, LUA_TTABLE);
     auto arg1 = decode_live_song_spec_ext(L, 1, arg1_e0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -678,7 +678,7 @@ static int lua_catalog_hot_register_song(lua_State* L) {
 
 static int lua_catalog_get_revision(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ICatalogPort>() : nullptr;
+    auto* service = live_catalog_ports(host).catalog;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -700,7 +700,7 @@ static int lua_catalog_hot_register_songs(lua_State* L) {
         lua_pop(L, 1);
     }
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "live_catalog unavailable");
@@ -732,7 +732,7 @@ static int lua_catalog_hot_register_songs(lua_State* L) {
 static int lua_catalog_hot_unregister_song(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "live_catalog unavailable");
@@ -764,7 +764,7 @@ static int lua_catalog_hot_unregister_songs(lua_State* L) {
         }
     }
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "live_catalog unavailable");
@@ -795,7 +795,7 @@ static int lua_catalog_hot_unregister_songs(lua_State* L) {
 
 static int lua_catalog_refresh_song_list(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -817,7 +817,7 @@ static int lua_catalog_check_official_collisions(lua_State* L) {
         }
     }
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         const auto value = decltype(service->check_and_purge_collisions(arg1)){};
         encode_collision_report(L, value);
@@ -832,7 +832,7 @@ static int lua_catalog_on_custom_favorite(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -852,7 +852,7 @@ static int lua_catalog_on_custom_favorite(lua_State* L) {
 static int lua_catalog_unregister_custom_favorite(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -865,7 +865,7 @@ static int lua_catalog_on_custom_cell_update(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     const auto arg3 = static_cast<int32_t>(luaL_optinteger(L, 2, 0));
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -874,7 +874,7 @@ static int lua_catalog_on_custom_cell_update(lua_State* L) {
     auto arg2_ref = lua_bind::retain_lua_ref(L, host, 1);
     const std::string arg2_owner = lua_bind::caller_mod_id(L).empty() ? "unknown" : lua_bind::caller_mod_id(L);
     auto arg2 = [host, arg2_ref, arg2_owner](const std::string& sid, int32_t rc, void* cell) {
-        const ArkNodeHandle cell_h_ = (cell && host->service<IUiBridgePort>()) ? host->service<IUiBridgePort>()->wrap_borrowed_node(cell, (host->service<LiveCatalogService>() ? host->service<LiveCatalogService>()->active_song_select_scene() : nullptr)) : 0;
+        const ArkNodeHandle cell_h_ = (cell && live_catalog_ports(host).ui_bridge) ? live_catalog_ports(host).ui_bridge->wrap_borrowed_node(cell, (live_catalog_ports(host).live_catalog_service ? live_catalog_ports(host).live_catalog_service->active_song_select_scene() : nullptr)) : 0;
         lua_bind::invoke_lua_callback(host, arg2_ref, arg2_owner, "catalog.on_custom_cell_update", 3, [&](lua_State* vm_) { lua_pushlstring(vm_, sid.data(), sid.size()); lua_pushinteger(vm_, static_cast<lua_Integer>(rc)); lua_pushinteger(vm_, static_cast<lua_Integer>(cell_h_)); });
     };
     lua_pushinteger(L, static_cast<lua_Integer>(service->on_custom_cell_update(arg1, std::move(arg2), arg3)));
@@ -884,7 +884,7 @@ static int lua_catalog_on_custom_cell_update(lua_State* L) {
 static int lua_catalog_unregister_custom_cell_update(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -896,7 +896,7 @@ static int lua_catalog_unregister_custom_cell_update(lua_State* L) {
 static int lua_catalog_on_collision_notice(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         return 1;
@@ -914,7 +914,7 @@ static int lua_catalog_on_collision_notice(lua_State* L) {
 static int lua_catalog_unregister_collision_notice(lua_State* L) {
     const auto arg1 = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -925,7 +925,7 @@ static int lua_catalog_unregister_collision_notice(lua_State* L) {
 
 static int lua_catalog_live_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<LiveCatalogService>() : nullptr;
+    auto* service = live_catalog_ports(host).live_catalog_service;
     if (!service) {
         lua_newtable(L);
         return 1;

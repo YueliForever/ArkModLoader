@@ -4,7 +4,7 @@
 static int lua_storage_get(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         if (lua_gettop(L) >= 2) lua_pushvalue(L, 2);
         else lua_pushnil(L);
@@ -26,7 +26,7 @@ static int lua_storage_set(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = lua_bind::arg_sv(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -38,7 +38,7 @@ static int lua_storage_set(lua_State* L) {
 static int lua_storage_get_num(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         if (lua_gettop(L) >= 2) lua_pushvalue(L, 2);
         else lua_pushnil(L);
@@ -60,7 +60,7 @@ static int lua_storage_set_num(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = static_cast<double>(luaL_checknumber(L, 2));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -72,7 +72,7 @@ static int lua_storage_set_num(lua_State* L) {
 static int lua_storage_get_bool(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         if (lua_gettop(L) >= 2) lua_pushvalue(L, 2);
         else lua_pushnil(L);
@@ -94,7 +94,7 @@ static int lua_storage_set_bool(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = lua_toboolean(L, 2) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -107,7 +107,7 @@ static int lua_storage_remove(lua_State* L) {
     const auto& arg1 = lua_bind::caller_mod_id(L);
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -118,7 +118,7 @@ static int lua_storage_remove(lua_State* L) {
 
 static int lua_storage_save(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -130,7 +130,7 @@ static int lua_storage_save(lua_State* L) {
 
 static int lua_storage_data_dir(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -148,7 +148,7 @@ static int lua_storage_data_dir(lua_State* L) {
 static int lua_storage_dir_stats(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -170,7 +170,7 @@ static int lua_storage_dir_stats(lua_State* L) {
 static int lua_storage_list_files(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -195,7 +195,7 @@ static int lua_storage_read_file(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = static_cast<size_t>(luaL_optinteger(L, 2, 16777216));
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushnil(L);
         lua_pushstring(L, "storage service unavailable");
@@ -217,7 +217,7 @@ static int lua_storage_write_file(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     const auto arg3 = lua_bind::arg_sv(L, 2);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "storage service unavailable");
@@ -237,7 +237,7 @@ static int lua_storage_write_file(lua_State* L) {
 static int lua_storage_delete_file(lua_State* L) {
     const auto arg2 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "storage service unavailable");
@@ -257,7 +257,7 @@ static int lua_storage_delete_file(lua_State* L) {
 static int lua_storage_clear_dir(lua_State* L) {
     const auto arg2 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<ModStorageService>() : nullptr;
+    auto* service = storage_ports(host).mod_storage;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "storage service unavailable");

@@ -21,32 +21,22 @@ if str(TOOLS_DIR) not in sys.path:
 
 import check_c_abi  # noqa: E402
 import mini_yaml  # noqa: E402
+from gen_module_topology import discover_and_validate_manifests  # noqa: E402
 
 OUTPUT_PATH = ROOT / "docs" / "REPO_METRICS.md"
 
 
 def _collect_metrics() -> dict[str, object]:
     # 1. Runtime targets (infra / kernel / extension / composition)
-    module_files = sorted((ROOT / "runtime").rglob("module.yaml"))
-    infra_libs = 0
-    kernel_modules = 0
-    ext_modules = 0
-    composition_libs = 0
-    ports: set[str] = set()
-    for mf in module_files:
-        data = mini_yaml.load_yaml(mf.read_text(encoding="utf-8"))
-        kind = data.get("kind")
-        layer = data.get("layer")
-        if kind == "kernel":
-            kernel_modules += 1
-        elif kind == "extension":
-            ext_modules += 1
-        elif kind == "library" and layer == "infra":
-            infra_libs += 1
-        elif kind == "library" and layer == "composition":
-            composition_libs += 1
-        for p in data.get("provides_ports") or []:
-            ports.add(str(p))
+    # A single manifest may declare several independently linked Lua projections.
+    specs, errors = discover_and_validate_manifests(ROOT)
+    if errors:
+        raise ValueError("Invalid runtime topology:\n" + "\n".join(errors))
+    infra_libs = sum(spec.layer == "infra" for spec in specs)
+    kernel_modules = sum(spec.kind == "kernel" for spec in specs)
+    ext_modules = sum(spec.kind == "extension" for spec in specs)
+    composition_libs = sum(spec.layer == "composition" for spec in specs)
+    ports = {port for spec in specs for port in spec.provides_ports}
 
     # 2. SDK IDL & C-ABI surface / lockfile
     idl_manifest = mini_yaml.load_yaml((ROOT / "sdk" / "idl" / "manifest.yaml").read_text(encoding="utf-8"))

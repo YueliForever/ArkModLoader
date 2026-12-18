@@ -6,6 +6,8 @@
 
 #include <string>
 
+#include "generated/manager_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::get_host;
@@ -31,7 +33,7 @@ int lua_manager_disable_recent_mod(lua_State* L) {
         lua_pushboolean(L, 0); lua_pushliteral(L, ""); lua_pushliteral(L, "disable_recent_mod is restricted to ark.mod_manager");
         return 3;
     }
-    auto* hrm = host->service<HotReloadManager>();
+    auto* hrm = manager_ports(host).hot_reload_manager;
     std::string disabled_id, err = "Manager unavailable";
     const bool ok = hrm && hrm->disable_most_recent_mod(&disabled_id, &err);
     lua_pushboolean(L, ok ? 1 : 0);
@@ -45,6 +47,7 @@ int lua_manager_disable_recent_mod(lua_State* L) {
 namespace lua_bind {
 
 void register_manager(ILuaBindingRegistrar& reg) {
+    bind_manager_ports(reg);
     idl_register_manager(reg);
 }
 

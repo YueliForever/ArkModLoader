@@ -8,7 +8,7 @@ class VirtualFileSystem;
 
 namespace ark::runtime {
 
-class CocosBridge;
+class IUiBridgePort;
 class IAudioPort;
 class IModStoragePort;
 class IUiTreePort;
@@ -16,7 +16,7 @@ class LayoutEngine;
 
 struct WasmImportServices {
     core::VirtualFileSystem* vfs = nullptr;
-    CocosBridge* ui = nullptr;
+    IUiBridgePort* ui = nullptr;
     IUiTreePort* tree = nullptr;
     LayoutEngine* layout = nullptr;
     IAudioPort* audio = nullptr;

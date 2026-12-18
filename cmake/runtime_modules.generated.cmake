@@ -66,7 +66,6 @@ function(ark_define_infra_libraries)
         GENERATED_SOURCES ARK_LUA_STDLIB_BUNDLE_CPP
         CODEGEN_DEPENDENCIES ark_lua_stdlib_bundle
         PUBLIC_DEPENDS host_base
-        DEPENDS data
         PUBLIC_LINKS lua54
     )
 
@@ -88,6 +87,7 @@ function(ark_define_infra_libraries)
         CMAKE_TARGET ark_mod_discovery
         LAYER INFRA
         INCLUDES runtime/mod_discovery/include
+        PRIVATE_INCLUDES runtime/mod_discovery/private/include
         SOURCES
             runtime/mod_discovery/mod_scanner.cpp
             runtime/mod_discovery/hot_reload_manager.cpp
@@ -109,6 +109,26 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/c_abi_bridge/c_abi_bridge_module.cpp
         EXTRA_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_module(
+        ID director_tick
+        KIND KERNEL
+        INCLUDES runtime/lifecycle/director_tick/include
+        SOURCES
+            runtime/lifecycle/director_tick_service.cpp
+            runtime/lifecycle/director_tick_module.cpp
+        EXTRA_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_module(
+        ID ipc
+        KIND KERNEL
+        INCLUDES runtime/ipc_service/include
+        SOURCES
+            runtime/ipc_service/ipc_bridge_service.cpp
+            runtime/ipc_service/ipc_jsonrpc.cpp
+            runtime/ipc_service/ipc_module.cpp
     )
 
     ark_add_runtime_module(
@@ -136,15 +156,24 @@ function(ark_define_kernel_modules)
     )
 
     ark_add_runtime_module(
-        ID registry
+        ID audio
         KIND KERNEL
-        INCLUDES
-            runtime/registry_service/include
-            runtime/hook_service/include
+        INCLUDES runtime/audio_service/include
         SOURCES
-            runtime/registry_service/registry_service.cpp
-            runtime/registry_service/registry_module.cpp
-            runtime/hook_service/hook_arbitration_service.cpp
+            runtime/audio_service/fmod_audio_service.cpp
+            runtime/audio_service/audio_module.cpp
+        DEPENDS isolation
+        PUBLIC_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_module(
+        ID lifecycle_hooks
+        KIND KERNEL
+        INCLUDES runtime/lifecycle/lifecycle_hooks/include
+        SOURCES
+            runtime/lifecycle/lifecycle_hook_service.cpp
+            runtime/lifecycle/lifecycle_hooks_module.cpp
+        EXTRA_LINKS ark_arcaea_bindings
     )
 
     ark_add_runtime_module(
@@ -154,8 +183,30 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/note_pipeline/note_pipeline_service.cpp
             runtime/note_pipeline/note_pipeline_module.cpp
-        DEPENDS registry
         PUBLIC_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_module(
+        ID platform_bridge
+        KIND KERNEL
+        INCLUDES runtime/platform_bridge/include
+        SOURCES
+            runtime/platform_bridge/platform_bridge_service.cpp
+            runtime/platform_bridge/platform_store_watcher.cpp
+            runtime/platform_bridge/platform_bridge_module.cpp
+        EXTRA_LINKS ark_data
+    )
+
+    ark_add_runtime_module(
+        ID registry
+        KIND KERNEL
+        INCLUDES
+            runtime/registry_service/include
+            runtime/hook_service/include
+        SOURCES
+            runtime/registry_service/registry_service.cpp
+            runtime/registry_service/registry_module.cpp
+            runtime/hook_service/hook_arbitration_service.cpp
     )
 
     ark_add_runtime_module(
@@ -182,13 +233,23 @@ function(ark_define_kernel_modules)
             runtime/net_service/net_routing_policy.cpp
             runtime/net_service/net_http_execution.cpp
             runtime/net_service/net_module.cpp
-        DEPENDS isolation registry storage
+        DEPENDS isolation storage
         PUBLIC_LINKS ark_arcaea_bindings
         EXTRA_LINKS ark_data
     )
     if (WIN32)
         target_link_libraries(ark_mod_net PUBLIC ws2_32)
     endif()
+
+    ark_add_runtime_module(
+        ID telemetry
+        KIND KERNEL
+        INCLUDES runtime/gameplay_service/telemetry/include
+        SOURCES
+            runtime/gameplay_service/gameplay_telemetry.cpp
+            runtime/gameplay_service/telemetry_module.cpp
+        PUBLIC_LINKS ark_arcaea_bindings
+    )
 
     ark_add_runtime_module(
         ID ui_bridge
@@ -206,42 +267,7 @@ function(ark_define_kernel_modules)
             runtime/ui_service/node_fields_store.cpp
             runtime/ui_service/tween_engine.cpp
             runtime/ui_service/ui_bridge_module.cpp
-        ORDER_DEPENDS registry
         PUBLIC_LINKS ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
-        ID director_tick
-        KIND KERNEL
-        INCLUDES runtime/lifecycle/director_tick/include
-        SOURCES
-            runtime/lifecycle/director_tick_service.cpp
-            runtime/lifecycle/director_tick_module.cpp
-        ORDER_DEPENDS ui_bridge
-        EXTRA_LINKS ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
-        ID ipc
-        KIND KERNEL
-        INCLUDES runtime/ipc_service/include
-        SOURCES
-            runtime/ipc_service/ipc_bridge_service.cpp
-            runtime/ipc_service/ipc_jsonrpc.cpp
-            runtime/ipc_service/ipc_module.cpp
-        ORDER_DEPENDS director_tick
-    )
-
-    ark_add_runtime_module(
-        ID platform_bridge
-        KIND KERNEL
-        INCLUDES runtime/platform_bridge/include
-        SOURCES
-            runtime/platform_bridge/platform_bridge_service.cpp
-            runtime/platform_bridge/platform_store_watcher.cpp
-            runtime/platform_bridge/platform_bridge_module.cpp
-        ORDER_DEPENDS director_tick
-        EXTRA_LINKS ark_data
     )
 
     ark_add_runtime_module(
@@ -252,18 +278,6 @@ function(ark_define_kernel_modules)
             runtime/ui_service/scene_lifecycle_service.cpp
             runtime/ui_service/scene_lifecycle_module.cpp
         PUBLIC_DEPENDS ui_bridge
-        PUBLIC_LINKS ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
-        ID telemetry
-        KIND KERNEL
-        INCLUDES runtime/gameplay_service/telemetry/include
-        SOURCES
-            runtime/gameplay_service/gameplay_telemetry.cpp
-            runtime/gameplay_service/telemetry_module.cpp
-        DEPENDS ui_bridge
-        ORDER_DEPENDS director_tick
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -285,21 +299,7 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/vfs_service/vfs_hook_service.cpp
             runtime/vfs_service/vfs_module.cpp
-        DEPENDS isolation
-        ORDER_DEPENDS storage
-        EXTRA_LINKS ark_data ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
-        ID audio
-        KIND KERNEL
-        INCLUDES runtime/audio_service/include
-        SOURCES
-            runtime/audio_service/fmod_audio_service.cpp
-            runtime/audio_service/audio_module.cpp
-        DEPENDS isolation ui_bridge
-        ORDER_DEPENDS vfs
-        PUBLIC_LINKS ark_arcaea_bindings
+        EXTRA_LINKS ark_arcaea_bindings
     )
 
     ark_add_runtime_module(
@@ -318,8 +318,7 @@ function(ark_define_kernel_modules)
             runtime/chart_service/catalog_module.cpp
         PUBLIC_DEPENDS note_pipeline storage
         DEPENDS isolation vfs
-        PUBLIC_LINKS ark_arcaea_bindings
-        EXTRA_LINKS ark_data
+        PUBLIC_LINKS ark_arcaea_bindings ark_data
     )
 
     ark_add_runtime_module(
@@ -333,19 +332,8 @@ function(ark_define_kernel_modules)
             runtime/chart_pipeline/chart_sky_geometry.cpp
             runtime/chart_pipeline/chart_pipeline_module.cpp
         PUBLIC_DEPENDS catalog isolation
-        DEPENDS note_pipeline registry
+        DEPENDS note_pipeline
         PUBLIC_LINKS ark_arcaea_bindings
-    )
-
-    ark_add_runtime_module(
-        ID lifecycle_hooks
-        KIND KERNEL
-        INCLUDES runtime/lifecycle/lifecycle_hooks/include
-        SOURCES
-            runtime/lifecycle/lifecycle_hook_service.cpp
-            runtime/lifecycle/lifecycle_hooks_module.cpp
-        ORDER_DEPENDS audio catalog isolation platform_bridge vfs
-        EXTRA_LINKS ark_arcaea_bindings
     )
 
     ark_add_runtime_module(
@@ -361,8 +349,8 @@ function(ark_define_kernel_modules)
             runtime/chart_service/live_catalog_songs.cpp
             runtime/chart_service/live_catalog_transactions.cpp
             runtime/chart_service/live_catalog_module.cpp
-        DEPENDS catalog isolation scene_lifecycle ui_bridge
-        ORDER_DEPENDS vfs
+        PUBLIC_DEPENDS catalog
+        DEPENDS isolation scene_lifecycle
         PUBLIC_LINKS ark_arcaea_bindings
         EXTRA_LINKS ark_data
     )
@@ -392,7 +380,7 @@ function(ark_define_kernel_modules)
             runtime/gameplay_service/gameplay_c_abi_bridge.cpp
             runtime/gameplay_service/gameplay_module.cpp
         PUBLIC_DEPENDS catalog note_pipeline telemetry ui_bridge
-        DEPENDS audio isolation vfs chart_pipeline registry scene_lifecycle timing touch
+        DEPENDS audio isolation vfs chart_pipeline scene_lifecycle timing touch
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -415,7 +403,7 @@ function(ark_define_kernel_modules)
             runtime/input_pipeline/advanced_input_service.cpp
             runtime/input_pipeline/input_pipeline_module.cpp
         PUBLIC_DEPENDS gameplay touch
-        DEPENDS chart_pipeline isolation registry
+        DEPENDS chart_pipeline isolation
         PUBLIC_LINKS ark_arcaea_bindings
     )
 
@@ -428,7 +416,7 @@ function(ark_define_kernel_modules)
             runtime/song_select_service/song_launch.cpp
             runtime/song_select_service/song_select_module.cpp
         PUBLIC_DEPENDS catalog storage
-        DEPENDS gameplay isolation registry scene_lifecycle telemetry ui_bridge
+        DEPENDS gameplay isolation registry ui_bridge
         EXTRA_LINKS ark_arcaea_bindings
     )
 
@@ -451,7 +439,6 @@ function(ark_define_kernel_modules)
         SOURCES
             runtime/webview_service/webview_service.cpp
             runtime/webview_service/webview_module.cpp
-        ORDER_DEPENDS director_tick platform_bridge
     )
 
     ark_add_runtime_module(
@@ -463,8 +450,8 @@ function(ark_define_kernel_modules)
             runtime/ui_service/settings_ui_injector.cpp
             runtime/ui_service/web_settings_renderer.cpp
             runtime/ui_service/native_menu_module.cpp
-        PUBLIC_DEPENDS storage touch ui_bridge
-        DEPENDS gameplay webview
+        PUBLIC_DEPENDS storage touch ui_bridge webview
+        DEPENDS gameplay
         PUBLIC_LINKS ark_arcaea_bindings
     )
 endfunction()
@@ -477,47 +464,330 @@ endfunction()
 
 function(ark_define_composition_libraries)
     ark_add_runtime_library(
+        ID lua_anomaly
+        CMAKE_TARGET ark_lua_anomaly
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/anomaly_lua_bind.cpp
+        DEPENDS script_host anomaly
+    )
+
+    ark_add_runtime_library(
+        ID lua_audio
+        CMAKE_TARGET ark_lua_audio
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/audio_lua_bind.cpp
+        DEPENDS script_host audio isolation ui_bridge vfs live_catalog host_base
+    )
+
+    ark_add_runtime_library(
+        ID lua_catalog_values
+        CMAKE_TARGET ark_lua_catalog_values
+        LAYER COMPOSITION
+        INCLUDES runtime/lua_projection/catalog_values/include
+        SOURCES
+            runtime/lua_projection/catalog_values/catalog_values.cpp
+        DEPENDS catalog script_host
+    )
+
+    ark_add_runtime_library(
+        ID lua_chart_pipeline
+        CMAKE_TARGET ark_lua_chart_pipeline
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/chart_pipeline_lua_bind.cpp
+        DEPENDS script_host chart_pipeline
+    )
+
+    ark_add_runtime_library(
+        ID lua_charts
+        CMAKE_TARGET ark_lua_charts
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/charts_lua_bind.cpp
+        DEPENDS script_host catalog isolation lua_catalog_values
+    )
+
+    ark_add_runtime_library(
+        ID lua_gameplay
+        CMAKE_TARGET ark_lua_gameplay
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/gameplay_lua_bind.cpp
+        DEPENDS script_host gameplay timing telemetry note_pipeline catalog isolation ui_bridge lua_catalog_values
+    )
+
+    ark_add_runtime_library(
+        ID lua_gfx
+        CMAKE_TARGET ark_lua_gfx
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/gfx_lua_bind.cpp
+        DEPENDS script_host gfx
+    )
+
+    ark_add_runtime_library(
+        ID lua_history
+        CMAKE_TARGET ark_lua_history
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/history_lua_bind.cpp
+        DEPENDS script_host storage isolation
+    )
+
+    ark_add_runtime_library(
+        ID lua_i18n_theme
+        CMAKE_TARGET ark_lua_i18n_theme
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/i18n_theme_lua_bind.cpp
+        DEPENDS script_host i18n_theme
+    )
+
+    ark_add_runtime_library(
+        ID lua_import_assets
+        CMAKE_TARGET ark_lua_import_assets
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/import_assets_lua_bind.cpp
+        DEPENDS script_host storage platform_bridge
+    )
+
+    ark_add_runtime_library(
+        ID lua_input_pipeline
+        CMAKE_TARGET ark_lua_input_pipeline
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/input_pipeline_lua_bind.cpp
+        DEPENDS script_host input_pipeline note_pipeline touch
+    )
+
+    ark_add_runtime_library(
+        ID lua_ipc
+        CMAKE_TARGET ark_lua_ipc
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/ipc_lua_bind.cpp
+        DEPENDS script_host ipc
+    )
+
+    ark_add_runtime_library(
+        ID lua_live_catalog
+        CMAKE_TARGET ark_lua_live_catalog
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/live_catalog_lua_bind.cpp
+        DEPENDS script_host live_catalog catalog isolation ui_bridge lua_catalog_values
+    )
+
+    ark_add_runtime_library(
+        ID lua_manager
+        CMAKE_TARGET ark_lua_manager
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/manager_lua_bind.cpp
+        DEPENDS script_host safety mod_discovery
+    )
+
+    ark_add_runtime_library(
+        ID lua_net
+        CMAKE_TARGET ark_lua_net
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/net_lua_bind.cpp
+        DEPENDS script_host net
+    )
+
+    ark_add_runtime_library(
+        ID lua_note_pipeline
+        CMAKE_TARGET ark_lua_note_pipeline
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/note_pipeline_lua_bind.cpp
+        DEPENDS script_host note_pipeline host_base
+    )
+
+    ark_add_runtime_library(
+        ID lua_object
+        CMAKE_TARGET ark_lua_object
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES
+            runtime/lua_projection/include
+            runtime/lua_projection/private/include
+        SOURCES
+            runtime/lua_projection/object_lua_bind.cpp
+        DEPENDS script_host catalog live_catalog
+    )
+
+    ark_add_runtime_library(
+        ID lua_parser
+        CMAKE_TARGET ark_lua_parser
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES
+            runtime/lua_projection/include
+            runtime/lua_projection/private/include
+        SOURCES
+            runtime/lua_projection/parser_lua_bind.cpp
+        DEPENDS script_host catalog live_catalog song_select chart_pipeline host_base
+    )
+
+    ark_add_runtime_library(
+        ID lua_pause_ui
+        CMAKE_TARGET ark_lua_pause_ui
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/pause_ui_lua_bind.cpp
+        DEPENDS script_host native_menu
+    )
+
+    ark_add_runtime_library(
+        ID lua_platform
+        CMAKE_TARGET ark_lua_platform
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/platform_lua_bind.cpp
+        DEPENDS script_host platform_bridge storage isolation
+    )
+
+    ark_add_runtime_library(
+        ID lua_reflect
+        CMAKE_TARGET ark_lua_reflect
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/reflect_lua_bind.cpp
+            runtime/lua_projection/reflect_engine.cpp
+        DEPENDS script_host ui_bridge isolation host_base
+        EXTRA_LINKS ark_arcaea_bindings
+    )
+
+    ark_add_runtime_library(
+        ID lua_registry_hooks
+        CMAKE_TARGET ark_lua_registry_hooks
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/registry_hooks_lua_bind.cpp
+        DEPENDS script_host registry host_base
+    )
+
+    ark_add_runtime_library(
+        ID lua_scenes
+        CMAKE_TARGET ark_lua_scenes
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/scenes_lua_bind.cpp
+        DEPENDS script_host gameplay scene_lifecycle ui_bridge song_select host_base
+    )
+
+    ark_add_runtime_library(
+        ID lua_settings
+        CMAKE_TARGET ark_lua_settings
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/settings_lua_bind.cpp
+        DEPENDS script_host native_menu storage
+    )
+
+    ark_add_runtime_library(
+        ID lua_song_select
+        CMAKE_TARGET ark_lua_song_select
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/song_select_lua_bind.cpp
+        DEPENDS script_host song_select gameplay catalog storage ui_bridge lua_catalog_values
+    )
+
+    ark_add_runtime_library(
+        ID lua_storage
+        CMAKE_TARGET ark_lua_storage
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/storage_lua_bind.cpp
+        DEPENDS script_host storage
+    )
+
+    ark_add_runtime_library(
+        ID lua_ui_fx
+        CMAKE_TARGET ark_lua_ui_fx
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/ui_fx_lua_bind.cpp
+        DEPENDS script_host touch ui_bridge
+    )
+
+    ark_add_runtime_library(
+        ID lua_ui_tree
+        CMAKE_TARGET ark_lua_ui_tree
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/ui_tree_lua_bind.cpp
+        DEPENDS script_host ui_bridge
+    )
+
+    ark_add_runtime_library(
+        ID lua_vfs
+        CMAKE_TARGET ark_lua_vfs
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/vfs_lua_bind.cpp
+        DEPENDS script_host vfs storage isolation data platform_bridge scene_lifecycle
+    )
+
+    ark_add_runtime_library(
+        ID lua_wasm
+        CMAKE_TARGET ark_lua_wasm
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/wasm_lua_bind.cpp
+        DEPENDS script_host wasm_host
+    )
+
+    ark_add_runtime_library(
+        ID lua_webview
+        CMAKE_TARGET ark_lua_webview
+        LAYER COMPOSITION
+        PRIVATE_INCLUDES runtime/lua_projection/include
+        SOURCES
+            runtime/lua_projection/webview_lua_bind.cpp
+        DEPENDS script_host native_menu platform_bridge scene_lifecycle storage webview
+    )
+
+    ark_add_runtime_library(
         ID lua_projection
         CMAKE_TARGET ark_lua_projection
         LAYER COMPOSITION
         INCLUDES runtime/lua_projection/include
         SOURCES
             runtime/lua_projection/lua_projection.cpp
-            runtime/lua_projection/anomaly_lua_bind.cpp
-            runtime/lua_projection/audio_lua_bind.cpp
-            runtime/lua_projection/chart_pipeline_lua_bind.cpp
-            runtime/lua_projection/charts_lua_bind.cpp
-            runtime/lua_projection/gameplay_lua_bind.cpp
-            runtime/lua_projection/gfx_lua_bind.cpp
-            runtime/lua_projection/history_lua_bind.cpp
-            runtime/lua_projection/i18n_theme_lua_bind.cpp
-            runtime/lua_projection/import_assets_lua_bind.cpp
-            runtime/lua_projection/input_pipeline_lua_bind.cpp
-            runtime/lua_projection/ipc_lua_bind.cpp
-            runtime/lua_projection/live_catalog_lua_bind.cpp
-            runtime/lua_projection/manager_lua_bind.cpp
-            runtime/lua_projection/net_lua_bind.cpp
-            runtime/lua_projection/note_pipeline_lua_bind.cpp
-            runtime/lua_projection/object_lua_bind.cpp
-            runtime/lua_projection/parser_lua_bind.cpp
-            runtime/lua_projection/pause_ui_lua_bind.cpp
-            runtime/lua_projection/platform_lua_bind.cpp
-            runtime/lua_projection/reflect_engine.cpp
-            runtime/lua_projection/reflect_lua_bind.cpp
-            runtime/lua_projection/registry_hooks_lua_bind.cpp
-            runtime/lua_projection/scenes_lua_bind.cpp
-            runtime/lua_projection/settings_lua_bind.cpp
-            runtime/lua_projection/song_select_lua_bind.cpp
-            runtime/lua_projection/storage_lua_bind.cpp
-            runtime/lua_projection/ui_fx_lua_bind.cpp
-            runtime/lua_projection/ui_tree_lua_bind.cpp
-            runtime/lua_projection/vfs_lua_bind.cpp
-            runtime/lua_projection/wasm_lua_bind.cpp
-            runtime/lua_projection/webview_lua_bind.cpp
         PUBLIC_DEPENDS host_base script_host
-        DEPENDS data safety mod_discovery wasm_host
-        LINK_ALL_KERNEL_MODULES
-        EXTRA_LINKS ark_arcaea_bindings
+        DEPENDS anomaly telemetry lua_anomaly lua_audio lua_chart_pipeline lua_charts lua_gameplay lua_gfx lua_history lua_i18n_theme lua_import_assets lua_input_pipeline lua_ipc lua_live_catalog lua_manager lua_net lua_note_pipeline lua_object lua_parser lua_pause_ui lua_platform lua_reflect lua_registry_hooks lua_scenes lua_settings lua_song_select lua_storage lua_ui_fx lua_ui_tree lua_vfs lua_wasm lua_webview
     )
 
     ark_add_runtime_library(
@@ -528,6 +798,11 @@ function(ark_define_composition_libraries)
         SOURCES
             runtime/host/builtin_mod_bundle.cpp
             runtime/host/first_party_extension_loader.cpp
+            runtime/host/platform_ui_registration.cpp
+            runtime/host/developer_tools_registration.cpp
+            runtime/host/manager_commands.cpp
+            runtime/host/script_environment.cpp
+            runtime/host/shadow_vtable_registration.cpp
             runtime/host/runtime_host.cpp
             runtime/host/wasm_host_imports.cpp
             runtime/kernel_modules.cpp
@@ -549,6 +824,7 @@ function(ark_define_composition_libraries)
             runtime/extensions/first_party_extensions.cpp
         CODEGEN_DEPENDENCIES ark_first_party_extension_manifests
         PUBLIC_DEPENDS kernel
+        DEPENDS mod_discovery
         PUBLIC_COMPILE_DEFINITIONS
             "ARK_EXT_PRESENTATION=$<BOOL:${ARK_EXT_PRESENTATION}>"
             "ARK_EXT_PLAY=$<BOOL:${ARK_EXT_PLAY}>"

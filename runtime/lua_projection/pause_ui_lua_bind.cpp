@@ -3,6 +3,8 @@
 
 #include "ui_service/native_menu_service.hpp"
 
+#include "generated/pause_ui_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 #include "generated/idl_pause_ui_lua_bind.generated.hpp"
@@ -10,6 +12,7 @@ namespace ark::runtime {
 namespace lua_bind {
 
 void register_pause_ui(ILuaBindingRegistrar& reg) {
+    bind_pause_ui_ports(reg);
     idl_register_pause_ui(reg);
 }
 

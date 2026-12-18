@@ -252,7 +252,7 @@ lua:
           - [integer, registered_opacity_hooks, registered_opacity_hooks]
           - [integer, registered_aff_preprocessors, registered_aff_preprocessors]
       - name: encode_catalog_pack
-        source: runtime/lua_projection/charts_lua_bind.cpp
+        source: runtime/lua_projection/catalog_values/catalog_values.cpp
         cpp_type: CatalogPack
         fields:
           - [c_string, id, id]
@@ -269,7 +269,7 @@ lua:
           - [bool, is_custom, is_custom]
           - [string_array, song_ids, song_ids]
       - name: encode_catalog_song
-        source: runtime/lua_projection/charts_lua_bind.cpp
+        source: runtime/lua_projection/catalog_values/catalog_values.cpp
         cpp_type: CatalogSong
         fields:
           - [c_string, id, id]
@@ -312,7 +312,7 @@ lua:
               - [c_string, version, version]
               - [c_string, hidden_until, hidden_until]
       - name: encode_aff_stats
-        source: runtime/lua_projection/charts_lua_bind.cpp
+        source: runtime/lua_projection/catalog_values/catalog_values.cpp
         cpp_type: AffStats
         fields:
           - [integer, timings, timing_count]
@@ -559,7 +559,7 @@ lua:
       functions:
         - name: register
           bind:
-            service: CustomChartService
+            service: ICustomChartPort
             function: register_custom_chart_impl
             args:
               - [host]

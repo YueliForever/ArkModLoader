@@ -182,6 +182,8 @@ public:
                                          core::NativeHookRegistry& hook_registry,
                                          LongNoteContinuationHandler continuation_cb,
                                          core::ILogger* logger = nullptr) = 0;
+    // Gameplay withdraws its callback before the pipeline releases its native hooks.
+    virtual void clear_long_note_continuation() noexcept = 0;
     [[nodiscard]] virtual bool long_note_hooks_installed() const noexcept = 0;
 
     [[nodiscard]] virtual bool has_custom_judgement_notes() const = 0;

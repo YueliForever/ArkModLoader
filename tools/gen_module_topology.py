@@ -33,6 +33,7 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import lua_projection_codegen  # noqa: E402
 import mini_yaml  # noqa: E402
 from gen_binding_profile import DEFAULT_FACTS_JSON, DEFAULT_PROFILE_JSON  # noqa: E402
 
@@ -50,6 +51,7 @@ ALLOWED_FIELDS = {
     "required_in_safe_mode",
     "boot_phase",
     "includes",
+    "private_includes",
     "private_generated_include",
     "sources",
     "generated_sources",
@@ -106,6 +108,7 @@ PORT_NAME_RE = re.compile(r"^I[A-Z][A-Za-z0-9_]*Port$")
 
 LIBRARY_ONLY_FIELDS = {
     "cmake_target",
+    "private_includes",
     "private_generated_include",
     "generated_sources",
     "codegen_dependencies",
@@ -156,6 +159,7 @@ class ModuleSpec:
     required_in_safe_mode: bool
     includes: Tuple[str, ...]
     sources: Tuple[str, ...]
+    private_includes: Tuple[str, ...] = ()
     cmake_target_override: str = ""
     private_generated_include: bool = False
     generated_sources: Tuple[str, ...] = ()
@@ -173,6 +177,7 @@ class ModuleSpec:
     required_binding_keys: Tuple[str, ...] = ()
     capability_binding_keys: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
     provided_capabilities: Tuple[str, ...] = ()
+    lua_ports: Tuple[str, ...] = ()
     lua_registrars: Tuple[str, ...] = ()
     provides_ports: Tuple[str, ...] = ()
     requires_ports: Tuple[str, ...] = ()
@@ -186,8 +191,12 @@ class ModuleSpec:
         return self.kind in ("kernel", "extension")
 
     @property
+    def build_depends(self) -> Tuple[str, ...]:
+        return self.public_depends + self.depends
+
+    @property
     def all_depends(self) -> Tuple[str, ...]:
-        return tuple(sorted(set(self.public_depends) | set(self.depends) | set(self.order_depends)))
+        return tuple(sorted(set(self.build_depends) | set(self.order_depends)))
 
     @property
     def all_binding_keys(self) -> Tuple[str, ...]:
@@ -287,6 +296,7 @@ def discover_and_validate_manifests(
                 )
             )
 
+    targets = []
     for yp in yaml_paths:
         rel_manifest = yp.relative_to(root).as_posix()
         try:
@@ -299,6 +309,13 @@ def discover_and_validate_manifests(
             errors.append(f"{rel_manifest}: root document must be a YAML mapping")
             continue
 
+        try:
+            for target, ports in lua_projection_codegen.expand_domains(data):
+                targets.append((rel_manifest, target, ports))
+        except (ValueError, KeyError, TypeError) as exc:
+            errors.append(f"{rel_manifest}: {exc}")
+
+    for rel_manifest, data, lua_ports in targets:
         unknown = sorted(set(data.keys()) - ALLOWED_FIELDS)
         if unknown:
             errors.append(f"{rel_manifest}: unknown field(s): {', '.join(unknown)}")
@@ -423,6 +440,7 @@ def discover_and_validate_manifests(
             errors.append(f"{rel_manifest}: 'link_all_kernel_modules' is allowed only in layer 'composition'")
 
         includes = _as_str_list(data.get("includes"), "includes", rel_manifest, errors)
+        private_includes = _as_str_list(data.get("private_includes"), "private_includes", rel_manifest, errors)
         sources = _as_str_list(data.get("sources"), "sources", rel_manifest, errors)
         gen_sources = _as_str_list(data.get("generated_sources"), "generated_sources", rel_manifest, errors)
         codegen_deps = _as_str_list(data.get("codegen_dependencies"), "codegen_dependencies", rel_manifest, errors)
@@ -468,12 +486,20 @@ def discover_and_validate_manifests(
         if not includes:
             errors.append(f"{rel_manifest}: 'includes' must be non-empty")
         for inc in includes:
-            if inc.rstrip("/") == "runtime" or not (inc.endswith("/include") or "/include/" in inc):
+            if (not inc.startswith("runtime/") or not inc.endswith("/include")
+                    or any(part in ("", ".", "..", "private") for part in inc.split("/"))):
                 errors.append(
                     f"{rel_manifest}: include root '{inc}' must be a per-module '.../include' directory"
                 )
             if check_paths and not (root / inc).is_dir():
                 errors.append(f"{rel_manifest}: include directory does not exist: {inc}")
+
+        for inc in private_includes:
+            expected = pathlib.PurePosixPath(rel_manifest).parent / "private/include"
+            if inc != expected.as_posix():
+                errors.append(f"{rel_manifest}: private include root must be owned by this manifest: {expected}")
+            elif check_paths and not (root / inc).is_dir():
+                errors.append(f"{rel_manifest}: private include directory does not exist: {inc}")
 
         if not sources:
             errors.append(f"{rel_manifest}: 'sources' must be non-empty")
@@ -498,12 +524,14 @@ def discover_and_validate_manifests(
                 if not CMAKE_TARGET_RE.match(link):
                     errors.append(f"{rel_manifest}: invalid CMake target '{link}' in '{link_field}'")
 
-        # Disjoint dependency buckets & no self-dependencies
+        # A link and an explicit ordering constraint are independent. Only the
+        # visibility of a link must be unambiguous (PUBLIC or PRIVATE).
+        if mid in ord_deps:
+            errors.append(f"{rel_manifest}: target '{mid}' cannot order itself")
         seen_dep_buckets: Dict[str, str] = {}
         for bucket_name, bucket in (
             ("public_depends", pub_deps),
             ("depends", priv_deps),
-            ("order_depends", ord_deps),
         ):
             for dep in bucket:
                 if dep == mid:
@@ -609,7 +637,8 @@ def discover_and_validate_manifests(
             group=group,
             factory=factory,
             required_in_safe_mode=req_safe,
-            includes=includes,
+            includes=() if lua_ports else includes,
+            private_includes=(includes if lua_ports else ()) + private_includes,
             sources=sources,
             cmake_target_override=cmake_target_override,
             private_generated_include=private_gen_inc,
@@ -628,6 +657,7 @@ def discover_and_validate_manifests(
             required_binding_keys=req_keys,
             capability_binding_keys=tuple(cap_binding_entries),
             provided_capabilities=caps,
+            lua_ports=lua_ports,
             lua_registrars=lua_regs,
             provides_ports=prov_ports,
             requires_ports=req_ports,
@@ -657,7 +687,7 @@ def discover_and_validate_manifests(
             target_to_id[tgt] = mid
 
     # Cross-target dependency existence, strict layer direction (infra <= kernel <= extension <= composition),
-    # and unified build-graph edges (depends + runtime links + implicit host_base / all-kernels).
+    # Build edges include explicit runtime links, implicit host_base and the final assembly.
     graph_deps: Dict[str, Set[str]] = {mid: set() for mid in by_id}
     kernel_ids = sorted(mid for mid, s in by_id.items() if s.kind == "kernel")
 
@@ -688,12 +718,8 @@ def discover_and_validate_manifests(
                     f"{spec.manifest_path}: '{mid}' (layer={spec.layer}) cannot depend on 'script_host' "
                     f"(Lua bindings belong in runtime/lua_projection/)"
                 )
-            if spec.is_runtime_module and dep_spec.is_runtime_module and dep_spec.boot_phase > spec.boot_phase:
-                errors.append(
-                    f"{spec.manifest_path}: boot_phase inversion: '{mid}' (boot_phase={spec.boot_phase}) "
-                    f"cannot depend on '{dep}' (boot_phase={dep_spec.boot_phase})"
-                )
-            graph_deps[mid].add(dep)
+            if dep in spec.build_depends:
+                graph_deps[mid].add(dep)
 
         for link_field, links in (
             ("public_links", spec.public_links),
@@ -727,6 +753,12 @@ def discover_and_validate_manifests(
                 if kid != mid:
                     graph_deps[mid].add(kid)
 
+        if mid == "c_abi_bridge" and (
+            spec.requires_ports or spec.optional_ports or spec.order_depends
+            or any(by_id[d].is_runtime_module for d in graph_deps[mid])
+        ):
+            errors.append(f"{spec.manifest_path}: generic C ABI bridge must have zero domain dependencies")
+
         # ADR-R3: Enforce semantic mechanism-tier isolation (zero Arcaea bindings coupling).
         if spec.domain_tier == "mechanism":
             if "ark_arcaea_bindings" in spec.extra_links or "ark_arcaea_bindings" in spec.public_links:
@@ -746,7 +778,7 @@ def discover_and_validate_manifests(
             if check_paths:
                 bindings_inc_re = re.compile(r'^\s*#\s*include\s*"(?:game|cocos312)/[^"]+"', re.M)
                 scan_files: List[pathlib.Path] = [root / s for s in spec.sources if (root / s).is_file()]
-                for inc in spec.includes:
+                for inc in (*spec.includes, *spec.private_includes):
                     inc_dir = root / inc
                     if inc_dir.is_dir():
                         scan_files.extend(
@@ -761,49 +793,130 @@ def discover_and_validate_manifests(
                             f"in {p.relative_to(root).as_posix()}: {m.group(0).strip()}"
                         )
 
-    # Single-source port ownership & DAG-ordered port dependency validation
-    port_providers: Dict[str, str] = {}
-    for mid, spec in sorted(by_id.items()):
-        for port in spec.provides_ports:
-            if port in port_providers:
-                errors.append(
-                    f"{spec.manifest_path}: port '{port}' already provided by module '{port_providers[port]}'"
-                )
-            else:
-                port_providers[port] = mid
+    _startup_order(list(by_id.values()), errors)
+    if check_paths:
+        _check_module_includes(root, list(by_id.values()), errors)
+    return _topological_sort(by_id, graph_deps, "build", errors), errors
 
-    def _transitive_deps(start: str) -> Set[str]:
-        seen: Set[str] = set()
-        stack = list(by_id[start].all_depends)
-        while stack:
-            cur = stack.pop()
-            if cur in seen or cur not in by_id:
+
+def _check_module_includes(root: pathlib.Path, specs: Sequence[ModuleSpec], errors: List[str]) -> None:
+    """Check direct cross-target includes, including the ones emitted for port injection."""
+    owners: Dict[str, str] = {}
+    include_roots: Dict[str, str] = {}
+    public_headers: Dict[str, List[pathlib.Path]] = {spec.id: [] for spec in specs}
+    public = {inc for spec in specs for inc in spec.includes}
+    private = {inc for spec in specs for inc in spec.private_includes} - public
+    private_headers: Set[str] = set()
+    for spec in specs:
+        for inc in (*spec.includes, *(i for i in spec.private_includes if i in private)):
+            # Sibling targets expanded from a single manifest can opt into a
+            # common private root. It never becomes part of a link interface.
+            owner = spec.manifest_path if inc in private else spec.id
+            for path in sorted((root / inc).rglob("*")):
+                if not path.is_file() or path.suffix not in (".h", ".hpp"):
+                    continue
+                header = path.relative_to(root / inc).as_posix()
+                previous = owners.setdefault(header, owner)
+                if previous != owner:
+                    errors.append(f"{spec.manifest_path}: ambiguous include {header!r} also owned by {previous!r}")
+                include_roots[header] = inc
+                if inc in private:
+                    private_headers.add(header)
+                else:
+                    public_headers[spec.id].append(path)
+
+    ports = discover_port_headers(root)
+    include_re = re.compile(r'^\s*#\s*include\s*["<]([^">]+)[">]', re.M)
+    targets = {s.cmake_target: s.id for s in specs}
+    for spec in specs:
+        visible = {spec.id, *spec.public_depends, *(targets.get(k) for k in spec.public_links)}
+        if spec.is_runtime_module:
+            # Only ark_add_runtime_module exports the base contract implicitly.
+            visible.add("host_base")
+        internal = visible | set(spec.depends) | {targets.get(k) for k in spec.extra_links}
+        unused = private.intersection(spec.private_includes)
+        if spec.link_all_kernel_modules:
+            internal.update(m.id for m in specs if m.kind == "kernel")
+        # A domain's private include root also belongs to the dispatcher. Only
+        # headers used by this domain are checked against its own dependencies.
+        pending = [(path, True) for path in public_headers[spec.id]]
+        pending.extend((root / src, False) for src in spec.sources)
+        seen: Set[Tuple[pathlib.Path, bool]] = set()
+        while pending:
+            path, exported = pending.pop()
+            if (path, exported) in seen or not path.is_file():
                 continue
-            seen.add(cur)
-            stack.extend(by_id[cur].all_depends)
-        return seen
-
-    for mid, spec in sorted(by_id.items()):
-        if spec.requires_ports:
-            reachable = _transitive_deps(mid)
-            for port in spec.requires_ports:
-                prov = port_providers.get(port)
-                if prov is None:
-                    errors.append(f"{spec.manifest_path}: requires_ports entry '{port}' has no provider module")
-                elif prov == mid:
-                    errors.append(f"{spec.manifest_path}: module '{mid}' cannot require its own port '{port}'")
-                elif prov not in reachable:
+            seen.add((path, exported))
+            allowed = visible if exported else internal
+            for header in include_re.findall(path.read_text(encoding="utf-8", errors="ignore")):
+                owner = owners.get(header)
+                inc = include_roots.get(header)
+                if ".." in header.split("/") or "/include/" in header or "\\" in header:
+                    errors.append(f"{path.relative_to(root).as_posix()}: include bypasses declared roots: {header!r}")
+                elif not exported and inc and inc in spec.private_includes:
+                    pending.append((root / inc / header, False))
+                    unused.discard(inc)
+                    private_headers.discard(header)
+                elif inc in private:
+                    errors.append(f"{path.relative_to(root).as_posix()}: private header {header!r} is not visible")
+                elif owner and owner not in allowed:
                     errors.append(
-                        f"{spec.manifest_path}: module '{mid}' requires port '{port}' provided by '{prov}', "
-                        f"which is not reachable via depends/public_depends/order_depends"
+                        f"{path.relative_to(root).as_posix()}: include '{header}' needs a direct "
+                        f"{'public ' if exported else ''}build dependency on '{owner}'"
                     )
-        for port in spec.optional_ports:
-            prov = port_providers.get(port)
-            if prov is None:
-                errors.append(f"{spec.manifest_path}: optional_ports entry '{port}' has no provider module")
-            elif prov == mid:
-                errors.append(f"{spec.manifest_path}: module '{mid}' cannot list its own port '{port}' in optional_ports")
+        for inc in sorted(unused):
+            errors.append(f"{spec.manifest_path}: target {spec.id!r} has an unused private include root {inc!r}")
+        for port in (*spec.requires_ports, *spec.optional_ports):
+            header = ports.get(port)
+            if not header:
+                errors.append(f"{spec.manifest_path}: '{port}' declaration not reachable via depends (missing header)")
+            elif owners.get(header) not in internal:
+                errors.append(
+                    f"{spec.manifest_path}: '{port}' header '{header}' not reachable via depends/public_depends"
+                )
+    for header in sorted(private_headers):
+        errors.append(f"{owners[header]}: unused private header {header!r}")
 
+
+def _startup_order(specs: Sequence[ModuleSpec], errors: List[str]) -> List[ModuleSpec]:
+    """Order consumers after providers. The registry repeats this on the actual registered subset."""
+    modules = {m.id: m for m in specs if m.is_runtime_module}
+    providers: Dict[str, str] = {}
+    for mid, spec in sorted(modules.items()):
+        for port in spec.provides_ports:
+            if port in providers:
+                errors.append(f"{spec.manifest_path}: port '{port}' already provided by module '{providers[port]}'")
+            else:
+                providers[port] = mid
+
+    graph = {mid: set(spec.order_depends) for mid, spec in modules.items()}
+    for mid, spec in sorted(modules.items()):
+        for field in ("requires_ports", "optional_ports"):
+            for port in getattr(spec, field):
+                provider = providers.get(port)
+                if provider is None:
+                    errors.append(f"{spec.manifest_path}: {field} entry '{port}' has no provider module")
+                elif provider == mid:
+                    errors.append(f"{spec.manifest_path}: module '{mid}' cannot consume its own port '{port}'")
+                else:
+                    graph[mid].add(provider)
+        for dep in sorted(graph[mid]):
+            if dep not in modules:
+                continue  # diagnosed by the target existence and layer checks above
+            other = modules[dep]
+            if spec.kind == "kernel" and other.kind == "extension":
+                errors.append(f"{spec.manifest_path}: kernel startup cannot depend on extension '{dep}'")
+            if other.boot_phase > spec.boot_phase:
+                errors.append(
+                    f"{spec.manifest_path}: boot_phase inversion: '{mid}' (boot_phase={spec.boot_phase}) "
+                    f"cannot start after '{dep}' (boot_phase={other.boot_phase})"
+                )
+    return _topological_sort(modules, graph, "startup", errors)
+
+
+def _topological_sort(
+    by_id: Dict[str, ModuleSpec], graph_deps: Dict[str, Set[str]], graph_name: str, errors: List[str]
+) -> List[ModuleSpec]:
     # Deterministic Kahn topological sort across ALL runtime layers (infra -> kernel -> extension -> composition)
     in_degree: Dict[str, int] = {mid: 0 for mid in by_id}
     dependents: Dict[str, List[str]] = {mid: [] for mid in by_id}
@@ -835,11 +948,11 @@ def discover_and_validate_manifests(
         remaining = sorted(mid for mid, deg in in_degree.items() if deg > 0)
         cycle = _find_cycle(graph_deps, remaining)
         if cycle:
-            errors.append("Cycle detected in module.yaml dependency graph: " + " -> ".join(cycle))
+            errors.append(f"Cycle detected in module.yaml {graph_name} graph: " + " -> ".join(cycle))
         else:
-            errors.append("Cycle detected in module.yaml dependency graph involving: " + ", ".join(remaining))
+            errors.append(f"Cycle detected in module.yaml {graph_name} graph involving: " + ", ".join(remaining))
 
-    return ordered, errors
+    return ordered
 
 
 def _find_cycle(graph_deps: Dict[str, Set[str]], nodes: Sequence[str]) -> Optional[List[str]]:
@@ -880,12 +993,13 @@ def _emit_cmake_library_call(spec: ModuleSpec, indent: str = "    ") -> List[str
     lines.append(f"{indent}    ID {spec.id}")
     lines.append(f"{indent}    CMAKE_TARGET {spec.cmake_target}")
     lines.append(f"{indent}    LAYER {spec.layer.upper()}")
-    if len(spec.includes) == 1:
-        lines.append(f"{indent}    INCLUDES {spec.includes[0]}")
-    else:
-        lines.append(f"{indent}    INCLUDES")
-        for inc in spec.includes:
-            lines.append(f"{indent}        {inc}")
+    for field, includes in (("INCLUDES", spec.includes), ("PRIVATE_INCLUDES", spec.private_includes)):
+        if len(includes) == 1:
+            lines.append(f"{indent}    {field} {includes[0]}")
+        elif includes:
+            lines.append(f"{indent}    {field}")
+            for inc in includes:
+                lines.append(f"{indent}        {inc}")
     if spec.private_generated_include:
         lines.append(f"{indent}    PRIVATE_GENERATED_INCLUDE")
     lines.append(f"{indent}    SOURCES")
@@ -945,8 +1059,6 @@ def _emit_cmake_module_call(spec: ModuleSpec, indent: str = "    ") -> List[str]
         lines.append(f"{indent}    PUBLIC_DEPENDS {' '.join(spec.public_depends)}")
     if spec.depends:
         lines.append(f"{indent}    DEPENDS {' '.join(spec.depends)}")
-    if spec.order_depends:
-        lines.append(f"{indent}    ORDER_DEPENDS {' '.join(spec.order_depends)}")
     if spec.public_links:
         lines.append(f"{indent}    PUBLIC_LINKS {' '.join(spec.public_links)}")
     if spec.extra_links:
@@ -1060,7 +1172,6 @@ def render_manifests_hpp(ordered: Sequence[ModuleSpec]) -> str:
         "    std::span<const std::string_view> depends_on;",
         "    std::span<const std::string_view> public_depends;",
         "    std::span<const std::string_view> private_depends;",
-        "    std::span<const std::string_view> order_depends;",
         "    std::span<const std::string_view> required_binding_keys;",
         "    std::span<const std::string_view> declared_capabilities;",
         "    std::span<const std::string_view> provides_ports;",
@@ -1094,10 +1205,9 @@ def render_manifests_hpp(ordered: Sequence[ModuleSpec]) -> str:
             )
             cap_bindings_expr = f"std::span<const CapabilityBindingSpec>{{detail::{arr_name}}}"
         span_exprs[m.id] = {
-            "depends_on": _emit_cpp_sv_array(f"k{p}Deps", m.all_depends, out),
+            "depends_on": _emit_cpp_sv_array(f"k{p}Deps", m.order_depends, out),
             "public_depends": _emit_cpp_sv_array(f"k{p}PublicDeps", m.public_depends, out),
             "private_depends": _emit_cpp_sv_array(f"k{p}PrivateDeps", m.depends, out),
-            "order_depends": _emit_cpp_sv_array(f"k{p}OrderDeps", m.order_depends, out),
             "required_binding_keys": _emit_cpp_sv_array(
                 f"k{p}RequiredBindings", m.required_binding_keys, out
             ),
@@ -1133,7 +1243,6 @@ def render_manifests_hpp(ordered: Sequence[ModuleSpec]) -> str:
         out.append(f"    /* depends_on */ {se['depends_on']},")
         out.append(f"    /* public_depends */ {se['public_depends']},")
         out.append(f"    /* private_depends */ {se['private_depends']},")
-        out.append(f"    /* order_depends */ {se['order_depends']},")
         out.append(f"    /* required_binding_keys */ {se['required_binding_keys']},")
         out.append(f"    /* declared_capabilities */ {se['declared_capabilities']},")
         out.append(f"    /* provides_ports */ {se['provides_ports']},")
@@ -1411,12 +1520,16 @@ def render_all_outputs(
     *,
     strict_port_headers: bool = False,
 ) -> Dict[str, str]:
-    kernels = [m for m in ordered if m.kind == "kernel"]
-    pres = [m for m in ordered if m.kind == "extension" and m.group == "presentation"]
-    play = [m for m in ordered if m.kind == "extension" and m.group == "play"]
+    errors: List[str] = []
+    startup = _startup_order(ordered, errors)
+    if errors:
+        raise ValueError("\n".join(errors))
+    kernels = [m for m in startup if m.kind == "kernel"]
+    pres = [m for m in startup if m.kind == "extension" and m.group == "presentation"]
+    play = [m for m in startup if m.kind == "extension" and m.group == "play"]
     outputs = {
         OUT_CMAKE: render_cmake(ordered),
-        OUT_HPP: render_manifests_hpp(ordered),
+        OUT_HPP: render_manifests_hpp(startup),
         OUT_KERNEL_INC: render_factory_inc(kernels, "kKernelModuleFactories"),
     }
     if pres:
@@ -1424,7 +1537,14 @@ def render_all_outputs(
     if play:
         outputs[OUT_PLAY_INC] = render_factory_inc(play, "kPlayModuleFactories")
     if any(m.is_runtime_module and m.lua_registrars for m in ordered):
-        outputs[OUT_LUA_REGISTRARS_HPP] = render_kernel_lua_registrars_hpp(ordered)
+        outputs[OUT_LUA_REGISTRARS_HPP] = render_kernel_lua_registrars_hpp(startup)
+
+    domains = sorted((m for m in ordered if m.lua_ports), key=lambda m: m.id)
+    for index, m in enumerate(domains):
+        name = m.id.removeprefix("lua_")
+        outputs[f"runtime/lua_projection/generated/{name}_lua_deps.generated.hpp"] = (
+            lua_projection_codegen.render_ports(name, index, m.lua_ports)
+        )
 
     port_headers = discover_port_headers(root)
     for m in ordered:
@@ -1506,6 +1626,16 @@ def verify_cpp_manifest_usage(ordered: Sequence[ModuleSpec], root: pathlib.Path 
         if not re.search(rf"\b{re.escape(m.factory)}\s*\(\s*\)", clean):
             errors.append(f"{rel_cpp}: missing factory definition '{m.factory}()'")
 
+    domains = {m.id.removeprefix("lua_"): (m.lua_ports, m.sources) for m in ordered if m.lua_ports}
+    if domains:
+        errors.extend(lua_projection_codegen.verify_projection_tree(root, domains))
+        ids = {m.id for m in ordered if m.lua_ports}
+        for m in ordered:
+            if m.lua_ports and (ids.intersection(m.build_depends) or "lua_projection" in m.build_depends):
+                errors.append(f"{m.id}: Lua domains cannot link other binding targets")
+            if m.link_all_kernel_modules and m.id != "kernel":
+                errors.append(f"{m.id}: only the final kernel assembly may link all kernel modules")
+
     return errors
 
 
@@ -1555,10 +1685,14 @@ def generate_or_check(root: pathlib.Path = REPO_ROOT, *, check_only: bool = Fals
             f"({len(outputs)} generated artifacts + layer rules + typed ModuleBase bindings verified)",
         )
 
+    changed = 0
     for rel_path, content in outputs.items():
         full = root / rel_path
+        if full.is_file() and full.read_text(encoding="utf-8") == content:
+            continue
         full.parent.mkdir(parents=True, exist_ok=True)
         full.write_text(content, encoding="utf-8", newline="\n")
+        changed += 1
     for stale_rel in (*optional_paths, *stale_deps_headers):
         if stale_rel not in outputs and (root / stale_rel).is_file():
             (root / stale_rel).unlink()
@@ -1569,8 +1703,8 @@ def generate_or_check(root: pathlib.Path = REPO_ROOT, *, check_only: bool = Fals
     n_comp = sum(1 for m in ordered if m.kind == "library" and m.layer == "composition")
     return (
         True,
-        f"Generated {len(outputs)} topology files from {n_infra} infra + {n_kernel} kernel + "
-        f"{n_ext} extension + {n_comp} composition module.yaml manifests.",
+        f"Updated {changed}/{len(outputs)} topology files from {n_infra} infra + {n_kernel} kernel + "
+        f"{n_ext} extension + {n_comp} composition targets.",
     )
 
 
@@ -1635,6 +1769,7 @@ sources:
   - runtime/beta/beta_module.cpp
 depends:
   - alpha
+order_depends: [alpha]
 win32_public_links:
   - ws2_32
 """,
@@ -2219,7 +2354,7 @@ required_in_safe_mode: true
 boot_phase: 0
 includes: [runtime/p0/include]
 sources: [runtime/p0/p0_module.cpp]
-depends: [p1]
+order_depends: [p1]
 """,
             },
             extra_dirs=["runtime/p1/include", "runtime/p0/include"],
@@ -2420,7 +2555,197 @@ sources: [runtime/missing_tier/missing_tier_module.cpp]
         assert any("leaks bindings header" in e for e in errs), errs
         assert any("'domain_tier' must be one of" in e for e in errs), errs
 
-    print("[PASS] gen_module_topology.py --self-test: 13/13 validator & codegen cases passed")
+    def graph_case(tmp: pathlib.Path, declarations: Dict[str, str]) -> Tuple[List[ModuleSpec], List[str]]:
+        write_case(
+            tmp,
+            {
+                f"runtime/{mid}/module.yaml": f"""
+schema_version: 1
+id: {mid}
+kind: kernel
+layer: kernel
+factory: create_{mid}_module
+required_in_safe_mode: false
+includes: [runtime/{mid}/include]
+sources: [runtime/{mid}/{mid}_module.cpp]
+{declaration}
+"""
+                for mid, declaration in declarations.items()
+            },
+            extra_dirs=[f"runtime/{mid}/include" for mid in declarations],
+            extra_files=[f"runtime/{mid}/{mid}_module.cpp" for mid in declarations],
+        )
+        return discover_and_validate_manifests(tmp, known_binding_keys=known_keys)
+
+    # 14. A link can point opposite to a startup constraint. Boot phase applies
+    # only to the latter. An order-only edge must emit no CMake link.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        ordered, errs = graph_case(tmp, {"early": "depends: [late]", "late": "boot_phase: 1\norder_depends: [early]"})
+        assert not errs, errs
+        outs = render_all_outputs(ordered, tmp)
+        assert [m.id for m in ordered] == ["late", "early"]
+        assert outs[OUT_KERNEL_INC].index("&create_early_module") < outs[OUT_KERNEL_INC].index("&create_late_module")
+        assert "ORDER_DEPENDS" not in outs[OUT_CMAKE] and "DEPENDS early" not in outs[OUT_CMAKE]
+        assert "kLateDeps" in outs[OUT_HPP] and "kEarlyDeps" not in outs[OUT_HPP]
+
+    # 15. Optional provider cycles are still use-after-shutdown risks.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        header = tmp / "runtime/provider/include/test_port.hpp"
+        header.parent.mkdir(parents=True)
+        header.write_text('class ITestPort { static constexpr auto kPortName = "ITestPort"; };', encoding="utf-8")
+        _, errs = graph_case(tmp, {
+            "consumer": "depends: [provider]\noptional_ports: [ITestPort]",
+            "provider": "provides_ports: [ITestPort]\norder_depends: [consumer]",
+        })
+        assert len(errs) == 1 and "startup graph: consumer -> provider -> consumer" in errs[0], errs
+
+    # 16. Raw link target aliases must not bypass the generic C bridge boundary.
+    with tempfile.TemporaryDirectory() as td:
+        _, errs = graph_case(pathlib.Path(td), {
+            "c_abi_bridge": "extra_links: [ark_mod_domain]",
+            "domain": "",
+        })
+        assert len(errs) == 1 and "zero domain dependencies" in errs[0], errs
+
+    # 17. A private implementation header still belongs to the infra target.
+    # Check real consumers, ownership, visibility and idempotent generation.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        write_case(
+            tmp,
+            {
+                f"runtime/{mid}/module.yaml": f"""
+schema_version: 1
+id: {mid}
+kind: library
+layer: infra
+cmake_target: ark_{mid}
+includes: [runtime/{mid}/include]
+sources: [runtime/{mid}/main.cpp]
+"""
+                for mid in ("host_base", "client")
+            },
+            extra_dirs=["runtime/client/include", "runtime/client/private/include"],
+            extra_files=["runtime/host_base/main.cpp", "runtime/host_base/include/contract.hpp"],
+        )
+        client = tmp / "runtime/client"
+        (client / "main.cpp").write_text('#include "internal.hpp"\n', encoding="utf-8")
+        with (client / "module.yaml").open("a", encoding="utf-8") as manifest:
+            manifest.write("private_includes: [runtime/client/private/include]\n")
+        (client / "private/include/internal.hpp").write_text('#include "contract.hpp"\n', encoding="utf-8")
+        _, errs = discover_and_validate_manifests(tmp)
+        assert len(errs) == 1 and "direct build dependency on 'host_base'" in errs[0], errs
+        with (client / "module.yaml").open("a", encoding="utf-8") as manifest:
+            manifest.write("depends: [host_base]\n")
+        ok, message = generate_or_check(tmp)
+        assert ok, message
+        before = (tmp / OUT_CMAKE).stat().st_mtime_ns
+        ok, message = generate_or_check(tmp)
+        assert ok and (tmp / OUT_CMAKE).stat().st_mtime_ns == before, message
+        assert "PRIVATE_INCLUDES runtime/client/private/include" in (tmp / OUT_CMAKE).read_text(encoding="utf-8")
+        (client / "include/export.hpp").write_text('#include "internal.hpp"\n', encoding="utf-8")
+        (client / "main.cpp").write_text("// no consumer\n", encoding="utf-8")
+        (tmp / "runtime/host_base/main.cpp").write_text('#include "internal.hpp"\n', encoding="utf-8")
+        _, errs = discover_and_validate_manifests(tmp)
+        assert sum("private header 'internal.hpp' is not visible" in e for e in errs) == 2, errs
+        assert any("unused private include root" in e for e in errs), errs
+        assert any("unused private header" in e for e in errs), errs
+        with (tmp / "runtime/host_base/module.yaml").open("a", encoding="utf-8") as manifest:
+            manifest.write("private_includes: [runtime/client/private/include]\n")
+        _, errs = discover_and_validate_manifests(tmp)
+        assert any("private include root must be owned by this manifest" in e for e in errs), errs
+
+    # 18. Lua targets derive private header roots from their manifest, including
+    # the dependencies of helpers that are actually included by each target.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        write_case(
+            tmp,
+            {
+                "runtime/adapter/module.yaml": """
+schema_version: 1
+id: lua_projection
+kind: library
+layer: composition
+cmake_target: ark_lua_projection
+includes: [runtime/adapter/include]
+sources: [runtime/adapter/main.cpp]
+public_depends: [script_host]
+lua_domains:
+  example:
+    ports: [Example]
+""",
+                "runtime/script_host/module.yaml": """
+schema_version: 1
+id: script_host
+kind: library
+layer: infra
+cmake_target: ark_script_host
+includes: [runtime/script_host/include]
+sources: [runtime/script_host/main.cpp]
+""",
+            },
+            extra_files=["runtime/adapter/main.cpp", "runtime/adapter/include/helper.hpp",
+                         "runtime/script_host/main.cpp", "runtime/script_host/include/environment.hpp"],
+        )
+        ordered, errs = discover_and_validate_manifests(tmp, check_paths=False)
+        assert not errs, errs
+        domain = next(m for m in ordered if m.id == "lua_example")
+        assert not domain.includes and domain.private_includes == ("runtime/adapter/include",)
+        assert "PRIVATE_INCLUDES runtime/adapter/include" in render_cmake(ordered)
+        source = tmp / domain.sources[0]
+        source.parent.mkdir(parents=True)
+        source.write_text('#include "helper.hpp"\n', encoding="utf-8")
+        (tmp / "runtime/adapter/include/helper.hpp").write_text('#include "environment.hpp"\n', encoding="utf-8")
+        _check_module_includes(tmp, ordered, errs)
+        assert not errs, errs
+
+    # 19. An order edge cannot authorize an include. Private links cannot leak
+    # through public headers. A direct, correctly scoped link resolves both.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        declarations = {"provider": "", "consumer": "order_depends: [provider]"}
+        graph_case(tmp, declarations)
+        (tmp / "runtime/provider/include/value.hpp").write_text("#pragma once\n", encoding="utf-8")
+        (tmp / "runtime/consumer/include/export.hpp").write_text('#include "value.hpp"\n', encoding="utf-8")
+        for extra in ("", "\ndepends: [provider]"):
+            _, errs = graph_case(tmp, {**declarations, "consumer": declarations["consumer"] + extra})
+            assert len(errs) == 1 and "direct public build dependency" in errs[0], errs
+        _, errs = graph_case(tmp, {**declarations, "consumer": "public_depends: [provider]"})
+        assert not errs, errs
+
+    # Lua ports must be installed, consumed by the owning target and never
+    # resolved again by executing Lua. Include generated IDL in this check.
+    with tempfile.TemporaryDirectory() as td:
+        tmp = pathlib.Path(td)
+        folder = tmp / "runtime/lua_projection"
+        (folder / "generated").mkdir(parents=True)
+        source = folder / "sample_lua_bind.cpp"
+        source.write_text('#include "generated/sample_lua_deps.generated.hpp"\nbind_sample_ports(reg);')
+        wrapped = folder / "generated/idl_sample_lua_bind.generated.hpp"
+        sample = {"sample": (("IAudioPort",), (source.relative_to(tmp).as_posix(),))}
+        for code, expected in (
+            ("sample_ports(host).audio;", ""),
+            ("sample_ports(host).storage;", "undeclared Lua ports"),
+            ("other_ports(host).audio;", "foreign Lua projections"),
+            ("sample_ports(host).audio; host->service<IAudioPort>();", "cannot resolve services"),
+            ("// sample_ports(host).audio;", "unused Lua ports"),
+        ):
+            wrapped.write_text(code)
+            errs = lua_projection_codegen.verify_projection_tree(tmp, sample)
+            assert (any(expected in e for e in errs) if expected else not errs), errs
+    try:
+        lua_projection_codegen.expand_domains(
+            {"id": "lua_projection", "lua_domains": {"test": {}}, "link_all_kernel_modules": True}
+        )
+    except ValueError as exc:
+        assert "must not link all" in str(exc)
+    else:
+        raise AssertionError("Lua aggregate kernel link accepted")
+
+    print("[PASS] gen_module_topology.py --self-test: 21/21 validator & codegen cases passed")
     return 0
 
 

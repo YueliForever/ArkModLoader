@@ -26,7 +26,5 @@ codegen_dependencies:
   - ark_lua_stdlib_bundle
 public_depends:
   - host_base
-depends:
-  - data
 public_links:
   - lua54

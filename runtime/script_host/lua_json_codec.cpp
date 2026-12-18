@@ -16,7 +16,7 @@ constexpr char kArrayTag[] = "ark.json.array";
 char null_value;
 
 void encode_string(std::string_view value, std::string& out) {
-    json::serialize_string(value, out);
+    core::json::serialize_string(value, out);
 }
 
 bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
@@ -107,7 +107,7 @@ bool encode_value(lua_State* L, int value, std::string& out, unsigned depth) {
 
 } // namespace
 
-void push_json(lua_State* L, const json::JsonVal& value, bool null_as_nil) {
+void push_json(lua_State* L, const core::json::JsonVal& value, bool null_as_nil) {
     if (value.is_bool()) {
         lua_pushboolean(L, std::get<bool>(value.v));
     } else if (value.is_num()) {
@@ -119,7 +119,7 @@ void push_json(lua_State* L, const json::JsonVal& value, bool null_as_nil) {
         }
     } else if (const auto* s = std::get_if<std::string>(&value.v)) {
         lua_pushlstring(L, s->data(), s->size());
-    } else if (const auto* arr = std::get_if<json::JsonArray>(&value.v)) {
+    } else if (const auto* arr = std::get_if<core::json::JsonArray>(&value.v)) {
         lua_createtable(L, static_cast<int>(arr->size()), 0);
         if (!null_as_nil) {
             luaL_getmetatable(L, kArrayTag);
@@ -129,7 +129,7 @@ void push_json(lua_State* L, const json::JsonVal& value, bool null_as_nil) {
             push_json(L, (*arr)[i], null_as_nil);
             lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
         }
-    } else if (const auto* obj = std::get_if<json::JsonObject>(&value.v)) {
+    } else if (const auto* obj = std::get_if<core::json::JsonObject>(&value.v)) {
         lua_createtable(L, 0, static_cast<int>(obj->size()));
         for (const auto& [key, field] : *obj) {
             lua_pushlstring(L, key.data(), key.size());
@@ -143,23 +143,23 @@ void push_json(lua_State* L, const json::JsonVal& value, bool null_as_nil) {
     }
 }
 
-json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
-    if (depth > 16) return json::JsonVal{nullptr};
+core::json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
+    if (depth > 16) return core::json::JsonVal{nullptr};
     const int abs_idx = lua_absindex(L, index);
     switch (lua_type(L, abs_idx)) {
         case LUA_TNIL:
         case LUA_TNONE:
-            return json::JsonVal{nullptr};
+            return core::json::JsonVal{nullptr};
         case LUA_TBOOLEAN:
-            return json::JsonVal{lua_toboolean(L, abs_idx) != 0};
+            return core::json::JsonVal{lua_toboolean(L, abs_idx) != 0};
         case LUA_TNUMBER: {
             const double d = static_cast<double>(lua_tonumber(L, abs_idx));
-            return json::JsonVal{std::isfinite(d) ? d : 0.0};
+            return core::json::JsonVal{std::isfinite(d) ? d : 0.0};
         }
         case LUA_TSTRING: {
             size_t len = 0;
             const char* s = lua_tolstring(L, abs_idx, &len);
-            return json::JsonVal{s ? std::string(s, len) : std::string{}};
+            return core::json::JsonVal{s ? std::string(s, len) : std::string{}};
         }
         case LUA_TTABLE: {
             bool is_seq = true;
@@ -178,16 +178,16 @@ json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
                 lua_pop(L, 1);
             }
             if (is_seq && key_count > 0 && static_cast<size_t>(max_idx) == key_count) {
-                json::JsonArray arr;
+                core::json::JsonArray arr;
                 arr.reserve(key_count);
                 for (lua_Integer i = 1; i <= max_idx; ++i) {
                     lua_rawgeti(L, abs_idx, i);
                     arr.push_back(lua_to_json(L, -1, depth + 1));
                     lua_pop(L, 1);
                 }
-                return json::JsonVal{std::move(arr)};
+                return core::json::JsonVal{std::move(arr)};
             }
-            json::JsonObject obj;
+            core::json::JsonObject obj;
             lua_pushnil(L);
             while (lua_next(L, abs_idx) != 0) {
                 if (lua_type(L, -2) == LUA_TSTRING) {
@@ -201,10 +201,10 @@ json::JsonVal lua_to_json(lua_State* L, int index, int depth) {
                 }
                 lua_pop(L, 1);
             }
-            return json::JsonVal{std::move(obj)};
+            return core::json::JsonVal{std::move(obj)};
         }
         default:
-            return json::JsonVal{nullptr};
+            return core::json::JsonVal{nullptr};
     }
 }
 

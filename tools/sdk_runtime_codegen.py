@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+
+from lua_projection_codegen import field_name as lua_port_field
 from collections import defaultdict
 
 import sdk_extension_codegen
@@ -392,11 +394,12 @@ def _emit_kernel_arg(
     var: str,
     arg_vars: list[str],
     fail_kind: str,
+    domain: str,
 ) -> tuple[list[str], str]:
     """Emit statements preparing kernel arg `var`, returning `(lines, call_expr)`."""
     kind, *params = arg
     if kind == "move":
-        lines, expr = _emit_kernel_arg(params[0], var, arg_vars, fail_kind)
+        lines, expr = _emit_kernel_arg(params[0], var, arg_vars, fail_kind, domain)
         return lines, f"std::move({expr})"
     if kind == "lua_state" and not params:
         return [], "L"
@@ -563,7 +566,7 @@ def _emit_kernel_arg(
         pre: list[str] = []
         for ei, ea in enumerate(extra):
             ev = f"{var}_e{ei}"
-            el, ee = _emit_kernel_arg(ea, ev, arg_vars, fail_kind)
+            el, ee = _emit_kernel_arg(ea, ev, arg_vars, fail_kind, domain)
             pre.extend(el)
             extra_exprs.append(ee)
         tail = (", " + ", ".join(extra_exprs)) if extra_exprs else ""
@@ -582,7 +585,7 @@ def _emit_kernel_arg(
         pre: list[str] = []
         for ei, ea in enumerate(extra):
             ev = f"{var}_e{ei}"
-            el, ee = _emit_kernel_arg(ea, ev, arg_vars, fail_kind)
+            el, ee = _emit_kernel_arg(ea, ev, arg_vars, fail_kind, domain)
             pre.extend(el)
             extra_exprs.append(ee)
         tail = (", " + ", ".join(extra_exprs)) if extra_exprs else ""
@@ -606,7 +609,7 @@ def _emit_kernel_arg(
         sub_exprs = []
         for si, sa in enumerate(sub_args):
             sv = f"{var}_p{si}"
-            sl, se = _emit_kernel_arg(sa, sv, arg_vars, fail_kind)
+            sl, se = _emit_kernel_arg(sa, sv, arg_vars, fail_kind, domain)
             lines.extend(sl)
             sub_exprs.append(se)
         lines.append(f"const auto {var} = {fn_name}({', '.join(sub_exprs)});")
@@ -692,10 +695,10 @@ def _emit_kernel_arg(
                 w_var = f"{p_name}_h_"
                 owner_expr = "nullptr"
                 if len(p_push) >= 4:
-                    owner_expr = f"(host->service<{p_push[2]}>() ? host->service<{p_push[2]}>()->{p_push[3]}() : nullptr)"
+                    owner_expr = f"({domain}_ports(host).{lua_port_field(p_push[2])} ? {domain}_ports(host).{lua_port_field(p_push[2])}->{p_push[3]}() : nullptr)"
                 pre_stmts.append(
-                    f"const ArkNodeHandle {w_var} = ({p_name} && host->service<{p_push[1]}>()) "
-                    f"? host->service<{p_push[1]}>()->wrap_borrowed_node({p_name}, {owner_expr}) : 0;"
+                    f"const ArkNodeHandle {w_var} = ({p_name} && {domain}_ports(host).{lua_port_field(p_push[1])}) "
+                    f"? {domain}_ports(host).{lua_port_field(p_push[1])}->wrap_borrowed_node({p_name}, {owner_expr}) : 0;"
                 )
                 push_stmts.append(f"lua_pushinteger(vm_, static_cast<lua_Integer>({w_var}));")
             else:
@@ -1262,7 +1265,8 @@ def lua_result(binding: dict, kind: str, fields: list, call: str) -> list[str]:
     return [*lines, *push_result(kind, value)]
 
 
-def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | None = None) -> list[str]:
+def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | None = None,
+                *, domain: str = "binding") -> list[str]:
     allowed = {
         "service", "host_method", "function", "method", "args", "before_service", "result", "missing",
         "fields", "element", "error_encoding", "pusher", "encoder", "missing_arg", "missing_value",
@@ -1332,7 +1336,7 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
     for index in read_order:
         a = args[index - 1]
         v = arguments[index - 1]
-        stmts, cexpr = _emit_kernel_arg(a, v, arguments, kind)
+        stmts, cexpr = _emit_kernel_arg(a, v, arguments, kind, domain)
         read_blocks.append(stmts)
         if a[0] == "checked_i32":
             checked.append(v)
@@ -1375,10 +1379,10 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         if not early_host:
             lines.append("    auto* host = lua_bind::get_host(L);")
         if service:
-            lines.append(f"    auto* service = host ? host->service<{service}>() : nullptr;")
+            lines.append(f"    auto* service = {domain}_ports(host).{lua_port_field(service)};")
         guard_cond = "!service" if service else "!host"
         if flag_guard:
-            guard_cond = f"!host || !host->flag({cpp_string(flag_guard)}) || {guard_cond}"
+            guard_cond = f"!{domain}_flag(host, {cpp_string(flag_guard)}) || {guard_cond}"
         if opt_scene := binding.get("optional_scene_arg"):
             guard_cond = f"{guard_cond} || (!lua_isnoneornil(L, {opt_scene}) && lua_bind::check_handle(L, {opt_scene}) != service->scene_handle())"
         lines.append(f"    if ({guard_cond}) {{")
@@ -1491,13 +1495,6 @@ def render_modbus_table(c_api: dict, table: dict, prefix: str) -> str:
     methods = [method["name"] for method in table["methods"]]
     params = ",\n".join(f"    decltype({name}::{method}) {method}" for method in methods)
     values = ",\n".join(f"        .{method} = {method}" for method in methods)
-    unexport = ""
-    if table.get("runtime_unexport", True):
-        unexport = f"""
-inline void unexport_api(core::ModBus& bus, const {name}&) {{
-    (void)bus.unexport_native_api({prefix}_MOD_ID, {prefix}_NAME);
-}}
-"""
     return f"""{MARKER}
 #pragma once
 
@@ -1519,7 +1516,11 @@ inline bool export_api(core::ModBus& bus, const {name}& table) {{
     return bus.export_native_api({prefix}_MOD_ID, {prefix}_NAME,
                                  {prefix}_VERSION, &table, sizeof(table));
 }}
-{unexport}
+
+inline void unexport_api(core::ModBus& bus, const {name}& table) {{
+    (void)bus.unexport_native_api({prefix}_MOD_ID, {prefix}_NAME, {{}}, &table);
+}}
+
 
 }} // namespace ark::runtime::idl
 """
@@ -1889,13 +1890,42 @@ def render_runtime(modules: list[dict], root: pathlib.Path) -> tuple[dict[pathli
                         elif callback not in kernel_custom_callbacks[source]:
                             kernel_custom_callbacks[source].append(callback)
                     lua_groups[source].append(lua_registration(binding, ns, functions, mod.get("stability", "stable")))
+    # A value codec shared by projections does not own namespace registration.
+    for source in sorted(encoders_by_source.keys() | decoders_by_source.keys()):
+        if source.startswith("runtime/"):
+            lua_groups.setdefault(source, [])
+    shared_includes: dict[str, list[str]] = defaultdict(list)
+    for source in lua_groups:
+        for enc in encoders_by_source.get(source, []):
+            if "shared_with" not in enc:
+                continue
+            users = enc["shared_with"]
+            if (not isinstance(users, list) or not users
+                    or any(not isinstance(u, str) or u not in lua_groups or
+                           pathlib.Path(u).parent != pathlib.Path(source).parent for u in users)
+                    or len(set(users + [source])) != len(users) + 1):
+                errors.append(f"{source}: invalid shared codec consumers for {enc.get('name')!r}")
+                continue
+            try:
+                code = render_kernel_encoder(enc)
+            except (KeyError, TypeError, ValueError) as exc:
+                errors.append(f"{source}: invalid shared encoder {enc.get('name')!r}: {exc}")
+                continue
+            path = lua_generated_path(source).with_name(f"idl_{enc['name']}.generated.hpp")
+            if path in outputs:
+                errors.append(f"{source}: duplicate shared encoder {enc['name']!r}")
+                continue
+            outputs[path] = "\n".join([MARKER, f"// Source: {source}", "#pragma once", "", *code])
+            for user in [source, *users]:
+                shared_includes[user].append(f'#include "{path.name}"')
     for source, groups in lua_groups.items():
         path = lua_generated_path(source)
         if path in outputs:
             errors.append(f"Duplicate generated output for {source}: {path}")
             continue
         header_parts: list[str] = [MARKER, f"// Source: {source}", ""]
-        encs = encoders_by_source.get(source, [])
+        header_parts.extend(shared_includes[source])
+        encs = [e for e in encoders_by_source.get(source, []) if "shared_with" not in e]
         decs = decoders_by_source.get(source, [])
         if encs or decs:
             for cb in kernel_custom_callbacks.get(source, []):
@@ -1925,7 +1955,8 @@ def render_runtime(modules: list[dict], root: pathlib.Path) -> tuple[dict[pathli
         wrappers: list[str] = []
         for callback, binding in lua_wrappers[source].items():
             try:
-                wrappers.extend(lua_wrapper(callback, binding, lua_event_slots))
+                domain = source.rsplit("/", 1)[-1].removesuffix("_lua_bind.cpp")
+                wrappers.extend(lua_wrapper(callback, binding, lua_event_slots, domain=domain))
             except (KeyError, TypeError, ValueError) as exc:
                 errors.append(f"{source}: invalid binding for {callback}: {exc}")
         outputs[path] = "\n".join([

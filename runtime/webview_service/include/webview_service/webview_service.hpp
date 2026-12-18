@@ -189,6 +189,8 @@ private:
     WebViewBackend backend_{};
     std::unordered_map<uint64_t, std::shared_ptr<ViewInstance>> views_;
 
+    core::ModBus* mod_bus_ = nullptr;
+    ArkWebViewAPI c_api_{};
     CallbackSlot::Guard callback_registration_;
     core::ServiceInstanceSlot<WebViewService, ArkWebViewAPI>::Guard capi_registration_;
 };

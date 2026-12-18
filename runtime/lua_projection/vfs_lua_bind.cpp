@@ -15,6 +15,8 @@
 #include <string>
 #include <string_view>
 
+#include "generated/vfs_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using lua_bind::get_host;
@@ -23,8 +25,8 @@ using lua_bind::arg_sv;
 
 static std::optional<std::string> resolve_host_path_lua(LuaScriptHost* host, const char* vpath) {
     if (!host || !vpath || vpath[0] == '\0') return std::nullopt;
-    if (auto* vfs_hook = host->service<VfsHookService>()) return vfs_hook->resolve_host_path(vpath);
-    if (auto* vfs = host->service<core::VirtualFileSystem>()) {
+    if (auto* vfs_hook = vfs_ports(host).vfs_hook_service) return vfs_hook->resolve_host_path(vpath);
+    if (auto* vfs = vfs_ports(host).virtual_file_system) {
         if (auto r = vfs->resolve(vpath)) return r->host_path;
     }
     return std::nullopt;
@@ -108,7 +110,7 @@ int lua_vfs_find_song_asset(lua_State* L) {
     const auto song = arg_sv(L, 1);
     const auto filename = arg_sv(L, 2);
     auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* vfs = vfs_ports(host).virtual_file_system;
     if (!vfs || !is_valid_custom_song_id(song) || !safe_import_path(filename)) {
         return failed(L, "Invalid song asset path");
     }
@@ -133,7 +135,7 @@ int lua_vfs_read_song_text(lua_State* L) {
 int lua_vfs_exists(lua_State* L) {
     const auto raw_path = arg_sv(L, 1);
     auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* vfs = vfs_ports(host).virtual_file_system;
     if (!vfs || raw_path.empty()) {
         lua_pushboolean(L, 0);
         return 1;
@@ -147,7 +149,7 @@ int lua_vfs_exists(lua_State* L) {
         lua_pushboolean(L, 1);
         return 1;
     }
-    auto* vfs_hook = host->service<VfsHookService>();
+    auto* vfs_hook = vfs_ports(host).vfs_hook_service;
     if (vfs_hook) {
         if (vfs_hook->is_file_exist(*canon)) {
             lua_pushboolean(L, 1);
@@ -166,7 +168,7 @@ int lua_vfs_exists(lua_State* L) {
 int lua_vfs_describe_asset(lua_State* L) {
     const auto raw_path = arg_sv(L, 1);
     auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* vfs = vfs_ports(host).virtual_file_system;
     if (!vfs) return failed(L, "VFS service unavailable");
     if (raw_path.empty()) return failed(L, "virtual_path is required");
 
@@ -176,7 +178,7 @@ int lua_vfs_describe_asset(lua_State* L) {
     if (desc.virtual_path.empty()) return failed(L, "Invalid virtual asset path");
 
     if (!desc.exists) {
-        auto* vfs_hook = host->service<VfsHookService>();
+        auto* vfs_hook = vfs_ports(host).vfs_hook_service;
         bool native_ready = false;
         if (vfs_hook) {
             native_ready = vfs_hook->has_native_file_utils();
@@ -204,9 +206,9 @@ int lua_vfs_describe_asset(lua_State* L) {
                       desc.source == core::VfsAssetSource::Missing ||
                       desc.source == core::VfsAssetSource::ApkOrBase;
     if (!authorized && !desc.host_path.empty()) {
-        if (auto* pb = host->service<PlatformBridgeService>()) {
+        if (auto* pb = vfs_ports(host).platform_bridge_service) {
             const std::string mod_root =
-                host->service<IModStoragePort>() ? host->service<IModStoragePort>()->mod_files_root(caller) : "";
+                vfs_ports(host).mod_storage ? vfs_ports(host).mod_storage->mod_files_root(caller) : "";
             authorized = pb->is_confined_import_path(caller, desc.host_path, mod_root, true, false);
         }
     }
@@ -270,7 +272,7 @@ int lua_vfs_describe_asset(lua_State* L) {
 
 int lua_vfs_invalidate_scope(lua_State* L) {
     auto* host = get_host(L);
-    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    auto* vfs = vfs_ports(host).virtual_file_system;
     if (!vfs) return failed(L, "VFS service unavailable");
 
     std::string scope;
@@ -304,7 +306,7 @@ int lua_vfs_invalidate_scope(lua_State* L) {
     const size_t removed = vfs->invalidate_scope(caller, scope, unmount, clear_rewrites);
     bool path_purged = false;
     if (purge_path_cache) {
-        if (auto* vfs_hook = host->service<VfsHookService>()) {
+        if (auto* vfs_hook = vfs_ports(host).vfs_hook_service) {
             path_purged = vfs_hook->purge_game_path_cache();
         } else {
             vfs->invalidate_caches();
@@ -313,7 +315,7 @@ int lua_vfs_invalidate_scope(lua_State* L) {
     }
     bool tex_purged = false;
     if (purge_textures) {
-        if (auto* scenes = host->service<ISceneLifecyclePort>()) {
+        if (auto* scenes = vfs_ports(host).scene_lifecycle) {
             tex_purged = scenes->purge_texture_cache();
         }
     }
@@ -338,8 +340,14 @@ int lua_vfs_invalidate_scope(lua_State* L) {
 
 namespace lua_bind {
 
-void register_vfs(ILuaBindingRegistrar& reg)         { idl_register_vfs(reg); }
-void register_song_assets(ILuaBindingRegistrar& reg) { idl_register_song_assets(reg); }
+void register_vfs(ILuaBindingRegistrar& reg)         {
+    bind_vfs_ports(reg);
+    idl_register_vfs(reg);
+}
+void register_song_assets(ILuaBindingRegistrar& reg) {
+    bind_vfs_ports(reg);
+    idl_register_song_assets(reg);
+}
 
 } // namespace lua_bind
 

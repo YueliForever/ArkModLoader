@@ -12,8 +12,6 @@ includes:
 sources:
   - runtime/gameplay_service/gameplay_telemetry.cpp
   - runtime/gameplay_service/telemetry_module.cpp
-depends:
-  - ui_bridge
 order_depends:
   - director_tick
 public_links:

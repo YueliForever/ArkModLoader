@@ -58,7 +58,7 @@ int lua_manager_disable_recent_mod(lua_State* L);
 
 static int lua_manager_list_mods(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_newtable(L);
         return 1;
@@ -136,7 +136,7 @@ static int lua_manager_set_enabled(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = lua_toboolean(L, 2) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         return 1;
@@ -153,7 +153,7 @@ static int lua_manager_set_enabled(lua_State* L) {
 
 static int lua_manager_reload_all(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -166,7 +166,7 @@ static int lua_manager_reload_all(lua_State* L) {
 static int lua_manager_reload_mod(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -213,7 +213,7 @@ static int lua_manager_vm_memory_bytes(lua_State* L) {
 static int lua_manager_import_mod(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "Manager unavailable");
@@ -233,7 +233,7 @@ static int lua_manager_import_archive(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = luaL_optstring(L, 2, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(0));
         lua_pushliteral(L, "Manager unavailable");
@@ -255,7 +255,7 @@ static int lua_manager_import_archive(lua_State* L) {
 
 static int lua_manager_import_pending(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushinteger(L, 0);
         lua_pushliteral(L, "Manager unavailable");
@@ -271,7 +271,7 @@ static int lua_manager_import_pending(lua_State* L) {
 static int lua_manager_delete_mod(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "Manager unavailable");
@@ -289,7 +289,7 @@ static int lua_manager_delete_mod(lua_State* L) {
 
 static int lua_manager_in_safe_mode(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -300,7 +300,7 @@ static int lua_manager_in_safe_mode(lua_State* L) {
 
 static int lua_manager_exit_safe_mode(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushnil(L);
         return 1;
@@ -313,7 +313,7 @@ static int lua_manager_exit_safe_mode(lua_State* L) {
 static int lua_manager_clear_quarantine(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<CrashGuard>() : nullptr;
+    auto* service = manager_ports(host).crash_guard;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -324,7 +324,7 @@ static int lua_manager_clear_quarantine(lua_State* L) {
 
 static int lua_manager_get_mods_dir(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -336,7 +336,7 @@ static int lua_manager_get_mods_dir(lua_State* L) {
 
 static int lua_manager_get_import_dir(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushstring(L, "");
         return 1;
@@ -348,7 +348,7 @@ static int lua_manager_get_import_dir(lua_State* L) {
 
 static int lua_manager_mark_boot_stable(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<CrashGuard>() : nullptr;
+    auto* service = manager_ports(host).crash_guard;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -363,7 +363,7 @@ static int lua_manager_grant_permissions(lua_State* L) {
     const auto arg2 = static_cast<uint32_t>(luaL_optinteger(L, 2, 0xFFFFFFFFu));
     const auto arg3 = lua_isnoneornil(L, 3) ? true : (lua_toboolean(L, 3) != 0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "Manager unavailable");
@@ -388,7 +388,7 @@ static int lua_manager_revoke_permissions(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = lua_isnoneornil(L, 2) ? true : (lua_toboolean(L, 2) != 0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "Manager unavailable");
@@ -412,7 +412,7 @@ static int lua_manager_revoke_permissions(lua_State* L) {
 static int lua_manager_get_granted_permissions(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushinteger(L, static_cast<lua_Integer>(ARK_CAP_NONE));
         return 1;
@@ -434,7 +434,7 @@ static int lua_manager_reset_mod_metrics(lua_State* L) {
 
 static int lua_manager_crash_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<CrashGuard>() : nullptr;
+    auto* service = manager_ports(host).crash_guard;
     if (!service) {
         const auto value = decltype(service->status()){};
         lua_createtable(L, 0, 9);
@@ -483,7 +483,7 @@ static int lua_manager_crash_status(lua_State* L) {
 
 static int lua_manager_server_info(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 3);
         lua_pushboolean(L, static_cast<bool>(true));
@@ -509,7 +509,7 @@ static int lua_manager_verify_amod(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     const auto arg2 = lua_isnoneornil(L, 2) ? false : (lua_toboolean(L, 2) != 0);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -581,7 +581,7 @@ static int lua_manager_install_profile(lua_State* L) {
     const auto arg3 = luaL_optstring(L, 3, "");
     const auto arg4 = luaL_optstring(L, 4, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -620,7 +620,7 @@ static int lua_manager_install_profile(lua_State* L) {
 static int lua_manager_export_backup(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -661,7 +661,7 @@ static int lua_manager_export_backup(lua_State* L) {
 static int lua_manager_restore_backup(lua_State* L) {
     const auto arg1 = luaL_checkstring(L, 1);
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -700,7 +700,7 @@ static int lua_manager_restore_backup(lua_State* L) {
 static int lua_manager_export_logs(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, static_cast<bool>(false));
@@ -735,7 +735,7 @@ static int lua_manager_export_logs(lua_State* L) {
 static int lua_manager_schedule_safe_mode(lua_State* L) {
     const auto arg1 = luaL_optstring(L, 1, "Scheduled via ark.mod_manager");
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<CrashGuard>() : nullptr;
+    auto* service = manager_ports(host).crash_guard;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -751,7 +751,7 @@ static int lua_manager_schedule_safe_mode(lua_State* L) {
 
 static int lua_manager_allow_unbundled_native_extensions(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
@@ -768,7 +768,7 @@ static int lua_manager_allow_unbundled_native_extensions(lua_State* L) {
 static int lua_manager_set_allow_unbundled_native_extensions(lua_State* L) {
     const auto arg1 = lua_toboolean(L, 1) != 0;
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_pushboolean(L, false);
         lua_pushstring(L, "Manager unavailable");
@@ -791,7 +791,7 @@ static int lua_manager_set_allow_unbundled_native_extensions(lua_State* L) {
 
 static int lua_manager_platform_security_status(lua_State* L) {
     auto* host = lua_bind::get_host(L);
-    auto* service = host ? host->service<HotReloadManager>() : nullptr;
+    auto* service = manager_ports(host).hot_reload_manager;
     if (!service) {
         lua_createtable(L, 0, 8);
         lua_pushstring(L, "unknown");

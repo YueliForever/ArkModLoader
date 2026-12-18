@@ -1,4 +1,8 @@
-#include "lua_projection/parser_lua_helpers.hpp"
+#include "chart_pipeline/chart_compilation_service.hpp"
+#include "chart_service/live_catalog_service.hpp"
+#include "host/registry_port.hpp"
+#include "song_select_service/song_select_port.hpp"
+#include "parser_lua_helpers.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
 #include <algorithm>
@@ -6,15 +10,51 @@
 #include <string_view>
 #include <vector>
 
+#include "generated/parser_lua_deps.generated.hpp"
+
 namespace ark::runtime {
 
 using namespace parser_lua_detail;
+
+inline ParserRuntimeCapabilities collect_runtime_capabilities(LuaScriptHost* host) {
+    ParserRuntimeCapabilities caps;
+    if (!host) return caps;
+    if (auto* live = parser_ports(host).live_catalog_service) {
+        const auto st = live->status();
+        caps.live_catalog_hooks = st.hooks_installed;
+        if (st.hooks_installed) caps.provided_capabilities.insert("live_catalog.native");
+        caps.provided_capabilities.insert("live_catalog.host");
+    }
+    if (parser_ports(host).song_select) {
+        caps.song_select_available = true;
+        caps.provided_capabilities.insert("song_select");
+    }
+    if (auto* cp = parser_ports(host).chart_compilation_service) {
+        const auto st = cp->status();
+        caps.chart_pipeline_installed = st.installed;
+        caps.chart_aff_parse_hooked = st.aff_parse_hooked;
+        caps.chart_ast_parse_hooked = st.ast_parse_hooked;
+        caps.chart_logic_hooked = st.logic_stage_hooked;
+        caps.chart_render_hooked = st.render_stage_hooked;
+        if (st.installed) caps.provided_capabilities.insert("chart_pipeline.native");
+        if (st.logic_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.logic");
+        if (st.render_stage_hooked) caps.provided_capabilities.insert("chart_pipeline.render");
+    }
+    if (auto* reg = parser_ports(host).registry) {
+        const auto hp = reg->host_profile();
+        for (const auto& cs : hp.capability_statuses) {
+            if (cs.active) caps.provided_capabilities.insert(cs.capability);
+        }
+    }
+    return caps;
+}
+
 
 namespace {
 
 ParserExtensionService* get_parser_service(lua_State* L) {
     auto* host = get_host(L);
-    return host ? host->service<ParserExtensionService>() : nullptr;
+    return parser_ports(host).parser_extension_service;
 }
 
 std::string effective_owner(lua_State* L) {
@@ -1074,6 +1114,7 @@ int lua_parser_get_diagnostics(lua_State* L) {
 namespace lua_bind {
 
 void register_parser(ILuaBindingRegistrar& reg) {
+    bind_parser_ports(reg);
     idl_register_parser(reg);
 }
 

@@ -703,6 +703,7 @@ lua:
           - [string, error, error]
       - name: encode_note_hitbox
         source: runtime/lua_projection/gameplay_lua_bind.cpp
+        shared_with: [runtime/lua_projection/note_pipeline_lua_bind.cpp]
         cpp_type: NoteHitbox
         fields:
           - - enum_str
