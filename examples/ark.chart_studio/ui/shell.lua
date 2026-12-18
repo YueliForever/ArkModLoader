@@ -148,7 +148,7 @@ function M.close_custom_scene(keep_passthrough)
     end
 end
 
-function M.on_frame(dt)
+function M.on_frame(dt, skip_web_job)
     audio_preview.tick(dt)
     if state.runtime.toast_text ~= "" and (tonumber(state.runtime.toast_until) or 0) > 0
         and utils.now_ms() >= tonumber(state.runtime.toast_until) then
@@ -157,7 +157,7 @@ function M.on_frame(dt)
     end
     if not state.runtime.studio_open then return end
     if web_shell.is_open() then
-        web_shell.on_frame(dt)
+        web_shell.on_frame(dt, skip_web_job)
         return
     end
     -- Reconcile stale studio_open state if the WebView closed outside M.unmount (prevents lost MainMenu takeover)

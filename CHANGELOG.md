@@ -6,6 +6,13 @@
 
 ---
 
+## [3.2.1-beta] — 2026-12-18
+
+- **星曜曲库 v1.5.0** 改进批量导入、背景与封面资源处理、曲目列表修复和大文件读取，保留对 3.2.0-beta 的兼容路径。
+- **自制谱成绩** 增加离线成绩隔离状态查询和本地历史迁移接口，区分自制谱记录与官方成绩。
+- **Lua SDK** 新增 `ark.json.decode_lenient`、`ark.vfs.exists`、`ark.catalog.get_score_isolation_status` 和 `ark.history.migrate_custom_st3_to_offline`，共 49 个命名空间、850 个函数。
+- **运行时** 调整交互脚本预算与字符串查找计费，改进 Android 音频恢复和双端平台文件处理。
+
 ## [3.2.0-beta] — 2026-12-15
 
 ### 内核原生离线 WebView UI 子系统（Android / iOS）

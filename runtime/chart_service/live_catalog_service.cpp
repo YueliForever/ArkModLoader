@@ -100,6 +100,11 @@ void LiveCatalogService::on_song_select_exit(void* scene) {
     selected_pack_ = nullptr;
 }
 
+void* LiveCatalogService::active_song_select_scene() const {
+    std::lock_guard lock(view_mutex_);
+    return active_song_select_scene_;
+}
+
 bool LiveCatalogService::run_on_gl_thread(std::function<bool(std::string*)> fn, std::string* out_error) {
     auto* mt = main_thread_.load(std::memory_order_acquire);
     if (!mt) {

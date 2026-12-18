@@ -25,9 +25,11 @@
 #include "audio_service/fmod_audio_service.hpp"
 #include "chart_service/catalog_service.hpp"
 #include "chart_service/live_catalog_service.hpp"
+#include "data/zip_archive.hpp"
 #include "game/views.hpp"
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_timing_service.hpp"
+#include "history_service/history_service.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "i18n_theme_service/i18n_theme_service.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
@@ -2211,7 +2213,1256 @@ void test_security_audit_regressions() {
     }
 }
 
+void test_phase1_runtime_vfs_exists_lenient_json_side_and_zip() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    const fs::path tmp = make_temp_dir("phase1_runtime");
+    const fs::path store_root = tmp / "store";
+    const fs::path stage_root = tmp / "stage";
+    const fs::path storage_root = tmp / "mod_storage";
+    const fs::path big_dir = stage_root / "pick_big";
+    fs::create_directories(store_root);
+    fs::create_directories(storage_root);
+    fs::create_directories(big_dir);
+
+    VirtualFileSystem vfs;
+    vfs.set_apk_asset_lister([](std::string_view prefix, bool /*recursive*/,
+                                const std::function<bool(std::string_view)>& emit) {
+        static const char* kAssets[] = {
+            "img/bg/1080/native_sky.jpg",
+            "img/bg/base_light.jpg",
+        };
+        for (const char* a : kAssets) {
+            std::string_view sv(a);
+            if (prefix.empty() || sv.starts_with(prefix)) {
+                if (!emit(sv)) break;
+            }
+        }
+    });
+
+    CatalogService catalog;
+    catalog.set_asset_reader([](std::string_view p) -> std::optional<std::string> {
+        if (p == "songs/packlist") return R"({"packs":[{"id":"base","section":"arcaea","name_localized":{"en":"Arcaea"}}]})";
+        if (p == "songs/songlist") return R"({"songs":[]})";
+        return std::nullopt;
+    });
+    ARK_CHECK(catalog.reload());
+
+    OnlineSyncIsolator isolator;
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
+    PlatformBridgeService bridge(store_root.generic_string(), stage_root.generic_string(), nullptr, &dispatcher);
+    ModStorageService storage(storage_root.generic_string());
+
+    // Create a >2.1 MiB songlist file to verify read_import_text 16 MiB cap for songlist
+    {
+        std::string huge = "{\"songs\":[";
+        for (int i = 0; i < 5500; ++i) {
+            if (i > 0) huge += ",";
+            huge += "{\"id\":\"s" + std::to_string(i) + "\",\"artist\":\"Composer_" + std::to_string(i) +
+                    "\",\"title_localized\":{\"en\":\"Long Track Title Padding For Two Megabyte Boundary Test " +
+                    std::to_string(i) + "\",\"ja\":\"テスト曲タイトルパディング" + std::to_string(i) +
+                    "\"},\"bpm\":\"180\",\"bpm_base\":180,\"side\":4,\"bg\":\"base_light\",\"difficulties\":["
+                    "{\"ratingClass\":0,\"rating\":3,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"},"
+                    "{\"ratingClass\":1,\"rating\":6,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"},"
+                    "{\"ratingClass\":2,\"rating\":9,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"}]}";
+        }
+        huge += "]}";
+        ARK_CHECK(huge.size() > 2u * 1024u * 1024u);
+        write_text_file(big_dir / "songlist", huge);
+    }
+
+    // Create a custom song with side = 4 (Konzetsu) + custom background to verify side preservation & resolve_bg_path
+    const fs::path song_dir = big_dir / "konzetsu_song";
+    write_text_file(song_dir / "2.aff", "AudioOffset:0\n-\ntiming(0,180.00,4.00);\n(1000,1);\n");
+    write_text_file(song_dir / "base.ogg", "OggS_mock");
+    write_text_file(song_dir / "base.jpg", "jpg_mock");
+    write_text_file(song_dir / "bg.png", "png_mock");
+
+    // Create a small ZIP archive to verify optional opts.max_entries argument on extract_zip_secure
+    const fs::path zip_path = stage_root / "pick_z.zip";
+    const fs::path zip_src = tmp / "zip_src";
+    write_text_file(zip_src / "a.txt", "hello");
+    write_text_file(zip_src / "b.txt", "world");
+    std::vector<ZipWriteEntry> zentries;
+    SecureZipWriter::collect_directory_entries(zip_src, "", zentries);
+    ARK_CHECK(SecureZipWriter::create_from_entries(zip_path.generic_string(), zentries).ok);
+
+    TestLuaBindings sb;
+    sb.vfs = &vfs;
+    sb.catalog = &catalog;
+    sb.live_catalog = &live;
+    sb.isolator = &isolator;
+    sb.platform_bridge = &bridge;
+    sb.storage = &storage;
+    TestLuaHost lua(std::move(sb));
+    lua.set_mod_capabilities("test.phase1",
+        ARK_CAP_VFS_OVERLAY | ARK_CAP_FILE_IMPORT | ARK_CAP_PLATFORM_UI | ARK_CAP_CUSTOM_CHART);
+
+    const std::string script =
+        "local big_dir = [[" + big_dir.generic_string() + "]]\n"
+        "local song_dir = [[" + song_dir.generic_string() + "]]\n"
+        "local zip_path = [[" + zip_path.generic_string() + "]]\n"
+        "local out_tight = [[" + (stage_root / "out_tight").generic_string() + "]]\n"
+        "local out_ok = [[" + (stage_root / "out_ok").generic_string() + "]]\n"
+        "-- 1. ark.vfs.exists\n"
+        "assert(ark.vfs.exists('img/bg/1080/native_sky.jpg') == true)\n"
+        "assert(ark.vfs.exists('img/bg/1080/missing_sky.jpg') == false)\n"
+        "-- 2. ark.json.decode_lenient: BOM, comments, trailing commas, strings with // & ,}\n"
+        "local messy = '\\239\\187\\191// header\\n{\"url\":\"https://a.b/,}\", /* mid */ \"arr\":[1,2,],}'\n"
+        "local v, info = ark.json.decode_lenient(messy)\n"
+        "assert(v and v.url == 'https://a.b/,}' and #v.arr == 2 and info.mode == 'cleaned')\n"
+        "-- 3. ark.json.decode_lenient: salvage broken aggregated songlist\n"
+        "local broken = '{\"songs\":[{\"id\":\"ok1\",\"side\":4}, {\"id\":\"bad\", BROKEN}, {\"id\":\"ok2\",\"side\":1}]}'\n"
+        "local sv, sinfo = ark.json.decode_lenient(broken)\n"
+        "assert(sv and type(sv.songs) == 'table' and #sv.songs == 2)\n"
+        "assert(sv.songs[1].id == 'ok1' and sv.songs[2].id == 'ok2')\n"
+        "assert(sinfo.mode == 'salvaged' and sinfo.salvaged_count == 2 and sinfo.skipped_count == 1)\n"
+        "-- 4. read_import_text supports >2 MiB songlist\n"
+        "local huge_txt, herr = ark.platform.read_import_text(big_dir, 'songlist')\n"
+        "assert(type(huge_txt) == 'string' and #huge_txt > 2097152, tostring(herr))\n"
+        "local huge_doc = ark.json.decode(huge_txt)\n"
+        "assert(huge_doc and #huge_doc.songs == 5500 and huge_doc.songs[1].side == 4)\n"
+        "-- 5. live_catalog_json preserves side = 4 (Konzetsu) & resolve_bg_path reflects custombg_\n"
+        "assert(ark.catalog.hot_register_pack({\n"
+        "  pack_id = 'pk_kon', pack_json = '{\"id\":\"pk_kon\",\"section\":\"arcaea\",\"name_localized\":{\"en\":\"Kon\"}}'\n"
+        "}))\n"
+        "assert(ark.catalog.hot_register_song({\n"
+        "  song_id = 'konzetsu_song', pack_id = 'pk_kon', directory = song_dir, revision = 'rev42',\n"
+        "  aff_filename = '2.aff', audio_filename = 'base.ogg', jacket_filename = 'base.jpg', background_filename = 'bg.png',\n"
+        "  song_json = '{\"id\":\"konzetsu_song\",\"set\":\"pk_kon\",\"title_localized\":{\"en\":\"K\"},\"artist\":\"A\",\"bpm\":\"180\",\"bpm_base\":180,\"side\":4,\"bg\":\"orig_bg\",\"difficulties\":[{\"ratingClass\":2,\"rating\":10}]}'\n"
+        "}))\n"
+        "local reg_json = ark.json.decode(ark.catalog.read_record_json('song', 'konzetsu_song'))\n"
+        "assert(reg_json and reg_json.side == 4, 'side=4 must not be clamped to 0..3!')\n"
+        "local bgp = ark.catalog.resolve_bg_path('konzetsu_song', 2)\n"
+        "assert(bgp == 'img/bg/1080/custombg_konzetsu_song_rev42.jpg', 'got bgp=' .. tostring(bgp))\n"
+        "assert(ark.vfs.exists('img/bg/1080/custombg_konzetsu_song_rev42.jpg') == true)\n"
+        "-- 6. extract_zip_secure optional opts.max_entries\n"
+        "local ok_tight, err_tight = ark.platform.extract_zip_secure(zip_path, out_tight, { max_entries = 1 })\n"
+        "assert(ok_tight == false and tostring(err_tight):find('limit', 1, true))\n"
+        "local ok_z, cnt_z = ark.platform.extract_zip_secure(zip_path, out_ok, { max_entries = 16 })\n"
+        "assert(ok_z == true and cnt_z == 2)\n";
+
+    std::string err;
+    const bool ok = lua.execute_script("test.phase1", 0, script, &err);
+    if (!err.empty()) std::cerr << "phase1 runtime err: " << err << '\n';
+    ARK_CHECK(ok);
+    ARK_CHECK(err.empty());
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
+    const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
+    const fs::path tmp = make_temp_dir("chart_studio_phase1");
+    const fs::path store_root = tmp / "store";
+    const fs::path stage_root = tmp / "stage";
+    const fs::path storage_root = tmp / "mod_storage";
+    fs::create_directories(store_root);
+    fs::create_directories(storage_root);
+
+    static constexpr uint8_t kPng1x1[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+        0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+        0x0D, 0x0A, 0x2D, 0xB4,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+    };
+    const std::string png_data(reinterpret_cast<const char*>(kPng1x1), sizeof(kPng1x1));
+    const std::string aff_v1 = "AudioOffset:0\n-\ntiming(0,180.00,4.00);\n(1000,1);\n(2000,2);\n";
+    const std::string aff_v2 = "AudioOffset:0\n-\ntiming(0,190.00,4.00);\n(1000,3);\n(2500,4);\n";
+    const std::string aff_byd = "AudioOffset:0\n-\ntiming(0,180.00,4.00);\n(500,1);\n(750,2);\n";
+
+    // Bundle 1: Aggregated songlist with:
+    //  - UTF-8 BOM, comments, trailing commas, AND 1 broken entry inside songs[] (tests pure-Lua salvager!)
+    //  - Stray .ogg in parent songs/ dir (must NOT misclassify parent dir as single song!)
+    //  - deleted: true entry (must be filtered out, NOT sent to incomplete_queue!)
+    //  - dl_ocean_song folder with missing package BG "custom_ocean", local "custom_ocean.png", NO base.jpg
+    //    (must match BG without misassigning it as jacket!), explicit rating: 0, AND unknown extra files + subfolder!
+    //  - test (aff_v1) with native_sky BG (exists in package -> native_ok)
+    //  - fallback_bg_song with nonexistent BG & bg_daynight -> missing_fallback & cleaned bg_daynight
+    //  - orphan_song (in songlist without folder -> unmatched_shared)
+    const fs::path b1 = stage_root / "pick_b1";
+    write_text_file(b1 / "songs" / "stray_preview.ogg", "OggS_stray_in_parent");
+    write_text_file(b1 / "songs" / "songlist",
+        "\xEF\xBB\xBF// Aggregated songlist with broken item & deleted entry\n"
+        "{\"songs\":[\n"
+        "  {\"id\":\"deleted_old\",\"deleted\":true,\"title_localized\":{\"en\":\"Gone\"},\"artist\":\"X\"},\n"
+        "  {\"id\":\"ocean_song\",\"title_localized\":{\"en\":\"Ocean Drift\"},\"artist\":\"Wave\",\"bg\":\"custom_ocean\",\"side\":0,\"difficulties\":[{\"ratingClass\":2,\"rating\":0,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"}]},\n"
+        "  {\"id\":\"broken_entry\",\"title_localized\":{\"en\":\"Oops\" BROKEN_SYNTAX},\n"
+        "  { COMPLETELY_UNPARSEABLE_NO_ID },\n"
+        "  {\"id\":\"test\",\"title_localized\":{\"en\":\"Test V1\"},\"artist\":\"Author1\",\"bg\":\"native_sky\",\"side\":0,\"difficulties\":[{\"ratingClass\":2,\"rating\":9,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"}]},\n"
+        "  {\"id\":\"fallback_bg_song\",\"title_localized\":{\"en\":\"Dark Sky\"},\"artist\":\"Night\",\"bg\":\"no_such_bg\",\"bg_daynight\":{\"day\":\"no_day\",\"night\":\"no_night\"},\"side\":1,\"difficulties\":[{\"ratingClass\":2,\"rating\":10}]},\n"
+        "  {\"id\":\"orphan_song\",\"title_localized\":{\"en\":\"No Dir\"},\"artist\":\"Ghost\",\"difficulties\":[{\"ratingClass\":2,\"rating\":8}]},\n"
+        "]}\n");
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "2.aff", aff_v1);
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "base.ogg", "OggS_ocean");
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "custom_ocean.png", png_data + "BG");
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "tap_glass.wav", "RIFF_wav_sfx");
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "sfx" / "custom_hit.ogg", "OggS_custom_hit");
+    write_text_file(b1 / "songs" / "dl_ocean_song" / "story" / "extra.txt", "extra_storyboard_data");
+
+    write_text_file(b1 / "songs" / "test" / "2.aff", aff_v1);
+    write_text_file(b1 / "songs" / "test" / "base.ogg", "OggS_test1");
+    write_text_file(b1 / "songs" / "test" / "base.jpg", png_data + "J1");
+
+    write_text_file(b1 / "songs" / "fallback_bg_song" / "2.aff", aff_v1);
+    write_text_file(b1 / "songs" / "fallback_bg_song" / "base.ogg", "OggS_fb");
+    write_text_file(b1 / "songs" / "fallback_bg_song" / "base.jpg", png_data + "FB");
+
+    // Bundle 2: Re-import id=test with SAME full-difficulty AFF (aff_v1), updated title, local background.png, and new sfx!
+    const fs::path b2 = stage_root / "pick_b2_same_hash";
+    write_text_file(b2 / "test" / "songlist",
+        "{\"id\":\"test\",\"title_localized\":{\"en\":\"Test V1 Updated\"},\"artist\":\"Author1_New\",\"bg\":\"missing_bg_2\",\"difficulties\":[{\"ratingClass\":2,\"rating\":9}]}");
+    write_text_file(b2 / "test" / "2.aff", aff_v1);
+    write_text_file(b2 / "test" / "base.ogg", "OggS_test1_remaster");
+    write_text_file(b2 / "test" / "base.jpg", png_data + "J1_NEW");
+    write_text_file(b2 / "test" / "background.png", png_data + "BG_NEW");
+    write_text_file(b2 / "test" / "special_tap.wav", "RIFF_special");
+
+    // Bundle 3: Re-import id=test with DIFFERENT AFF (aff_v2) -> must collide and allocate test_1!
+    const fs::path b3 = stage_root / "pick_b3_collision";
+    write_text_file(b3 / "test" / "songlist",
+        "{\"id\":\"test\",\"title_localized\":{\"en\":\"Test Different Chart\"},\"artist\":\"Author2\",\"difficulties\":[{\"ratingClass\":2,\"rating\":10}]}");
+    write_text_file(b3 / "test" / "2.aff", aff_v2);
+    write_text_file(b3 / "test" / "base.ogg", "OggS_test2");
+    write_text_file(b3 / "test" / "base.jpg", png_data + "J2");
+
+    // Bundle 4: Re-import id=test with SAME AFF as test_1 (aff_v2) -> must chain-match test_1 (NOT test)!
+    const fs::path b4 = stage_root / "pick_b4_match_test_1";
+    write_text_file(b4 / "test" / "songlist",
+        "{\"id\":\"test\",\"title_localized\":{\"en\":\"Test_1 Updated\"},\"artist\":\"Author2_New\",\"difficulties\":[{\"ratingClass\":2,\"rating\":10}]}");
+    write_text_file(b4 / "test" / "2.aff", aff_v2);
+    write_text_file(b4 / "test" / "base.ogg", "OggS_test2_v2");
+    write_text_file(b4 / "test" / "base.jpg", png_data + "J2_NEW");
+
+    // Bundle 5: Re-import id=test with aff_v1 + EXTRA BYD difficulty -> NOT all-difficulty equal -> collide as test_2!
+    const fs::path b5 = stage_root / "pick_b5_extra_diff";
+    write_text_file(b5 / "test" / "songlist",
+        "{\"id\":\"test\",\"title_localized\":{\"en\":\"Test Plus BYD\"},\"artist\":\"Author1\",\"difficulties\":[{\"ratingClass\":2,\"rating\":9},{\"ratingClass\":3,\"rating\":11}]}");
+    write_text_file(b5 / "test" / "2.aff", aff_v1);
+    write_text_file(b5 / "test" / "3.aff", aff_byd);
+    write_text_file(b5 / "test" / "base.ogg", "OggS_test3");
+    write_text_file(b5 / "test" / "base.jpg", png_data + "J3");
+
+    // Bundle 6: Partial incomplete song (has .aff + jacket, missing .ogg) in a pick_* stage to verify asset preservation after release_import_stage!
+    const fs::path b6 = stage_root / "pick_b6_incomplete";
+    write_text_file(b6 / "partial_song" / "2.aff", aff_v1);
+    write_text_file(b6 / "partial_song" / "base.jpg", png_data + "PART");
+    write_text_file(stage_root / "late_audio.ogg", "OggS_late_audio");
+
+    VirtualFileSystem vfs;
+    vfs.set_apk_asset_lister([](std::string_view prefix, bool /*recursive*/,
+                                const std::function<bool(std::string_view)>& emit) {
+        static const char* kAssets[] = {
+            "img/bg/1080/native_sky.jpg",
+            "img/bg/1080/base_light.jpg",
+            "img/bg/1080/base_conflict.jpg",
+        };
+        for (const char* a : kAssets) {
+            std::string_view sv(a);
+            if (prefix.empty() || sv.starts_with(prefix)) {
+                if (!emit(sv)) break;
+            }
+        }
+    });
+    CatalogService catalog;
+    catalog.set_asset_reader([](std::string_view p) -> std::optional<std::string> {
+        if (p == "songs/packlist") return R"({"packs":[{"id":"base","section":"arcaea","name_localized":{"en":"Arcaea"}}]})";
+        if (p == "songs/songlist") return R"({"songs":[]})";
+        return std::nullopt;
+    });
+    ARK_CHECK(catalog.reload());
+
+    OnlineSyncIsolator isolator;
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
+    PlatformBridgeService bridge(store_root.generic_string(), stage_root.generic_string(), nullptr, &dispatcher);
+    ModStorageService storage(storage_root.generic_string());
+    auto ops = std::make_unique<MockNodeOps>();
+    CocosBridge ui(std::move(ops));
+    DummyBinaryImage dummy_img;
+    RttiResolver dummy_rtti(dummy_img);
+    WritableVTableHookBackend dummy_hk;
+    NativeHookRegistry dummy_hooks(&dummy_img, &dummy_hk);
+    TouchRouterService touch(dummy_rtti, dummy_hooks, &ui);
+    SettingsRegistry settings;
+
+    TestLuaBindings sb;
+    sb.vfs = &vfs;
+    sb.catalog = &catalog;
+    sb.live_catalog = &live;
+    sb.isolator = &isolator;
+    sb.platform_bridge = &bridge;
+    sb.storage = &storage;
+    sb.ui = &ui;
+    sb.touch = &touch;
+    sb.settings = &settings;
+    TestLuaHost lua(std::move(sb));
+    lua.set_mod_script_root("ark.chart_studio", mod_dir.generic_string());
+    lua.set_mod_experimental_apis("ark.chart_studio", true);
+    lua.set_mod_memory_limit("ark.chart_studio", 32);
+    lua.set_mod_capabilities("ark.chart_studio",
+        ARK_CAP_CUSTOM_CHART | ARK_CAP_PLATFORM_UI | ARK_CAP_FILE_IMPORT |
+        ARK_CAP_VFS_OVERLAY | ARK_CAP_HUD_OVERLAY | ARK_CAP_SONG_SELECT | ARK_CAP_AUDIO_CONTROL);
+
+    std::string err;
+    ARK_CHECK(lua.execute_file("ark.chart_studio", 0, (mod_dir / "main.lua").generic_string(), &err));
+    if (!err.empty()) std::cerr << "main.lua err: " << err << '\n';
+    ARK_CHECK(err.empty());
+
+    const std::string script =
+        "local b1 = [[" + b1.generic_string() + "]]\n"
+        "local b2 = [[" + b2.generic_string() + "]]\n"
+        "local b3 = [[" + b3.generic_string() + "]]\n"
+        "local b4 = [[" + b4.generic_string() + "]]\n"
+        "local b5 = [[" + b5.generic_string() + "]]\n"
+        "local b6 = [[" + b6.generic_string() + "]]\n"
+        "local late_audio = [[" + (stage_root / "late_audio.ogg").generic_string() + "]]\n"
+        "local state = require('core.state')\n"
+        "local store = require('catalog.store')\n"
+        "local pipeline = require('importer.pipeline')\n"
+        "local function pump()\n"
+        "  for _ = 1, 80 do state.runtime.frame_queue:step(4) end\n"
+        "end\n"
+        "-- 1. Prepare & inspect Bundle 1 (aggregated broken songlist + BG detection + dl_ + deleted + unknown files)\n"
+        "local prev1, perr1 = nil, nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b1, { source_label = 'b1' }, function(p, e) prev1 = p; perr1 = e end))\n"
+        "pump()\n"
+        "assert(prev1 ~= nil, 'b1 preview failed: ' .. tostring(perr1))\n"
+        "assert(prev1.deleted_skipped_count == 1, 'deleted:true must be filtered out')\n"
+        "assert(prev1.ready_total == 3, 'expected 3 ready songs, got ' .. tostring(prev1.ready_total))\n"
+        "assert(prev1.incomplete_total == 2, 'expected 2 unmatched_shared (broken_entry salvaged + orphan_song), got ' .. tostring(prev1.incomplete_total))\n"
+        "assert(prev1.default_incomplete_policy == 'skip', 'unmatched_shared bundle should default to skip incomplete')\n"
+        "assert(prev1.import_unknown_files_default == true, 'unknown files must default ON')\n"
+        "local by_id = {}\n"
+        "for _, s in ipairs(prev1.ready_songs) do by_id[s.song_id] = s end\n"
+        "assert(by_id.ocean_song and by_id.ocean_song.bg_status == 'local_matched', 'ocean_song must match custom_ocean.png as BG')\n"
+        "assert(by_id.ocean_song.has_jacket == false, 'custom_ocean.png must NOT be misassigned as jacket!')\n"
+        "assert(by_id.ocean_song.extra_file_count >= 3, 'ocean_song must count unknown extra files + subdir')\n"
+        "assert(by_id.test and by_id.test.bg_status == 'native_ok')\n"
+        "assert(by_id.fallback_bg_song and by_id.fallback_bg_song.bg_status == 'missing_fallback')\n"
+        "-- Verify paginated preview query\n"
+        "local page_inc = pipeline.get_preview_page(prev1.plan_id, 'incomplete', 1, 10)\n"
+        "assert(page_inc and page_inc.total == 2)\n"
+        "-- Commit Bundle 1 skipping unmatched_shared incomplete entries & keeping unknown files\n"
+        "local sum1 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev1.plan_id, { incomplete_policy = 'skip', import_unknown_files = true }, function(s) sum1 = s end))\n"
+        "pump()\n"
+        "assert(sum1 and sum1.songs_imported == 3 and sum1.songs_incomplete == 0 and sum1.songs_incomplete_skipped == 2)\n"
+        "-- Verify explicit rating == 0 preserved, bg_daynight stripped, BG mounted in VFS, and unknown files mounted in VFS!\n"
+        "local ocean_rec = ark.json.decode(ark.catalog.read_record_json('song', 'ocean_song'))\n"
+        "assert(ocean_rec and ocean_rec.difficulties[3].rating == 0, 'explicit rating=0 must not be overwritten')\n"
+        "local fb_rec = ark.json.decode(ark.catalog.read_record_json('song', 'fallback_bg_song'))\n"
+        "assert(fb_rec and fb_rec.bg == 'base_conflict' and fb_rec.bg_daynight == nil)\n"
+        "assert(ark.vfs.find_song_asset('ocean_song', 'sfx/custom_hit.ogg') ~= nil, 'unknown subdir sfx/custom_hit.ogg must be mounted!')\n"
+        "assert(ark.vfs.find_song_asset('ocean_song', 'story/extra.txt') ~= nil, 'unknown subdir story/extra.txt must be mounted!')\n"
+        "assert(ark.vfs.find_song_asset('ocean_song', 'tap_glass.wav') ~= nil, 'special tap_glass.wav must be mounted!')\n"
+        "local oc_state = state.data.songs.ocean_song\n"
+        "assert(oc_state and oc_state.background_filename == 'bg.png')\n"
+        "assert(ark.vfs.describe_asset('img/bg/1080/custombg_ocean_song_' .. oc_state.revision .. '.png').exists == true)\n"
+        "\n"
+        "-- 2. Simulate LEGACY v1.3.1 database record (no aff_hashes saved!) then re-import SAME AFF (Bundle 2)\n"
+        "state.data.songs.test.aff_hashes = nil\n"
+        "local prev2 = nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b2, { source_label = 'b2' }, function(p) prev2 = p end))\n"
+        "pump()\n"
+        "assert(prev2 and prev2.is_single_song == true and prev2.ready_songs[1].conflict_kind == 'same_chart_update', 'legacy record must lazily hash and match same_chart_update!')\n"
+        "assert(prev2.ready_songs[1].matched_existing_id == 'test')\n"
+        "assert(prev2.ready_songs[1].bg_status == 'local_matched')\n"
+        "local sum2 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev2.plan_id, { update_policy = 'overwrite', import_unknown_files = true }, function(s) sum2 = s end))\n"
+        "pump()\n"
+        "assert(sum2 and sum2.songs_updated == 1)\n"
+        "local test_upd = ark.json.decode(ark.catalog.read_record_json('song', 'test'))\n"
+        "assert(test_upd and test_upd.title_localized.en == 'Test V1 Updated')\n"
+        "assert(ark.vfs.find_song_asset('test', 'special_tap.wav') ~= nil)\n"
+        "assert(state.data.songs.test.background_filename == 'bg.png')\n"
+        "\n"
+        "-- 3. Re-import id=test with DIFFERENT AFF (Bundle 3) -> MUST collide and allocate test_1!\n"
+        "local prev3 = nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b3, { source_label = 'b3' }, function(p) prev3 = p end))\n"
+        "pump()\n"
+        "assert(prev3 and prev3.ready_songs[1].conflict_kind == 'id_collision')\n"
+        "assert(prev3.ready_songs[1].suggested_new_id == 'test_1')\n"
+        "local sum3 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev3.plan_id, { collision_policy = 'rename' }, function(s) sum3 = s end))\n"
+        "pump()\n"
+        "assert(sum3 and sum3.songs_renamed == 1 and state.data.songs.test_1 ~= nil)\n"
+        "-- Ensure original 'test' was NOT overwritten!\n"
+        "assert(ark.json.decode(ark.catalog.read_record_json('song', 'test')).title_localized.en == 'Test V1 Updated')\n"
+        "\n"
+        "-- 4. Re-import id=test with SAME AFF as test_1 (Bundle 4) -> chain matches test (no) -> test_1 (YES)!\n"
+        "local prev4 = nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b4, { source_label = 'b4' }, function(p) prev4 = p end))\n"
+        "pump()\n"
+        "assert(prev4 and prev4.ready_songs[1].conflict_kind == 'same_chart_update')\n"
+        "assert(prev4.ready_songs[1].matched_existing_id == 'test_1', 'must chain-match test_1, got ' .. tostring(prev4.ready_songs[1].matched_existing_id))\n"
+        "local sum4 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev4.plan_id, { update_policy = 'overwrite' }, function(s) sum4 = s end))\n"
+        "pump()\n"
+        "assert(sum4 and sum4.songs_updated == 1)\n"
+        "assert(ark.json.decode(ark.catalog.read_record_json('song', 'test_1')).title_localized.en == 'Test_1 Updated')\n"
+        "\n"
+        "-- 5. Re-import id=test with aff_v1 + EXTRA BYD difficulty (Bundle 5) -> NOT all diffs equal -> collide as test_2!\n"
+        "local prev5 = nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b5, { source_label = 'b5' }, function(p) prev5 = p end))\n"
+        "pump()\n"
+        "assert(prev5 and prev5.ready_songs[1].conflict_kind == 'id_collision', 'added difficulty changes full-difficulty hash -> must collide!')\n"
+        "assert(prev5.ready_songs[1].suggested_new_id == 'test_2')\n"
+        "local sum5 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev5.plan_id, { collision_policy = 'rename' }, function(s) sum5 = s end))\n"
+        "pump()\n"
+        "assert(sum5 and sum5.songs_renamed == 1 and state.data.songs.test_2 ~= nil)\n"
+        "\n"
+        "-- 6. Incomplete queue asset preservation across release_import_stage + completion!\n"
+        "local prev6 = nil\n"
+        "assert(pipeline.prepare_plan_from_directory(b6, { release_stage = b6, source_label = 'b6' }, function(p) prev6 = p end))\n"
+        "pump()\n"
+        "assert(prev6 and prev6.incomplete_total == 1)\n"
+        "local sum6 = nil\n"
+        "assert(pipeline.commit_pending_plan(prev6.plan_id, { incomplete_policy = 'enqueue' }, function(s) sum6 = s end))\n"
+        "pump()\n"
+        "assert(sum6 and sum6.songs_incomplete == 1 and #state.data.incomplete_queue == 1)\n"
+        "-- Even though release_import_stage deleted b6, completing with ONLY audio MUST succeed because .aff was persisted!\n"
+        "local ok_c, ce = pipeline.complete_incomplete(1, { audio_path = late_audio })\n"
+        "assert(ok_c, 'complete_incomplete after release_import_stage failed: ' .. tostring(ce))\n"
+        "assert(#state.data.incomplete_queue == 0 and state.data.songs.partial_song ~= nil)\n"
+        "assert(pipeline.clear_incomplete_queue() == 0)\n";
+
+    const bool ok = lua.execute_script("ark.chart_studio", 0, script, &err);
+    if (!err.empty()) std::cerr << "chart_studio phase1 err: " << err << '\n';
+    ARK_CHECK(ok);
+    ARK_CHECK(err.empty());
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    struct StudioVfsFacet final : public IVfsFacet {
+        VirtualFileSystem& ref;
+        explicit StudioVfsFacet(VirtualFileSystem& r) : ref(r) {}
+        VirtualFileSystem& vfs() noexcept override { return ref; }
+        const VirtualFileSystem& vfs() const noexcept override { return ref; }
+    };
+
+    struct StudioWebViewRecorder {
+        std::vector<WebViewBackendOpenRequest> opened;
+        std::vector<std::pair<uint64_t, std::string>> evals;
+
+        WebViewBackend make_backend() {
+            WebViewBackend b;
+            b.open = [this](const WebViewBackendOpenRequest& req, std::string&) {
+                opened.push_back(req);
+                return true;
+            };
+            b.close = [](uint64_t) {};
+            b.set_visible = [](uint64_t, bool) {};
+            b.set_paused = [](uint64_t, bool) {};
+            b.eval_js = [this](uint64_t h, const std::string& js) { evals.emplace_back(h, js); };
+            b.reload = [](uint64_t) {};
+            b.get_safe_area = []() { return WebViewSafeAreaInsets{0.0f, 0.0f, 0.0f, 0.0f}; };
+            return b;
+        }
+    };
+
+    const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
+    const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
+    const fs::path tmp = make_temp_dir("chart_studio_watchdog_stress");
+    const fs::path store_root = tmp / "store";
+    const fs::path stage_root = tmp / "stage";
+    const fs::path storage_root = tmp / "mod_storage";
+    const fs::path bundle_root = stage_root / "stress_bundle";
+    const fs::path replacement_png = stage_root / "replacement_cover.png";
+    fs::create_directories(store_root);
+    fs::create_directories(storage_root);
+
+    static constexpr uint8_t kPng1x1[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+        0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+        0x0D, 0x0A, 0x2D, 0xB4,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+    };
+    const std::string png_data(reinterpret_cast<const char*>(kPng1x1), sizeof(kPng1x1));
+    write_text_file(replacement_png, png_data + "PATCHED");
+
+    // Build a 66-pack / 650-song vanilla catalog (exceeding real Arcaea 7.3.1's 66 packs / 578 songs)
+    std::string packlist_json = "{\"packs\":[{\"id\":\"base\",\"section\":\"arcaea\",\"name_localized\":{\"en\":\"Arcaea\"}}";
+    for (int p = 1; p < 66; ++p) {
+        packlist_json += ",{\"id\":\"pack_" + std::to_string(p) +
+                         "\",\"section\":\"sidestory\",\"name_localized\":{\"en\":\"Official Pack " +
+                         std::to_string(p) + "\"}}";
+    }
+    packlist_json += "]}";
+
+    std::string songlist_json = "{\"songs\":[";
+    for (int i = 0; i < 650; ++i) {
+        if (i > 0) songlist_json += ",";
+        const std::string pid = (i % 66 == 0) ? "base" : ("pack_" + std::to_string(i % 66));
+        songlist_json += "{\"id\":\"vanilla_song_" + std::to_string(i) + "\",\"set\":\"" + pid +
+                         "\",\"title_localized\":{\"en\":\"Official Track " + std::to_string(i) +
+                         "\"},\"artist\":\"Composer " + std::to_string(i % 40) +
+                         "\",\"bpm\":\"180\",\"bpm_base\":180,\"side\":" + std::to_string(i % 3) +
+                         ",\"bg\":\"base_light\",\"difficulties\":["
+                         "{\"ratingClass\":0,\"rating\":3,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"},"
+                         "{\"ratingClass\":1,\"rating\":6,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"},"
+                         "{\"ratingClass\":2,\"rating\":9,\"ratingPlus\":true,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"},"
+                         "{\"ratingClass\":3,\"rating\":11,\"chartDesigner\":\"D\",\"jacketDesigner\":\"J\"}]}";
+    }
+    songlist_json += "]}";
+
+    // Build a 12-song custom import bundle
+    write_text_file(bundle_root / "packlist",
+        R"({"packs":[{"id":"stress_pack","section":"arcaea","name_localized":{"en":"Stress Pack"}}]})");
+    std::string bundle_sl = "{\"songs\":[";
+    for (int i = 0; i < 12; ++i) {
+        if (i > 0) bundle_sl += ",";
+        const std::string sid = "custom_stress_" + std::to_string(i);
+        bundle_sl += "{\"id\":\"" + sid + "\",\"set\":\"stress_pack\",\"title_localized\":{\"en\":\"Custom Stress " +
+                     std::to_string(i) + "\"},\"artist\":\"Charter\",\"bpm\":\"190\",\"bpm_base\":190,"
+                     "\"difficulties\":[{\"ratingClass\":2,\"rating\":10}]}";
+        write_text_file(bundle_root / "songs" / sid / "2.aff",
+            "AudioOffset:0\n-\ntiming(0,190.00,4.00);\n(1000,1);\n(2000,2);\n");
+        write_text_file(bundle_root / "songs" / sid / "base.ogg", "OggS_stress");
+        write_text_file(bundle_root / "songs" / sid / "base.jpg", png_data);
+    }
+    bundle_sl += "]}";
+    write_text_file(bundle_root / "songs" / "songlist", bundle_sl);
+
+    VirtualFileSystem vfs;
+    CatalogService catalog;
+    catalog.set_asset_reader([&](std::string_view p) -> std::optional<std::string> {
+        if (auto res = vfs.resolve(p); res && !res->host_path.empty()) {
+            std::ifstream ifs(res->host_path, std::ios::binary);
+            if (ifs.good()) {
+                return std::string(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
+            }
+        }
+        if (p == "songs/packlist") return packlist_json;
+        if (p == "songs/songlist") return songlist_json;
+        return std::nullopt;
+    });
+    catalog.set_original_asset_reader([&](std::string_view p) -> std::optional<std::string> {
+        if (p == "songs/packlist") return packlist_json;
+        if (p == "songs/songlist") return songlist_json;
+        return std::nullopt;
+    });
+    ARK_CHECK(catalog.reload());
+
+    // Populate 1,300 personal-best score records so serialize_song_summary exercises PB formatting on every song!
+    HistoryService history;
+    for (int i = 0; i < 650; ++i) {
+        for (int diff : {2, 3}) {
+            CompletedRunRecord r;
+            r.song_id = "vanilla_song_" + std::to_string(i);
+            r.pack_id = (i % 66 == 0) ? "base" : ("pack_" + std::to_string(i % 66));
+            r.difficulty = diff;
+            r.score = 9850000 + (i % 150000);
+            r.pure = 800;
+            r.max_pure = 750;
+            r.hp = 100.0f;
+            r.timestamp = 1700000000 + i;
+            history.record_run(r);
+        }
+    }
+
+    OnlineSyncIsolator isolator;
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
+    PlatformBridgeService bridge(store_root.generic_string(), stage_root.generic_string(), nullptr, &dispatcher);
+    std::vector<uint64_t> pending_pick_reqs;
+    PlatformBridgeService::JniDispatch jni;
+    jni.pick_file = [&](uint64_t req_id, const std::string&) { pending_pick_reqs.push_back(req_id); };
+    bridge.bind_jni_dispatch(std::move(jni));
+
+    ModStorageService storage(storage_root.generic_string());
+    auto ops = std::make_unique<MockNodeOps>();
+    MockNodeOps* ops_raw = ops.get();
+    ops_raw->visible_size = {1280.0f, 720.0f};
+    MockNode* ss_root = ops_raw->alloc_node("SongSelectScene");
+    ss_root->ignore_anchor = true;
+    ss_root->size = {1280.0f, 720.0f};
+    CocosBridge ui(std::move(ops));
+    const ArkNodeHandle ss_handle = ui.register_scene_root(ss_root, "SongSelectScene");
+    DummyBinaryImage dummy_img;
+    RttiResolver dummy_rtti(dummy_img);
+    WritableVTableHookBackend dummy_hk;
+    NativeHookRegistry dummy_hooks(&dummy_img, &dummy_hk);
+    TouchRouterService touch(dummy_rtti, dummy_hooks, &ui);
+    SettingsRegistry settings;
+
+    StudioVfsFacet vfs_facet(vfs);
+    WebViewService wv_svc((repo_root / "examples").generic_string(), false, nullptr, &dispatcher);
+    StudioWebViewRecorder rec;
+    wv_svc.bind_backend(rec.make_backend());
+    wv_svc.set_vfs_facet(&vfs_facet);
+
+    TestLuaBindings sb;
+    sb.vfs = &vfs;
+    sb.catalog = &catalog;
+    sb.live_catalog = &live;
+    sb.history = &history;
+    sb.isolator = &isolator;
+    sb.platform_bridge = &bridge;
+    sb.storage = &storage;
+    sb.ui = &ui;
+    sb.touch = &touch;
+    sb.settings = &settings;
+    TestLuaHost lua(std::move(sb));
+    lua.provide_service<IWebViewPort>(&wv_svc);
+    lua.provide_service(&wv_svc);
+    lua.set_mod_script_root("ark.chart_studio", mod_dir.generic_string());
+    lua.set_mod_experimental_apis("ark.chart_studio", true);
+    lua.set_mod_memory_limit("ark.chart_studio", 32);
+    lua.set_mod_capabilities("ark.chart_studio",
+        ARK_CAP_CUSTOM_CHART | ARK_CAP_PLATFORM_UI | ARK_CAP_FILE_IMPORT |
+        ARK_CAP_VFS_OVERLAY | ARK_CAP_HUD_OVERLAY | ARK_CAP_SONG_SELECT | ARK_CAP_AUDIO_CONTROL);
+
+    std::vector<std::string> mod_errors;
+    lua.set_mod_error_callback([&](std::string_view mid, std::string_view emsg, bool) {
+        mod_errors.push_back(std::string(mid) + ": " + std::string(emsg));
+    });
+
+    std::string err;
+    ARK_CHECK(lua.execute_file("ark.chart_studio", 0, (mod_dir / "main.lua").generic_string(), &err));
+    ARK_CHECK(err.empty());
+
+    // Mount Chart Studio WebView
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
+        "local shell = require('ui.shell')\n"
+        "assert(shell.mount(" + std::to_string(ss_handle) + ", 'custom_scene'))\n",
+        &err));
+    ARK_CHECK(err.empty());
+    ARK_CHECK(rec.opened.size() == 1);
+    const uint64_t h = rec.opened[0].handle;
+
+    auto pump_real_frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            wv_svc.drain_on_main_thread();
+            bridge.drain_on_main_thread();
+            lua.dispatch_frame(0.016f);
+        }
+    };
+
+    auto has_reply_ok = [&](int id, const std::string& needle = {}) {
+        const std::string tag = "id:" + std::to_string(id) + ",ok:true";
+        for (const auto& [eh, js] : rec.evals) {
+            if (eh == h && js.find(tag) != std::string::npos &&
+                (needle.empty() || js.find(needle) != std::string::npos)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Cold get_snapshot over 650 songs + 66 packs + 1,300 scores via real on_frame watchdog ticks
+    rec.evals.clear();
+    wv_svc.post_js_message(h, R"({"type":"invoke","id":101,"method":"get_snapshot","payload":{}})");
+    pump_real_frames(180);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[1]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    ARK_CHECK(has_reply_ok(101, "vanilla_song_649"));
+
+    // 2. Concurrent 12-song import (via frame_queue) + simultaneous get_snapshot refresh (via web.jobs)
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
+        "local pipeline = require('importer.pipeline')\n"
+        "assert(pipeline.import_directory([[" + bundle_root.generic_string() + "]], {}))\n",
+        &err));
+    ARK_CHECK(err.empty());
+    rec.evals.clear();
+    wv_svc.post_js_message(h, R"({"type":"invoke","id":102,"method":"get_snapshot","payload":{"refresh":true}})");
+    pump_real_frames(220);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[2]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    ARK_CHECK(has_reply_ok(102, "vanilla_song_0"));
+
+    // 3. Exact regression for v1.3.1 web_shell.lua:266 crash: patch_song_asset & patch_pack_cover
+    //    inside ark.platform.pick_file C++ callback over 662 songs + 1,300 scores!
+    rec.evals.clear();
+    pending_pick_reqs.clear();
+    wv_svc.post_js_message(h,
+        R"({"type":"invoke","id":103,"method":"patch_song_asset","payload":{"song_id":"custom_stress_0","role":"jacket","mime":"image/*"}})");
+    pump_real_frames(10);
+    ARK_CHECK(pending_pick_reqs.size() == 1);
+    bridge.post_picker_result(pending_pick_reqs[0], true, replacement_png.generic_string(), "");
+    pump_real_frames(180);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[3a]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    ARK_CHECK(has_reply_ok(103, "custom_stress_0"));
+
+    rec.evals.clear();
+    pending_pick_reqs.clear();
+    wv_svc.post_js_message(h,
+        R"({"type":"invoke","id":104,"method":"patch_pack_cover","payload":{"pack_id":"stress_pack"}})");
+    pump_real_frames(10);
+    ARK_CHECK(pending_pick_reqs.size() == 1);
+    bridge.post_picker_result(pending_pick_reqs[0], true, replacement_png.generic_string(), "");
+    pump_real_frames(180);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[3b]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    ARK_CHECK(has_reply_ok(104, "stress_pack"));
+
+    // 4. Bulk hide 8 official packs, then restore_all_hidden_packs via WebView RPC
+    for (int p = 1; p <= 8; ++p) {
+        wv_svc.post_js_message(h,
+            "{\"type\":\"invoke\",\"id\":" + std::to_string(200 + p) +
+            ",\"method\":\"set_pack_hidden\",\"payload\":{\"pack_id\":\"pack_" + std::to_string(p) +
+            "\",\"hidden\":true}}");
+    }
+    pump_real_frames(900);
+    ARK_CHECK(mod_errors.empty());
+
+    rec.evals.clear();
+    wv_svc.post_js_message(h, R"({"type":"invoke","id":105,"method":"restore_all_hidden_packs","payload":{}})");
+    pump_real_frames(180);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[4]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    ARK_CHECK(has_reply_ok(105, "8"));
+
+    // 5. Large 300 KiB AFF chart telemetry + 600-song broken aggregated songlist salvage under real watchdog!
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
+        "local state = require('core.state')\n"
+        "local query = require('catalog.query')\n"
+        "local repair = require('importer.songlist_repair')\n"
+        "local aff_parts = { 'AudioOffset:15\\n-\\ntiming(0,180.00,4.00);\\n' }\n"
+        "for i = 1, 9000 do\n"
+        "  aff_parts[#aff_parts + 1] = '(' .. tostring(i * 15) .. ',' .. tostring((i % 4) + 1) .. ');\\n'\n"
+        "end\n"
+        "local big_aff = table.concat(aff_parts)\n"
+        "assert(#big_aff > 100000)\n"
+        "local sl_parts = { '{\"songs\":[' }\n"
+        "for i = 1, 600 do\n"
+        "  if i > 1 then sl_parts[#sl_parts + 1] = ',' end\n"
+        "  if i == 150 then\n"
+        "    sl_parts[#sl_parts + 1] = '{\"id\":\"unclosed_mid\",\"title_localized\":{\"en\":\"Broken\" '\n"
+        "  else\n"
+        "    sl_parts[#sl_parts + 1] = '{\"id\":\"agg_' .. i .. '\",\"title_localized\":{\"en\":\"Track ' .. i .. '\"},\"artist\":\"A\",\"difficulties\":[{\"ratingClass\":2,\"rating\":9}]}'\n"
+        "  end\n"
+        "end\n"
+        "sl_parts[#sl_parts + 1] = ']}'\n"
+        "local big_sl = table.concat(sl_parts)\n"
+        "_G.__watchdog_aff_ok = false\n"
+        "_G.__watchdog_sl_ok = false\n"
+        "_G.__watchdog_err = ''\n"
+        "state.runtime.frame_queue:push(function()\n"
+        "  local tele = query.analyze_aff_text(big_aff)\n"
+        "  assert(tele and tele.tap == 9000 and tele.audio_offset == 15, 'bad tele: ' .. tostring(tele and tele.tap))\n"
+        "  _G.__watchdog_aff_ok = true\n"
+        "end, 'stress_aff', function(e) _G.__watchdog_err = 'aff:' .. tostring(e) end)\n"
+        "state.runtime.frame_queue:push(function()\n"
+        "  local doc = repair.parse_tolerant(big_sl)\n"
+        "  local songs = repair.extract_songs(doc)\n"
+        "  assert(type(songs) == 'table' and #songs >= 599, 'got ' .. tostring(songs and #songs))\n"
+        "  _G.__watchdog_sl_ok = true\n"
+        "end, 'stress_sl', function(e) _G.__watchdog_err = 'sl:' .. tostring(e) end)\n",
+        &err));
+    ARK_CHECK(err.empty());
+    pump_real_frames(800);
+    if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[5]: " << mod_errors[0] << '\n';
+    ARK_CHECK(mod_errors.empty());
+    const bool ok_s5 = lua.execute_script("ark.chart_studio", 0,
+        "assert(_G.__watchdog_aff_ok == true and _G.__watchdog_sl_ok == true, 'aff=' .. tostring(_G.__watchdog_aff_ok) .. ' sl=' .. tostring(_G.__watchdog_sl_ok) .. ' err=' .. tostring(_G.__watchdog_err))\n", &err);
+    if (!err.empty()) std::cerr << "watchdog step5 assert err: " << err << '\n';
+    ARK_CHECK(ok_s5);
+    ARK_CHECK(err.empty());
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_phase2_score_isolation_watchdog_and_cell_wrap() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    const fs::path tmp = make_temp_dir("phase2_iso_watchdog");
+    const fs::path history_file = tmp / "history.json";
+    const fs::path backup_dir = tmp / "st3_backups";
+
+    VirtualFileSystem vfs;
+    CatalogService catalog;
+    catalog.set_asset_reader([](std::string_view p) -> std::optional<std::string> {
+        if (p == "songs/packlist") return R"({"packs":[{"id":"base","section":"arcaea","name_localized":{"en":"Arcaea"}}]})";
+        if (p == "songs/songlist") return R"({"songs":[{"id":"sayonarahatsukoi","set":"base","title_localized":{"en":"Sayonara Hatsukoi"},"artist":"REDSHiFT","side":0,"difficulties":[{"ratingClass":2,"rating":7}]}]})";
+        return std::nullopt;
+    });
+    ARK_CHECK(catalog.reload());
+
+    OnlineSyncIsolator isolator;
+    isolator.set_official_song_ids({"sayonarahatsukoi"});
+    isolator.set_st3_backup_dir(backup_dir.generic_string());
+    // Register iso_song WITH keep_local_scores=true to prove IsolatedNative ignores legacy local_score_songs_
+    ARK_CHECK(isolator.register_protected_song("iso_song", true));
+    ARK_CHECK(isolator.register_protected_song("iso_song_2", false));
+
+    // 1. Bidirectional ClearLamp <-> Native ClearType mapping (all 7 states)
+    const std::array<std::pair<int32_t, int32_t>, 7> kLampMap = {{
+        {0, -1}, // None
+        {1,  0}, // TrackLost
+        {2,  4}, // EasyClear
+        {3,  1}, // NormalClear
+        {4,  5}, // HardClear
+        {5,  2}, // FullRecall
+        {6,  3}, // PureMemory
+    }};
+    for (const auto& [lamp, native_ct] : kLampMap) {
+        ARK_CHECK(OnlineSyncIsolator::lamp_to_native_clear_type(lamp) == native_ct);
+        ARK_CHECK(OnlineSyncIsolator::native_clear_type_to_lamp(native_ct) == lamp);
+    }
+
+    // 2. Fail-safe degradation when IsolatedNative is selected but ScoreManager hooks are absent
+    isolator.set_custom_song_score_policy(CustomSongScorePolicy::IsolatedNative);
+    isolator.begin_gameplay_session("iso_song");
+    ARK_CHECK(isolator.should_force_result_not_saved("iso_song"));
+    ARK_CHECK(isolator.should_block_online_submit("iso_song"));
+    ARK_CHECK(isolator.should_isolate_native_scores("iso_song"));
+    ARK_CHECK(!isolator.should_isolate_native_scores("sayonarahatsukoi"));
+
+    // 3. Active IsolatedNative: pre-run snapshot for NEW BEST delta + zero st3 write + monotonic clear lamp
+    isolator.set_native_isolated_scores_hooked_for_test(true);
+    IsolatedScoreEntry initial{};
+    initial.song_id = "iso_song";
+    initial.difficulty = 2;
+    initial.score = 9500000;
+    initial.pure = 900;
+    initial.max_pure = 800;
+    initial.far = 10;
+    initial.lost = 5;
+    initial.clear_lamp = 3; // NormalClear (native 1)
+    initial.updated_epoch = 1700000000;
+    isolator.upsert_isolated_custom_score(initial);
+    ARK_CHECK(isolator.isolated_custom_score_count() == 1u);
+
+    isolator.begin_gameplay_session("iso_song");
+    ARK_CHECK(!isolator.should_force_result_not_saved("iso_song"));
+    ARK_CHECK(!isolator.is_gameplay_modified_not_saved("iso_song"));
+    ARK_CHECK(isolator.should_block_online_submit("iso_song"));
+    {
+        const auto pre = isolator.query_isolated_score_for_native("iso_song", 2);
+        ARK_CHECK(pre.has_value() && pre->score == 9500000);
+        ARK_CHECK(isolator.query_isolated_clear_type_for_native("iso_song", 2) == 1);
+    }
+    // ResultScene saves a new PB 9,950,000 + FullRecall (native 2)
+    ARK_CHECK(isolator.intercept_native_save_score("iso_song", 2, 9950000, 950, 990, 2, 0, 0, 100.0f, 1700001000));
+    ARK_CHECK(isolator.intercept_native_save_clear_type("iso_song", 2, 2)); // FullRecall -> lamp 5
+    // Lower clear type (TrackLost = 0) must NOT downgrade FullRecall (lamp 5)
+    ARK_CHECK(isolator.intercept_native_save_clear_type("iso_song", 2, 0));
+    // During ResultScene (before clear_pre_run_score_snapshot), native getScore sees pre-run PB (9,500,000)
+    // so NormalGameResultScene displays accurate "+450,000 NEW BEST"!
+    {
+        const auto during_result = isolator.query_isolated_score_for_native("iso_song", 2);
+        ARK_CHECK(during_result.has_value() && during_result->score == 9500000);
+        const auto stored = isolator.get_isolated_custom_score("iso_song", 2);
+        ARK_CHECK(stored.has_value() && stored->score == 9950000 && stored->clear_lamp == 5);
+    }
+    // Returning to SongSelect clears snapshot -> SongSelect immediately reads updated 9,950,000 & FullRecall (2)!
+    isolator.clear_pre_run_score_snapshot();
+    {
+        const auto post_result = isolator.query_isolated_score_for_native("iso_song", 2);
+        ARK_CHECK(post_result.has_value() && post_result->score == 9950000);
+        ARK_CHECK(isolator.query_isolated_clear_type_for_native("iso_song", 2) == 2);
+    }
+    // Official song is never intercepted by score isolation hooks
+    ARK_CHECK(!isolator.intercept_native_save_score("sayonarahatsukoi", 2, 9999999, 1000, 1000, 0, 0, 0, 100.0f, 1700002000));
+
+    // 4. Gameplay-modified session (practice/rate/autoplay) sets NOT SAVED and refuses overwriting isolated PB
+    isolator.begin_gameplay_session("iso_song");
+    isolator.mark_session_modified("practice");
+    ARK_CHECK(isolator.is_gameplay_modified_not_saved("iso_song"));
+    ARK_CHECK(isolator.should_force_result_not_saved("iso_song"));
+    ARK_CHECK(isolator.intercept_native_save_score("iso_song", 2, 10000000, 1000, 1000, 0, 0, 0, 100.0f, 1700003000));
+    {
+        const auto after_mod = isolator.get_isolated_custom_score("iso_song", 2);
+        ARK_CHECK(after_mod.has_value() && after_mod->score == 9950000);
+    }
+
+    // 5. HistoryService skip_best_update + change callback wiring + Lua APIs + active_song_select_scene cell wrap + tiered watchdog
+    HistoryService history(history_file.generic_string());
+    int history_cb_hits = 0;
+    history.set_change_callback([&](const HistoryBestRecord* updated, std::string_view removed_id, int32_t removed_diff) {
+        if (updated) {
+            ++history_cb_hits;
+            IsolatedScoreEntry e{};
+            e.song_id = updated->song_id;
+            e.difficulty = updated->difficulty;
+            e.score = updated->best_score;
+            e.clear_lamp = static_cast<int32_t>(updated->best_lamp);
+            isolator.upsert_isolated_custom_score(e);
+        } else if (!removed_id.empty()) {
+            isolator.remove_isolated_custom_score(removed_id, removed_diff);
+        }
+    });
+    CompletedRunRecord skip_rec{};
+    skip_rec.song_id = "iso_song_2";
+    skip_rec.difficulty = 2;
+    skip_rec.score = 10000000;
+    skip_rec.clear_lamp = ClearLamp::PureMemory;
+    skip_rec.skip_best_update = true;
+    (void)history.record_run(skip_rec);
+    ARK_CHECK(!history.get_best("iso_song_2", 2).has_value());
+    ARK_CHECK(history_cb_hits == 0);
+
+    CompletedRunRecord clean_rec = skip_rec;
+    clean_rec.score = 9850000;
+    clean_rec.clear_lamp = ClearLamp::HardClear;
+    clean_rec.skip_best_update = false;
+    (void)history.record_run(clean_rec);
+    ARK_CHECK(history_cb_hits == 1);
+    ARK_CHECK(isolator.get_isolated_custom_score("iso_song_2", 2).has_value());
+    ARK_CHECK(isolator.get_isolated_custom_score("iso_song_2", 2)->score == 9850000);
+
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* ops_raw = ops.get();
+    CocosBridge ui(std::move(ops));
+
+    TestLuaBindings sb;
+    sb.vfs = &vfs;
+    sb.catalog = &catalog;
+    sb.live_catalog = &live;
+    sb.isolator = &isolator;
+    sb.history = &history;
+    sb.ui = &ui;
+    TestLuaHost lua(std::move(sb));
+    lua.set_mod_capabilities("test.phase2", ARK_CAP_CUSTOM_CHART | ARK_CAP_HUD_OVERLAY | ARK_CAP_SONG_SELECT);
+    lua.set_mod_experimental_apis("test.phase2", true);
+
+    // 5a. Phase 2C-1: active_song_select_scene passed to wrap_borrowed_node (no longer nullptr!)
+    MockNode* fake_scene = ops_raw->alloc_node("SongSelectScene");
+    MockNode* fake_cell = ops_raw->alloc_node("SongCell");
+    const ArkNodeHandle root_h = ui.wrap_borrowed_node(fake_scene, fake_scene);
+    ui.on_scene_entered(fake_scene, root_h, "SongSelectScene");
+    live.on_song_select_enter(fake_scene);
+    ARK_CHECK(live.active_song_select_scene() == fake_scene);
+    const ArkNodeHandle cell_h = ui.wrap_borrowed_node(fake_cell, live.active_song_select_scene());
+    ARK_CHECK(cell_h != 0 && ui.is_valid(cell_h));
+    live.on_song_select_exit(fake_scene);
+    ARK_CHECK(live.active_song_select_scene() == nullptr);
+
+    // 5b. Phase 2B Lua APIs + Phase 2D-2 Tiered Watchdog & Linear plain string.find
+    std::string err;
+    const bool ok_p2 = lua.execute_script("test.phase2", 0, R"LUA(
+        assert(ark.catalog.set_custom_score_policy("isolated_native") == true)
+        assert(ark.catalog.get_custom_score_policy() == "isolated_native")
+        local iso = ark.catalog.get_score_isolation_status()
+        assert(type(iso) == "table" and iso.policy == "isolated_native")
+        assert(iso.native_isolated_scores_hooked == true)
+        assert(iso.isolated_score_count == 2)
+        local mig = ark.history.migrate_custom_st3_to_offline({ dry_run = true })
+        assert(type(mig) == "table" and mig.dry_run == true)
+
+        -- Interactive 2M budget: ~750k instructions succeeds inside execute_script!
+        local acc = 0
+        for i = 1, 180000 do acc = acc + (i % 7) end
+        assert(acc > 0)
+
+        -- Linear plain string.find in a 2000-iteration cursor loop inside on_frame (500k budget) MUST succeed!
+        local big = string.rep("abcdefghij", 25000) .. "NEEDLE"
+        _G.__find_frame_ok = false
+        ark.events.on_frame(function()
+            if _G.__find_frame_ok then return end
+            local pos = 1
+            local hits = 0
+            for k = 1, 2000 do
+                local f = string.find(big, "efgh", pos, true)
+                if not f then break end
+                hits = hits + 1
+                pos = f + 4
+            end
+            assert(hits == 2000, "expected 2000 plain hits, got " .. tostring(hits))
+            _G.__find_frame_ok = true
+        end)
+    )LUA", &err);
+    if (!err.empty()) std::cerr << "phase2 lua err: " << err << '\n';
+    ARK_CHECK(ok_p2);
+    ARK_CHECK(err.empty());
+
+    lua.dispatch_frame(0.016f);
+    ARK_CHECK(lua.execute_script("test.phase2", 0, "assert(_G.__find_frame_ok == true)", &err));
+
+    // Frame callback exceeding 500k budget MUST still be terminated by frame watchdog!
+    std::string frame_err;
+    lua.set_mod_error_callback([&](std::string_view, std::string_view e, bool) { frame_err = std::string(e); });
+    ARK_CHECK(lua.execute_script("test.phase2", 0, R"LUA(
+        ark.events.on_frame(function()
+            local s = 0
+            for i = 1, 250000 do s = s + (i % 5) end
+        end)
+    )LUA", &err));
+    lua.dispatch_frame(0.016f);
+    ARK_CHECK(frame_err.find("instruction budget") != std::string::npos);
+
+    // Interactive runaway loop (>2M instructions) MUST still be terminated by interactive watchdog!
+    std::string runaway_err;
+    ARK_CHECK(!lua.execute_script("test.phase2", 0, "while true do end", &runaway_err));
+    ARK_CHECK(runaway_err.find("instruction budget") != std::string::npos);
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+
+    struct StudioVfsFacet final : public IVfsFacet {
+        VirtualFileSystem& ref;
+        explicit StudioVfsFacet(VirtualFileSystem& r) : ref(r) {}
+        VirtualFileSystem& vfs() noexcept override { return ref; }
+        const VirtualFileSystem& vfs() const noexcept override { return ref; }
+    };
+
+    const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
+    const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
+    const fs::path tmp = make_temp_dir("chart_studio_dual_ver_gif");
+
+    static constexpr uint8_t kPng1x1[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+        0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+        0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+        0x0D, 0x0A, 0x2D, 0xB4,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+    };
+    static constexpr uint8_t kGif89a1x1[] = {
+        'G', 'I', 'F', '8', '9', 'a', 0x01, 0x00, 0x01, 0x00,
+        0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF,
+        0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+        0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3B
+    };
+    auto run_scenario = [&](bool simulate_320_host) {
+        const fs::path sub = tmp / (simulate_320_host ? "env_320" : "env_330");
+        const fs::path store_root = sub / "store";
+        const fs::path stage_root = sub / "stage";
+        const fs::path storage_root = sub / "mod_storage";
+        fs::create_directories(store_root);
+        fs::create_directories(stage_root);
+        fs::create_directories(storage_root);
+
+        const fs::path valid_png = stage_root / "valid_cover.png";
+        const fs::path anim_gif = stage_root / "animated_cover.gif";
+        const fs::path fake_png_gif = stage_root / "legacy_gif_as.png";
+        write_text_file(valid_png, std::string_view(reinterpret_cast<const char*>(kPng1x1), sizeof(kPng1x1)));
+        write_text_file(anim_gif, std::string_view(reinterpret_cast<const char*>(kGif89a1x1), sizeof(kGif89a1x1)));
+        write_text_file(fake_png_gif, std::string_view(reinterpret_cast<const char*>(kGif89a1x1), sizeof(kGif89a1x1)));
+
+        VirtualFileSystem vfs;
+        StudioVfsFacet vfs_facet(vfs);
+        CatalogService catalog;
+        catalog.set_asset_reader([](std::string_view p) -> std::optional<std::string> {
+            if (p == "songs/packlist") return R"({"packs":[{"id":"base","section":"arcaea","name_localized":{"en":"Arcaea"}}]})";
+            if (p == "songs/songlist") return R"({"songs":[]})";
+            return std::nullopt;
+        });
+        ARK_CHECK(catalog.reload());
+
+        OnlineSyncIsolator isolator;
+        isolator.set_native_isolated_scores_hooked_for_test(!simulate_320_host);
+        HistoryService history((sub / "history.json").generic_string());
+        MainThreadDispatcher dispatcher;
+        dispatcher.bind_current_thread_as_main();
+        LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
+        PlatformBridgeService bridge(store_root.generic_string(), stage_root.generic_string(), nullptr, &dispatcher);
+        ModStorageService storage(storage_root.generic_string());
+        auto ops = std::make_unique<MockNodeOps>();
+        CocosBridge ui(std::move(ops));
+        DummyBinaryImage dummy_img;
+        RttiResolver dummy_rtti(dummy_img);
+        WritableVTableHookBackend dummy_hk;
+        NativeHookRegistry dummy_hooks(&dummy_img, &dummy_hk);
+        TouchRouterService touch(dummy_rtti, dummy_hooks, &ui);
+        SettingsRegistry settings;
+
+        TestLuaBindings sb;
+        sb.vfs = &vfs;
+        sb.catalog = &catalog;
+        sb.live_catalog = &live;
+        sb.isolator = &isolator;
+        sb.history = &history;
+        sb.platform_bridge = &bridge;
+        sb.storage = &storage;
+        sb.ui = &ui;
+        sb.touch = &touch;
+        sb.settings = &settings;
+        TestLuaHost lua(std::move(sb));
+        lua.set_mod_script_root("ark.chart_studio", mod_dir.generic_string());
+        lua.set_mod_experimental_apis("ark.chart_studio", true);
+        lua.set_mod_memory_limit("ark.chart_studio", 32);
+        lua.set_mod_capabilities("ark.chart_studio",
+            ARK_CAP_CUSTOM_CHART | ARK_CAP_PLATFORM_UI | ARK_CAP_FILE_IMPORT |
+            ARK_CAP_VFS_OVERLAY | ARK_CAP_HUD_OVERLAY | ARK_CAP_SONG_SELECT | ARK_CAP_AUDIO_CONTROL);
+
+        std::string err;
+        if (simulate_320_host) {
+            // Simulate 3.2.0-beta host by shadowing read-only _G.ark with a proxy hiding all 3.2.1+ APIs!
+            ARK_CHECK(lua.execute_script("ark.chart_studio", 0, R"LUA(
+                local real_ark = _G.ark
+                local function wrap_ns(ns, hidden)
+                    if type(ns) ~= "table" then return ns end
+                    return setmetatable({}, {
+                        __index = function(_, k)
+                            if hidden[k] then return nil end
+                            return ns[k]
+                        end
+                    })
+                end
+                local orig_zip = real_ark.platform and real_ark.platform.extract_zip_secure
+                local plat_proxy = setmetatable({}, {
+                    __index = function(_, k)
+                        if k == "extract_zip_secure" and orig_zip then
+                            return function(src, dst) return orig_zip(src, dst) end
+                        end
+                        return real_ark.platform and real_ark.platform[k]
+                    end
+                })
+                local ns_overrides = {
+                    catalog = wrap_ns(real_ark.catalog, { get_score_isolation_status = true }),
+                    history = wrap_ns(real_ark.history, { migrate_custom_st3_to_offline = true }),
+                    vfs = wrap_ns(real_ark.vfs, { exists = true }),
+                    json = wrap_ns(real_ark.json, { decode_lenient = true }),
+                    platform = plat_proxy,
+                }
+                _G.ark = setmetatable({}, {
+                    __index = function(_, k)
+                        if ns_overrides[k] ~= nil then return ns_overrides[k] end
+                        return real_ark[k]
+                    end
+                })
+            )LUA", &err));
+            if (!err.empty()) std::cerr << "320 proxy err: " << err << '\n';
+            ARK_CHECK(err.empty());
+        }
+
+        ARK_CHECK(lua.execute_file("ark.chart_studio", 0, (mod_dir / "main.lua").generic_string(), &err));
+        if (!err.empty()) std::cerr << "dual_ver main.lua err (" << simulate_320_host << "): " << err << '\n';
+        ARK_CHECK(err.empty());
+
+        const std::string script =
+            std::string("local is_320 = ") + (simulate_320_host ? "true\n" : "false\n") +
+            "local valid_png = [[" + valid_png.generic_string() + "]]\n"
+            "local anim_gif = [[" + anim_gif.generic_string() + "]]\n"
+            "local fake_png_gif = [[" + fake_png_gif.generic_string() + "]]\n"
+            "local state = require('core.state')\n"
+            "local store = require('catalog.store')\n"
+            "local repair = require('importer.songlist_repair')\n"
+            "-- 1. Capability detection & score_policy degradation\n"
+            "local caps = state.detect_host_capabilities(true)\n"
+            "state.refresh_settings()\n"
+            "if is_320 then\n"
+            "  assert(caps.isolated_native_scores == false)\n"
+            "  assert(caps.migrate_custom_st3 == false)\n"
+            "  assert(caps.vfs_exists == false)\n"
+            "  assert(caps.lenient_json == false)\n"
+            "  assert(state.settings.score_policy == 'local_only', 'expected local_only on 3.2.0, got ' .. tostring(state.settings.score_policy))\n"
+            "else\n"
+            "  assert(caps.isolated_native_scores == true)\n"
+            "  assert(caps.migrate_custom_st3 == true)\n"
+            "  assert(caps.vfs_exists == true)\n"
+            "  assert(caps.lenient_json == true)\n"
+            "  assert(state.settings.score_policy == 'isolated_native', 'expected isolated_native on 3.2.1, got ' .. tostring(state.settings.score_policy))\n"
+            "end\n"
+            "-- Tolerant songlist parse works on BOTH 3.2.0-beta (pure Lua) and 3.2.1+ (C++ decode_lenient)\n"
+            "local doc, mode = repair.parse_tolerant('\\239\\187\\191// comment\\n{\"songs\":[{\"id\":\"s1\",\"title_localized\":{\"en\":\"One\"}},{\"id\":\"s2\",\"title_localized\":{\"en\":\"Two\" BROKEN},{\"id\":\"s3\",\"title_localized\":{\"en\":\"Three\"},}]}')\n"
+            "local songs = repair.extract_songs(doc)\n"
+            "assert(type(songs) == 'table' and #songs == 3, 'expected 3 salvaged songs, got ' .. tostring(songs and #songs))\n"
+            "\n"
+            "-- 2. GIF / Dual Pack Cover Crash Fix (pure 3.2.0-beta APIs!)\n"
+            "assert(store.upsert_pack({ id = 'pk_gif', pack_obj = { id = 'pk_gif', section = 'arcaea', name_localized = { en = 'GIF Pack' } } }))\n"
+            "-- 2a. Auto-picking a .gif MUST set manager display cover ONLY and NEVER touch native cover!\n"
+            "local ok_g, res_g = store.patch_pack_cover('pk_gif', anim_gif, 'auto')\n"
+            "assert(ok_g and type(res_g) == 'table' and res_g.display_only == true)\n"
+            "assert(state.data.packs.pk_gif.display_cover_rel == 'pack_display_covers/pk_gif/display.gif')\n"
+            "assert(state.data.packs.pk_gif.native_cover_path == '')\n"
+            "assert(store.resolve_native_pack_cover(state.data.packs.pk_gif) == '')\n"
+            "-- 2b. Explicitly picking GIF or misnamed GIF-as-PNG for 'native' MUST be rejected!\n"
+            "local ok_n1, err_n1 = store.patch_pack_cover('pk_gif', anim_gif, 'native')\n"
+            "assert(ok_n1 == false and tostring(err_n1):find('PNG', 1, true))\n"
+            "local ok_n2, err_n2 = store.patch_pack_cover('pk_gif', fake_png_gif, 'native')\n"
+            "assert(ok_n2 == false and tostring(err_n2):find('PNG', 1, true))\n"
+            "-- 2c. Picking valid PNG for 'native' sets native cover while PRESERVING manager GIF!\n"
+            "local ok_n3, res_n3 = store.patch_pack_cover('pk_gif', valid_png, 'native')\n"
+            "assert(ok_n3 and state.data.packs.pk_gif.native_cover_path ~= '')\n"
+            "assert(state.data.packs.pk_gif.display_cover_rel == 'pack_display_covers/pk_gif/display.gif')\n"
+            "-- 2d. Updating manager 'display' cover with GIF MUST preserve existing valid PNG native cover!\n"
+            "local saved_native = state.data.packs.pk_gif.native_cover_path\n"
+            "local ok_d2 = store.patch_pack_cover('pk_gif', anim_gif, 'display')\n"
+            "assert(ok_d2 and state.data.packs.pk_gif.native_cover_path == saved_native)\n";
+
+        const bool ok1 = lua.execute_script("ark.chart_studio", 0, script, &err);
+        if (!err.empty()) std::cerr << "dual_ver script1 err (" << simulate_320_host << "): " << err << '\n';
+        ARK_CHECK(ok1);
+        ARK_CHECK(err.empty());
+        // Native PNG cover MUST be mounted in VFS now
+        ARK_CHECK(vfs.resolve("songs/pack/1080_select_pk_gif.png").has_value());
+
+        // 2e. Clear native cover -> immediately unmounts native VFS pack cover while preserving manager GIF!
+        const bool ok2 = lua.execute_script("ark.chart_studio", 0, R"LUA(
+            local state = require('core.state')
+            local store = require('catalog.store')
+            assert(store.clear_pack_cover('pk_gif', 'native'))
+            assert(state.data.packs.pk_gif.native_cover_path == '')
+            assert(state.data.packs.pk_gif.display_cover_rel == 'pack_display_covers/pk_gif/display.gif')
+        )LUA", &err);
+        ARK_CHECK(ok2 && err.empty());
+        ARK_CHECK(!vfs.resolve("songs/pack/1080_select_pk_gif.png").has_value());
+
+        // 2f. Legacy v1.3.1 pack self-heal on startup: cover_path points to GIF misnamed as .png!
+        const std::string heal_script =
+            "local state = require('core.state')\n"
+            "local store = require('catalog.store')\n"
+            "local rec = state.data.packs.pk_gif\n"
+            "rec.cover_path = [[" + fake_png_gif.generic_string() + "]]\n"
+            "rec.display_cover_rel = nil\n"
+            "rec.native_cover_path = nil\n"
+            "rec.native_cover_cleared = nil\n"
+            "state.save(true)\n"
+            "store.enqueue_startup_restore()\n"
+            "for _ = 1, 20 do state.runtime.frame_queue:step(4) end\n"
+            "assert(rec.display_cover_rel == 'pack_display_covers/pk_gif/display.gif', 'got ' .. tostring(rec.display_cover_rel))\n"
+            "assert(store.resolve_native_pack_cover(rec) == '')\n";
+        const bool ok3 = lua.execute_script("ark.chart_studio", 0, heal_script, &err);
+        if (!err.empty()) std::cerr << "dual_ver heal err (" << simulate_320_host << "): " << err << '\n';
+        ARK_CHECK(ok3 && err.empty());
+        // Native VFS MUST NOT have the misnamed GIF mounted!
+        ARK_CHECK(!vfs.resolve("songs/pack/1080_select_pk_gif.png").has_value());
+    };
+
+    run_scenario(/*simulate_320_host=*/true);
+    run_scenario(/*simulate_320_host=*/false);
+
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
 ARK_REGISTER_TEST(api_extensions, test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore);
+ARK_REGISTER_TEST(api_extensions, test_phase1_runtime_vfs_exists_lenient_json_side_and_zip);
+ARK_REGISTER_TEST(api_extensions, test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated);
+ARK_REGISTER_TEST(api_extensions, test_chart_studio_large_catalog_watchdog_and_pick_file_budget);
+ARK_REGISTER_TEST(api_extensions, test_phase2_score_isolation_watchdog_and_cell_wrap);
+ARK_REGISTER_TEST(api_extensions, test_chart_studio_dual_version_compat_and_gif_pack_cover_fix);
 ARK_REGISTER_TEST(api_extensions, test_live_catalog_official_pack_hiding_and_mod_unload_restore);
 ARK_REGISTER_TEST(api_extensions, test_platform_copy_import_file_store_patch_and_data_dir_helpers);
 ARK_REGISTER_TEST(api_extensions, test_chart_studio_mod_end_to_end);

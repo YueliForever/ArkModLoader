@@ -302,6 +302,9 @@ public:
     /* Secure Streaming ZIP Extractor (no artificial size cap) */
     [[nodiscard]] static ZipExtractResult extract_zip_secure(const std::string& zip_path,
                                                              const std::string& dest_dir);
+    [[nodiscard]] static ZipExtractResult extract_zip_secure(const std::string& zip_path,
+                                                             const std::string& dest_dir,
+                                                             uint32_t max_entries);
 
     /* Safe binary file copy for confined mod staging/data directories */
     bool copy_import_file(const std::string& src_path,

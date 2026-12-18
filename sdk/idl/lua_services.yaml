@@ -1792,6 +1792,16 @@ lua:
           auto_gate: false
           signature: "() -> table[]"
           doc: "Read native Arcaea local best scores and clear types from ScoreManager SQLite storage"
+        - name: migrate_custom_st3_to_offline
+          c_fn: lua_history_migrate_custom_st3_to_offline
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: stable
+          auto_gate: false
+          signature: "(opts?: table) -> table"
+          doc: "Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup"
     - path: profile
       since: "0.2"
       doc: "Offline player profile display state"

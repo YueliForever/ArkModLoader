@@ -219,7 +219,7 @@ int lua_platform_import_entries(lua_State* L) {
     for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
         const auto status = it->symlink_status(ec);
         if (ec) break;
-        if (++count > 8192) return failed(L, "Import directory has too many entries");
+        if (++count > 16384) return failed(L, "Import directory has too many entries");
         const auto name = core::path_to_generic_utf8(it->path().filename());
         if (!safe_import_path(name)) continue;
         const char* kind = fs::is_directory(status) ? "directory" : fs::is_regular_file(status) ? "file" : nullptr;
@@ -243,7 +243,15 @@ int lua_platform_read_import_text(lua_State* L) {
     const auto owner = caller_mod_id(L);
     const auto path = resolve_import(host->service<PlatformBridgeService>()->status(),
                                      owner, resolve_mod_files_root(host, owner), directory, relative);
-    const size_t limit = relative.ends_with(".aff") ? 16 * 1024 * 1024 : 2 * 1024 * 1024;
+    auto is_large_text_asset = [](std::string_view rel) {
+        const size_t slash = rel.find_last_of("/\\");
+        const std::string_view base = (slash == std::string_view::npos) ? rel : rel.substr(slash + 1);
+        std::string low(base);
+        for (char& ch : low) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return low.ends_with(".aff") || low.ends_with(".json") ||
+               low == "songlist" || low == "packlist" || low == "slst";
+    };
+    const size_t limit = is_large_text_asset(relative) ? 16 * 1024 * 1024 : 2 * 1024 * 1024;
     return lua_bind::read_text_asset(L, path, limit, /*allow_empty=*/true);
 }
 

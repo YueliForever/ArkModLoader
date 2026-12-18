@@ -12,7 +12,7 @@ int lua_json_decode(lua_State* L) {
     const char* data = luaL_checklstring(L, 1, &size);
     if (size > kMaxJsonBytes) {
         lua_pushnil(L);
-        lua_pushliteral(L, "JSON exceeds 2 MiB");
+        lua_pushliteral(L, "JSON exceeds 16 MiB");
         return 2;
     }
     std::string_view text(data, size);
@@ -29,6 +29,397 @@ int lua_json_decode(lua_State* L) {
     return 1;
 }
 
+bool is_ascii_ws(char c) noexcept {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+std::string clean_lenient_json_text(std::string_view raw, bool& out_modified) {
+    out_modified = false;
+    if (raw.starts_with("\xef\xbb\xbf")) {
+        raw.remove_prefix(3);
+        out_modified = true;
+    }
+
+    // Pass 1: Strip // and /* */ comments while preserving string literals verbatim.
+    std::string no_comments;
+    no_comments.reserve(raw.size());
+    bool in_str = false;
+    bool escape = false;
+    const size_t n = raw.size();
+    for (size_t i = 0; i < n; ++i) {
+        const char ch = raw[i];
+        if (in_str) {
+            no_comments.push_back(ch);
+            if (escape) {
+                escape = false;
+            } else if (ch == '\\') {
+                escape = true;
+            } else if (ch == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            in_str = true;
+            no_comments.push_back(ch);
+        } else if (ch == '/' && i + 1 < n && raw[i + 1] == '/') {
+            out_modified = true;
+            i += 2;
+            while (i < n && raw[i] != '\n') ++i;
+            if (i < n && raw[i] == '\n') no_comments.push_back('\n');
+        } else if (ch == '/' && i + 1 < n && raw[i + 1] == '*') {
+            out_modified = true;
+            i += 2;
+            while (i + 1 < n && !(raw[i] == '*' && raw[i + 1] == '/')) ++i;
+            if (i + 1 < n) ++i;
+        } else {
+            no_comments.push_back(ch);
+        }
+    }
+
+    // Pass 2: Strip trailing commas before closing } or ] outside strings.
+    std::string cleaned;
+    cleaned.reserve(no_comments.size());
+    in_str = false;
+    escape = false;
+    const size_t m = no_comments.size();
+    for (size_t i = 0; i < m; ++i) {
+        const char ch = no_comments[i];
+        if (in_str) {
+            cleaned.push_back(ch);
+            if (escape) {
+                escape = false;
+            } else if (ch == '\\') {
+                escape = true;
+            } else if (ch == '"') {
+                in_str = false;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            in_str = true;
+            cleaned.push_back(ch);
+        } else if (ch == ',') {
+            size_t j = i + 1;
+            while (j < m && is_ascii_ws(no_comments[j])) ++j;
+            if (j < m && (no_comments[j] == '}' || no_comments[j] == ']')) {
+                out_modified = true;
+                continue;
+            }
+            cleaned.push_back(ch);
+        } else {
+            cleaned.push_back(ch);
+        }
+    }
+
+    size_t start = 0;
+    while (start < cleaned.size() && is_ascii_ws(cleaned[start])) ++start;
+    size_t end = cleaned.size();
+    while (end > start && is_ascii_ws(cleaned[end - 1])) --end;
+    if (start > 0 || end < cleaned.size()) {
+        return cleaned.substr(start, end - start);
+    }
+    return cleaned;
+}
+
+bool find_named_array_open(std::string_view text, std::string_view key, size_t& out_bracket_pos) {
+    if (key.empty()) return false;
+    const size_t n = text.size();
+    bool in_str = false;
+    bool escape = false;
+    size_t str_start = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const char ch = text[i];
+        if (in_str) {
+            if (escape) {
+                escape = false;
+            } else if (ch == '\\') {
+                escape = true;
+            } else if (ch == '"') {
+                in_str = false;
+                if (text.substr(str_start, i - str_start) == key) {
+                    size_t j = i + 1;
+                    while (j < n && is_ascii_ws(text[j])) ++j;
+                    if (j < n && text[j] == ':') {
+                        ++j;
+                        while (j < n && is_ascii_ws(text[j])) ++j;
+                        if (j < n && text[j] == '[') {
+                            out_bracket_pos = j;
+                            return true;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if (ch == '"') {
+            in_str = true;
+            str_start = i + 1;
+        }
+    }
+    return false;
+}
+
+bool looks_like_entry_start(std::string_view text, size_t open_brace) noexcept {
+    const size_t n = text.size();
+    if (open_brace >= n || text[open_brace] != '{') return false;
+    size_t j = open_brace + 1;
+    while (j < n && is_ascii_ws(text[j])) ++j;
+    if (j >= n || text[j] != '"') return false;
+    const size_t key_start = j + 1;
+    const size_t max_end = std::min(n, key_start + 8);
+    size_t key_end = key_start;
+    while (key_end < max_end && text[key_end] != '"') ++key_end;
+    if (key_end >= max_end || text[key_end] != '"') return false;
+    const std::string_view key = text.substr(key_start, key_end - key_start);
+    if (key != "id" && key != "idx") return false;
+    size_t k = key_end + 1;
+    while (k < n && is_ascii_ws(text[k])) ++k;
+    return k < n && text[k] == ':';
+}
+
+void push_decode_info(lua_State* L, const char* mode, std::string_view array_key,
+                      size_t salvaged_count, size_t skipped_count,
+                      const std::vector<std::string>& warnings,
+                      const std::vector<std::string>& skipped_slices = {}) {
+    lua_createtable(L, 0, skipped_slices.empty() ? 5 : 6);
+    lua_pushstring(L, mode);
+    lua_setfield(L, -2, "mode");
+    if (!array_key.empty()) {
+        lua_pushlstring(L, array_key.data(), array_key.size());
+        lua_setfield(L, -2, "array_key");
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(salvaged_count));
+    lua_setfield(L, -2, "salvaged_count");
+    lua_pushinteger(L, static_cast<lua_Integer>(skipped_count));
+    lua_setfield(L, -2, "skipped_count");
+    lua_createtable(L, static_cast<int>(warnings.size()), 0);
+    for (size_t i = 0; i < warnings.size(); ++i) {
+        lua_pushlstring(L, warnings[i].data(), warnings[i].size());
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    lua_setfield(L, -2, "warnings");
+    if (!skipped_slices.empty()) {
+        lua_createtable(L, static_cast<int>(skipped_slices.size()), 0);
+        for (size_t i = 0; i < skipped_slices.size(); ++i) {
+            lua_pushlstring(L, skipped_slices[i].data(), skipped_slices[i].size());
+            lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+        }
+        lua_setfield(L, -2, "skipped_slices");
+    }
+}
+
+int lua_json_decode_lenient(lua_State* L) {
+    size_t size = 0;
+    const char* data = luaL_checklstring(L, 1, &size);
+    if (size > kMaxJsonBytes) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "JSON exceeds 16 MiB");
+        return 2;
+    }
+
+    std::string requested_array_key;
+    bool allow_salvage = true;
+    if (lua_istable(L, 2)) {
+        lua_getfield(L, 2, "salvage_array_key");
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            size_t klen = 0;
+            const char* kstr = lua_tolstring(L, -1, &klen);
+            if (kstr && klen > 0 && klen <= 64) requested_array_key.assign(kstr, klen);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 2, "allow_salvage");
+        if (lua_isboolean(L, -1)) allow_salvage = (lua_toboolean(L, -1) != 0);
+        lua_pop(L, 1);
+    }
+
+    std::string_view raw(data, size);
+    const bool had_bom = raw.starts_with("\xef\xbb\xbf");
+    std::string_view raw_no_bom = had_bom ? raw.substr(3) : raw;
+
+    json::JsonVal value;
+    std::string strict_error;
+    if (json::MiniJsonParser(raw_no_bom).parse(value, &strict_error)) {
+        if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
+            lua_pushnil(L);
+            lua_pushliteral(L, "Lua stack overflow decoding JSON");
+            return 2;
+        }
+        push_json(L, value);
+        std::vector<std::string> warnings;
+        if (had_bom) warnings.emplace_back("Stripped UTF-8 BOM");
+        push_decode_info(L, had_bom ? "cleaned" : "strict", {}, 0, 0, warnings);
+        return 2;
+    }
+
+    bool modified = false;
+    const std::string cleaned = clean_lenient_json_text(raw, modified);
+    if (cleaned.empty()) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "Empty JSON text");
+        return 2;
+    }
+
+    std::string clean_error;
+    if (json::MiniJsonParser(cleaned).parse(value, &clean_error)) {
+        if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
+            lua_pushnil(L);
+            lua_pushliteral(L, "Lua stack overflow decoding JSON");
+            return 2;
+        }
+        push_json(L, value);
+        std::vector<std::string> warnings;
+        warnings.emplace_back("Cleaned BOM, comments, or trailing commas");
+        push_decode_info(L, "cleaned", {}, 0, 0, warnings);
+        return 2;
+    }
+
+    if (cleaned.front() == '"') {
+        std::string wrapped;
+        wrapped.reserve(cleaned.size() + 2);
+        wrapped.push_back('{');
+        wrapped.append(cleaned);
+        wrapped.push_back('}');
+        if (json::MiniJsonParser(wrapped).parse(value)) {
+            if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
+                lua_pushnil(L);
+                lua_pushliteral(L, "Lua stack overflow decoding JSON");
+                return 2;
+            }
+            push_json(L, value);
+            std::vector<std::string> warnings{"Wrapped bare JSON object fragment"};
+            push_decode_info(L, "cleaned", {}, 0, 0, warnings);
+            return 2;
+        }
+    }
+
+    if (allow_salvage) {
+        size_t bracket_pos = std::string_view::npos;
+        std::string array_key;
+        if (cleaned.front() == '[') {
+            bracket_pos = 0;
+        } else if (!requested_array_key.empty() && find_named_array_open(cleaned, requested_array_key, bracket_pos)) {
+            array_key = requested_array_key;
+        } else if (find_named_array_open(cleaned, "songs", bracket_pos)) {
+            array_key = "songs";
+        } else if (find_named_array_open(cleaned, "packs", bracket_pos)) {
+            array_key = "packs";
+        }
+
+        if (bracket_pos != std::string_view::npos) {
+            json::JsonArray salvaged;
+            size_t skipped = 0;
+            size_t item_index = 0;
+            std::vector<std::string> warnings;
+            std::vector<std::string> skipped_slices;
+            bool in_str = false;
+            bool escape = false;
+            int brace_depth = 0;
+            int bracket_depth = 0;
+            size_t obj_start = std::string_view::npos;
+
+            auto emit_slice = [&](size_t start, size_t end_excl) {
+                if (end_excl <= start || end_excl > cleaned.size()) return;
+                ++item_index;
+                const std::string_view slice(cleaned.data() + start, end_excl - start);
+                json::JsonVal item;
+                std::string item_err;
+                if (json::MiniJsonParser(slice).parse(item, &item_err)) {
+                    salvaged.push_back(std::move(item));
+                } else {
+                    ++skipped;
+                    if (warnings.size() < 16) {
+                        warnings.push_back("Skipped malformed entry #" + std::to_string(item_index) +
+                                           (item_err.empty() ? "" : (": " + item_err)));
+                    }
+                    if (skipped_slices.size() < 64 && slice.size() <= 16384u) {
+                        skipped_slices.emplace_back(slice);
+                    }
+                }
+            };
+
+            for (size_t i = bracket_pos + 1; i < cleaned.size(); ++i) {
+                const char ch = cleaned[i];
+                if (in_str) {
+                    if (escape) {
+                        escape = false;
+                    } else if (ch == '\\') {
+                        escape = true;
+                    } else if (ch == '"') {
+                        in_str = false;
+                    }
+                    continue;
+                }
+                if (ch == '"') {
+                    in_str = true;
+                } else if (ch == '[') {
+                    ++bracket_depth;
+                } else if (ch == ']') {
+                    if (bracket_depth == 0 && brace_depth == 0) {
+                        break;
+                    }
+                    if (bracket_depth > 0) {
+                        --bracket_depth;
+                    } else if (brace_depth > 0 && obj_start != std::string_view::npos) {
+                        emit_slice(obj_start, i);
+                        obj_start = std::string_view::npos;
+                        brace_depth = 0;
+                        break;
+                    }
+                } else if (ch == '{') {
+                    if (bracket_depth == 0 && brace_depth == 0) {
+                        obj_start = i;
+                        brace_depth = 1;
+                    } else if (bracket_depth == 0 && brace_depth > 0 &&
+                               obj_start != std::string_view::npos &&
+                               looks_like_entry_start(cleaned, i)) {
+                        // Previous entry had an unclosed '{'; flush it and resync on the new entry!
+                        emit_slice(obj_start, i);
+                        obj_start = i;
+                        brace_depth = 1;
+                    } else {
+                        ++brace_depth;
+                    }
+                } else if (ch == '}') {
+                    if (brace_depth > 0) --brace_depth;
+                    if (bracket_depth == 0 && brace_depth == 0 && obj_start != std::string_view::npos) {
+                        emit_slice(obj_start, i + 1);
+                        obj_start = std::string_view::npos;
+                    }
+                }
+            }
+            if (obj_start != std::string_view::npos && obj_start < cleaned.size()) {
+                emit_slice(obj_start, cleaned.size());
+            }
+
+            if (!salvaged.empty() || !skipped_slices.empty()) {
+                if (!lua_checkstack(L, kJsonDecodeStackSlots)) {
+                    lua_pushnil(L);
+                    lua_pushliteral(L, "Lua stack overflow decoding JSON");
+                    return 2;
+                }
+                const size_t salvaged_count = salvaged.size();
+                json::JsonVal root;
+                if (array_key.empty()) {
+                    root = json::JsonVal{std::move(salvaged)};
+                } else {
+                    json::JsonObject obj;
+                    obj.emplace_back(array_key, json::JsonVal{std::move(salvaged)});
+                    root = json::JsonVal{std::move(obj)};
+                }
+                push_json(L, root);
+                push_decode_info(L, "salvaged", array_key, salvaged_count, skipped, warnings, skipped_slices);
+                return 2;
+            }
+        }
+    }
+
+    lua_pushnil(L);
+    const std::string& err = !clean_error.empty() ? clean_error : (!strict_error.empty() ? strict_error : std::string("Invalid JSON"));
+    lua_pushlstring(L, err.data(), err.size());
+    return 2;
+}
+
 int lua_json_encode(lua_State* L) {
     luaL_checkany(L, 1);
     std::string text;
@@ -37,7 +428,7 @@ int lua_json_encode(lua_State* L) {
         return 1;
     }
     lua_pushnil(L);
-    lua_pushliteral(L, "Expected a JSON-compatible value within 2 MiB and 32 levels");
+    lua_pushliteral(L, "Expected a JSON-compatible value within 16 MiB and 32 levels");
     return 2;
 }
 

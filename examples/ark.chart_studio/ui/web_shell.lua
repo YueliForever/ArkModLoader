@@ -205,9 +205,9 @@ end
 
 local function serialize_song_summary(s, active_diff)
     local best_diff = query.pick_best_diff(s, active_diff)
-    local pb = query.get_pb(s.id, best_diff)
     local pb_by_diff = {}
     local has_any_pb = false
+    local best_pb_entry = nil
     local lock_map = s.diff_lock_map or {}
     local diffs = {}
     for rc = 0, 4 do
@@ -219,12 +219,16 @@ local function serialize_song_summary(s, active_diff)
             local dpb = query.get_pb(s.id, rc)
             if dpb then
                 has_any_pb = true
-                pb_by_diff[tostring(rc)] = {
+                local entry = {
                     score = dpb.score,
                     score_text = utils.format_score(dpb.score),
                     grade = dpb.grade or "",
                     lamp = dpb.lamp or "none",
                 }
+                pb_by_diff[tostring(rc)] = entry
+                if rc == best_diff then
+                    best_pb_entry = entry
+                end
             end
             diffs[#diffs + 1] = {
                 rc = rc,
@@ -238,6 +242,17 @@ local function serialize_song_summary(s, active_diff)
                 downloaded = (not ls) or (ls.downloaded ~= false),
                 locked = (ls ~= nil and ls.locked == true) or nil,
                 lock_reason = (ls and ls.reason ~= "" and ls.reason) or nil,
+            }
+        end
+    end
+    if not best_pb_entry then
+        local pb = query.get_pb(s.id, best_diff)
+        if pb then
+            best_pb_entry = {
+                score = pb.score,
+                score_text = utils.format_score(pb.score),
+                grade = pb.grade or "",
+                lamp = pb.lamp or "none",
             }
         end
     end
@@ -261,12 +276,7 @@ local function serialize_song_summary(s, active_diff)
         min_rating = s.min_rating,
         diffs = diffs,
         best_diff = best_diff,
-        pb = pb and {
-            score = pb.score,
-            score_text = utils.format_score(pb.score),
-            grade = pb.grade or "",
-            lamp = pb.lamp or "none",
-        } or nil,
+        pb = best_pb_entry,
         pb_by_diff = has_any_pb and pb_by_diff or nil,
         tags = (type(song_tags) == "table" and #song_tags > 0) and song_tags or nil,
     }
@@ -429,10 +439,16 @@ local function build_dock_items()
     return out
 end
 
-local function build_incomplete_list()
+local function snapshot_checkpoint()
+    if coroutine.isyieldable() then coroutine.yield() end
+end
+
+local function build_incomplete_list(checkpoint)
     local out = {}
     for i, d in ipairs(state.data.incomplete_queue or {}) do
+        if checkpoint and i % 32 == 0 then checkpoint() end
         local obj = d.song_obj or {}
+        local a = d.assets or {}
         out[#out + 1] = {
             index = i,
             id = tostring(d.id or obj.id or ("draft_" .. i)),
@@ -440,24 +456,25 @@ local function build_incomplete_list()
             title = utils.pick_localized(obj.title_localized, tostring(d.id or "")),
             artist = tostring(obj.artist or ""),
             bpm = tostring(obj.bpm or ""),
+            incomplete_reason = tostring(d.incomplete_reason or "missing_media"),
             missing_required = d.missing_required or {},
             repair_notes = d.repair_notes or {},
-            has_aff = type(d.assets and d.assets.aff_files) == "table" and next(d.assets.aff_files) ~= nil,
-            has_audio = type(d.assets and d.assets.audio_file) == "string" and d.assets.audio_file ~= "",
-            has_jacket = type(d.assets and d.assets.jacket_file) == "string" and d.assets.jacket_file ~= "",
+            has_aff = type(a.aff_files) == "table" and next(a.aff_files) ~= nil,
+            has_audio = type(a.audio_file) == "string" and a.audio_file ~= "",
+            has_jacket = type(a.jacket_file) == "string" and a.jacket_file ~= "",
+            has_bg = type(a.bg_file) == "string" and a.bg_file ~= "",
         }
     end
     return out
 end
 
-local function snapshot_checkpoint()
-    if coroutine.isyieldable() then coroutine.yield() end
-end
-
 local function build_snapshot()
-    query.refresh_history()
-    local idx = query.ensure_index(snapshot_checkpoint)
+    -- Start every snapshot build on a clean frame budget so preceding mutations
+    -- (save_song / complete_incomplete / restore_all_hidden_packs) never bleed into it.
     snapshot_checkpoint()
+    query.refresh_history(snapshot_checkpoint)
+    local idx = query.ensure_index(snapshot_checkpoint)
+    if #idx.songs >= 32 then snapshot_checkpoint() end
     local active_diff = tonumber(state.data.ui.last_diff) or 2
 
     local custom_section_labels = {}
@@ -481,7 +498,8 @@ local function build_snapshot()
             visible_pack_ids[p.id] = true
         end
     end
-    for _, s in ipairs(idx.songs) do
+    for i, s in ipairs(idx.songs) do
+        if i % 256 == 0 then snapshot_checkpoint() end
         if visible_pack_ids[s.pack_id] then
             visible_song_count = visible_song_count + 1
             if s.is_custom then custom_song_count = custom_song_count + 1 end
@@ -489,15 +507,31 @@ local function build_snapshot()
     end
 
     local packs = {}
-    local raw_packs = query.query_packs("all", true)
+    local raw_packs = query.query_packs("all", true, snapshot_checkpoint)
     for i, p in ipairs(raw_packs) do
-        if i % 24 == 0 then snapshot_checkpoint() end
+        if i % 32 == 0 then snapshot_checkpoint() end
         local edit_obj = nil
-        if p.is_custom and not p.is_virtual and state.data.packs[p.id] then
-            edit_obj = utils.json_decode(state.data.packs[p.id].pack_json or "")
+        local custom_pack_rec = (p.is_custom and not p.is_virtual) and state.data.packs[p.id] or nil
+        if custom_pack_rec then
+            edit_obj = utils.json_decode(custom_pack_rec.pack_json or "")
             if type(edit_obj) == "table" and type(p.section) == "string" and p.section ~= "" then
                 edit_obj.section = p.section
             end
+        end
+        local pack_cover_urls = nil
+        local display_rel = custom_pack_rec and custom_pack_rec.display_cover_rel or ""
+        local native_cov = custom_pack_rec and store.resolve_native_pack_cover(custom_pack_rec) or ""
+        local disp_ext = (display_rel ~= "" and utils.ext_lower(display_rel))
+            or (custom_pack_rec and custom_pack_rec.cover_path and utils.ext_lower(custom_pack_rec.cover_path)) or ""
+        local native_ext = (native_cov ~= "" and utils.ext_lower(native_cov)) or ""
+        local rev_tag = tostring((custom_pack_rec and custom_pack_rec.updated_at) or store.mutation_counter)
+        if display_rel ~= "" then
+            pack_cover_urls = {
+                "../_data/" .. display_rel .. "?r=" .. rev_tag,
+                "../_ark/vfs/songs/pack/1080_select_" .. p.id .. ".png?r=" .. rev_tag,
+                "../_ark/vfs/songs/pack/select_" .. p.id .. ".png?r=" .. rev_tag,
+                "art/cover_default.jpg",
+            }
         end
         packs[#packs + 1] = {
             id = p.id,
@@ -509,20 +543,29 @@ local function build_snapshot()
             is_custom = p.is_custom == true,
             is_hidden = p.is_hidden == true,
             song_count = p.song_count or 0,
+            cover_urls = pack_cover_urls,
+            has_display_cover = (display_rel ~= ""),
+            has_native_cover = (native_cov ~= ""),
+            display_cover_ext = disp_ext,
+            native_cover_ext = native_ext,
+            cover_is_animated = (disp_ext == "gif" or disp_ext == "webp"),
             editable_pack_obj = edit_obj,
         }
     end
+    if #raw_packs >= 24 or #idx.songs >= 32 then snapshot_checkpoint() end
 
     local songs = {}
     for i, s in ipairs(idx.songs) do
-        if i % 32 == 0 then snapshot_checkpoint() end
+        if i % 48 == 0 then snapshot_checkpoint() end
         songs[#songs + 1] = serialize_song_summary(s, active_diff)
     end
+    if #idx.songs >= 32 then snapshot_checkpoint() end
 
     -- Ensure a valid selected song
     local sel_id = state.data.ui.last_song_id or ""
     if sel_id == "" or not idx.song_by_id[sel_id] then
         local filtered = query.query_songs(state.data.ui)
+        if #filtered >= 64 then snapshot_checkpoint() end
         if filtered[1] then
             sel_id = filtered[1].id
             state.data.ui.last_song_id = sel_id
@@ -532,6 +575,11 @@ local function build_snapshot()
         else
             sel_id = ""
         end
+    end
+
+    local selected_detail = nil
+    if sel_id ~= "" then
+        selected_detail = build_song_detail(sel_id, active_diff)
     end
 
     local dz_count = pipeline.count_dropzone_items()
@@ -552,6 +600,16 @@ local function build_snapshot()
     local auto_preview_on_open = (state.runtime.auto_preview_on_open == true)
     state.runtime.auto_preview_on_open = false
 
+    local incomplete_list = build_incomplete_list(snapshot_checkpoint)
+    local host_caps = state.detect_host_capabilities(true)
+    local score_isolation = nil
+    if host_caps.isolated_native_scores and ark and ark.catalog and ark.catalog.get_score_isolation_status then
+        local ok_iso, iso_st = pcall(ark.catalog.get_score_isolation_status)
+        if ok_iso and type(iso_st) == "table" then
+            score_isolation = iso_st
+        end
+    end
+
     return {
         stats = {
             total_packs = visible_pack_count,
@@ -564,16 +622,18 @@ local function build_snapshot()
         initial_view = initial_view,
         auto_preview_on_open = auto_preview_on_open,
         settings = utils.shallow_copy(state.settings),
+        host_caps = utils.shallow_copy(host_caps),
+        score_isolation = score_isolation,
         ui = utils.shallow_copy(state.data.ui),
         packs = packs,
         songs = songs,
-        selected_detail = (sel_id ~= "") and build_song_detail(sel_id, active_diff) or nil,
+        selected_detail = selected_detail,
         audio = audio_preview.get_status(),
         dropzone = {
             path = dz_path or "",
             pending_count = dz_count or 0,
         },
-        incomplete_queue = build_incomplete_list(),
+        incomplete_queue = incomplete_list,
         import_state = {
             busy = state.runtime.import_busy == true,
             status = state.runtime.import_status or "",
@@ -706,7 +766,7 @@ local function build_mod_settings_list()
     mods[#mods + 1] = {
         id = state.MOD_ID,
         name = "星曜曲库 (Chart Studio)",
-        version = "1.3.0",
+        version = "1.5.0",
         has_cfg = true,
         is_self = true,
     }
@@ -987,6 +1047,15 @@ function M.tap_native_back(root)
     return false
 end
 
+local function enqueue_async_web_job(method, fn, reply)
+    web.jobs[#web.jobs + 1] = {
+        method = method,
+        started = false,
+        thread = coroutine.create(fn),
+        reply = reply,
+    }
+end
+
 local function handle_invoke_sync(method, payload, reply)
     payload = type(payload) == "table" and payload or {}
 
@@ -1187,13 +1256,19 @@ local function handle_invoke_sync(method, payload, reply)
         query.invalidate()
         return { ok = true, snapshot = build_snapshot() }
     elseif method == "restore_all_hidden_packs" then
-        local idx = query.ensure_index()
+        local idx = query.ensure_index(snapshot_checkpoint)
+        snapshot_checkpoint()
         local count = 0
         for _, p in ipairs(idx.packs) do
             if not p.is_custom and p.is_hidden then
-                store.set_pack_hidden(p.id, false)
+                store.set_pack_hidden(p.id, false, { defer_save = true, defer_refresh = true })
                 count = count + 1
+                if count % 8 == 0 then snapshot_checkpoint() end
             end
+        end
+        if count > 0 then
+            state.save(true)
+            store.bump_mutation()
         end
         query.invalidate()
         return { ok = true, message = "已恢复 " .. count .. " 个官方曲包显示", snapshot = build_snapshot() }
@@ -1243,13 +1318,16 @@ local function handle_invoke_sync(method, payload, reply)
                 reply(false, tostring(err_p or "已取消文件选择"))
                 return
             end
-            local ok, res = store.patch_song_asset(sid, role, path, rc)
-            if ok then
+            -- Route through coroutine web.jobs so build_snapshot() can cooperatively yield across
+            -- frames instead of running un-yielded on the pick_file callback thread (watchdog safe!).
+            enqueue_async_web_job("patch_song_asset_finish", function()
+                local ok, res = store.patch_song_asset(sid, role, path, rc)
+                if not ok then
+                    return nil, tostring(res or "资产替换失败")
+                end
                 query.invalidate()
-                reply(true, { ok = true, message = "已热替换资产并刷新缓存", snapshot = build_snapshot() })
-            else
-                reply(false, tostring(res or "资产替换失败"))
-            end
+                return { ok = true, message = "已热替换资产并刷新缓存", snapshot = build_snapshot() }
+            end, reply)
         end)
         return nil
     elseif method == "save_pack" then
@@ -1267,23 +1345,41 @@ local function handle_invoke_sync(method, payload, reply)
         return { ok = true, pack_id = pid, message = is_new and ("已创建曲包: " .. pid) or ("曲包修改已生效: " .. pid), snapshot = build_snapshot() }
     elseif method == "patch_pack_cover" then
         local pid = tostring(payload.pack_id or "")
+        local target = tostring(payload.target or "auto")
         if not (ark and ark.platform and ark.platform.pick_file) then
             return nil, "当前平台不支持系统文件选择器"
         end
-        ark.platform.pick_file("image/*", function(ok_p, path, err_p)
+        local mime = (target == "native") and "image/png,image/jpeg" or "image/*"
+        ark.platform.pick_file(mime, function(ok_p, path, err_p)
             if not ok_p or not path or path == "" then
                 reply(false, tostring(err_p or "已取消选择封面"))
                 return
             end
-            local ok, res = store.patch_pack_cover(pid, path)
-            if ok then
+            -- Run snapshot rebuild inside a yieldable web.jobs coroutine (never synchronously on pick_file).
+            enqueue_async_web_job("patch_pack_cover_finish", function()
+                local ok, res = store.patch_pack_cover(pid, path, target)
+                if not ok then
+                    return nil, tostring(res or "封面更新失败")
+                end
                 query.invalidate()
-                reply(true, { ok = true, message = "曲包封面已热更新", snapshot = build_snapshot() })
-            else
-                reply(false, tostring(res or "封面更新失败"))
-            end
+                local msg = (type(res) == "table" and res.message) or "曲包封面已热更新"
+                return {
+                    ok = true,
+                    display_only = (type(res) == "table" and res.display_only == true),
+                    message = msg,
+                    snapshot = build_snapshot(),
+                }
+            end, reply)
         end)
         return nil
+    elseif method == "clear_pack_cover" then
+        local pid = tostring(payload.pack_id or "")
+        local target = tostring(payload.target or "display")
+        local ok, err = store.clear_pack_cover(pid, target)
+        if not ok then return nil, tostring(err or "清除封面失败") end
+        query.invalidate()
+        local msg = (target == "native") and "已清除原生选曲封面（将使用默认封面）" or "已清除管理器独立封面"
+        return { ok = true, message = msg, snapshot = build_snapshot() }
     elseif method == "delete_pack" then
         local pid = tostring(payload.pack_id or "")
         local policy = tostring(payload.policy or "reject")
@@ -1322,6 +1418,15 @@ local function handle_invoke_sync(method, payload, reply)
             end
         end)
         return { ok = true, message = "请在系统选择器中选择曲包文件夹" }
+    elseif method == "get_import_preview_page" then
+        local page_res, perr = pipeline.get_preview_page(
+            tostring(payload.plan_id or ""),
+            tostring(payload.filter or "all"),
+            tonumber(payload.page) or 1,
+            tonumber(payload.page_size) or 30
+        )
+        if not page_res then return nil, tostring(perr or "获取预览分页失败") end
+        return page_res
     elseif method == "import_commit_plan" then
         local ok, err = pipeline.commit_pending_plan(tostring(payload.plan_id or ""), payload, function(summary)
             query.invalidate()
@@ -1336,23 +1441,34 @@ local function handle_invoke_sync(method, payload, reply)
     elseif method == "import_dropzone" then
         local count, items = pipeline.count_dropzone_items()
         if count == 0 then return nil, "暂存目录 (dropzone) 中暂无待导入文件" end
-        -- Single item in dropzone: show interactive Import Preview & Target Pack Selection dialog!
+        local cb = function(preview, err)
+            if preview then
+                post_event("studio:import_preview", preview)
+            elseif err then
+                post_event("studio:toast", { text = tostring(err) })
+            end
+        end
         if count == 1 then
             local it = items[1]
             local ext = utils.ext_lower(it.name)
-            local cb = function(preview, err)
-                if preview then
-                    post_event("studio:import_preview", preview)
-                elseif err then
-                    post_event("studio:toast", { text = tostring(err) })
-                end
-            end
             if it.kind == "file" and (ext == "zip" or ext == "arcpkg") then
                 pipeline.prepare_plan_from_zip(it.path, { source_label = it.name }, cb)
             else
                 pipeline.prepare_plan_from_directory(it.path, { source_label = it.name }, cb)
             end
             return { ok = true, message = "正在解析暂存目录内容..." }
+        end
+        -- Multiple loose folders/files in dropzone (with no multiple zips): open unified interactive preview!
+        local zip_count = 0
+        for _, it in ipairs(items) do
+            local ext = utils.ext_lower(it.name)
+            if it.kind == "file" and (ext == "zip" or ext == "arcpkg") then
+                zip_count = zip_count + 1
+            end
+        end
+        if zip_count == 0 then
+            pipeline.prepare_plan_from_directory(state.runtime.dropzone_path, { source_label = "dropzone (" .. count .. " 项)" }, cb)
+            return { ok = true, message = "正在分析暂存目录全部曲目..." }
         end
         local started = pipeline.import_dropzone(function(summary)
             query.invalidate()
@@ -1375,17 +1491,21 @@ local function handle_invoke_sync(method, payload, reply)
                 reply(false, tostring(err_p or "已取消选择文件"))
                 return
             end
-            draft.assets = draft.assets or { aff_files = {} }
-            if field == "aff" then
-                draft.assets.aff_files = draft.assets.aff_files or {}
-                draft.assets.aff_files[tonumber(payload.rating_class) or 2] = path
-            elseif field == "audio" then
-                draft.assets.audio_file = path
-            elseif field == "jacket" then
-                draft.assets.jacket_file = path
-            end
-            state.save(true)
-            reply(true, { ok = true, path = path, incomplete_queue = build_incomplete_list() })
+            enqueue_async_web_job("pick_incomplete_file_finish", function()
+                draft.assets = draft.assets or { aff_files = {} }
+                if field == "aff" then
+                    draft.assets.aff_files = draft.assets.aff_files or {}
+                    draft.assets.aff_files[tostring(tonumber(payload.rating_class) or 2)] = path
+                elseif field == "audio" then
+                    draft.assets.audio_file = path
+                elseif field == "jacket" then
+                    draft.assets.jacket_file = path
+                elseif field == "bg" then
+                    draft.assets.bg_file = path
+                end
+                state.save(true)
+                return { ok = true, path = path, incomplete_queue = build_incomplete_list(snapshot_checkpoint) }
+            end, reply)
         end)
         return nil
     elseif method == "complete_incomplete" then
@@ -1396,10 +1516,12 @@ local function handle_invoke_sync(method, payload, reply)
         return { ok = true, message = "已补全并导入曲目", snapshot = build_snapshot() }
     elseif method == "discard_incomplete" then
         local idx_i = tonumber(payload.draft_index) or 0
-        if not state.data.incomplete_queue[idx_i] then return nil, "条目不存在" end
-        table.remove(state.data.incomplete_queue, idx_i)
-        state.save(true)
+        local ok, err = pipeline.discard_incomplete(idx_i)
+        if not ok then return nil, tostring(err or "条目不存在") end
         return { ok = true, message = "已移除该待补全条目", incomplete_queue = build_incomplete_list() }
+    elseif method == "clear_incomplete_queue" then
+        local removed = pipeline.clear_incomplete_queue()
+        return { ok = true, removed = removed, message = "已清空 " .. tostring(removed) .. " 条待补全队列", incomplete_queue = {} }
     elseif method == "get_mod_settings_list" then
         return build_mod_settings_list()
     elseif method == "open_mod_config" then
@@ -1427,6 +1549,40 @@ local function handle_invoke_sync(method, payload, reply)
             return { ok = true, collided = n, message = (n == 0 and "官方曲目 ID 碰撞检查通过（0 冲突）" or ("已自动隔离 " .. n .. " 项冲突曲目")) }
         end
         return nil, "当前运行时不支持碰撞检测接口"
+    elseif method == "get_score_isolation_status" then
+        local caps = state.detect_host_capabilities(true)
+        if not caps.isolated_native_scores then
+            return { supported = false, policy = state.settings.score_policy }
+        end
+        local ok_s, st = pcall(ark.catalog.get_score_isolation_status)
+        if ok_s and type(st) == "table" then
+            st.supported = true
+            st.migrate_supported = caps.migrate_custom_st3
+            return st
+        end
+        return { supported = false, policy = state.settings.score_policy }
+    elseif method == "migrate_custom_st3_scores" then
+        local caps = state.detect_host_capabilities(true)
+        if not caps.migrate_custom_st3 then
+            return nil, "当前加载器版本不支持 st3 自制谱成绩迁移（需要 3.2.1+）"
+        end
+        local opts = {
+            dry_run = (payload.dry_run == true),
+            purge_st3 = (payload.purge_st3 == true),
+            backup = (payload.backup ~= false),
+        }
+        local ok_m, mres = pcall(ark.history.migrate_custom_st3_to_offline, opts)
+        if not ok_m or type(mres) ~= "table" then
+            return nil, "迁移执行失败: " .. tostring(mres)
+        end
+        if mres.ok == false then
+            return nil, tostring(mres.error or "迁移失败")
+        end
+        if not opts.dry_run then
+            query.invalidate()
+            mres.snapshot = build_snapshot()
+        end
+        return mres
     end
 
     return nil, "unknown method: " .. tostring(method)
@@ -1586,20 +1742,24 @@ function M.close(reason)
     end
 end
 
-function M.on_frame(dt)
+function M.on_frame(dt, skip_job)
     if not M.is_open() then return end
 
-    local job = web.jobs[1]
-    if job then
-        job.started = true
-        local ok, value, err = coroutine.resume(job.thread)
-        if not ok or coroutine.status(job.thread) == "dead" then
-            if web.jobs[1] == job then table.remove(web.jobs, 1) end
-            if not ok then
-                ark.log("error", "[ChartStudio] WebView request failed: " .. tostring(value))
-                job.reply(false, tostring(value))
-            elseif value ~= nil or err ~= nil then
-                job.reply(err == nil, err or value)
+    -- Skip resuming heavy WebView RPC coroutines on frames where frame_queue or state.save
+    -- already ran, so they never share the same 500k Lua instruction watchdog budget.
+    if not skip_job then
+        local job = web.jobs[1]
+        if job then
+            job.started = true
+            local ok, value, err = coroutine.resume(job.thread)
+            if not ok or coroutine.status(job.thread) == "dead" then
+                if web.jobs[1] == job then table.remove(web.jobs, 1) end
+                if not ok then
+                    ark.log("error", "[ChartStudio] WebView request failed: " .. tostring(value))
+                    job.reply(false, tostring(value))
+                elseif value ~= nil or err ~= nil then
+                    job.reply(err == nil, err or value)
+                end
             end
         end
     end
@@ -1655,7 +1815,7 @@ function M.on_frame(dt)
     end
 
     local rev = (ark and ark.catalog and ark.catalog.get_revision and ark.catalog.get_revision()) or 0
-    if rev ~= web.last_catalog_rev or store.mutation_counter ~= web.last_mutation then
+    if not busy and (rev ~= web.last_catalog_rev or store.mutation_counter ~= web.last_mutation) then
         web.last_catalog_rev = rev
         web.last_mutation = store.mutation_counter
         post_event("studio:refresh", { reason = "catalog_changed" })

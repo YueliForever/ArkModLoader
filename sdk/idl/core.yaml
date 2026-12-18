@@ -1158,7 +1158,17 @@ lua:
           stability: stable
           auto_gate: false
           signature: "(json_text: string) -> any, string?"
-          doc: "Parse a JSON string (up to 2 MiB) into Lua values"
+          doc: "Parse a JSON string (up to 16 MiB) into Lua values"
+        - name: decode_lenient
+          c_fn: lua_json_decode_lenient
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: any
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          signature: "(json_text: string, opts?: table) -> any, table|string?"
+          doc: "Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging"
         - name: encode
           c_fn: lua_json_encode
           capability: ARK_CAP_NONE
@@ -1429,6 +1439,16 @@ lua:
           c_equiv: ArkHostVfsAPI.list_assets
           signature: "(virtual_prefix: string, opts?: table) -> string[]"
           doc: "List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers"
+        - name: exists
+          c_fn: lua_vfs_exists
+          capability: ARK_CAP_VFS_OVERLAY
+          tier: standard
+          thread: main_gl
+          since: "1.3"
+          stability: stable
+          auto_gate: false
+          signature: "(virtual_path: string) -> boolean"
+          doc: "O(1) check whether a canonical virtual asset exists in VFS overlays, native FileUtils search paths (including cb/active), or bundle assets"
         - name: describe_asset
           c_fn: lua_vfs_describe_asset
           capability: ARK_CAP_VFS_OVERLAY

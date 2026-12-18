@@ -230,6 +230,7 @@ public:
 
     void on_song_select_enter(void* scene);
     void on_song_select_exit(void* scene);
+    [[nodiscard]] void* active_song_select_scene() const;
 
     /* GL-thread-safe hot pack & song registration (runs inline if already on GL thread, or blocks up to 10s) */
     bool hot_register_pack(const LivePackSpec& spec, std::string* out_error = nullptr);

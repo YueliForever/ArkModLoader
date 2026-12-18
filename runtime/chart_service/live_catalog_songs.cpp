@@ -25,6 +25,21 @@ using live_catalog_detail::ScopedListOverride;
 constexpr uint64_t kIndexMemoryBudget = 128ull * 1024ull * 1024ull;
 constexpr size_t kMaxLiveSongs = 32768;
 
+void sync_live_bg_to_catalog(ICatalogPort* catalog, const LiveSongSpec& spec) {
+    if (!catalog) return;
+    std::string base_key;
+    if (!spec.background_filename.empty()) {
+        base_key = "custombg_" + spec.song_id + "_" + spec.revision;
+    }
+    std::unordered_map<int32_t, std::string> diff_keys;
+    for (const auto& [rc, fname] : spec.background_files) {
+        if (rc >= 0 && rc <= 4 && !fname.empty()) {
+            diff_keys[rc] = "custombg_" + spec.song_id + "_" + spec.revision + "_d" + std::to_string(rc);
+        }
+    }
+    catalog->set_live_bg_override(spec.song_id, base_key, std::move(diff_keys));
+}
+
 } // namespace
 
 bool LiveCatalogService::hot_register_song(const LiveSongSpec& spec, std::string* out_error) {
@@ -175,6 +190,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             mount_song_vfs(spec);
             if (catalog_) {
                 catalog_->upsert_live_record(CatalogRecordKind::Song, spec.song_id, spec.song_json, spec.owner_mod_id);
+                sync_live_bg_to_catalog(catalog_, spec);
             }
             if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
                 (void)parser_ext_->notify_object_published(
@@ -235,6 +251,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             mount_song_vfs(s);
             if (catalog_) {
                 catalog_->upsert_live_record(CatalogRecordKind::Song, s.song_id, s.song_json, s.owner_mod_id);
+                sync_live_bg_to_catalog(catalog_, s);
             }
             if (std::find(affected_packs.begin(), affected_packs.end(), s.pack_id) == affected_packs.end()) {
                 affected_packs.push_back(s.pack_id);
@@ -439,16 +456,20 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 GameStdStringBridge::init_from_view(gs, key);
             };
             if (!spec.background_filename.empty()) {
+                std::string orig_bg;
+                (void)CatalogTreeAdapter::read_host_string(sview.bg_ptr(), &orig_bg);
                 const std::string key = "custombg_" + spec.song_id + "_" + spec.revision;
                 set_bg_field(sview.bg_ptr(), key);
                 std::string inv;
-                if (CatalogTreeAdapter::read_host_string(sview.bg_inverse_ptr(), &inv) &&
-                    inv.starts_with("custombg_" + spec.song_id)) {
+                if (CatalogTreeAdapter::read_host_string(sview.bg_inverse_ptr(), &inv) && !inv.empty() &&
+                    (inv.starts_with("custombg_" + spec.song_id) || (!orig_bg.empty() && inv == orig_bg))) {
                     set_bg_field(sview.bg_inverse_ptr(), key);
                 }
             }
             for (uint32_t rc = 0; rc < 5; ++rc) {
                 if (const auto diff = sview.difficulty_at(rc)) {
+                    std::string orig_dbg;
+                    (void)CatalogTreeAdapter::read_host_string(diff.bg_ptr(), &orig_dbg);
                     std::string dkey;
                     if (spec.background_files.count(static_cast<int32_t>(rc)) != 0) {
                         dkey = "custombg_" + spec.song_id + "_" + spec.revision + "_d" + std::to_string(rc);
@@ -458,8 +479,9 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                     if (!dkey.empty()) {
                         set_bg_field(diff.bg_ptr(), dkey);
                         std::string dinv;
-                        if (CatalogTreeAdapter::read_host_string(diff.bg_inverse_ptr(), &dinv) &&
-                            dinv.starts_with("custombg_" + spec.song_id)) {
+                        if (CatalogTreeAdapter::read_host_string(diff.bg_inverse_ptr(), &dinv) && !dinv.empty() &&
+                            (dinv.starts_with("custombg_" + spec.song_id) ||
+                             (!orig_dbg.empty() && dinv == orig_dbg))) {
                             set_bg_field(diff.bg_inverse_ptr(), dkey);
                         }
                     }
@@ -575,6 +597,7 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
         if (catalog_) {
             catalog_->upsert_live_record(CatalogRecordKind::Song, item.spec.song_id,
                                          item.spec.song_json, item.spec.owner_mod_id);
+            sync_live_bg_to_catalog(catalog_, item.spec);
         }
         if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
             (void)parser_ext_->notify_object_published(
@@ -711,6 +734,7 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         updated.background_files != old_rec->spec.background_files ||
         updated.revision != old_rec->spec.revision;
     const bool covers_changed =
+        updated.revision != old_rec->spec.revision ||
         updated.jacket_filename != old_rec->spec.jacket_filename ||
         updated.small_jacket_filename != old_rec->spec.small_jacket_filename ||
         updated.jacket_files != old_rec->spec.jacket_files ||
@@ -726,6 +750,7 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
         if (catalog_) {
             catalog_->upsert_live_record(CatalogRecordKind::Song, updated.song_id,
                                          updated.song_json, updated.owner_mod_id);
+            sync_live_bg_to_catalog(catalog_, updated);
         }
         if (parser_ext_ && !live_catalog_detail::ScopedLiveParserFlags::tls_skip_notify()) {
             (void)parser_ext_->notify_object_published(
@@ -868,16 +893,20 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
             GameStdStringBridge::init_from_view(gs, key);
         };
         if (!updated.background_filename.empty()) {
+            std::string orig_bg;
+            (void)CatalogTreeAdapter::read_host_string(sview.bg_ptr(), &orig_bg);
             const std::string key = "custombg_" + updated.song_id + "_" + updated.revision;
             set_bg_field(sview.bg_ptr(), key);
             std::string inv;
-            if (CatalogTreeAdapter::read_host_string(sview.bg_inverse_ptr(), &inv) &&
-                inv.starts_with("custombg_" + updated.song_id)) {
+            if (CatalogTreeAdapter::read_host_string(sview.bg_inverse_ptr(), &inv) && !inv.empty() &&
+                (inv.starts_with("custombg_" + updated.song_id) || (!orig_bg.empty() && inv == orig_bg))) {
                 set_bg_field(sview.bg_inverse_ptr(), key);
             }
         }
         for (uint32_t rc = 0; rc < 5; ++rc) {
             if (const auto diff = sview.difficulty_at(rc)) {
+                std::string orig_dbg;
+                (void)CatalogTreeAdapter::read_host_string(diff.bg_ptr(), &orig_dbg);
                 std::string dkey;
                 if (updated.background_files.count(static_cast<int32_t>(rc)) != 0) {
                     dkey = "custombg_" + updated.song_id + "_" + updated.revision + "_d" + std::to_string(rc);
@@ -887,8 +916,9 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
                 if (!dkey.empty()) {
                     set_bg_field(diff.bg_ptr(), dkey);
                     std::string dinv;
-                    if (CatalogTreeAdapter::read_host_string(diff.bg_inverse_ptr(), &dinv) &&
-                        dinv.starts_with("custombg_" + updated.song_id)) {
+                    if (CatalogTreeAdapter::read_host_string(diff.bg_inverse_ptr(), &dinv) && !dinv.empty() &&
+                        (dinv.starts_with("custombg_" + updated.song_id) ||
+                         (!orig_dbg.empty() && dinv == orig_dbg))) {
                         set_bg_field(diff.bg_inverse_ptr(), dkey);
                     }
                 }

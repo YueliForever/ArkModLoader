@@ -11,7 +11,7 @@
 namespace ark::runtime {
 
 struct ZipExtractOptions {
-    uint32_t max_entries = 4096u;
+    uint32_t max_entries = 16384u;
     uint64_t max_entry_bytes = 512ull * 1024ull * 1024ull;  /* 512 MiB per entry (blocks deflate bombs) */
     uint64_t max_total_bytes = 2048ull * 1024ull * 1024ull; /* 2 GiB aggregate per archive */
     bool verify_crc32 = true;

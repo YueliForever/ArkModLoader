@@ -15,6 +15,7 @@ public:
         isolator_ = std::make_unique<OnlineSyncIsolator>(ctx.logger);
         isolator_->set_purge_queue_path(ctx.base_files_dir + "/mod_data/score_purge_queue.dat");
         isolator_->set_local_score_ids_path(ctx.base_files_dir + "/mod_data/local_score_song_ids.dat");
+        isolator_->set_st3_backup_dir(ctx.base_files_dir + "/mod_data/st3_backups");
         const bool sigs_ok = isolator_->verify_host_signatures(*ctx.image).all_ok();
         if (ctx.summary) ctx.summary->set_health("iso_sigs", sigs_ok);
         ctx.publish->provide_service(isolator_.get());
@@ -23,6 +24,11 @@ public:
             subs_.subscribe<ScenePreInitEvent>(*ctx.events, [this](const ScenePreInitEvent& ev) {
                 if (ev.name == "GameScene" && isolator_ && ev.native_scene) {
                     isolator_->begin_gameplay_session_for_scene(ev.native_scene);
+                }
+            });
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+                if (isolator_ && (ev.scene.name == "SongSelectScene" || ev.scene.name == "MainMenuScene")) {
+                    isolator_->clear_pre_run_score_snapshot();
                 }
             });
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
@@ -53,6 +59,7 @@ public:
             out.emplace_back("cloud_sync_filter");
         }
         if (ist.sqlite_ready) out.emplace_back("custom_sqlite_purge");
+        if (ist.native_isolated_scores_hooked) out.emplace_back("native_isolated_scores");
         return out;
     }
 

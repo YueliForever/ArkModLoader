@@ -3385,23 +3385,49 @@
     });
   }
 
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function renderBgBadgeHtml(s, isEn) {
+    if (s.bg_status === 'local_matched' || s.has_local_bg) {
+      return '<span class="imp-pill ok">' + (isEn ? 'Local BG ✓' : '本地 BG ✓') + '</span>';
+    }
+    if (s.bg_status === 'missing_fallback') {
+      return '<span class="imp-pill warn">' + (isEn ? ('BG Fallback: ' + escapeHtml(s.bg_source || 'base')) : ('缺 BG → 回退 ' + escapeHtml(s.bg_source || '默认'))) + '</span>';
+    }
+    return '<span class="imp-pill">' + (isEn ? 'Native BG ✓' : '原生 BG ✓') + '</span>';
+  }
+
   function openImportPreviewSheet(preview) {
     if (!preview || !preview.plan_id) return;
     pendingPreviewPlanId = preview.plan_id;
+    var isEn = (currentLang === 'en');
     var isSingle = !!preview.is_single_song;
     var ready = asArray(preview.ready_songs);
     var inc = asArray(preview.incomplete_songs);
+    var readyTotal = Number(preview.ready_total != null ? preview.ready_total : ready.length);
+    var incTotal = Number(preview.incomplete_total != null ? preview.incomplete_total : inc.length);
     var plannedPacks = asArray(preview.packs);
     var availPacks = asArray(preview.available_packs);
     var notes = asArray(preview.notes);
+    var counts = preview.counts || {
+      new: readyTotal, same_chart_update: 0, id_collision: 0, batch_duplicate: 0,
+      warnings: 0, bg_local: 0, bg_missing: 0, incomplete: incTotal, deleted_skipped: 0
+    };
+    var incBreak = preview.incomplete_breakdown || { missing_aff: 0, missing_audio: 0, unmatched_shared: 0 };
 
     var titleStr = isSingle
-      ? (currentLang === 'en' ? 'Confirm Single Song Import' : '单曲导入确认')
-      : (currentLang === 'en' ? 'Confirm Pack / Batch Import' : '批量 / 聚合曲库导入确认');
+      ? (isEn ? 'Confirm Single Song Import' : '单曲导入确认')
+      : (isEn ? 'Confirm Pack / Batch Import' : '批量 / 聚合曲库导入确认');
     var subStr = (preview.source_label ? (preview.source_label + ' · ') : '') +
-      (currentLang === 'en'
-        ? (ready.length + ' ready' + (inc.length ? (', ' + inc.length + ' incomplete') : ''))
-        : (ready.length + ' 首可导入' + (inc.length ? (' · ' + inc.length + ' 首待补全') : '')));
+      (isEn
+        ? (readyTotal + ' ready' + (incTotal ? (', ' + incTotal + ' incomplete') : ''))
+        : (readyTotal + ' 首可导入' + (incTotal ? (' · ' + incTotal + ' 首待补全') : '')));
     openSheet('import_preview', titleStr, subStr);
 
     var body = $('sheetBody');
@@ -3409,36 +3435,98 @@
     var targetSelectEl = null;
     var newPackBox = null;
 
+    var updatePolicy = 'overwrite';
+    var collisionPolicy = 'rename';
+    var incompletePolicy = preview.default_incomplete_policy || 'enqueue';
+    var importUnknownFiles = (preview.import_unknown_files_default !== false);
+    var skippedKeys = {};
+    var songIdOverrides = {};
+    var songActions = {};
+    var okBtn = null;
+
+    function computeEffectiveReadyCount() {
+      var skipCnt = 0;
+      for (var k in skippedKeys) { if (skippedKeys[k]) skipCnt++; }
+      var base = Number(counts.new || 0);
+      if (updatePolicy === 'overwrite') base += Number(counts.same_chart_update || 0);
+      if (collisionPolicy === 'rename') base += Number(counts.id_collision || 0);
+      return Math.max(0, base - skipCnt);
+    }
+
+    function updateConfirmBtnLabel() {
+      if (!okBtn) return;
+      var eff = computeEffectiveReadyCount();
+      var incKept = (incompletePolicy === 'enqueue') ? incTotal : 0;
+      if (isSingle && ready[0]) {
+        var s0 = ready[0];
+        var act = songActions[s0.plan_key] || (s0.conflict_kind === 'same_chart_update' ? updatePolicy : (s0.conflict_kind === 'id_collision' ? collisionPolicy : 'import'));
+        if (act === 'skip') {
+          okBtn.textContent = isEn ? 'Skip (No Changes)' : '跳过导入';
+        } else if (act === 'overwrite') {
+          okBtn.textContent = isEn ? 'Overwrite Assets & Songlist' : '确认覆盖更新资源';
+        } else if (act === 'rename') {
+          okBtn.textContent = isEn ? 'Import with New ID' : '确认以新 ID 导入';
+        } else {
+          okBtn.textContent = isEn ? 'Confirm Import' : '确认导入';
+        }
+        return;
+      }
+      if (isEn) {
+        okBtn.textContent = 'Confirm Import (' + eff + (incKept ? (' + ' + incKept + ' drafts') : '') + ')';
+      } else {
+        okBtn.textContent = '确认导入 (' + eff + ' 首' + (incKept ? (' + ' + incKept + ' 待补全') : '') + ')';
+      }
+    }
+
     var buildPackSelectOptions = function (defaultVal, includeKeepPlanned, missingAutoPack) {
       var html = '';
       if (includeKeepPlanned) {
         html += '<option value="__keep_planned__">' +
-          (currentLang === 'en' ? 'Keep packlist / songlist assignment (Recommended)' : '按 packlist / songlist 自动归属（推荐）') +
+          (isEn ? 'Keep packlist / songlist assignment (Recommended)' : '按 packlist / songlist 自动归属（推荐）') +
           '</option>';
       }
       if (missingAutoPack) {
-        html += '<option value="' + missingAutoPack.id.replace(/"/g, '&quot;') + '">' +
-          (currentLang === 'en' ? ('Create new pack from songlist: ' + missingAutoPack.id) : ('按 songlist 自动新建曲包：' + missingAutoPack.id)) +
+        html += '<option value="' + escapeHtml(missingAutoPack.id) + '">' +
+          (isEn ? ('Create new pack from songlist: ' + escapeHtml(missingAutoPack.id)) : ('按 songlist 自动新建曲包：' + escapeHtml(missingAutoPack.id))) +
           '</option>';
       }
       var customAvail = availPacks.filter(function (p) { return p.is_custom; });
       var officialAvail = availPacks.filter(function (p) { return !p.is_custom; });
       if (customAvail.length) {
-        html += '<optgroup label="' + (currentLang === 'en' ? 'Custom Packs (Visible)' : '现有自制曲包（非隐藏）') + '">';
+        html += '<optgroup label="' + (isEn ? 'Custom Packs (Visible)' : '现有自制曲包（非隐藏）') + '">';
         customAvail.forEach(function (p) {
-          html += '<option value="' + p.id.replace(/"/g, '&quot;') + '">' + p.name.replace(/</g, '&lt;') + ' (' + p.id + ')</option>';
+          html += '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.id) + ')</option>';
         });
         html += '</optgroup>';
       }
       if (officialAvail.length) {
-        html += '<optgroup label="' + (currentLang === 'en' ? 'Official Packs (Visible)' : '现有官方曲包（非隐藏）') + '">';
+        html += '<optgroup label="' + (isEn ? 'Official Packs (Visible)' : '现有官方曲包（非隐藏）') + '">';
         officialAvail.forEach(function (p) {
-          html += '<option value="' + p.id.replace(/"/g, '&quot;') + '">' + p.name.replace(/</g, '&lt;') + ' (' + p.id + ')</option>';
+          html += '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.name) + ' (' + escapeHtml(p.id) + ')</option>';
         });
         html += '</optgroup>';
       }
-      html += '<option value="__create_new__">' + (currentLang === 'en' ? '+ Create New Custom Pack...' : '+ 新建自定义曲包...') + '</option>';
+      html += '<option value="__create_new__">' + (isEn ? '+ Create New Custom Pack...' : '+ 新建自定义曲包...') + '</option>';
       return html;
+    };
+
+    var buildUnknownToggleBlock = function () {
+      var box = document.createElement('div');
+      box.className = 'card-block';
+      var lbl = document.createElement('label');
+      lbl.className = 'imp-toggle-line';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = importUnknownFiles;
+      cb.onchange = function () { importUnknownFiles = !!cb.checked; };
+      var span = document.createElement('span');
+      span.textContent = isEn
+        ? 'Import unknown / extra files in song folder (Recommended: copies custom ArcTap SFX, videos, scripts, extra textures & asset subfolders)'
+        : '导入文件夹内未知文件（默认开启：完整复制目录内额外文件与子目录，防止特殊天键音频、视频、附加图片等资源缺失）';
+      lbl.appendChild(cb);
+      lbl.appendChild(span);
+      box.appendChild(lbl);
+      return box;
     };
 
     if (isSingle && (ready[0] || inc[0])) {
@@ -3446,12 +3534,14 @@
       var hero = document.createElement('div');
       hero.className = 'imp-hero-card';
       var diffsHtml = asArray(s0.diffs).map(function (d) {
-        return '<span class="imp-pill">' + d.name + ' ' + d.label + '</span>';
+        return '<span class="imp-pill">' + escapeHtml(d.name) + ' ' + escapeHtml(d.label) + '</span>';
       }).join('');
       var mediaHtml =
         '<span class="imp-pill ' + (s0.has_audio ? 'ok' : 'warn') + '">' + (s0.has_audio ? '音频 ✓' : '缺少音频') + '</span>' +
         '<span class="imp-pill ' + (s0.has_jacket ? 'ok' : 'warn') + '">' + (s0.has_jacket ? '曲绘 ✓' : '占位曲绘') + '</span>' +
-        (s0.has_preview ? '<span class="imp-pill ok">试听 ✓</span>' : '');
+        renderBgBadgeHtml(s0, isEn) +
+        (s0.has_preview ? '<span class="imp-pill ok">试听 ✓</span>' : '') +
+        ((s0.extra_file_count || 0) > 0 ? ('<span class="imp-pill">+' + s0.extra_file_count + (isEn ? ' extra files' : ' 未知/附加文件') + '</span>') : '');
       hero.innerHTML =
         '<div class="imp-hero-title"></div>' +
         '<div class="imp-hero-sub"></div>' +
@@ -3461,25 +3551,89 @@
         (s0.artist || 'Unknown Artist') + ' · BPM ' + (s0.bpm || '?') + ' · ' + getSideLabel(s0.side) + ' · ID: ' + s0.song_id;
       body.appendChild(hero);
 
-      // Clear guidance when songlist references missing pack or Arcaea/official pack
+      // Same-chart AFF hash match confirmation card
+      if (s0.conflict_kind === 'same_chart_update') {
+        var uCard = document.createElement('div');
+        uCard.className = 'card-block';
+        var uBanner = document.createElement('div');
+        uBanner.className = 'imp-banner ok';
+        uBanner.textContent = isEn
+          ? ('Identical full-difficulty AFF chart detected for existing song "' + s0.matched_existing_id + '". Overwrite its songlist metadata, jacket, BG, special ArcTap SFX, and other folder assets?')
+          : ('检测到曲库中已存在全难度 AFF 哈希完全一致的曲目「' + (s0.matched_existing_title || s0.matched_existing_id) + ' (' + s0.matched_existing_id + ')」。是否覆盖导入其 songlist 信息、曲绘、BG、特殊天键音频及文件夹内其他资源以更新曲目？');
+        uCard.appendChild(uBanner);
+        var uField = document.createElement('div');
+        uField.className = 'field full';
+        uField.innerHTML = '<label>' + (isEn ? 'Action for Identical Chart' : '同谱面处理方式') + '</label>' +
+          '<select id="impSingleConflictAction">' +
+            '<option value="overwrite">' + (isEn ? ('Overwrite songlist & assets of ' + escapeHtml(s0.matched_existing_id)) : ('覆盖更新 ' + escapeHtml(s0.matched_existing_id) + ' 的 songlist 与全部资源（推荐）')) + '</option>' +
+            '<option value="skip">' + (isEn ? 'Skip import (keep existing untouched)' : '跳过本次导入（保留原曲不变）') + '</option>' +
+          '</select>';
+        uCard.appendChild(uField);
+        var uSel = uField.querySelector('#impSingleConflictAction');
+        uSel.onchange = function () {
+          updatePolicy = uSel.value;
+          songActions[s0.plan_key] = uSel.value;
+          updateConfirmBtnLabel();
+        };
+        body.appendChild(uCard);
+      } else if (s0.conflict_kind === 'id_collision') {
+        var cCard = document.createElement('div');
+        cCard.className = 'card-block';
+        var cBanner = document.createElement('div');
+        cBanner.className = 'imp-banner danger';
+        var collidedTxt = asArray(s0.collided_ids).join(', ') || s0.base_song_id;
+        cBanner.textContent = isEn
+          ? ('ID Collision: "' + collidedTxt + '" already exists with DIFFERENT AFF chart content and cannot be overwritten. Assign a new ID (suggested: "' + s0.suggested_new_id + '") to import alongside it?')
+          : ('ID 碰撞警告：曲目 ID「' + collidedTxt + '」已存在且 AFF 谱面哈希不同，不能覆盖补足！已自动建议分配新 ID「' + s0.suggested_new_id + '」，你可以确认或手动修改新 ID。');
+        cCard.appendChild(cBanner);
+        var cGrid = document.createElement('div');
+        cGrid.className = 'form-grid';
+        cGrid.innerHTML =
+          '<div class="field"><label>' + (isEn ? 'Collision Action' : '碰撞处理方式') + '</label>' +
+            '<select id="impSingleCollisionAction">' +
+              '<option value="rename">' + (isEn ? 'Assign new ID & import' : '分配新 ID 并导入（推荐）') + '</option>' +
+              '<option value="skip">' + (isEn ? 'Skip import' : '跳过不导入') + '</option>' +
+            '</select></div>' +
+          '<div class="field"><label>' + (isEn ? 'New Song ID' : '分配的新曲目 ID') + '</label>' +
+            '<input id="impSingleNewId" value="' + escapeHtml(s0.suggested_new_id || s0.song_id) + '"></div>';
+        cCard.appendChild(cGrid);
+        var cSel = cGrid.querySelector('#impSingleCollisionAction');
+        var cInp = cGrid.querySelector('#impSingleNewId');
+        songIdOverrides[s0.plan_key] = cInp.value;
+        cInp.oninput = function () { songIdOverrides[s0.plan_key] = cInp.value.trim(); };
+        cSel.onchange = function () {
+          collisionPolicy = cSel.value;
+          songActions[s0.plan_key] = cSel.value;
+          cInp.disabled = (cSel.value === 'skip');
+          updateConfirmBtnLabel();
+        };
+        body.appendChild(cCard);
+      }
+
+      if (asArray(s0.warnings).length) {
+        var wb = document.createElement('div');
+        wb.className = 'imp-banner';
+        wb.textContent = (isEn ? 'Notices: ' : '提示：') + asArray(s0.warnings).join('；');
+        body.appendChild(wb);
+      }
       if (s0.set_status === 'official_or_arcaea') {
         var b1 = document.createElement('div');
         b1.className = 'imp-banner';
-        b1.textContent = currentLang === 'en'
+        b1.textContent = isEn
           ? ('songlist references Arcaea / official pack "' + s0.raw_set + '". Please choose a visible target pack below (defaults to Custom Pack).')
           : ('提示：songlist 中指定的曲包为 "' + s0.raw_set + '"（Arcaea / 官方包），已默认归入自制谱曲包，你也可以在下方任意选择现有非隐藏曲包。');
         body.appendChild(b1);
       } else if (s0.set_status === 'missing') {
         var b2 = document.createElement('div');
         b2.className = 'imp-banner';
-        b2.textContent = currentLang === 'en'
+        b2.textContent = isEn
           ? ('songlist references pack "' + s0.raw_set + '" which does not exist yet. Choose an existing visible pack or auto-create it.')
           : ('提示：songlist 中指定的曲包 "' + s0.raw_set + '" 当前不存在。你可以选择放入任意现有非隐藏曲包，或选择自动新建该曲包。');
         body.appendChild(b2);
       } else if (s0.set_status === 'unset') {
         var b3 = document.createElement('div');
         b3.className = 'imp-banner info';
-        b3.textContent = currentLang === 'en'
+        b3.textContent = isEn
           ? 'songlist did not declare a pack. Choose any visible target pack below.'
           : '提示：songlist 未指定曲包，请在下方选择要放入的目标曲包。';
         body.appendChild(b3);
@@ -3489,15 +3643,18 @@
       var pickerBlock = document.createElement('div');
       pickerBlock.className = 'card-block';
       pickerBlock.innerHTML =
-        '<div class="field full"><label>' + (currentLang === 'en' ? 'Target Pack (Visible Packs)' : '将要放入的目标曲包（现有非隐藏曲包）') + '</label>' +
+        '<div class="field full"><label>' + (isEn ? 'Target Pack (Visible Packs)' : '将要放入的目标曲包（现有非隐藏曲包）') + '</label>' +
         '<select id="impTargetPack">' + buildPackSelectOptions(s0.target_pack_id, false, autoPk) + '</select></div>';
       body.appendChild(pickerBlock);
       targetSelectEl = pickerBlock.querySelector('#impTargetPack');
-      var desiredTarget = s0.target_pack_id || (availPacks[0] ? availPacks[0].id : 'chart_studio_custom');
+      var desiredTarget = (s0.conflict_kind === 'same_chart_update' && s0.matched_existing_pack)
+        ? s0.matched_existing_pack
+        : (s0.target_pack_id || (availPacks[0] ? availPacks[0].id : 'chart_studio_custom'));
       targetSelectEl.value = desiredTarget;
       if (targetSelectEl.selectedIndex < 0 && targetSelectEl.options.length > 0) {
         targetSelectEl.selectedIndex = 0;
       }
+      body.appendChild(buildUnknownToggleBlock());
     } else {
       // Multi-song / Aggregated songlist & packlist preview
       var sumCard = document.createElement('div');
@@ -3505,11 +3662,16 @@
       var tags = [];
       if (preview.has_packlist) tags.push('<span class="imp-pill">packlist · ' + plannedPacks.filter(function (x) { return !x.auto_created; }).length + ' 曲包</span>');
       if (preview.has_shared_songlist) tags.push('<span class="imp-pill">聚合 songlist · ' + (preview.shared_songlist_count || 0) + ' 首</span>');
-      tags.push('<span class="imp-pill ok">可导入 ' + ready.length + ' 首</span>');
-      if (inc.length) tags.push('<span class="imp-pill warn">待补全 ' + inc.length + ' 首</span>');
+      if (counts.new > 0) tags.push('<span class="imp-pill ok">全新 ' + counts.new + ' 首</span>');
+      if (counts.same_chart_update > 0) tags.push('<span class="imp-pill">同谱面更新 ' + counts.same_chart_update + ' 首</span>');
+      if (counts.id_collision > 0) tags.push('<span class="imp-pill danger">ID 碰撞 ' + counts.id_collision + ' 首</span>');
+      if (counts.bg_local > 0) tags.push('<span class="imp-pill ok">本地 BG ' + counts.bg_local + ' 首</span>');
+      if (counts.bg_missing > 0) tags.push('<span class="imp-pill warn">缺 BG 回退 ' + counts.bg_missing + ' 首</span>');
+      if (incTotal > 0) tags.push('<span class="imp-pill warn">待补全 ' + incTotal + ' 首</span>');
+      if (counts.deleted_skipped > 0) tags.push('<span class="imp-pill">已跳过 deleted ' + counts.deleted_skipped + ' 首</span>');
       if (preview.nested_archive_count > 0) tags.push('<span class="imp-pill">嵌套压缩包 ' + preview.nested_archive_count + ' 个</span>');
       sumCard.innerHTML =
-        '<div class="imp-hero-title">' + (currentLang === 'en' ? 'Bundle Analysis Summary' : '聚合曲包 / 多曲目解析结果') + '</div>' +
+        '<div class="imp-hero-title">' + (isEn ? 'Bundle Analysis & Conflict Summary' : '聚合曲包 / 多曲目解析与冲突总览') + '</div>' +
         '<div class="imp-pill-row">' + tags.join('') + '</div>';
       body.appendChild(sumCard);
 
@@ -3520,10 +3682,88 @@
         body.appendChild(nb);
       }
 
+      // Aggregated Conflict & Incomplete Decision Panel
+      if (counts.same_chart_update > 0 || counts.id_collision > 0 || counts.batch_duplicate > 0 || incTotal > 0) {
+        var polCard = document.createElement('div');
+        polCard.className = 'card-block';
+        polCard.innerHTML = '<div class="card-block-title">' + (isEn ? 'Batch Handling Decisions' : '批量状况聚合确认') + '</div>';
+
+        if (counts.same_chart_update > 0) {
+          var r1 = document.createElement('div');
+          r1.className = 'imp-policy-row';
+          r1.innerHTML =
+            '<div class="imp-policy-info">' +
+              '<div class="imp-policy-title">' + (isEn ? (counts.same_chart_update + ' identical charts (AFF SHA-256 matched)') : ('有 ' + counts.same_chart_update + ' 首谱面与现有曲目全难度 AFF 完全一致')) + '</div>' +
+              '<div class="imp-policy-sub">' + (isEn ? 'Safe to refresh songlist metadata, jackets, BG, special ArcTap audio & extra files.' : '可安全覆盖更新其 songlist、曲绘、BG、特殊天键音频与其他资源文件。') + '</div>' +
+            '</div>' +
+            '<select data-pol="update">' +
+              '<option value="overwrite">' + (isEn ? 'Overwrite & update all' : '全部覆盖更新') + '</option>' +
+              '<option value="skip">' + (isEn ? 'Skip these' : '全部跳过') + '</option>' +
+            '</select>';
+          var sel1 = r1.querySelector('select');
+          sel1.value = updatePolicy;
+          sel1.onchange = function () { updatePolicy = sel1.value; updateConfirmBtnLabel(); };
+          polCard.appendChild(r1);
+        }
+
+        if (counts.id_collision > 0) {
+          var r2 = document.createElement('div');
+          r2.className = 'imp-policy-row';
+          r2.innerHTML =
+            '<div class="imp-policy-info">' +
+              '<div class="imp-policy-title" style="color:var(--danger);">' + (isEn ? (counts.id_collision + ' ID collisions (different AFF content)') : ('有 ' + counts.id_collision + ' 首谱面发生 ID 碰撞（同名但 AFF 内容不同）')) + '</div>' +
+              '<div class="imp-policy-sub">' + (isEn ? 'Cannot overwrite existing songs; auto-assign incrementing suffix (_1, _2...) or skip.' : '不可覆盖原曲；将自动依次分配递增后缀（如 test → test_1）或全部跳过。') + '</div>' +
+            '</div>' +
+            '<select data-pol="collision">' +
+              '<option value="rename">' + (isEn ? 'Auto-rename (_1, _2...) & import' : '分配递增 ID 继续导入') + '</option>' +
+              '<option value="skip">' + (isEn ? 'Skip collisions' : '跳过碰撞曲目') + '</option>' +
+            '</select>';
+          var sel2 = r2.querySelector('select');
+          sel2.value = collisionPolicy;
+          sel2.onchange = function () { collisionPolicy = sel2.value; updateConfirmBtnLabel(); };
+          polCard.appendChild(r2);
+        }
+
+        if (counts.batch_duplicate > 0) {
+          var rDup = document.createElement('div');
+          rDup.className = 'imp-policy-row';
+          rDup.innerHTML =
+            '<div class="imp-policy-info">' +
+              '<div class="imp-policy-title">' + (isEn ? (counts.batch_duplicate + ' duplicate charts inside this archive') : ('压缩包/目录内部存在 ' + counts.batch_duplicate + ' 首完全相同的重复谱面')) + '</div>' +
+              '<div class="imp-policy-sub">' + (isEn ? 'Automatically deduplicated (skipped).' : '已自动去重跳过，避免重复导入。') + '</div>' +
+            '</div>';
+          polCard.appendChild(rDup);
+        }
+
+        if (incTotal > 0) {
+          var brParts = [];
+          if (incBreak.missing_aff > 0) brParts.push((isEn ? 'no .aff: ' : '缺谱面 ') + incBreak.missing_aff);
+          if (incBreak.missing_audio > 0) brParts.push((isEn ? 'no audio: ' : '缺音频 ') + incBreak.missing_audio);
+          if (incBreak.unmatched_shared > 0) brParts.push((isEn ? 'no folder in songlist: ' : '聚合 songlist 无对应目录 ') + incBreak.unmatched_shared);
+          var r3 = document.createElement('div');
+          r3.className = 'imp-policy-row';
+          r3.innerHTML =
+            '<div class="imp-policy-info">' +
+              '<div class="imp-policy-title">' + (isEn ? (incTotal + ' incomplete entries') : ('有 ' + incTotal + ' 首曲目缺少必要文件或目录')) + '</div>' +
+              '<div class="imp-policy-sub">' + escapeHtml(brParts.join(' · ') || (isEn ? 'Missing required chart or audio' : '缺少谱面或音频')) + '</div>' +
+            '</div>' +
+            '<select data-pol="incomplete">' +
+              '<option value="skip">' + (isEn ? 'Skip incomplete (ready only)' : '跳过待补全（仅导入就绪曲目）') + '</option>' +
+              '<option value="enqueue">' + (isEn ? 'Keep in Incomplete Queue' : '加入待补全队列稍后补齐') + '</option>' +
+            '</select>';
+          var sel3 = r3.querySelector('select');
+          sel3.value = incompletePolicy;
+          sel3.onchange = function () { incompletePolicy = sel3.value; updateConfirmBtnLabel(); };
+          polCard.appendChild(r3);
+        }
+
+        body.appendChild(polCard);
+      }
+
       if (plannedPacks.length) {
         var pkBlock = document.createElement('div');
         pkBlock.className = 'card-block';
-        pkBlock.innerHTML = '<div class="card-block-title">' + (currentLang === 'en' ? 'Detected Packs' : '识别到的曲包') + ' (' + plannedPacks.length + ')</div>';
+        pkBlock.innerHTML = '<div class="card-block-title">' + (isEn ? 'Detected Packs' : '识别到的曲包') + ' (' + plannedPacks.length + ')</div>';
         plannedPacks.forEach(function (pk) {
           var row = document.createElement('div');
           row.className = 'item-row';
@@ -3540,12 +3780,12 @@
       batchBlock.className = 'card-block';
       batchBlock.innerHTML =
         '<div class="field full"><label>' +
-          (currentLang === 'en' ? 'Target Pack Assignment' : '目标曲包归属（可选统一放入现有非隐藏曲包）') +
+          (isEn ? 'Target Pack Assignment' : '目标曲包归属（可选统一放入现有非隐藏曲包）') +
         '</label><select id="impTargetPack">' + buildPackSelectOptions('__keep_planned__', true, null) + '</select></div>';
       if (hasSpecialSet && !preview.has_packlist) {
         var tip = document.createElement('div');
         tip.style.cssText = 'font-size:11.5px;color:var(--warn);font-weight:600;';
-        tip.textContent = currentLang === 'en'
+        tip.textContent = isEn
           ? 'Some songs reference missing or Arcaea packs — you can unify them into any visible pack above.'
           : '部分曲目的 songlist 指向不存在或 Arcaea 官方曲包，可在上方统一指定目标曲包。';
         batchBlock.appendChild(tip);
@@ -3554,30 +3794,159 @@
       targetSelectEl = batchBlock.querySelector('#impTargetPack');
       targetSelectEl.value = '__keep_planned__';
 
-      if (ready.length) {
+      body.appendChild(buildUnknownToggleBlock());
+
+      // Paginated & Filterable Song Preview List (no 60-item hard cap, safe for 600+ song lists!)
+      if (readyTotal > 0 || incTotal > 0) {
         var sListWrap = document.createElement('div');
         sListWrap.className = 'card-block';
-        sListWrap.innerHTML = '<div class="card-block-title">' + (currentLang === 'en' ? 'Tracks to Import' : '即将导入的曲目') + ' (' + ready.length + ')</div>';
+        sListWrap.innerHTML = '<div class="card-block-title">' + (isEn ? 'Track Details' : '曲目明细与单项筛选') + ' (' + (readyTotal + incTotal) + ')</div>';
+
+        var filterBar = document.createElement('div');
+        filterBar.className = 'imp-filter-bar';
+        var filters = [
+          { id: 'all', label: (isEn ? 'All' : '全部') + ' (' + (readyTotal + incTotal) + ')' },
+          { id: 'new', label: (isEn ? 'New' : '全新') + ' (' + (counts.new || 0) + ')', hide: !(counts.new > 0) },
+          { id: 'update', label: (isEn ? 'Update' : '覆盖更新') + ' (' + (counts.same_chart_update || 0) + ')', hide: !(counts.same_chart_update > 0) },
+          { id: 'collision', label: (isEn ? 'Collision' : 'ID 碰撞') + ' (' + ((counts.id_collision || 0) + (counts.batch_duplicate || 0)) + ')', hide: !((counts.id_collision || 0) + (counts.batch_duplicate || 0) > 0) },
+          { id: 'warn', label: (isEn ? 'BG/Warn' : 'BG/告警') + ' (' + Math.max(counts.warnings || 0, (counts.bg_local || 0) + (counts.bg_missing || 0)) + ')', hide: !((counts.warnings || 0) + (counts.bg_local || 0) + (counts.bg_missing || 0) > 0) },
+          { id: 'incomplete', label: (isEn ? 'Incomplete' : '待补全') + ' (' + incTotal + ')', hide: !(incTotal > 0) }
+        ];
+        var curFilter = 'all';
+        var curPage = 1;
         var slist = document.createElement('div');
         slist.className = 'imp-song-list';
-        ready.slice(0, 60).forEach(function (s) {
-          var row = document.createElement('div');
-          row.className = 'item-row';
-          row.innerHTML = '<div class="item-row-info"><div class="item-row-title"></div><div class="item-row-sub"></div></div>';
-          row.querySelector('.item-row-title').textContent = s.title + ' · ' + s.artist;
-          row.querySelector('.item-row-sub').textContent =
-            'BPM ' + s.bpm + ' · ' + asArray(s.diffs).map(function (d) { return d.name + ' ' + d.label; }).join(' / ') +
-            ' → ' + s.target_pack_id;
-          slist.appendChild(row);
-        });
-        if (ready.length > 60) {
-          var more = document.createElement('div');
-          more.style.cssText = 'font-size:11.5px;color:var(--ink-3);text-align:center;padding:4px;';
-          more.textContent = '... 以及另外 ' + (ready.length - 60) + ' 首曲目';
-          slist.appendChild(more);
+        var pager = document.createElement('div');
+        pager.className = 'imp-pager';
+
+        function renderRows(items, pageNum, totalPages, totalCnt) {
+          slist.innerHTML = '';
+          items.forEach(function (s) {
+            var row = document.createElement('div');
+            row.className = 'item-row';
+            var left = document.createElement('div');
+            left.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1;min-width:0;';
+
+            if (s.conflict_kind !== 'incomplete' && s.conflict_kind !== 'batch_duplicate') {
+              var ck = document.createElement('input');
+              ck.type = 'checkbox';
+              ck.checked = !skippedKeys[s.plan_key];
+              ck.onchange = function () {
+                if (ck.checked) delete skippedKeys[s.plan_key];
+                else skippedKeys[s.plan_key] = true;
+                updateConfirmBtnLabel();
+              };
+              left.appendChild(ck);
+            }
+
+            var info = document.createElement('div');
+            info.className = 'item-row-info';
+            var tDiv = document.createElement('div');
+            tDiv.className = 'item-row-title';
+            tDiv.textContent = s.title + ' · ' + s.artist;
+            var sDiv = document.createElement('div');
+            sDiv.className = 'item-row-sub';
+            var badgeParts = [];
+            if (s.conflict_kind === 'same_chart_update') {
+              badgeParts.push('[覆盖更新 ' + (s.matched_existing_id || s.song_id) + ']');
+            } else if (s.conflict_kind === 'id_collision') {
+              badgeParts.push('[碰撞 ' + (s.base_song_id || '') + ' → ' + s.song_id + ']');
+            } else if (s.conflict_kind === 'batch_duplicate') {
+              badgeParts.push('[包内重复跳过]');
+            } else if (s.conflict_kind === 'incomplete') {
+              badgeParts.push('[待补全: ' + (asArray(s.missing_required).join('/') || '无目录') + ']');
+            }
+            if (s.bg_status === 'local_matched') badgeParts.push('[本地BG]');
+            else if (s.bg_status === 'missing_fallback') badgeParts.push('[缺BG回退]');
+            if ((s.extra_file_count || 0) > 0) badgeParts.push('[+' + s.extra_file_count + '文件]');
+            sDiv.textContent =
+              (badgeParts.length ? (badgeParts.join(' ') + ' · ') : '') +
+              'BPM ' + s.bpm + ' · ' + asArray(s.diffs).map(function (d) { return d.name + ' ' + d.label; }).join(' / ') +
+              ' → ' + s.target_pack_id;
+            info.appendChild(tDiv);
+            info.appendChild(sDiv);
+            if (asArray(s.warnings).length) {
+              var wDiv = document.createElement('div');
+              wDiv.style.cssText = 'font-size:11px;color:var(--warn);';
+              wDiv.textContent = s.warnings.join('；');
+              info.appendChild(wDiv);
+            }
+            left.appendChild(info);
+            row.appendChild(left);
+            slist.appendChild(row);
+          });
+
+          pager.innerHTML = '';
+          if (totalPages > 1) {
+            var prevBtn = document.createElement('button');
+            prevBtn.type = 'button'; prevBtn.className = 'btn btn-outline btn-sm';
+            prevBtn.textContent = isEn ? 'Prev' : '上一页';
+            prevBtn.disabled = (pageNum <= 1);
+            prevBtn.onclick = function () { loadPage(curFilter, pageNum - 1); };
+            var lbl = document.createElement('span');
+            lbl.textContent = (isEn ? 'Page ' : '第 ') + pageNum + ' / ' + totalPages + (isEn ? (' (' + totalCnt + ')') : (' 页（共 ' + totalCnt + ' 首）'));
+            var nextBtn = document.createElement('button');
+            nextBtn.type = 'button'; nextBtn.className = 'btn btn-outline btn-sm';
+            nextBtn.textContent = isEn ? 'Next' : '下一页';
+            nextBtn.disabled = (pageNum >= totalPages);
+            nextBtn.onclick = function () { loadPage(curFilter, pageNum + 1); };
+            pager.appendChild(prevBtn);
+            pager.appendChild(lbl);
+            pager.appendChild(nextBtn);
+            pager.hidden = false;
+          } else {
+            pager.hidden = true;
+          }
         }
+
+        function loadPage(filterId, pageNum) {
+          curFilter = filterId;
+          curPage = pageNum;
+          filterBar.querySelectorAll('.imp-filter-btn').forEach(function (btn) {
+            btn.classList.toggle('active', btn.getAttribute('data-flt') === curFilter);
+          });
+          if (!preview.paginated) {
+            var localPool = [];
+            if (filterId === 'incomplete') localPool = inc;
+            else if (filterId === 'all') localPool = ready.concat(inc);
+            else {
+              localPool = ready.filter(function (s) {
+                if (filterId === 'new') return s.conflict_kind === 'new';
+                if (filterId === 'update') return s.conflict_kind === 'same_chart_update';
+                if (filterId === 'collision') return s.conflict_kind === 'id_collision' || s.conflict_kind === 'batch_duplicate';
+                if (filterId === 'warn') return asArray(s.warnings).length > 0 || s.bg_status === 'local_matched' || s.bg_status === 'missing_fallback';
+                return true;
+              });
+            }
+            var ps = 30;
+            var tp = Math.max(1, Math.ceil(localPool.length / ps));
+            var p = Math.min(Math.max(1, pageNum), tp);
+            renderRows(localPool.slice((p - 1) * ps, p * ps), p, tp, localPool.length);
+            return;
+          }
+          invoke('get_import_preview_page', { plan_id: preview.plan_id, filter: filterId, page: pageNum, page_size: 30 })
+            .then(function (r) {
+              if (r && r.items) renderRows(asArray(r.items), r.page || 1, r.total_pages || 1, r.total || 0);
+            })
+            .catch(function (e) { showToast(e.message || e); });
+        }
+
+        filters.forEach(function (f) {
+          if (f.hide) return;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'imp-filter-btn' + (f.id === 'all' ? ' active' : '');
+          btn.setAttribute('data-flt', f.id);
+          btn.textContent = f.label;
+          btn.onclick = function () { loadPage(f.id, 1); };
+          filterBar.appendChild(btn);
+        });
+
+        sListWrap.appendChild(filterBar);
         sListWrap.appendChild(slist);
+        sListWrap.appendChild(pager);
         body.appendChild(sListWrap);
+        loadPage('all', 1);
       }
     }
 
@@ -3586,10 +3955,10 @@
     newPackBox.className = 'card-block';
     newPackBox.hidden = true;
     newPackBox.innerHTML =
-      '<div class="card-block-title">' + (currentLang === 'en' ? 'Create New Pack for Import' : '新建导入目标曲包') + '</div>' +
+      '<div class="card-block-title">' + (isEn ? 'Create New Pack for Import' : '新建导入目标曲包') + '</div>' +
       '<div class="form-grid">' +
         '<div class="field"><label>Pack ID</label><input id="impNewPackId" placeholder="my_pack"></div>' +
-        '<div class="field"><label>' + (currentLang === 'en' ? 'Pack Name' : '曲包名称') + '</label><input id="impNewPackName" placeholder="我的自制包"></div>' +
+        '<div class="field"><label>' + (isEn ? 'Pack Name' : '曲包名称') + '</label><input id="impNewPackName" placeholder="我的自制包"></div>' +
       '</div>';
     body.appendChild(newPackBox);
     if (targetSelectEl) {
@@ -3606,26 +3975,33 @@
       closeSheet();
     };
 
-    var okBtn = document.createElement('button');
+    okBtn = document.createElement('button');
     okBtn.type = 'button'; okBtn.className = 'btn btn-primary';
-    okBtn.textContent = currentLang === 'en'
-      ? ('Confirm Import (' + ready.length + ')')
-      : ('确认导入' + (ready.length > 1 ? (' (' + ready.length + ' 首)') : ''));
+    updateConfirmBtnLabel();
     okBtn.onclick = function () {
       sfx('pack_open');
       var selVal = targetSelectEl ? targetSelectEl.value : '__keep_planned__';
-      var payload = { plan_id: preview.plan_id };
+      var payload = {
+        plan_id: preview.plan_id,
+        update_policy: updatePolicy,
+        collision_policy: collisionPolicy,
+        incomplete_policy: incompletePolicy,
+        import_unknown_files: importUnknownFiles,
+        skipped_keys: skippedKeys,
+        song_id_overrides: songIdOverrides,
+        song_actions: songActions
+      };
       if (selVal === '__create_new__') {
         var npId = ($('impNewPackId') && $('impNewPackId').value || '').trim();
         var npName = ($('impNewPackName') && $('impNewPackName').value || '').trim();
-        if (!npId && !npName) { showToast(currentLang === 'en' ? 'Please enter pack name or ID' : '请填写新曲包名称或 ID'); return; }
+        if (!npId && !npName) { showToast(isEn ? 'Please enter pack name or ID' : '请填写新曲包名称或 ID'); return; }
         payload.create_pack = { id: npId || npName, name: npName || npId, section: 'custom' };
       } else {
         payload.target_pack_id = selVal;
       }
-      pendingPreviewPlanId = null;
-      closeSheet(true);
       invoke('import_commit_plan', payload).then(function (r) {
+        pendingPreviewPlanId = null;
+        closeSheet(true);
         if (r && r.message) showToast(r.message);
       }).catch(function (e) { showToast(e.message || e); });
     };
@@ -3633,8 +4009,12 @@
     foot.appendChild(okBtn);
   }
 
+  var incompleteDraftCache = {};
+  var incompletePage = 1;
+
   function openImportSheet() {
     openSheet('import', t('importTitle'), t('importSub'));
+    var isEn = (currentLang === 'en');
     var body = $('sheetBody');
     var dz = (snap && snap.dropzone) || { path: '', pending_count: 0 };
 
@@ -3676,10 +4056,30 @@
     var incBlock = document.createElement('div');
     incBlock.className = 'card-block';
     var q = (snap && snap.incomplete_queue) || [];
+    var incHead = document.createElement('div');
+    incHead.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;';
     var incTitle = document.createElement('div');
     incTitle.className = 'card-block-title';
     incTitle.textContent = t('incompleteTitle') + ' (' + q.length + ')';
-    incBlock.appendChild(incTitle);
+    incHead.appendChild(incTitle);
+    if (q.length > 0) {
+      var clearAllBtn = document.createElement('button');
+      clearAllBtn.type = 'button';
+      clearAllBtn.className = 'btn btn-danger btn-sm';
+      clearAllBtn.textContent = isEn ? 'Clear All' : '一键清空';
+      clearAllBtn.onclick = function () {
+        invoke('clear_incomplete_queue', {}).then(function (r) {
+          incompleteDraftCache = {};
+          incompletePage = 1;
+          if (snap) snap.incomplete_queue = [];
+          updateHeaderBadges();
+          if (r && r.message) showToast(r.message);
+          openImportSheet();
+        }).catch(function (e) { showToast(e.message || e); });
+      };
+      incHead.appendChild(clearAllBtn);
+    }
+    incBlock.appendChild(incHead);
 
     if (!q.length) {
       var none = document.createElement('div');
@@ -3687,7 +4087,22 @@
       none.textContent = t('noIncomplete');
       incBlock.appendChild(none);
     } else {
-      q.forEach(function (draft) {
+      var pageSize = 10;
+      var totalPages = Math.max(1, Math.ceil(q.length / pageSize));
+      if (incompletePage > totalPages) incompletePage = totalPages;
+      if (incompletePage < 1) incompletePage = 1;
+      var pageItems = q.slice((incompletePage - 1) * pageSize, incompletePage * pageSize);
+
+      pageItems.forEach(function (draft) {
+        var cacheKey = String(draft.index) + ':' + String(draft.id || '');
+        var cached = incompleteDraftCache[cacheKey] || {
+          title: draft.title || '',
+          artist: draft.artist || '',
+          bpm: draft.bpm || '',
+          rc: 2
+        };
+        incompleteDraftCache[cacheKey] = cached;
+
         var card = document.createElement('div');
         card.className = 'item-row';
         card.style.flexDirection = 'column';
@@ -3696,7 +4111,8 @@
         var top = document.createElement('div');
         top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;';
         top.innerHTML = '<div class="item-row-info"><div class="item-row-title"></div><div class="item-row-sub"></div></div>';
-        top.querySelector('.item-row-title').textContent = draft.title || draft.id;
+        top.querySelector('.item-row-title').textContent = (draft.title || draft.id) +
+          (draft.incomplete_reason === 'unmatched_shared' ? (isEn ? ' [No Folder]' : ' [聚合无目录]') : '');
         top.querySelector('.item-row-sub').textContent = (draft.missing_required || []).join(' · ') || draft.id;
 
         var rmBtn = document.createElement('button');
@@ -3704,6 +4120,7 @@
         rmBtn.className = 'btn btn-danger btn-sm';
         rmBtn.textContent = t('discard');
         rmBtn.onclick = function () {
+          delete incompleteDraftCache[cacheKey];
           invoke('discard_incomplete', { draft_index: draft.index }).then(function (r) {
             if (snap && r && r.incomplete_queue) snap.incomplete_queue = r.incomplete_queue;
             updateHeaderBadges();
@@ -3719,21 +4136,39 @@
           '<div class="field"><label>Title</label><input data-k="title"></div>' +
           '<div class="field"><label>Artist</label><input data-k="artist"></div>' +
           '<div class="field"><label>BPM</label><input data-k="bpm"></div>' +
-          '<div class="field"><label>Assets</label><div style="display:flex;gap:5px;">' +
+          '<div class="field"><label>Assets</label><div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">' +
+            '<select data-k="rc" style="width:auto;min-width:64px;padding:3px 6px;font-size:11px;">' +
+              '<option value="0">PST</option><option value="1">PRS</option><option value="2">FTR</option><option value="3">BYD</option><option value="4">ETR</option>' +
+            '</select>' +
             '<button type="button" class="btn btn-soft btn-sm" data-pick="aff">' + (draft.has_aff ? '✓ .aff' : '+ .aff') + '</button>' +
             '<button type="button" class="btn btn-soft btn-sm" data-pick="audio">' + (draft.has_audio ? '✓ .ogg' : '+ .ogg') + '</button>' +
             '<button type="button" class="btn btn-soft btn-sm" data-pick="jacket">' + (draft.has_jacket ? '✓ img' : '+ img') + '</button>' +
+            '<button type="button" class="btn btn-soft btn-sm" data-pick="bg">' + (draft.has_bg ? '✓ BG' : '+ BG') + '</button>' +
           '</div></div>';
-        fg.querySelector('[data-k="title"]').value = draft.title || '';
-        fg.querySelector('[data-k="artist"]').value = draft.artist || '';
-        fg.querySelector('[data-k="bpm"]').value = draft.bpm || '';
+        var titleIn = fg.querySelector('[data-k="title"]');
+        var artistIn = fg.querySelector('[data-k="artist"]');
+        var bpmIn = fg.querySelector('[data-k="bpm"]');
+        var rcSel = fg.querySelector('[data-k="rc"]');
+        titleIn.value = cached.title;
+        artistIn.value = cached.artist;
+        bpmIn.value = cached.bpm;
+        rcSel.value = String(cached.rc != null ? cached.rc : 2);
+        titleIn.oninput = function () { cached.title = titleIn.value; };
+        artistIn.oninput = function () { cached.artist = artistIn.value; };
+        bpmIn.oninput = function () { cached.bpm = bpmIn.value; };
+        rcSel.onchange = function () { cached.rc = Number(rcSel.value) || 2; };
+
         fg.querySelectorAll('[data-pick]').forEach(function (pb) {
           pb.onclick = function () {
             var field = pb.getAttribute('data-pick');
-            var mime = field === 'audio' ? 'audio/*' : (field === 'jacket' ? 'image/*' : '*/*');
-            invoke('pick_incomplete_file', { draft_index: draft.index, field: field, mime: mime }).then(function (r) {
+            var mime = field === 'audio' ? 'audio/*' : ((field === 'jacket' || field === 'bg') ? 'image/*' : '*/*');
+            invoke('pick_incomplete_file', { draft_index: draft.index, field: field, mime: mime, rating_class: Number(rcSel.value) || 2 }).then(function (r) {
               if (snap && r && r.incomplete_queue) snap.incomplete_queue = r.incomplete_queue;
-              openImportSheet();
+              if (field === 'aff') pb.textContent = '✓ .aff';
+              else if (field === 'audio') pb.textContent = '✓ .ogg';
+              else if (field === 'jacket') pb.textContent = '✓ img';
+              else if (field === 'bg') pb.textContent = '✓ BG';
+              showToast(isEn ? 'Asset attached' : '已挂载补全文件');
             }).catch(function (e) { showToast(e.message || e); });
           };
         });
@@ -3747,11 +4182,13 @@
           invoke('complete_incomplete', {
             draft_index: draft.index,
             updates: {
-              title: fg.querySelector('[data-k="title"]').value.trim(),
-              artist: fg.querySelector('[data-k="artist"]').value.trim(),
-              bpm: fg.querySelector('[data-k="bpm"]').value.trim()
+              title: titleIn.value.trim(),
+              artist: artistIn.value.trim(),
+              bpm: bpmIn.value.trim(),
+              rating_class: Number(rcSel.value) || 2
             }
           }).then(function (r) {
+            delete incompleteDraftCache[cacheKey];
             showToast((r && r.message) || 'Done');
             if (r && r.snapshot) applySnapshot(r.snapshot, true);
             openImportSheet();
@@ -3760,6 +4197,27 @@
         card.appendChild(doneBtn);
         incBlock.appendChild(card);
       });
+
+      if (totalPages > 1) {
+        var incPager = document.createElement('div');
+        incPager.className = 'imp-pager';
+        var pPrev = document.createElement('button');
+        pPrev.type = 'button'; pPrev.className = 'btn btn-outline btn-sm';
+        pPrev.textContent = isEn ? 'Prev' : '上一页';
+        pPrev.disabled = (incompletePage <= 1);
+        pPrev.onclick = function () { incompletePage--; openImportSheet(); };
+        var pLbl = document.createElement('span');
+        pLbl.textContent = (isEn ? 'Page ' : '第 ') + incompletePage + ' / ' + totalPages + (isEn ? '' : ' 页');
+        var pNext = document.createElement('button');
+        pNext.type = 'button'; pNext.className = 'btn btn-outline btn-sm';
+        pNext.textContent = isEn ? 'Next' : '下一页';
+        pNext.disabled = (incompletePage >= totalPages);
+        pNext.onclick = function () { incompletePage++; openImportSheet(); };
+        incPager.appendChild(pPrev);
+        incPager.appendChild(pLbl);
+        incPager.appendChild(pNext);
+        incBlock.appendChild(incPager);
+      }
     }
     body.appendChild(incBlock);
   }
@@ -3956,18 +4414,155 @@
     $('pkSection').value = activeSecEditable ? activeSection : (hasCurSec ? obj.section : (isNew ? 'custom' : 'arcaea'));
 
     if (!isNew && pack) {
+      var coverCard = document.createElement('div');
+      coverCard.className = 'card-block';
+      var renderCoverCard = function (curPack) {
+        curPack = curPack || pack;
+        coverCard.innerHTML = '';
+        var cTitle = document.createElement('div');
+        cTitle.className = 'card-block-title';
+        cTitle.textContent = currentLang === 'en'
+          ? 'Pack Covers (Manager / Vanilla Split)'
+          : '曲包封面设置（管理器 / 原生选曲分离）';
+        coverCard.appendChild(cTitle);
+
+        var applyPackRefresh = function (r) {
+          showToast((r && r.message) || 'Updated');
+          if (r && r.snapshot) {
+            applySnapshot(r.snapshot, true);
+            var updated = (r.snapshot.packs || []).find(function (p) { return p.id === pack.id; });
+            if (updated) {
+              pack = updated;
+              renderCoverCard(updated);
+            }
+          }
+        };
+
+        // 1. Manager Display Cover (WebView: GIF / WebP / PNG / JPG / SVG / AVIF)
+        var dispRow = document.createElement('div');
+        dispRow.className = 'item-row';
+        var dispInfo = document.createElement('div');
+        dispInfo.className = 'item-row-info';
+        var dispTitle = document.createElement('div');
+        dispTitle.className = 'item-row-title';
+        dispTitle.textContent = currentLang === 'en' ? 'Manager Display Cover' : '管理器展示封面（支持 GIF / WebP）';
+        var dispSub = document.createElement('div');
+        dispSub.className = 'item-row-sub';
+        if (curPack.has_display_cover) {
+          var dext = (curPack.display_cover_ext || 'img').toUpperCase();
+          dispSub.textContent = currentLang === 'en'
+            ? ('Custom manager cover (' + dext + ') · Supports GIF / WebP / PNG / JPG / SVG')
+            : ('已设置管理器封面（' + dext + '）· 支持 GIF / WebP / PNG / JPG / SVG');
+        } else if (curPack.has_native_cover) {
+          var next1 = (curPack.native_cover_ext || 'PNG').toUpperCase();
+          dispSub.textContent = currentLang === 'en'
+            ? ('Using vanilla cover (' + next1 + ') · You can set a separate GIF / WebP here')
+            : ('未单独设置（当前复用原生封面 ' + next1 + '），可在此单独设置动图');
+        } else {
+          dispSub.textContent = currentLang === 'en'
+            ? 'Not set · Supports GIF / WebP / PNG / JPG / SVG / AVIF (never crashes vanilla)'
+            : '未设置 · 支持 GIF / WebP / PNG / JPG / SVG / AVIF（不传给原版，防闪退）';
+        }
+        dispInfo.appendChild(dispTitle);
+        dispInfo.appendChild(dispSub);
+        dispRow.appendChild(dispInfo);
+
+        var dispActs = document.createElement('div');
+        dispActs.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+        var dispBtn = document.createElement('button');
+        dispBtn.type = 'button'; dispBtn.className = 'btn btn-soft btn-sm';
+        dispBtn.textContent = currentLang === 'en' ? 'Pick Manager Cover' : '选择管理器封面';
+        dispBtn.onclick = function () {
+          invoke('patch_pack_cover', { pack_id: pack.id, target: 'display' }).then(applyPackRefresh)
+            .catch(function (e) { showToast(e.message || e); });
+        };
+        dispActs.appendChild(dispBtn);
+        if (curPack.has_display_cover) {
+          var dispClr = document.createElement('button');
+          dispClr.type = 'button'; dispClr.className = 'btn btn-outline btn-sm';
+          dispClr.textContent = currentLang === 'en' ? 'Clear' : '清除';
+          dispClr.onclick = function () {
+            invoke('clear_pack_cover', { pack_id: pack.id, target: 'display' }).then(applyPackRefresh)
+              .catch(function (e) { showToast(e.message || e); });
+          };
+          dispActs.appendChild(dispClr);
+        }
+        dispRow.appendChild(dispActs);
+        coverCard.appendChild(dispRow);
+
+        // 2. Vanilla Song Select Cover (Cocos2d-x: strictly PNG / JPG only)
+        var natRow = document.createElement('div');
+        natRow.className = 'item-row';
+        var natInfo = document.createElement('div');
+        natInfo.className = 'item-row-info';
+        var natTitle = document.createElement('div');
+        natTitle.className = 'item-row-title';
+        natTitle.textContent = currentLang === 'en' ? 'Vanilla Song Select Cover' : '原生选曲封面（仅限 PNG / JPG）';
+        var natSub = document.createElement('div');
+        natSub.className = 'item-row-sub';
+        if (curPack.has_native_cover) {
+          var next2 = (curPack.native_cover_ext || 'PNG').toUpperCase();
+          natSub.textContent = currentLang === 'en'
+            ? ('Active vanilla cover (' + next2 + ') · Validated for Cocos2d-x Song Select')
+            : ('已设置原生封面（' + next2 + '）· 已通过原版 PNG/JPG 格式校验');
+        } else {
+          natSub.textContent = currentLang === 'en'
+            ? 'Default fallback · Only PNG / JPG is accepted for vanilla Song Select'
+            : '未设置（原版选曲自动使用默认封面兜底，仅支持 PNG / JPG）';
+        }
+        natInfo.appendChild(natTitle);
+        natInfo.appendChild(natSub);
+        natRow.appendChild(natInfo);
+
+        var natActs = document.createElement('div');
+        natActs.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+        var natBtn = document.createElement('button');
+        natBtn.type = 'button'; natBtn.className = 'btn btn-soft btn-sm';
+        natBtn.textContent = currentLang === 'en' ? 'Pick Vanilla Cover' : '选择原生封面';
+        natBtn.onclick = function () {
+          invoke('patch_pack_cover', { pack_id: pack.id, target: 'native' }).then(applyPackRefresh)
+            .catch(function (e) { showToast(e.message || e); });
+        };
+        natActs.appendChild(natBtn);
+        if (curPack.has_native_cover) {
+          var natClr = document.createElement('button');
+          natClr.type = 'button'; natClr.className = 'btn btn-outline btn-sm';
+          natClr.textContent = currentLang === 'en' ? 'Clear' : '清除';
+          natClr.onclick = function () {
+            invoke('clear_pack_cover', { pack_id: pack.id, target: 'native' }).then(applyPackRefresh)
+              .catch(function (e) { showToast(e.message || e); });
+          };
+          natActs.appendChild(natClr);
+        }
+        natRow.appendChild(natActs);
+        coverCard.appendChild(natRow);
+
+        if (curPack.has_display_cover && !curPack.has_native_cover) {
+          var safeHint = document.createElement('div');
+          safeHint.style.cssText = 'font-size:11px;color:var(--ok);margin-top:6px;line-height:1.45;';
+          safeHint.textContent = currentLang === 'en'
+            ? 'Safe fallback active: manager uses the custom/animated cover while vanilla Song Select stays on default cover to prevent crashes on return or result screens.'
+            : '安全兜底已生效：管理器显示动态/独立封面，原生选曲保持默认封面，切回原版或打歌结算不会闪退。';
+          coverCard.appendChild(safeHint);
+        }
+
+        var autoBtn = document.createElement('button');
+        autoBtn.type = 'button'; autoBtn.className = 'btn btn-outline btn-sm';
+        autoBtn.style.marginTop = '8px';
+        autoBtn.textContent = '↻ ' + (currentLang === 'en'
+          ? 'Auto-Pick Cover (Sync Both for PNG/JPG, Manager-Only for GIF/WebP)'
+          : '一键更换封面（PNG/JPG 同步两边，GIF/WebP 仅设管理器）');
+        autoBtn.onclick = function () {
+          invoke('patch_pack_cover', { pack_id: pack.id, target: 'auto' }).then(applyPackRefresh)
+            .catch(function (e) { showToast(e.message || e); });
+        };
+        coverCard.appendChild(autoBtn);
+      };
+      renderCoverCard(pack);
+      body.appendChild(coverCard);
+
       var extra = document.createElement('div');
       extra.className = 'card-block';
-      var covBtn = document.createElement('button');
-      covBtn.type = 'button'; covBtn.className = 'btn btn-soft';
-      covBtn.textContent = '↻ ' + (currentLang === 'en' ? 'Replace Pack Cover Image' : '更换曲包封面图片');
-      covBtn.onclick = function () {
-        invoke('patch_pack_cover', { pack_id: pack.id }).then(function (r) {
-          showToast((r && r.message) || 'Updated');
-          if (r && r.snapshot) applySnapshot(r.snapshot, true);
-        }).catch(function (e) { showToast(e.message || e); });
-      };
-      extra.appendChild(covBtn);
 
       var delRow = document.createElement('div');
       delRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
@@ -4367,6 +4962,128 @@
         }
         cBlock.appendChild(dActs);
         content.appendChild(cBlock);
+
+        // Feature-gated 3.2.1+ Zero-Pollution Score Isolation & st3 Migration Card
+        // Completely hidden on 3.2.0-beta where host_caps.isolated_native_scores is false.
+        var hostCaps = (snap && snap.host_caps) || {};
+        if (hostCaps.isolated_native_scores) {
+          var isoBlock = document.createElement('div');
+          isoBlock.className = 'card-block';
+          var isoTitle = document.createElement('div');
+          isoTitle.className = 'card-block-title';
+          isoTitle.textContent = currentLang === 'en'
+            ? 'Custom Score Isolation (Zero st3 Pollution)'
+            : '自制谱成绩零污染隔离（原生选曲直显）';
+          isoBlock.appendChild(isoTitle);
+
+          var isoBody = document.createElement('div');
+          isoBody.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+          isoBlock.appendChild(isoBody);
+
+          var renderIsoState = function (isoSt, previewRes) {
+            isoBody.innerHTML = '';
+            isoSt = isoSt || (snap && snap.score_isolation) || {};
+            var pol = String(isoSt.policy || (snap && snap.settings && snap.settings.score_policy) || 'not_saved');
+            var polMap = currentLang === 'en'
+              ? { isolated_native: 'Isolated Native (Zero st3 Pollution)', not_saved: 'Not Saved', local_only: 'Legacy Local st3' }
+              : { isolated_native: '原生直显 · 零污染（不写 st3）', not_saved: '不保存成绩', local_only: '旧版仅本地 st3' };
+            var hookReady = isoSt.native_isolated_scores_hooked === true;
+            var isoCnt = Number(isoSt.isolated_score_count || 0);
+            var st3Cnt = Number(isoSt.custom_st3_song_count || 0);
+
+            var statRow = document.createElement('div');
+            statRow.className = 'item-row';
+            statRow.innerHTML = '<div class="item-row-info"><div class="item-row-title"></div><div class="item-row-sub"></div></div>';
+            statRow.querySelector('.item-row-title').textContent = (polMap[pol] || pol) + ' · ' +
+              (hookReady
+                ? (currentLang === 'en' ? 'Hooks Active' : '读写接管已就绪')
+                : (currentLang === 'en' ? 'Fail-Safe Degraded' : '钩子未就绪（已安全降级）'));
+            statRow.querySelector('.item-row-sub').textContent = currentLang === 'en'
+              ? ('Isolated offline records: ' + isoCnt + ' · Legacy custom songs in st3: ' + st3Cnt)
+              : ('已托管离线成绩：' + isoCnt + ' 条 · st3 中残留自制曲目：' + st3Cnt + ' 首');
+            isoBody.appendChild(statRow);
+
+            var isoActs = document.createElement('div');
+            isoActs.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+            var refIso = document.createElement('button');
+            refIso.type = 'button'; refIso.className = 'btn btn-soft btn-sm';
+            refIso.textContent = currentLang === 'en' ? 'Refresh Status' : '刷新隔离状态';
+            refIso.onclick = function () {
+              invoke('get_score_isolation_status', {}).then(function (r) {
+                if (snap) snap.score_isolation = r;
+                renderIsoState(r, previewRes);
+              }).catch(function (e) { showToast(e.message || e); });
+            };
+            isoActs.appendChild(refIso);
+
+            if (hostCaps.migrate_custom_st3) {
+              var scanMig = document.createElement('button');
+              scanMig.type = 'button'; scanMig.className = 'btn btn-outline btn-sm';
+              scanMig.textContent = currentLang === 'en' ? 'Scan / Migrate st3 Custom Scores' : '检测 / 迁移 st3 自制谱成绩';
+              scanMig.onclick = function () {
+                invoke('migrate_custom_st3_scores', { dry_run: true }).then(function (r) {
+                  renderIsoState(isoSt, r);
+                }).catch(function (e) { showToast(e.message || e); });
+              };
+              isoActs.appendChild(scanMig);
+            }
+            isoBody.appendChild(isoActs);
+
+            if (previewRes) {
+              var foundSongs = Number(previewRes.found_songs || 0);
+              var foundRecs = Number(previewRes.found_records || 0);
+              var migBox = document.createElement('div');
+              migBox.className = 'item-row';
+              migBox.style.cssText = 'flex-direction:column;align-items:stretch;gap:8px;';
+              var migTxt = document.createElement('div');
+              migTxt.style.cssText = 'font-size:12px;color:var(--ink-2);line-height:1.45;';
+              if (foundRecs === 0) {
+                migTxt.textContent = currentLang === 'en'
+                  ? 'No legacy custom-song scores found in st3. Your save database is clean.'
+                  : '未在 st3 中检测到旧版自制谱成绩，存档已保持零污染。';
+                migBox.appendChild(migTxt);
+              } else {
+                migTxt.textContent = currentLang === 'en'
+                  ? ('Found ' + foundRecs + ' legacy custom score(s) across ' + foundSongs + ' song(s) in st3. Choose migration mode (automatic backup enabled):')
+                  : ('检测到 st3 中存在 ' + foundSongs + ' 首自制曲目的 ' + foundRecs + ' 条历史成绩，请选择迁移方式（将自动先备份 st3）：');
+                migBox.appendChild(migTxt);
+                var migBtns = document.createElement('div');
+                migBtns.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+                var btnPurge = document.createElement('button');
+                btnPurge.type = 'button'; btnPurge.className = 'btn btn-primary btn-sm';
+                btnPurge.textContent = currentLang === 'en' ? 'Migrate + Clean st3 (Recommended)' : '迁移到离线库并清理 st3（推荐）';
+                btnPurge.onclick = function () {
+                  invoke('migrate_custom_st3_scores', { dry_run: false, purge_st3: true, backup: true }).then(function (r) {
+                    showToast(currentLang === 'en'
+                      ? ('Migrated ' + (r.migrated_records || 0) + ' score(s) and cleaned st3')
+                      : ('已迁移 ' + (r.migrated_records || 0) + ' 条成绩并清理 st3'));
+                    if (r && r.snapshot) applySnapshot(r.snapshot, true);
+                    renderIsoState(r && r.snapshot ? r.snapshot.score_isolation : isoSt, null);
+                  }).catch(function (e) { showToast(e.message || e); });
+                };
+                var btnCopy = document.createElement('button');
+                btnCopy.type = 'button'; btnCopy.className = 'btn btn-soft btn-sm';
+                btnCopy.textContent = currentLang === 'en' ? 'Copy Only (Keep st3)' : '仅复制到离线库（不删 st3）';
+                btnCopy.onclick = function () {
+                  invoke('migrate_custom_st3_scores', { dry_run: false, purge_st3: false, backup: true }).then(function (r) {
+                    showToast(currentLang === 'en'
+                      ? ('Copied ' + (r.migrated_records || 0) + ' score(s) to offline history')
+                      : ('已复制 ' + (r.migrated_records || 0) + ' 条成绩到离线历史'));
+                    if (r && r.snapshot) applySnapshot(r.snapshot, true);
+                    renderIsoState(r && r.snapshot ? r.snapshot.score_isolation : isoSt, null);
+                  }).catch(function (e) { showToast(e.message || e); });
+                };
+                migBtns.appendChild(btnPurge);
+                migBtns.appendChild(btnCopy);
+                migBox.appendChild(migBtns);
+              }
+              isoBody.appendChild(migBox);
+            }
+          };
+
+          renderIsoState(snap && snap.score_isolation, null);
+          content.appendChild(isoBlock);
+        }
 
         var sfxCard = document.createElement('div'); sfxCard.className = 'item-row';
         sfxCard.innerHTML = '<div class="item-row-info"><div class="item-row-title"></div><div class="item-row-sub"></div></div>';

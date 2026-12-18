@@ -54,6 +54,7 @@ struct CompletedRunRecord {
     bool is_new_lamp = false;
     bool not_saved = true;
     bool is_custom_song = false;
+    bool skip_best_update = false;
     int64_t timestamp = 0;
 };
 
@@ -83,6 +84,10 @@ public:
     [[nodiscard]] virtual std::vector<CompletedRunRecord> recent_runs(size_t limit = 20) const = 0;
     [[nodiscard]] virtual std::optional<CompletedRunRecord> last_completed_run() const = 0;
     virtual bool clear_chart_record(std::string_view song_id, int32_t difficulty) = 0;
+    virtual bool merge_best_record(const HistoryBestRecord& rec) {
+        (void)rec;
+        return false;
+    }
 
     [[nodiscard]] virtual OfflineProfileSummary profile() const = 0;
     virtual void set_display_name(std::string_view name) = 0;

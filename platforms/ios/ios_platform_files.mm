@@ -622,38 +622,59 @@ core::VfsApkAssetLister make_ios_bundle_asset_lister() {
               const std::function<bool(std::string_view)>& emit) {
         if (!emit) return;
         @autoreleasepool {
+            std::vector<std::filesystem::path> roots;
+            roots.reserve(5);
+            NSArray<NSString*>* appSupPaths =
+                NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+            if (appSupPaths.firstObject && appSupPaths.firstObject.UTF8String) {
+                const std::filesystem::path appSup(appSupPaths.firstObject.UTF8String);
+                roots.push_back(appSup / "cb" / "active");
+                roots.push_back(appSup / "cb");
+            }
+            NSArray<NSString*>* docPaths =
+                NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+            if (docPaths.firstObject && docPaths.firstObject.UTF8String) {
+                const std::filesystem::path docs(docPaths.firstObject.UTF8String);
+                roots.push_back(docs / "cb" / "active");
+            }
             NSString* resRoot = NSBundle.mainBundle.resourcePath;
-            if (!resRoot || !resRoot.UTF8String) return;
-            const std::filesystem::path root(resRoot.UTF8String);
-            std::filesystem::path dir = root;
-            if (!prefix.empty()) {
-                dir /= std::string(prefix);
+            if (resRoot && resRoot.UTF8String) {
+                roots.push_back(std::filesystem::path(resRoot.UTF8String));
             }
-            std::error_code ec;
-            if (!std::filesystem::is_directory(dir, ec) || ec) {
-                return;
-            }
+            if (roots.empty()) return;
+
             std::vector<std::string> results;
-            auto collect_entry = [&](const std::filesystem::directory_entry& entry) {
-                std::error_code st_ec;
-                if (!entry.is_regular_file(st_ec) || st_ec) return;
-                const std::string rel = std::filesystem::relative(entry.path(), root, st_ec).generic_string();
-                if (!st_ec && !rel.empty() && rel[0] != '.') {
-                    results.push_back(rel);
+            for (const auto& root : roots) {
+                std::filesystem::path dir = root;
+                if (!prefix.empty()) {
+                    dir /= std::string(prefix);
                 }
-            };
-            if (recursive) {
-                for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
-                    if (ec) break;
-                    collect_entry(entry);
+                std::error_code ec;
+                if (!std::filesystem::is_directory(dir, ec) || ec) {
+                    continue;
                 }
-            } else {
-                for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                    if (ec) break;
-                    collect_entry(entry);
+                auto collect_entry = [&](const std::filesystem::directory_entry& entry) {
+                    std::error_code st_ec;
+                    if (!entry.is_regular_file(st_ec) || st_ec) return;
+                    const std::string rel = std::filesystem::relative(entry.path(), root, st_ec).generic_string();
+                    if (!st_ec && !rel.empty() && rel[0] != '.') {
+                        results.push_back(rel);
+                    }
+                };
+                if (recursive) {
+                    for (const auto& entry : std::filesystem::recursive_directory_iterator(dir, ec)) {
+                        if (ec) break;
+                        collect_entry(entry);
+                    }
+                } else {
+                    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                        if (ec) break;
+                        collect_entry(entry);
+                    }
                 }
             }
             std::sort(results.begin(), results.end());
+            results.erase(std::unique(results.begin(), results.end()), results.end());
             for (const auto& rel : results) {
                 if (!emit(rel)) break;
             }

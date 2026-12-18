@@ -73,12 +73,14 @@ M.settings = {
     show_hidden_in_studio = true,
     default_pack_section = "arcaea",
     watch_dropzone = true,
+    import_unknown_files = true,
     score_policy = "local_only",
     compact_density = false,
     enable_mod_dock = true,
 }
 
 M.runtime = {
+    host_caps = nil,
     gl_ready = false,
     bootstrapped = false,
     current_scene = "",
@@ -121,8 +123,45 @@ local function merge_defaults(dst, src)
     return dst
 end
 
+-- Detect optional 3.2.1+ host APIs at runtime so Chart Studio cleanly disables
+-- new features and falls back to 3.2.0-beta paths when running on older loaders.
+function M.detect_host_capabilities(force_refresh)
+    if M.runtime.host_caps and not force_refresh then
+        return M.runtime.host_caps
+    end
+    local caps = {
+        isolated_native_scores = false,
+        native_isolated_scores_hooked = false,
+        migrate_custom_st3 = false,
+        vfs_exists = false,
+        lenient_json = false,
+        zip_max_entries_opt = false,
+    }
+    if ark and ark.catalog and type(ark.catalog.get_score_isolation_status) == "function" then
+        local ok, st = pcall(ark.catalog.get_score_isolation_status)
+        if ok and type(st) == "table" then
+            caps.isolated_native_scores = true
+            caps.native_isolated_scores_hooked = (st.native_isolated_scores_hooked == true)
+        end
+    end
+    if ark and ark.history and type(ark.history.migrate_custom_st3_to_offline) == "function" then
+        caps.migrate_custom_st3 = true
+    end
+    if ark and ark.vfs and type(ark.vfs.exists) == "function" then
+        caps.vfs_exists = true
+    end
+    if ark and ark.json and type(ark.json.decode_lenient) == "function" then
+        caps.lenient_json = true
+    end
+    caps.zip_max_entries_opt = caps.vfs_exists or caps.lenient_json or caps.isolated_native_scores
+    M.runtime.host_caps = caps
+    return caps
+end
+
 function M.refresh_settings()
+    local caps = M.detect_host_capabilities(true)
     if not ark or not ark.settings then
+        M.settings.score_policy = caps.isolated_native_scores and "isolated_native" or "local_only"
         return M.settings
     end
     local function get_opt(key, def_num)
@@ -153,6 +192,7 @@ function M.refresh_settings()
     M.settings.auto_preview_bgm = get_bool("auto_preview_bgm", true)
     M.settings.show_hidden_in_studio = get_bool("show_hidden_in_studio", true)
     M.settings.watch_dropzone = get_bool("watch_dropzone", true)
+    M.settings.import_unknown_files = get_bool("import_unknown_files", true)
     M.settings.compact_density = get_bool("compact_density", false)
     M.settings.enable_mod_dock = get_bool("enable_mod_dock", true)
 
@@ -165,10 +205,24 @@ function M.refresh_settings()
 
     local pol_raw = get_opt("score_policy", 0)
     if type(pol_raw) == "number" then
-        M.settings.score_policy = (math.floor(pol_raw) == 1) and "not_saved" or "local_only"
+        local idx = math.floor(pol_raw)
+        if idx == 1 then
+            M.settings.score_policy = "not_saved"
+        elseif idx == 2 then
+            M.settings.score_policy = "local_only"
+        else
+            -- Default option 0: zero-pollution native isolated scores on 3.2.1+,
+            -- gracefully disabled and degraded to legacy local_only on 3.2.0-beta.
+            M.settings.score_policy = caps.isolated_native_scores and "isolated_native" or "local_only"
+        end
     elseif type(pol_raw) == "string" then
-        M.settings.score_policy = (pol_raw:find("not_saved", 1, true) or pol_raw:find("不保存", 1, true))
-            and "not_saved" or "local_only"
+        if pol_raw:find("not_saved", 1, true) or pol_raw:find("不保存", 1, true) then
+            M.settings.score_policy = "not_saved"
+        elseif pol_raw:find("local_only", 1, true) or pol_raw:find("仅本地", 1, true) then
+            M.settings.score_policy = "local_only"
+        else
+            M.settings.score_policy = caps.isolated_native_scores and "isolated_native" or "local_only"
+        end
     end
 
     return M.settings
@@ -220,7 +274,7 @@ end
 
 -- Convert any sparse integer-keyed tables (e.g. aff_files = { [0]="0.aff", [2]="2.aff" })
 -- into JSON-safe string-keyed objects so strict ark.json.encode NEVER rejects persistence!
-local function sanitize_for_json(v, seen)
+local function sanitize_for_json(v, seen, budget)
     local vt = type(v)
     if vt == "string" or vt == "boolean" then
         return v
@@ -233,6 +287,10 @@ local function sanitize_for_json(v, seen)
     seen = seen or {}
     if seen[v] then return nil end
     seen[v] = true
+    if budget then
+        budget.steps = budget.steps + 1
+        if budget.steps % 128 == 0 then utils.yield_checkpoint() end
+    end
 
     local count = 0
     local max_i = 0
@@ -249,11 +307,11 @@ local function sanitize_for_json(v, seen)
     local out = {}
     if is_seq and count > 0 and max_i == count then
         for i = 1, count do
-            out[i] = sanitize_for_json(v[i], seen)
+            out[i] = sanitize_for_json(v[i], seen, budget)
         end
     else
         for k, val in pairs(v) do
-            local sv = sanitize_for_json(val, seen)
+            local sv = sanitize_for_json(val, seen, budget)
             if sv ~= nil then
                 local sk = (type(k) == "string") and k or tostring(k)
                 out[sk] = sv
@@ -264,15 +322,29 @@ local function sanitize_for_json(v, seen)
     return out
 end
 
+local saving_in_progress = false
+
 function M.save(immediate)
     if not immediate then
         M.dirty = true
         M.dirty_since = utils.now_ms()
         return true
     end
+    if saving_in_progress then
+        M.dirty = true
+        M.dirty_since = utils.now_ms()
+        return true
+    end
     M.dirty = false
     if not ark or not ark.storage then return false end
-    local encoded = utils.json_encode(sanitize_for_json(M.data))
+    saving_in_progress = true
+    -- Fast path: ark.json.encode runs natively in C++ and strictly rejects sparse integer keys
+    -- or non-finite floats; only fall back to Lua table sanitization when strictly needed!
+    local encoded = utils.json_encode(M.data)
+    if not encoded then
+        encoded = utils.json_encode(sanitize_for_json(M.data, nil, { steps = 0 }))
+    end
+    saving_in_progress = false
     if not encoded then
         if ark and ark.log then
             ark.log("error", "[ChartStudio] Failed to JSON-encode studio_registry_v1.json!")
@@ -293,10 +365,12 @@ function M.save(immediate)
 end
 
 function M.flush_if_dirty()
-    if not M.dirty then return end
+    if not M.dirty or saving_in_progress then return false end
     if (utils.now_ms() - M.dirty_since) >= 400 then
         M.save(true)
+        return true
     end
+    return false
 end
 
 function M.notify(msg, duration_sec)

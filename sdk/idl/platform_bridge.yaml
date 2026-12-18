@@ -380,7 +380,7 @@ lua:
         - name: read_import_text
           c_fn: lua_platform_read_import_text
           signature: "(directory: string, relative: string) -> string?, string?"
-          doc: "Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff."
+          doc: "Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff, .json, songlist, packlist, and slst."
           capability: ARK_CAP_FILE_IMPORT
           tier: privileged
           thread: main_gl
@@ -608,6 +608,7 @@ lua:
               - [mod_id]
               - [cstr, 1]
               - [cstr, 2]
+              - [lua_state]
             before_service: 0
             capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
             result: ok_fields_or_err
@@ -622,6 +623,8 @@ lua:
           stability: stable
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer|string, integer?"
+          doc: "Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768)."
           c_equiv: ArkPlatformBridgeAPI.extract_zip_secure
         - name: sha256_file
           bind:

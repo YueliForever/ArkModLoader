@@ -969,6 +969,81 @@ public final class ArkPlatformBridge {
         });
     }
 
+    private static boolean hasKnownAssetFileExtension(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot >= name.length() - 1) return false;
+        String ext = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+        switch (ext) {
+            case "jpg":
+            case "jpeg":
+            case "png":
+            case "webp":
+            case "bmp":
+            case "ogg":
+            case "wav":
+            case "mp3":
+            case "mp4":
+            case "aff":
+            case "json":
+            case "txt":
+            case "csb":
+            case "plist":
+            case "fnt":
+            case "ttf":
+            case "otf":
+            case "fsh":
+            case "vsh":
+            case "atlas":
+            case "skel":
+            case "obj":
+            case "mtl":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static void collectFileDirAssets(File root, String cleanPrefix, boolean recursive,
+                                             int limit, java.util.LinkedHashSet<String> out) {
+        if (root == null || out.size() >= limit) return;
+        File start = cleanPrefix.isEmpty() ? root : new File(root, cleanPrefix);
+        if (!start.exists() || !start.isDirectory()) return;
+        java.util.ArrayDeque<java.util.AbstractMap.SimpleEntry<File, Integer>> stack = new java.util.ArrayDeque<>();
+        stack.push(new java.util.AbstractMap.SimpleEntry<>(start, 0));
+        String rootAbs;
+        try {
+            rootAbs = root.getCanonicalPath();
+        } catch (Exception e) {
+            return;
+        }
+        String rootPrefix = rootAbs.endsWith(File.separator) ? rootAbs : (rootAbs + File.separator);
+        while (!stack.isEmpty() && out.size() < limit) {
+            java.util.AbstractMap.SimpleEntry<File, Integer> cur = stack.pop();
+            File dir = cur.getKey();
+            int depth = cur.getValue();
+            if (depth > MAX_DEPTH) continue;
+            File[] children = dir.listFiles();
+            if (children == null) continue;
+            java.util.Arrays.sort(children, (x, y) -> x.getName().compareTo(y.getName()));
+            for (File f : children) {
+                if (out.size() >= limit) return;
+                if (f.isDirectory()) {
+                    if (recursive && depth < MAX_DEPTH) {
+                        stack.push(new java.util.AbstractMap.SimpleEntry<>(f, depth + 1));
+                    }
+                } else if (f.isFile()) {
+                    try {
+                        String can = f.getCanonicalPath();
+                        if (can.startsWith(rootPrefix)) {
+                            String rel = can.substring(rootPrefix.length()).replace('\\', '/');
+                            if (!rel.isEmpty()) out.add(rel);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
+        }
+    }
+
     public static String[] listApkAssets(String prefix, boolean recursive, int limit) {
         Activity a = owner();
         if (a == null) return new String[0];
@@ -976,24 +1051,43 @@ public final class ArkPlatformBridge {
         String cleanPrefix = prefix == null ? "" : prefix.replace('\\', '/');
         while (cleanPrefix.startsWith("/")) cleanPrefix = cleanPrefix.substring(1);
         while (cleanPrefix.endsWith("/")) cleanPrefix = cleanPrefix.substring(0, cleanPrefix.length() - 1);
-        List<String> out = new ArrayList<>();
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        try {
+            File filesDir = a.getFilesDir();
+            if (filesDir != null) {
+                collectFileDirAssets(new File(filesDir, "cb/active"), cleanPrefix, recursive, cap, seen);
+                collectFileDirAssets(new File(filesDir, "cb"), cleanPrefix, recursive, cap, seen);
+            }
+            File extFilesDir = a.getExternalFilesDir(null);
+            if (extFilesDir != null) {
+                collectFileDirAssets(new File(extFilesDir, "cb/active"), cleanPrefix, recursive, cap, seen);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "listApkAssets cb/active scan failed for prefix=" + cleanPrefix, e);
+        }
         try {
             AssetManager am = a.getAssets();
-            collectAssetsRecursive(am, cleanPrefix, recursive, cap, 0, out);
+            collectAssetsRecursive(am, cleanPrefix, recursive, cap, 0, seen);
         } catch (Exception e) {
             Log.w(TAG, "listApkAssets failed for prefix=" + cleanPrefix, e);
         }
-        return out.toArray(new String[0]);
+        String[] result = seen.toArray(new String[0]);
+        java.util.Arrays.sort(result);
+        return result;
     }
 
     private static void collectAssetsRecursive(AssetManager am, String dir, boolean recursive,
-                                               int limit, int depth, List<String> out) throws Exception {
+                                               int limit, int depth, java.util.Set<String> out) throws Exception {
         if (out.size() >= limit || depth > MAX_DEPTH) return;
         String[] entries = am.list(dir);
         if (entries == null || entries.length == 0) return;
         for (String name : entries) {
             if (out.size() >= limit) return;
             String child = dir.isEmpty() ? name : (dir + "/" + name);
+            if (hasKnownAssetFileExtension(name)) {
+                out.add(child);
+                continue;
+            }
             String[] sub = am.list(child);
             boolean isDir = (sub != null && sub.length > 0);
             if (isDir) {

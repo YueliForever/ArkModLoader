@@ -132,9 +132,13 @@ local function register_settings_actions()
             local count = 0
             for pid, v in pairs(state.data.hidden_official_packs) do
                 if v then
-                    store.set_pack_hidden(pid, false)
+                    store.set_pack_hidden(pid, false, { defer_save = true, defer_refresh = true })
                     count = count + 1
                 end
+            end
+            if count > 0 then
+                state.save(true)
+                store.bump_mutation()
             end
             state.notify("已恢复 " .. count .. " 个官方曲包显示", 2.5)
         end), "恢复")
@@ -269,6 +273,7 @@ local function bootstrap_once()
 
     store.enqueue_startup_restore(function(n_packs, n_songs)
         query.invalidate()
+        pipeline.cleanup_stale_work_dirs()
         if n_packs > 0 or n_songs > 0 then
             if ark and ark.log then
                 ark.log(string.format("[ChartStudio] Restored %d packs & %d custom songs", n_packs, n_songs))
@@ -518,8 +523,15 @@ if events and events.on_frame then
         if state.runtime.current_scene == "" then
             sync_active_scene_if_needed()
         end
-        state.runtime.frame_queue:step(2)
-        state.flush_if_dirty()
+        -- Coordinate per-frame 500k Lua watchdog budget strictly across cooperative consumers:
+        -- at most ONE heavy unit (frame_queue step OR dirty registry flush OR web_shell RPC slice)
+        -- executes per frame so imports and snapshot builds never exhaust the shared frame budget.
+        local ran_queue = state.runtime.frame_queue:step(1)
+        local flushed_state = false
+        if ran_queue == 0 then
+            flushed_state = (state.flush_if_dirty() == true)
+        end
+        local skip_web_job = (ran_queue > 0) or flushed_state
 
         -- Second TopBar leftButton tap when returning from SongSelectScene Song List -> Pack List -> MainMenuScene
         if (tonumber(state.runtime.pending_second_back_at) or 0) > 0
@@ -554,7 +566,7 @@ if events and events.on_frame then
             sync_dynamic_settings()
         end
 
-        shell.on_frame(dt)
+        shell.on_frame(dt, skip_web_job)
         main_menu.on_frame()
     end)
 end

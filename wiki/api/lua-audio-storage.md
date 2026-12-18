@@ -1,6 +1,6 @@
 # Lua SDK：音频、VFS 与存储设置
 
-> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 100 个 Lua 函数**。
+> 本文档由 `wiki/scripts/sync_api_docs.py` 从 `sdk/idl/*.yaml` 同步生成（当前版本为内部测试版，接口细节仍可能调整）。本页包含 **6 个命名空间 / 101 个 Lua 函数**。
 
 涵盖 FMOD BGM/SFX 播放与音效路径解析器（`ark.audio`）、虚拟文件系统挂载与解析（`ark.vfs`）、每 Mod 沙箱键值与文件存储（`ark.storage`）、统一 Mod/原生配置系统（`ark.settings`，默认当前 Mod 作用域，支持可选 `mod_id` 及 `"@native"` 原生设置页）、离线成绩历史（`ark.history`）及离线玩家档案（`ark.profile`）。
 
@@ -9,7 +9,7 @@
 | 命名空间 | 函数数 | 引入版本 | 功能简介 |
 | :--- | :---: | :---: | :--- |
 | [`ark.audio`](#arkaudio) | 27 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
-| [`ark.vfs`](#arkvfs) | 15 | `0.1` | Virtual file system asset mounting and resolution |
+| [`ark.vfs`](#arkvfs) | 16 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.storage`](#arkstorage) | 15 | `0.1` | Per-mod sandboxed persistent key-value storage |
 | [`ark.settings`](#arksettings) | 30 | `0.1` | Unified per-mod declarative & imperative configuration API (replaces legacy dual settings/mod_settings) |
 | [`ark.history`](#arkhistory) | 9 | `0.2` | Offline play history, best scores, and clear lamps |
@@ -69,7 +69,7 @@ FMOD BGM/SFX playback, rate control, and SFX resolvers *（引入版本：`0.1`�
 
 ## `ark.vfs`
 
-Virtual file system asset mounting and resolution *（引入版本：`0.1`，所属契约域：`core`，共 15 个函数）*
+Virtual file system asset mounting and resolution *（引入版本：`0.1`，所属契约域：`core`，共 16 个函数）*
 
 | 函数名 | 签名 | 稳定性 | 沙箱层级 | 所需权限 | 线程 | 对应 C-ABI | 说明 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |
@@ -86,6 +86,7 @@ Virtual file system asset mounting and resolution *（引入版本：`0.1`，所
 | `ark.vfs.remove_rewrite_rule` | `(rule_id: integer) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | `ArkHostVfsAPI.remove_rewrite_rule` | Remove a previously registered VFS rewrite rule owned by this mod and purge path caches |
 | `ark.vfs.clear_rewrite_scope` | `(scope?: string) -> integer` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | `ArkHostVfsAPI.clear_rewrite_scope` | Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted) |
 | `ark.vfs.list_assets` | `(virtual_prefix: string, opts?: table) -> string[]` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | `ArkHostVfsAPI.list_assets` | List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
+| `ark.vfs.exists` | `(virtual_path: string) -> boolean` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | - | O(1) check whether a canonical virtual asset exists in VFS overlays, native FileUtils search paths (including cb/active), or bundle assets |
 | `ark.vfs.describe_asset` | `(virtual_path: string) -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | - | Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path |
 | `ark.vfs.invalidate_scope` | `(scope?: string, opts?: table) -> table?, string?` | <span class="ark-badge ark-badge-stable">stable</span> | `standard` | `vfs_overlay` | `main_gl` | - | Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod |
 

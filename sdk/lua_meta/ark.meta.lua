@@ -372,6 +372,11 @@ function ark.catalog.set_custom_score_policy(...) end
 ---@return any
 function ark.catalog.get_custom_score_policy(...) end
 
+---Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics
+---[stability=stable, tier=standard, thread=main_gl, since=3.2.1]
+---@return table
+function ark.catalog.get_score_isolation_status() end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
 ---@return any
@@ -1359,6 +1364,12 @@ function ark.history.compute_clear_lamp(...) end
 ---@return table[]
 function ark.history.list_native_bests() end
 
+---Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup
+---[stability=stable, tier=standard, thread=main_gl, since=3.2.1]
+---@param opts? table
+---@return table
+function ark.history.migrate_custom_st3_to_offline(opts) end
+
 ---Observer, modifier, and exclusive replacement hook arbitration (since 0.2)
 ---@class ark.hooks
 ark.hooks = {}
@@ -1661,12 +1672,20 @@ function ark.ipc.set_dev_mod_scope(mod_ids) end
 ---@field array table Metatable tag forcing empty tables to encode as JSON `[]`
 ark.json = {}
 
----Parse a JSON string (up to 2 MiB) into Lua values
+---Parse a JSON string (up to 16 MiB) into Lua values
 ---[stability=stable, tier=standard, thread=any, since=0.6]
 ---@param json_text string
 ---@return any
 ---@return string?
 function ark.json.decode(json_text) end
+
+---Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging
+---[stability=stable, tier=standard, thread=any, since=1.3]
+---@param json_text string
+---@param opts? table
+---@return any
+---@return table|string?
+function ark.json.decode_lenient(json_text, opts) end
 
 ---Serialize a JSON-compatible Lua value to a JSON string
 ---[stability=stable, tier=standard, thread=any, since=0.6]
@@ -2609,7 +2628,7 @@ ark.platform = {}
 ---@return any
 function ark.platform.import_entries(...) end
 
----Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff.
+---Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff, .json, songlist, packlist, and slst.
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.6, cap=ARK_CAP_FILE_IMPORT]
 ---@param directory string
 ---@param relative string
@@ -2672,10 +2691,15 @@ function ark.platform.pick_directory(...) end
 ---@return any
 function ark.platform.pick_file(...) end
 
+---Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768).
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
----@param ... any
----@return any
-function ark.platform.extract_zip_secure(...) end
+---@param zip_path string
+---@param dest_dir string
+---@param opts? table
+---@return boolean
+---@return integer|string
+---@return integer?
+function ark.platform.extract_zip_secure(zip_path, dest_dir, opts) end
 
 ---[stability=stable, tier=privileged, thread=main_gl, since=0.5, cap=ARK_CAP_PLATFORM_UI]
 ---@param ... any
@@ -4661,6 +4685,12 @@ function ark.vfs.clear_rewrite_scope(scope) end
 ---@param opts? table
 ---@return string[]
 function ark.vfs.list_assets(virtual_prefix, opts) end
+
+---O(1) check whether a canonical virtual asset exists in VFS overlays, native FileUtils search paths (including cb/active), or bundle assets
+---[stability=stable, tier=standard, thread=main_gl, since=1.3, cap=ARK_CAP_VFS_OVERLAY]
+---@param virtual_path string
+---@return boolean
+function ark.vfs.exists(virtual_path) end
 
 ---Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path
 ---[stability=stable, tier=standard, thread=main_gl, since=1.3, cap=ARK_CAP_VFS_OVERLAY]

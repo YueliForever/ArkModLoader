@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -48,6 +49,14 @@ public:
     void set_selected_partner(int32_t partner_id) override;
     [[nodiscard]] int32_t selected_partner() const override;
 
+    using ChangeCallback = std::function<void(const HistoryBestRecord* updated,
+                                              std::string_view removed_song_id,
+                                              int32_t removed_difficulty)>;
+
+    void set_change_callback(ChangeCallback cb);
+    bool merge_best_record(const HistoryBestRecord& rec) override;
+    bool merge_best_records_batch(const std::vector<HistoryBestRecord>& recs, size_t* out_merged = nullptr);
+
     bool save() const;
     bool load();
 
@@ -62,6 +71,7 @@ private:
     std::unordered_map<std::string, HistoryBestRecord> bests_;
     std::vector<CompletedRunRecord> recent_;
     std::optional<CompletedRunRecord> last_run_;
+    ChangeCallback change_cb_;
 };
 
 } // namespace ark::runtime

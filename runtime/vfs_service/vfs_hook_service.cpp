@@ -421,6 +421,48 @@ std::optional<std::string> VfsHookService::resolve_host_path(std::string_view as
     return std::nullopt;
 }
 
+bool VfsHookService::is_file_exist(std::string_view asset_path) const {
+    if (asset_path.empty()) return false;
+    std::string query_path(asset_path);
+    if (auto resolved = vfs_.resolve(asset_path)) {
+        if (!resolved->is_virtual_alias) {
+            return true;
+        }
+        if (auto hopped = vfs_.resolve(resolved->host_path, false);
+            hopped && !hopped->is_virtual_alias) {
+            return true;
+        }
+        query_path = resolved->host_path;
+    }
+
+    void* inst = file_utils_instance_.load(std::memory_order_acquire);
+    IsFileExistInternalFn orig = slots_ ? slots_->is_exist_lease.load_next() : nullptr;
+    if (inst && orig) {
+        ScopedReentrancyGuard guard;
+        auto probe = [&](std::string_view cand) -> bool {
+            bindings::GameStdString req{};
+            if (!bindings::GameStdStringBridge::init_from_view(&req, cand)) {
+                return false;
+            }
+            const bool exists = orig(inst, &req);
+            bindings::GameStdStringBridge::destroy(&req);
+            return exists;
+        };
+        if (probe(query_path)) return true;
+        if (!query_path.starts_with("assets/") && probe("assets/" + query_path)) {
+            return true;
+        }
+    }
+    return resolve_host_path(query_path).has_value();
+}
+
+bool VfsHookService::has_native_file_utils() const noexcept {
+    return installed_ &&
+           file_utils_instance_.load(std::memory_order_acquire) != nullptr &&
+           slots_ != nullptr &&
+           slots_->is_exist_lease.load_next() != nullptr;
+}
+
 std::optional<std::string> VfsHookService::resolve_mod_private_asset(
     std::string_view mod_id, std::string_view rel_path) const {
     if (mod_id.empty() || rel_path.empty()) return std::nullopt;

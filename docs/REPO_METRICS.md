@@ -15,7 +15,7 @@
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **28** / **139** / **21** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **846** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **49** / **850** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -24,11 +24,11 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 203 | 169 | 355 | 4 |
-| `android-arm64-831159a0` | `7.3.1` | 219 | 169 | 364 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` | 220 | 169 | 364 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | 203 | 169 | 355 | 4 |
-| `ios-arm64-e0598f23` | `7.3.1` | 260 | 169 | 364 | 5 |
+| `android-arm64-74c3213a` | `6.x-baseline` | 208 | 169 | 355 | 4 |
+| `android-arm64-831159a0` | `7.3.1` | 224 | 169 | 364 | 5 |
+| `android-arm64-bddf7389` | `7.3.1c` | 225 | 169 | 364 | 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` | 208 | 169 | 355 | 4 |
+| `ios-arm64-e0598f23` | `7.3.1` | 265 | 169 | 364 | 5 |
 
 ## Vendored Third-Party Libraries (`third_party/SBOM.json`)
 
@@ -41,15 +41,15 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **262** across **23** suites
+- **Per-test CTest registrations**: **268** across **23** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **35**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
-| `api_extensions` | 16 |
-| `audio_catalog` | 21 |
+| `api_extensions` | 21 |
+| `audio_catalog` | 22 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 16 |
 | `configuration` | 5 |

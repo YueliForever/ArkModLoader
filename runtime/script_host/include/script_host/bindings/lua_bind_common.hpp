@@ -185,6 +185,14 @@ inline std::shared_ptr<LuaRefGuard> retain_lua_ref(lua_State* L, LuaScriptHost* 
     return std::make_shared<LuaRefGuard>(host->vm_token(), luaL_ref(L, LUA_REGISTRYINDEX));
 }
 
+inline bool is_interactive_callback_prefix(const char* prefix) noexcept {
+    if (!prefix) return false;
+    const std::string_view sv(prefix);
+    return sv.starts_with("platform.") || sv.starts_with("settings.") ||
+           sv.starts_with("webview.") || sv.starts_with("dialog.") ||
+           sv.starts_with("audio.");
+}
+
 template <typename PushArgsFn, typename HandleResultFn>
 inline void invoke_lua_callback_ret(LuaScriptHost* host,
                                     const std::shared_ptr<LuaRefGuard>& fn_guard,
@@ -205,7 +213,11 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
         LuaScriptHost::ScopedVm selected(*host, tok);
         lua_State* L = selected.state();
         if (!L) return;
-        host->reset_watchdog();
+        if (is_interactive_callback_prefix(error_prefix)) {
+            host->reset_watchdog_interactive();
+        } else {
+            host->reset_watchdog();
+        }
         if (!protected_invoke(L, [&](lua_State* vm) {
                 lua_rawgeti(vm, LUA_REGISTRYINDEX, fn_guard->ref);
                 push_args(vm);

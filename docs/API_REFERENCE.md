@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.2` (frozen) — `31` versioned tables, `528` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `846` functions (`761` stable / `85` experimental / `0` deprecated), `17` root constants
+- **Lua SDK**: `49` namespaces (including root `ark`), `850` functions (`765` stable / `85` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -79,7 +79,7 @@
 | [`ark.aff`](#arkaff) | 2 | `0.1` | AFF chart parsing, mutation, and serialization |
 | [`ark.anomaly`](#arkanomaly) | 5 | `0.1` | SpecialSceneModifier policies and timeline events |
 | [`ark.audio`](#arkaudio) | 27 | `0.1` | FMOD BGM/SFX playback, rate control, and SFX resolvers |
-| [`ark.catalog`](#arkcatalog) | 47 | `0.1` | Song/pack catalog lookup and hot registration |
+| [`ark.catalog`](#arkcatalog) | 48 | `0.1` | Song/pack catalog lookup and hot registration |
 | [`ark.chart_pipeline`](#arkchart_pipeline) | 13 | `0.5` | 4-stage native chart compilation pipeline hooks |
 | [`ark.charts`](#arkcharts) | 1 | `0.1` | Custom chart registration and offline isolation |
 | [`ark.diagnostics`](#arkdiagnostics) | 9 | `1.2` | First-party launch diagnostics, crash log export & resumable HTTPS report uploader |
@@ -88,12 +88,12 @@
 | [`ark.fx`](#arkfx) | 11 | `0.1` | Frame-driven tween and visual effect presets |
 | [`ark.game`](#arkgame) | 77 | `0.1` | Live GameScene state, telemetry, timeline seek/rewind, and 3D tracks |
 | [`ark.gfx`](#arkgfx) | 21 | `0.5` | Dynamic GLSL shaders, screen FX, 3D quads, video, and presentation masks |
-| [`ark.history`](#arkhistory) | 9 | `0.2` | Offline play history, best scores, and clear lamps |
+| [`ark.history`](#arkhistory) | 10 | `0.2` | Offline play history, best scores, and clear lamps |
 | [`ark.hooks`](#arkhooks) | 10 | `0.2` | Observer, modifier, and exclusive replacement hook arbitration |
 | [`ark.i18n`](#arki18n) | 11 | `0.6` | Gettext .mo localization and string lookup overrides |
 | [`ark.input_pipeline`](#arkinput_pipeline) | 14 | `0.5` | Multi-touch gesture recognizers and dynamic hitboxes |
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
-| [`ark.json`](#arkjson) | 2 | `0.6` | Safe bounded JSON encoder and decoder |
+| [`ark.json`](#arkjson) | 3 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
 | [`ark.manager`](#arkmanager) | 32 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
@@ -120,7 +120,7 @@
 | [`ark.ui.tree`](#arkuitree) | 26 | `0.6` | Universal Cocos2d-x scene graph inspection and widget surgery |
 | [`ark.unlocks`](#arkunlocks) | 6 | `0.1` | Custom song unlock rules (never bypasses official DRM) |
 | [`ark.updater`](#arkupdater) | 7 | `1.2` | First-party Ed25519-verified community updater (L1 hot-updates + L2 Android APK / iOS IPA repacking) |
-| [`ark.vfs`](#arkvfs) | 15 | `0.1` | Virtual file system asset mounting and resolution |
+| [`ark.vfs`](#arkvfs) | 16 | `0.1` | Virtual file system asset mounting and resolution |
 | [`ark.wasm`](#arkwasm) | 1 | `2.5` | Call a metered export in this Mod's WebAssembly instance with an optional binary payload |
 | [`ark.webview`](#arkwebview) | 12 | `1.2` | Sandboxed offline OS WebView surfaces for Mod popups, config UIs, and custom scenes |
 | [`ark.world`](#arkworld) | 18 | `0.3` | Offline custom World Mode chapters, maps, step formulas, and rewards |
@@ -235,6 +235,7 @@ Song/pack catalog lookup and hot registration *(since `0.1`)*
 | `ark.catalog.list_custom_categories` | `stable` | `standard` | - | `main_gl` | `2.2` | - | `() -> table[]` — List all defined custom categories sorted by order and id |
 | `ark.catalog.set_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.get_custom_score_policy` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.catalog.get_score_isolation_status` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `() -> table` — Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics |
 | `ark.catalog.purge_custom_scores` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.catalog.hot_register_pack` | `stable` | `standard` | - | `main_gl` | `0.1` | `ArkLiveCatalogAPI.hot_register_pack` |  |
 | `ark.catalog.hot_unregister_pack` | `stable` | `standard` | - | `main_gl` | `2.2` | `ArkLiveCatalogAPI.hot_unregister_pack` | `(pack_id: string, opts?: table) -> boolean, string?` — Hot-unregister a mod-owned custom pack (optionally cascading its custom songs) |
@@ -478,6 +479,7 @@ Offline play history, best scores, and clear lamps *(since `0.2`)*
 | `ark.history.compute_grade` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
 | `ark.history.compute_clear_lamp` | `stable` | `standard` | - | `main_gl` | `0.2` | - |  |
 | `ark.history.list_native_bests` | `stable` | `standard` | - | `main_gl` | `3.2` | - | `() -> table[]` — Read native Arcaea local best scores and clear types from ScoreManager SQLite storage |
+| `ark.history.migrate_custom_st3_to_offline` | `stable` | `standard` | - | `main_gl` | `3.2.1` | - | `(opts?: table) -> table` — Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup |
 
 ## `ark.hooks`
 
@@ -571,7 +573,8 @@ Safe bounded JSON encoder and decoder *(since `0.6`)*
 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
-| `ark.json.decode` | `stable` | `standard` | - | `any` | `0.6` | - | `(json_text: string) -> any, string?` — Parse a JSON string (up to 2 MiB) into Lua values |
+| `ark.json.decode` | `stable` | `standard` | - | `any` | `0.6` | - | `(json_text: string) -> any, string?` — Parse a JSON string (up to 16 MiB) into Lua values |
+| `ark.json.decode_lenient` | `stable` | `standard` | - | `any` | `1.3` | - | `(json_text: string, opts?: table) -> any, table\|string?` — Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging |
 | `ark.json.encode` | `stable` | `standard` | - | `any` | `0.6` | - | `(value: any) -> string?, string?` — Serialize a JSON-compatible Lua value to a JSON string |
 
 ## `ark.live_art`
@@ -792,7 +795,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | Function | Stability | Tier | Capability | Thread | Since | C-ABI Equiv | Notes |
 |---|---|---|---|---|---|---|---|
 | `ark.platform.import_entries` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
-| `ark.platform.read_import_text` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - | `(directory: string, relative: string) -> string?, string?` — Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff. |
+| `ark.platform.read_import_text` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - | `(directory: string, relative: string) -> string?, string?` — Read authorized text. UTF-16 LE/BE with BOM is converted to UTF-8. NUL is rejected. Input and output limit: 2 MiB, or 16 MiB for .aff, .json, songlist, packlist, and slst. |
 | `ark.platform.validate_import_media` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
 | `ark.platform.ensure_import_dropzone` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
 | `ark.platform.release_import_stage` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `0.6` | - |  |
@@ -804,7 +807,7 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.show_form` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `2.1` | `ArkPlatformBridgeAPI.show_form` |  |
 | `ark.platform.pick_directory` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_directory` |  |
 | `ark.platform.pick_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.pick_file` |  |
-| `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` |  |
+| `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer\|string, integer?` — Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
 | `ark.platform.sha256_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.sha256_file` |  |
 | `ark.platform.store_commit` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_commit` |  |
 | `ark.platform.copy_import_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(src_path: string, dst_path: string) -> boolean, string?` — Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write) |
@@ -1286,6 +1289,7 @@ Virtual file system asset mounting and resolution *(since `0.1`)*
 | `ark.vfs.remove_rewrite_rule` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.remove_rewrite_rule` | `(rule_id: integer) -> boolean` — Remove a previously registered VFS rewrite rule owned by this mod and purge path caches |
 | `ark.vfs.clear_rewrite_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.clear_rewrite_scope` | `(scope?: string) -> integer` — Remove all VFS rewrite rules under a named scope (or all scopes owned by this mod when omitted) |
 | `ark.vfs.list_assets` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `2.2` | `ArkHostVfsAPI.list_assets` | `(virtual_prefix: string, opts?: table) -> string[]` — List available canonical virtual asset paths under virtual_prefix from APK and mounted VFS layers |
+| `ark.vfs.exists` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(virtual_path: string) -> boolean` — O(1) check whether a canonical virtual asset exists in VFS overlays, native FileUtils search paths (including cb/active), or bundle assets |
 | `ark.vfs.describe_asset` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(virtual_path: string) -> table?, string?` — Query canonical provenance, source layer, file metadata, and authorized host path for a virtual asset path |
 | `ark.vfs.invalidate_scope` | `stable` | `standard` | `ARK_CAP_VFS_OVERLAY` | `main_gl` | `1.3` | - | `(scope?: string, opts?: table) -> table?, string?` — Invalidate VFS resolution caches, optional scoped mounts/rewrites, FileUtils path cache, and Cocos2d-x TextureCache for the caller mod |
 

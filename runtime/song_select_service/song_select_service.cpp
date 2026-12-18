@@ -13,6 +13,7 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "gameplay_service/gameplay_port.hpp"
 #include "hook_service/hook_arbitration_port.hpp"
+#include "sandbox_service/isolation_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
 namespace ark::runtime {
@@ -1531,6 +1532,9 @@ void SongSelectService::notify_play_result(const PlayResultInfo& result, int32_t
     rec.hp = result.hp;
     rec.partner_id = get_partner();
     rec.not_saved = true;
+    if (isolation_ && isolation_->is_gameplay_modified_not_saved(rec.song_id)) {
+        rec.skip_best_update = true;
+    }
     {
         std::lock_guard lock(state_->mutex);
         rec.game_mode = state_->last_launch.game_mode;

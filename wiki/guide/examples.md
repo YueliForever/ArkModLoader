@@ -2,7 +2,7 @@
 
 仓库 `examples/` 目录保留了 **9 个示例 Mod**（含 2 个离线 WebView 示例、6 个 v2.0.0 Lua 示例与 1 个 WebAssembly 示例 `ark.wasm_visualizer`），可用于测试加载器基础能力或作为编写 Lua / WebView / Wasm Mod 的代码参考。
 
-> 提示：这些示例 Mod 与加载器当前对应 `3.2.0-beta`。其中 `examples/ark.chart_studio/`（**星曜曲库 v1.3.0**）已使用原生离线 WebView 重写为现代双层音游前端，`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
+> 提示：这些示例 Mod 与加载器当前对应 `3.2.1-beta`。其中 `examples/ark.chart_studio/`（**星曜曲库 v1.5.0**）已使用原生离线 WebView 重写为现代双层音游前端，`examples/ark.webview_demo/` 演示全部 WebView 模式；原 6 个 Lua 示例已全部升级至 `2.0.0` v2.x 示范范式（声明式 `mod.json` `settings`、统一 `ark.settings`、内嵌只读 `ark_stdlib`、`ark.node-ids`、`Safe Area`、`ark.ui.fields`、`Event v2`、`ark.dispatch` RPC 与 `.plist` 精灵图集）。
 
 | 序号 | 目录名 | Mod ID | 类型 | 所需权限 | 沙箱模式 |
 | :-: | :--- | :--- | :-: | :--- | :---: |
@@ -98,7 +98,7 @@
 
 ---
 
-## 8. 星曜曲库 (`ark.chart_studio` v1.3.0)
+## 8. 星曜曲库 (`ark.chart_studio` v1.5.0)
 
 **功能简介**：基于 ArkModLoader 离线 **WebView 子系统** 构建的纯 WebView 现代音游风格自制谱与曲包管理器，完整覆盖双层选包/选曲、自定义分区标签管理、长按悬浮操作与 FLIP 拖放排序同步原版、高兼容单曲/多包智能导入预览、残缺 `songlist` 抢救、全属性实时编辑、单文件热替换与官方曲包原生隐藏。
 

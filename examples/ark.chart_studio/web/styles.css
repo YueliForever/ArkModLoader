@@ -789,6 +789,7 @@ body[data-theme="dark"] .bg-song-aura.visible { opacity: 0.14; }
 }
 .imp-pill.ok { background: rgba(16, 185, 129, 0.14); color: var(--ok); }
 .imp-pill.warn { background: rgba(230, 149, 0, 0.16); color: var(--warn); }
+.imp-pill.danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 .imp-banner {
   padding: 9px 12px;
   border-radius: 8px;
@@ -803,11 +804,84 @@ body[data-theme="dark"] .bg-song-aura.visible { opacity: 0.14; }
   background: var(--accent-soft);
   border-color: var(--accent-line);
 }
+.imp-banner.danger {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.38);
+}
+.imp-banner.ok {
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(16, 185, 129, 0.36);
+}
+.imp-policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--glass-soft, rgba(128, 140, 170, 0.08));
+  border: 1px solid var(--line, rgba(128, 140, 170, 0.2));
+}
+.imp-policy-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  flex: 1;
+}
+.imp-policy-title { font-size: 12.5px; font-weight: 800; }
+.imp-policy-sub { font-size: 11px; color: var(--ink-2); }
+.imp-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.imp-filter-btn {
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(128, 140, 170, 0.28));
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.imp-filter-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.imp-pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+.imp-toggle-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.imp-toggle-line input[type="checkbox"] {
+  margin-top: 2px;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
 .imp-song-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 220px;
+  max-height: 260px;
   overflow-y: auto;
 }
 .pack-plate.is-hidden {

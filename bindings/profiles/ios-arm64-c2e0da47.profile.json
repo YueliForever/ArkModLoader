@@ -789,6 +789,10 @@
       "rva": "0xb4e9f8",
       "bytes": "00 a0 0a d1 aa ff ff 17 ff c3 01 d1 e9 23 02 6d"
     },
+    "GameResult::create": {
+      "rva": "0x15caf8",
+      "bytes": "ff 03 04 d1 e9 23 09 6d fc 6f 0a a9 fa 67 0b a9"
+    },
     "GameScene::GameScene": {
       "disabled": true
     },
@@ -968,6 +972,22 @@
     },
     "ResultPanel::build_normal": {
       "disabled": true
+    },
+    "ScoreManager::getClearType": {
+      "rva": "0xb6c66c",
+      "bytes": "ff 43 02 d1 fc 6f 03 a9 fa 67 04 a9 f8 5f 05 a9"
+    },
+    "ScoreManager::getScore": {
+      "rva": "0xb6afe4",
+      "bytes": "ff 03 02 d1 fc 6f 02 a9 fa 67 03 a9 f8 5f 04 a9"
+    },
+    "ScoreManager::saveClearType": {
+      "rva": "0xb6b188",
+      "bytes": "ff c3 07 d1 fc 6f 19 a9 fa 67 1a a9 f8 5f 1b a9"
+    },
+    "ScoreManager::saveScore": {
+      "rva": "0xb6a35c",
+      "bytes": "fc 6f ba a9 fa 67 01 a9 f8 5f 02 a9 f6 57 03 a9"
     },
     "ScorePolicy::beyond_offline": {
       "disabled": true
@@ -1373,6 +1393,10 @@
     "InputPipeline::continuous_update": "inline",
     "LogicChart::create": "inline",
     "PauseLayer::createOverlay": "inline",
+    "ScoreManager::getClearType": "inline",
+    "ScoreManager::getScore": "inline",
+    "ScoreManager::saveClearType": "inline",
+    "ScoreManager::saveScore": "inline",
     "SettingsLayerV2::appendPage": "inline",
     "Song::getAudioPath": "inline",
     "Song::getJacketPath": "inline",

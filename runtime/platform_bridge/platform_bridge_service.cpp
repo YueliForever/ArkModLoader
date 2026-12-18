@@ -907,6 +907,17 @@ ZipExtractResult PlatformBridgeService::extract_zip_secure(const std::string& zi
     return ZipExtractResult{r.ok, r.file_count, r.total_bytes, r.error};
 }
 
+ZipExtractResult PlatformBridgeService::extract_zip_secure(const std::string& zip_path,
+                                                           const std::string& dest_dir,
+                                                           uint32_t max_entries) {
+    ZipExtractOptions opts;
+    if (max_entries > 0) {
+        opts.max_entries = std::clamp<uint32_t>(max_entries, 1u, 32768u);
+    }
+    const auto r = SecureZipExtractor::extract(zip_path, dest_dir, opts);
+    return ZipExtractResult{r.ok, r.file_count, r.total_bytes, r.error};
+}
+
 bool PlatformBridgeService::copy_import_file(const std::string& src_path,
                                              const std::string& dst_path,
                                              std::string* out_error) const {

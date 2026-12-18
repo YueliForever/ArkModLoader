@@ -101,11 +101,26 @@ bool is_confined_import_path(LuaScriptHost* host, const PlatformBridgeService* b
 }
 } // namespace
 
-static ZipExtractResult extract_zip_secure_lua(LuaScriptHost* host, const std::string& mod_id, const char* zp, const char* dp) {
+static ZipExtractResult extract_zip_secure_lua(LuaScriptHost* host, const std::string& mod_id,
+                                               const char* zp, const char* dp, lua_State* L) {
     auto* b = host ? host->service<PlatformBridgeService>() : nullptr;
     if (!is_confined_import_path(host, b, mod_id, zp, true, false) ||
         !is_confined_import_path(host, b, mod_id, dp, false, true)) {
         return {false, 0, 0, "ZIP extraction paths must stay within import staging or mod private data directory"};
+    }
+    uint32_t max_entries = 0;
+    if (L && lua_istable(L, 3)) {
+        lua_getfield(L, 3, "max_entries");
+        if (lua_isinteger(L, -1)) {
+            const lua_Integer v = lua_tointeger(L, -1);
+            if (v > 0) {
+                max_entries = static_cast<uint32_t>(std::min<lua_Integer>(v, 32768));
+            }
+        }
+        lua_pop(L, 1);
+    }
+    if (max_entries > 0) {
+        return PlatformBridgeService::extract_zip_secure(zp, dp, max_entries);
     }
     return PlatformBridgeService::extract_zip_secure(zp, dp);
 }

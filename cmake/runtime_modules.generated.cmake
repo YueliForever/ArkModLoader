@@ -169,6 +169,7 @@ function(ark_define_kernel_modules)
             runtime/storage_service/settings_registry.cpp
             runtime/storage_service/storage_module.cpp
             runtime/history_service/history_service.cpp
+        DEPENDS isolation
         EXTRA_LINKS ark_data ark_arcaea_bindings
     )
 
@@ -426,7 +427,7 @@ function(ark_define_kernel_modules)
             runtime/song_select_service/song_select_service.cpp
             runtime/song_select_service/song_select_module.cpp
         PUBLIC_DEPENDS catalog storage
-        DEPENDS gameplay registry scene_lifecycle telemetry ui_bridge
+        DEPENDS gameplay isolation registry scene_lifecycle telemetry ui_bridge
         EXTRA_LINKS ark_arcaea_bindings
     )
 

@@ -6,6 +6,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "ark/core/hal.hpp"
@@ -21,6 +22,11 @@ struct OnlineIsolationSignatureStatus {
     bool cloud_clears_ok = false;
     bool reload_score_rows_ok = false;
     bool rebuild_score_objects_ok = false;
+    bool score_manager_get_score_ok = false;
+    bool score_manager_get_clear_ok = false;
+    bool score_manager_save_score_ok = false;
+    bool score_manager_save_clear_ok = false;
+    bool game_result_create_ok = false;
     bool normal_submit_ok = false;
     bool normal_offline_ok = false;
     bool http_send_ok = false;
@@ -35,6 +41,12 @@ struct OnlineIsolationSignatureStatus {
                normal_submit_ok && normal_offline_ok && http_send_ok &&
                result_submits_matched == 7 && result_offlines_matched == 7 &&
                result_builders_ok;
+    }
+
+    [[nodiscard]] bool native_isolated_scores_ok() const noexcept {
+        return score_manager_get_score_ok && score_manager_get_clear_ok &&
+               score_manager_save_score_ok && score_manager_save_clear_ok &&
+               game_result_create_ok;
     }
 };
 
@@ -114,6 +126,7 @@ public:
     bool register_protected_song(std::string_view song_id, bool keep_local_scores = false) override;
     std::vector<bool> register_protected_songs_batch(const std::vector<std::pair<std::string, bool>>& entries) override;
     void set_local_score_ids_path(std::string file_path);
+    void set_st3_backup_dir(std::string dir_path);
     void register_protected_songs(const std::vector<std::string>& song_ids);
     bool unregister_protected_song(std::string_view song_id) override;
     [[nodiscard]] bool is_protected_song(std::string_view song_id) const override;
@@ -141,6 +154,10 @@ public:
      * and blocking native local SQLite persistence).
      */
     [[nodiscard]] bool should_force_result_not_saved(std::string_view song_id = {}) const override;
+    [[nodiscard]] bool is_gameplay_modified_not_saved(std::string_view song_id = {}) const override;
+    [[nodiscard]] bool should_isolate_native_scores(std::string_view song_id) const;
+    [[nodiscard]] static int32_t lamp_to_native_clear_type(int32_t clear_lamp) noexcept;
+    [[nodiscard]] static int32_t native_clear_type_to_lamp(int32_t native_clear_type) noexcept;
 
     /**
      * Tier A + B online-submission guard predicate.
@@ -186,6 +203,31 @@ public:
     [[nodiscard]] std::vector<std::string> pending_score_purges() const;
     [[nodiscard]] std::vector<NativeLocalScoreRecord> read_native_local_scores() const override;
 
+    /* Phase 2B (Route A2): Zero-pollution st3 read/write router & cache */
+    void sync_isolated_custom_scores(const std::vector<IsolatedScoreEntry>& entries) override;
+    void upsert_isolated_custom_score(const IsolatedScoreEntry& entry) override;
+    void remove_isolated_custom_score(std::string_view song_id, int32_t difficulty) override;
+    [[nodiscard]] std::optional<IsolatedScoreEntry> get_isolated_custom_score(
+        std::string_view song_id, int32_t difficulty) const override;
+    [[nodiscard]] size_t isolated_custom_score_count() const override;
+    [[nodiscard]] std::vector<std::string> list_custom_st3_song_ids() const override;
+    bool backup_st3_database(std::string* out_backup_path, std::string* out_error = nullptr) const override;
+
+    /* Hook-dispatch & lifecycle helpers (also directly unit-testable on host) */
+    [[nodiscard]] std::optional<IsolatedScoreEntry> query_isolated_score_for_native(
+        std::string_view song_id, int32_t difficulty) const;
+    [[nodiscard]] int32_t query_isolated_clear_type_for_native(
+        std::string_view song_id, int32_t difficulty) const;
+    bool intercept_native_save_score(std::string_view song_id, int32_t difficulty,
+                                     int32_t score, int32_t max_pure, int32_t pure,
+                                     int32_t far, int32_t lost, int32_t gauge_type,
+                                     float hp, int64_t date);
+    bool intercept_native_save_clear_type(std::string_view song_id, int32_t difficulty,
+                                          int32_t native_clear_type);
+    void clear_pre_run_score_snapshot();
+    void* get_or_build_synthetic_game_result(const IsolatedScoreEntry& entry);
+    void set_native_isolated_scores_hooked_for_test(bool hooked) noexcept;
+
 private:
     struct SqliteApi {
         using ExecFn        = int (*)(void*, const char*, void*, void*, char**);
@@ -229,6 +271,8 @@ private:
     std::array<uintptr_t, 7> result_offline_addrs_{};
     uintptr_t reload_score_rows_addr_ = 0;
     uintptr_t rebuild_score_objects_addr_ = 0;
+    uintptr_t game_result_create_addr_ = 0;
+    uintptr_t ref_retain_addr_ = 0;
     SqliteApi sqlite_{};
 
     bool inline_installed_ = false;
@@ -239,6 +283,11 @@ private:
     bool cloud_scores_hooked_ = false;
     bool cloud_clears_hooked_ = false;
     size_t result_builders_hooked_ = 0;
+    bool score_manager_get_score_hooked_ = false;
+    bool score_manager_get_clear_hooked_ = false;
+    bool score_manager_save_score_hooked_ = false;
+    bool score_manager_save_clear_hooked_ = false;
+    std::atomic<bool> native_isolated_scores_hooked_{false};
 
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
     bindings::BindingsHolder bindings_{};
@@ -258,7 +307,20 @@ private:
     bool force_not_saved_ = false;
     bool reflect_isolation_latched_ = false;
     std::string purge_queue_path_;
+    std::string st3_backup_dir_;
     std::set<std::string> pending_purges_;
+
+    struct CachedSyntheticScore {
+        IsolatedScoreEntry entry{};
+        void* native_result_ptr = nullptr;
+    };
+    std::unordered_map<std::string, IsolatedScoreEntry> isolated_scores_;
+    std::string pre_run_snapshot_song_id_;
+    std::unordered_map<int32_t, IsolatedScoreEntry> pre_run_score_snapshot_;
+    bool pre_run_snapshot_active_ = false;
+    mutable std::mutex synthetic_cache_mutex_;
+    std::unordered_map<std::string, CachedSyntheticScore> synthetic_game_results_;
+    std::vector<void*> retired_synthetic_results_;
 };
 
 } // namespace ark::runtime

@@ -249,7 +249,7 @@ static int lua_platform_extract_zip_secure(lua_State* L) {
     const auto& arg2 = lua_bind::caller_mod_id(L);
     const auto arg3 = luaL_checkstring(L, 1);
     const auto arg4 = luaL_checkstring(L, 2);
-    const auto value = extract_zip_secure_lua(arg1, arg2, arg3, arg4);
+    const auto value = extract_zip_secure_lua(arg1, arg2, arg3, arg4, L);
     lua_pushboolean(L, value.ok ? 1 : 0);
     if (!value.ok) {
         lua_pushlstring(L, value.error.data(), value.error.size());
@@ -693,7 +693,7 @@ static void idl_register_platform(ILuaBindingRegistrar& reg) {
         {"show_form", lua_platform_show_form, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "2.1", nullptr, false, LuaApiStability::Stable},
         {"pick_directory", lua_platform_pick_directory, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"pick_file", lua_platform_pick_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
-        {"extract_zip_secure", lua_platform_extract_zip_secure, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
+        {"extract_zip_secure", lua_platform_extract_zip_secure, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer|string, integer?", "0.5", "Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768).", false, LuaApiStability::Stable},
         {"sha256_file", lua_platform_sha256_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"store_commit", lua_platform_store_commit, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"copy_import_file", lua_platform_copy_import_file, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_path: string, dst_path: string) -> boolean, string?", "3.1", "Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write)", false, LuaApiStability::Stable},

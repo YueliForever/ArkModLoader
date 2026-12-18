@@ -58,10 +58,41 @@ public:
         if (auto* rs = deps().runtime_services_registry) {
             register_c_abi_ops(*rs);
         }
+        if (auto* iso = deps().sandbox_isolation; iso && history_service_) {
+            auto to_entry = [](const HistoryBestRecord& b) {
+                IsolatedScoreEntry e{};
+                e.song_id = b.song_id;
+                e.difficulty = b.difficulty;
+                e.score = b.best_score;
+                e.clear_lamp = static_cast<int32_t>(b.best_lamp);
+                e.max_pure = b.max_pure;
+                e.pure = b.pure;
+                e.far = b.far;
+                e.lost = b.lost;
+                e.updated_epoch = b.updated_epoch;
+                return e;
+            };
+            const auto all_bests = history_service_->list_bests();
+            std::vector<IsolatedScoreEntry> entries;
+            entries.reserve(all_bests.size());
+            for (const auto& b : all_bests) entries.push_back(to_entry(b));
+            iso->sync_isolated_custom_scores(entries);
+            history_service_->set_change_callback(
+                [iso, to_entry](const HistoryBestRecord* updated,
+                                std::string_view removed_song_id,
+                                int32_t removed_difficulty) {
+                    if (updated) {
+                        iso->upsert_isolated_custom_score(to_entry(*updated));
+                    } else if (!removed_song_id.empty()) {
+                        iso->remove_isolated_custom_score(removed_song_id, removed_difficulty);
+                    }
+                });
+        }
     }
 
     void shutdown() override {
         subs_.clear();
+        if (history_service_) history_service_->set_change_callback({});
         if (settings_registry_) settings_registry_->uninstall_inline_hooks();
     }
 

@@ -404,17 +404,39 @@ struct FmodAudioService::DetourSlots {
         }
     };
 
+    struct MixerResumeTag {
+        using Service = FmodAudioService;
+        static int invoke(FmodAudioService* svc, int (*fn)(void*), void* fmod_system) {
+            if (!fn) return 0;
+            if (!svc) return fn(fmod_system);
+            return svc->handle_mixer_resume_call(fmod_system, fn);
+        }
+    };
+
+    struct MixerResumeCTag {
+        using Service = FmodAudioService;
+        static int invoke(FmodAudioService* svc, int (*fn)(void*), void* fmod_system) {
+            if (!fn) return 0;
+            if (!svc) return fn(fmod_system);
+            return svc->handle_mixer_resume_call(fmod_system, fn);
+        }
+    };
+
     using LoadBgmPool = core::TrampolineSlotPool<LoadBgmTag, void(void*, const char*, int), 8>;
     using PlayBgmPool = core::TrampolineSlotPool<PlayBgmTag, void(void*, bool, int, int), 8>;
     using UnloadBgmPool = core::TrampolineSlotPool<UnloadBgmTag, void(void*, int), 8>;
     using PreloadSfxPool = core::TrampolineSlotPool<PreloadSfxTag, void*(void*, const char*), 8>;
     using ScheduleSfxPool = core::TrampolineSlotPool<ScheduleSfxTag, void(void*, const void*), 8>;
+    using MixerResumePool = core::TrampolineSlotPool<MixerResumeTag, int(void*), 8>;
+    using MixerResumeCPool = core::TrampolineSlotPool<MixerResumeCTag, int(void*), 8>;
 
     LoadBgmPool::Lease load_bgm_lease;
     PlayBgmPool::Lease play_bgm_lease;
     UnloadBgmPool::Lease unload_bgm_lease;
     PreloadSfxPool::Lease preload_sfx_lease;
     ScheduleSfxPool::Lease schedule_sfx_lease;
+    MixerResumePool::Lease mixer_resume_lease;
+    MixerResumeCPool::Lease mixer_resume_c_lease;
 };
 
 FmodAudioService::FmodAudioService(core::ILogger* logger, MainThreadDispatcher* main_thread,
@@ -467,6 +489,101 @@ void FmodAudioService::drain_on_main_thread() {
     if (auto* d = active_dispatcher()) {
         (void)d->drain();
     }
+    tick_mixer_resume_retry();
+}
+
+bool FmodAudioService::is_transient_mixer_resume_error(int fmod_result) noexcept {
+    // 28=FMOD_ERR_INTERNAL, 30=FMOD_ERR_INVALID_HANDLE,
+    // 48=FMOD_ERR_OUTPUT_CREATEBUFFER, 49=FMOD_ERR_OUTPUT_DRIVERCALL,
+    // 50=FMOD_ERR_OUTPUT_FORMAT, 51=FMOD_ERR_OUTPUT_INIT, 52=FMOD_ERR_OUTPUT_NODRIVERS
+    return fmod_result == 28 || fmod_result == 30 ||
+           (fmod_result >= 48 && fmod_result <= 52);
+}
+
+int FmodAudioService::handle_mixer_resume_call(void* fmod_system, int (*orig_fn)(void*)) {
+    if (!orig_fn) return 0;
+    const int rc = orig_fn(fmod_system);
+    if (rc == 0) {
+        if (has_pending_mixer_resume_.load(std::memory_order_acquire)) {
+            std::lock_guard lock(mixer_resume_mutex_);
+            pending_mixer_resume_system_ = nullptr;
+            pending_mixer_resume_fn_ = nullptr;
+            pending_mixer_resume_retries_ = 0;
+            next_mixer_resume_retry_ms_ = 0;
+            has_pending_mixer_resume_.store(false, std::memory_order_release);
+        }
+        return 0;
+    }
+    if (!is_transient_mixer_resume_error(rc)) {
+        return rc;
+    }
+    mixer_resume_swallowed_count_.fetch_add(1, std::memory_order_relaxed);
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    {
+        std::lock_guard lock(mixer_resume_mutex_);
+        pending_mixer_resume_system_ = fmod_system;
+        pending_mixer_resume_fn_ = orig_fn;
+        pending_mixer_resume_retries_ = 6; // Up to ~2.4s total recovery window (6 * 400ms)
+        next_mixer_resume_retry_ms_ = now_ms + 400;
+        has_pending_mixer_resume_.store(true, std::memory_order_release);
+    }
+    if (logger_) {
+        logger_->log(ARK_LOG_WARN, "FmodAudio",
+                     "Swallowed transient FMOD::System::mixerResume error (" + std::to_string(rc) +
+                         ", AudioFlinger/output restart) to prevent AudioProvider_error SIGABRT; scheduling delayed retry");
+    }
+    return 0; // FMOD_OK
+}
+
+void FmodAudioService::tick_mixer_resume_retry() {
+    if (!has_pending_mixer_resume_.load(std::memory_order_acquire)) return;
+    const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    void* sys = nullptr;
+    int (*fn)(void*) = nullptr;
+    int32_t retries_left = 0;
+    {
+        std::lock_guard lock(mixer_resume_mutex_);
+        if (!pending_mixer_resume_fn_ || pending_mixer_resume_retries_ <= 0) {
+            has_pending_mixer_resume_.store(false, std::memory_order_release);
+            return;
+        }
+        if (now_ms < next_mixer_resume_retry_ms_) return;
+        sys = pending_mixer_resume_system_;
+        fn = pending_mixer_resume_fn_;
+        retries_left = pending_mixer_resume_retries_;
+    }
+    const int rc = fn(sys);
+    std::lock_guard lock(mixer_resume_mutex_);
+    if (rc == 0) {
+        pending_mixer_resume_system_ = nullptr;
+        pending_mixer_resume_fn_ = nullptr;
+        pending_mixer_resume_retries_ = 0;
+        next_mixer_resume_retry_ms_ = 0;
+        has_pending_mixer_resume_.store(false, std::memory_order_release);
+        if (logger_) {
+            logger_->log(ARK_LOG_INFO, "FmodAudio",
+                         "Recovered FMOD mixerResume cleanly after transient AudioFlinger restart");
+        }
+        return;
+    }
+    if (!is_transient_mixer_resume_error(rc) || retries_left <= 1) {
+        pending_mixer_resume_system_ = nullptr;
+        pending_mixer_resume_fn_ = nullptr;
+        pending_mixer_resume_retries_ = 0;
+        next_mixer_resume_retry_ms_ = 0;
+        has_pending_mixer_resume_.store(false, std::memory_order_release);
+        if (logger_) {
+            logger_->log(ARK_LOG_WARN, "FmodAudio",
+                         "Stopped FMOD mixerResume delayed retry after final error=" + std::to_string(rc));
+        }
+        return;
+    }
+    pending_mixer_resume_retries_ = retries_left - 1;
+    next_mixer_resume_retry_ms_ = now_ms + 400;
 }
 
 bool FmodAudioService::resolve_from_loader(const SymbolLookupFn& lookup) {
@@ -499,6 +616,8 @@ bool FmodAudioService::resolve_from_loader(const SymbolLookupFn& lookup) {
     t.channel_get_delay = lookup_fn<decltype(t.channel_get_delay)>(lookup, "FMOD_Channel_GetDelay");
     t.channel_set_delay = lookup_fn<decltype(t.channel_set_delay)>(lookup, "FMOD_Channel_SetDelay");
     t.channel_stop = lookup_fn<decltype(t.channel_stop)>(lookup, "FMOD_Channel_Stop");
+    t.system_mixer_resume = lookup_fn<decltype(t.system_mixer_resume)>(lookup, "_ZN4FMOD6System11mixerResumeEv");
+    t.system_mixer_resume_c = lookup_fn<decltype(t.system_mixer_resume_c)>(lookup, "FMOD_System_MixerResume");
 
     api_ = t;
     if (logger_) {
@@ -617,7 +736,7 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
     ensure_symbols_resolved();
     if (!registry.is_inline_hooking_available()) return false;
     if (!provider_api_.load_bgm && !provider_api_.play_bgm && !provider_api_.unload_bgm &&
-        !provider_api_.preload_sfx_internal) {
+        !provider_api_.preload_sfx_internal && !api_.system_mixer_resume && !api_.system_mixer_resume_c) {
         return false;
     }
 
@@ -691,16 +810,43 @@ bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry
         }
     }
 
+    res = {};
+    if (!mixer_resume_hook_ && api_.system_mixer_resume) {
+        if (auto lease = DetourSlots::MixerResumePool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(api_.system_mixer_resume),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 200, &res, lease.next_slot_sink())) {
+            mixer_resume_hook_ = res.handle;
+            slots_->mixer_resume_lease = std::move(lease);
+        }
+    }
+    res = {};
+    if (!mixer_resume_c_hook_ && api_.system_mixer_resume_c &&
+        reinterpret_cast<uintptr_t>(api_.system_mixer_resume_c) !=
+            reinterpret_cast<uintptr_t>(api_.system_mixer_resume)) {
+        if (auto lease = DetourSlots::MixerResumeCPool::acquire(this);
+            lease && registry.hook_inline_verified("ark:fmod_audio",
+                                                   reinterpret_cast<uintptr_t>(api_.system_mixer_resume_c),
+                                                   /*is_rva=*/false, nullptr,
+                                                   lease.fn_ptr(), 200, &res, lease.next_slot_sink())) {
+            mixer_resume_c_hook_ = res.handle;
+            slots_->mixer_resume_c_lease = std::move(lease);
+        }
+    }
+
     if (logger_) {
-        logger_->log(provider_hooks_installed() ? ARK_LOG_INFO : ARK_LOG_WARN, "FmodAudio",
+        logger_->log((provider_hooks_installed() || mixer_resume_hook_installed()) ? ARK_LOG_INFO : ARK_LOG_WARN,
+                     "FmodAudio",
                      "Installed audio provider lifecycle hooks: loadBGM=" +
                          std::string(load_bgm_hook_ ? "1" : "0") +
                          " playBGM=" + (play_bgm_hook_ ? "1" : "0") +
                          " unloadBGM=" + (unload_bgm_hook_ ? "1" : "0") +
                          " preloadSFXInternal=" + (preload_sfx_internal_hook_ ? "1" : "0") +
-                         " scheduleSFX=" + (schedule_sfx_hook_ ? "1" : "0"));
+                         " scheduleSFX=" + (schedule_sfx_hook_ ? "1" : "0") +
+                         " mixerResumeGuard=" + (mixer_resume_hook_installed() ? "1" : "0"));
     }
-    return provider_hooks_installed();
+    return provider_hooks_installed() || mixer_resume_hook_installed();
 }
 
 bool FmodAudioService::install_essential_vfs_redirect_hooks(core::NativeHookRegistry& registry) {
@@ -755,12 +901,24 @@ void FmodAudioService::uninstall_provider_hooks() {
         if (unload_bgm_hook_) registry_->unhook(unload_bgm_hook_, "ark:fmod_audio");
         if (preload_sfx_internal_hook_) registry_->unhook(preload_sfx_internal_hook_, "ark:fmod_audio");
         if (schedule_sfx_hook_) registry_->unhook(schedule_sfx_hook_, "ark:fmod_audio");
+        if (mixer_resume_hook_) registry_->unhook(mixer_resume_hook_, "ark:fmod_audio");
+        if (mixer_resume_c_hook_) registry_->unhook(mixer_resume_c_hook_, "ark:fmod_audio");
     }
     load_bgm_hook_ = 0;
     play_bgm_hook_ = 0;
     unload_bgm_hook_ = 0;
     preload_sfx_internal_hook_ = 0;
     schedule_sfx_hook_ = 0;
+    mixer_resume_hook_ = 0;
+    mixer_resume_c_hook_ = 0;
+    {
+        std::lock_guard lock(mixer_resume_mutex_);
+        pending_mixer_resume_system_ = nullptr;
+        pending_mixer_resume_fn_ = nullptr;
+        pending_mixer_resume_retries_ = 0;
+        next_mixer_resume_retry_ms_ = 0;
+        has_pending_mixer_resume_.store(false, std::memory_order_release);
+    }
     bgm_override_rate_.store(0.0f, std::memory_order_release);
     clear_scheduled_sfx();
     registry_ = nullptr;
@@ -770,6 +928,8 @@ void FmodAudioService::uninstall_provider_hooks() {
         slots_->unload_bgm_lease.release();
         slots_->preload_sfx_lease.release();
         slots_->schedule_sfx_lease.release();
+        slots_->mixer_resume_lease.release();
+        slots_->mixer_resume_c_lease.release();
     }
 }
 

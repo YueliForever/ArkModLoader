@@ -96,17 +96,22 @@ local function merge_pb_row(r)
     end
 end
 
-function M.refresh_history()
+function M.refresh_history(checkpoint)
     cache.pb_by_key = {}
     cache.pb_loaded = true
     cache.pb_bulk_loaded = false
     if not ark or not ark.history then return end
 
     -- 1. Native Arcaea ScoreManager SQLite local scores (all vanilla + local_only custom scores)
+    local processed = 0
     if ark.history.list_native_bests then
         local ok_n, nrows = pcall(ark.history.list_native_bests)
         if ok_n and type(nrows) == "table" then
-            for _, r in ipairs(nrows) do merge_pb_row(r) end
+            for _, r in ipairs(nrows) do
+                processed = processed + 1
+                if checkpoint and processed % 256 == 0 then checkpoint() end
+                merge_pb_row(r)
+            end
         end
     end
 
@@ -121,7 +126,11 @@ function M.refresh_history()
         ok, rows = pcall(ark.history.recent_runs, 500)
     end
     if ok and type(rows) == "table" then
-        for _, r in ipairs(rows) do merge_pb_row(r) end
+        for _, r in ipairs(rows) do
+            processed = processed + 1
+            if checkpoint and processed % 256 == 0 then checkpoint() end
+            merge_pb_row(r)
+        end
     end
 end
 
@@ -193,7 +202,7 @@ function M.ensure_index(checkpoint)
 
     local raw_songs = (ark and ark.catalog and ark.catalog.list_songs and ark.catalog.list_songs()) or {}
     for i, s in ipairs(raw_songs) do
-        if checkpoint and i % 32 == 0 then checkpoint() end
+        if checkpoint and i % 48 == 0 then checkpoint() end
         local id = tostring(s.id or "")
         if id ~= "" then
             local title = utils.pick_localized(s.title_localized, id)
@@ -292,7 +301,9 @@ function M.ensure_index(checkpoint)
             local view = {
                 id = id,
                 title = title,
+                title_lower = utils.lower_ascii(title),
                 artist = artist,
+                artist_lower = utils.lower_ascii(artist),
                 bpm = tostring(s.bpm or ""),
                 bpm_base = tonumber(s.bpm_base) or 0,
                 pack_id = pack_id,
@@ -322,9 +333,10 @@ function M.ensure_index(checkpoint)
         end
     end
 
+    if checkpoint and #raw_songs >= 32 then checkpoint() end
     local raw_packs = (ark and ark.catalog and ark.catalog.list_packs and ark.catalog.list_packs()) or {}
     for i, p in ipairs(raw_packs) do
-        if checkpoint and i % 32 == 0 then checkpoint() end
+        if checkpoint and i % 48 == 0 then checkpoint() end
         local pid = tostring(p.id or "")
         if pid ~= "" then
             local is_custom = (p.is_custom == true) or (state.data.packs[pid] ~= nil)
@@ -370,6 +382,7 @@ function M.ensure_index(checkpoint)
         cache.pack_by_id["single"] = spv
     end
 
+    if checkpoint and #cache.packs >= 32 then checkpoint() end
     -- Honor user-dragged pack order first (synced to Vanilla PackSelect); otherwise custom packs first
     local order_rank = {}
     if type(state.data.pack_order) == "table" then
@@ -398,8 +411,8 @@ function M.ensure_index(checkpoint)
 end
 
 -- Return filtered pack list including synthetic quick-access virtual collections
-function M.query_packs(section_filter, include_hidden)
-    local idx = M.ensure_index()
+function M.query_packs(section_filter, include_hidden, checkpoint)
+    local idx = M.ensure_index(checkpoint)
     section_filter = section_filter or "all"
     if include_hidden == nil then include_hidden = state.settings.show_hidden_in_studio end
 
@@ -407,7 +420,8 @@ function M.query_packs(section_filter, include_hidden)
     local total_visible_songs = 0
     local custom_songs = 0
     local fav_songs = 0
-    for _, s in ipairs(idx.songs) do
+    for i, s in ipairs(idx.songs) do
+        if checkpoint and i % 256 == 0 then checkpoint() end
         local p = idx.pack_by_id[s.pack_id]
         -- Only count songs belonging to an existing visible (non-hidden) pack so the All Tracks
         -- total always equals the exact sum of songs in visible packs!
@@ -519,7 +533,7 @@ function M.query_songs(opts)
     table.sort(out, function(a, b)
         local va, vb
         if sort_key == "artist" then
-            va, vb = a.artist:lower(), b.artist:lower()
+            va, vb = a.artist_lower or a.artist:lower(), b.artist_lower or b.artist:lower()
         elseif sort_key == "bpm" then
             va, vb = a.bpm_base, b.bpm_base
         elseif sort_key == "rating" then
@@ -535,7 +549,7 @@ function M.query_songs(opts)
             va = pa and pa.score or -1
             vb = pb and pb.score or -1
         else
-            va, vb = a.title:lower(), b.title:lower()
+            va, vb = a.title_lower or a.title:lower(), b.title_lower or b.title:lower()
         end
         if va == vb then
             return a.id < b.id
@@ -575,11 +589,23 @@ function M.pick_best_diff(song, preferred)
 end
 
 -- =============================================================================
--- Fast Single-Pass AFF Chart Telemetry Analyzer (LRU Cached)
+-- Fast Single-Pass AFF Chart Telemetry Analyzer (LRU Cached, Chunked & Watchdog-Safe)
 -- =============================================================================
+local function fast_trim_ascii(s)
+    local a, z = 1, #s
+    while a <= z and s:byte(a) <= 32 do a = a + 1 end
+    while z >= a and s:byte(z) <= 32 do z = z - 1 end
+    if a > z then return "" end
+    if a == 1 and z == #s then return s end
+    return s:sub(a, z)
+end
+
 function M.analyze_aff_text(text)
     if type(text) ~= "string" or text == "" then return nil end
-    local offset = tonumber(text:match("AudioOffset%s*:%s*(%-?%d+)")) or 0
+    -- AudioOffset is always in the chart header; slice <= 512 bytes so bounded_pattern_call
+    -- never charges the full file length against the 500k Lua watchdog budget.
+    local header = (#text > 512) and text:sub(1, 512) or text
+    local offset = tonumber(header:match("AudioOffset%s*:%s*(%-?%d+)")) or 0
     local tap, hold, arc_solid, arctap, skyline = 0, 0, 0, 0, 0
     local timing_cnt, cam_cnt, sc_cnt = 0, 0, 0
     local bpm_min, bpm_max, bpm_main = nil, nil, nil
@@ -593,62 +619,79 @@ function M.analyze_aff_text(text)
         buckets[sec] = (buckets[sec] or 0) + (count or 1)
     end
 
+    -- Process in <= 4 KiB line-aligned chunks so gmatch never incurs O(#text) sandbox charges
+    -- even on massive multi-megabyte fanmade AFF charts.
+    local n = #text
+    local pos = 1
     local line_count = 0
-    for line in text:gmatch("[^\r\n]+") do
-        line_count = line_count + 1
-        if line_count % 128 == 0 and coroutine.isyieldable() then coroutine.yield() end
-        local trimmed = line:match("^%s*(.-)%s*$")
-        local c1 = trimmed:sub(1, 1)
-        if c1 == "(" then
-            -- Ground tap: (t, lane);
-            local t = tonumber(trimmed:match("^%((%d+)%s*,"))
-            if t then
-                tap = tap + 1
-                mark_t(t, 1)
+    while pos <= n do
+        local chunk_end = pos + 4095
+        if chunk_end < n then
+            while chunk_end < n and text:byte(chunk_end) ~= 10 do
+                chunk_end = chunk_end + 1
             end
-        elseif trimmed:sub(1, 4) == "hold" then
-            local t1, t2 = trimmed:match("^hold%((%d+)%s*,%s*(%d+)")
-            t1, t2 = tonumber(t1), tonumber(t2)
-            if t1 and t2 then
-                hold = hold + 1
-                mark_t(t1, 1)
-                if t2 > max_t then max_t = t2 end
-            end
-        elseif trimmed:sub(1, 3) == "arc" then
-            local t1, t2, rest = trimmed:match("^arc%((%d+)%s*,%s*(%d+)%s*,(.*)")
-            t1, t2 = tonumber(t1), tonumber(t2)
-            if t1 and t2 then
-                local is_void = rest and (rest:find(",true", 1, true) ~= nil)
-                if is_void then
-                    skyline = skyline + 1
-                else
-                    arc_solid = arc_solid + 1
-                    mark_t(t1, 1)
+        else
+            chunk_end = n
+        end
+        local chunk = text:sub(pos, chunk_end)
+        pos = chunk_end + 1
+
+        for line in chunk:gmatch("[^\r\n]+") do
+            line_count = line_count + 1
+            if line_count % 96 == 0 and coroutine.isyieldable() then coroutine.yield() end
+            local trimmed = fast_trim_ascii(line)
+            local c1 = trimmed:sub(1, 1)
+            if c1 == "(" then
+                -- Ground tap: (t, lane);
+                local t = tonumber(trimmed:match("^%((%d+)%s*,"))
+                if t then
+                    tap = tap + 1
+                    mark_t(t, 1)
                 end
-                if t2 > max_t then max_t = t2 end
-                if rest and rest:find("arctap(", 1, true) then
-                    for at in rest:gmatch("arctap%((%d+)%)") do
-                        arctap = arctap + 1
-                        mark_t(tonumber(at), 1)
+            elseif trimmed:sub(1, 4) == "hold" then
+                local t1, t2 = trimmed:match("^hold%((%d+)%s*,%s*(%d+)")
+                t1, t2 = tonumber(t1), tonumber(t2)
+                if t1 and t2 then
+                    hold = hold + 1
+                    mark_t(t1, 1)
+                    if t2 > max_t then max_t = t2 end
+                end
+            elseif trimmed:sub(1, 3) == "arc" then
+                local t1, t2, rest = trimmed:match("^arc%((%d+)%s*,%s*(%d+)%s*,(.*)")
+                t1, t2 = tonumber(t1), tonumber(t2)
+                if t1 and t2 then
+                    local is_void = rest and (rest:find(",true", 1, true) ~= nil)
+                    if is_void then
+                        skyline = skyline + 1
+                    else
+                        arc_solid = arc_solid + 1
+                        mark_t(t1, 1)
+                    end
+                    if t2 > max_t then max_t = t2 end
+                    if rest and rest:find("arctap(", 1, true) then
+                        for at in rest:gmatch("arctap%((%d+)%)") do
+                            arctap = arctap + 1
+                            mark_t(tonumber(at), 1)
+                        end
                     end
                 end
-            end
-        elseif trimmed:sub(1, 6) == "timing" and trimmed:sub(1, 11) ~= "timinggroup" then
-            local _, bpm_s = trimmed:match("^timing%((%-?%d+)%s*,%s*(%-?%d+%.?%d*)")
-            local bpm = tonumber(bpm_s)
-            if bpm then
-                timing_cnt = timing_cnt + 1
-                local abpm = math.abs(bpm)
-                if abpm > 0 then
-                    if not bpm_main then bpm_main = abpm end
-                    if not bpm_min or abpm < bpm_min then bpm_min = abpm end
-                    if not bpm_max or abpm > bpm_max then bpm_max = abpm end
+            elseif trimmed:sub(1, 6) == "timing" and trimmed:sub(1, 11) ~= "timinggroup" then
+                local _, bpm_s = trimmed:match("^timing%((%-?%d+)%s*,%s*(%-?%d+%.?%d*)")
+                local bpm = tonumber(bpm_s)
+                if bpm then
+                    timing_cnt = timing_cnt + 1
+                    local abpm = math.abs(bpm)
+                    if abpm > 0 then
+                        if not bpm_main then bpm_main = abpm end
+                        if not bpm_min or abpm < bpm_min then bpm_min = abpm end
+                        if not bpm_max or abpm > bpm_max then bpm_max = abpm end
+                    end
                 end
+            elseif trimmed:sub(1, 6) == "camera" then
+                cam_cnt = cam_cnt + 1
+            elseif trimmed:sub(1, 12) == "scenecontrol" then
+                sc_cnt = sc_cnt + 1
             end
-        elseif trimmed:sub(1, 6) == "camera" then
-            cam_cnt = cam_cnt + 1
-        elseif trimmed:sub(1, 12) == "scenecontrol" then
-            sc_cnt = sc_cnt + 1
         end
     end
 

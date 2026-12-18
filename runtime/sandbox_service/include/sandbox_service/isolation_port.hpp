@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,16 +16,34 @@
 namespace ark::runtime {
 
 /**
- * Two-Tier Score Isolation Policy for Custom Songs:
- *  - NotSaved  : All runs on protected custom songs latch NOT SAVED (no local SQLite save)
- *                and block online submission & cloud sync.
- *  - LocalOnly : Clean (unmodified) runs on custom songs retain local SQLite best scores & clear
- *                lamps on Song Select while strictly blocking online submission and stripping
- *                custom IDs from cloud sync exports.
+ * Three-Tier Score Isolation Policy for Custom Songs:
+ *  - NotSaved       : All runs on protected custom songs latch NOT SAVED (no local SQLite save)
+ *                     and block online submission & cloud sync.
+ *  - LocalOnly      : Clean (unmodified) runs on custom songs retain local SQLite best scores & clear
+ *                     lamps on Song Select while strictly blocking online submission and stripping
+ *                     custom IDs from cloud sync exports.
+ *  - IsolatedNative : Zero-pollution st3 mode (Route A2). Clean runs on custom songs NEVER write
+ *                     to native SQLite `st3` and NEVER insert into `ScoreManager::scores_vec` /
+ *                     `clears_vec`. Native Song Select & Result Scene read/compare scores from the
+ *                     in-memory view backed by `HistoryService` (`mod_data/offline_history.dat`).
+ *                     Falls back automatically to `NotSaved` if ScoreManager hooks are unavailable.
  */
 enum class CustomSongScorePolicy : uint8_t {
-    NotSaved  = 0,
-    LocalOnly = 1
+    NotSaved       = 0,
+    LocalOnly      = 1,
+    IsolatedNative = 2
+};
+
+struct IsolatedScoreEntry {
+    std::string song_id;
+    int32_t difficulty = 2;
+    int32_t score = 0;
+    int32_t clear_lamp = 0; // Matches ClearLamp: 0=None,1=TL,2=EC,3=NC,4=HC,5=FR,6=PM
+    int32_t max_pure = 0;
+    int32_t pure = 0;
+    int32_t far = 0;
+    int32_t lost = 0;
+    int64_t updated_epoch = 0;
 };
 
 struct CommunityIsolationPolicy {
@@ -44,6 +63,11 @@ struct IsolationRuntimeStatus {
     bool cloud_scores_hooked = false;
     bool cloud_clears_hooked = false;
     size_t result_builders_hooked = 0;
+    bool score_manager_get_score_hooked = false;
+    bool score_manager_get_clear_hooked = false;
+    bool score_manager_save_score_hooked = false;
+    bool score_manager_save_clear_hooked = false;
+    bool native_isolated_scores_hooked = false;
     bool sqlite_ready = false;
     size_t pending_purge_count = 0;
     CustomSongScorePolicy custom_song_policy = CustomSongScorePolicy::NotSaved;
@@ -119,6 +143,10 @@ public:
     [[nodiscard]] virtual std::vector<std::string> modification_reasons() const = 0;
 
     [[nodiscard]] virtual bool should_force_result_not_saved(std::string_view song_id = {}) const = 0;
+    [[nodiscard]] virtual bool is_gameplay_modified_not_saved(std::string_view song_id = {}) const {
+        (void)song_id;
+        return is_session_modified() || is_reflect_isolation_latched();
+    }
     [[nodiscard]] virtual bool should_block_online_submit(std::string_view song_id = {},
                                                           uintptr_t return_rva = 0) const = 0;
     [[nodiscard]] virtual bool should_block_http_score_upload(std::string_view target_url,
@@ -142,6 +170,35 @@ public:
     /* Read-only snapshot of native local best scores & clear types from ScoreManager SQLite DB */
     [[nodiscard]] virtual std::vector<NativeLocalScoreRecord> read_native_local_scores() const {
         return {};
+    }
+
+    /* Phase 2B (Route A2): Zero-pollution isolated custom-score memory cache & st3 migration helpers */
+    virtual void sync_isolated_custom_scores(const std::vector<IsolatedScoreEntry>& entries) {
+        (void)entries;
+    }
+    virtual void upsert_isolated_custom_score(const IsolatedScoreEntry& entry) {
+        (void)entry;
+    }
+    virtual void remove_isolated_custom_score(std::string_view song_id, int32_t difficulty) {
+        (void)song_id;
+        (void)difficulty;
+    }
+    [[nodiscard]] virtual std::optional<IsolatedScoreEntry> get_isolated_custom_score(
+        std::string_view song_id, int32_t difficulty) const {
+        (void)song_id;
+        (void)difficulty;
+        return std::nullopt;
+    }
+    [[nodiscard]] virtual size_t isolated_custom_score_count() const {
+        return 0;
+    }
+    [[nodiscard]] virtual std::vector<std::string> list_custom_st3_song_ids() const {
+        return {};
+    }
+    virtual bool backup_st3_database(std::string* out_backup_path, std::string* out_error = nullptr) const {
+        if (out_backup_path) out_backup_path->clear();
+        if (out_error) *out_error = "st3 backup unsupported";
+        return false;
     }
 
 private:

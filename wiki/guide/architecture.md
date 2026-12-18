@@ -2,7 +2,7 @@
 
 ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/audit_sdk_static.py` 对常见越层引用进行静态检查，尽量减少游戏偏移、底层 Hook、运行时服务与脚本引擎之间的耦合。
 
-> 注：本项目处于 `3.2.0-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已提供初步可用性（完成核心架构、原生离线 WebView 子系统、静态 FMOD 音频引擎、AOT 静态虚表桥、免越狱 IPA 注入打包流程与 vPhone iOS 27.0.1 联调验证）。
+> 注：本项目处于 `3.2.1-beta` 测试阶段，以下文档描述的是当前仓库的实现结构；Android `arm64-v8a` 为主力测试平台，iOS `arm64` 已提供初步可用性（完成核心架构、原生离线 WebView 子系统、静态 FMOD 音频引擎、AOT 静态虚表桥、免越狱 IPA 注入打包流程与 vPhone iOS 27.0.1 联调验证）。
 
 ## 一、四层单向依赖结构
 
@@ -10,7 +10,7 @@ ArkModLoader 在代码组织上划分为四层单向依赖，并通过 `tools/au
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  生态层：用户 Lua/Wasm Mod · 内置 ark.mod_manager v1.2.1 · 8 个 C-ABI 扩展 │
 ├─────────────────────────────────────────────────────────────────────────┤
-│  双端 SDK 层：ark_lua_projection (49 NS / 846 API) │ C-ABI v2.2 + ark_sdk_cpp │
+│  双端 SDK 层：ark_lua_projection (49 NS / 850 API) │ C-ABI v2.2 + ark_sdk_cpp │
 │              LuaScriptHost + ark_stdlib + WAMR 解释器│ (仅依赖 sdk/c_api/)      │
 ├─────────────────────────────────────────────────────────────────────────┤
 │  运行时宿主层 (runtime/)：RuntimeHost · ModuleRegistry (DAG) · TypedEventBus │

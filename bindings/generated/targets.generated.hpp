@@ -641,6 +641,11 @@ struct OnlineIsolationSignatures {
     static constexpr core::VerifiedEntry kCloudClears{"ScorePolicy::cloud_clears"};
     static constexpr core::VerifiedEntry kReloadScoreRows{"ScorePolicy::reload_score_rows"};
     static constexpr core::VerifiedEntry kRebuildScoreObjects{"ScorePolicy::rebuild_score_objects"};
+    static constexpr core::VerifiedEntry kScoreManagerGetScore{"ScoreManager::getScore"};
+    static constexpr core::VerifiedEntry kScoreManagerGetClearType{"ScoreManager::getClearType"};
+    static constexpr core::VerifiedEntry kScoreManagerSaveScore{"ScoreManager::saveScore"};
+    static constexpr core::VerifiedEntry kScoreManagerSaveClearType{"ScoreManager::saveClearType"};
+    static constexpr core::VerifiedEntry kGameResultCreate{"GameResult::create"};
     static constexpr core::VerifiedEntry kNormalSubmit{"ScorePolicy::normal_submit"};
     static constexpr core::VerifiedEntry kNormalOffline{"ScorePolicy::normal_offline"};
     static constexpr core::VerifiedEntry kParallelSubmit{"ScorePolicy::parallel_submit"};

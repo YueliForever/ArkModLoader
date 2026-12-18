@@ -188,7 +188,7 @@ std::optional<std::string> normalize_live_song_json(std::string_view raw_json,
     }
     ensure_string(song, "purchase", "");
     ensure_string(song, "bg", "");
-    ensure_int(song, "side", 0, 0, 3);
+    ensure_int(song, "side", 0, 0, 7);
     ensure_int(song, "audioPreview", 0, 0, INT32_MAX);
     ensure_int(song, "audioPreviewEnd", 0, 0, INT32_MAX);
     ensure_int(song, "date", 0, 0, INT64_MAX);

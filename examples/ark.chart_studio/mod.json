@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "ark.chart_studio",
   "name": "星曜曲库 (Chart Studio)",
-  "version": "1.3.1",
+  "version": "1.5.0",
   "author": "ArkModLoader",
   "description": "现代化音游风格自制谱与曲包管理器（离线 WebView 双层选包/选曲舞台，支持浅色/暗色双主题与中英双语切换）：官方曲包原生隐藏、高兼容多层/多包智能导入与残缺 songlist 自动修复、全属性实时编辑与资产热替换、全拓展自动探测与优雅降级。",
   "loader_api": "^1.2.0",
@@ -94,14 +94,23 @@
       "default": true,
       "order": 50
     },
+    "import_unknown_files": {
+      "type": "bool",
+      "title": "导入文件夹内未知文件",
+      "description": "默认开启：导入曲目时一并复制目录内所有额外文件与子目录（如特殊天键音频、视频、脚本、附加图片等），防止未知资源缺失",
+      "category": "pack",
+      "default": true,
+      "order": 55
+    },
     "score_policy": {
       "type": "enum",
       "title": "自制曲成绩策略",
-      "description": "控制自制谱离线成绩保存方式（严格隔离官方服）",
+      "description": "控制自制谱离线成绩保存方式：3.2.1+ 默认零污染原生读取（不写 st3），3.2.0 自动降级为仅本地（始终严格隔离官方服）",
       "category": "general",
       "options": [
-        "仅本地",
-        "不保存"
+        "零污染原生(3.2.1+)/自动",
+        "不保存",
+        "仅本地(写st3)"
       ],
       "default": 0,
       "order": 60

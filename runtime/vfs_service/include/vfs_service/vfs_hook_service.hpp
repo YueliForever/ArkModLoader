@@ -62,6 +62,8 @@ public:
     [[nodiscard]] std::optional<std::string> read_effective_string(std::string_view asset_path) const override;
 
     [[nodiscard]] std::optional<std::string> resolve_host_path(std::string_view asset_path) const override;
+    [[nodiscard]] bool is_file_exist(std::string_view asset_path) const;
+    [[nodiscard]] bool has_native_file_utils() const noexcept;
     [[nodiscard]] std::optional<std::string> resolve_mod_private_asset(
         std::string_view mod_id, std::string_view rel_path) const;
 

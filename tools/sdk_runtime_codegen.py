@@ -690,9 +690,12 @@ def _emit_kernel_arg(
                 push_stmts.extend(ln.replace("(L,", "(vm_,") for ln in rec_lines)
             elif isinstance(p_push, list) and p_push[0] == "wrap_node":
                 w_var = f"{p_name}_h_"
+                owner_expr = "nullptr"
+                if len(p_push) >= 4:
+                    owner_expr = f"(host->service<{p_push[2]}>() ? host->service<{p_push[2]}>()->{p_push[3]}() : nullptr)"
                 pre_stmts.append(
                     f"const ArkNodeHandle {w_var} = ({p_name} && host->service<{p_push[1]}>()) "
-                    f"? host->service<{p_push[1]}>()->wrap_borrowed_node({p_name}, nullptr) : 0;"
+                    f"? host->service<{p_push[1]}>()->wrap_borrowed_node({p_name}, {owner_expr}) : 0;"
                 )
                 push_stmts.append(f"lua_pushinteger(vm_, static_cast<lua_Integer>({w_var}));")
             else:

@@ -812,6 +812,10 @@
       "rva": "0xfe0384",
       "bytes": "00 a0 0b d1 96 48 0c 14 3f 23 03 d5 fd 7b bd a9"
     },
+    "GameResult::create": {
+      "rva": "0x1502300",
+      "bytes": "ff 83 04 d1 e8 5b 00 fd fd 7b 0c a9 fc 6f 0d a9"
+    },
     "GameScene::GameScene": {
       "rva": "0xfdfc84",
       "bytes": "fd 7b bb a9 fa 67 01 a9 f8 5f 02 a9 f6 57 03 a9"
@@ -1019,6 +1023,22 @@
     "ResultPanel::build_normal": {
       "rva": "0x1489fa8",
       "bytes": "e9 23 b9 6d fd 7b 01 a9 fc 6f 02 a9 fa 67 03 a9"
+    },
+    "ScoreManager::getClearType": {
+      "rva": "0x955930",
+      "bytes": "ff 83 02 d1 fd 7b 04 a9 fc 6f 05 a9 fa 67 06 a9"
+    },
+    "ScoreManager::getScore": {
+      "rva": "0x1163af0",
+      "bytes": "ff 43 02 d1 fd 7b 03 a9 fc 6f 04 a9 fa 67 05 a9"
+    },
+    "ScoreManager::saveClearType": {
+      "rva": "0x111e5b0",
+      "bytes": "fd 7b ba a9 fc 6f 01 a9 fa 67 02 a9 f8 5f 03 a9"
+    },
+    "ScoreManager::saveScore": {
+      "rva": "0x181e5d0",
+      "bytes": "fd 7b ba a9 fc 6f 01 a9 fa 67 02 a9 f8 5f 03 a9"
     },
     "ScorePolicy::beyond_offline": {
       "rva": "0x10f254c",
@@ -1548,6 +1568,10 @@
     "ResultPanel::build_alt3": "inline",
     "ResultPanel::build_alt4": "inline",
     "ResultPanel::build_normal": "inline",
+    "ScoreManager::getClearType": "inline",
+    "ScoreManager::getScore": "inline",
+    "ScoreManager::saveClearType": "inline",
+    "ScoreManager::saveScore": "inline",
     "ScorePolicy::beyond_submit": "inline",
     "ScorePolicy::breached_submit": "inline",
     "ScorePolicy::cloud_clears": "inline",

@@ -66,9 +66,12 @@ public:
     void collect_garbage();
 
     /* Watchdog hook control (caller holds mutex()) */
-    void arm_watchdog_locked(bool debug_active);
+    static constexpr int kFrameWatchdogBudget = 500000;
+    static constexpr int kInteractiveWatchdogBudget = 2000000;
+    void arm_watchdog_locked(bool debug_active, int instruction_budget = kFrameWatchdogBudget);
     [[nodiscard]] bool consume_watchdog_budget(int step) noexcept;
     [[nodiscard]] bool watchdog_tripped() const noexcept { return watchdog_tripped_; }
+    [[nodiscard]] int watchdog_remaining() const noexcept { return watchdog_remaining_; }
 
     /* Allocator / memory limits */
     void set_memory_limit_bytes(size_t max_bytes) noexcept;

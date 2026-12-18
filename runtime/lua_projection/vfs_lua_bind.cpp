@@ -130,6 +130,39 @@ int lua_vfs_read_song_text(lua_State* L) {
     return lua_bind::read_text_asset(L, path, 2 * 1024 * 1024, /*allow_empty=*/false);
 }
 
+int lua_vfs_exists(lua_State* L) {
+    const auto raw_path = arg_sv(L, 1);
+    auto* host = get_host(L);
+    auto* vfs = host ? host->service<core::VirtualFileSystem>() : nullptr;
+    if (!vfs || raw_path.empty()) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const auto canon = core::VirtualFileSystem::normalize_virtual_path(raw_path);
+    if (!canon) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    if (vfs->describe_asset(*canon, false).exists) {
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    auto* vfs_hook = host->service<VfsHookService>();
+    if (vfs_hook) {
+        if (vfs_hook->is_file_exist(*canon)) {
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        if (vfs_hook->has_native_file_utils()) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+    }
+    // Fallback to host/APK lister when VfsHookService native FileUtils is not hooked (e.g., host unit tests).
+    lua_pushboolean(L, vfs->describe_asset(*canon, true).exists ? 1 : 0);
+    return 1;
+}
+
 int lua_vfs_describe_asset(lua_State* L) {
     const auto raw_path = arg_sv(L, 1);
     auto* host = get_host(L);
@@ -137,17 +170,27 @@ int lua_vfs_describe_asset(lua_State* L) {
     if (!vfs) return failed(L, "VFS service unavailable");
     if (raw_path.empty()) return failed(L, "virtual_path is required");
 
-    auto desc = vfs->describe_asset(raw_path, true);
+    // Check VFS layers first without triggering O(N) APK directory listing; probe native
+    // FileUtils (O(1)) before falling back to apk_asset_lister_ on non-hooked hosts.
+    auto desc = vfs->describe_asset(raw_path, false);
     if (desc.virtual_path.empty()) return failed(L, "Invalid virtual asset path");
 
-    // If not overridden by VFS, consult VfsHookService for base/APK host resolution if available.
     if (!desc.exists) {
-        if (auto* vfs_hook = host->service<VfsHookService>()) {
+        auto* vfs_hook = host->service<VfsHookService>();
+        bool native_ready = false;
+        if (vfs_hook) {
+            native_ready = vfs_hook->has_native_file_utils();
             if (auto base_hp = vfs_hook->resolve_host_path(desc.virtual_path)) {
                 desc.exists = true;
                 desc.source = core::VfsAssetSource::ApkOrBase;
                 desc.host_path = std::move(*base_hp);
+            } else if (vfs_hook->is_file_exist(desc.virtual_path)) {
+                desc.exists = true;
+                desc.source = core::VfsAssetSource::ApkOrBase;
             }
+        }
+        if (!desc.exists && !native_ready) {
+            desc = vfs->describe_asset(raw_path, true);
         }
     }
 

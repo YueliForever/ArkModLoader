@@ -65,6 +65,7 @@ public:
                 deps().ui_bridge, deps().catalog, ctx.logger);
             song_select_service_->bind_hook_arbitration(deps().hook_arbitration);
             song_select_service_->bind_parser_extensions(deps().parser_extension);
+            song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);
             song_select_service_->bind_gameplay(gameplay_ctx_);
             song_select_service_->set_retry_launcher(

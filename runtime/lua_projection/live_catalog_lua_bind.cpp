@@ -119,13 +119,56 @@ std::vector<std::string> opt_string_list_field(lua_State* L, int idx, const char
 
 std::optional<CustomSongScorePolicy> parse_custom_score_policy(std::string_view sv) noexcept {
     if (sv == "local_only") return CustomSongScorePolicy::LocalOnly;
+    if (sv == "isolated_native") return CustomSongScorePolicy::IsolatedNative;
     return sv == "not_saved" ? std::optional{CustomSongScorePolicy::NotSaved} : std::nullopt;
 }
 const char* custom_score_policy_name(CustomSongScorePolicy pol) noexcept {
-    return pol == CustomSongScorePolicy::LocalOnly ? "local_only" : "not_saved";
+    if (pol == CustomSongScorePolicy::LocalOnly) return "local_only";
+    if (pol == CustomSongScorePolicy::IsolatedNative) return "isolated_native";
+    return "not_saved";
 }
 
 } // namespace
+
+int lua_catalog_get_score_isolation_status(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* iso = host ? host->service<ISandboxIsolationPort>() : nullptr;
+    lua_createtable(L, 0, 8);
+    if (!iso) {
+        lua_pushstring(L, "not_saved");
+        lua_setfield(L, -2, "policy");
+        lua_pushboolean(L, 0);
+        lua_setfield(L, -2, "native_isolated_scores_hooked");
+        lua_pushinteger(L, 0);
+        lua_setfield(L, -2, "isolated_score_count");
+        lua_pushboolean(L, 0);
+        lua_setfield(L, -2, "sqlite_ready");
+        lua_pushinteger(L, 0);
+        lua_setfield(L, -2, "custom_st3_song_count");
+        return 1;
+    }
+    const auto st = iso->runtime_status();
+    const auto custom_st3 = iso->list_custom_st3_song_ids();
+    lua_pushstring(L, custom_score_policy_name(st.custom_song_policy));
+    lua_setfield(L, -2, "policy");
+    lua_pushboolean(L, st.native_isolated_scores_hooked ? 1 : 0);
+    lua_setfield(L, -2, "native_isolated_scores_hooked");
+    lua_pushboolean(L, st.score_manager_get_score_hooked ? 1 : 0);
+    lua_setfield(L, -2, "get_score_hooked");
+    lua_pushboolean(L, st.score_manager_get_clear_hooked ? 1 : 0);
+    lua_setfield(L, -2, "get_clear_hooked");
+    lua_pushboolean(L, st.score_manager_save_score_hooked ? 1 : 0);
+    lua_setfield(L, -2, "save_score_hooked");
+    lua_pushboolean(L, st.score_manager_save_clear_hooked ? 1 : 0);
+    lua_setfield(L, -2, "save_clear_hooked");
+    lua_pushinteger(L, static_cast<lua_Integer>(iso->isolated_custom_score_count()));
+    lua_setfield(L, -2, "isolated_score_count");
+    lua_pushboolean(L, st.sqlite_ready ? 1 : 0);
+    lua_setfield(L, -2, "sqlite_ready");
+    lua_pushinteger(L, static_cast<lua_Integer>(custom_st3.size()));
+    lua_setfield(L, -2, "custom_st3_song_count");
+    return 1;
+}
 
 std::optional<std::string> read_record_json_lua(ICatalogPort& catalog, LuaScriptHost* host,
                                                 std::string_view kind, std::string_view id) {

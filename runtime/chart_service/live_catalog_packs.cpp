@@ -37,7 +37,7 @@ void LiveCatalogService::notify_catalog_changed(const CatalogInvalidation& inv) 
 
 namespace {
 
-constexpr size_t kMaxSessionPacks = 128;
+constexpr size_t kMaxSessionPacks = 512;
 
 bool valid_pack_position(const LivePackSpec& spec, std::string* out_error) {
     if (spec.pack_id != spec.after_pack_id && spec.pack_id != spec.before_pack_id) return true;

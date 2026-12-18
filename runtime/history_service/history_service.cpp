@@ -136,6 +136,84 @@ ClearLamp parse_history_clear_lamp(std::string_view name) noexcept {
     return HistoryService::parse_clear_lamp(name);
 }
 
+void HistoryService::set_change_callback(ChangeCallback cb) {
+    std::lock_guard lock(mutex_);
+    change_cb_ = std::move(cb);
+}
+
+bool HistoryService::merge_best_record(const HistoryBestRecord& rec) {
+    size_t merged = 0;
+    return merge_best_records_batch({rec}, &merged) && merged > 0;
+}
+
+bool HistoryService::merge_best_records_batch(const std::vector<HistoryBestRecord>& recs, size_t* out_merged) {
+    if (out_merged) *out_merged = 0;
+    if (recs.empty()) return true;
+    std::vector<HistoryBestRecord> changed;
+    ChangeCallback cb;
+    {
+        std::lock_guard lock(mutex_);
+        cb = change_cb_;
+        for (const auto& rec : recs) {
+            if (rec.song_id.empty() || rec.difficulty < 0 || rec.difficulty > 4) continue;
+            const std::string key = make_key(rec.song_id, rec.difficulty);
+            auto& cur = bests_[key];
+            bool updated = false;
+            if (cur.song_id.empty()) {
+                cur.song_id = rec.song_id;
+                cur.difficulty = rec.difficulty;
+                cur.best_score = rec.best_score;
+                cur.best_lamp = rec.best_lamp;
+                cur.best_grade = !rec.best_grade.empty() ? rec.best_grade : compute_grade(rec.best_score);
+                cur.max_pure = rec.max_pure;
+                cur.pure = rec.pure;
+                cur.far = rec.far;
+                cur.lost = rec.lost;
+                cur.max_combo = rec.max_combo;
+                cur.play_count = std::max<uint32_t>(1u, rec.play_count);
+                cur.clear_count = (static_cast<int32_t>(rec.best_lamp) >= static_cast<int32_t>(ClearLamp::EasyClear))
+                                      ? std::max<uint32_t>(1u, rec.clear_count)
+                                      : rec.clear_count;
+                cur.updated_epoch = rec.updated_epoch > 0 ? rec.updated_epoch : current_epoch_seconds();
+                updated = true;
+            } else {
+                if (rec.best_score > cur.best_score) {
+                    cur.best_score = rec.best_score;
+                    cur.best_grade = !rec.best_grade.empty() ? rec.best_grade : compute_grade(rec.best_score);
+                    cur.max_pure = rec.max_pure;
+                    cur.pure = rec.pure;
+                    cur.far = rec.far;
+                    cur.lost = rec.lost;
+                    cur.max_combo = std::max(cur.max_combo, rec.max_combo);
+                    if (rec.updated_epoch > cur.updated_epoch) cur.updated_epoch = rec.updated_epoch;
+                    updated = true;
+                }
+                if (static_cast<int32_t>(rec.best_lamp) > static_cast<int32_t>(cur.best_lamp)) {
+                    cur.best_lamp = rec.best_lamp;
+                    if (static_cast<int32_t>(rec.best_lamp) >= static_cast<int32_t>(ClearLamp::EasyClear) &&
+                        cur.clear_count == 0) {
+                        cur.clear_count = 1;
+                    }
+                    updated = true;
+                }
+            }
+            if (updated) {
+                changed.push_back(cur);
+            }
+        }
+    }
+    if (out_merged) *out_merged = changed.size();
+    if (!changed.empty()) {
+        if (!storage_path_.empty()) (void)save();
+        if (cb) {
+            for (const auto& item : changed) {
+                cb(&item, {}, 0);
+            }
+        }
+    }
+    return true;
+}
+
 CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t gauge_type) {
     if (run.grade.empty() || run.grade == "D") {
         run.grade = compute_grade(run.score);
@@ -147,9 +225,12 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
         run.timestamp = current_epoch_seconds();
     }
 
+    std::optional<HistoryBestRecord> updated_best;
+    ChangeCallback cb;
     {
         std::lock_guard lock(mutex_);
-        if (!run.song_id.empty()) {
+        cb = change_cb_;
+        if (!run.song_id.empty() && !run.skip_best_update) {
             const std::string key = make_key(run.song_id, run.difficulty);
             auto& best = bests_[key];
             if (best.song_id.empty()) {
@@ -175,6 +256,7 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
                 best.best_lamp = run.clear_lamp;
             }
             best.updated_epoch = run.timestamp;
+            updated_best = best;
         }
 
         last_run_ = run;
@@ -184,8 +266,11 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
         }
     }
 
-    if (!storage_path_.empty()) {
+    if (!storage_path_.empty() && updated_best.has_value()) {
         (void)save();
+    }
+    if (cb && updated_best.has_value()) {
+        cb(&*updated_best, {}, 0);
     }
     return run;
 }
@@ -232,12 +317,17 @@ std::optional<CompletedRunRecord> HistoryService::last_completed_run() const {
 
 bool HistoryService::clear_chart_record(std::string_view song_id, int32_t difficulty) {
     bool erased = false;
+    ChangeCallback cb;
     {
         std::lock_guard lock(mutex_);
+        cb = change_cb_;
         erased = bests_.erase(make_key(song_id, difficulty)) > 0;
     }
     if (erased && !storage_path_.empty()) {
         (void)save();
+    }
+    if (erased && cb) {
+        cb(nullptr, song_id, difficulty);
     }
     return erased;
 }

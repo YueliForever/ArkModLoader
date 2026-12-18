@@ -231,6 +231,9 @@ void CatalogService::upsert_live_record(CatalogRecordKind kind,
 void CatalogService::remove_live_record(CatalogRecordKind kind, std::string_view id) {
     if (id.empty()) return;
     std::lock_guard lock(mutex_);
+    if (kind == CatalogRecordKind::Song) {
+        live_bg_overrides_.erase(std::string(id));
+    }
     auto& list = kind == CatalogRecordKind::Song ? live_songs_ : live_packs_;
     const size_t removed = std::erase_if(list, [&](const LiveOverlayRecord& r) { return r.id == id; });
     if (removed == 0) return;
@@ -243,6 +246,7 @@ void CatalogService::remove_live_record(CatalogRecordKind kind, std::string_view
 
 void CatalogService::clear_live_records() {
     std::lock_guard lock(mutex_);
+    live_bg_overrides_.clear();
     if (live_packs_.empty() && live_songs_.empty()) return;
     live_packs_.clear();
     live_songs_.clear();
@@ -251,6 +255,21 @@ void CatalogService::clear_live_records() {
     } else {
         ++catalog_revision_;
     }
+}
+
+void CatalogService::set_live_bg_override(std::string_view song_id,
+                                          std::string_view base_bg_key,
+                                          std::unordered_map<int32_t, std::string> diff_bg_keys) {
+    if (song_id.empty()) return;
+    std::lock_guard lock(mutex_);
+    if (base_bg_key.empty() && diff_bg_keys.empty()) {
+        live_bg_overrides_.erase(std::string(song_id));
+        return;
+    }
+    live_bg_overrides_[std::string(song_id)] = LiveBgOverride{
+        std::string(base_bg_key),
+        std::move(diff_bg_keys),
+    };
 }
 
 uint64_t CatalogService::catalog_revision() const {
@@ -564,7 +583,21 @@ std::optional<std::string> CatalogService::resolve_bg_path(
     if (!song) return std::nullopt;
 
     std::string bg_id;
-    if (rating_class >= 0) {
+    {
+        std::lock_guard lock(mutex_);
+        if (auto it = live_bg_overrides_.find(std::string(song_id)); it != live_bg_overrides_.end()) {
+            if (rating_class >= 0) {
+                if (auto dit = it->second.diff_bg_keys.find(rating_class);
+                    dit != it->second.diff_bg_keys.end() && !dit->second.empty()) {
+                    bg_id = dit->second;
+                }
+            }
+            if (bg_id.empty() && !it->second.base_bg_key.empty()) {
+                bg_id = it->second.base_bg_key;
+            }
+        }
+    }
+    if (bg_id.empty() && rating_class >= 0) {
         for (const auto& d : song->difficulties) {
             if (d.rating_class == rating_class) {
                 if (opts.prefer_inverse && !d.bg_inverse.empty()) {

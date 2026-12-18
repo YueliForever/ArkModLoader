@@ -10,7 +10,7 @@ Notice: This project is collaboratively built by Gemini 4 Neon, GPT-6.2 Sol/Astr
 There may be inaccurate descriptions, bugs, unused code, or AI hallucinations — contributions and improvements are welcome!
 
 [![Status](https://img.shields.io/badge/status-beta-3b82f6.svg)](#safety-guidelines--disclaimer)
-[![Version](https://img.shields.io/badge/version-3.2.0--beta-6366f1.svg)](#version--platform-support)
+[![Version](https://img.shields.io/badge/version-3.2.1--beta-6366f1.svg)](#version--platform-support)
 [![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20iOS%20arm64%20(Beta)-3b82f6.svg)](#version--platform-support)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%20C11-00599C.svg)](#build--verification)
 [![Lua](https://img.shields.io/badge/Lua-5.4.7-2C2D72.svg)](#4-dual-sdk--sandbox-runtime-sdk--runtimescript_host--runtimewasm_host)
@@ -47,7 +47,7 @@ There may be inaccurate descriptions, bugs, unused code, or AI hallucinations �
 
 ## Safety Guidelines & Disclaimer
 
-> Current development version: **`3.2.0-beta`** (Native Offline WebView UI subsystem + Android `arm64-v8a` primary + initial practical **iOS `arm64`** usability). See the compatibility matrix below for platform coverage and verification status.
+> Current development version: **`3.2.1-beta`** (Native Offline WebView UI subsystem + Android `arm64-v8a` primary + initial practical **iOS `arm64`** usability). See the compatibility matrix below for platform coverage and verification status.
 
 1. This project is strictly intended for technical research, offline custom gameplay experimentation, and educational use, and has **no official affiliation with lowiro**.
 2. This project **does not provide** any bypass for official paid packs, partners, stories, stamina, or DRM / IAP verification, and by design blocks gameplay modifications (chart edits, speed changes, custom songs, etc.) from submitting scores to official servers (`*.lowiro.com`).
@@ -134,7 +134,7 @@ flowchart TB
     end
 
     subgraph DualSDK["Dual SDK & Projection (IDL: sdk/idl/*.yaml · 30 Domains)"]
-        LuaProj["ark_lua_projection<br/>49 Namespaces / 846 Lua APIs"]
+        LuaProj["ark_lua_projection<br/>49 Namespaces / 850 Lua APIs"]
         ScriptHost["LuaScriptHost (Lua 5.4.7) + WasmHostService (WAMR 2.4.6)<br/>Isolated _ENV · Read-only Proxies · Instruction Fuel · 0 RWX"]
         CAbi["C-ABI v2.2 (sdk/c_api/) + ark_sdk_cpp<br/>31 Interface Tables (528 C Functions)"]
     end
@@ -189,7 +189,7 @@ flowchart TB
 
 ### 4. Dual SDK & Sandbox Runtime (`sdk/` + `runtime/script_host/` + `runtime/wasm_host/`)
 
-- **Single-Source IDL (`sdk/idl/*.yaml`)**: 30 domains defining **49 Lua namespaces / 846 functions / 17 root constants**, Wasm Host Imports, **C-ABI v2.2 (31 tables / 528 C functions / 21 enums, incl. `ArkWebViewAPI` v1.0, `ArkPlatformBridgeAPI` v1.5, `ArkDiagnosticsAPI` v1.1, and `ArkRuntimeServicesAPI` v1.8)**, and **23 domain events**. Run `python tools/sdk_idl.py` to regenerate all artifacts.
+- **Single-Source IDL (`sdk/idl/*.yaml`)**: 30 domains defining **49 Lua namespaces / 850 functions / 17 root constants**, Wasm Host Imports, **C-ABI v2.2 (31 tables / 528 C functions / 21 enums, incl. `ArkWebViewAPI` v1.0, `ArkPlatformBridgeAPI` v1.5, `ArkDiagnosticsAPI` v1.1, and `ArkRuntimeServicesAPI` v1.8)**, and **23 domain events**. Run `python tools/sdk_idl.py` to regenerate all artifacts.
 - **Lua 5.4.7 & WAMR 2.4.6**: Pure ANSI C Lua 5.4.7 (isolated VM per mod, sandboxed `require()`, read-only `ark.*` proxies & 9 embedded `ark_stdlib` modules, 500K instruction watchdog) paired with pure-interpreter WAMR 2.4.6 (0 JIT/AOT/RWX, 2M fuel cap, 16 MiB per-mod / 64 MiB process linear memory cap).
 
 ### 5. First-Party Extensions & Built-in Mod Manager (`extensions/` + `mods_builtin/`)
@@ -215,7 +215,7 @@ flowchart TB
 | [`examples/ark.custom_importer`](examples/ark.custom_importer/) | `ark.custom_importer` | **Custom Chart Importer** | System file/folder picker & dropzone chart import into the offline `custom` pack with live hot-registration, custom pack cover support, and optional favorite-to-delete |
 | [`examples/ark.theme.gemini_hakimi`](examples/ark.theme.gemini_hakimi/) | `ark.theme.gemini_hakimi` | **Gemini · Starry Theme** | Full visual theme + dynamic Live-Art partner (breathing/blinking/gyro parallax), FMOD tap voice lines with `0.0–3.0` gain slider, real-time song/difficulty commentary, `.csb`/pause hooks, and modal-aware overlays |
 | [`examples/ark.wasm_visualizer`](examples/ark.wasm_visualizer/) | `ark.wasm_visualizer` | **Wasm Batch Vertex Visualizer** | Freestanding C++20 WebAssembly example submitting 1,020 vertices/frame via `ark_wasm_draw_replace_triangles` with `ark build/pack/dev` hot-swap |
-| [`examples/ark.chart_studio`](examples/ark.chart_studio/) | `ark.chart_studio` | **Chart Studio (`v1.3.0`)** | Pure offline WebView 2-level rhythm-game custom chart & pack studio (Light/Twilight themes, ZH/EN toggle, custom section tabs & drag-to-reorder synced to Vanilla, Arcaea 7.3 `INS` & multi-side/lock support, cross-track missing-difficulty switching, adjustable crystal SFX + FMOD preview scrubber, smart import confirmation, hot asset patching, and compact landscape / Dynamic Island responsive layout) |
+| [`examples/ark.chart_studio`](examples/ark.chart_studio/) | `ark.chart_studio` | **Chart Studio (`v1.5.0`)** | Pure offline WebView 2-level rhythm-game custom chart & pack studio (Light/Twilight themes, ZH/EN toggle, custom section tabs & drag-to-reorder synced to Vanilla, Arcaea 7.3 `INS` & multi-side/lock support, cross-track missing-difficulty switching, adjustable crystal SFX + FMOD preview scrubber, smart import confirmation, hot asset patching, and compact landscape / Dynamic Island responsive layout) |
 | [`examples/ark.webview_demo`](examples/ark.webview_demo/) | `ark.webview_demo` | **WebView UI Demo** | Offline native WebView showcase covering modal dialogs (`ark.webview.open`), async JSON-RPC (`window.arkWeb`), built-in WebView settings (`ark.webview.open_settings`), and transparent hybrid scenes (`ark.webview.open_scene`) |
 
 ---
@@ -229,7 +229,7 @@ ArkModLoader/
 ├── runtime/               # 37 build targets (3-tier domain_tier, incl. webview_service), module.yaml topology, Lua 5.4 / WAMR 2.4.6 host, ark_stdlib & projection
 ├── extensions/            # 8 standalone C-ABI first-party extensions (live_art / world / partners / story / modes / replay / diagnostics / updater)
 ├── mods_builtin/          # Built-in Mod Manager (ark.mod_manager v1.2.1, default CocosUI with opt-in WebView modern UI, i18n, scoped CJK font)
-├── examples/              # 9 reference mods (incl. Chart Studio v1.3.0, ark.webview_demo & ark.wasm_visualizer)
+├── examples/              # 9 reference mods (incl. Chart Studio v1.5.0, ark.webview_demo & ark.wasm_visualizer)
 ├── platforms/             # Platform adapters (Android JNI/HAL/WebView/0400 DCL/HTTP/Bootstrap; iOS Mach-O/W^X/WKWebView/CS_DEBUGGED/UIKit/NSURLSession)
 ├── sdk/                   # Dual SDK: idl/*.yaml (30 domains), c_api/*.h (C-ABI v2.2, 31 tables), cpp/ark_sdk.hpp, wasm/ Guest SDK, lua_meta/ark.meta.lua
 ├── schemas/               # 5 JSON Schema (Draft 2020-12) contracts
@@ -239,7 +239,7 @@ ArkModLoader/
 ├── docs/                  # Engineering docs, generated API reference, WebView & Wasm guides, ADRs, SOPs & archive/
 ├── wiki/                  # Chinese VitePress Web Wiki (architecture guides + IDL-synced API reference)
 ├── cmake/                 # Generated runtime module CMake topology & iOS cross-compilation toolchain
-├── CMakeLists.txt         # Top-level CMake configuration (current version: 3.2.0-beta)
+├── CMakeLists.txt         # Top-level CMake configuration (current version: 3.2.1-beta)
 └── CMakePresets.json      # Windows MSVC / Linux Clang / Android arm64 / iOS arm64 (native & cross) presets
 ```
 
@@ -345,7 +345,7 @@ python tools/patcher/ark_patcher.py patch-ipa `
   --loader build/ios-arm64-cross/libarkloader.dylib `
   --app-name AMLoader `
   --app-icon tools/patcher/portable/ui/icon.png `
-  --out build/Arcaea-7.3.1-AMLoader-3.2.0-beta-unsigned.ipa
+  --out build/Arcaea-7.3.1-AMLoader-3.2.1-beta-unsigned.ipa
 ```
 
 > **Signing & Installation**: Sign/install the unsigned `.ipa` with **TrollStore** (recommended), **AltStore / SideStore**, **Sideloadly**, **Feather / ESign**, or Xcode `codesign` (add `--strip-plugins` if using a free Apple ID with the 3-extension limit). Manage `mods/`, `profiles/`, and `logs/arkloader.log` via the iOS Files app under *On My iPhone → AMLoader → ArkModLoader*.

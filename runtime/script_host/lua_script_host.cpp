@@ -335,8 +335,8 @@ bool LuaScriptHost::is_scene_handle_alive(std::string_view role, ArkNodeHandle b
  * Watchdog, DAP Debugger & Sandboxed REPL
  * -------------------------------------------------------------------------- */
 
-void LuaScriptHost::reset_watchdog() {
-    vm().arm_watchdog_locked(debug_.has_active_hooks_locked());
+void LuaScriptHost::reset_watchdog(int instruction_budget) {
+    vm().arm_watchdog_locked(debug_.has_active_hooks_locked(), instruction_budget);
 }
 
 void LuaScriptHost::handle_debug_line_hook(lua_State* L, void* lua_debug_ptr) {
@@ -609,7 +609,7 @@ bool LuaScriptHost::execute_script(std::string_view mod_id,
         lua_pop(L, 1);
     }
 
-    reset_watchdog();
+    reset_watchdog_interactive();
     if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
         exec.mark_error();
         std::string err = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Lua runtime error";

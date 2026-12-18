@@ -19,7 +19,7 @@ namespace ark::runtime {
 namespace {
 
 int kHostRegistryKey = 0;
-constexpr int kMaxInstructionsPerCall = 500000;
+constexpr int kMaxInstructionsPerCall = LuaVmCore::kFrameWatchdogBudget;
 constexpr int kWatchdogStep = 2000;
 constexpr char kWatchdogError[] = "ArkModLoader watchdog: script exceeded instruction budget";
 
@@ -83,6 +83,52 @@ int query_gc(lua_State* L) {
     const int extra = lua_gc(L, LUA_GCCOUNTB);
     lua_pushnumber(L, static_cast<lua_Number>(kib) + static_cast<lua_Number>(extra) / 1024);
     return 1;
+}
+
+int bounded_find_call(lua_State* L) {
+    size_t input_size = 0;
+    size_t pattern_size = 0;
+    const char* input = luaL_checklstring(L, 1, &input_size);
+    const char* pattern = luaL_checklstring(L, 2, &pattern_size);
+
+    lua_Integer init = luaL_optinteger(L, 3, 1);
+    if (init < 0) init += static_cast<lua_Integer>(input_size) + 1;
+    if (init < 1) init = 1;
+    const size_t start_off =
+        (static_cast<size_t>(init) > input_size + 1u) ? input_size : static_cast<size_t>(init - 1);
+    const size_t remaining = (start_off <= input_size) ? (input_size - start_off) : 0u;
+    const bool plain = lua_gettop(L) >= 4 && lua_toboolean(L, 4) != 0;
+
+    if (plain) {
+        size_t scanned = remaining;
+        if (pattern_size == 0) {
+            scanned = 0;
+        } else if (remaining >= pattern_size) {
+            const std::string_view hay(input + start_off, remaining);
+            const std::string_view needle(pattern, pattern_size);
+            const size_t pos = hay.find(needle);
+            scanned = (pos != std::string_view::npos) ? (pos + pattern_size) : remaining;
+        }
+        const size_t work = std::min<size_t>(kMaxInstructionsPerCall, 16u + scanned / 64u);
+        if (!vm_for(L).consume_watchdog_budget(static_cast<int>(work))) {
+            return luaL_error(L, "%s", kWatchdogError);
+        }
+        return forward_checked(L);
+    }
+
+    const auto work_factors = std::string_view(pattern, pattern_size);
+    size_t complexity = 0;
+    for (const char c : work_factors) {
+        if (c == '*' || c == '+' || c == '-' || c == '?') ++complexity;
+    }
+    if (complexity > 32 || (complexity != 0 && remaining > 4'000'000 / complexity)) {
+        return luaL_error(L, "pattern exceeds sandbox complexity limit");
+    }
+    const size_t work = (complexity == 0)
+        ? std::min<size_t>(kMaxInstructionsPerCall, 16u + remaining / 32u + pattern_size)
+        : std::min<size_t>(kMaxInstructionsPerCall, 64u + (remaining / 16u + pattern_size) * (1u + complexity));
+    if (!vm_for(L).consume_watchdog_budget(static_cast<int>(work))) return luaL_error(L, "%s", kWatchdogError);
+    return forward_checked(L);
 }
 
 int bounded_pattern_call(lua_State* L) {
@@ -258,7 +304,8 @@ lua_State* LuaVmCore::open_vm_locked(LuaScriptHost* host_ptr,
         lua_pop(L, 1);
 
         lua_getglobal(L, LUA_STRLIBNAME);
-        for (const char* name : {"find", "match", "gsub", "gmatch"}) wrap_field(L, name, &bounded_pattern_call);
+        wrap_field(L, "find", &bounded_find_call);
+        for (const char* name : {"match", "gsub", "gmatch"}) wrap_field(L, name, &bounded_pattern_call);
         lua_pop(L, 1);
 
         if (luaL_newmetatable(L, lua_bind::kModIdentityMetaName)) {
@@ -344,10 +391,10 @@ void LuaVmCore::collect_garbage() {
     }
 }
 
-void LuaVmCore::arm_watchdog_locked(bool debug_active) {
+void LuaVmCore::arm_watchdog_locked(bool debug_active, int instruction_budget) {
     if (!L_) return;
     if (exec_stack_.size() > 1) return;
-    watchdog_remaining_ = kMaxInstructionsPerCall;
+    watchdog_remaining_ = instruction_budget > 0 ? instruction_budget : kFrameWatchdogBudget;
     watchdog_tripped_ = false;
     const int mask = debug_active ? LUA_MASKLINE | LUA_MASKCOUNT : LUA_MASKCOUNT;
     lua_sethook(L_, &lua_debug_and_watchdog_hook, mask, kWatchdogStep);

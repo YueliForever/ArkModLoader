@@ -53,7 +53,7 @@ namespace detail {
 inline constexpr std::array<std::string_view, 1> kCAbiBridgeProvidesPorts = {"IRuntimeServicesRegistryPort"};
 inline constexpr std::array<std::string_view, 2> kCAbiBridgeCoreFacets = {"mod_bus", "code_patch"};
 inline constexpr std::array<std::string_view, 8> kIsolationRequiredBindings = {"symbol:ScorePolicy::cloud_clears", "symbol:ScorePolicy::cloud_scores", "symbol:ScorePolicy::normal_offline", "symbol:ScorePolicy::normal_submit", "symbol:ScorePolicy::online_eligible", "symbol:ScorePolicy::rebuild_score_objects", "symbol:ScorePolicy::reload_score_rows", "symbol:cocos2d::network::HttpClient::send"};
-inline constexpr std::array<std::string_view, 3> kIsolationDeclaredCapabilities = {"cloud_sync_filter", "custom_sqlite_purge", "not_saved_builders"};
+inline constexpr std::array<std::string_view, 4> kIsolationDeclaredCapabilities = {"cloud_sync_filter", "custom_sqlite_purge", "native_isolated_scores", "not_saved_builders"};
 inline constexpr std::array<std::string_view, 1> kIsolationProvidesPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kIsolationCoreFacets = {"hook"};
 inline constexpr std::array<std::string_view, 1> kAnomalyDeps = {"isolation"};
@@ -69,9 +69,11 @@ inline constexpr std::array<std::string_view, 7> kNotePipelineRequiredBindings =
 inline constexpr std::array<std::string_view, 1> kNotePipelineDeclaredCapabilities = {"note_render_transforms"};
 inline constexpr std::array<std::string_view, 1> kNotePipelineProvidesPorts = {"INotePipelinePort"};
 inline constexpr std::array<std::string_view, 2> kNotePipelineCoreFacets = {"hook", "rtti"};
+inline constexpr std::array<std::string_view, 1> kStorageDeps = {"isolation"};
+inline constexpr std::array<std::string_view, 1> kStoragePrivateDeps = {"isolation"};
 inline constexpr std::array<std::string_view, 2> kStorageRequiredBindings = {"symbol:SettingsLayerTabContent::create", "symbol:SettingsLayerV2TextToggle::create"};
 inline constexpr std::array<std::string_view, 3> kStorageProvidesPorts = {"IHistoryPort", "IModStoragePort", "ISettingsPort"};
-inline constexpr std::array<std::string_view, 1> kStorageOptionalPorts = {"IRuntimeServicesRegistryPort"};
+inline constexpr std::array<std::string_view, 2> kStorageOptionalPorts = {"IRuntimeServicesRegistryPort", "ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 1> kStorageCoreFacets = {"hook"};
 inline constexpr std::array<std::string_view, 3> kNetDeps = {"isolation", "registry", "storage"};
 inline constexpr std::array<std::string_view, 3> kNetPrivateDeps = {"isolation", "registry", "storage"};
@@ -212,14 +214,14 @@ inline constexpr std::array<std::string_view, 1> kInputPipelineDeclaredCapabilit
 inline constexpr std::array<std::string_view, 1> kInputPipelineRequiresPorts = {"ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 3> kInputPipelineOptionalPorts = {"IChartPipelinePort", "IGameplayPort", "ITouchRouterPort"};
 inline constexpr std::array<std::string_view, 2> kInputPipelineCoreFacets = {"hook", "mod_bus"};
-inline constexpr std::array<std::string_view, 7> kSongSelectDeps = {"catalog", "gameplay", "registry", "scene_lifecycle", "storage", "telemetry", "ui_bridge"};
+inline constexpr std::array<std::string_view, 8> kSongSelectDeps = {"catalog", "gameplay", "isolation", "registry", "scene_lifecycle", "storage", "telemetry", "ui_bridge"};
 inline constexpr std::array<std::string_view, 2> kSongSelectPublicDeps = {"catalog", "storage"};
-inline constexpr std::array<std::string_view, 5> kSongSelectPrivateDeps = {"gameplay", "registry", "scene_lifecycle", "telemetry", "ui_bridge"};
+inline constexpr std::array<std::string_view, 6> kSongSelectPrivateDeps = {"gameplay", "isolation", "registry", "scene_lifecycle", "telemetry", "ui_bridge"};
 inline constexpr std::array<std::string_view, 5> kSongSelectRequiredBindings = {"rtti:PackListLayer", "rtti:SelectedSongLayer", "rtti:SongListLayer", "rtti:SongSelectScene", "symbol:SongDatabase::getSongById"};
 inline constexpr std::array<std::string_view, 1> kSongSelectDeclaredCapabilities = {"song_select"};
 inline constexpr std::array<std::string_view, 2> kSongSelectProvidesPorts = {"IGameplayLaunchSourcePort", "ISongSelectPort"};
 inline constexpr std::array<std::string_view, 4> kSongSelectRequiresPorts = {"ICatalogPort", "IHistoryPort", "IHookArbitrationPort", "IUiBridgePort"};
-inline constexpr std::array<std::string_view, 2> kSongSelectOptionalPorts = {"IGameplayPort", "IParserExtensionPort"};
+inline constexpr std::array<std::string_view, 3> kSongSelectOptionalPorts = {"IGameplayPort", "IParserExtensionPort", "ISandboxIsolationPort"};
 inline constexpr std::array<std::string_view, 2> kSongSelectCoreFacets = {"hook", "rtti"};
 inline constexpr std::array<std::string_view, 6> kI18nThemeDeps = {"audio", "gameplay", "scene_lifecycle", "song_select", "ui_bridge", "vfs"};
 inline constexpr std::array<std::string_view, 1> kI18nThemePublicDeps = {"ui_bridge"};
@@ -344,9 +346,9 @@ inline constexpr ModuleManifest kStorage = {
     /* kind */ ModuleKind::Kernel,
     /* group */ "",
     /* required_in_safe_mode */ true,
-    /* depends_on */ std::span<const std::string_view>{},
+    /* depends_on */ std::span<const std::string_view>{detail::kStorageDeps},
     /* public_depends */ std::span<const std::string_view>{},
-    /* private_depends */ std::span<const std::string_view>{},
+    /* private_depends */ std::span<const std::string_view>{detail::kStoragePrivateDeps},
     /* order_depends */ std::span<const std::string_view>{},
     /* required_binding_keys */ std::span<const std::string_view>{detail::kStorageRequiredBindings},
     /* declared_capabilities */ std::span<const std::string_view>{},

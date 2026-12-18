@@ -1,7 +1,9 @@
 -- =============================================================================
 -- importer/scanner.lua — Multi-level nested directory & archive structure
 -- analyzer. Automatically discovers packlist, shared/per-song songlists,
--- multi-song folders, nested wrappers, covers, charts, audio, jackets & BGs.
+-- multi-song folders, nested wrappers, covers, charts, audio, jackets, BGs
+-- (real-time package BG check + <songlist.bg> / bg / background matching),
+-- dl_<id> folders, deleted-song filtering, and full-folder unknown files.
 -- =============================================================================
 
 local utils = require("core.utils")
@@ -10,7 +12,9 @@ local repair = require("importer.songlist_repair")
 local M = {}
 
 local MAX_DEPTH = 8
-local MAX_DIRS = 512
+local MAX_DIRS = 2048
+local MAX_ASSET_SUBDIR_DEPTH = 4
+local MAX_SONG_EXTRA_FILES = 512
 
 local IGNORED_NAMES = {
     ["__MACOSX"] = true,
@@ -20,7 +24,7 @@ local IGNORED_NAMES = {
     [".ark_manifest.sha256"] = true,
 }
 
-local IMG_EXT = { jpg = true, jpeg = true, png = true }
+local IMG_EXT = { jpg = true, jpeg = true, png = true, webp = true }
 local ARCHIVE_EXT = { zip = true, arcpkg = true }
 
 local DIFF_ALIAS = {
@@ -46,7 +50,45 @@ local function is_songlist_name(low)
     return low == "songlist" or low == "songlist.json" or low == "slst" or low == "songinfo.json"
 end
 
--- Classify files inside a single directory into structured Arcaea song assets
+-- Build single-shot lookup set of available game package BGs using 3.2.0-beta APIs only
+-- (calls ark.vfs.list_assets ONCE per import scan — zero O(N) per-song describe_asset JNI calls!).
+function M.build_available_bg_set()
+    local set = {}
+    local count = 0
+    if not (ark and ark.vfs and ark.vfs.list_assets) then
+        return set, false
+    end
+    local function absorb(list)
+        if type(list) ~= "table" then return end
+        for _, p in ipairs(list) do
+            if type(p) == "string" and p ~= "" then
+                local low = utils.lower_ascii(p)
+                local stem = low:match("^img/bg/1080/(.+)%.[^%.]+$")
+                    or low:match("^img/bg/720/(.+)%.[^%.]+$")
+                    or low:match("^img/bg/(.+)%.[^%.]+$")
+                if stem and stem ~= "" and not stem:find("/", 1, true) then
+                    if not set[stem] then
+                        set[stem] = true
+                        count = count + 1
+                    end
+                end
+            end
+        end
+    end
+    local ok1, list1 = pcall(ark.vfs.list_assets, "img/bg", { recursive = true, limit = 4096 })
+    if ok1 then absorb(list1) end
+    if count == 0 then
+        local ok2, list2 = pcall(ark.vfs.list_assets, "img/bg/1080", { recursive = false, limit = 4096 })
+        if ok2 then absorb(list2) end
+        local ok3, list3 = pcall(ark.vfs.list_assets, "img/bg", { recursive = false, limit = 4096 })
+        if ok3 then absorb(list3) end
+    end
+    return set, (count > 0)
+end
+
+-- Classify files inside a single directory into structured Arcaea song assets.
+-- Note: `other_imgs` is preserved alongside `base_jacket` (jacket fallback from `other_imgs`
+-- is deferred until AFTER songlist.bg matching so a custom `<bg_name>.jpg` is NEVER misread as jacket!).
 local function classify_song_dir(dir_path, file_names)
     local aff_files = {}
     local extra_affs = {}
@@ -63,7 +105,9 @@ local function classify_song_dir(dir_path, file_names)
     local bg_file = nil
     local bg_files = {}
     local other_imgs = {}
+    local all_img_files = {}
     local songlist_name = nil
+    local canonical_used = {}
 
     table.sort(file_names)
     for _, name in ipairs(file_names) do
@@ -75,16 +119,18 @@ local function classify_song_dir(dir_path, file_names)
             if not songlist_name or low == "songlist" or low == "songlist.json" then
                 songlist_name = name
             end
+            canonical_used[name] = true
         elseif ext == "aff" then
             local rc = DIFF_ALIAS[stem]
             if rc ~= nil and not aff_files[rc] then
                 aff_files[rc] = name
+                canonical_used[name] = true
             else
-                -- Check suffix like song_ftr.aff or chart_2.aff
                 local tail = stem:match("_([a-z0-9]+)$")
                 local rc2 = tail and DIFF_ALIAS[tail]
                 if rc2 ~= nil and not aff_files[rc2] then
                     aff_files[rc2] = name
+                    canonical_used[name] = true
                 else
                     extra_affs[#extra_affs + 1] = name
                 end
@@ -92,10 +138,13 @@ local function classify_song_dir(dir_path, file_names)
         elseif ext == "ogg" then
             if stem == "base" then
                 base_audio = name
+                canonical_used[name] = true
             elseif stem == "preview" or stem:find("preview", 1, true) then
                 preview_audio = name
+                canonical_used[name] = true
             elseif DIFF_ALIAS[stem] ~= nil then
                 audio_files[DIFF_ALIAS[stem]] = name
+                canonical_used[name] = true
             else
                 other_oggs[#other_oggs + 1] = name
             end
@@ -103,28 +152,37 @@ local function classify_song_dir(dir_path, file_names)
             wav_files[#wav_files + 1] = name
         elseif low == "specialscene.json" or low == "specialscene" then
             specialscene_file = name
+            canonical_used[name] = true
         elseif IMG_EXT[ext] then
+            all_img_files[#all_img_files + 1] = name
             if stem == "base" or stem == "1080_base" or stem == "jacket" or stem == "cover" then
                 if not base_jacket or stem == "base" or stem == "1080_base" then
                     base_jacket = name
                 end
+                canonical_used[name] = true
             elseif stem == "base_256" or stem == "1080_base_256" then
                 small_jacket = name
+                canonical_used[name] = true
             elseif stem:match("^[0-4]_256$") then
                 small_jacket_files[tonumber(stem:sub(1, 1))] = name
+                canonical_used[name] = true
             elseif stem:match("^1080_[0-4]_256$") then
                 small_jacket_files[tonumber(stem:sub(6, 6))] = name
+                canonical_used[name] = true
             elseif stem:match("^[0-4]$") then
                 jacket_files[tonumber(stem)] = name
+                canonical_used[name] = true
             elseif stem:match("^1080_[0-4]$") then
                 jacket_files[tonumber(stem:sub(6, 6))] = name
+                canonical_used[name] = true
             elseif stem == "bg" or stem == "background" or stem:find("bg", 1, true) == 1 or stem:find("_bg", 1, true) then
                 local brc = stem:match("bg_([0-4])$")
                 if brc then
                     bg_files[tonumber(brc)] = name
-                elseif not bg_file then
+                elseif not bg_file or stem == "bg" or stem == "background" then
                     bg_file = name
                 end
+                canonical_used[name] = true
             else
                 other_imgs[#other_imgs + 1] = name
             end
@@ -137,6 +195,7 @@ local function classify_song_dir(dir_path, file_names)
         for _, rc in ipairs(fallback_order) do
             if not aff_files[rc] then
                 aff_files[rc] = fname
+                canonical_used[fname] = true
                 break
             end
         end
@@ -152,9 +211,7 @@ local function classify_song_dir(dir_path, file_names)
     end
     if not base_audio and #other_oggs > 0 then
         base_audio = other_oggs[1]
-    end
-    if not base_jacket and #other_imgs > 0 then
-        base_jacket = other_imgs[1]
+        canonical_used[base_audio] = true
     end
 
     local sfx_files = {}
@@ -170,6 +227,15 @@ local function classify_song_dir(dir_path, file_names)
     local aff_count = 0
     for rc = 0, 4 do
         if aff_files[rc] then aff_count = aff_count + 1 end
+    end
+
+    local all_rel_files = {}
+    local unknown_files = {}
+    for _, name in ipairs(file_names) do
+        all_rel_files[#all_rel_files + 1] = name
+        if not canonical_used[name] then
+            unknown_files[#unknown_files + 1] = name
+        end
     end
 
     return {
@@ -189,24 +255,216 @@ local function classify_song_dir(dir_path, file_names)
         small_jacket_files = small_jacket_files,
         bg_file = bg_file,
         bg_files = bg_files,
+        other_imgs = other_imgs,
+        all_img_files = all_img_files,
+        all_rel_files = all_rel_files,
+        unknown_files = unknown_files,
     }
 end
 
+-- Check if a subdirectory contains its own .aff/songlist/packlist (making it a child song/pack dir)
+-- or is purely an asset subfolder (e.g. sfx/, storyboard/, extra/) belonging to its parent song!
+local function collect_song_asset_subdirs(song_dir, subdirs, reader)
+    local child_song_dirs = {}
+    local extra_rel_files = {}
+    local function walk_asset_sub(rel_prefix, full_dir, depth)
+        if depth > MAX_ASSET_SUBDIR_DEPTH or #extra_rel_files >= MAX_SONG_EXTRA_FILES then return end
+        local entries = reader.list_entries(full_dir)
+        if type(entries) ~= "table" then return end
+        local names = {}
+        for nm in pairs(entries) do
+            if not is_ignored(nm) then names[#names + 1] = nm end
+        end
+        table.sort(names)
+        for _, nm in ipairs(names) do
+            if #extra_rel_files >= MAX_SONG_EXTRA_FILES then return end
+            local kind = entries[nm]
+            local rel = rel_prefix .. "/" .. nm
+            if kind == "file" then
+                extra_rel_files[#extra_rel_files + 1] = rel
+            elseif kind == "directory" then
+                walk_asset_sub(rel, utils.join_path(full_dir, nm), depth + 1)
+            end
+        end
+    end
+
+    for _, sub in ipairs(subdirs) do
+        local sub_full = utils.join_path(song_dir, sub)
+        local sub_entries = reader.list_entries(sub_full)
+        local looks_like_song_or_pack = false
+        if type(sub_entries) == "table" then
+            for nm, kind in pairs(sub_entries) do
+                if kind == "file" and not is_ignored(nm) then
+                    local low = utils.lower_ascii(nm)
+                    local ext = utils.ext_lower(low)
+                    if ext == "aff" or is_songlist_name(low) or is_packlist_name(low) or ARCHIVE_EXT[ext] then
+                        looks_like_song_or_pack = true
+                        break
+                    end
+                end
+            end
+        end
+        if looks_like_song_or_pack then
+            child_song_dirs[#child_song_dirs + 1] = sub
+        else
+            walk_asset_sub(sub, sub_full, 1)
+        end
+    end
+    return child_song_dirs, extra_rel_files
+end
+
+-- Match local BG files against songlist.bg / difficulties[rc].bg AFTER pairing metadata,
+-- then finalize jacket fallback from remaining non-BG images so custom BGs NEVER turn into jackets!
+local function resolve_song_bg_and_jacket(sdir, raw_meta, available_bg_set, bg_probe_available)
+    if type(sdir) ~= "table" then return end
+    local other_imgs = sdir.other_imgs or {}
+    local bg_claimed = {}
+
+    local function find_image_by_stem(target_bg)
+        if type(target_bg) ~= "string" or target_bg == "" then return nil end
+        local want = utils.lower_ascii(utils.strip_ext(target_bg))
+        if want == "" then return nil end
+        -- Search other_imgs first, then all_img_files (skipping explicit jacket names base/0..4)
+        for _, fname in ipairs(other_imgs) do
+            local st = utils.lower_ascii(utils.strip_ext(fname))
+            if st == want or st == ("1080_" .. want) then
+                return fname
+            end
+        end
+        for _, fname in ipairs(sdir.all_img_files or {}) do
+            local st = utils.lower_ascii(utils.strip_ext(fname))
+            if st == want or st == ("1080_" .. want) then
+                if st ~= "base" and st ~= "1080_base" and not st:match("^[0-4]$") then
+                    return fname
+                end
+            end
+        end
+        return nil
+    end
+
+    local function in_package(bg_name)
+        if type(bg_name) ~= "string" or bg_name == "" then return false end
+        local low = utils.lower_ascii(bg_name)
+        if available_bg_set and available_bg_set[low] ~= nil then
+            return available_bg_set[low] == true
+        end
+        -- Feature-gated 3.2.1+ O(1) VFS exists fast probe (disabled automatically on 3.2.0-beta).
+        if ark and ark.vfs and type(ark.vfs.exists) == "function" then
+            local found = false
+            for _, cand in ipairs({
+                "img/bg/1080/" .. low .. ".jpg",
+                "img/bg/1080/" .. low .. ".png",
+                "img/bg/" .. low .. ".jpg",
+                "img/bg/" .. low .. ".png",
+            }) do
+                local ok_e, ex = pcall(ark.vfs.exists, cand)
+                if ok_e and ex == true then
+                    found = true
+                    break
+                end
+            end
+            if available_bg_set then available_bg_set[low] = found end
+            if found then return true end
+        end
+        if not bg_probe_available then
+            if low == "base_light" or low == "base_conflict" or low == "single_light"
+                or low == "single_conflict" or low == "single2_light" or low == "single2_conflict" then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- 1. Main song.bg matching when absent from package
+    local meta_bg = (type(raw_meta) == "table" and type(raw_meta.bg) == "string") and utils.trim(raw_meta.bg) or ""
+    if meta_bg ~= "" and not in_package(meta_bg) then
+        local exact_img = find_image_by_stem(meta_bg)
+        if exact_img then
+            sdir.bg_file = exact_img
+            sdir.bg_auto_matched_missing = true
+            bg_claimed[exact_img] = true
+        elseif sdir.bg_file and sdir.bg_file ~= "" then
+            sdir.bg_auto_matched_missing = true
+            bg_claimed[sdir.bg_file] = true
+        end
+    elseif meta_bg == "" and sdir.bg_file and sdir.bg_file ~= "" then
+        sdir.bg_auto_matched_missing = true
+        bg_claimed[sdir.bg_file] = true
+    elseif meta_bg ~= "" and in_package(meta_bg) then
+        -- Native package BG exists: mark if a generic bg.* was discovered so repair can decide cleanly
+        if sdir.bg_file and sdir.bg_file ~= "" then
+            sdir.bg_auto_matched_missing = true
+        end
+    end
+
+    -- 2. Per-difficulty difficulties[rc].bg matching
+    if type(raw_meta) == "table" and type(raw_meta.difficulties) == "table" then
+        sdir.bg_files = sdir.bg_files or {}
+        for _, d in ipairs(raw_meta.difficulties) do
+            if type(d) == "table" and type(d.bg) == "string" and d.bg ~= "" then
+                local rc = tonumber(d.ratingClass ~= nil and d.ratingClass or d.rating_class)
+                if rc and rc >= 0 and rc <= 4 and not in_package(d.bg) then
+                    local img = find_image_by_stem(d.bg)
+                    if img then
+                        sdir.bg_files[rc] = img
+                        bg_claimed[img] = true
+                    end
+                end
+            end
+        end
+    end
+
+    -- 3. Finalize base_jacket fallback ONLY from non-BG unclaimed images
+    if not sdir.jacket_file or sdir.jacket_file == "" then
+        for _, fname in ipairs(other_imgs) do
+            if not bg_claimed[fname] then
+                sdir.jacket_file = fname
+                break
+            end
+        end
+    end
+
+    -- Rebuild unknown_files excluding newly claimed BG/jacket files
+    local consumed = {}
+    if sdir.bg_file then consumed[sdir.bg_file] = true end
+    if sdir.jacket_file then consumed[sdir.jacket_file] = true end
+    for _, fname in pairs(sdir.bg_files or {}) do consumed[fname] = true end
+    local filtered_unknown = {}
+    for _, rel in ipairs(sdir.unknown_files or {}) do
+        if not consumed[rel] then
+            filtered_unknown[#filtered_unknown + 1] = rel
+        end
+    end
+    sdir.unknown_files = filtered_unknown
+end
+
 -- Recursively scan a staged or mod-data directory (using custom reader callbacks for unit-testability!)
--- reader (optional) = { list_entries(dir) -> {[name]="file"|"directory"}, read_text(dir, rel) -> str }
+-- reader (optional) = { list_entries(dir) -> {[name]="file"|"directory"}, read_text(dir, rel) -> str?, err? }
 function M.scan_directory(root_dir, reader)
     reader = reader or {
         list_entries = function(d)
-            if not ark or not ark.platform or not ark.platform.import_entries then return nil end
-            local entries = ark.platform.import_entries(d)
-            return entries
+            if not ark or not ark.platform or not ark.platform.import_entries then return nil, "import_entries unavailable" end
+            return ark.platform.import_entries(d)
         end,
         read_text = function(d, rel)
-            if not ark or not ark.platform or not ark.platform.read_import_text then return nil end
-            local txt = ark.platform.read_import_text(d, rel)
-            return txt
+            if not ark or not ark.platform or not ark.platform.read_import_text then return nil, "read_import_text unavailable" end
+            return ark.platform.read_import_text(d, rel)
         end,
     }
+
+    local function read_and_parse_json(dir, fname, label)
+        local raw, rerr = reader.read_text(dir, fname)
+        if type(raw) ~= "string" then
+            local msg = (rerr and tostring(rerr) ~= "")
+                and string.format("%s 读取失败 (%s): %s", label, fname, tostring(rerr))
+                or string.format("%s 读取失败 (%s)", label, fname)
+            return nil, "failed", msg
+        end
+        if raw == "" then
+            return nil, "failed", label .. " 文件为空 (" .. fname .. ")"
+        end
+        return repair.parse_tolerant(raw)
+    end
 
     root_dir = utils.norm_path(root_dir)
     local result = {
@@ -230,8 +488,12 @@ function M.scan_directory(root_dir, reader)
         result.total_dirs = result.total_dirs + 1
         if result.total_dirs % 4 == 0 then utils.yield_checkpoint() end
 
-        local entries = reader.list_entries(cur.dir)
-        if type(entries) == "table" then
+        local entries, list_err = reader.list_entries(cur.dir)
+        if type(entries) ~= "table" then
+            if list_err and tostring(list_err) ~= "" then
+                result.warnings[#result.warnings + 1] = "扫描目录失败 (" .. utils.basename(cur.dir) .. "): " .. tostring(list_err)
+            end
+        else
             local subdirs = {}
             local files = {}
             for name, kind in pairs(entries) do
@@ -247,17 +509,36 @@ function M.scan_directory(root_dir, reader)
             table.sort(subdirs)
             table.sort(files)
 
-            -- Check packlist, nested archives, and potential pack covers at this level
             local dir_classified = classify_song_dir(cur.dir, files)
-            local is_song_dir = (dir_classified.aff_count > 0)
+
+            -- Pre-parse songlist when present so we never misclassify an aggregated songs/ parent dir
+            -- as a single song folder just because a stray .ogg or test file sits beside songlist!
+            local parsed_sl, sl_mode, sl_note, sl_songs = nil, nil, nil, {}
+            if dir_classified.songlist_name then
+                parsed_sl, sl_mode, sl_note = read_and_parse_json(cur.dir, dir_classified.songlist_name, "songlist")
+                sl_songs = repair.extract_songs(parsed_sl)
+                if sl_mode == "failed" and sl_note then
+                    result.warnings[#result.warnings + 1] = sl_note
+                end
+            end
+
+            local is_aggregated_parent = (#subdirs > 0) and (
+                (#sl_songs > 1)
+                or (dir_classified.songlist_name ~= nil and dir_classified.aff_count == 0)
+            )
+            local is_song_dir = (not is_aggregated_parent) and (
+                (dir_classified.aff_count > 0)
                 or (dir_classified.audio_file ~= nil and dir_classified.songlist_name ~= nil)
+            )
 
             for _, fname in ipairs(files) do
                 local low = utils.lower_ascii(fname)
                 local ext = utils.ext_lower(low)
                 if is_packlist_name(low) then
-                    local raw = reader.read_text(cur.dir, fname)
-                    local parsed, mode, note = repair.parse_tolerant(raw or "")
+                    local parsed, mode, note = read_and_parse_json(cur.dir, fname, "packlist")
+                    if mode == "failed" and note then
+                        result.warnings[#result.warnings + 1] = note
+                    end
                     result.packlists[#result.packlists + 1] = {
                         dir = cur.dir,
                         file = fname,
@@ -278,36 +559,40 @@ function M.scan_directory(root_dir, reader)
                 end
             end
 
+            local next_subdirs = subdirs
             if is_song_dir then
-                -- Per-song folder detected; also parse its local songlist if present
                 if dir_classified.songlist_name then
-                    local raw = reader.read_text(cur.dir, dir_classified.songlist_name)
-                    local parsed, mode, note = repair.parse_tolerant(raw or "")
                     dir_classified.local_songlist = {
                         file = dir_classified.songlist_name,
-                        parsed = parsed,
-                        mode = mode,
-                        note = note,
-                        songs = repair.extract_songs(parsed),
+                        parsed = parsed_sl,
+                        mode = sl_mode,
+                        note = sl_note,
+                        songs = sl_songs,
                     }
+                end
+                if #subdirs > 0 then
+                    local child_song_subs, extra_sub_files = collect_song_asset_subdirs(cur.dir, subdirs, reader)
+                    next_subdirs = child_song_subs
+                    for _, rel in ipairs(extra_sub_files) do
+                        dir_classified.all_rel_files[#dir_classified.all_rel_files + 1] = rel
+                        dir_classified.unknown_files[#dir_classified.unknown_files + 1] = rel
+                        result.total_files = result.total_files + 1
+                    end
                 end
                 result.song_dirs[#result.song_dirs + 1] = dir_classified
             elseif dir_classified.songlist_name then
-                -- Shared multi-song songlist sitting in parent/songs/ directory
-                local raw = reader.read_text(cur.dir, dir_classified.songlist_name)
-                local parsed, mode, note = repair.parse_tolerant(raw or "")
                 result.shared_songlists[#result.shared_songlists + 1] = {
                     dir = cur.dir,
                     file = dir_classified.songlist_name,
-                    parsed = parsed,
-                    mode = mode,
-                    note = note,
-                    songs = repair.extract_songs(parsed),
+                    parsed = parsed_sl,
+                    mode = sl_mode,
+                    note = sl_note,
+                    songs = sl_songs,
                 }
             end
 
             if cur.depth < MAX_DEPTH then
-                for _, sub in ipairs(subdirs) do
+                for _, sub in ipairs(next_subdirs) do
                     queue[#queue + 1] = {
                         dir = utils.join_path(cur.dir, sub),
                         depth = cur.depth + 1,
@@ -353,7 +638,8 @@ function M.match_pack_cover(pack_id, original_pack_id, cover_candidates)
 end
 
 -- Build a complete import plan from a scan result, pairing packlist entries, shared songlist entries,
--- per-song folders, AFF BPM/difficulty inference, and separating directly-importable vs incomplete songs!
+-- per-song folders (including dl_<id>), real-time BG availability, AFF BPM/difficulty inference,
+-- deleted-entry filtering, and separating directly-importable vs incomplete songs!
 function M.build_import_plan(scan, opts)
     opts = opts or {}
     local reader = opts.reader or {
@@ -369,6 +655,12 @@ function M.build_import_plan(scan, opts)
     local default_section = opts.default_section or "custom"
     local default_pack_id = opts.default_pack_id or "chart_studio_custom"
 
+    local available_bg_set = opts.available_bg_set
+    local bg_probe_available = opts.bg_probe_available
+    if available_bg_set == nil then
+        available_bg_set, bg_probe_available = M.build_available_bg_set()
+    end
+
     local plan = {
         packs = {},            -- repaired pack plans
         pack_id_remap = {},    -- original_pack_id -> final_pack_id
@@ -382,12 +674,20 @@ function M.build_import_plan(scan, opts)
         shared_songlist_count = 0,
         matched_shared_count = 0,
         unmatched_shared_count = 0,
+        deleted_skipped_count = 0,
+        duplicate_shared_id_count = 0,
+        bg_probe_available = (bg_probe_available == true),
     }
+
+    -- Propagate scanner warnings (read errors, MAX_DIRS truncation, etc.) into plan.notes
+    for _, w in ipairs(scan.warnings or {}) do
+        plan.notes[#plan.notes + 1] = "告警: " .. tostring(w)
+    end
 
     -- 1. Collect & repair packs from all discovered packlists
     local seen_pack = {}
     for _, pl in ipairs(scan.packlists or {}) do
-        if pl.note then plan.notes[#plan.notes + 1] = "packlist: " .. pl.note end
+        if pl.note and pl.mode ~= "failed" then plan.notes[#plan.notes + 1] = "packlist: " .. pl.note end
         for _, raw_pack in ipairs(pl.packs or {}) do
             local rep = repair.repair_pack_entry(raw_pack, {
                 default_section = default_section,
@@ -406,16 +706,29 @@ function M.build_import_plan(scan, opts)
         end
     end
 
-    -- 2. Index shared songlist metadata by lowercase id and folder name
+    -- 2. Index shared songlist metadata by lowercase raw id AND sanitized id, filtering deleted: true
     local shared_by_id = {}
+    local shared_by_sanitized = {}
     local shared_list_order = {}
     for _, sl in ipairs(scan.shared_songlists or {}) do
-        if sl.note then plan.notes[#plan.notes + 1] = "songlist: " .. sl.note end
+        if sl.note and sl.mode ~= "failed" then plan.notes[#plan.notes + 1] = "songlist: " .. sl.note end
         for _, s in ipairs(sl.songs or {}) do
             if type(s) == "table" and s.id then
-                local key = utils.lower_ascii(tostring(s.id))
-                shared_by_id[key] = s
-                shared_list_order[#shared_list_order + 1] = s
+                if s.deleted == true then
+                    plan.deleted_skipped_count = plan.deleted_skipped_count + 1
+                else
+                    local key = utils.lower_ascii(tostring(s.id))
+                    local skey = utils.sanitize_id(key, "song")
+                    if shared_by_id[key] then
+                        plan.duplicate_shared_id_count = plan.duplicate_shared_id_count + 1
+                    else
+                        shared_list_order[#shared_list_order + 1] = s
+                    end
+                    shared_by_id[key] = s
+                    if not shared_by_sanitized[skey] then
+                        shared_by_sanitized[skey] = s
+                    end
+                end
             end
         end
     end
@@ -426,7 +739,13 @@ function M.build_import_plan(scan, opts)
         plan.notes[#plan.notes + 1] = "检测到 packlist 曲包定义: " .. tostring(plan.packs[1].id)
     end
     if plan.shared_songlist_count > 1 then
-        plan.notes[#plan.notes + 1] = string.format("检测到多曲目聚合 songlist（共列出 %d 首曲目），已按目录名自动匹配谱面资产", plan.shared_songlist_count)
+        plan.notes[#plan.notes + 1] = string.format("检测到多曲目聚合 songlist（有效 %d 首），已按目录名自动匹配谱面资产", plan.shared_songlist_count)
+    end
+    if plan.deleted_skipped_count > 0 then
+        plan.notes[#plan.notes + 1] = string.format("已自动过滤聚合 songlist 中 %d 首 deleted 曲目", plan.deleted_skipped_count)
+    end
+    if plan.duplicate_shared_id_count > 0 then
+        plan.notes[#plan.notes + 1] = string.format("聚合 songlist 含 %d 条重复 song_id（以后出现条目为准）", plan.duplicate_shared_id_count)
     end
 
     local default_pack_for_bundle = (#plan.packs == 1) and plan.packs[1].id or default_pack_id
@@ -437,17 +756,21 @@ function M.build_import_plan(scan, opts)
         utils.yield_checkpoint()
         local raw_meta = nil
         local folder_key = utils.lower_ascii(sdir.folder_name)
+        local folder_no_dl = folder_key:gsub("^dl_", "")
 
         -- Priority A: local songlist inside this song directory
         if sdir.local_songlist and #(sdir.local_songlist.songs or {}) > 0 then
             raw_meta = sdir.local_songlist.songs[1]
-            if sdir.local_songlist.note then
+            if sdir.local_songlist.note and sdir.local_songlist.mode ~= "failed" then
                 plan.notes[#plan.notes + 1] = sdir.folder_name .. ": " .. sdir.local_songlist.note
             end
         end
-        -- Priority B: shared songlist entry matching folder name or sanitized folder name
+        -- Priority B: shared songlist entry matching folder name, dl_<id> stripped name, or sanitized id
         if not raw_meta then
-            local cand = shared_by_id[folder_key] or shared_by_id[utils.sanitize_id(folder_key, "song")]
+            local cand = shared_by_id[folder_key]
+                or (folder_no_dl ~= folder_key and shared_by_id[folder_no_dl])
+                or shared_by_sanitized[utils.sanitize_id(folder_key, "song")]
+                or (folder_no_dl ~= folder_key and shared_by_sanitized[utils.sanitize_id(folder_no_dl, "song")])
             if cand then
                 raw_meta = cand
                 matched_shared[utils.lower_ascii(tostring(cand.id))] = true
@@ -459,7 +782,10 @@ function M.build_import_plan(scan, opts)
             matched_shared[utils.lower_ascii(tostring(raw_meta.id))] = true
         end
 
-        -- Read AFF headers/body for BPM & difficulty estimation (bounded to first 128KB per aff)
+        -- Match local BG files against songlist.bg / diff.bg BEFORE assigning jacket fallback!
+        resolve_song_bg_and_jacket(sdir, raw_meta, available_bg_set, bg_probe_available)
+
+        -- Read AFF headers/body for BPM & difficulty estimation (bounded inside infer_from_aff)
         local aff_hints = {}
         for rc = 0, 4 do
             local af = sdir.aff_files[rc]
@@ -472,16 +798,25 @@ function M.build_import_plan(scan, opts)
             end
         end
 
+        -- When folder was named dl_<id> without songlist, strip dl_ from inferred folder_name too
+        local clean_folder_name = sdir.folder_name
+        if not raw_meta and folder_no_dl ~= folder_key and folder_no_dl ~= "" then
+            clean_folder_name = sdir.folder_name:sub(4)
+        end
+
         local eval = repair.repair_and_validate_song(raw_meta, sdir, {
             official_song_ids = official_song_ids,
             official_pack_ids = official_pack_ids,
             existing_custom_pack_ids = existing_custom_pack_ids,
             pack_id_remap = plan.pack_id_remap,
             default_pack_id = default_pack_for_bundle,
-            folder_name = sdir.folder_name,
+            folder_name = clean_folder_name,
             aff_hints = aff_hints,
+            available_bg_set = available_bg_set,
+            bg_probe_available = bg_probe_available,
         })
         eval.assets = sdir
+        eval.extra_file_count = #(sdir.unknown_files or {})
 
         -- Ensure referenced pack is planned if songlist named a custom pack not yet in packlist or existing packs
         if eval.pack_id ~= default_pack_id
@@ -502,11 +837,12 @@ function M.build_import_plan(scan, opts)
         if eval.ok_min_playable then
             plan.ready_songs[#plan.ready_songs + 1] = eval
         else
+            eval.incomplete_reason = "missing_media"
             plan.incomplete_songs[#plan.incomplete_songs + 1] = eval
         end
     end
 
-    -- 4. Detect orphaned songlist entries with missing folders (prompt user in incomplete queue!)
+    -- 4. Detect orphaned songlist entries with missing folders (tagged separately for smart batch skip!)
     for _ in pairs(matched_shared) do
         plan.matched_shared_count = plan.matched_shared_count + 1
     end
@@ -524,14 +860,18 @@ function M.build_import_plan(scan, opts)
                 pack_id_remap = plan.pack_id_remap,
                 default_pack_id = default_pack_for_bundle,
                 folder_name = tostring(s.id),
+                available_bg_set = available_bg_set,
+                bg_probe_available = bg_probe_available,
             })
             eval.assets = { dir = scan.root_dir, folder_name = tostring(s.id), aff_files = {} }
+            eval.incomplete_reason = "unmatched_shared"
+            eval.extra_file_count = 0
             plan.incomplete_songs[#plan.incomplete_songs + 1] = eval
         end
     end
     if plan.unmatched_shared_count > 0 then
         plan.notes[#plan.notes + 1] = string.format(
-            "聚合 songlist 中有 %d 首曲目未找到对应谱面目录（已归入待补全队列，其余 %d 首可直接导入）",
+            "聚合 songlist 中有 %d 首曲目未找到对应谱面目录（可在确认页一键跳过，其余 %d 首可直接导入）",
             plan.unmatched_shared_count, #plan.ready_songs)
     end
 

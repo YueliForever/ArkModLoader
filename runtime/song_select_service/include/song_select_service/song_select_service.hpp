@@ -25,6 +25,7 @@ namespace ark::runtime {
 
 class IGameplayPort;
 class IHookArbitrationPort;
+class ISandboxIsolationPort;
 class IUiBridgePort;
 struct PlayResultInfo;
 struct SongSelectRuntimeState;
@@ -241,6 +242,7 @@ public:
     /* Wire unified HookArbitrationPort */
     void bind_hook_arbitration(IHookArbitrationPort* hook_arb);
     void bind_parser_extensions(IParserExtensionPort* parser_ext) noexcept { parser_ext_ = parser_ext; }
+    void bind_isolation(ISandboxIsolationPort* isolation) noexcept { isolation_ = isolation; }
 
     /* Internal gate evaluation (unlocks + on_before_launch listeners + ark.hooks) */
     bool check_launch_gates(const PlayLaunchRequest& req, std::string* out_reason = nullptr);
@@ -258,6 +260,7 @@ private:
     IGameplayPort* gameplay_ = nullptr;
     IHookArbitrationPort* hook_arb_ = nullptr;
     IParserExtensionPort* parser_ext_ = nullptr;
+    ISandboxIsolationPort* isolation_ = nullptr;
     core::ILogger* logger_ = nullptr;
 
     void* (*song_db_get_by_id_)(void* song_db, const void* game_std_string) = nullptr;

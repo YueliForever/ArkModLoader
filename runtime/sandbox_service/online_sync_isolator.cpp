@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -16,6 +17,7 @@
 #include "ark/core/fs_utf8.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "cocos312/game_string.hpp"
+#include "cocos312/node_abi.hpp"
 #include "data/atomic_document_store.hpp"
 #include "game/targets.hpp"
 #include "game/views.hpp"
@@ -69,6 +71,35 @@ using CloudExportFn    = bindings::GameStdString (*)(void* manager);
 using ResultBuilderFn  = void (*)(void* scene);
 using ScoreManagerFn   = void (*)(void* manager);
 using HttpSendFn       = void (*)(void* client, void* request);
+using ScoreMgrGetScoreFn = void* (*)(void* manager, const bindings::GameStdString* song_id, int32_t difficulty);
+using ScoreMgrGetClearFn = int32_t (*)(void* manager, const bindings::GameStdString* song_id, int32_t difficulty);
+using ScoreMgrSaveScoreFn = bool (*)(void* manager, void* game_result, bool flag);
+using ScoreMgrSaveClearFn = bool (*)(void* manager, const bindings::GameStdString* song_id,
+                                     int32_t difficulty, int32_t clear_type, int32_t ct);
+using GameResultCreateFn = void* (*)(int32_t db_id, int32_t score, int32_t max_pure, int32_t pure,
+                                     int32_t far, int32_t lost, int32_t modifier, int32_t gauge_type,
+                                     float hp, int64_t date, const bindings::GameStdString* song_id,
+                                     int32_t difficulty, int32_t ct_flag,
+                                     int64_t z1, int64_t z2, bool z3, int64_t neg1, bool z4, int64_t z5);
+using RefRetainFn = void (*)(void* ref);
+
+std::string make_isolated_score_key(std::string_view song_id, int32_t difficulty) {
+    std::string k;
+    k.reserve(song_id.size() + 4);
+    k.append(song_id);
+    k.push_back('#');
+    k.append(std::to_string(difficulty));
+    return k;
+}
+
+std::string read_game_string_safe(const bindings::GameStdString* s) {
+    if (!s) return {};
+    const size_t n = s->size();
+    if (n == 0 || n > 128) return {};
+    const char* p = s->c_str();
+    if (!p) return {};
+    return std::string(p, n);
+}
 
 struct RawVectorHeader {
     void* begin = nullptr;
@@ -98,6 +129,10 @@ struct IsolatorHookState {
     std::atomic<void* const*> next_cloud_scores{nullptr};
     std::atomic<void* const*> next_cloud_clears{nullptr};
     std::array<std::atomic<void* const*>, 5> next_result_builders{};
+    std::atomic<void* const*> next_sm_get_score{nullptr};
+    std::atomic<void* const*> next_sm_get_clear{nullptr};
+    std::atomic<void* const*> next_sm_save_score{nullptr};
+    std::atomic<void* const*> next_sm_save_clear{nullptr};
 };
 
 IsolatorHookState& isolator_hook_state() {
@@ -324,6 +359,75 @@ bindings::GameStdString hooked_cloud_clears(void* manager) {
         true);
 }
 
+void* hooked_score_manager_get_score(void* manager, const bindings::GameStdString* song_id, int32_t difficulty) {
+    auto& st = isolator_hook_state();
+    if (auto* iso = st.instance.load(std::memory_order_acquire)) {
+        const std::string sid = read_game_string_safe(song_id);
+        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+            if (auto entry = iso->query_isolated_score_for_native(sid, difficulty)) {
+                return iso->get_or_build_synthetic_game_result(*entry);
+            }
+            return nullptr;
+        }
+    }
+    if (auto next = load_chained_next<ScoreMgrGetScoreFn>(st.next_sm_get_score)) {
+        return next(manager, song_id, difficulty);
+    }
+    return nullptr;
+}
+
+int32_t hooked_score_manager_get_clear_type(void* manager, const bindings::GameStdString* song_id, int32_t difficulty) {
+    auto& st = isolator_hook_state();
+    if (auto* iso = st.instance.load(std::memory_order_acquire)) {
+        const std::string sid = read_game_string_safe(song_id);
+        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+            return iso->query_isolated_clear_type_for_native(sid, difficulty);
+        }
+    }
+    if (auto next = load_chained_next<ScoreMgrGetClearFn>(st.next_sm_get_clear)) {
+        return next(manager, song_id, difficulty);
+    }
+    return -1;
+}
+
+bool hooked_score_manager_save_score(void* manager, void* game_result, bool flag) {
+    auto& st = isolator_hook_state();
+    if (auto* iso = st.instance.load(std::memory_order_acquire); iso && game_result) {
+        const bindings::ResultDataView rv(game_result, st.bindings.get());
+        const std::string sid = extract_result_song_id(rv);
+        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+            const int64_t date = *reinterpret_cast<const int64_t*>(
+                static_cast<const uint8_t*>(game_result) + 0x30);
+            (void)iso->intercept_native_save_score(
+                sid, rv.difficulty(), rv.score(), rv.max_pure(), rv.pure(), rv.far(), rv.lost(),
+                rv.gauge_type(), static_cast<float>(rv.hp()), date);
+            iso->log_isolation_event("score_manager_save_score_isolated", sid);
+            return true;
+        }
+    }
+    if (auto next = load_chained_next<ScoreMgrSaveScoreFn>(st.next_sm_save_score)) {
+        return next(manager, game_result, flag);
+    }
+    return false;
+}
+
+bool hooked_score_manager_save_clear_type(void* manager, const bindings::GameStdString* song_id,
+                                          int32_t difficulty, int32_t clear_type, int32_t ct) {
+    auto& st = isolator_hook_state();
+    if (auto* iso = st.instance.load(std::memory_order_acquire)) {
+        const std::string sid = read_game_string_safe(song_id);
+        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+            (void)iso->intercept_native_save_clear_type(sid, difficulty, clear_type);
+            iso->log_isolation_event("score_manager_save_clear_isolated", sid);
+            return true;
+        }
+    }
+    if (auto next = load_chained_next<ScoreMgrSaveClearFn>(st.next_sm_save_clear)) {
+        return next(manager, song_id, difficulty, clear_type, ct);
+    }
+    return false;
+}
+
 } // namespace
 
 OnlineSyncIsolator::OnlineSyncIsolator(core::ILogger* logger) : logger_(logger) {}
@@ -382,6 +486,11 @@ OnlineIsolationSignatureStatus OnlineSyncIsolator::verify_host_signatures(
     st.cloud_clears_ok          = sig.verify_entry(S::kCloudClears).has_value();
     st.reload_score_rows_ok     = sig.verify_entry(S::kReloadScoreRows).has_value();
     st.rebuild_score_objects_ok = sig.verify_entry(S::kRebuildScoreObjects).has_value();
+    st.score_manager_get_score_ok  = sig.verify_entry(S::kScoreManagerGetScore).has_value();
+    st.score_manager_get_clear_ok  = sig.verify_entry(S::kScoreManagerGetClearType).has_value();
+    st.score_manager_save_score_ok = sig.verify_entry(S::kScoreManagerSaveScore).has_value();
+    st.score_manager_save_clear_ok = sig.verify_entry(S::kScoreManagerSaveClearType).has_value();
+    st.game_result_create_ok       = sig.verify_entry(S::kGameResultCreate).has_value();
     st.normal_submit_ok         = sig.verify_entry(S::kNormalSubmit).has_value();
     st.normal_offline_ok        = sig.verify_entry(S::kNormalOffline).has_value();
     st.http_send_ok             = sig.verify_entry(bindings::HttpClientSignatures::kSend).has_value();
@@ -421,6 +530,12 @@ void OnlineSyncIsolator::bind_host_sqlite_and_helpers(const core::IBinaryImage& 
     }
     if (auto addr = sig.verify_entry(S::kRebuildScoreObjects)) {
         rebuild_score_objects_addr_ = *addr;
+    }
+    if (auto addr = sig.verify_entry(S::kGameResultCreate)) {
+        game_result_create_addr_ = *addr;
+    }
+    if (auto addr = sig.verify_entry(bindings::CocosFactorySignatures::kRefRetain)) {
+        ref_retain_addr_ = *addr;
     }
 
     sqlite_.exec         = reinterpret_cast<SqliteApi::ExecFn>(image.find_exported_symbol("sqlite3_exec"));
@@ -462,6 +577,11 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
     cloud_scores_hooked_ = false;
     cloud_clears_hooked_ = false;
     result_builders_hooked_ = 0;
+    score_manager_get_score_hooked_ = false;
+    score_manager_get_clear_hooked_ = false;
+    score_manager_save_score_hooked_ = false;
+    score_manager_save_clear_hooked_ = false;
+    native_isolated_scores_hooked_.store(false, std::memory_order_release);
 
     // 1. ScorePolicy::online_eligible (0x184D530) covering all 9 upload checks across 8 ResultScenes
     ArkHookResult res{};
@@ -532,9 +652,43 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
         }
     }
 
+    // 6. Phase 2A/2B (Route A2): ScoreManager read/write hooks for zero-pollution st3 custom scores
+    if (registry.hook_inline_verified(kOwner, S::kScoreManagerGetScore,
+                                      reinterpret_cast<void*>(&hooked_score_manager_get_score),
+                                      kSafetyPriority, &res)) {
+        st.next_sm_get_score.store(res.next_fn_slot, std::memory_order_release);
+        chained_handles_.push_back(res.handle);
+        score_manager_get_score_hooked_ = true;
+    }
+    if (registry.hook_inline_verified(kOwner, S::kScoreManagerGetClearType,
+                                      reinterpret_cast<void*>(&hooked_score_manager_get_clear_type),
+                                      kSafetyPriority, &res)) {
+        st.next_sm_get_clear.store(res.next_fn_slot, std::memory_order_release);
+        chained_handles_.push_back(res.handle);
+        score_manager_get_clear_hooked_ = true;
+    }
+    if (registry.hook_inline_verified(kOwner, S::kScoreManagerSaveScore,
+                                      reinterpret_cast<void*>(&hooked_score_manager_save_score),
+                                      kSafetyPriority, &res)) {
+        st.next_sm_save_score.store(res.next_fn_slot, std::memory_order_release);
+        chained_handles_.push_back(res.handle);
+        score_manager_save_score_hooked_ = true;
+    }
+    if (registry.hook_inline_verified(kOwner, S::kScoreManagerSaveClearType,
+                                      reinterpret_cast<void*>(&hooked_score_manager_save_clear_type),
+                                      kSafetyPriority, &res)) {
+        st.next_sm_save_clear.store(res.next_fn_slot, std::memory_order_release);
+        chained_handles_.push_back(res.handle);
+        score_manager_save_clear_hooked_ = true;
+    }
+    const bool all_sm_hooked = score_manager_get_score_hooked_ && score_manager_get_clear_hooked_ &&
+                               score_manager_save_score_hooked_ && score_manager_save_clear_hooked_ &&
+                               game_result_create_addr_ != 0 && ref_retain_addr_ != 0;
+    native_isolated_scores_hooked_.store(all_sm_hooked, std::memory_order_release);
+
     inline_installed_ = online_eligible_hooked_ || result_submits_hooked_ > 0 ||
                         http_send_guard_hooked_ || cloud_scores_hooked_ ||
-                        cloud_clears_hooked_ || result_builders_hooked_ > 0;
+                        cloud_clears_hooked_ || result_builders_hooked_ > 0 || all_sm_hooked;
     if (!inline_installed_) {
         st.instance.store(nullptr, std::memory_order_release);
         registry_ = nullptr;
@@ -543,13 +697,14 @@ bool OnlineSyncIsolator::install_chained_hooks(const core::IBinaryImage& image,
 
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "OnlineIsolator",
-                     "Installed M5.4 chained isolation hooks: eligible=" +
+                     "Installed M5.4/Phase2 chained isolation hooks: eligible=" +
                          std::string(online_eligible_hooked_ ? "1" : "0") +
                          " submits=" + std::to_string(result_submits_hooked_) + "/7" +
                          " http_guard=" + (http_send_guard_hooked_ ? "1" : "0") +
                          " cloud_scores=" + (cloud_scores_hooked_ ? "1" : "0") +
                          " cloud_clears=" + (cloud_clears_hooked_ ? "1" : "0") +
                          " not_saved_builders=" + std::to_string(result_builders_hooked_) + "/5" +
+                         " score_mgr_isolated=" + (all_sm_hooked ? "1" : "0") +
                          " sqlite=" + (sqlite_.ready() ? "ready" : "unavailable"));
     }
     return true;
@@ -572,6 +727,11 @@ void OnlineSyncIsolator::uninstall_inline_hooks() {
     cloud_scores_hooked_ = false;
     cloud_clears_hooked_ = false;
     result_builders_hooked_ = 0;
+    score_manager_get_score_hooked_ = false;
+    score_manager_get_clear_hooked_ = false;
+    score_manager_save_score_hooked_ = false;
+    score_manager_save_clear_hooked_ = false;
+    native_isolated_scores_hooked_.store(false, std::memory_order_release);
 
     auto& st = isolator_hook_state();
     st.next_online_eligible.store(nullptr, std::memory_order_release);
@@ -584,6 +744,10 @@ void OnlineSyncIsolator::uninstall_inline_hooks() {
     for (auto& b : st.next_result_builders) {
         b.store(nullptr, std::memory_order_release);
     }
+    st.next_sm_get_score.store(nullptr, std::memory_order_release);
+    st.next_sm_get_clear.store(nullptr, std::memory_order_release);
+    st.next_sm_save_score.store(nullptr, std::memory_order_release);
+    st.next_sm_save_clear.store(nullptr, std::memory_order_release);
     st.instance.store(nullptr, std::memory_order_release);
     st.image_base.store(0, std::memory_order_release);
     for (auto& a : st.result_offline_addrs) {
@@ -642,6 +806,11 @@ IsolationRuntimeStatus OnlineSyncIsolator::runtime_status() const {
     st.cloud_scores_hooked = cloud_scores_hooked_;
     st.cloud_clears_hooked = cloud_clears_hooked_;
     st.result_builders_hooked = result_builders_hooked_;
+    st.score_manager_get_score_hooked = score_manager_get_score_hooked_;
+    st.score_manager_get_clear_hooked = score_manager_get_clear_hooked_;
+    st.score_manager_save_score_hooked = score_manager_save_score_hooked_;
+    st.score_manager_save_clear_hooked = score_manager_save_clear_hooked_;
+    st.native_isolated_scores_hooked = native_isolated_scores_hooked_.load(std::memory_order_acquire);
     st.sqlite_ready = sqlite_.ready() && reload_score_rows_addr_ != 0 && rebuild_score_objects_addr_ != 0;
     st.pending_purge_count = pending_purges_.size();
     st.custom_song_policy = custom_song_policy_;
@@ -807,6 +976,11 @@ void OnlineSyncIsolator::set_local_score_ids_path(std::string file_path) {
     }
 }
 
+void OnlineSyncIsolator::set_st3_backup_dir(std::string dir_path) {
+    std::lock_guard lock(mutex_);
+    st3_backup_dir_ = std::move(dir_path);
+}
+
 void OnlineSyncIsolator::register_protected_songs(const std::vector<std::string>& song_ids) {
     std::lock_guard lock(mutex_);
     for (const auto& id : song_ids) {
@@ -863,10 +1037,29 @@ void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* 
         active_song_id_ = std::string(song_id);
         t_result_song_id = active_song_id_;
     }
+    pre_run_score_snapshot_.clear();
+    pre_run_snapshot_song_id_.clear();
+    pre_run_snapshot_active_ = false;
     if (!active_song_id_.empty() && protected_songs_.count(active_song_id_) > 0) {
-        if (custom_song_policy_ == CustomSongScorePolicy::NotSaved && !local_score_songs_.contains(active_song_id_)) {
+        if (custom_song_policy_ == CustomSongScorePolicy::NotSaved &&
+            !local_score_songs_.contains(active_song_id_)) {
             session_reasons_.insert("protected_custom_song");
             force_not_saved_ = true;
+        } else if (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative) {
+            if (!native_isolated_scores_hooked_.load(std::memory_order_acquire)) {
+                // Fail-safe: never leak writes into st3 when ScoreManager hooks are absent.
+                session_reasons_.insert("protected_custom_song");
+                force_not_saved_ = true;
+            } else {
+                pre_run_snapshot_song_id_ = active_song_id_;
+                pre_run_snapshot_active_ = true;
+                for (int32_t d = 0; d <= 4; ++d) {
+                    auto it = isolated_scores_.find(make_isolated_score_key(active_song_id_, d));
+                    if (it != isolated_scores_.end()) {
+                        pre_run_score_snapshot_[d] = it->second;
+                    }
+                }
+            }
         }
     }
 }
@@ -907,7 +1100,11 @@ void OnlineSyncIsolator::set_force_not_saved(bool force) {
         session_reasons_.insert("explicit_not_saved");
     } else if (!reflect_isolation_latched_ && session_reasons_.empty() &&
                (active_song_id_.empty() || protected_songs_.count(active_song_id_) == 0 ||
-                custom_song_policy_ == CustomSongScorePolicy::LocalOnly || local_score_songs_.contains(active_song_id_))) {
+                custom_song_policy_ == CustomSongScorePolicy::LocalOnly ||
+                (custom_song_policy_ == CustomSongScorePolicy::NotSaved &&
+                 local_score_songs_.contains(active_song_id_)) ||
+                (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative &&
+                 native_isolated_scores_hooked_.load(std::memory_order_acquire)))) {
         // Only allow clearing if no gameplay or reflection mutation occurred
         force_not_saved_ = false;
     }
@@ -961,17 +1158,67 @@ bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id)
     if (force_not_saved_ || !session_reasons_.empty()) {
         return true;
     }
-    // Tier B: for clean runs on protected custom songs, respect custom_song_policy_ (NotSaved vs LocalOnly).
+    // Tier B: for clean runs on protected custom songs, respect custom_song_policy_
+    // (NotSaved / LocalOnly / IsolatedNative). Under NotSaved, per-song local_score_songs_
+    // opt-in (register_protected_song(id, true)) remains respected for legacy compatibility;
+    // under IsolatedNative, local_score_songs_ NEVER overrides zero-pollution isolation.
     if (custom_song_policy_ == CustomSongScorePolicy::NotSaved) {
         const std::string id(song_id);
-        if (protected_songs_.contains(id) && !local_score_songs_.contains(id)) {
+        if (!id.empty() && protected_songs_.contains(id) && !local_score_songs_.contains(id)) {
             return true;
         }
-        if (protected_songs_.contains(active_song_id_) && !local_score_songs_.contains(active_song_id_)) {
+        if (!active_song_id_.empty() && protected_songs_.contains(active_song_id_) &&
+            !local_score_songs_.contains(active_song_id_)) {
+            return true;
+        }
+    } else if (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative) {
+        if (is_custom_song && !native_isolated_scores_hooked_.load(std::memory_order_acquire)) {
             return true;
         }
     }
     return false;
+}
+
+bool OnlineSyncIsolator::is_gameplay_modified_not_saved(std::string_view /*song_id*/) const {
+    std::lock_guard lock(mutex_);
+    if (reflect_isolation_latched_) return true;
+    for (const auto& r : session_reasons_) {
+        if (r != "protected_custom_song") return true;
+    }
+    return force_not_saved_ && session_reasons_.empty();
+}
+
+bool OnlineSyncIsolator::should_isolate_native_scores(std::string_view song_id) const {
+    if (song_id.empty()) return false;
+    std::lock_guard lock(mutex_);
+    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative) return false;
+    const std::string id(song_id);
+    if (official_songs_.contains(id)) return false;
+    return protected_songs_.contains(id);
+}
+
+int32_t OnlineSyncIsolator::lamp_to_native_clear_type(int32_t clear_lamp) noexcept {
+    switch (clear_lamp) {
+        case 1: return 0; // TrackLost
+        case 2: return 4; // EasyClear
+        case 3: return 1; // NormalClear
+        case 4: return 5; // HardClear
+        case 5: return 2; // FullRecall
+        case 6: return 3; // PureMemory
+        default: return -1; // None / unplayed
+    }
+}
+
+int32_t OnlineSyncIsolator::native_clear_type_to_lamp(int32_t native_clear_type) noexcept {
+    switch (native_clear_type) {
+        case 0: return 1; // TrackLost
+        case 4: return 2; // EasyClear
+        case 1: return 3; // NormalClear
+        case 5: return 4; // HardClear
+        case 2: return 5; // FullRecall
+        case 3: return 6; // PureMemory
+        default: return 0; // None
+    }
 }
 
 bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
@@ -1429,6 +1676,271 @@ std::vector<NativeLocalScoreRecord> OnlineSyncIsolator::read_native_local_scores
         return a.difficulty < b.difficulty;
     });
     return out;
+}
+
+void OnlineSyncIsolator::sync_isolated_custom_scores(const std::vector<IsolatedScoreEntry>& entries) {
+    std::lock_guard lock(mutex_);
+    isolated_scores_.clear();
+    isolated_scores_.reserve(entries.size());
+    for (const auto& e : entries) {
+        if (e.song_id.empty() || e.difficulty < 0 || e.difficulty > 4) continue;
+        isolated_scores_[make_isolated_score_key(e.song_id, e.difficulty)] = e;
+    }
+}
+
+void OnlineSyncIsolator::upsert_isolated_custom_score(const IsolatedScoreEntry& entry) {
+    if (entry.song_id.empty() || entry.difficulty < 0 || entry.difficulty > 4) return;
+    std::lock_guard lock(mutex_);
+    isolated_scores_[make_isolated_score_key(entry.song_id, entry.difficulty)] = entry;
+}
+
+void OnlineSyncIsolator::remove_isolated_custom_score(std::string_view song_id, int32_t difficulty) {
+    if (song_id.empty()) return;
+    std::lock_guard lock(mutex_);
+    isolated_scores_.erase(make_isolated_score_key(song_id, difficulty));
+}
+
+std::optional<IsolatedScoreEntry> OnlineSyncIsolator::get_isolated_custom_score(
+    std::string_view song_id, int32_t difficulty) const {
+    if (song_id.empty()) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    auto it = isolated_scores_.find(make_isolated_score_key(song_id, difficulty));
+    if (it == isolated_scores_.end()) return std::nullopt;
+    return it->second;
+}
+
+size_t OnlineSyncIsolator::isolated_custom_score_count() const {
+    std::lock_guard lock(mutex_);
+    return isolated_scores_.size();
+}
+
+std::optional<IsolatedScoreEntry> OnlineSyncIsolator::query_isolated_score_for_native(
+    std::string_view song_id, int32_t difficulty) const {
+    if (song_id.empty() || difficulty < 0 || difficulty > 4) return std::nullopt;
+    std::lock_guard lock(mutex_);
+    if (pre_run_snapshot_active_ && song_id == pre_run_snapshot_song_id_) {
+        auto sit = pre_run_score_snapshot_.find(difficulty);
+        if (sit == pre_run_score_snapshot_.end()) return std::nullopt;
+        return sit->second;
+    }
+    auto it = isolated_scores_.find(make_isolated_score_key(song_id, difficulty));
+    if (it == isolated_scores_.end()) return std::nullopt;
+    return it->second;
+}
+
+int32_t OnlineSyncIsolator::query_isolated_clear_type_for_native(
+    std::string_view song_id, int32_t difficulty) const {
+    const auto rec = query_isolated_score_for_native(song_id, difficulty);
+    if (!rec) return -1;
+    return lamp_to_native_clear_type(rec->clear_lamp);
+}
+
+bool OnlineSyncIsolator::intercept_native_save_score(std::string_view song_id, int32_t difficulty,
+                                                     int32_t score, int32_t max_pure, int32_t pure,
+                                                     int32_t far, int32_t lost, int32_t gauge_type,
+                                                     float hp, int64_t date) {
+    if (song_id.empty() || difficulty < 0 || difficulty > 4) return false;
+    std::lock_guard lock(mutex_);
+    const std::string id(song_id);
+    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative ||
+        official_songs_.contains(id) || !protected_songs_.contains(id)) {
+        return false;
+    }
+    const bool gameplay_mod = reflect_isolation_latched_ ||
+                              std::any_of(session_reasons_.begin(), session_reasons_.end(),
+                                          [](const std::string& r) { return r != "protected_custom_song"; }) ||
+                              (force_not_saved_ && session_reasons_.empty());
+    if (gameplay_mod) {
+        return true; // Intercepted (do not write st3), and do not overwrite best cache.
+    }
+    const bool survival = (gauge_type == 2) || (gauge_type >= 6 && gauge_type <= 13);
+    int32_t lamp = 1; // TrackLost
+    if (survival ? (hp > 0.0f) : (hp >= 70.0f)) {
+        if (lost == 0 && far == 0) lamp = 6;      // PureMemory
+        else if (lost == 0) lamp = 5;             // FullRecall
+        else if (survival) lamp = 4;              // HardClear
+        else if (gauge_type == 1 || gauge_type == 5) lamp = 2; // EasyClear
+        else lamp = 3;                            // NormalClear
+    }
+    const std::string key = make_isolated_score_key(song_id, difficulty);
+    auto& cur = isolated_scores_[key];
+    if (cur.song_id.empty() || score > cur.score) {
+        cur.song_id = id;
+        cur.difficulty = difficulty;
+        cur.score = score;
+        cur.max_pure = max_pure;
+        cur.pure = pure;
+        cur.far = far;
+        cur.lost = lost;
+        cur.updated_epoch = date > 0 ? date
+                                     : std::chrono::duration_cast<std::chrono::seconds>(
+                                           std::chrono::system_clock::now().time_since_epoch())
+                                           .count();
+    }
+    if (lamp > cur.clear_lamp) {
+        cur.clear_lamp = lamp;
+    }
+    return true;
+}
+
+bool OnlineSyncIsolator::intercept_native_save_clear_type(std::string_view song_id, int32_t difficulty,
+                                                          int32_t native_clear_type) {
+    if (song_id.empty() || difficulty < 0 || difficulty > 4) return false;
+    std::lock_guard lock(mutex_);
+    const std::string id(song_id);
+    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative ||
+        official_songs_.contains(id) || !protected_songs_.contains(id)) {
+        return false;
+    }
+    const bool gameplay_mod = reflect_isolation_latched_ ||
+                              std::any_of(session_reasons_.begin(), session_reasons_.end(),
+                                          [](const std::string& r) { return r != "protected_custom_song"; }) ||
+                              (force_not_saved_ && session_reasons_.empty());
+    if (gameplay_mod) return true;
+    const int32_t lamp = native_clear_type_to_lamp(native_clear_type);
+    const std::string key = make_isolated_score_key(song_id, difficulty);
+    auto& cur = isolated_scores_[key];
+    if (cur.song_id.empty()) {
+        cur.song_id = id;
+        cur.difficulty = difficulty;
+    }
+    if (lamp > cur.clear_lamp) {
+        cur.clear_lamp = lamp;
+    }
+    return true;
+}
+
+void OnlineSyncIsolator::clear_pre_run_score_snapshot() {
+    std::lock_guard lock(mutex_);
+    pre_run_snapshot_active_ = false;
+    pre_run_score_snapshot_.clear();
+    pre_run_snapshot_song_id_.clear();
+}
+
+void* OnlineSyncIsolator::get_or_build_synthetic_game_result(const IsolatedScoreEntry& entry) {
+    if (game_result_create_addr_ == 0 || ref_retain_addr_ == 0) return nullptr;
+    const std::string key = make_isolated_score_key(entry.song_id, entry.difficulty);
+    std::lock_guard lock(synthetic_cache_mutex_);
+    auto it = synthetic_game_results_.find(key);
+    if (it != synthetic_game_results_.end()) {
+        const auto& prev = it->second.entry;
+        if (it->second.native_result_ptr &&
+            prev.score == entry.score && prev.clear_lamp == entry.clear_lamp &&
+            prev.max_pure == entry.max_pure && prev.pure == entry.pure &&
+            prev.far == entry.far && prev.lost == entry.lost &&
+            prev.updated_epoch == entry.updated_epoch) {
+            return it->second.native_result_ptr;
+        }
+        if (it->second.native_result_ptr) {
+            // Keep retired synthetic GameResult* alive to avoid dangling raw pointers in active UI.
+            retired_synthetic_results_.push_back(it->second.native_result_ptr);
+        }
+    }
+    int32_t gauge_type = 0;
+    float hp = 100.0f;
+    if (entry.clear_lamp == 1) {
+        gauge_type = 0;
+        hp = 0.0f;
+    } else if (entry.clear_lamp == 2) {
+        gauge_type = 1;
+        hp = 100.0f;
+    } else if (entry.clear_lamp == 4) {
+        gauge_type = 2;
+        hp = 100.0f;
+    }
+    const bindings::GameStdString borrowed_id = bindings::GameStdString::make_borrowed(entry.song_id);
+    auto create_fn = reinterpret_cast<GameResultCreateFn>(game_result_create_addr_);
+    void* obj = create_fn(
+        /*db_id=*/0, entry.score, entry.max_pure, entry.pure, entry.far, entry.lost,
+        /*modifier=*/0, gauge_type, hp, entry.updated_epoch, &borrowed_id,
+        entry.difficulty, /*ct_flag=*/0,
+        /*z1=*/0, /*z2=*/0, /*z3=*/false, /*neg1=*/-1, /*z4=*/false, /*z5=*/0);
+    if (!obj) return nullptr;
+    reinterpret_cast<RefRetainFn>(ref_retain_addr_)(obj);
+    synthetic_game_results_[key] = CachedSyntheticScore{entry, obj};
+    return obj;
+}
+
+void OnlineSyncIsolator::set_native_isolated_scores_hooked_for_test(bool hooked) noexcept {
+    native_isolated_scores_hooked_.store(hooked, std::memory_order_release);
+}
+
+std::vector<std::string> OnlineSyncIsolator::list_custom_st3_song_ids() const {
+    const auto rows = read_native_local_scores();
+    std::set<std::string> matched;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& r : rows) {
+            if (r.song_id.empty()) continue;
+            if (official_songs_.contains(r.song_id)) continue;
+            if (protected_songs_.contains(r.song_id) || local_score_songs_.contains(r.song_id)) {
+                matched.insert(r.song_id);
+            }
+        }
+    }
+    return {matched.begin(), matched.end()};
+}
+
+bool OnlineSyncIsolator::backup_st3_database(std::string* out_backup_path, std::string* out_error) const {
+    if (out_backup_path) out_backup_path->clear();
+    if (!sqlite_.read_ready() || host_base_ == 0) {
+        if (out_error) *out_error = "SQLite database handle unavailable";
+        return false;
+    }
+    std::string backup_dir;
+    {
+        std::lock_guard lock(mutex_);
+        backup_dir = st3_backup_dir_;
+    }
+    if (backup_dir.empty()) {
+        if (out_error) *out_error = "st3 backup directory not configured";
+        return false;
+    }
+    const auto& b = bindings_.get();
+    void* db = bindings::GameManagerView::from_isolation_global(host_base_, b).score_manager().db();
+    if (!db) {
+        if (out_error) *out_error = "Native ScoreManager SQLite database is not open";
+        return false;
+    }
+    std::string db_file;
+    void* stmt = nullptr;
+    if (sqlite_.prepare(db, "PRAGMA database_list", -1, &stmt, nullptr) == 0 && stmt) {
+        while (sqlite_.step(stmt) == 100) {
+            const unsigned char* name = sqlite_.column_text(stmt, 1);
+            const unsigned char* file = sqlite_.column_text(stmt, 2);
+            if (name && std::strcmp(reinterpret_cast<const char*>(name), "main") == 0 && file && file[0]) {
+                db_file = reinterpret_cast<const char*>(file);
+                break;
+            }
+        }
+        (void)sqlite_.finalize(stmt);
+    }
+    if (db_file.empty()) {
+        if (out_error) *out_error = "Could not resolve active st3 file path";
+        return false;
+    }
+    std::error_code ec;
+    const auto dst_dir = core::path_from_utf8(backup_dir);
+    std::filesystem::create_directories(dst_dir, ec);
+    if (ec) {
+        if (out_error) *out_error = "Failed to create st3 backup directory: " + ec.message();
+        return false;
+    }
+    const auto epoch = std::chrono::duration_cast<std::chrono::seconds>(
+                           std::chrono::system_clock::now().time_since_epoch())
+                           .count();
+    const auto dst_file = dst_dir / ("st3_backup_" + std::to_string(epoch) + ".db");
+    if (sqlite_.exec) {
+        (void)sqlite_.exec(db, "PRAGMA wal_checkpoint(TRUNCATE)", nullptr, nullptr, nullptr);
+    }
+    std::filesystem::copy_file(core::path_from_utf8(db_file), dst_file,
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+        if (out_error) *out_error = "Failed to copy st3 backup: " + ec.message();
+        return false;
+    }
+    if (out_backup_path) *out_backup_path = core::path_to_utf8(dst_file);
+    return true;
 }
 
 } // namespace ark::runtime

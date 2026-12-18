@@ -30,6 +30,7 @@ required_binding_keys:
 provided_capabilities:
   - cloud_sync_filter
   - custom_sqlite_purge
+  - native_isolated_scores
   - not_saved_builders
 core_facets:
   - hook

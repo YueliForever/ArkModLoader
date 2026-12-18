@@ -744,9 +744,58 @@ void test_static_ios_audio_bindings_and_hooks() {
 }
 
 
+void test_fmod_mixer_resume_transient_recovery() {
+    using namespace ark::runtime;
+
+    // 1. Transient error classification (AudioFlinger / output-init errors vs non-transient errors)
+    ARK_CHECK(!FmodAudioService::is_transient_mixer_resume_error(0));   // FMOD_OK
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(28));   // FMOD_ERR_INTERNAL
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(30));   // FMOD_ERR_INVALID_HANDLE
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(48));   // FMOD_ERR_OUTPUT_ALLOCATED
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(49));   // FMOD_ERR_OUTPUT_CREATEBUFFER
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(50));   // FMOD_ERR_OUTPUT_DRIVERCALL
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(51));   // FMOD_ERR_OUTPUT_FORMAT
+    ARK_CHECK(FmodAudioService::is_transient_mixer_resume_error(52));   // FMOD_ERR_OUTPUT_INIT
+    ARK_CHECK(!FmodAudioService::is_transient_mixer_resume_error(1));   // FMOD_ERR_BADCOMMAND
+    ARK_CHECK(!FmodAudioService::is_transient_mixer_resume_error(18));  // FMOD_ERR_FILE_NOTFOUND
+    ARK_CHECK(!FmodAudioService::is_transient_mixer_resume_error(99));
+
+    // 2. handle_mixer_resume_call swallows transient errors -> returns FMOD_OK (0) & counts swallowed
+    static int s_next_result = 28;
+    static int s_call_count = 0;
+    auto fake_orig = +[](void* /*sys*/) -> int {
+        ++s_call_count;
+        return s_next_result;
+    };
+
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    FmodAudioService audio(nullptr, &dispatcher, nullptr);
+    int fake_system = 42;
+
+    s_call_count = 0;
+    s_next_result = 28; // FMOD_ERR_INTERNAL (AudioFlinger server died)
+    ARK_CHECK(audio.handle_mixer_resume_call(&fake_system, fake_orig) == 0);
+    ARK_CHECK(audio.mixer_resume_swallowed_count() == 1u);
+    ARK_CHECK(s_call_count == 1);
+
+    // Non-transient error MUST NOT be swallowed
+    s_next_result = 18;
+    ARK_CHECK(audio.handle_mixer_resume_call(&fake_system, fake_orig) == 18);
+    ARK_CHECK(audio.mixer_resume_swallowed_count() == 1u);
+
+    // Recovery back to FMOD_OK clears pending retry cleanly
+    s_next_result = 0;
+    ARK_CHECK(audio.handle_mixer_resume_call(&fake_system, fake_orig) == 0);
+    ARK_CHECK(audio.mixer_resume_swallowed_count() == 1u);
+    audio.tick_mixer_resume_retry();
+    audio.drain_on_main_thread();
+}
+
 ARK_REGISTER_TEST(audio_catalog, test_fmod_audio_service_channelgroup_unwrap);
 ARK_REGISTER_TEST(audio_catalog, test_audio_provider_and_lua_audio_sdk);
 ARK_REGISTER_TEST(audio_catalog, test_safe_mode_essential_audio_redirect_hooks);
 ARK_REGISTER_TEST(audio_catalog, test_static_ios_audio_bindings_and_hooks);
+ARK_REGISTER_TEST(audio_catalog, test_fmod_mixer_resume_transient_recovery);
 
 } // namespace ark::tests

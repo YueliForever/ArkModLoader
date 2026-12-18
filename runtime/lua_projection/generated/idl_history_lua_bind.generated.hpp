@@ -2,6 +2,7 @@
 // Source: runtime/lua_projection/history_lua_bind.cpp
 
 int lua_history_list_native_bests(lua_State* L);
+int lua_history_migrate_custom_st3_to_offline(lua_State* L);
 
 [[maybe_unused]] inline void encode_completed_run(lua_State* L, const CompletedRunRecord& value) {
     lua_createtable(L, 0, 19);
@@ -305,6 +306,7 @@ static void idl_register_history(ILuaBindingRegistrar& reg) {
         {"compute_grade", lua_history_compute_grade, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
         {"compute_clear_lamp", lua_history_compute_clear_lamp, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, nullptr, "0.2", nullptr, false, LuaApiStability::Stable},
         {"list_native_bests", lua_history_list_native_bests, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "() -> table[]", "3.2", "Read native Arcaea local best scores and clear types from ScoreManager SQLite storage", false, LuaApiStability::Stable},
+        {"migrate_custom_st3_to_offline", lua_history_migrate_custom_st3_to_offline, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::MainGl, "(opts?: table) -> table", "3.2.1", "Inspect or migrate registered custom-song scores from native st3 into offline_history.dat with optional automatic st3 backup and cleanup", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"history", k_history_functions, std::size(k_history_functions), "0.2", "Offline play history, best scores, and clear lamps", LuaApiStability::Stable});
 }

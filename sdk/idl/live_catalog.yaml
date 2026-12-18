@@ -477,7 +477,7 @@ lua:
             service: ISandboxIsolationPort
             method: set_custom_song_score_policy
             args:
-              - [enum_parse, 1, parse_custom_score_policy, "expected 'not_saved' or 'local_only'"]
+              - [enum_parse, 1, parse_custom_score_policy, "expected 'not_saved', 'local_only', or 'isolated_native'"]
             missing_error: "isolator unavailable"
             result: success
           c_fn: lua_catalog_set_custom_score_policy
@@ -501,6 +501,16 @@ lua:
           since: "0.1"
           stability: stable
           auto_gate: false
+        - name: get_score_isolation_status
+          c_fn: lua_catalog_get_score_isolation_status
+          capability: ARK_CAP_NONE
+          tier: standard
+          thread: main_gl
+          since: "3.2.1"
+          stability: stable
+          auto_gate: false
+          signature: "() -> table"
+          doc: "Inspect native ScoreManager isolated-score hook status, active policy, and st3 custom-row diagnostics"
         - name: purge_custom_scores
           bind:
             service: ISandboxIsolationPort
@@ -931,7 +941,7 @@ lua:
                   params:
                     - ["const std::string&", sid, string]
                     - [int32_t, rc, integer]
-                    - ["void*", cell, [wrap_node, IUiBridgePort]]
+                    - ["void*", cell, [wrap_node, IUiBridgePort, LiveCatalogService, active_song_select_scene]]
               - [i32, 2, 0]
             read_order: [3, 1, 2]
             before_service: 1

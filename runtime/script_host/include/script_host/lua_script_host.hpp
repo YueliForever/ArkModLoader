@@ -309,7 +309,8 @@ public:
     [[nodiscard]] LuaDebugSession& debug() noexcept { return debug_; }
     [[nodiscard]] const LuaDebugSession& debug() const noexcept { return debug_; }
 
-    void reset_watchdog();
+    void reset_watchdog(int instruction_budget = LuaVmCore::kFrameWatchdogBudget);
+    void reset_watchdog_interactive() { reset_watchdog(LuaVmCore::kInteractiveWatchdogBudget); }
     void log(ArkLogLevel level, std::string_view msg) const;
     void release_custom_scene_type_refs(CustomSceneTypeSpec& spec);
     void push_custom_scene_proxy(lua_State* L, std::string_view type_id, ArkNodeHandle root);

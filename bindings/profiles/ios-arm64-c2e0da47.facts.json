@@ -12,7 +12,7 @@
     "special_scene_count": 23,
     "core_target_names": 68,
     "vn_script_classes": 17,
-    "profile_symbols": 103,
+    "profile_symbols": 108,
     "code_patches": 4,
     "vtable_slots": 169,
     "struct_offsets": 355,
@@ -623,6 +623,11 @@
       "prologue_sha256": "61f04fef072225ad2c09a9d87eb1c1b7f7bc2e8647c7af12a0d6f9f1c404ee48",
       "inline_safe": false
     },
+    "GameResult::create": {
+      "rva": "0x15caf8",
+      "prologue_sha256": "71decca222ea51b37ac04feacee4588f3f432ad65233e3f4e9a65b01a7ed9095",
+      "inline_safe": true
+    },
     "GameScene::relaunch": {
       "rva": "0xb509d8",
       "prologue_sha256": "203f0edd132f9c58a9e025eea0af6bf92cba03d1992594aa400dc152c1cf0901",
@@ -741,6 +746,26 @@
     "PauseLayer::createOverlay": {
       "rva": "0x8a0a20",
       "prologue_sha256": "ac95b2ff495869eabf8c3cee7cf8bbeafe2b6181b515050faff1424e370fd481",
+      "inline_safe": true
+    },
+    "ScoreManager::getClearType": {
+      "rva": "0xb6c66c",
+      "prologue_sha256": "cffc00ce35bd91f55676f78ccb63c2b4498f0525c81c9cee165732a34b87c0d2",
+      "inline_safe": true
+    },
+    "ScoreManager::getScore": {
+      "rva": "0xb6afe4",
+      "prologue_sha256": "0c3fe9637cc950a4fccccdfcc9aafa96bd7046754f2374934ce5d972997da270",
+      "inline_safe": true
+    },
+    "ScoreManager::saveClearType": {
+      "rva": "0xb6b188",
+      "prologue_sha256": "0a841d45854c4dba7b4c9cfc9ac48fd8afbdef968c7d57aa06caab01e62cc7b7",
+      "inline_safe": true
+    },
+    "ScoreManager::saveScore": {
+      "rva": "0xb6a35c",
+      "prologue_sha256": "c7135061084e259ea3a4a16a84e6868d79373805ede8528ae2894114f3d30568",
       "inline_safe": true
     },
     "ScorePolicy::reload_score_rows": {

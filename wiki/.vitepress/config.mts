@@ -15,7 +15,7 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#7c5cff' }],
     ['meta', { name: 'og:type', content: 'website' }],
     ['meta', { name: 'og:title', content: 'ArkModLoader Wiki' }],
-    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / WebView / Wasm / C++20 双端 SDK 文档（3.2.0-beta 测试版）' }]
+    ['meta', { name: 'og:description', content: 'Arcaea 进程内 Mod 加载器与 Lua / WebView / Wasm / C++20 双端 SDK 文档（3.2.1-beta 测试版）' }]
   ],
 
   markdown: {
@@ -34,7 +34,7 @@ export default defineConfig({
         items: [
           { text: '双端 SDK 总览', link: '/api/' },
           {
-            text: 'Lua 5.4 SDK (49 命名空间 / 846 API)',
+            text: 'Lua 5.4 SDK (49 命名空间 / 850 API)',
             items: [
               { text: '核心、事件与场景', link: '/api/lua-core-events' },
               { text: '玩法、时间轴与输入', link: '/api/lua-gameplay' },
@@ -59,9 +59,9 @@ export default defineConfig({
       },
       { text: '示例 Mod', link: '/guide/examples' },
       {
-        text: 'v3.2.0-beta',
+        text: 'v3.2.1-beta',
         items: [
-          { text: '版本：3.2.0-beta (Beta)', link: '/guide/' },
+          { text: '版本：3.2.1-beta (Beta)', link: '/guide/' },
           { text: 'C-ABI：v2.2', link: '/api/c-abi-overview' },
           { text: 'Lua API：1.2.0', link: '/api/' }
         ]
@@ -178,7 +178,7 @@ export default defineConfig({
     ],
 
     footer: {
-      message: 'ArkModLoader 3.2.0-beta · 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
+      message: 'ArkModLoader 3.2.1-beta · 仅供技术研究与离线/社区扩展实验，与 lowiro 无官方关联',
       copyright: 'ArkModLoader Documentation'
     }
   }

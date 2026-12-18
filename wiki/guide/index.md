@@ -4,7 +4,7 @@
 
 ::: warning 内部测试与 AI 协作声明
 - 声明：本项目完全由 Gemini 4 Neon、GPT-6.2 Sol/Astra、Claude opus 5.5 合作完成；可能存在表述不准确、代码 BUG、乱七八糟的无用代码或 AI 幻觉等问题，欢迎合作改善。
-- 当前对应版本：**ArkModLoader `3.2.0-beta`（测试版，新增内核离线 WebView UI 子系统并提供初步的 iOS 可用性）**，代码、绑定档案与接口仍在持续完善中，请勿用于重要官方账号环境。
+- 当前对应版本：**ArkModLoader `3.2.1-beta`（测试版，新增内核离线 WebView UI 子系统并提供初步的 iOS 可用性）**，代码、绑定档案与接口仍在持续完善中，请勿用于重要官方账号环境。
 :::
 
 1. 本项目仅用于技术研究、离线自定义游玩实验与社区生态学习，与 **lowiro** 无任何官方关联。
@@ -26,7 +26,7 @@
 相比直接修改 `libcocos2dcpp.so` 字节或手工改 Smali，本项目希望把二进制适配、Hook 管理、脚本沙箱与具体 Mod 逻辑拆分开：
 
 - **游戏内管理**：内置 `ark.mod_manager`（**v1.2.1**）模块化面板（随加载器内嵌源码启动、字体与脚本独立编译、独立 16 MiB Lua VM、自动跟随游戏切换简/繁体中文、默认隐藏无配置项扩展、内置 `L2-Semibold.ttf` 仅限定在 `ark.mod_manager/*` 私有作用域不覆写原版游戏字体），提供 Mod 与第一方扩展列表、启停、热重载（含操作忙碌 `busy` 提示）、权限查看、各扩展与声明式设置页、120Hz 性能浮窗、节点树 Inspector、事务型一键备份/恢复（默认 v1 / 可选 v2 SHA-256）以及启动崩溃时的安全模式与逃生门提示。
-- **双端与 Wasm / WebView 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（每 Mod 独立 Lua VM，**49 个命名空间 / 846 个函数**，含 `ark.webview` 离线原生前端 UI、`ark.reflect` 受控反射、`ark.wasm` 混合调用、`ark.parser`/`ark.object` 解析器扩展、曲库原子事务与内置只读 `ark_stdlib` 9 模块）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.2 / **31 张接口表 / 528 个 C 函数**，含 `ark:webview`、`ark:json`、`ark:binding_meta`、`ark:shadow_vtable` v1.2、`ark:dispatch`、`ark:event_v2`、`ark:platform_bridge` v1.5、`ark:diagnostics` v1.1 与 `ark:runtime_services` v1.8），并生成 LuaLS 类型补全文件。
+- **双端与 Wasm / WebView 开发接口**：支持 **Lua 5.4.7 脚本 Mod**（每 Mod 独立 Lua VM，**49 个命名空间 / 850 个函数**，含 `ark.webview` 离线原生前端 UI、`ark.reflect` 受控反射、`ark.wasm` 混合调用、`ark.parser`/`ark.object` 解析器扩展、曲库原子事务与内置只读 `ark_stdlib` 9 模块）、**纯解释态 WebAssembly（WAMR 2.4.6）Mod**（双端免重签热重载）与 **C11 / C++20 原生 Mod**（C-ABI v2.2 / **31 张接口表 / 528 个 C 函数**，含 `ark:webview`、`ark:json`、`ark:binding_meta`、`ark:shadow_vtable` v1.2、`ark:dispatch`、`ark:event_v2`、`ark:platform_bridge` v1.5、`ark:diagnostics` v1.1 与 `ark:runtime_services` v1.8），并生成 LuaLS 类型补全文件。
 - **多版本绑定管理**：使用 `bindings/arkbind/*.arkbind` 单源生成布局与视图字段，并通过 **Schema v3.1** GNU Build-ID / `LC_UUID` 绑定档案（`BindingProfile`，含网络环境元数据，兼容外部 Schema v2/v3）集中管理符号、偏移与 AOT 位点需求，降低随游戏更新时的迁移工作量。
 
 ---

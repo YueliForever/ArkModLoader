@@ -102,6 +102,9 @@ struct FmodApiTable {
     int (*channel_get_delay)(void*, uint64_t*, uint64_t*, int*) = nullptr;
     int (*channel_set_delay)(void*, uint64_t, uint64_t, int) = nullptr;
     int (*channel_stop)(void*) = nullptr;
+    /* Optional FMOD System::mixerResume exports for Android AudioFlinger transient-death recovery */
+    int (*system_mixer_resume)(void* system) = nullptr;
+    int (*system_mixer_resume_c)(void* system) = nullptr;
 
     // The statically linked C++ API uses bool, unlike the C API's FMOD_BOOL (int).
     int (*channel_control_set_paused)(void*, bool) = nullptr;
@@ -155,6 +158,17 @@ public:
 
     void bind_main_thread(MainThreadDispatcher* main_thread);
     void drain_on_main_thread();
+
+    /* Phase 2D-1: Transient AudioFlinger/output-init recovery on FMOD::System::mixerResume */
+    [[nodiscard]] static bool is_transient_mixer_resume_error(int fmod_result) noexcept;
+    int handle_mixer_resume_call(void* fmod_system, int (*orig_fn)(void*));
+    void tick_mixer_resume_retry();
+    [[nodiscard]] uint32_t mixer_resume_swallowed_count() const noexcept {
+        return mixer_resume_swallowed_count_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] bool mixer_resume_hook_installed() const noexcept {
+        return mixer_resume_hook_ != 0 || mixer_resume_c_hook_ != 0;
+    }
 
     bool resolve_from_loader(const SymbolLookupFn& lookup);
     bool bind_game_image(const core::IBinaryImage& image);
@@ -348,6 +362,15 @@ private:
     uint64_t unload_bgm_hook_ = 0;
     uint64_t preload_sfx_internal_hook_ = 0;
     uint64_t schedule_sfx_hook_ = 0;
+    uint64_t mixer_resume_hook_ = 0;
+    uint64_t mixer_resume_c_hook_ = 0;
+    mutable std::mutex mixer_resume_mutex_;
+    void* pending_mixer_resume_system_ = nullptr;
+    int (*pending_mixer_resume_fn_)(void*) = nullptr;
+    int32_t pending_mixer_resume_retries_ = 0;
+    int64_t next_mixer_resume_retry_ms_ = 0;
+    std::atomic<bool> has_pending_mixer_resume_{false};
+    std::atomic<uint32_t> mixer_resume_swallowed_count_{0};
     std::unique_ptr<DetourSlots> slots_;
     FmodApiTable api_{};
     AudioProviderApiTable provider_api_{};

@@ -11,7 +11,8 @@ static void idl_register_dispatch(ILuaBindingRegistrar& reg) {
 
 static void idl_register_json(ILuaBindingRegistrar& reg) {
     static constexpr LuaFunctionSpec k_json_functions[] = {
-        {"decode", lua_json_decode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(json_text: string) -> any, string?", "0.6", "Parse a JSON string (up to 2 MiB) into Lua values", false, LuaApiStability::Stable},
+        {"decode", lua_json_decode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(json_text: string) -> any, string?", "0.6", "Parse a JSON string (up to 16 MiB) into Lua values", false, LuaApiStability::Stable},
+        {"decode_lenient", lua_json_decode_lenient, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(json_text: string, opts?: table) -> any, table|string?", "1.3", "Parse a JSON string (up to 16 MiB) tolerating BOM, C/JS comments, trailing commas, and optional array item salvaging", false, LuaApiStability::Stable},
         {"encode", lua_json_encode, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any, "(value: any) -> string?, string?", "0.6", "Serialize a JSON-compatible Lua value to a JSON string", false, LuaApiStability::Stable},
     };
     reg.register_namespace({"json", k_json_functions, std::size(k_json_functions), "0.6", "Safe bounded JSON encoder and decoder", LuaApiStability::Stable});

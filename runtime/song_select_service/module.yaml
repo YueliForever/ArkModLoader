@@ -17,6 +17,7 @@ public_depends:
   - storage
 depends:
   - gameplay
+  - isolation
   - registry
   - scene_lifecycle
   - telemetry
@@ -42,6 +43,7 @@ provided_capabilities:
 optional_ports:
   - IGameplayPort
   - IParserExtensionPort
+  - ISandboxIsolationPort
 core_facets:
   - hook
   - rtti

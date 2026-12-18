@@ -60,7 +60,109 @@ end
 
 function M.apply_score_policy()
     if not ark or not ark.catalog or not ark.catalog.set_custom_score_policy then return end
-    pcall(ark.catalog.set_custom_score_policy, state.settings.score_policy or "local_only")
+    local caps = state.detect_host_capabilities()
+    local pol = state.settings.score_policy or (caps.isolated_native_scores and "isolated_native" or "local_only")
+    if pol == "isolated_native" and not caps.isolated_native_scores then
+        pol = "local_only"
+    end
+    pcall(ark.catalog.set_custom_score_policy, pol)
+end
+
+-- Pure-Lua + 3.2.0-compatible pack cover format guard:
+-- Native Arcaea (Cocos2d-x) ONLY supports PNG and JPEG pack covers; feeding GIF/WebP/SVG
+-- into hot_register_pack / set_pack_cover causes a native crash when returning to SongSelect!
+local NATIVE_PACK_IMAGE_EXT = { png = true, jpg = true, jpeg = true }
+local WEBVIEW_PACK_IMAGE_EXT = { png = true, jpg = true, jpeg = true, gif = true, webp = true, svg = true, avif = true }
+
+function M.is_webview_supported_image(path)
+    if type(path) ~= "string" or path == "" then return false end
+    local ext = utils.ext_lower(path)
+    return WEBVIEW_PACK_IMAGE_EXT[ext] == true
+end
+
+function M.is_native_supported_image(path)
+    if type(path) ~= "string" or path == "" then return false, "empty" end
+    local ext = utils.ext_lower(path)
+    if not NATIVE_PACK_IMAGE_EXT[ext] then
+        return false, "unsupported_ext:" .. tostring(ext)
+    end
+    -- Use 3.2.0-beta validate_import_media(dir, rel, "image") to reject misnamed GIF/WebP files
+    -- (e.g., an animated GIF renamed to cover.png by older Chart Studio versions!).
+    if ark and ark.platform and type(ark.platform.validate_import_media) == "function" then
+        local dir = utils.dirname(path)
+        local base = utils.basename(path)
+        if dir ~= "" and base ~= "" then
+            local ok_call, info, err = pcall(ark.platform.validate_import_media, dir, base, "image")
+            if ok_call then
+                if type(info) == "table" and (info.format == "png" or info.format == "jpeg") then
+                    return true, info.format
+                end
+                if info == nil and type(err) == "string" then
+                    if err:find("Invalid PNG or JPEG", 1, true) or err:find("Blocked executable", 1, true)
+                        or err:find("empty", 1, true) then
+                        return false, err
+                    end
+                end
+            end
+        end
+    end
+    return true, (ext == "png") and "png" or "jpeg"
+end
+
+-- Resolve a guaranteed native-safe (PNG/JPEG only) pack cover path for Cocos2d-x SongSelect.
+-- Returns "" when no native-safe cover is configured (falling back safely to default cover).
+function M.resolve_native_pack_cover(rec)
+    if type(rec) ~= "table" then return "" end
+    if type(rec.native_cover_path) == "string" and rec.native_cover_path ~= "" then
+        if M.is_native_supported_image(rec.native_cover_path) then
+            return rec.native_cover_path
+        end
+        return ""
+    end
+    if rec.native_cover_cleared == true then
+        return ""
+    end
+    if type(rec.cover_path) == "string" and rec.cover_path ~= "" then
+        if M.is_native_supported_image(rec.cover_path) then
+            return rec.cover_path
+        end
+    end
+    return ""
+end
+
+-- Self-heal legacy packs whose cover_path held a GIF/WebP misnamed as .png (from v1.3.1/v1.4.0)
+-- so they continue displaying in WebView while never crashing native SongSelect.
+local function heal_legacy_non_native_pack_cover(pack_id, rec)
+    if type(rec) ~= "table" then return false end
+    local src = rec.cover_path
+    if type(src) ~= "string" or src == "" then return false end
+    if M.is_native_supported_image(src) then return false end
+
+    local changed = false
+    if type(rec.native_cover_path) == "string" and rec.native_cover_path ~= ""
+        and not M.is_native_supported_image(rec.native_cover_path) then
+        rec.native_cover_path = ""
+        changed = true
+    end
+    if (not rec.display_cover_rel or rec.display_cover_rel == "") then
+        local data_dir = ark and ark.storage and ark.storage.data_dir and ark.storage.data_dir() or ""
+        if data_dir ~= "" and ark and ark.platform and ark.platform.copy_import_file then
+            local ext = utils.ext_lower(src)
+            if not WEBVIEW_PACK_IMAGE_EXT[ext] or ext == "png" or ext == "jpg" or ext == "jpeg" then
+                -- Legacy v1.3.1 renamed GIF to cover.png; WebView sniffs GIF cleanly under .gif
+                ext = "gif"
+            end
+            local rel = "pack_display_covers/" .. pack_id .. "/display." .. ext
+            local dst = utils.join_path(data_dir, rel)
+            local copied = pcall(ark.platform.copy_import_file, src, dst)
+            if copied then
+                rec.display_cover_rel = rel
+                rec.cover_path = dst
+                changed = true
+            end
+        end
+    end
+    return changed
 end
 
 -- Build a valid normalized Arcaea 7.x packlist JSON string
@@ -108,7 +210,8 @@ function M.ensure_default_pack()
 end
 
 -- Register or update a custom pack both live and in persistent storage
-function M.upsert_pack(spec)
+function M.upsert_pack(spec, opts)
+    opts = opts or {}
     if not ark or not ark.catalog then return false, "catalog unavailable" end
     local pack_id = tostring(spec.id or spec.pack_id or "")
     if pack_id == "" then return false, "pack_id 不能为空" end
@@ -138,6 +241,20 @@ function M.upsert_pack(spec)
     local existing = state.data.packs[pack_id]
     local cover_path = spec.cover_path
     if cover_path == nil and existing then cover_path = existing.cover_path end
+    local native_cover_path = spec.native_cover_path
+    if native_cover_path == nil and existing then native_cover_path = existing.native_cover_path end
+    local display_cover_rel = spec.display_cover_rel
+    if display_cover_rel == nil and existing then display_cover_rel = existing.display_cover_rel end
+    local native_cover_cleared = (spec.native_cover_cleared ~= nil)
+        and (spec.native_cover_cleared == true)
+        or (existing and existing.native_cover_cleared == true) or nil
+
+    local safe_native_cover = M.resolve_native_pack_cover({
+        cover_path = cover_path,
+        native_cover_path = native_cover_path,
+        native_cover_cleared = native_cover_cleared,
+    })
+
     local custom_cat = spec.custom_category
     if custom_cat == nil then
         custom_cat = (existing and existing.custom_category) or M.CUSTOM_CATEGORY_ID
@@ -159,7 +276,7 @@ function M.upsert_pack(spec)
     if live_exists and ark.catalog.hot_update_pack then
         ok, err = ark.catalog.hot_update_pack(pack_id, {
             pack_json = json_str,
-            cover_path = cover_path or "",
+            cover_path = safe_native_cover,
             custom_category = custom_cat,
             after_pack_id = after_id,
             before_pack_id = before_id,
@@ -168,7 +285,7 @@ function M.upsert_pack(spec)
             ok, err = ark.catalog.hot_register_pack({
                 pack_id = pack_id,
                 pack_json = json_str,
-                cover_path = cover_path or "",
+                cover_path = safe_native_cover,
                 custom_category = custom_cat,
                 after_pack_id = after_id,
                 before_pack_id = before_id,
@@ -178,7 +295,7 @@ function M.upsert_pack(spec)
         ok, err = ark.catalog.hot_register_pack({
             pack_id = pack_id,
             pack_json = json_str,
-            cover_path = cover_path or "",
+            cover_path = safe_native_cover,
             custom_category = custom_cat,
             after_pack_id = after_id,
             before_pack_id = before_id,
@@ -197,6 +314,9 @@ function M.upsert_pack(spec)
         pack_json = json_str,
         studio_section = studio_section,
         cover_path = cover_path or "",
+        display_cover_rel = display_cover_rel or "",
+        native_cover_path = safe_native_cover,
+        native_cover_cleared = native_cover_cleared,
         store_item_id = spec.store_item_id or (existing and existing.store_item_id) or "",
         custom_category = custom_cat,
         after_pack_id = after_id,
@@ -204,8 +324,12 @@ function M.upsert_pack(spec)
         created_at = (existing and existing.created_at) or now,
         updated_at = now,
     }
-    state.save(true)
-    bump_mutation()
+    if not opts.defer_save then
+        state.save(true)
+    end
+    if not opts.defer_refresh then
+        bump_mutation()
+    end
     return true, norm_obj
 end
 
@@ -259,7 +383,7 @@ function M.ensure_pack_live(pack_id)
     local ok, res = pcall(ark.catalog.hot_register_pack, {
         pack_id = p.id or pack_id,
         pack_json = p.pack_json,
-        cover_path = p.cover_path or "",
+        cover_path = M.resolve_native_pack_cover(p),
         custom_category = p.custom_category or M.CUSTOM_CATEGORY_ID,
         after_pack_id = p.after_pack_id or "base",
         before_pack_id = p.before_pack_id or "",
@@ -267,13 +391,12 @@ function M.ensure_pack_live(pack_id)
     return ok and res ~= false
 end
 
--- Register or update a custom song both live and in persistent storage
-function M.upsert_song(rec, is_update)
-    if not ark or not ark.catalog then return false, "catalog unavailable" end
+-- Prepare a normalized persisted song record without yet saving/registering
+local function prepare_stored_song_record(rec)
     local song_id = tostring(rec.id or rec.song_id or "")
-    if song_id == "" then return false, "song_id 不能为空" end
+    if song_id == "" then return nil, "song_id 不能为空" end
     if M.is_official_song(song_id) then
-        return false, "不能覆盖官方曲目 ID: " .. song_id
+        return nil, "不能覆盖官方曲目 ID: " .. song_id
     end
 
     local pack_id = tostring(rec.pack_id or "")
@@ -284,7 +407,7 @@ function M.upsert_song(rec, is_update)
             pack_id = M.ensure_default_pack()
         end
     elseif not state.data.packs[pack_id] then
-        M.upsert_pack({ id = pack_id, name = pack_id })
+        M.upsert_pack({ id = pack_id, name = pack_id }, { defer_save = true, defer_refresh = true })
     else
         M.ensure_pack_live(pack_id)
     end
@@ -295,7 +418,7 @@ function M.upsert_song(rec, is_update)
     song_obj.id = song_id
     song_obj.set = pack_id
     local json_str = utils.json_encode(song_obj)
-    if not json_str then return false, "无法序列化 song_json" end
+    if not json_str then return nil, "无法序列化 song_json" end
 
     local existing = state.data.songs[song_id]
     local stored = utils.deep_copy(existing or {})
@@ -316,12 +439,34 @@ function M.upsert_song(rec, is_update)
     stored.small_jacket_files = normalize_rc_file_map(rec.small_jacket_files ~= nil and rec.small_jacket_files or stored.small_jacket_files)
     stored.audio_files = normalize_rc_file_map(rec.audio_files ~= nil and rec.audio_files or stored.audio_files)
     stored.background_files = normalize_rc_file_map(rec.background_files ~= nil and rec.background_files or stored.background_files)
+    if rec.aff_hashes ~= nil then
+        stored.aff_hashes = normalize_rc_file_map(rec.aff_hashes)
+    end
+    if rec.bg_status ~= nil then
+        stored.bg_status = tostring(rec.bg_status)
+    end
+    if rec.extra_file_count ~= nil then
+        stored.extra_file_count = tonumber(rec.extra_file_count) or 0
+    end
+    if rec.imported_unknown_files ~= nil then
+        stored.imported_unknown_files = (rec.imported_unknown_files == true)
+    end
     stored.rating_class = rec.rating_class or stored.rating_class or 2
     stored.declared_class_mask = rec.declared_class_mask or stored.declared_class_mask or 0
     stored.keep_local_scores = (rec.keep_local_scores ~= nil) and rec.keep_local_scores or (stored.keep_local_scores ~= false)
     local now = utils.now_ms()
     stored.created_at = stored.created_at or now
     stored.updated_at = now
+    return stored, nil
+end
+
+-- Register or update a custom song both live and in persistent storage
+function M.upsert_song(rec, is_update, opts)
+    opts = opts or {}
+    if not ark or not ark.catalog then return false, "catalog unavailable" end
+    local stored, perr = prepare_stored_song_record(rec)
+    if not stored then return false, perr end
+    local song_id = stored.id
 
     local live_spec = make_live_song_spec(stored)
     local ok, err
@@ -336,16 +481,179 @@ function M.upsert_song(rec, is_update)
     if not ok then return false, err or "注册曲目失败" end
 
     state.data.songs[song_id] = stored
-    local saved = state.save(true)
-    if not saved and ark and ark.log then
-        ark.log("[ChartStudio] WARNING: failed to persist registry after upsert_song(" .. tostring(song_id) .. ")")
+    if not opts.defer_save then
+        local saved = state.save(true)
+        if not saved and ark and ark.log then
+            ark.log("[ChartStudio] WARNING: failed to persist registry after upsert_song(" .. tostring(song_id) .. ")")
+        end
     end
-    bump_mutation()
+    if not opts.defer_refresh then
+        bump_mutation()
+    end
     return true, stored
 end
 
+-- Batch-register newly imported songs via a single hot_register_songs call per chunk
+-- (avoids exhausting the C++ 128 MiB retired-index budget) and hot-update overwritten songs.
+-- entries = { { rec = ..., is_update = bool }, ... }
+function M.upsert_songs_batch(entries, opts)
+    opts = opts or {}
+    local result = {
+        succeeded = {}, -- array of { id, is_update, stored }
+        failed = {},    -- array of { id, error }
+    }
+    if not ark or not ark.catalog then
+        for _, item in ipairs(entries or {}) do
+            local sid = tostring((item.rec and (item.rec.id or item.rec.song_id)) or "?")
+            result.failed[#result.failed + 1] = { id = sid, error = "catalog unavailable" }
+        end
+        return result
+    end
+
+    local new_items = {}
+    local update_items = {}
+    for _, item in ipairs(entries or {}) do
+        local stored, perr = prepare_stored_song_record(item.rec or {})
+        if not stored then
+            local sid = tostring((item.rec and (item.rec.id or item.rec.song_id)) or "?")
+            result.failed[#result.failed + 1] = { id = sid, error = perr or "准备曲目记录失败" }
+        elseif item.is_update then
+            update_items[#update_items + 1] = stored
+        else
+            new_items[#new_items + 1] = stored
+        end
+    end
+
+    -- 1. Register all brand-new / renamed songs in large batches via hot_register_songs
+    if #new_items > 0 then
+        local CHUNK = 128
+        for start_i = 1, #new_items, CHUNK do
+            local end_i = math.min(#new_items, start_i + CHUNK - 1)
+            local batch_specs = {}
+            local by_id = {}
+            for i = start_i, end_i do
+                local st = new_items[i]
+                batch_specs[#batch_specs + 1] = make_live_song_spec(st)
+                by_id[st.id] = st
+            end
+            if ark.catalog.hot_register_songs then
+                local ok_call, bres = pcall(ark.catalog.hot_register_songs, batch_specs)
+                if ok_call and type(bres) == "table" then
+                    local ok_ids = {}
+                    for _, sid in ipairs(bres.registered or bres.succeeded or {}) do
+                        ok_ids[sid] = true
+                        local st = by_id[sid]
+                        if st then
+                            state.data.songs[sid] = st
+                            result.succeeded[#result.succeeded + 1] = { id = sid, is_update = false, stored = st }
+                        end
+                    end
+                    for _, f in ipairs(bres.failed or {}) do
+                        local fid = tostring(f.song_id or f.id or "")
+                        local ferr = tostring(f.error or "批量注册失败")
+                        -- Fallback: if already hot-registered, try hot_update_song
+                        if by_id[fid] and ferr:find("already", 1, true) and ark.catalog.hot_update_song then
+                            local uok, uerr = ark.catalog.hot_update_song(fid, make_live_song_spec(by_id[fid]))
+                            if uok then
+                                state.data.songs[fid] = by_id[fid]
+                                result.succeeded[#result.succeeded + 1] = { id = fid, is_update = true, stored = by_id[fid] }
+                                ok_ids[fid] = true
+                            else
+                                result.failed[#result.failed + 1] = { id = fid, error = tostring(uerr or ferr) }
+                            end
+                        else
+                            result.failed[#result.failed + 1] = { id = fid, error = ferr }
+                        end
+                    end
+                    for i = start_i, end_i do
+                        local st = new_items[i]
+                        if not ok_ids[st.id] then
+                            local already_failed = false
+                            for _, ff in ipairs(result.failed) do
+                                if ff.id == st.id then already_failed = true break end
+                            end
+                            if not already_failed then
+                                result.failed[#result.failed + 1] = { id = st.id, error = "未返回注册结果" }
+                            end
+                        end
+                    end
+                else
+                    -- Fallback to per-song registration if batch call errored
+                    for i = start_i, end_i do
+                        local st = new_items[i]
+                        local ok_s, err_s = ark.catalog.hot_register_song(make_live_song_spec(st))
+                        if ok_s then
+                            state.data.songs[st.id] = st
+                            result.succeeded[#result.succeeded + 1] = { id = st.id, is_update = false, stored = st }
+                        else
+                            result.failed[#result.failed + 1] = { id = st.id, error = tostring(err_s or "注册失败") }
+                        end
+                    end
+                end
+            else
+                for i = start_i, end_i do
+                    local st = new_items[i]
+                    local ok_s, err_s = ark.catalog.hot_register_song(make_live_song_spec(st))
+                    if ok_s then
+                        state.data.songs[st.id] = st
+                        result.succeeded[#result.succeeded + 1] = { id = st.id, is_update = false, stored = st }
+                    else
+                        result.failed[#result.failed + 1] = { id = st.id, error = tostring(err_s or "注册失败") }
+                    end
+                end
+            end
+            utils.yield_checkpoint()
+        end
+    end
+
+    -- 2. Apply overwrite updates via hot_update_song & invalidate cover/bg caches
+    local updated_ids = {}
+    for _, st in ipairs(update_items) do
+        local live_spec = make_live_song_spec(st)
+        local ok_u, err_u
+        if ark.catalog.hot_update_song then
+            ok_u, err_u = ark.catalog.hot_update_song(st.id, live_spec)
+            if not ok_u then
+                ok_u, err_u = ark.catalog.hot_register_song(live_spec)
+            end
+        else
+            ok_u, err_u = ark.catalog.hot_register_song(live_spec)
+        end
+        if ok_u then
+            state.data.songs[st.id] = st
+            updated_ids[#updated_ids + 1] = st.id
+            result.succeeded[#result.succeeded + 1] = { id = st.id, is_update = true, stored = st }
+        else
+            result.failed[#result.failed + 1] = { id = st.id, error = tostring(err_u or "覆盖更新失败") }
+        end
+        utils.yield_checkpoint()
+    end
+
+    if #updated_ids > 0 and ark.catalog.invalidate then
+        pcall(ark.catalog.invalidate, {
+            assets = true,
+            covers = true,
+            song_select = true,
+            song_ids = updated_ids,
+        })
+    end
+
+    if not opts.defer_save then
+        state.save(true)
+    end
+    if not opts.defer_refresh then
+        bump_mutation()
+    end
+    return result
+end
+
+function M.bump_mutation()
+    bump_mutation()
+end
+
 -- Move custom song between custom packs (immediately reflected in native SongSelect!)
-function M.move_song(song_id, target_pack_id)
+function M.move_song(song_id, target_pack_id, opts)
+    opts = opts or {}
     local rec = state.data.songs[song_id]
     if not rec then return false, "仅支持移动自制曲目" end
     if not target_pack_id or target_pack_id == "" or M.is_official_pack(target_pack_id) then
@@ -367,8 +675,8 @@ function M.move_song(song_id, target_pack_id)
         rec.song_json = utils.json_encode(obj) or rec.song_json
     end
     rec.updated_at = utils.now_ms()
-    state.save(true)
-    bump_mutation()
+    if not opts.defer_save then state.save(true) end
+    if not opts.defer_refresh then bump_mutation() end
     return true
 end
 
@@ -386,17 +694,19 @@ function M.patch_song_asset(song_id, role, src_path, rating_class)
     end
 
     local rc = tonumber(rating_class)
+    local src_ext = utils.ext_lower(src_path or "")
+    local img_ext = (src_ext == "png") and "png" or "jpg"
     local rel_target
     if role == "jacket" then
-        rel_target = (rc and rc >= 0 and rc <= 4) and (tostring(rc) .. ".jpg") or "base.jpg"
+        rel_target = (rc and rc >= 0 and rc <= 4) and (tostring(rc) .. "." .. img_ext) or ("base." .. img_ext)
     elseif role == "small_jacket" then
-        rel_target = (rc and rc >= 0 and rc <= 4) and (tostring(rc) .. "_256.jpg") or "base_256.jpg"
+        rel_target = (rc and rc >= 0 and rc <= 4) and (tostring(rc) .. "_256." .. img_ext) or ("base_256." .. img_ext)
     elseif role == "audio" then
         rel_target = (rc and rc >= 0 and rc <= 4) and (tostring(rc) .. ".ogg") or "base.ogg"
     elseif role == "preview" then
         rel_target = "preview.ogg"
     elseif role == "bg" then
-        rel_target = (rc and rc >= 0 and rc <= 4) and ("bg_" .. tostring(rc) .. ".jpg") or "bg.jpg"
+        rel_target = (rc and rc >= 0 and rc <= 4) and ("bg_" .. tostring(rc) .. "." .. img_ext) or ("bg." .. img_ext)
     elseif role == "aff" then
         local diff = (rc and rc >= 0 and rc <= 4) and rc or (rec.rating_class or 2)
         rel_target = tostring(diff) .. ".aff"
@@ -443,6 +753,13 @@ function M.patch_song_asset(song_id, role, src_path, rating_class)
         local diff = (rc and rc >= 0 and rc <= 4) and math.floor(rc) or math.floor(rec.rating_class or 2)
         rec.aff_files = normalize_rc_file_map(rec.aff_files) or {}
         rec.aff_files[tostring(diff)] = rel_target
+        if ark.platform and ark.platform.sha256_file and patched.root_dir then
+            local h = ark.platform.sha256_file(utils.join_path(patched.root_dir, rel_target))
+            if type(h) == "string" and h ~= "" then
+                rec.aff_hashes = normalize_rc_file_map(rec.aff_hashes) or {}
+                rec.aff_hashes[tostring(diff)] = h
+            end
+        end
     end
 
     local ok, uerr = M.upsert_song(rec, true)
@@ -463,46 +780,165 @@ function M.patch_song_asset(song_id, role, src_path, rating_class)
     return true, patched
 end
 
--- Replace a custom pack's cover image and flush cover textures immediately
-function M.patch_pack_cover(pack_id, src_image_path)
+-- Replace a custom pack's cover image with dual-cover safety (100% 3.2.0-beta compatible):
+--   target = "auto" (default) | "display" (WebView manager only: GIF/WebP/PNG/JPG/SVG/AVIF)
+--                             | "native"  (Vanilla SongSelect only: strictly PNG/JPG)
+-- Non-native formats (GIF/WebP/SVG) are NEVER passed to native set_pack_cover / hot_register_pack,
+-- eliminating crashes when switching back to vanilla SongSelect or after gameplay results.
+function M.patch_pack_cover(pack_id, src_image_path, target)
     local rec = state.data.packs[pack_id]
     if not rec then return false, "仅支持修改自定义曲包封面" end
     if not src_image_path or src_image_path == "" then return false, "图片路径无效" end
 
-    local final_cover = src_image_path
+    target = tostring(target or "auto")
+    if target ~= "display" and target ~= "native" then target = "auto" end
+
+    local src_ext = utils.ext_lower(src_image_path)
+    local is_native, native_reason = M.is_native_supported_image(src_image_path)
     local data_dir = ark.storage and ark.storage.data_dir and ark.storage.data_dir() or ""
-    if data_dir ~= "" and ark.platform and ark.platform.copy_import_file then
-        local stage_dir = utils.join_path(data_dir, "pack_covers/" .. pack_id)
-        local ext = utils.ext_lower(src_image_path)
-        if ext ~= "png" and ext ~= "jpg" and ext ~= "jpeg" then ext = "png" end
-        local dst_file = utils.join_path(stage_dir, "cover." .. ext)
-        local copied, cerr = ark.platform.copy_import_file(src_image_path, dst_file)
-        if copied then
-            local store_id = "pack_" .. pack_id
-            local committed = ark.platform.store_commit and ark.platform.store_commit(state.MOD_ID, store_id, stage_dir)
-            if committed and committed.root_dir then
-                final_cover = utils.join_path(committed.root_dir, "cover." .. ext)
-                rec.store_item_id = store_id
-                if ark.platform.store_gc then pcall(ark.platform.store_gc, state.MOD_ID, store_id) end
-            else
-                final_cover = dst_file
-            end
-        elseif ark and ark.log then
-            ark.log("[ChartStudio] copy_import_file fallback for pack cover: " .. tostring(cerr))
+
+    if target == "native" then
+        if not is_native then
+            return false, "原生选曲封面仅支持 PNG / JPG 图片（GIF 或 WebP 请设为管理器封面，原因: " .. tostring(native_reason) .. "）"
+        end
+    else
+        local eff_ext = src_ext
+        if eff_ext == "" then eff_ext = is_native and "png" or "gif" end
+        if not WEBVIEW_PACK_IMAGE_EXT[eff_ext] then
+            return false, "不支持的图片格式: ." .. tostring(eff_ext) .. "（支持 GIF / WebP / PNG / JPG / SVG / AVIF）"
         end
     end
 
-    local ok, err = ark.catalog.set_pack_cover(pack_id, final_cover)
-    if not ok then return false, err or "设置曲包封面失败" end
+    local function save_display_copy()
+        local ext = src_ext
+        if not WEBVIEW_PACK_IMAGE_EXT[ext] then
+            ext = is_native and "png" or "gif"
+        elseif not is_native and (ext == "png" or ext == "jpg" or ext == "jpeg") then
+            -- Misnamed GIF/WebP with .png/.jpg suffix: store as .gif so WebView MIME & animation flags stay accurate
+            ext = "gif"
+        end
+        if data_dir ~= "" and ark.platform and ark.platform.copy_import_file then
+            local rel = "pack_display_covers/" .. pack_id .. "/display." .. ext
+            local dst = utils.join_path(data_dir, rel)
+            local copied, cerr = ark.platform.copy_import_file(src_image_path, dst)
+            if copied then
+                return dst, rel
+            elseif ark and ark.log then
+                ark.log("[ChartStudio] copy_import_file failed for display cover: " .. tostring(cerr))
+            end
+        end
+        return src_image_path, ""
+    end
 
-    rec.cover_path = final_cover
+    local function save_native_copy()
+        local final_cover = src_image_path
+        local ext = (src_ext == "jpg" or src_ext == "jpeg") and src_ext or "png"
+        if native_reason == "jpeg" then ext = "jpg" elseif native_reason == "png" then ext = "png" end
+        if data_dir ~= "" and ark.platform and ark.platform.copy_import_file then
+            local stage_dir = utils.join_path(data_dir, "pack_covers/" .. pack_id)
+            local dst_file = utils.join_path(stage_dir, "cover." .. ext)
+            local copied, cerr = ark.platform.copy_import_file(src_image_path, dst_file)
+            if copied then
+                local store_id = "pack_" .. pack_id
+                local committed = ark.platform.store_commit and ark.platform.store_commit(state.MOD_ID, store_id, stage_dir)
+                if committed and committed.root_dir then
+                    final_cover = utils.join_path(committed.root_dir, "cover." .. ext)
+                    rec.store_item_id = store_id
+                    if ark.platform.store_gc then pcall(ark.platform.store_gc, state.MOD_ID, store_id) end
+                else
+                    final_cover = dst_file
+                end
+            elseif ark and ark.log then
+                ark.log("[ChartStudio] copy_import_file fallback for native pack cover: " .. tostring(cerr))
+            end
+        end
+        return final_cover
+    end
+
+    local display_only = (target == "display") or (target == "auto" and not is_native)
+    local out_path = src_image_path
+    local msg = "曲包封面已热更新"
+
+    if target == "native" then
+        local final_native = save_native_copy()
+        local ok, err = ark.catalog.set_pack_cover(pack_id, final_native)
+        if not ok then return false, err or "设置原生曲包封面失败" end
+        rec.native_cover_path = final_native
+        rec.native_cover_cleared = nil
+        if not rec.display_cover_rel or rec.display_cover_rel == "" then
+            rec.cover_path = final_native
+        end
+        out_path = final_native
+        msg = "原生选曲封面已热更新"
+    elseif display_only then
+        -- Snapshot any existing valid native PNG/JPG cover BEFORE mutating rec.cover_path!
+        local prev_native = M.resolve_native_pack_cover(rec)
+        local dst_path, rel_path = save_display_copy()
+        rec.cover_path = dst_path
+        rec.display_cover_rel = rel_path
+        -- Preserve any existing valid PNG/JPG native cover; if none, unmount native VFS cover ("")
+        -- via 3.2.0-compatible set_pack_cover(pack_id, "") so Cocos SongSelect never crashes on GIF/WebP!
+        rec.native_cover_path = prev_native
+        if prev_native == "" and ark.catalog and ark.catalog.set_pack_cover then
+            pcall(ark.catalog.set_pack_cover, pack_id, "")
+        end
+        out_path = dst_path
+        if target == "display" then
+            msg = "管理器展示封面已更新（原生选曲保持不变）"
+        else
+            msg = "已设为管理器动态/扩展封面（原生选曲不支持该格式，已自动兜底防闪退）"
+        end
+    else
+        -- target == "auto" and is_native (PNG/JPG): update BOTH manager display and native SongSelect
+        local final_native = save_native_copy()
+        local ok, err = ark.catalog.set_pack_cover(pack_id, final_native)
+        if not ok then return false, err or "设置曲包封面失败" end
+        local _, rel_path = save_display_copy()
+        rec.native_cover_path = final_native
+        rec.native_cover_cleared = nil
+        rec.cover_path = final_native
+        rec.display_cover_rel = rel_path
+        out_path = final_native
+        msg = "曲包封面已热更新（管理器与原生选曲已同步）"
+    end
+
     rec.updated_at = utils.now_ms()
     if ark.catalog.invalidate then
         pcall(ark.catalog.invalidate, { covers = true, assets = true, pack_ids = { pack_id } })
     end
     state.save(true)
     bump_mutation()
-    return true, final_cover
+    return true, {
+        path = out_path,
+        display_cover_rel = rec.display_cover_rel or "",
+        native_cover_path = rec.native_cover_path or "",
+        target = target,
+        display_only = display_only,
+        message = msg,
+    }
+end
+
+function M.clear_pack_cover(pack_id, target)
+    local rec = state.data.packs[pack_id]
+    if not rec then return false, "仅支持修改自定义曲包封面" end
+    target = tostring(target or "display")
+    if target == "native" then
+        rec.native_cover_path = ""
+        rec.native_cover_cleared = true
+        if ark and ark.catalog and ark.catalog.set_pack_cover then
+            pcall(ark.catalog.set_pack_cover, pack_id, "")
+        end
+    else
+        rec.display_cover_rel = ""
+        rec.cover_path = rec.native_cover_path or ""
+    end
+    rec.updated_at = utils.now_ms()
+    if ark and ark.catalog and ark.catalog.invalidate then
+        pcall(ark.catalog.invalidate, { covers = true, assets = true, pack_ids = { pack_id } })
+    end
+    state.save(true)
+    bump_mutation()
+    return true
 end
 
 -- Delete a custom song from live catalog, persistent registry, and asset store
@@ -547,8 +983,9 @@ function M.delete_pack(pack_id, policy, reassign_pack_id)
             if not reassign_pack_id or reassign_pack_id == "" or reassign_pack_id == pack_id or not state.data.packs[reassign_pack_id] then
                 return false, "请指定有效的目标自定义曲包"
             end
-            for _, sid in ipairs(member_songs) do
-                local mok, merr = M.move_song(sid, reassign_pack_id)
+            for idx_m, sid in ipairs(member_songs) do
+                if idx_m % 8 == 0 then utils.yield_checkpoint() end
+                local mok, merr = M.move_song(sid, reassign_pack_id, { defer_save = true, defer_refresh = true })
                 if not mok then return false, merr end
             end
         end
@@ -559,7 +996,8 @@ function M.delete_pack(pack_id, policy, reassign_pack_id)
     if not ok then return false, err or "删除曲包失败" end
 
     if cascade then
-        for _, sid in ipairs(member_songs) do
+        for idx_c, sid in ipairs(member_songs) do
+            if idx_c % 16 == 0 then utils.yield_checkpoint() end
             local srec = state.data.songs[sid]
             if srec and srec.store_item_id and srec.store_item_id ~= "" and ark.platform and ark.platform.store_delete then
                 pcall(ark.platform.store_delete, state.MOD_ID, srec.store_item_id)
@@ -581,7 +1019,8 @@ function M.delete_pack(pack_id, policy, reassign_pack_id)
 end
 
 -- Hide or unhide an official (or any) pack in native PackSelect & Studio
-function M.set_pack_hidden(pack_id, hidden)
+function M.set_pack_hidden(pack_id, hidden, opts)
+    opts = opts or {}
     if not pack_id or pack_id == "" then return false, "pack_id 无效" end
     hidden = (hidden == true)
     if ark and ark.catalog and ark.catalog.set_pack_hidden then
@@ -593,8 +1032,8 @@ function M.set_pack_hidden(pack_id, hidden)
     else
         state.data.hidden_official_packs[pack_id] = nil
     end
-    state.save(true)
-    bump_mutation()
+    if not opts.defer_save then state.save(true) end
+    if not opts.defer_refresh then bump_mutation() end
     return true
 end
 
@@ -671,16 +1110,22 @@ function M.enqueue_startup_restore(on_complete)
     end
     table.sort(pack_list, function(a, b) return a.id < b.id end)
 
-    -- 1. Register persisted custom packs (2 per frame)
+    -- 1. Register persisted custom packs (2 per frame), self-healing any legacy non-native covers
+    local healed_any_pack = false
     for i = 1, #pack_list, 2 do
         local chunk_end = math.min(#pack_list, i + 1)
         q:push(function()
             for j = i, chunk_end do
                 local p = pack_list[j].rec
+                if heal_legacy_non_native_pack_cover(p.id, p) then
+                    healed_any_pack = true
+                end
+                local safe_native = M.resolve_native_pack_cover(p)
+                if p.native_cover_path == nil then p.native_cover_path = safe_native end
                 pcall(ark.catalog.hot_register_pack, {
                     pack_id = p.id,
                     pack_json = p.pack_json,
-                    cover_path = p.cover_path or "",
+                    cover_path = safe_native,
                     custom_category = p.custom_category or M.CUSTOM_CATEGORY_ID,
                     after_pack_id = p.after_pack_id or "base",
                     before_pack_id = p.before_pack_id or "",
@@ -719,7 +1164,7 @@ function M.enqueue_startup_restore(on_complete)
                     ark.log("[ChartStudio] startup restore batch error: " .. tostring(rres))
                 elseif type(rres) == "table" and ark and ark.log then
                     local fcnt = type(rres.failed) == "table" and #rres.failed or 0
-                    local scnt = type(rres.succeeded) == "table" and #rres.succeeded or 0
+                    local scnt = type(rres.registered or rres.succeeded) == "table" and #(rres.registered or rres.succeeded) or 0
                     if fcnt > 0 then
                         ark.log("[ChartStudio] startup restore batch: succeeded=" .. tostring(scnt) .. " failed=" .. tostring(fcnt))
                     end
@@ -742,6 +1187,9 @@ function M.enqueue_startup_restore(on_complete)
         if type(state.data.pack_order) == "table" and #state.data.pack_order > 0
             and ark and ark.catalog and ark.catalog.set_pack_order then
             pcall(ark.catalog.set_pack_order, state.data.pack_order)
+        end
+        if healed_any_pack then
+            state.save(true)
         end
         bump_mutation()
         if on_complete then on_complete(#pack_list, #song_list) end

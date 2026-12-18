@@ -125,6 +125,9 @@ public:
                                     std::string_view /*custom_category*/ = {}) {}
     virtual void remove_live_record(CatalogRecordKind /*kind*/, std::string_view /*id*/) {}
     virtual void clear_live_records() {}
+    virtual void set_live_bg_override(std::string_view /*song_id*/,
+                                      std::string_view /*base_bg_key*/,
+                                      std::unordered_map<int32_t, std::string> /*diff_bg_keys*/ = {}) {}
     [[nodiscard]] virtual uint64_t catalog_revision() const { return 0; }
     [[nodiscard]] virtual std::vector<CatalogPack> list_packs() const = 0;
     [[nodiscard]] virtual std::optional<CatalogPack> get_pack(std::string_view pack_id) const = 0;
