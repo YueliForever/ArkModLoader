@@ -328,9 +328,9 @@ void test_rtti_resolver_against_clean_baseline_so() {
     ARK_CHECK(loader.early_init({test_mod}, {}, ark::bindings::probe_arcaea_core_targets));
     const auto& diag = loader.diagnostics();
     ARK_CHECK(diag.healthy);
-    ARK_CHECK(diag.build_id == "74c3213a586506c8178cce7b5e21e6abe2cc01df");
-    ARK_CHECK(diag.total_rtti_classes == 909);
-    ARK_CHECK(diag.special_scene_count == 23);
+    ARK_CHECK(diag.build_id == ark::bindings::kAndroidArm64BaselineBuildId);
+    ARK_CHECK(diag.total_rtti_classes == 1082);
+    ARK_CHECK(diag.special_scene_count == 30);
     ARK_CHECK(loader.sandbox_mode() == ARK_SANDBOX_OFFLINE);
 
     // Verify FileUtilsAndroid vs FileUtils (exact 53 slots, 10 overrides)
@@ -547,25 +547,27 @@ void test_signature_resolver_against_clean_baseline_so() {
     using namespace ark::core;
     SignatureResolver sig(img);
 
-    const VerifiedEntry kEntries[] = {
-        {"song_parser",  0x9AAE78,  {0xe9,0x23,0xb9,0x6d,0xfd,0x7b,0x01,0xa9,0xfc,0x6f,0x02,0xa9,0xfa,0x67,0x03,0xa9}},
-        {"aff_path",     0x1687ED0, {0xff,0x83,0x03,0xd1,0xfd,0x7b,0x0b,0xa9,0xf6,0x57,0x0c,0xa9,0xf4,0x4f,0x0d,0xa9}},
-        {"audio_path",   0x1850E44, {0xff,0x43,0x05,0xd1,0xfd,0x7b,0x10,0xa9,0xfc,0x8b,0x00,0xf9,0xf8,0x5f,0x12,0xa9}},
-        {"settings_row", 0xF98D20,  {0xff,0x03,0x02,0xd1,0xfd,0x7b,0x02,0xa9,0xfb,0x1b,0x00,0xf9,0xfa,0x67,0x04,0xa9}},
-        {"parse_ast",    0x97C724,  {0xff,0x43,0x03,0xd1,0xfd,0x7b,0x08,0xa9,0xf9,0x4b,0x00,0xf9,0xf8,0x5f,0x0a,0xa9}},
-        {"parse_group",  0x133ACA4, {0xff,0xc3,0x03,0xd1,0xfd,0x7b,0x09,0xa9,0xfc,0x6f,0x0a,0xa9,0xfa,0x67,0x0b,0xa9}},
-        ark::bindings::GameplaySeams::kModelDelegateNoteMissedThunk,
-        ark::bindings::GameplaySeams::kModelDelegateNoteJudgedThunk,
+    using namespace ark::bindings;
+    struct ExpectedEntry {
+        VerifiedEntry symbol;
+        uintptr_t expected_rva;
+    };
+    constexpr ExpectedEntry kEntries[] = {
+        {LiveCatalogSignatures::kSongParser, 0xba96fc},
+        {LiveCatalogSignatures::kAffPath, 0x173ba44},
+        {LiveCatalogSignatures::kAudioPath, 0x1a91bd8},
+        {CocosFactorySignatures::kSettingsRowFactory, 0x142caa0},
+        {ChartCompilationSignatures::kParseAst, 0x195cfcc},
+        {ChartCompilationSignatures::kParseGroup, 0x15e41e8},
+        {GameplaySeams::kModelDelegateNoteMissedThunk, 0x15eba60},
+        {GameplaySeams::kModelDelegateNoteJudgedThunk, 0x135da64},
     };
 
     for (const auto& e : kEntries) {
-        auto addr = sig.verify_entry(e);
-        ARK_CHECK(addr.has_value());
-        if (e.rva) ARK_CHECK(*addr == *e.rva);
+        ARK_CHECK(sig.verify_entry(e.symbol) == img.base_address() + e.expected_rva);
     }
 
-    // Also verify all 15 Cocos2d-x 3.12 engine factory signatures from node_abi.hpp!
-    using ark::bindings::CocosFactorySignatures;
+    // Also verify the Cocos2d-x 3.12 engine factory bindings.
     const VerifiedEntry kCocosFactories[] = {
         CocosFactorySignatures::kDirectorGetInstance,
         CocosFactorySignatures::kFileUtilsGetInstance,
@@ -594,16 +596,19 @@ void test_signature_resolver_against_clean_baseline_so() {
     }
 
     // Mismatched signature MUST be rejected (prevents version-drift crash)
-    VerifiedEntry bad = kEntries[0];
+    const auto* baseline = BindingProfileLoader::baseline_profile();
+    ARK_CHECK(baseline && baseline->build_id == img.build_id());
+    const auto* parser = baseline->find_symbol(LiveCatalogSignatures::kSongParser.name);
+    ARK_CHECK(parser);
+    VerifiedEntry bad{"song_parser", parser->rva, parser->expected_bytes};
+    ARK_CHECK(sig.verify_entry(bad) == img.base_address() + parser->rva);
     bad.expected_bytes[0] ^= 0xFF;
     ARK_CHECK(!sig.verify_entry(bad).has_value());
 
     // Wildcard pattern scan locates song_parser cleanly even with shifted/unknown RVA
     auto hits = sig.scan_pattern("E9 23 B9 6D FD 7B 01 A9 FC 6F ?? A9 FA 67 03 A9");
     ARK_CHECK(!hits.empty());
-    bool found_song_parser = false;
-    for (auto h : hits) if (h == 0x9AAE78) found_song_parser = true;
-    ARK_CHECK(found_song_parser);
+    ARK_CHECK(std::ranges::find(hits, img.base_address() + parser->rva) != hits.end());
 }
 
 void test_arm64_binding_relocation() {
@@ -736,31 +741,32 @@ void test_online_sync_isolator_and_real_binary_signatures() {
     ARK_CHECK(iso.should_exclude_from_cloud_sync("custom_trial_01"));
     ARK_CHECK(!iso.should_exclude_from_cloud_sync("sayonarahatsukoi"));
 
+    const auto& upload_checks = OnlineIsolationSignatures::kResultUploadCheckReturnRvas;
     // Clean unmodified official run does NOT block online submit
     iso.begin_gameplay_session("sayonarahatsukoi");
     ARK_CHECK(!iso.is_session_modified());
-    ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", 0x1337EB0));
+    ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", upload_checks[0]));
 
     // Gameplay mutation isolates result-upload checks while keeping unrelated RVAs open
     iso.mark_session_modified("custom_hp");
     ARK_CHECK(iso.is_session_modified());
-    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0x1337EB0));
-    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0x109B0AC));
+    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", upload_checks[0]));
+    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", upload_checks[5]));
     ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", 0xDEADBEEF)); // unrelated network call
 
     // Isolation remains sticky after end_gameplay_session() through result screen
     iso.end_gameplay_session();
-    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0x184CE74));
+    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", upload_checks[4]));
 
     // Starting a brand-new unmodified official session resets session flags cleanly
     iso.begin_gameplay_session("sayonarahatsukoi");
     ARK_CHECK(!iso.is_session_modified());
-    ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", 0x1337EB0));
+    ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", upload_checks[0]));
 
     // Protected custom song automatically activates isolation on session begin
     iso.begin_gameplay_session("custom_trial_01");
     ARK_CHECK(iso.is_force_not_saved());
-    ARK_CHECK(iso.should_block_online_submit("custom_trial_01", 0x0E97EC4));
+    ARK_CHECK(iso.should_block_online_submit("custom_trial_01", upload_checks[2]));
 
     // Offline sandbox mode MUST unconditionally block ALL result upload checks across all 8
     // GameResultScene classes (including Course, ParallelLinkPlay, LinkPlay) and direct submits,
@@ -769,12 +775,12 @@ void test_online_sync_isolator_and_real_binary_signatures() {
     iso.begin_gameplay_session("sayonarahatsukoi");
     ARK_CHECK(!iso.is_session_modified());
     ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0));
-    for (uintptr_t rva : OnlineIsolationSignatures::kResultUploadCheckReturnRvas) {
+    for (uintptr_t rva : upload_checks) {
         ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", rva));
     }
-    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(0x0B14C80)); // CourseGameResultScene
-    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(0x0FA02A4)); // ParallelLinkPlayGameResultScene
-    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(0x1660FFC)); // LinkPlayGameResultScene
+    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(upload_checks[6])); // CourseGameResultScene
+    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(upload_checks[7])); // ParallelLinkPlayGameResultScene
+    ARK_CHECK(OnlineSyncIsolator::is_result_upload_check_rva(upload_checks[8])); // LinkPlayGameResultScene
     ARK_CHECK(!iso.should_block_online_submit("sayonarahatsukoi", 0xDEADBEEF));
 
     // Pre-init GameScene session tracking must preserve NOT SAVED latches recorded during
@@ -787,7 +793,7 @@ void test_online_sync_isolator_and_real_binary_signatures() {
     ARK_CHECK(iso.active_song_id() == "sayonarahatsukoi");
     ARK_CHECK(iso.is_session_modified());
     ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi"));
-    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", 0x1337EB0));
+    ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", upload_checks[0]));
 
     // Transport-level POST /score/song guard classifier (blocks POST score uploads, allows GET leaderboards)
     ARK_CHECK(OnlineSyncIsolator::is_score_upload_http_request(1, "https://arcapi.lowiro.com/coffee/30/score/song"));
@@ -903,7 +909,7 @@ void test_arm64_trampoline_relocator_against_all_12_real_prologues() {
         ARK_CHECK((insn & 0x1Fu) == 8u); // Rd == X8
         reconstructed |= (static_cast<uint64_t>((insn >> 5) & 0xFFFFu) << (k * 16));
     }
-    ARK_CHECK(reconstructed == kSimulatedBase + 0x198B000ull);
+    ARK_CHECK(reconstructed == kSimulatedBase + 0x1c33000ull);
 }
 
 // -----------------------------------------------------------------------------
@@ -1291,7 +1297,7 @@ void test_c_abi_v0_2_host_api_and_song_db_signature() {
     loader.set_native_event_bridge(nullptr);
     event_projection.unbind();
 
-    // Verify SongDatabase::getSongById (0x07A68A4) 16-byte signature & SongSelectScene RTTI on real binary!
+    // Verify the SongDatabase::getSongById signature & SongSelectScene RTTI on real binary!
     const std::string so_path = ark::tests::find_baseline_so_path();
     if (!so_path.empty()) {
         OfflineElf64Image bin;
@@ -1299,7 +1305,7 @@ void test_c_abi_v0_2_host_api_and_song_db_signature() {
         SignatureResolver sig(bin);
         auto get_song_addr = sig.verify_entry(SongSelectSeams::kSongDbGetById);
         ARK_CHECK(get_song_addr.has_value());
-        ARK_CHECK(*get_song_addr == bin.base_address() + 0x07A68A4);
+        ARK_CHECK(*get_song_addr == bin.base_address() + 0xc9ccd4);
 
         RttiResolver rtti(bin);
         ARK_CHECK(rtti.build_index() > 0);

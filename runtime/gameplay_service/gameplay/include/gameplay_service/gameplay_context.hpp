@@ -139,8 +139,10 @@ public:
     bool launch_native_game_scene(void* song_ptr, int32_t difficulty,
                                   std::string* out_error = nullptr, bool blank = false) override;
     bool spawn_sandbox(SandboxLaunchOptions opts = {}, std::string* out_error = nullptr) override;
-    bool queue_pending_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) override;
-    void clear_pending_sandbox() override;
+    [[nodiscard]] uint64_t stage_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) override;
+    [[nodiscard]] bool matches_launch_reservation(uint64_t token, uint64_t generation) const override;
+    void cancel_launch_options(uint64_t token) override;
+    bool confirm_launch_options(uint64_t token, uint64_t generation) override;
     bool tick_pending_sandbox();
     [[nodiscard]] bool has_pending_sandbox() const override;
     [[nodiscard]] std::optional<ProjectedPoint> project_world_to_screen(float wx, float wy, float wz) const override;
@@ -277,7 +279,8 @@ private:
     [[nodiscard]] float compute_effective_speed_for_rebuild(void* scene, void* game) const;
     [[nodiscard]] ArkNodeHandle hud_text_handle(HudText field) const;
 
-    bool apply_sandbox_options_on_active_scene(const SandboxLaunchOptions& opts);
+    bool apply_sandbox_options_on_active_scene(const SandboxLaunchOptions& opts, uint64_t generation);
+    void cancel_launch_options_locked(uint64_t token);
     void install_blank_sandbox_exit_ui(void* scene);
     void remove_blank_sandbox_exit_ui(void* scene, bool restore_native_pause);
     void notify_blank_sandbox_state(bool active);
@@ -361,11 +364,23 @@ private:
     ArcColorReleaseTouchFn native_arc_color_release_touch_ = nullptr;
     GameplayChartIdentity chart_identity_;
     std::string hud_jacket_override_;
-    std::optional<SandboxLaunchOptions> pending_sandbox_;
+    struct PendingSandbox {
+        SandboxLaunchOptions options;
+        uint64_t token;
+        uint64_t target_generation;
+        bool confirmed = false;
+
+        bool matches(const GameplayChartIdentity& chart) const {
+            return !chart.song_id.empty() && chart.song_id == options.song_id && chart.difficulty == options.difficulty;
+        }
+    };
+    uint64_t next_launch_token_ = 1;
+    std::optional<PendingSandbox> pending_sandbox_;
     struct PushedBlankSandbox {
         void* game_scene;
         void* loading_scene;
         void* origin_scene;
+        uint64_t token;
     };
     std::optional<PushedBlankSandbox> pushed_blank_sandbox_;
     SandboxLauncherFn sandbox_launcher_;

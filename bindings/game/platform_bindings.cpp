@@ -14,8 +14,6 @@ bool is_baseline_game_build(std::string_view build_id) noexcept {
 
 bool has_verified_game_profile(const core::BindingProfile* profile,
                                std::string_view build_id) noexcept {
-    if (build_id.empty()) return false;
-    if (is_baseline_game_build(build_id)) return true;
     return core::BindingProfileLoader::has_verified_profile(
         profile, build_id, &arcaea_embedded_profile_source());
 }

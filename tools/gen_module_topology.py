@@ -34,6 +34,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import mini_yaml  # noqa: E402
+from gen_binding_profile import DEFAULT_FACTS_JSON, DEFAULT_PROFILE_JSON  # noqa: E402
 
 SCHEMA_VERSION = 1
 
@@ -139,8 +140,8 @@ OUT_PRES_INC = "runtime/extensions/include/extensions/presentation_modules.gener
 OUT_PLAY_INC = "runtime/extensions/include/extensions/play_modules.generated.inc"
 OUT_LUA_REGISTRARS_HPP = "runtime/lua_projection/generated/kernel_lua_registrars.generated.hpp"
 
-DEFAULT_PROFILE_REL = "bindings/profiles/android-arm64-74c3213a.profile.json"
-DEFAULT_FACTS_REL = "bindings/profiles/android-arm64-74c3213a.facts.json"
+DEFAULT_PROFILE_REL = DEFAULT_PROFILE_JSON.relative_to(REPO_ROOT)
+DEFAULT_FACTS_REL = DEFAULT_FACTS_JSON.relative_to(REPO_ROOT)
 
 
 @dataclass(frozen=True)

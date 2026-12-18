@@ -218,12 +218,12 @@ struct CocosCameraOffsets {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct AudioManagerOffsets {
-    static constexpr uintptr_t kGameManagerGlobalRva = 0x19EB9A8;
+    static constexpr uintptr_t kGameManagerGlobalRva = 0x1c92968;
     static constexpr size_t    kAudioManagerFieldOffset = 0x10;
     static constexpr size_t    kAudioProviderFieldOffset = 0x2C0;
     static constexpr size_t    kAudioProviderChannelGroupOff = 0x18;
-    static constexpr size_t    kHitSfxHistoryOffset = 0x2D0;
-    static constexpr size_t    kHoldSfxHistoryOffset = 0x2E8;
+    static constexpr size_t    kHitSfxHistoryOffset = 0x2d8;
+    static constexpr size_t    kHoldSfxHistoryOffset = 0x2f0;
     static constexpr int       kDefaultClickSfxId = 13;
 };
 #endif

@@ -104,11 +104,11 @@ At startup, the loader reads the Android `libcocos2dcpp.so` GNU Build-ID or iOS 
 
 | Profile ID | Arcaea Version | Platform | Enabled / Total Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` baseline (incl. 6.15.0) | Android `arm64-v8a` | 203 / 203 | 169 | 355 | 4 / 4 |
-| `android-arm64-831159a0` | `7.3.1` International | Android `arm64-v8a` | 219 / 219 | 169 | 364 | 5 / 5 |
-| `android-arm64-bddf7389` | `7.3.1c` CN | Android `arm64-v8a` | 220 / 220 | 169 | 364 | 6 / 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 203 (VTable mode) | 169 | 355 | 4 (VTable mode) |
-| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **258 / 260 (incl. 41 FMOD / AudioProvider static symbols, AOT Static Bridge)** | 169 | 364 | **5 (AOT-gated)** |
+| `android-arm64-74c3213a` | `6.15.0` legacy | Android `arm64-v8a` | 208 / 208 | 169 | 355 | 4 / 4 |
+| `android-arm64-831159a0` | **`7.3.1` International baseline** | Android `arm64-v8a` | 224 / 224 | 169 | 364 | 5 / 5 |
+| `android-arm64-bddf7389` | `7.3.1c` CN | Android `arm64-v8a` | 225 / 225 | 169 | 364 | 6 / 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` legacy | iOS `arm64` (Mach-O) | 108 / 208 (VTable mode) | 169 | 355 | 0 / 4 (VTable mode) |
+| `ios-arm64-e0598f23` | **`7.3.1` baseline** | iOS `arm64` (Mach-O) | **263 / 265 (incl. 41 FMOD / AudioProvider static symbols, AOT Static Bridge)** | 169 | 364 | **5 / 5 (AOT-gated)** |
 
 > **Cross-Platform AOT Static Bridge ABI v2**: Offline instrumentation on both platforms shares `core/include/ark/core/aot_static_bridge.hpp` and `tools/patcher/aot_bridge_emitter.py`:
 > - **Android ELF**: `ark_patcher.py patch --aot-bridge auto|on|off` (default `on`) appends 16KB-aligned RX + RW `PT_LOAD` segments and a `PT_NOTE` (`NT_ARK_BRIDGE` / `"ARK\0"`) descriptor to `libcocos2dcpp.so` via `elf_aot_bridge.py` with zero runtime executable-page writes; passing `off` falls back to VTable-only mode.

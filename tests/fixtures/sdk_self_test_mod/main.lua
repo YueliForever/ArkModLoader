@@ -338,7 +338,9 @@ run_phase("boot", {
             assert(st.story_hooks_installed == true, "Story/VN VTable hooks not installed")
             local bid = ark.get_build_id()
             local hp = ark.registry.host_profile()
-            if bid == "74c3213a586506c8178cce7b5e21e6abe2cc01df" and not (hp and hp.safe_mode) then
+            local known = bid == "74c3213a586506c8178cce7b5e21e6abe2cc01df"
+                       or bid == "831159a0f34cdb35295c9c190968ac75686ed23c"
+            if known and not (hp and hp.safe_mode) then
                 assert(st.hooked_vn_command_classes == 17,
                     "expected 17 VNScript* hooks, got " .. tostring(st.hooked_vn_command_classes))
             end

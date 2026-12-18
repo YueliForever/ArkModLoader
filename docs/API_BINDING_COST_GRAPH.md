@@ -6,7 +6,7 @@
 
 ## 1. Methodology & Binding Universe
 
-- **Profiles Analyzed (5)**: `android-arm64-74c3213a` (6.x-baseline), `android-arm64-831159a0` (7.3.1), `android-arm64-bddf7389` (7.3.1c), `ios-arm64-c2e0da47` (6.15.0), `ios-arm64-e0598f23` (7.3.1)
+- **Profiles Analyzed (5)**: `android-arm64-74c3213a` (6.15.0), `android-arm64-831159a0` (7.3.1), `android-arm64-bddf7389` (7.3.1c), `ios-arm64-c2e0da47` (6.15.0), `ios-arm64-e0598f23` (7.3.1)
 - **Cost Score Formula (per unique binding key)**:
   - Base weights: `code_patch=12`, `struct_offset=5`, `data_rva=4`, `vtable_slot=2`, `symbol=1`, `rtti=1`.
   - Empirical cross-version churn bonus (per structural value shift observed across verified profiles): `code_patch=+4`, `struct_offset=+3`, `vtable_slot=+2`.

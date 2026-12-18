@@ -30,7 +30,25 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TARGETS_HPP = ROOT / "bindings/generated/targets.generated.hpp"
 NODE_ABI_HPP = ROOT / "bindings/generated/node_abi.generated.hpp"
 PROFILES_DIR = ROOT / "bindings" / "profiles"
-DEFAULT_PROFILE_JSON = PROFILES_DIR / "android-arm64-74c3213a.profile.json"
+
+
+def _baseline_build_id() -> str:
+    targets = TARGETS_HPP.read_text(encoding="utf-8")
+    match = re.search(r'\bkAndroidArm64BaselineBuildId\s*=\s*"([a-f0-9]{40})"', targets)
+    if not match:
+        raise RuntimeError("Missing Android baseline identity in ArkBind targets")
+    return match.group(1)
+
+
+BASELINE_BUILD_ID = _baseline_build_id()
+BASELINE_PROFILE_ID = f"android-arm64-{BASELINE_BUILD_ID[:8]}"
+DEFAULT_PROFILE_JSON = PROFILES_DIR / f"{BASELINE_PROFILE_ID}.profile.json"
+DEFAULT_FACTS_JSON = PROFILES_DIR / f"{BASELINE_PROFILE_ID}.facts.json"
+
+
+def default_baseline_so() -> pathlib.Path:
+    archived = ROOT / "Others/game_binaries/baseline/libcocos2dcpp.so"
+    return archived if archived.is_file() else ROOT / "libcocos2dcpp.so"
 
 
 def require_reviewed_profile(profile: dict) -> None:
@@ -128,10 +146,11 @@ def build_baseline_profile() -> dict:
     symbols = raw_baseline["symbols"]
     code_patches = raw_baseline.get("code_patches", {})
     bind_names = {symbol for _, _, symbol in binding_declarations()}
-    if bind_names != symbols.keys():
+    common_symbols = shared_binding_keys(raw_baseline, "symbols")
+    if bind_names != common_symbols:
         raise ValueError(
-            f"Baseline binding IDs out of sync: missing {sorted(bind_names - symbols.keys())}, "
-            f"undeclared {sorted(symbols.keys() - bind_names)}"
+            f"Baseline binding IDs out of sync: missing {sorted(bind_names - common_symbols)}, "
+            f"undeclared {sorted(common_symbols - bind_names)}"
         )
     for name, symbol in symbols.items():
         rva = int(symbol["rva"], 0)
@@ -143,11 +162,14 @@ def build_baseline_profile() -> dict:
 
     targets_txt = TARGETS_HPP.read_text(encoding="utf-8")
     node_abi_txt = NODE_ABI_HPP.read_text(encoding="utf-8")
-    baseline_build_id = re.search(r'\bkAndroidArm64BaselineBuildId\s*=\s*"([a-f0-9]+)"', targets_txt)
-    if not baseline_build_id:
-        raise RuntimeError("Missing kAndroidArm64BaselineBuildId in targets.hpp")
+    if (raw_baseline.get("build_id") != BASELINE_BUILD_ID
+            or raw_baseline.get("profile_id") != BASELINE_PROFILE_ID
+            or raw_baseline.get("platform") != "android-arm64"
+            or raw_baseline.get("arch") != "arm64-v8a"):
+        raise ValueError("ArkBind and the default profile must identify the same Android build")
     vtable_slots: Dict[str, int] = {}
-    struct_offsets: Dict[str, int] = {}
+    # Optional extension fields are reviewed per build and have no compiled fallback.
+    struct_offsets = {k: v for k, v in raw_baseline["struct_offsets"].items() if k.startswith("CommunityMode.")}
     data_rvas: Dict[str, str] = {}
 
     layout_sources = [
@@ -252,11 +274,11 @@ def build_baseline_profile() -> dict:
 
     base_profile = {
         "schema_version": 2,
-        "profile_id": "android-arm64-74c3213a",
+        "profile_id": BASELINE_PROFILE_ID,
         "platform": "android-arm64",
         "arch": "arm64-v8a",
-        "build_id": baseline_build_id.group(1),
-        "game_version": "6.x-baseline",
+        "build_id": BASELINE_BUILD_ID,
+        "game_version": raw_baseline["game_version"],
     }
     if isinstance(raw_baseline.get("network_environment"), dict):
         base_profile["network_environment"] = raw_baseline["network_environment"]
@@ -300,6 +322,8 @@ def pack_embedded_header(out_path: pathlib.Path) -> None:
 
     entries: List[Tuple[str, int]] = []
     baseline = build_baseline_profile()
+    if baseline != json.loads(DEFAULT_PROFILE_JSON.read_bytes()):
+        raise ValueError("Embedded baseline is out of sync with ArkBind, run gen_binding_profile.py --check")
     errors = validate_secondary_profiles(baseline)
     if errors:
         raise ValueError("\n".join(errors))
@@ -341,6 +365,16 @@ def platform_specific_symbols(profile: dict) -> set[str]:
     return {name for name in profile.get("symbols", {}) if name.startswith(prefixes)}
 
 
+def shared_binding_keys(profile: dict, section: str) -> set[str]:
+    """Only keys backed by the common binding declarations are portable across builds."""
+    keys = set(profile.get(section, {}))
+    if section == "symbols":
+        return keys - platform_specific_symbols(profile)
+    if section in ("struct_offsets", "code_patches"):
+        return {key for key in keys if not key.startswith("CommunityMode.")}
+    return keys
+
+
 def validate_secondary_profiles(baseline: dict) -> List[str]:
     """Validate all non-baseline *.profile.json files against baseline schema & key completeness."""
     errors: List[str] = []
@@ -380,19 +414,12 @@ def validate_secondary_profiles(baseline: dict) -> List[str]:
         else:
             seen_targets[target] = str(obj.get("profile_id", rel))
         for sec in sections:
-            base_keys = set(baseline.get(sec, {}).keys())
+            base_keys = shared_binding_keys(baseline, sec)
             cur_map = obj.get(sec)
             if not isinstance(cur_map, dict):
                 errors.append(f"{rel}: missing object section '{sec}'")
                 continue
-            cur_keys = set(cur_map.keys())
-            if sec == "symbols":
-                profile_specific_keys = platform_specific_symbols(obj) - base_keys
-            elif sec in ("code_patches", "struct_offsets"):
-                profile_specific_keys = {key for key in cur_keys - base_keys if key.startswith("CommunityMode.")}
-            else:
-                profile_specific_keys = set()
-            comparable_keys = cur_keys - profile_specific_keys
+            comparable_keys = shared_binding_keys(obj, sec)
             if comparable_keys != base_keys:
                 missing = sorted(base_keys - comparable_keys)[:6]
                 extra = sorted(comparable_keys - base_keys)[:6]

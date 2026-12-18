@@ -1065,8 +1065,10 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
             void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
             void set_sandbox_launcher(SandboxLauncherFn) override {}
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
-            bool queue_pending_launch_options(SandboxLaunchOptions, std::string*) override { return false; }
-            void clear_pending_sandbox() override {}
+            uint64_t stage_launch_options(SandboxLaunchOptions, std::string*) override { return 0; }
+            bool matches_launch_reservation(uint64_t token, uint64_t) const override { return !token; }
+            void cancel_launch_options(uint64_t) override {}
+            bool confirm_launch_options(uint64_t, uint64_t) override { return false; }
             bool launch_native_game_scene(void*, int32_t, std::string*, bool) override { return false; }
         } mock_gp;
         mock_gp.hold_ptr = fake_hold.data();

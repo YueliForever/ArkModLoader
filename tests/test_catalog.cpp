@@ -754,7 +754,10 @@ struct SongSelectResultsFixture {
             static_cast<void(*)(void*, void*, int32_t, bool)>([](void*, void*, int32_t, bool) {}));
         ss_vtable[SongSelectSeams::kSongSelectSongSelectedSlot] = reinterpret_cast<void*>(
             static_cast<void(*)(void*, void*, int32_t, int32_t, void*, bool, bool)>(
-                [](void*, void*, int32_t, int32_t, void*, bool, bool) { ++g_launched; }));
+                [](void*, void*, int32_t, int32_t, void* step, bool, bool) {
+                    ++g_launched;
+                    if (step) (*static_cast<std::function<void()>*>(step))();
+                }));
         ARK_CHECK(ss_svc.install_on_vtable(ss_vtable.data(), ss_vtable.size()));
         ss_svc.attach_scene(ss_node, ss_root);
 
@@ -884,6 +887,305 @@ void test_pack_song_select_view_model_and_overrides() {
 
     fx.ss_svc.unregister_mod("mod_m25_ui");
     ARK_CHECK(!fx.ss_svc.get_display_override("fairytale").has_value());
+}
+
+void test_rejected_launch_preserves_selection_and_history() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_reject_launch");
+    auto& songs = fx.ss_svc;
+    ARK_CHECK(songs.select_song("sayonarahatsukoi", 0, false));
+    const auto version = fx.hist.partner_selection().version;
+    int changes = 0;
+    songs.add_selection_listener("observer", [&](const SongSelectionState&) { ++changes; });
+    PlayLaunchOptions opts;
+    opts.partner_id = 7;
+    std::string err;
+    const auto expect_rejected = [&](std::string_view id) {
+        err.clear();
+        ARK_EXPECT(!songs.launch_song_with_options(id, 2, opts, &err));
+        const auto current = songs.current_selection();
+        ARK_EXPECT(current.song_id == "sayonarahatsukoi" && current.difficulty == 0);
+        ARK_EXPECT(current.partner_id == 42 && fx.hist.selected_partner() == 42 && changes == 0);
+        ARK_EXPECT(fx.hist.partner_selection().version == version);
+        ARK_EXPECT(songs.last_launched_session().song_id.empty());
+        ARK_EXPECT(!fx.gctx.has_pending_sandbox() && SongSelectResultsFixture::g_launched == 0);
+    };
+
+    CustomUnlockRule rule;
+    rule.id = "locked";
+    rule.song_id = "custom_locked";
+    rule.hint = "Complete a challenge";
+    ARK_CHECK(fx.catalog.register_unlock_rule(rule));
+    expect_rejected(rule.song_id);
+    ARK_CHECK(err == rule.hint);
+
+    bool vetoed = false;
+    songs.add_before_launch_listener("veto", [&](const PlayLaunchRequest& candidate) {
+        vetoed = true;
+        ARK_EXPECT(candidate.partner_id == 7 && candidate.difficulty == 2);
+        ARK_EXPECT(songs.get_partner() == 42 && fx.hist.selected_partner() == 42 && changes == 0);
+        return false;
+    });
+    expect_rejected("fairytale");
+    ARK_CHECK(vetoed);
+    songs.unregister_mod("veto");
+
+    opts.scroll_speed = 5.0f;
+    expect_rejected("fairytale");
+    ARK_CHECK(err.find("ARK_SANDBOX_OFFLINE") != std::string::npos);
+    fx.gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    expect_rejected("missing_song");
+
+    songs.detach_scene(fx.ss_node);
+    songs.set_retry_launcher([&](std::string_view, int32_t, int32_t, std::string* error) {
+        ++fx.retry_fallback_calls;
+        ARK_EXPECT(fx.hist.selected_partner() == 42 && changes == 0);
+        ARK_EXPECT(songs.last_launched_session().song_id.empty());
+        if (error) *error = "Launcher refused";
+        return false;
+    });
+    expect_rejected("fairytale");
+    ARK_CHECK(fx.retry_fallback_calls == 1 && err == "Launcher refused");
+    ARK_CHECK(!songs.retry_last_song() && fx.retry_fallback_calls == 1);
+    HistoryService reloaded((fx.tmp / "offline_history.dat").string());
+    ARK_CHECK(reloaded.selected_partner() == 42);
+}
+
+void test_launch_revalidates_after_callbacks() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_launch_revalidate");
+    auto& songs = fx.ss_svc;
+    PlayLaunchOptions opts;
+    opts.partner_id = 7;
+    const auto expect_stale = [&](auto change) {
+        bool called = false;
+        songs.add_before_launch_listener("editor", [&](const PlayLaunchRequest&) {
+            called = true;
+            change();
+            return true;
+        });
+        ARK_EXPECT(!songs.launch_song_with_options("fairytale", 2, opts));
+        songs.unregister_mod("editor");
+        ARK_EXPECT(called && SongSelectResultsFixture::g_launched == 0 && fx.retry_fallback_calls == 0);
+        ARK_EXPECT(songs.last_launched_session().song_id.empty() && fx.hist.selected_partner() != 7);
+    };
+    expect_stale([&] { ARK_EXPECT(songs.select_song("sayonarahatsukoi", 0, false)); });
+    ARK_CHECK(songs.current_selection().song_id == "sayonarahatsukoi");
+    expect_stale([&] { ARK_EXPECT(songs.set_difficulty(3)); });
+    ARK_CHECK(songs.current_selection().difficulty == 3);
+    expect_stale([&] { ARK_EXPECT(songs.set_partner(18)); });
+    ARK_CHECK(fx.hist.selected_partner() == 18);
+    expect_stale([&] {
+        songs.detach_scene(fx.ss_node);
+        songs.attach_scene(fx.ss_node, fx.ss_root);
+    });
+    expect_stale([&] { songs.cancel_pending_launch(SongSelectService::LaunchInterruption::Navigation); });
+    expect_stale([&] { songs.invalidate_song_cache({"fairytale"}); });
+
+    // Direct profile writes bypass the song selection command, including an ABA change.
+    expect_stale([&] {
+        std::string err;
+        ARK_EXPECT(fx.lua->execute_script("profile", 0,
+            "assert(ark.profile.set_partner(19)) assert(ark.profile.set_partner(18))", &err));
+    });
+    ARK_CHECK(songs.get_partner() == 18);
+
+    // Lookup can call back into the service after the initial gate checks.
+    songs.set_song_lookup_override([&](std::string_view) -> void* {
+        ARK_EXPECT(songs.set_difficulty(4));
+        return &fx.song_objs.at("fairytale");
+    });
+    ARK_CHECK(!songs.launch_song_with_options("fairytale", 2, opts));
+    ARK_CHECK(songs.current_selection().difficulty == 4 && SongSelectResultsFixture::g_launched == 0);
+}
+
+void test_launch_preserves_newer_user_writes() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_launch_reentrant");
+    auto& songs = fx.ss_svc;
+    PlayLaunchOptions opts;
+    opts.partner_id = 7;
+    for (bool accept : {false, true}) {
+        songs.detach_scene(fx.ss_node);
+        songs.set_retry_launcher([&, accept](std::string_view, int32_t, int32_t, std::string*) {
+            ++fx.retry_fallback_calls;
+            songs.attach_scene(fx.ss_node, fx.ss_root);
+            ARK_EXPECT(songs.select_song("sayonarahatsukoi", 0, false));
+            ARK_EXPECT(songs.set_partner(accept ? 12 : 11));
+            return accept;
+        });
+        ARK_CHECK(songs.launch_song_with_options("fairytale", 2, opts) == accept);
+        const auto current = songs.current_selection();
+        ARK_CHECK(current.song_id == "sayonarahatsukoi" && current.difficulty == 0);
+        ARK_CHECK(current.partner_id == (accept ? 12 : 11));
+    }
+    ARK_CHECK(fx.retry_fallback_calls == 2);
+
+    // Re-selecting the same partner is also a user decision.
+    songs.detach_scene(fx.ss_node);
+    songs.set_retry_launcher([&](std::string_view, int32_t, int32_t, std::string*) {
+        std::string err;
+        ARK_EXPECT(fx.lua->execute_script("profile", 0, "assert(ark.profile.set_partner(12))", &err));
+        return true;
+    });
+    ARK_CHECK(songs.launch_song_with_options("grievouslady", 2, opts));
+    ARK_CHECK(fx.hist.selected_partner() == 12);
+}
+
+void test_launch_cancellation_and_synchronous_entry() {
+    using namespace ark::runtime;
+    using Interruption = SongSelectService::LaunchInterruption;
+    alignas(16) std::array<uint8_t, bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
+    SongSelectResultsFixture fx("ark_launch_interruption");
+    auto& songs = fx.ss_svc;
+    auto& game = fx.gctx;
+    game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    PlayLaunchOptions opts;
+    opts.title = "Offline";
+    opts.partner_id = 7;
+    opts.game_mode = 1;
+    const auto request = [&] { return songs.launch_song_with_options("fairytale", 2, opts); };
+    ARK_CHECK(request() && !request() && game.has_pending_sandbox());
+    ARK_CHECK(SongSelectResultsFixture::g_launched == 1 && !songs.retry_last_song());
+    ARK_CHECK(songs.set_difficulty(0) && !game.has_pending_sandbox());
+    ARK_CHECK(request());
+    songs.invalidate_song_cache({"fairytale"});
+    ARK_CHECK(!game.has_pending_sandbox());
+    ARK_CHECK(request());
+    songs.cancel_pending_launch(Interruption::OfflineRevoked);
+    ARK_CHECK(!game.has_pending_sandbox());
+
+    // Do not reinstate an interrupted request when the synchronous launcher returns.
+    songs.detach_scene(fx.ss_node);
+    ARK_CHECK(songs.set_partner(13));
+    songs.set_retry_launcher([&](std::string_view, int32_t, int32_t, std::string*) {
+        ARK_EXPECT(game.has_pending_sandbox() && !songs.launch_song("grievouslady", 2));
+        songs.cancel_pending_launch(Interruption::Navigation);
+        return true;
+    });
+    ARK_CHECK(request() && !game.has_pending_sandbox() && songs.get_partner() == 13);
+    ARK_CHECK(songs.last_launched_session().song_id == "fairytale" && !songs.retry_last_song());
+
+    // A revoked reservation also invalidates a synchronous acceptance.
+    songs.set_retry_launcher([&](std::string_view, int32_t, int32_t, std::string*) {
+        game.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+        songs.cancel_pending_launch(Interruption::OfflineRevoked);
+        game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        return true;
+    });
+    ARK_CHECK(request() && !game.has_pending_sandbox() && songs.get_partner() == 13);
+
+    // A delayed failure must not remove an independently owned replacement.
+    uint64_t replacement = 0;
+    songs.set_retry_launcher([&](std::string_view, int32_t, int32_t, std::string*) {
+        game.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+        game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        replacement = game.stage_launch_options(SandboxLaunchOptions{});
+        return false;
+    });
+    ARK_CHECK(!request() && replacement && game.has_pending_sandbox() && songs.get_partner() == 13);
+    game.cancel_launch_options(replacement);
+
+    // The previous scene leaves during submission. The new entry can be observed
+    // synchronously, but cannot be confirmed until the launcher accepts it.
+    game.attach_game_scene(scene.data(), "outgoing", 0);
+    songs.set_retry_launcher([&](std::string_view id, int32_t diff, int32_t, std::string*) {
+        game.detach_game_scene(scene.data());
+        songs.cancel_pending_launch(Interruption::GameExit);
+        ARK_EXPECT(game.has_pending_sandbox());
+        game.attach_game_scene(scene.data(), id, diff);
+        game.mark_gameplay_entered(scene.data());
+        songs.observe_gameplay_entry(scene.data());
+        ARK_EXPECT(songs.confirmed_song_for_current_scene().first.empty());
+        return true;
+    });
+    ARK_CHECK(request() && songs.get_partner() == 7);
+    ARK_CHECK(songs.confirmed_song_for_current_scene().first == "fairytale");
+    ARK_CHECK(songs.set_partner(19));
+    PlayResultInfo result{};
+    result.song_id = "fairytale";
+    result.difficulty = 2;
+    songs.notify_play_result(result);
+    const auto run = songs.last_completed_run();
+    ARK_CHECK(run && run->partner_id == 7 && run->game_mode == 1 && songs.get_partner() == 19);
+    game.detach_game_scene(scene.data());
+}
+
+void test_launch_and_blank_carrier_do_not_share_entry() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_launch_carrier");
+    auto& songs = fx.ss_svc;
+    auto& game = fx.gctx;
+    game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    game.set_sandbox_launcher([&](const SandboxLaunchOptions& opts, std::string* error) {
+        return songs.launch_sandbox(opts, error);
+    });
+    SandboxLaunchOptions opts;
+    opts.song_id = "fairytale";
+    opts.difficulty = 2;
+    ARK_CHECK(songs.launch_song(opts.song_id, 2));
+    std::string error;
+    ARK_CHECK(!game.spawn_sandbox(opts, &error) && !game.has_pending_sandbox());
+    ARK_CHECK(error.find("already in progress") != std::string::npos);
+    ARK_CHECK(songs.set_difficulty(0));
+    const auto carrier = game.stage_launch_options(opts);
+    ARK_CHECK(carrier && !songs.launch_song(opts.song_id, 2));
+    ARK_CHECK(game.has_pending_sandbox() && !songs.retry_last_song());
+    game.cancel_launch_options(carrier);
+
+    opts.blank = false;
+    opts.scroll_speed = 6.5f;
+    songs.add_before_launch_listener("veto", [&](const PlayLaunchRequest& request) {
+        ARK_EXPECT(!game.has_pending_sandbox() && request.scroll_speed == 6.5f);
+        return false;
+    });
+    ARK_CHECK(!game.spawn_sandbox(opts) && !game.has_pending_sandbox());
+    songs.unregister_mod("veto");
+    ARK_CHECK(game.spawn_sandbox(opts) && game.has_pending_sandbox());
+    ARK_CHECK(songs.last_launched_session().scroll_speed == 6.5f);
+    songs.cancel_pending_launch(SongSelectService::LaunchInterruption::Navigation);
+    ARK_CHECK(!game.has_pending_sandbox());
+}
+
+void test_native_launch_preview_and_confirmed_retry() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_launch_retry");
+    auto& songs = fx.ss_svc;
+    using Selected = void (*)(void*, void*, int32_t, int32_t, void*, bool, bool);
+    const auto selected = reinterpret_cast<Selected>(
+        fx.ss_vtable[bindings::SongSelectSeams::kSongSelectSongSelectedSlot]);
+    const auto select = reinterpret_cast<void (*)(void*, void*, int32_t, bool)>(
+        fx.ss_vtable[bindings::SongSelectSeams::kSongSelectSelectSongSlot]);
+    auto* song = &fx.song_objs.at("sayonarahatsukoi");
+    std::function<void()> repeat_selection = [&] { select(fx.ss_node, song, 0, false); };
+    selected(fx.ss_node, song, 0, 1, &repeat_selection, true, false);
+    const auto accepted = songs.last_launched_session();
+    ARK_CHECK(!accepted.programmatic && accepted.song_id == "sayonarahatsukoi");
+    ARK_CHECK(!songs.retry_last_song());
+    selected(fx.ss_node, &fx.song_objs.at("fairytale"), 2, 0, nullptr, false, false);
+    ARK_CHECK(SongSelectResultsFixture::g_launched == 2);
+    ARK_CHECK(songs.last_launched_session().song_id == accepted.song_id);
+
+    PlayResultInfo result{};
+    result.song_id = accepted.song_id;
+    result.difficulty = 0;
+    result.partner_id = 0;  // The native partner can differ from the selected profile.
+    alignas(16) std::array<uint8_t, bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    songs.notify_play_result(result);
+    const auto run = songs.last_completed_run();
+    ARK_CHECK(run && run->partner_id == 0 && accepted.partner_id == 42 && songs.get_partner() == 42);
+    fx.gctx.detach_game_scene(scene.data());
+    ARK_CHECK(songs.launch_song("grievouslady", 2));
+    songs.detach_scene(fx.ss_node);
+    songs.set_retry_launcher([&](std::string_view id, int32_t diff, int32_t mode, std::string*) {
+        ++fx.retry_fallback_calls;
+        return id == "sayonarahatsukoi" && diff == 0 && mode == 1;
+    });
+    ARK_CHECK(!songs.launch_song("fairytale", 2));
+    ARK_CHECK(songs.last_launched_session().song_id == "grievouslady");
+    ARK_CHECK(songs.retry_last_song() && fx.retry_fallback_calls == 2);
+    ARK_CHECK(songs.last_launched_session().song_id == "sayonarahatsukoi");
 }
 
 void test_offline_play_launch_cutscene_and_independent_results() {
@@ -1701,6 +2003,12 @@ ARK_REGISTER_TEST(audio_catalog, test_catalog_service_unlocks_and_lua_sdk);
 ARK_REGISTER_TEST(audio_catalog, test_song_select_service_takeover_and_play_launch_lua);
 ARK_REGISTER_TEST(audio_catalog, test_offline_history_grades_and_persistence);
 ARK_REGISTER_TEST(audio_catalog, test_pack_song_select_view_model_and_overrides);
+ARK_REGISTER_TEST(audio_catalog, test_rejected_launch_preserves_selection_and_history);
+ARK_REGISTER_TEST(audio_catalog, test_launch_revalidates_after_callbacks);
+ARK_REGISTER_TEST(audio_catalog, test_launch_preserves_newer_user_writes);
+ARK_REGISTER_TEST(audio_catalog, test_launch_cancellation_and_synchronous_entry);
+ARK_REGISTER_TEST(audio_catalog, test_launch_and_blank_carrier_do_not_share_entry);
+ARK_REGISTER_TEST(audio_catalog, test_native_launch_preview_and_confirmed_retry);
 ARK_REGISTER_TEST(audio_catalog, test_offline_play_launch_cutscene_and_independent_results);
 ARK_REGISTER_TEST(audio_catalog, test_catalog_pack_order_and_ownership);
 ARK_REGISTER_TEST(audio_catalog, test_native_pack_position);

@@ -147,8 +147,9 @@ add_custom_command(
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_binding_profile.py
             --pack-header ${ARK_BINDING_PROFILES_HEADER}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_binding_profile.py ${ARK_BINDING_PROFILE_FILES}
-            ${CMAKE_CURRENT_SOURCE_DIR}/bindings/game/targets.hpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/bindings/cocos312/node_abi.hpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/migrate_binding_profile_v3.py
+            ${CMAKE_CURRENT_SOURCE_DIR}/bindings/generated/targets.generated.hpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/bindings/generated/node_abi.generated.hpp
     COMMENT "Packing embedded runtime binding profiles into default_binding_profiles.hpp"
     VERBATIM
 )

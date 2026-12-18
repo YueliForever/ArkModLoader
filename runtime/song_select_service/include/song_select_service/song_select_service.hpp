@@ -29,6 +29,8 @@ class ISandboxIsolationPort;
 class IUiBridgePort;
 struct PlayResultInfo;
 struct SongSelectRuntimeState;
+struct SongLaunchCandidate;
+struct SandboxLaunchOptions;
 
 enum class SongSortKey : uint8_t {
     Default = 0,
@@ -121,9 +123,8 @@ using IntroCutsceneListener    = std::function<bool(const IntroCutsceneContext&)
 /**
  * SongSelectScene, PackSelect View Model, Launch Pipeline & Independent Results Coordinator.
  *
- * Uses 100% VTable hooks on `SongSelectScene` (slots 172, 188, 189) + signature-verified
- * `SongDatabase::getSongById` (0x07A68A4), working identically on ARM64 devices, x86_64
- * Houdini emulators, and non-jailbreak iOS.
+ * Resolves SongSelectScene slots and SongDatabase::getSongById from the active
+ * build profile. The native callback acknowledges dispatch, not scene entry.
  */
 class SongSelectService : public ISongSelectPort {
 public:
@@ -217,6 +218,13 @@ public:
                                   const PlayLaunchOptions& options,
                                   std::string* out_error = nullptr) override;
     bool retry_last_song(std::string* out_error = nullptr);
+    bool launch_sandbox(const SandboxLaunchOptions& sandbox, std::string* out_error);
+
+    // A new GameScene can enter before its chart is readable, or vice versa.
+    void observe_gameplay_entry(void* scene);
+    enum class LaunchInterruption { Navigation, Selection, GameExit, OfflineRevoked, Catalog, Shutdown };
+    void cancel_pending_launch(LaunchInterruption reason);
+    [[nodiscard]] std::pair<std::string, int32_t> confirmed_song_for_current_scene() const;
 
     /* Result reporting (records offline history, notifies Results hook & listeners) */
     void notify_play_result(const PlayResultInfo& result, int32_t gauge_type = 0);
@@ -244,10 +252,28 @@ public:
     void bind_parser_extensions(IParserExtensionPort* parser_ext) noexcept { parser_ext_ = parser_ext; }
     void bind_isolation(ISandboxIsolationPort* isolation) noexcept { isolation_ = isolation; }
 
-    /* Internal gate evaluation (unlocks + on_before_launch listeners + ark.hooks) */
-    bool check_launch_gates(const PlayLaunchRequest& req, std::string* out_reason = nullptr);
-
 private:
+    struct NativeLaunch {
+        void* scene;
+        void* song;
+        void* map_step;
+        bool confirm_play;
+        bool arg6;
+    };
+    static void hooked_on_diff_changed(void* self, int32_t difficulty);
+    static void hooked_select_song(void* self, void* song, int32_t difficulty, bool play_preview);
+    static void hooked_song_selected(void* self, void* song, int32_t difficulty, int32_t game_mode,
+                                     void* map_step, bool confirm_play, bool arg6);
+    bool execute_launch(std::string_view song_id, int32_t difficulty, PlayLaunchOptions options,
+                        const NativeLaunch* native, std::string* out_error);
+    bool prepare_launch(SongLaunchCandidate& candidate, std::string& error);
+    bool submit_launch(SongLaunchCandidate& candidate, const NativeLaunch* native, std::string& error);
+    void publish_accepted_launch(SongLaunchCandidate& candidate);
+    bool launch_still_current(const SongLaunchCandidate& candidate, std::string& error) const;
+    void confirm_pending_launch(std::string_view song_id, int32_t difficulty, bool settled);
+    void fire_selection_listeners();
+    [[nodiscard]] PartnerSelection partner_selection() const;
+
     std::shared_ptr<SongSelectRuntimeState> state_;
     void discover_native_layers_locked(void* scene_ptr, ArkNodeHandle root_handle);
 

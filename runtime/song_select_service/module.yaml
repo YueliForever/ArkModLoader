@@ -11,6 +11,7 @@ includes:
   - runtime/song_select_service/include
 sources:
   - runtime/song_select_service/song_select_service.cpp
+  - runtime/song_select_service/song_launch.cpp
   - runtime/song_select_service/song_select_module.cpp
 public_depends:
   - catalog

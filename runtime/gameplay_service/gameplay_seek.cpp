@@ -1508,8 +1508,10 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     decltype(native_director_replace_) director_replace = nullptr;
     decltype(native_director_push_) director_push = nullptr;
     decltype(native_ref_release_) ref_release = nullptr;
+    uint64_t blank_token = 0;
     {
         std::lock_guard lock(mutex_);
+        if (blank && pending_sandbox_ && pending_sandbox_->options.blank) blank_token = pending_sandbox_->token;
         op_new = native_op_new_;
         gs_ctor = native_gs_ctor_;
         loading_create = native_loading_create_;
@@ -1562,7 +1564,7 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
         }
         {
             std::lock_guard lock(mutex_);
-            pushed_blank_sandbox_ = PushedBlankSandbox{gs_mem, transition_scene, origin};
+            pushed_blank_sandbox_ = PushedBlankSandbox{gs_mem, transition_scene, origin, blank_token};
         }
         director_push(director, transition_scene);
     } else {
@@ -1571,26 +1573,34 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     return true;
 }
 
-bool GameplayContext::apply_sandbox_options_on_active_scene(const SandboxLaunchOptions& opts) {
-    if (!is_active()) return false;
+bool GameplayContext::apply_sandbox_options_on_active_scene(const SandboxLaunchOptions& opts, uint64_t generation) {
+    // Chart edits and sandbox callbacks may synchronously replace even a same-address scene.
+    const auto current = [&] {
+        std::lock_guard lock(mutex_);
+        return active_scene_ && generation == scene_generation_ && sandbox_mode() == ARK_SANDBOX_OFFLINE;
+    };
+    if (!current()) return false;
     if (isolator_) isolator_->mark_session_modified("spawn_sandbox");
     if (!opts.aff_override.empty()) {
         const auto result = apply_chart_aff(opts.aff_override);
         if (!result.ok && logger_) {
             logger_->log(ARK_LOG_WARN, "GameplayContext", "Launch AFF override rejected: " + result.error);
         }
+        if (!current()) return false;
     }
     if (opts.scroll_speed && *opts.scroll_speed > 0.0f) {
         (void)set_scroll_speed(*opts.scroll_speed);
+        if (!current()) return false;
     }
     if (opts.suppress_finish && !is_blank_sandbox_mode()) {
         (void)set_finish_suppressed(true);
     }
     if (opts.frozen_ms >= 0 && !is_blank_sandbox_mode()) {
         (void)seek_to_ms(opts.frozen_ms, true, true);
+        if (!current()) return false;
     }
     if (opts.blank) {
-        if (!set_blank_sandbox_mode(true)) return false;
+        if (!set_blank_sandbox_mode(true) || !current()) return false;
     }
     if (opts.side >= 0 && opts.side <= 2) {
         (void)set_side(opts.side, opts.track_texture, opts.background_texture);
@@ -1598,22 +1608,55 @@ bool GameplayContext::apply_sandbox_options_on_active_scene(const SandboxLaunchO
         (void)set_background_texture(opts.background_texture);
     }
     if (!opts.title.empty() || !opts.artist.empty() || !opts.difficulty_text.empty() || !opts.jacket_path.empty()) {
+        if (!current()) return false;
         (void)set_song_metadata(opts.title, opts.artist, opts.difficulty_text, opts.jacket_path);
     }
     return true;
 }
 
-bool GameplayContext::queue_pending_launch_options(SandboxLaunchOptions opts, std::string* out_error) {
-    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
+uint64_t GameplayContext::stage_launch_options(SandboxLaunchOptions opts, std::string* out_error) {
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE) {
         if (out_error) *out_error = "Offline launch overrides (aff_override/scroll_speed/side/meta) require ARK_SANDBOX_OFFLINE";
+        return 0;
+    }
+    if (pending_sandbox_ || (pushed_blank_sandbox_ && !active_scene_)) {
+        if (out_error) *out_error = "Launch options busy: another launch is pending";
+        return 0;
+    }
+    const auto token = next_launch_token_++;
+    pending_sandbox_ = PendingSandbox{std::move(opts), token, scene_generation_ + 1};
+    return token;
+}
+
+bool GameplayContext::matches_launch_reservation(uint64_t token, uint64_t generation) const {
+    std::lock_guard lock(mutex_);
+    if (pending_sandbox_ && pending_sandbox_->target_generation == generation) {
+        return pending_sandbox_->token == token;
+    }
+    // The carrier may already have consumed its options when the chart is observed.
+    if (pushed_blank_sandbox_ && (!active_scene_ ||
+        (generation == scene_generation_ && pushed_blank_sandbox_->game_scene == active_scene_))) {
         return false;
     }
-    if (isolator_) isolator_->mark_session_modified("play_launch_override");
-    {
-        std::lock_guard lock(mutex_);
-        pending_sandbox_ = std::move(opts);
-    }
-    (void)tick_pending_sandbox();
+    return token == 0;
+}
+
+void GameplayContext::cancel_launch_options_locked(uint64_t token) {
+    if (pending_sandbox_ && pending_sandbox_->token == token) pending_sandbox_.reset();
+}
+
+void GameplayContext::cancel_launch_options(uint64_t token) {
+    std::lock_guard lock(mutex_);
+    cancel_launch_options_locked(token);
+}
+
+bool GameplayContext::confirm_launch_options(uint64_t token, uint64_t generation) {
+    std::lock_guard lock(mutex_);
+    if (!pending_sandbox_ || pending_sandbox_->token != token ||
+        !active_scene_ || scene_generation_ != generation || pending_sandbox_->target_generation != generation ||
+        !pending_sandbox_->matches(resolve_chart_identity_locked())) return false;
+    pending_sandbox_->confirmed = true;
     return true;
 }
 
@@ -1626,34 +1669,41 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
     if (opts.song_id.empty()) opts.song_id = "sayonarahatsukoi";
     opts.difficulty = std::clamp(opts.difficulty, 0, 4);
 
-    if (is_active()) {
-        const bool ok = apply_sandbox_options_on_active_scene(opts);
+    SandboxLauncherFn launcher;
+    uint64_t active_generation = 0;
+    {
+        std::lock_guard lock(mutex_);
+        if (pending_sandbox_) {
+            if (out_error) *out_error = "Launch options busy: another launch is pending";
+            return false;
+        }
+        if (active_scene_) active_generation = scene_generation_;
+        else launcher = sandbox_launcher_;
+    }
+    if (active_generation) {
+        const bool ok = apply_sandbox_options_on_active_scene(opts, active_generation);
         if (!ok && out_error) *out_error = "Failed to enter blank sandbox mode on active GameScene";
         return ok;
     }
-
-    SandboxLauncherFn launcher;
-    {
-        std::lock_guard lock(mutex_);
-        if (pushed_blank_sandbox_) {
-            if (out_error) *out_error = "A blank sandbox is already loading";
-            return false;
-        }
-        pending_sandbox_ = opts;
-        launcher = sandbox_launcher_;
-    }
     if (!launcher) {
-        std::lock_guard lock(mutex_);
-        pending_sandbox_.reset();
         if (out_error) *out_error = "No standalone GameScene launcher is bound";
         return false;
     }
-
-    if (isolator_) isolator_->mark_session_modified("spawn_sandbox");
-    if (!launcher(opts.song_id, opts.difficulty, opts.blank, out_error)) {
-        std::lock_guard lock(mutex_);
-        pending_sandbox_.reset();
+    // A non-blank launch goes through SongSelect gates and reserves its
+    // final, field-adjusted options there. Only blank launches are local.
+    if (!opts.blank) return launcher(opts, out_error);
+    const auto token = stage_launch_options(opts, out_error);
+    if (!token) return false;
+    if (!launcher(opts, out_error)) {
+        cancel_launch_options(token);
         return false;
+    }
+    // Standalone requests have no SongSelect confirmation callback. The tick
+    // still checks the target scene and chart before consuming the reservation.
+    {
+        std::lock_guard lock(mutex_);
+        if (!pending_sandbox_ || pending_sandbox_->token != token) return true;
+        pending_sandbox_->confirmed = true;
     }
     // If launcher synchronously attached the scene (e.g. in host tests), apply immediately if layers exist.
     (void)tick_pending_sandbox();
@@ -1661,15 +1711,32 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
 }
 
 bool GameplayContext::tick_pending_sandbox() {
-    std::optional<SandboxLaunchOptions> opts;
+    std::optional<PendingSandbox> ready;
     std::optional<PushedBlankSandbox> launch;
     decltype(native_director_get_) director_get = nullptr;
     void* scene = nullptr;
     {
         std::lock_guard lock(mutex_);
         scene = active_scene_;
-        opts = pending_sandbox_;
-        if (!scene && pushed_blank_sandbox_) {
+        if (scene && pending_sandbox_ && pending_sandbox_->target_generation == scene_generation_) {
+            const auto& pending = *pending_sandbox_;
+            if (!pending.confirmed) return false;
+            const auto model = bindings::GameSceneView(scene, bindings_.get()).game_model();
+            if (!model || (pending.options.blank && !model.timeline())) return false;
+            // A pushed blank sandbox also has the exact native scene identity.
+            const bool known_blank = pushed_blank_sandbox_ && pushed_blank_sandbox_->token == pending.token &&
+                                     pushed_blank_sandbox_->game_scene == scene;
+            if (!known_blank) {
+                const auto chart = resolve_chart_identity_locked();
+                if (chart.song_id.empty() || chart.difficulty < 0) return false;
+                if (!pending.matches(chart)) {
+                    pending_sandbox_.reset();
+                    return false;
+                }
+            }
+            // Take ownership before any callback can enqueue the next request.
+            ready = std::exchange(pending_sandbox_, std::nullopt);
+        } else if (!scene && pushed_blank_sandbox_) {
             launch = pushed_blank_sandbox_;
             director_get = native_director_get_;
         }
@@ -1682,33 +1749,20 @@ bool GameplayContext::tick_pending_sandbox() {
             };
             if (!is_launch_scene(dir.running_scene()) && !is_launch_scene(dir.next_scene())) {
                 std::lock_guard lock(mutex_);
-                if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene == launch->game_scene) {
+                if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene == launch->game_scene &&
+                    pushed_blank_sandbox_->token == launch->token) {
+                    cancel_launch_options_locked(launch->token);
                     pushed_blank_sandbox_.reset();
-                    pending_sandbox_.reset();
                 }
             }
         }
         return false;
     }
-    if (!opts) {
+    if (!ready) {
         try_auto_compile_custom_aff();
         return false;
     }
-    if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
-        std::lock_guard lock(mutex_);
-        pending_sandbox_.reset();
-        return false;
-    }
-    // Wait for the model and clock, then consume this launch once. Applying
-    // the options can run callbacks that enqueue another launch.
-    const auto model = bindings::GameSceneView(scene, bindings_.get()).game_model();
-    if (!model || (opts->blank && !model.timeline())) return false;
-    {
-        std::lock_guard lock(mutex_);
-        if (scene != active_scene_ || !pending_sandbox_) return false;
-        opts = std::exchange(pending_sandbox_, std::nullopt);
-    }
-    const bool applied = apply_sandbox_options_on_active_scene(*opts);
+    const bool applied = apply_sandbox_options_on_active_scene(ready->options, ready->target_generation);
     if (!applied && logger_) {
         logger_->log(ARK_LOG_WARN, "GameplayContext", "Sandbox launch rejected by active GameScene");
     }
@@ -1718,11 +1772,6 @@ bool GameplayContext::tick_pending_sandbox() {
 bool GameplayContext::has_pending_sandbox() const {
     std::lock_guard lock(mutex_);
     return pending_sandbox_.has_value();
-}
-
-void GameplayContext::clear_pending_sandbox() {
-    std::lock_guard lock(mutex_);
-    pending_sandbox_.reset();
 }
 
 bool GameplayContext::set_background_texture(std::string_view texture_path) {

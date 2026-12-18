@@ -27,8 +27,13 @@ struct PlayLaunchOptions {
     std::string difficulty_text;
     std::string jacket_path;
 
+    // Provided only by the non-blank sandbox entry.
+    std::optional<bool> suppress_finish;
+    int32_t frozen_ms = -1;
+
     [[nodiscard]] bool has_offline_gameplay_overrides() const noexcept {
-        return !aff_override.empty() || scroll_speed.has_value() || side >= 0 ||
+        return suppress_finish.has_value() || frozen_ms >= 0 ||
+               !aff_override.empty() || scroll_speed.has_value() || side >= 0 ||
                !track_texture.empty() || !background_texture.empty() ||
                !title.empty() || !artist.empty() || !difficulty_text.empty() ||
                !jacket_path.empty();

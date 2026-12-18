@@ -71,6 +71,13 @@ class ToolsSelfTestSuite(unittest.TestCase):
         self._assert_tool_ok("tools/gen_binding_facts_snapshot.py", "--check-all")
         self._assert_tool_ok("tools/gen_binding_facts_snapshot.py", "--self-test")
 
+    def test_binding_facts_require_requested_binary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = pathlib.Path(tmp) / "missing.so"
+            proc = _run_tool("tools/gen_binding_facts_snapshot.py", "--check", "--verify-so", str(missing))
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("Missing verification binary", proc.stderr)
+
     def test_pack_extension_manifests_check(self) -> None:
         self._assert_tool_ok("tools/pack_extension_manifests.py", "--check")
 

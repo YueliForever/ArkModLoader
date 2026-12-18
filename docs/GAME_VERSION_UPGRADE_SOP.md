@@ -11,7 +11,16 @@
 
 ## 1. 环境准备
 
-将新版本官方干净库放入 `.gitignore` 忽略目录（例如 `OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so`），确认本地可用工具：
+当前 Android 和 iOS 开发基线均为 `7.3.1`。开始比对前，核对本地原始文件的完整标识及对应的 `bindings/profiles/` 档案。
+
+| 平台 | 本地参照文件 | 标识 |
+| --- | --- | --- |
+| Android 国际服 | `Others/game_binaries/baseline/libcocos2dcpp.so` | GNU Build-ID `831159a0f34cdb35295c9c190968ac75686ed23c` |
+| iOS | `Others/game_binaries/OtherGameLibVersion/iOS/7.3.1/Arc-mobile` | LC_UUID `e0598f23b9ad36739b2f86feeeea682a` |
+
+Android `6.15.0`（`74c3213a`）保留在 `Others/game_binaries/OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so`，用于旧版回归。静态检查和宿主机测试默认先查找 Android 基线文件，未找到时再查找仓库根目录的 `libcocos2dcpp.so`。
+
+请将待适配版本的原始库单独放入已忽略的版本目录，例如 `Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so`。执行前请确认下列工具可用。
 
 - Python 3.12+
 - Android NDK `llvm-objdump`（用于 ARM64 反汇编核对）
@@ -42,7 +51,7 @@ Android ARM64 启动时遇到没有匹配 Profile 的 GNU Build-ID，会按已�
 虚表槽恢复会在已知 RTTI 类的主虚表中查找重定位后的函数，只有唯一槽位才写入草稿。部分 Cocos 节点字段偏移从能够确认身份的直接 getter 提取，并先核对参照版本的指令是否与已登记偏移一致。JSON 报告列出剩余的虚表键、结构体偏移和数据 RVA。
 
 ```powershell
-python tools/upgrade_game_version.py analyze --new-so OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so --game-version <ver> --out-dir build/upgrade_<ver> --emit-compatible-profile
+python tools/upgrade_game_version.py analyze --new-so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so --game-version <ver> --out-dir build/upgrade_<ver> --emit-compatible-profile
 python tools/upgrade_game_version.py benchmark --out-dir build/binding_benchmark
 python tools/upgrade_game_version.py benchmark --auto-reference --out-dir build/binding_benchmark_auto
 ```
@@ -52,9 +61,9 @@ python tools/upgrade_game_version.py benchmark --auto-reference --out-dir build/
 ```powershell
 # 1) 生成 RTTI 差异、零碰撞符号重定位草稿、code_patches 校验与人工复核清单 MIGRATION_REPORT.md
 python tools/upgrade_game_version.py analyze `
-  --old-so libcocos2dcpp.so `
-  --new-so OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so `
-  --base-profile bindings/profiles/android-arm64-74c3213a.profile.json `
+  --old-so Others/game_binaries/baseline/libcocos2dcpp.so `
+  --new-so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so `
+  --base-profile bindings/profiles/android-arm64-831159a0.profile.json `
   --game-version <ver> `
   --out-dir build/upgrade_<ver>
 
@@ -64,7 +73,7 @@ python tools/upgrade_game_version.py analyze `
 # 3) 实库验真（序言 / 内联安全 / code_patches / RTTI）、生成零专有字节 .facts.json，并可选打包签名 .amod Profile
 python tools/upgrade_game_version.py finalize `
   --profile bindings/profiles/android-arm64-<short_id>.profile.json `
-  --so OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so `
+  --so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so `
   --sign-key <profile-signing-key.priv.json> `
   --out-amod dist/ark.profile.android-arm64-<short_id>-1.0.0.amod
 ```
@@ -79,7 +88,7 @@ python tools/upgrade_game_version.py finalize `
 
 ### Step 1：RTTI 全量 Diff 与新增特性扫描
 
-使用 `tools/rtti_dumper/dump_rtti.py` 分别导出基线（`74c3213a`）与新版本二进制的 RTTI 虚表清单，重点核查：
+使用 `tools/rtti_dumper/dump_rtti.py` 分别导出同平台 `7.3.1` 基线与新版本二进制的 RTTI 虚表清单。以下 `7.3.1` 示例记录的是从 `6.15.0` 升级时观察到的差异。
 
 1. **核心 RTTI 目标存在性**：`CoreTargetNames` 与 `kVnCommandClasses` 全部存在。
 2. **虚表槽位数变化**：对比所有 Profile 追踪类的 `vfunc_count`（如 `7.3.1` 中 `CharacterAbility*` `34 -> 37`、`VNScene` `163 -> 164`、`CourseSelectScene` `184 -> 186`、`SongSelectScene` `193 -> 197`）。
@@ -124,7 +133,7 @@ python tools/upgrade_game_version.py finalize `
    ```powershell
    python tools/gen_binding_facts_snapshot.py --generate `
      --profile bindings/profiles/android-arm64-<short_id>.profile.json `
-     --so OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so
+     --so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so
    ```
 5. 全量校验（CI 无 `.so` 模式下同样 100% 运行）：
    ```powershell

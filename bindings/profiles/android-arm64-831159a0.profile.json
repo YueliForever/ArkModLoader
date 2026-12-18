@@ -1539,6 +1539,22 @@
         }
       ]
     },
+    "CommunityMode.offline_partner_ui": {
+      "sites": [
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 116,
+          "expected_word": "0x2a0003fc",
+          "replacement_word": "0x5280003c"
+        },
+        {
+          "symbol": "CommunityMode::updateCharacterUi",
+          "word_offset": 128,
+          "expected_word": "0x2a0003f6",
+          "replacement_word": "0x52800036"
+        }
+      ]
+    },
     "StoryProgress.hide_locked_entries": {
       "sites": [
         {
@@ -1558,22 +1574,6 @@
           "word_offset": 0,
           "expected_word": "0x34000088",
           "replacement_word": "0xd503201f"
-        }
-      ]
-    },
-    "CommunityMode.offline_partner_ui": {
-      "sites": [
-        {
-          "symbol": "CommunityMode::updateCharacterUi",
-          "word_offset": 116,
-          "expected_word": "0x2a0003fc",
-          "replacement_word": "0x5280003c"
-        },
-        {
-          "symbol": "CommunityMode::updateCharacterUi",
-          "word_offset": 128,
-          "expected_word": "0x2a0003f6",
-          "replacement_word": "0x52800036"
         }
       ]
     }

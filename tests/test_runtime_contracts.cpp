@@ -107,6 +107,7 @@
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "song_select_service/song_select_port.hpp"
+#include "song_select_service/song_select_service.hpp"
 #include "storage_service/mod_storage_service.hpp"
 #include "storage_service/settings_registry.hpp"
 #include "support/test_assert.hpp"
@@ -1230,7 +1231,10 @@ void test_narrow_service_ports_and_domain_free_host_base() {
     {
         const BindingProfile baseline_prof{};
         const auto verified = bindings::ResolvedBindings::from_profile(
+            nullptr, bindings::kAndroidArm64BaselineBuildId);
+        const auto incomplete = bindings::ResolvedBindings::from_profile(
             &baseline_prof, bindings::kAndroidArm64BaselineBuildId);
+        ARK_CHECK(incomplete && !incomplete->verified_layout);
         const auto unverified = bindings::ResolvedBindings::from_profile(
             &baseline_prof, "other-unknown-build-id");
         ARK_CHECK(verified && verified->verified_layout);
@@ -1739,6 +1743,166 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
         ARK_CHECK(loader.capabilities_api().struct_size == sizeof(ArkCapabilitiesAPI));
         loader.shutdown();
     }
+}
+
+void test_launch_confirmation_through_runtime_events() {
+    using namespace ark::runtime;
+    using G = bindings::GameplaySeams;
+    using Slots = bindings::CocosNodeSlots;
+    files::ScopedTempDir tmp("ark_launch_events");
+    // Keep the synthetic scene and its host-only table alive through shutdown.
+    alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> scene{};
+    alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> incoming{};
+    void* table[G::kGameSceneExpectedSlots]{};
+    table[Slots::kInit] = reinterpret_cast<void*>(+[](void*) { return true; });
+    table[Slots::kOnEnter] = table[Slots::kOnExit] = reinterpret_cast<void*>(+[](void*) {});
+    void** vptr = table;
+    std::memcpy(scene.data(), &vptr, sizeof(vptr));
+    std::memcpy(incoming.data(), &vptr, sizeof(vptr));
+
+    RuntimeHost host;
+    (void)host.start(make_test_runtime_config(tmp));
+    ARK_CHECK(host.is_started() && host.gameplay_c_abi_bridge());
+    const auto& api = host.gameplay_c_abi_bridge()->gameplay_api();
+    auto& modules = host.module_registry();
+    auto& bus = modules.events();
+    auto& source = modules.services().require<IGameplayLaunchSourcePort>();
+    auto& songs = modules.services().require<SongSelectService>();
+    auto& gameplay = modules.services().require<GameplayContext>();
+    auto& lifecycle = modules.services().require<SceneLifecycleService>();
+    songs.set_retry_launcher([](std::string_view, int32_t, int32_t, std::string*) { return true; });
+    ARK_CHECK(lifecycle.install_scene_vtable("GameScene", table, G::kGameSceneExpectedSlots));
+    using SceneFn = void (*)(void*);
+    const auto init = reinterpret_cast<bool (*)(void*)>(table[Slots::kInit]);
+    const auto enter = reinterpret_cast<SceneFn>(table[Slots::kOnEnter]);
+    const auto leave = reinterpret_cast<SceneFn>(table[Slots::kOnExit]);
+
+    // The chart is available at init. Only entry can confirm the accepted request.
+    bool chart_ready = false;
+    EventSubscriptionScope probe;
+    probe.subscribe<ChartReadyEvent>(bus, [&](const ChartReadyEvent& ev) {
+        chart_ready = ev.chart.scene == scene.data() && ev.chart.song_id == "early";
+    });
+    ARK_CHECK(api.launch_song("early", 2, 0));
+    ARK_CHECK(songs.last_launched_session().song_id == "early");
+    gameplay.attach_game_scene(scene.data(), "early", 2);
+    bus.publish(SceneInitEvent{RuntimeSceneEvent{"GameScene", scene.data(), kInvalidNodeHandle, true, true}});
+    ARK_CHECK(chart_ready && source.last_launched_song().first.empty() && !songs.retry_last_song());
+    probe.clear();
+    enter(scene.data());
+    ARK_CHECK(gameplay.is_gameplay_thread() && source.last_launched_song().first == "early");
+    leave(scene.data());
+    ARK_CHECK(!gameplay.is_active() && source.last_launched_song().first.empty());
+
+    // Reuse the exact same address. Exercise chart-ready after enter and the
+    // frame fallback independently, without a second post-enter notification.
+    for (bool by_frame : {false, true}) {
+        const char* id = by_frame ? "frame" : "late";
+        ARK_CHECK(api.launch_song(id, 3, 0));
+        gameplay.attach_game_scene(scene.data(), id, 3);
+        gameplay.mark_gameplay_entered(scene.data());
+        ARK_CHECK(source.last_launched_song().first.empty());
+        if (by_frame) {
+            bus.publish(FrameTickEvent{0.016f});
+        } else {
+            bus.publish(ChartReadyEvent{RuntimeChartEvent{scene.data(), kInvalidNodeHandle, id, 3, 1}});
+        }
+        const auto confirmed = source.last_launched_song();
+        ARK_CHECK(confirmed.first == id && confirmed.second == 3);
+        gameplay.detach_game_scene(scene.data());
+    }
+
+    modules.notify_sandbox_changed(ARK_SANDBOX_OFFLINE);
+    ArkPlayLaunchOptions options{};
+    options.title_override = "Requested";
+    for (bool wrong_song : {false, true}) {
+        char error[128]{};
+        ARK_CHECK(api.launch_song_ex("wanted", 2, &options, error, sizeof(error)));
+        ARK_CHECK(gameplay.has_pending_sandbox());
+        gameplay.attach_game_scene(scene.data(), wrong_song ? "other" : "wanted", wrong_song ? 2 : 1);
+        enter(scene.data());
+        ARK_CHECK(source.last_launched_song().first.empty() && !gameplay.has_pending_sandbox());
+        leave(scene.data());
+    }
+
+    // Exercise the actual exit delegate. With no HUD to identify the finished
+    // chart, a new request must never supply a song id for the outgoing score.
+    bool saw_finished_exit = false;
+    probe.subscribe<SettleGameplayEvent>(bus, [&](const SettleGameplayEvent& ev) {
+        saw_finished_exit = ev.exit && ev.exit->state && ev.exit->state->finished;
+        ARK_EXPECT(ev.exit && !ev.exit->result);
+    });
+    enter(scene.data());
+    ARK_CHECK(gameplay.is_active() && gameplay.chart_identity().song_id.empty());
+    ARK_CHECK(api.launch_song("next", 2, 0));
+    ARK_CHECK(source.last_launched_song().first.empty());
+    bindings::GameSceneView(scene.data(), gameplay.resolved_bindings()).set_is_finished(true);
+    leave(scene.data());
+    ARK_CHECK(saw_finished_exit && !songs.last_completed_run() && !gameplay.is_active());
+    probe.clear();
+
+    // A live partner can differ from both the launch request and a later profile change.
+    const auto scene_view = bindings::GameSceneView(scene.data(), gameplay.resolved_bindings());
+    for (bool valid : {true, false}) {
+        ARK_CHECK(songs.set_partner(42));
+        ARK_CHECK(api.launch_song("partner", 2, 0));
+        scene_view.set_is_finished(false);
+        gameplay.attach_game_scene(scene.data(), "partner", 2);
+        enter(scene.data());
+        ARK_CHECK(source.last_launched_song().first == "partner");
+        ARK_CHECK(songs.set_partner(19));
+        ArkGameplayGaugeContext gauge{};
+        gauge.valid = valid;
+        gauge.partner_id = 23;
+        gameplay.set_mock_gauge_context_for_test(gauge);
+        ARK_CHECK(api.get_selected_partner() == (valid ? 23 : 19));
+        scene_view.set_is_finished(true);
+        leave(scene.data());
+        gameplay.set_mock_gauge_context_for_test(std::nullopt);
+        const auto run = songs.last_completed_run();
+        ARK_CHECK(run && run->song_id == "partner" && run->partner_id == (valid ? 23 : 42));
+        ARK_CHECK(songs.get_partner() == 19 && songs.last_launched_session().partner_id == 42);
+    }
+    // 7.3.1 TransitionShutter can enter the new GameScene before the outgoing
+    // scene exits and before the new init succeeds. No HUD exists in this path.
+    gameplay.set_bindings(bindings::ResolvedBindings::from_profile(nullptr, bindings::kAndroidArm64BaselineBuildId));
+    const auto& layout = gameplay.resolved_bindings();
+    ARK_CHECK(layout.verified_layout);
+    bindings::GameSceneView(scene.data(), layout).set_is_finished(false);
+    enter(scene.data());
+    ARK_CHECK(api.launch_song("overlap", 3, 1));
+    alignas(8) std::array<uint8_t, 0x100> native_song{}, character{};
+    const auto id = bindings::GameStdString::make_borrowed("overlap");
+    std::memcpy(native_song.data() + layout.song_select.song_id_string_offset, &id, sizeof(id));
+    const bindings::GameSceneView next(incoming.data(), layout);
+    next.set_song_ptr(native_song.data());
+    next.set_difficulty(3);
+    next.set_game_mode(0);
+    int ready_count = 0;
+    probe.subscribe<ChartReadyEvent>(bus, [&](const ChartReadyEvent& ev) {
+        if (ev.chart.scene == incoming.data()) ++ready_count;
+    });
+    enter(incoming.data());
+    const auto generation = gameplay.scene_generation();
+    leave(scene.data());
+    bus.publish(FrameTickEvent{0.016f});
+    ARK_CHECK(gameplay.active_scene() == incoming.data() && gameplay.scene_generation() == generation);
+    ARK_CHECK(ready_count == 0 && source.last_launched_song().first.empty());
+    const int32_t partner = 72;
+    void* character_ptr = character.data();
+    std::memcpy(character.data() + bindings::CharacterView::kCharacterIdOffset, &partner, sizeof(partner));
+    std::memcpy(incoming.data() + layout.gameplay.game_scene_character_ability_offset - sizeof(void*),
+                &character_ptr, sizeof(character_ptr));
+    ARK_CHECK(init(incoming.data()));
+    ARK_CHECK(ready_count == 1 && source.last_launched_song().first == "overlap");
+    ARK_CHECK(gameplay.scene_generation() == generation && gameplay.chart_identity().difficulty == 3);
+    next.set_is_finished(true);
+    leave(incoming.data());
+    probe.clear();
+    const auto run = songs.last_completed_run();
+    ARK_CHECK(run && run->song_id == "overlap" && run->game_mode == 0 && run->partner_id == partner);
+    ARK_CHECK(songs.last_launched_session().game_mode == 1 && songs.get_partner() == 19);
+    host.shutdown();
 }
 
 void test_event_transport_backbone_convergence() {
@@ -4293,8 +4457,10 @@ void test_manifest_lua_registrar_table_and_narrow_gameplay_port() {
             void bind_input_delegate(IGameplayInputDelegate*) noexcept override {}
             void set_sandbox_launcher(SandboxLauncherFn) override {}
             void set_blank_sandbox_state_callback(BlankSandboxStateCallback) override {}
-            bool queue_pending_launch_options(SandboxLaunchOptions, std::string*) override { return false; }
-            void clear_pending_sandbox() override {}
+            uint64_t stage_launch_options(SandboxLaunchOptions, std::string*) override { return 0; }
+            bool matches_launch_reservation(uint64_t token, uint64_t) const override { return !token; }
+            void cancel_launch_options(uint64_t) override {}
+            bool confirm_launch_options(uint64_t, uint64_t) override { return false; }
             bool launch_native_game_scene(void*, int32_t, std::string*, bool) override { return false; }
         };
 
@@ -4598,6 +4764,7 @@ ARK_REGISTER_TEST(runtime_contracts, test_independent_kernel_modules_and_unified
 ARK_REGISTER_TEST(runtime_contracts, test_narrow_service_ports_and_domain_free_host_base);
 ARK_REGISTER_TEST(runtime_contracts, test_manifest_declared_port_contracts);
 ARK_REGISTER_TEST(runtime_contracts, test_arcaea_bindings_isolation_and_loader_decomposition);
+ARK_REGISTER_TEST(runtime_contracts, test_launch_confirmation_through_runtime_events);
 ARK_REGISTER_TEST(runtime_contracts, test_event_transport_backbone_convergence);
 ARK_REGISTER_TEST(runtime_contracts, test_crash_guard_boot_stability_handoff);
 ARK_REGISTER_TEST(runtime_contracts, test_di_convergence_and_multi_instance_isolation);

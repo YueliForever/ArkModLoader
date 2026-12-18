@@ -47,7 +47,8 @@ public:
     [[nodiscard]] OfflineProfileSummary profile() const override;
     void set_display_name(std::string_view name) override;
     void set_selected_partner(int32_t partner_id) override;
-    [[nodiscard]] int32_t selected_partner() const override;
+    [[nodiscard]] bool try_set_selected_partner(int32_t partner_id, uint64_t expected_version) override;
+    [[nodiscard]] PartnerSelection partner_selection() const override;
 
     using ChangeCallback = std::function<void(const HistoryBestRecord* updated,
                                               std::string_view removed_song_id,
@@ -63,11 +64,13 @@ public:
 private:
     static std::string make_key(std::string_view song_id, int32_t difficulty);
     static std::string unescape_field(std::string_view s);
+    bool update_partner(int32_t partner_id, std::optional<uint64_t> expected_version);
+    void assign_partner_locked(int32_t partner_id);
 
     std::string storage_path_;
     mutable std::mutex mutex_;
     std::string display_name_ = "Offline Player";
-    int32_t selected_partner_id_ = 0;
+    PartnerSelection partner_;
     std::unordered_map<std::string, HistoryBestRecord> bests_;
     std::vector<CompletedRunRecord> recent_;
     std::optional<CompletedRunRecord> last_run_;

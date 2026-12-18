@@ -179,7 +179,7 @@ def _compute_profile_universe_and_churn(
     targets_txt = strip_cpp_comments((ROOT / "bindings/generated/targets.generated.hpp").read_text(encoding="utf-8"))
     for m in re.finditer(r'static\s+constexpr\s+std::string_view\s+k\w+\s*=\s*"([^"]+)"', targets_txt):
         val = m.group(1)
-        if not val.endswith("Prefix") and len(val) >= 3 and " " not in val and val != "74c3213a586506c8178cce7b5e21e6abe2cc01df":
+        if not val.endswith("Prefix") and len(val) >= 3 and " " not in val:
             universe["rtti"].add(val)
 
     churn: dict[str, int] = {}

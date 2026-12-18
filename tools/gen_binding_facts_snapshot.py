@@ -2,7 +2,7 @@
 """
 ArkModLoader Non-Proprietary Binding Fact Snapshot Generator & CI Verifier (M8.12).
 
-Produces and validates `bindings/profiles/android-arm64-74c3213a.facts.json` containing
+Produces and validates `bindings/profiles/<profile_id>.facts.json` containing
 STRICTLY non-proprietary structural metadata and one-way SHA-256 digests (ZERO raw
 machine-code bytes or disassembly) so GitHub Actions CI without `libcocos2dcpp.so` can
 still verify:
@@ -34,11 +34,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
-from gen_binding_profile import DEFAULT_PROFILE_JSON, PROFILES_DIR, binding_declarations, platform_specific_symbols, require_reviewed_profile  # noqa: E402
+from gen_binding_profile import (  # noqa: E402
+    DEFAULT_FACTS_JSON, DEFAULT_PROFILE_JSON, PROFILES_DIR, binding_declarations,
+    default_baseline_so, platform_specific_symbols, require_reviewed_profile,
+)
 from rtti_dumper.binding_relocation import RelocationImage, verify_game_model_delegate_thunks  # noqa: E402
 from rtti_dumper.dump_rtti import open_binary_analyzer  # noqa: E402
 
-DEFAULT_FACTS_JSON = PROFILES_DIR / "android-arm64-74c3213a.facts.json"
 FORBIDDEN_PROPRIETARY_KEYS = frozenset({
     "bytes",
     "expected_bytes",
@@ -437,8 +439,8 @@ def discover_local_so_by_build_id() -> Dict[str, pathlib.Path]:
     """Best-effort local .so discovery (baseline + OtherGameLibVersion) for live cross-checking."""
     candidates: List[pathlib.Path] = []
     for base_so in (
-        ROOT / "libcocos2dcpp.so",
         ROOT / "Others" / "game_binaries" / "baseline" / "libcocos2dcpp.so",
+        ROOT / "libcocos2dcpp.so",
     ):
         if base_so.is_file():
             candidates.append(base_so)
@@ -456,7 +458,7 @@ def discover_local_so_by_build_id() -> Dict[str, pathlib.Path]:
         try:
             bid = open_binary_analyzer(p).get_build_id()
             if bid:
-                by_bid[bid.lower()] = p
+                by_bid.setdefault(bid.lower(), p)
         except Exception:
             continue
     return by_bid
@@ -556,7 +558,7 @@ def main() -> int:
     parser.add_argument("--verify-local-sos", action="store_true", help="With --check-all, cross-check against any matching local .so binaries")
     parser.add_argument("--profile", type=pathlib.Path, default=DEFAULT_PROFILE_JSON, help="Target *.profile.json path")
     parser.add_argument("--verify-so", type=pathlib.Path, default=None, help="Also verify snapshot against live .so")
-    parser.add_argument("--so", type=pathlib.Path, default=ROOT / "libcocos2dcpp.so", help="Path to clean target .so")
+    parser.add_argument("--so", type=pathlib.Path, default=default_baseline_so(), help="Path to clean target .so")
     parser.add_argument("--out", type=pathlib.Path, default=None, help="Output facts JSON path (defaults to <profile>.facts.json)")
     parser.add_argument("--self-test", action="store_true", help="Run built-in tamper & hygiene self-tests")
     args = parser.parse_args()
@@ -600,8 +602,10 @@ def main() -> int:
             return 1
         profile = json.loads(args.profile.read_bytes())
         facts = json.loads(out_path.read_bytes())
-        verify_so = args.verify_so if (args.verify_so and args.verify_so.exists()) else None
-        errs = verify_facts_dict(facts, profile=profile, so_path=verify_so)
+        if args.verify_so is not None and not args.verify_so.is_file():
+            print(f"[FAIL] Missing verification binary: {args.verify_so}", file=sys.stderr)
+            return 1
+        errs = verify_facts_dict(facts, profile=profile, so_path=args.verify_so)
         if errs:
             for e in errs:
                 print(f"  [FAIL] {e}", file=sys.stderr)

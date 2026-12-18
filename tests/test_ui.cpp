@@ -4,6 +4,7 @@
 #include "support/test_elf.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
+#include "support/test_life_bar.hpp"
 #include "support/test_game_scene_fixtures.hpp"
 
 #include <algorithm>
@@ -968,9 +969,6 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
     auto put_i32 = [](std::vector<uint8_t>& buf, size_t off, int32_t v) {
         std::memcpy(buf.data() + off, &v, sizeof(v));
     };
-    auto put_f32 = [](std::vector<uint8_t>& buf, size_t off, float v) {
-        std::memcpy(buf.data() + off, &v, sizeof(v));
-    };
 
     auto ops = std::make_unique<MockNodeOps>();
     MockNodeOps* ops_raw = ops.get();
@@ -979,7 +977,8 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
         struct SceneFixture {
             std::vector<uint8_t> scene_buf;
             std::vector<uint8_t> game_buf;
-            std::vector<uint8_t> state_buf;
+            std::vector<uint8_t> state_buf = std::vector<uint8_t>(0x200, 0);
+            TestLifeBar life_bar{state_buf, 88.5f};
             MockNode* ui_layer = nullptr;
             MockNode* track_layer = nullptr;
             MockNode* title_lbl = nullptr;
@@ -989,7 +988,6 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
         auto f = std::make_unique<SceneFixture>();
         f->scene_buf.assign(0x500, 0);
         f->game_buf.assign(0x200, 0);
-        f->state_buf.assign(0x200, 0);
         f->ui_layer = ops_raw->alloc_node("UILayer");
         f->track_layer = ops_raw->alloc_node("TrackLayer");
         f->title_lbl = ops_raw->alloc_node("titleLabel-fullnolocalize");
@@ -1002,7 +1000,6 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
         ops_raw->add_child(f->ui_layer, f->jacket_img, 1);
 
         put_i32(f->state_buf, GameplaySeams::kGameStateScoreOffset, score);
-        put_f32(f->state_buf, GameplaySeams::kGameStateHpOffset, 88.5f);
         put_ptr(f->game_buf, GameplaySeams::kGameStateOffset, f->state_buf.data());
         put_ptr(f->scene_buf, GameplaySeams::kGameSceneGameModelOffset, f->game_buf.data());
         put_ptr(f->scene_buf, GameplaySeams::kGameSceneUILayerOffset, f->ui_layer);
@@ -1051,6 +1048,7 @@ void test_lifetime_bound_scene_handles_and_canonical_properties() {
         assert(h1 and h1.valid == true and h1.name == "GameScene" and h1.custom == false)
         local gsc1 = assert(ark.game.get_scene(h1.root))
         assert(gsc1.root == h1.root and gsc1.track ~= 0 and gsc1.state.score == 9900000)
+        assert(gsc1.state.hp == 88.5 and gsc1.state.combo == 0)
         local by_root = ark.scenes.of(h1.root)
         assert(by_root and by_root.valid == true and by_root.root == h1.root)
 

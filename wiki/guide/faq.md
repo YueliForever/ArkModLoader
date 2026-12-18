@@ -22,7 +22,7 @@
 - 如当前 Build-ID 尚无对应档案，可参考 [Arcaea 版本升级流程](/guide/version-upgrade) 完成迁移核对，并将 `.profile.json` 放入 `<base_files_dir>/profiles/` 下重启测试。
 
 ### Q4：目前支持 iOS 吗？
-**已提供初步的 iOS `arm64` 可用性（免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接 ABI v2 + 静态 FMOD 音频引擎 + `CS_DEBUGGED` 自适应运行态探测）**。仓库已内嵌 iOS `7.3.1`（`ios-arm64-e0598f23`，258 个核验符号含 41 个 FMOD/AudioProvider 静态入口 + `inline=84 / gates=6 / imm=3 / vtable=632` AOT 静态桥接）与 `6.15.0`（`ios-arm64-c2e0da47`，VTable 模式）两份实测 Mach-O 绑定档案，提供 macOS 原生编译（`ios-arm64`）与 Windows/Linux 交叉编译（`ios-arm64-cross`）预设（默认开启 `ARK_MONOLITHIC_BUNDLE=ON` 单包多扩展聚合，或使用 `-DARK_MONOLITHIC_BUNDLE=OFF` 输出 8 个独立 `.dylib`），以及 `tools/patcher/ark_patcher.py patch-ipa` 与 ArkPatcher Windows 便携版一键注入未加密 `.ipa` 生成待签名安装包。常规免越狱下严格零运行时改码；探测到 `CS_DEBUGGED`（如 SideStore JIT / StikDebug / LiveContainer）时以严格两阶段 W^X 解锁未覆盖位点动态回退。详见 [构建与验证指南 — 编译 iOS 与打包 IPA](/guide/quickstart#五、编译-ios-arm64-加载器与打包未签名注入版-ipa)。
+**已提供初步的 iOS `arm64` 可用性（免越狱 W^X 安全模式 + 7.3.1 AOT 静态桥接 ABI v2 + 静态 FMOD 音频引擎 + `CS_DEBUGGED` 自适应运行态探测）**。仓库已内嵌 iOS `7.3.1`（`ios-arm64-e0598f23`，263 个核验符号含 41 个 FMOD/AudioProvider 静态入口 + `inline=84 / gates=6 / imm=3 / vtable=632` AOT 静态桥接）与 `6.15.0`（`ios-arm64-c2e0da47`，VTable 模式）两份实测 Mach-O 绑定档案，提供 macOS 原生编译（`ios-arm64`）与 Windows/Linux 交叉编译（`ios-arm64-cross`）预设（默认开启 `ARK_MONOLITHIC_BUNDLE=ON` 单包多扩展聚合，或使用 `-DARK_MONOLITHIC_BUNDLE=OFF` 输出 8 个独立 `.dylib`），以及 `tools/patcher/ark_patcher.py patch-ipa` 与 ArkPatcher Windows 便携版一键注入未加密 `.ipa` 生成待签名安装包。常规免越狱下严格零运行时改码；探测到 `CS_DEBUGGED`（如 SideStore JIT / StikDebug / LiveContainer）时以严格两阶段 W^X 解锁未覆盖位点动态回退。详见 [构建与验证指南 — 编译 iOS 与打包 IPA](/guide/quickstart#五、编译-ios-arm64-加载器与打包未签名注入版-ipa)。
 
 ### Q4.1：iOS 注入包安装后如何查看日志和放置 Mod？
 `patch-ipa` 会确保开启 `UIFileSharingEnabled` 与 `UISupportsDocumentBrowser`。首次打开应用后，在 iOS 自带 **“文件” App → 我的 iPhone → Arcaea → ArkModLoader** 中即可直接管理 `mods/`、`profiles/` 与查看 `logs/arkloader.log`。原生 C++ 扩展（`.dylib`）因 iOS 代码签名约束不可从 `Documents/` 动态加载，需随 IPA 打包进 `Frameworks/`（通过 `patch-ipa --mod-dylib`）。
@@ -50,7 +50,7 @@
 ## 构建与检查
 
 ### Q9：本地运行 `audit_sdk_static.py --require-so` 提示找不到 `libcocos2dcpp.so`？
-仓库不跟踪专有游戏二进制文件。可将本地基线 `libcocos2dcpp.so` 放入已忽略的 `Others/game_binaries/baseline/libcocos2dcpp.so`（或仓库根目录），检查脚本与宿主机测试会自动识别；无 `.so` 时直接运行 `python tools/audit_sdk_static.py` 即可基于 `*.facts.json` 完成离线检查。
+仓库不跟踪专有游戏二进制文件。请将 Android `7.3.1` 国际服原始库（GNU Build-ID `831159a0f34cdb35295c9c190968ac75686ed23c`）放在已忽略的 `Others/game_binaries/baseline/libcocos2dcpp.so`。静态检查与宿主机测试默认优先查找该路径，找不到时再查找仓库根目录的 `libcocos2dcpp.so`。无 `.so` 时运行 `python tools/audit_sdk_static.py` 即可基于 `*.facts.json` 完成离线检查。
 
 ### Q10：整机备份恢复中断或提示未来版本 / ABI 不兼容怎么处理？
 - **恢复中途进程退出**：请勿手动删除 `<base_files_dir>/.ark_restore/` 目录；使用当前版本冷启动会自动按 `.ark_restore/pending/plan.json` 完成回滚并归还原文件。

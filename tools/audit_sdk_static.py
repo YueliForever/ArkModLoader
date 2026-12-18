@@ -31,7 +31,7 @@ import sys
 from typing import Callable, Dict, List, Tuple
 
 from gen_binding_facts_snapshot import DEFAULT_FACTS_JSON, verify_all_profiles, verify_facts_dict
-from gen_binding_profile import DEFAULT_PROFILE_JSON, binding_declarations
+from gen_binding_profile import DEFAULT_PROFILE_JSON, binding_declarations, default_baseline_so, shared_binding_keys
 from gen_module_topology import discover_and_validate_manifests
 from rtti_dumper.binding_relocation import GAME_MODEL_DELEGATE_SLOTS, RelocationImage, game_model_delegate_offset
 from rtti_dumper.dump_rtti import Elf64AArch64Analyzer
@@ -185,6 +185,9 @@ def _check_binary_abi(so_path: pathlib.Path, require_so: bool, errors: List[str]
     try:
         elf = Elf64AArch64Analyzer(so_path)
         profile = json.loads(DEFAULT_PROFILE_JSON.read_bytes())
+        if elf.get_build_id() != profile["build_id"]:
+            fail(errors, f"Expected {profile['profile_id']}, got Build-ID {elf.get_build_id()}")
+            return
         symbols = profile["symbols"]
         for path, member, symbol in binding_declarations():
             entry = symbols[symbol]
@@ -1036,7 +1039,7 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
     profile = json.loads(DEFAULT_PROFILE_JSON.read_bytes())
     unconsumed, total_keys = [], 0
     for section in ("vtable_slots", "struct_offsets", "data_rvas"):
-        for key in sorted(profile.get(section, {}).keys()):
+        for key in sorted(shared_binding_keys(profile, section)):
             total_keys += 1
             if f'"{key}"' in resolved_cpp:
                 continue
@@ -1051,7 +1054,7 @@ def audit_domain_version_adaptation(errors: List[str]) -> None:
     if prof_check.returncode != 0:
         fail(errors, f"Binding profile JSON out of sync: {(prof_check.stderr or prof_check.stdout).strip()}")
     if len(errors) == before:
-        ok(f"Typed Native Views & profile layout: compile guard active, 0 raw layout refs in runtime/, {total_keys}/{total_keys} keys consumed")
+        ok(f"Typed Native Views & profile layout: compile guard active, 0 raw layout refs in runtime/, {total_keys}/{total_keys} shared keys consumed")
 
     # 2. Multi-Build-ID profiles, unified zero-RVA/opcode hygiene, code_patches & boot stability
     before = len(errors)
@@ -1511,7 +1514,7 @@ INVARIANT_DOMAINS: Dict[str, Callable[[pathlib.Path, bool, List[str]], None]] = 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="ArkModLoader Tier-1 Static & Binary ABI Audit (5 Invariant Domains)")
-    ap.add_argument("--so", default="libcocos2dcpp.so", help="Path to clean baseline libcocos2dcpp.so")
+    ap.add_argument("--so", default=default_baseline_so(), help="Path to clean baseline libcocos2dcpp.so")
     ap.add_argument("--require-so", action="store_true", help="Fail if baseline .so is absent")
     ap.add_argument(
         "--domain",
@@ -1530,10 +1533,6 @@ def main() -> int:
     so_path = pathlib.Path(args.so)
     if not so_path.is_absolute():
         so_path = ROOT / so_path
-    if not so_path.is_file() and args.so == "libcocos2dcpp.so":
-        archived_so = ROOT / "Others" / "game_binaries" / "baseline" / "libcocos2dcpp.so"
-        if archived_so.is_file():
-            so_path = archived_so
 
     selected = args.domain if args.domain else list(INVARIANT_DOMAINS.keys())
     errors: List[str] = []

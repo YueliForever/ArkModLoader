@@ -47,7 +47,7 @@ features:
 | 维度 | 当前状态（`v3.2.1-beta`） |
 | :--- | :--- |
 | **目标平台** | Android `arm64-v8a`（16KB 页对齐 + ELF AOT 静态桥接 ABI v2 + 系统原生离线 WebView + `--no-assets` 打包选项 + 可选 Ed25519 签名 `0400` 只读私有 DCL） · **iOS `arm64`（初步可用：免越狱 W^X 安全模式 + WKWebView 离线沙箱 + 7.3.1 AOT 静态桥接 `inline=84/gates=6/imm=3/vtable=632` + 静态 FMOD 音频控制 + `CS_DEBUGGED` 自适应探测）** |
-| **内嵌绑定档案** | Schema v3.1（兼容外部 Schema v2/v3）：Android `6.x`（`74c3213a`）/ `7.3.1`（`831159a0`）/ `7.3.1c`（`bddf7389`） · iOS `6.15.0`（`c2e0da47`）/ `7.3.1`（`e0598f23`，含 41 个 FMOD/AudioProvider 静态符号） |
+| **内嵌绑定档案** | Schema v3.1（兼容外部 Schema v2/v3）：Android 国际服基线 `7.3.1`（`831159a0`）/ 国服 `7.3.1c`（`bddf7389`）/ 兼容 `6.15.0`（`74c3213a`） · iOS 兼容 `6.15.0`（`c2e0da47`）/ 基线 `7.3.1`（`e0598f23`，含 41 个 FMOD/AudioProvider 静态符号） |
 | **运行时模块** | 37 个 `module.yaml` 构建目标（按 `domain_tier` 分层治理：mechanism / game_adaptation / composition） · 28 个内核服务（含 `webview_service`） · **31 个窄接口 Port** · **8 个独立 C-ABI 第一方扩展** |
 | **Lua / Wasm SDK** | Lua 5.4.7（纯 ANSI C） · `loader_api 1.2.0` · **49 个命名空间 / 850 个函数** / 17 个根常量 · 内嵌只读 `ark_stdlib`（**9 模块**，含 `text_edits` / `data` / `parser_kit`） · WAMR 2.4.6 纯解释态 Wasm 宿主 |
 | **原生 SDK** | C-ABI `v2.2`（向后兼容 `v2.0`，加载前强制 `ark_mod_min_api_version` 校验，见 `ADR-005` / `ADR-006`） · **31 张接口表 / 528 个 C 函数** / 21 个枚举（含 `ArkWebViewAPI` v1.0、`ArkPlatformBridgeAPI` v1.5、`ArkDiagnosticsAPI` v1.1） · 纯头文件 C++20 `ark_sdk.hpp` |

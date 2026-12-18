@@ -336,7 +336,7 @@ OfflineProfileSummary HistoryService::profile() const {
     std::lock_guard lock(mutex_);
     OfflineProfileSummary out;
     out.display_name = display_name_;
-    out.selected_partner_id = selected_partner_id_;
+    out.selected_partner_id = partner_.id;
     out.unique_charts_played = bests_.size();
     for (const auto& [k, rec] : bests_) {
         (void)k;
@@ -361,16 +361,31 @@ void HistoryService::set_display_name(std::string_view name) {
 }
 
 void HistoryService::set_selected_partner(int32_t partner_id) {
-    {
-        std::lock_guard lock(mutex_);
-        selected_partner_id_ = std::max<int32_t>(0, partner_id);
-    }
-    if (!storage_path_.empty()) (void)save();
+    (void)update_partner(partner_id, std::nullopt);
 }
 
-int32_t HistoryService::selected_partner() const {
+bool HistoryService::try_set_selected_partner(int32_t partner_id, uint64_t expected_version) {
+    return update_partner(partner_id, expected_version);
+}
+
+bool HistoryService::update_partner(int32_t partner_id, std::optional<uint64_t> expected_version) {
+    {
+        std::lock_guard lock(mutex_);
+        if (expected_version && partner_.version != *expected_version) return false;
+        assign_partner_locked(std::max<int32_t>(0, partner_id));
+    }
+    if (!storage_path_.empty()) (void)save();
+    return true;
+}
+
+void HistoryService::assign_partner_locked(int32_t partner_id) {
+    partner_.id = partner_id;
+    ++partner_.version;
+}
+
+PartnerSelection HistoryService::partner_selection() const {
     std::lock_guard lock(mutex_);
-    return selected_partner_id_;
+    return partner_;
 }
 
 bool HistoryService::save() const {
@@ -380,7 +395,7 @@ bool HistoryService::save() const {
         std::lock_guard lock(mutex_);
         core::json::JsonObject profile;
         profile.emplace_back("display_name", core::json::JsonVal{display_name_});
-        profile.emplace_back("selected_partner_id", core::json::JsonVal{static_cast<double>(selected_partner_id_)});
+        profile.emplace_back("selected_partner_id", core::json::JsonVal{static_cast<double>(partner_.id)});
         root.emplace_back("profile", core::json::JsonVal{std::move(profile)});
 
         std::vector<std::string> keys;
@@ -427,7 +442,7 @@ bool HistoryService::load() {
                 display_name_ = dn->as_str();
             }
             if (const auto* sp = p->find("selected_partner_id"); sp && sp->is_num()) {
-                selected_partner_id_ = std::max<int32_t>(0, static_cast<int32_t>(sp->as_int()));
+                assign_partner_locked(std::max<int32_t>(0, static_cast<int32_t>(sp->as_int())));
             }
         }
         if (const auto* arr = doc.payload.find("bests"); arr && arr->is_arr()) {
@@ -473,7 +488,7 @@ bool HistoryService::load() {
         if (parts.empty()) continue;
         if (parts[0] == "PROFILE" && parts.size() >= 3) {
             display_name_ = unescape_field(parts[1]);
-            try { selected_partner_id_ = std::stoi(parts[2]); } catch (...) {}
+            try { assign_partner_locked(std::stoi(parts[2])); } catch (...) {}
         } else if (parts[0] == "BEST" && parts.size() >= 14) {
             HistoryBestRecord r;
             r.song_id = unescape_field(parts[1]);

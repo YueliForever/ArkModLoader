@@ -6,12 +6,19 @@
 1. 切勿将专有游戏二进制（`libcocos2dcpp.so`、`Arc-mobile`、`*.apk`、`*.ipa`）提交到 Git 仓库（本地请放在已忽略的 `Others/game_binaries/`）。
 2. 提交至 `bindings/profiles/*.facts.json` 的事实快照不包含原始机器码或反汇编指令，仅保留结构计数、RTTI 类名、虚表槽位数与单向 SHA-256 摘要。
 3. 每次升级都需要复核 `GameResultScene` 子类、`ResultPanel::build*`、`ScorePolicy::online_eligible` 与 `ResultData::not_saved`，避免新增模式绕过 `OnlineSyncIsolator`。
-4. **iOS 迁移提示**：iOS 新版本之间请以已有 `ios-arm64-*.profile.json` 作为 `--base-profile`（`Mach-O -> Mach-O` 同编译器 ABI 指纹重定位率极高）；若目标版本采用 **AOT 静态桥接**（如 7.3.1 的 `ios-arm64-e0598f23`），4 项 `code_patches` 将以 AOT 门控位点启用，仅纯 VTable 回退模式（无静态桥接）需保持 `code_patches` 为 `disabled: true`。
+4. 迁移 iOS 时，请选用与参照二进制 UUID 一致的 `ios-arm64-*.profile.json` 作为 `--base-profile`。`7.3.1` 的 `ios-arm64-e0598f23` 启用 5 项 AOT 门控补丁。仅支持 VTable 的旧档案保持 `code_patches` 为 `disabled: true`。
 :::
 
 ---
 
 ## 一、半自动迁移脚本 (`tools/upgrade_game_version.py`)
+
+当前开发基线为 `7.3.1`。请核对参照文件与同平台绑定档案中的完整标识。
+
+| 平台 | 参照文件 | 标识 |
+| --- | --- | --- |
+| Android 国际服 | `Others/game_binaries/baseline/libcocos2dcpp.so` | GNU Build-ID `831159a0f34cdb35295c9c190968ac75686ed23c` |
+| iOS | `Others/game_binaries/OtherGameLibVersion/iOS/7.3.1/Arc-mobile` | LC_UUID `e0598f23b9ad36739b2f86feeeea682a` |
 
 ### Step 1：运行 `analyze` 生成草稿与待复核清单
 
@@ -19,7 +26,7 @@
 python tools/upgrade_game_version.py analyze `
   --old-so Others/game_binaries/baseline/libcocos2dcpp.so `
   --new-so Others/game_binaries/OtherGameLibVersion/Android/<ver>/arm64-v8a/libcocos2dcpp.so `
-  --base-profile bindings/profiles/android-arm64-74c3213a.profile.json `
+  --base-profile bindings/profiles/android-arm64-831159a0.profile.json `
   --game-version <ver> `
   --out-dir build/upgrade_<ver>
 ```

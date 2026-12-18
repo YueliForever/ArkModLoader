@@ -1084,18 +1084,18 @@ bool BindingProfileLoader::has_verified_profile(const BindingProfile* profile,
                                                 std::string_view build_id,
                                                 const IProfileSource* source) noexcept {
     if (build_id.empty()) return false;
-    try {
-        if (const BindingProfile* base = baseline_profile(source);
-            base && !base->build_id.empty() && build_id == base->build_id) {
-            return true;
-        }
-    } catch (...) {
-        // Fall through to checking the explicitly passed profile below.
+    // A supplied profile must stand on its own, even on the baseline build.
+    if (profile) {
+        const bool verified_source = profile->source == "embedded" ||
+            profile->source == "external" || profile->source == "bundled";
+        return verified_source && profile->build_id == build_id;
     }
-    if (!profile) return false;
-    const bool verified_source =
-        profile->source == "embedded" || profile->source == "external" || profile->source == "bundled";
-    return verified_source && profile->build_id == build_id;
+    try {
+        const auto* base = baseline_profile(source);
+        return base && base->build_id == build_id;
+    } catch (...) {
+        return false;
+    }
 }
 
 } // namespace ark::core

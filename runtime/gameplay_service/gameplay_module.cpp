@@ -573,25 +573,30 @@ private:
         return gauge_type == 2 || (gauge_type >= 6 && gauge_type <= 13);
     }
 
-    PlayResultInfo build_play_result(const LiveGameplayState& state,
-                                     const GameplayChartIdentity& chart,
-                                     bool forced_lost) const {
-        std::string last_song_id;
-        int32_t last_difficulty = -1;
-        if (launch_source_) {
-            std::tie(last_song_id, last_difficulty) = launch_source_->last_launched_song();
+    std::optional<PlayResultInfo> build_play_result(const LiveGameplayState& state,
+                                                    GameplayChartIdentity chart,
+                                                    bool forced_lost) const {
+        // A request for the next song is never evidence about this score.
+        if ((chart.song_id.empty() || chart.difficulty < 0) && launch_source_) {
+            const auto [song, difficulty] = launch_source_->last_launched_song();
+            if ((chart.song_id.empty() || chart.song_id == song) &&
+                (chart.difficulty < 0 || chart.difficulty == difficulty)) {
+                chart = {song, difficulty};
+            }
         }
-        int32_t gauge_type = 0;
+        if (chart.song_id.empty() || chart.difficulty < 0 || chart.difficulty > 4) return std::nullopt;
+        PlayResultInfo res{};
         if (gameplay_ctx_) {
             const auto gc = gameplay_ctx_->read_gauge_context();
             if (gc.valid) {
-                if (gc.effective_gauge_type >= 0) gauge_type = gc.effective_gauge_type;
-                else if (gc.scene_gauge_type >= 0) gauge_type = gc.scene_gauge_type;
+                if (gc.partner_id >= 0) res.partner_id = gc.partner_id;
+                if (gc.effective_gauge_type >= 0) res.gauge_type = gc.effective_gauge_type;
+                else if (gc.scene_gauge_type >= 0) res.gauge_type = gc.scene_gauge_type;
             }
         }
-        PlayResultInfo res{};
-        res.song_id = !chart.song_id.empty() ? chart.song_id : last_song_id;
-        res.difficulty = chart.difficulty >= 0 ? chart.difficulty : last_difficulty;
+        res.song_id = std::move(chart.song_id);
+        res.difficulty = chart.difficulty;
+        res.game_mode = state.game_mode;
         res.score = state.score;
         res.hp = state.hp;
         res.combo = std::max(state.combo, state.max_combo);
@@ -599,10 +604,9 @@ private:
         res.pure = state.pure;
         res.far = state.far;
         res.lost = state.lost;
-        res.gauge_type = gauge_type;
         if (forced_lost) {
             res.cleared = false;
-        } else if (is_native_survival_gauge(gauge_type)) {
+        } else if (is_native_survival_gauge(res.gauge_type)) {
             res.cleared = state.hp > 0.0f;
         } else {
             res.cleared = state.hp >= 70.0f;
@@ -616,11 +620,11 @@ private:
         if (gameplay_ctx_->active_scene() != scene_ptr) return;
         const auto state = gameplay_ctx_->read_state();
         const auto chart = gameplay_ctx_->chart_identity();
-        if (chart.song_id.empty() && !launch_source_) return;
 
         auto* telemetry = deps().telemetry;
         const auto telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
         const auto result = build_play_result(state, chart, is_early_or_lost);
+        if (!result) return;
         settled_game_scene_ = scene_ptr;
 
         const RuntimeSceneEvent scene_ev{"GameScene", scene_ptr, gameplay_ctx_->scene_handle(), true, true};
@@ -628,7 +632,7 @@ private:
             scene_ev,
             &state,
             &telem_snap,
-            &result,
+            &*result,
             chart.song_id,
             chart.difficulty};
         if (events_) {
@@ -656,7 +660,7 @@ private:
             state = gameplay_ctx_->read_state();
             telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
             chart = gameplay_ctx_->chart_identity();
-            if (!already_settled && state->finished && ev.scene && (!chart.song_id.empty() || launch_source_)) {
+            if (!already_settled && state->finished && ev.scene) {
                 result = build_play_result(*state, chart, false);
             }
         }

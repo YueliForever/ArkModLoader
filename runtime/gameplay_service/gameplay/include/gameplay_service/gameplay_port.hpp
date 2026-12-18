@@ -53,6 +53,7 @@ struct LiveGameplayState {
     int32_t lost = 0;
     bool paused = false;
     bool finished = false;
+    int32_t game_mode = -1;  // A verified scene can override the requested mode.
 };
 
 enum class HudText { Title, Artist, Difficulty };
@@ -178,6 +179,7 @@ public:
     static constexpr std::string_view kPortName = "IGameplayLaunchSourcePort";
 
     virtual ~IGameplayLaunchSourcePort() = default;
+    // Only an entry confirmed for the active scene can supply missing result metadata.
     [[nodiscard]] virtual std::pair<std::string, int32_t> last_launched_song() const = 0;
     virtual bool launch_song(std::string_view song_id,
                              int32_t difficulty,
@@ -214,8 +216,7 @@ public:
     static constexpr std::string_view kPortName = "IGameplayPort";
 
     using BlankSandboxStateCallback = std::function<void(bool active)>;
-    using SandboxLauncherFn = std::function<bool(std::string_view song_id, int32_t difficulty,
-                                                 bool blank, std::string* out_error)>;
+    using SandboxLauncherFn = std::function<bool(const SandboxLaunchOptions& options, std::string* out_error)>;
 
     virtual ~IGameplayPort() = default;
 
@@ -325,8 +326,12 @@ public:
     virtual void bind_input_delegate(IGameplayInputDelegate* input) noexcept = 0;
     virtual void set_sandbox_launcher(SandboxLauncherFn launcher) = 0;
     virtual void set_blank_sandbox_state_callback(BlankSandboxStateCallback cb) = 0;
-    virtual bool queue_pending_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) = 0;
-    virtual void clear_pending_sandbox() = 0;
+    // A nonzero token reserves the next GameScene. Only its owner can confirm or cancel.
+    [[nodiscard]] virtual uint64_t stage_launch_options(SandboxLaunchOptions opts, std::string* out_error = nullptr) = 0;
+    // Token zero represents an ordinary launch with no reserved overrides.
+    [[nodiscard]] virtual bool matches_launch_reservation(uint64_t token, uint64_t generation) const = 0;
+    virtual void cancel_launch_options(uint64_t token) = 0;
+    virtual bool confirm_launch_options(uint64_t token, uint64_t generation) = 0;
     virtual bool launch_native_game_scene(void* song_ptr,
                                           int32_t difficulty,
                                           std::string* out_error = nullptr,

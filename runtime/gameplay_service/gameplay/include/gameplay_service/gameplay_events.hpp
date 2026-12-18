@@ -26,6 +26,8 @@ struct PlayResultInfo {
     int32_t gauge_type = 0;   /* Native Arcaea enum: 0=Normal, 1=Easy, 2=Hard, 5=Cond, 6..13=Survival */
     bool cleared = false;
     bool track_lost = false;
+    int32_t partner_id = -1;  // Live gauge snapshot, negative when unavailable.
+    int32_t game_mode = -1;
 };
 
 struct RuntimeChartEvent {

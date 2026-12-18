@@ -10,7 +10,7 @@
 
 namespace ark::bindings {
 
-inline constexpr std::string_view kAndroidArm64BaselineBuildId = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
+inline constexpr std::string_view kAndroidArm64BaselineBuildId = "831159a0f34cdb35295c9c190968ac75686ed23c";
 
 struct GameplaySeams {
     static constexpr core::VerifiedEntry kJudgementBurst{"NoteBurstRenderer::emitJudgement"};
@@ -40,7 +40,7 @@ struct GameplaySeams {
     static constexpr size_t kPauseLayerExpectedSlots = 198;
     static constexpr size_t kPauseLayerCreateOverlaySlot = 197;
     static constexpr size_t kPauseLayerOverlayRootOffset = 752;
-    static constexpr size_t kMainMenuCustomizeButtonOffset = 0x368;
+    static constexpr size_t kMainMenuCustomizeButtonOffset = 0x370;
     static constexpr size_t kGameSceneVisualHandlerOffset = 0x300;
     static constexpr size_t kGameSceneSpecialModifierOffset = 0x308;
     static constexpr size_t kGameSceneGameModeOffset = 0x310;
@@ -66,7 +66,7 @@ struct GameplaySeams {
     static constexpr size_t kGameSceneIsPausedOffset = 0x4b0;
     static constexpr size_t kGameSceneFlag4B8Offset = 0x4b8;
     static constexpr size_t kGameSceneOverrideSpeedIntOffset = 0x4bc;
-    static constexpr size_t kGameSceneSizeBytes = 0x4e0;
+    static constexpr size_t kGameSceneSizeBytes = 0x4f0;
     static constexpr size_t kVisualHandlerGameModelOffset = 0x2a0;
     static constexpr size_t kVisualHandlerCameraCtrlOffset = 0x2a8;
     static constexpr size_t kVisualHandlerTrackLayerOffset = 0x2b8;
@@ -77,10 +77,10 @@ struct GameplaySeams {
     static constexpr size_t kReplayQueueCursorOffset = 0x38;
     static constexpr size_t kReplayQueueEntryStride = 0x0c;
     static constexpr size_t kBackgroundHpBarOffset = 0x2c8;
-    static constexpr size_t kTrackLayerSizeBytes = 0x3d0;
+    static constexpr size_t kTrackLayerSizeBytes = 0x3f0;
     static constexpr size_t kTrackLayerCameraOffset = 0x2f8;
-    static constexpr size_t kTrackLayerFlag3C0Offset = 0x3c0;
-    static constexpr size_t kTrackLayerTail3C4Offset = 0x3c4;
+    static constexpr size_t kTrackLayerFlag3C0Offset = 0x3d8;
+    static constexpr size_t kTrackLayerTail3C4Offset = 0x3dc;
     static constexpr size_t kGameCameraControllerOffset = 0x20;
     static constexpr size_t kGameLogicChartOffset = 0x28;
     static constexpr size_t kGameTimelineOffset = 0x30;
@@ -145,16 +145,16 @@ struct GameplaySeams {
     static constexpr size_t kLogicNoteTimingGroupIdxOffset = 0x50;
     static constexpr size_t kLogicNoteActiveFlagOffset = 0x54;
     static constexpr size_t kLogicNoteGroupHiddenOffset = 0x55;
-    static constexpr size_t kLogicNoteIdOffset = 0x58;
-    static constexpr size_t kLogicLongNoteHeldFlag0Offset = 0x5c;
-    static constexpr size_t kLogicLongNoteHeldFlag1Offset = 0x5d;
-    static constexpr size_t kLogicLongNoteTickedFlagOffset = 0x5e;
-    static constexpr size_t kLogicLongNoteJudgePtsBeginOff = 0x70;
-    static constexpr size_t kLogicLongNoteJudgePtsEndOff = 0x78;
+    static constexpr size_t kLogicNoteIdOffset = 0x60;
+    static constexpr size_t kLogicLongNoteHeldFlag0Offset = 0x64;
+    static constexpr size_t kLogicLongNoteHeldFlag1Offset = 0x65;
+    static constexpr size_t kLogicLongNoteTickedFlagOffset = 0x66;
+    static constexpr size_t kLogicLongNoteJudgePtsBeginOff = 0x78;
+    static constexpr size_t kLogicLongNoteJudgePtsEndOff = 0x80;
     static constexpr size_t kLogicLongNoteJudgePtStride = 0x0c;
     static constexpr size_t kLogicLongNoteJudgePtTimeOff = 0x00;
     static constexpr size_t kLogicLongNoteJudgePtJudgedOff = 0x08;
-    static constexpr size_t kLogicHoldTouchedFlagOffset = 0xa0;
+    static constexpr size_t kLogicHoldTouchedFlagOffset = 0xa8;
     static constexpr size_t kLogicNoteExpectedSlots = 10;
     static constexpr size_t kLogicLongNoteExpectedSlots = 14;
     static constexpr size_t kLogicNoteUpdateSlot = 3;
@@ -165,22 +165,22 @@ struct GameplaySeams {
     static constexpr size_t kLogicArcGroupLockExpireMsOffset = 0x14;
     static constexpr size_t kLogicArcGroupTouchedFrameOffset = 0x22;
     static constexpr size_t kLogicArcGroupHoldingOffset = 0x30;
-    static constexpr size_t kLogicCameraControlDurMsOffset = 0x90;
-    static constexpr size_t kLogicSceneControlTypeOffset = 0x5c;
-    static constexpr size_t kLogicSceneControlParam1Offset = 0x60;
-    static constexpr size_t kLogicSceneControlParam2Offset = 0x64;
-    static constexpr size_t kLogicArcVoidTypeOffset = 0x9c;
-    static constexpr size_t kLogicArcColorStateOffset = 0xa8;
-    static constexpr size_t kLogicArcStartedOffset = 0x91;
-    static constexpr size_t kLogicArcEndHandledOffset = 0xd4;
-    static constexpr size_t kLogicArcArcTapsBeginOffset = 0x118;
-    static constexpr size_t kLogicArcArcTapsEndOffset = 0x120;
-    static constexpr size_t kLogicArcColorOffset = 0x154;
-    static constexpr size_t kLogicArcTapWorldPosOffset = 0x78;
-    static constexpr size_t kLogicArcStartYFactorOffset = 0xa0;
-    static constexpr size_t kLogicArcEndYFactorOffset = 0xa4;
-    static constexpr size_t kLogicArcTouchPointOffset = 0xcc;
-    static constexpr size_t kLogicArcGroupPtrOffset = 0xd8;
+    static constexpr size_t kLogicCameraControlDurMsOffset = 0x98;
+    static constexpr size_t kLogicSceneControlTypeOffset = 0x64;
+    static constexpr size_t kLogicSceneControlParam1Offset = 0x68;
+    static constexpr size_t kLogicSceneControlParam2Offset = 0x6c;
+    static constexpr size_t kLogicArcVoidTypeOffset = 0xa4;
+    static constexpr size_t kLogicArcColorStateOffset = 0xb0;
+    static constexpr size_t kLogicArcStartedOffset = 0x99;
+    static constexpr size_t kLogicArcEndHandledOffset = 0xdc;
+    static constexpr size_t kLogicArcArcTapsBeginOffset = 0x120;
+    static constexpr size_t kLogicArcArcTapsEndOffset = 0x128;
+    static constexpr size_t kLogicArcColorOffset = 0x15c;
+    static constexpr size_t kLogicArcTapWorldPosOffset = 0x80;
+    static constexpr size_t kLogicArcStartYFactorOffset = 0xa8;
+    static constexpr size_t kLogicArcEndYFactorOffset = 0xac;
+    static constexpr size_t kLogicArcTouchPointOffset = 0xd4;
+    static constexpr size_t kLogicArcGroupPtrOffset = 0xe0;
     static constexpr size_t kArcColorStateRedTimerOffset = 0x34;
     static constexpr size_t kArcColorStateRedStartOffset = 0x38;
     static constexpr size_t kArcColorTouchOwnerOffset = 0x28;
@@ -199,7 +199,7 @@ struct GameplaySeams {
     static constexpr size_t kRenderNoteUpdatePosSlot = 162;
     static constexpr size_t kRenderNoteUpdateSlot = 163;
     static constexpr size_t kRenderArcEnableClipSlot = 166;
-    static constexpr size_t kRenderArcForceClipOffset = 0x2f8;
+    static constexpr size_t kRenderArcForceClipOffset = 0x300;
     static constexpr float kWorldLaneWidth = 425.0f;
     static constexpr float kWorldTrackHalfWidth = 850.0f;
     static constexpr float kWorldGroundTouchZMin = -500.0f;
@@ -237,28 +237,28 @@ struct GameplaySeams {
     static constexpr size_t kGameStateScoreShadowOffset = 0x18;
     static constexpr size_t kGameStateHpOffset = 0x1c;
     static constexpr size_t kGameStateInitialHpOffset = 0x54;
-    static constexpr size_t kGameStateComboOffset = 0x5c;
-    static constexpr size_t kGameStateMaxPureOffset = 0x60;
-    static constexpr size_t kGameStatePureOffset = 0x64;
-    static constexpr size_t kGameStateFarOffset = 0x68;
-    static constexpr size_t kGameStateLostOffset = 0x6c;
-    static constexpr size_t kGameStateMaxPureShadowOffset = 0x70;
-    static constexpr size_t kGameStatePureShadowOffset = 0x74;
-    static constexpr size_t kGameStateFarShadowOffset = 0x78;
-    static constexpr size_t kGameStateLostShadowOffset = 0x7c;
-    static constexpr size_t kGameStateFarLateOffset = 0x80;
-    static constexpr size_t kGameStateFarEarlyOffset = 0x84;
-    static constexpr size_t kGameStatePureLateOffset = 0x88;
-    static constexpr size_t kGameStatePureEarlyOffset = 0x8c;
-    static constexpr size_t kGameStateFinalScorePtrOffset = 0xb8;
-    static constexpr size_t kGameStatePartnerComboTrigOffset = 0xc0;
-    static constexpr size_t kGameStateDeltaSumOffset = 0xe8;
-    static constexpr size_t kGameStateTimedCountOffset = 0xec;
-    static constexpr size_t kGameStateLifeBarActiveIdxOffset = 0x00;
-    static constexpr size_t kGameStateLifeBarVecBeginOffset = 0x00;
-    static constexpr size_t kGameStateLifeBarVecEndOffset = 0x00;
-    static constexpr size_t kLifeBarStateHpOffset = 0x00;
-    static constexpr size_t kLifeBarStateInitialHpOffset = 0x00;
+    static constexpr size_t kGameStateComboOffset = 0x1c;
+    static constexpr size_t kGameStateMaxPureOffset = 0x20;
+    static constexpr size_t kGameStatePureOffset = 0x24;
+    static constexpr size_t kGameStateFarOffset = 0x28;
+    static constexpr size_t kGameStateLostOffset = 0x2c;
+    static constexpr size_t kGameStateMaxPureShadowOffset = 0x30;
+    static constexpr size_t kGameStatePureShadowOffset = 0x34;
+    static constexpr size_t kGameStateFarShadowOffset = 0x38;
+    static constexpr size_t kGameStateLostShadowOffset = 0x3c;
+    static constexpr size_t kGameStateFarLateOffset = 0x40;
+    static constexpr size_t kGameStateFarEarlyOffset = 0x44;
+    static constexpr size_t kGameStatePureLateOffset = 0x48;
+    static constexpr size_t kGameStatePureEarlyOffset = 0x4c;
+    static constexpr size_t kGameStateFinalScorePtrOffset = 0x68;
+    static constexpr size_t kGameStatePartnerComboTrigOffset = 0x70;
+    static constexpr size_t kGameStateDeltaSumOffset = 0xbc;
+    static constexpr size_t kGameStateTimedCountOffset = 0xc0;
+    static constexpr size_t kGameStateLifeBarActiveIdxOffset = 0x9c;
+    static constexpr size_t kGameStateLifeBarVecBeginOffset = 0xa0;
+    static constexpr size_t kGameStateLifeBarVecEndOffset = 0xa8;
+    static constexpr size_t kLifeBarStateHpOffset = 0x10;
+    static constexpr size_t kLifeBarStateInitialHpOffset = 0x48;
     static constexpr size_t kLogicChartParseAffSlot = 2;
     static constexpr size_t kSpecialSceneModifierBaseSlots = 173;
     static constexpr size_t kSpecialSceneAnomalyTickSlot = 161;
@@ -307,12 +307,12 @@ struct ChartCompilationSignatures {
     static constexpr core::VerifiedEntry kRefAutorelease{"ChartCompile::ref_autorelease"};
     static constexpr core::VerifiedEntry kNotePosResolve{"ChartCompile::note_pos_resolve"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
-    static constexpr uintptr_t kTokenGlobalRva = 0x19DEB00;
-    static constexpr uintptr_t kDescriptorLParenRva = 0x19D8620;
-    static constexpr uintptr_t kDescriptorRParenRva = 0x19D1038;
-    static constexpr uintptr_t kDescriptorCommaRva = 0x19D8A08;
-    static constexpr uintptr_t kDescriptorSemicolonRva = 0x19D0BF8;
-    static constexpr uintptr_t kTimingEventVtableRva = 0x18B9B58;
+    static constexpr uintptr_t kTokenGlobalRva = 0x1c9a808;
+    static constexpr uintptr_t kDescriptorLParenRva = 0x1c4aa78;
+    static constexpr uintptr_t kDescriptorRParenRva = 0x1c49f30;
+    static constexpr uintptr_t kDescriptorCommaRva = 0x1c4fa50;
+    static constexpr uintptr_t kDescriptorSemicolonRva = 0x1c427c8;
+    static constexpr uintptr_t kTimingEventVtableRva = 0x1b72998;
     static constexpr size_t kLogicNoteProgressZOffset = 0x30;
     static constexpr size_t kRenderArcMeshChildOffset = 0x2B8;
     static constexpr size_t kRenderArcTapMayaHiddenOffset = 0x2D9;
@@ -391,8 +391,7 @@ struct GameplayTimelineSignatures {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct CourseModeSeams {
-    static constexpr std::string_view kBuildId = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
-    static constexpr size_t kCourseSelectExpectedSlots = 184;
+    static constexpr size_t kCourseSelectExpectedSlots = 186;
     static constexpr size_t kCourseSelectInitSlot = 155;
     static constexpr size_t kCourseSelectUpdateSlot = 119;
     static constexpr size_t kCourseCardExpectedSlots = 161;
@@ -408,12 +407,12 @@ struct CourseModeSeams {
 struct SongSelectSeams {
     static constexpr core::VerifiedEntry kSongDbGetById{"SongDatabase::getSongById"};
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
-    static constexpr size_t kSongSelectExpectedSlots = 193;
+    static constexpr size_t kSongSelectExpectedSlots = 197;
     static constexpr size_t kSongSelectOnDiffChangedSlot = 172;
-    static constexpr size_t kSongSelectSongSelectedSlot = 188;
-    static constexpr size_t kSongSelectSelectSongSlot = 189;
-    static constexpr size_t kSelectedSongPtrOffset = 0x408;
-    static constexpr size_t kSelectedDifficultyOffset = 0x410;
+    static constexpr size_t kSongSelectSongSelectedSlot = 190;
+    static constexpr size_t kSongSelectSelectSongSlot = 191;
+    static constexpr size_t kSelectedSongPtrOffset = 0x410;
+    static constexpr size_t kSelectedDifficultyOffset = 0x418;
     static constexpr size_t kSongIdStringOffset = 0x00;
     static constexpr size_t kGameManagerSongDbOffset = 0x20;
 #endif
@@ -424,7 +423,7 @@ struct StorySeams {
     static constexpr size_t kStorySceneExpectedSlots = 170;
     static constexpr size_t kStorySceneOpenEntrySlot = 162;
     static constexpr size_t kStoryEntryIdOffset = 0x08;
-    static constexpr size_t kVNSceneExpectedSlots = 163;
+    static constexpr size_t kVNSceneExpectedSlots = 164;
     static constexpr size_t kVNSceneInitWithScriptSlot = 162;
     static constexpr size_t kVNSceneScriptPtrOffset = 0x360;
     static constexpr size_t kVNSceneEntryPtrOffset = 0x3c8;
@@ -469,7 +468,7 @@ struct StoryProgressSignatures {
 struct CustomSceneFactorySignatures {
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kSceneAllocSize = 0x2E8;
-    static constexpr size_t kStartSceneAllocSize = 0x400;
+    static constexpr size_t kStartSceneAllocSize = 0x420;
     static constexpr size_t kSceneInitSlot = 155;
 #endif
     static constexpr core::VerifiedEntry kSceneCtor{"cocos2d::Scene::Scene"};
@@ -481,13 +480,13 @@ struct CustomSceneFactorySignatures {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct NativeMenuOffsets {
-    static constexpr uintptr_t kGameplayTitleReturnRva = 0x0185B330;
-    static constexpr uintptr_t kGameplayPageReturnRva = 0x0185C718;
-    static constexpr uintptr_t kAutoCalAudioIdxWordRva = 0x007E3160;
+    static constexpr uintptr_t kGameplayTitleReturnRva = 0x11b6ec4;
+    static constexpr uintptr_t kGameplayPageReturnRva = 0x11b82ac;
+    static constexpr uintptr_t kAutoCalAudioIdxWordRva = 0xf577e8;
     static constexpr uint32_t  kAutoCalAudioIdxOrigWord = 0x52800021u;
-    static constexpr uintptr_t kPerfVisualIdxWordRva = 0x012DEB10;
+    static constexpr uintptr_t kPerfVisualIdxWordRva = 0x11e8468;
     static constexpr uint32_t  kPerfVisualIdxOrigWord = 0x52800041u;
-    static constexpr uintptr_t kPerfVisualPagePtrWordRva = 0x012DEB68;
+    static constexpr uintptr_t kPerfVisualPagePtrWordRva = 0x11e84c0;
     static constexpr uint32_t  kPerfVisualPagePtrOrigWord = 0xF9400A60u;
     static constexpr size_t kPauseOverlayInteractiveOffset = 0x2D8;
     static constexpr size_t kPauseOverlayRootOffset = 752;
@@ -517,7 +516,7 @@ struct NativeMenuSignatures {
 struct PartnerAbilitySeams {
     static constexpr size_t kBackgroundCharExpectedSlots = 198;
     static constexpr size_t kBackgroundCharSetCharSlot = 197;
-    static constexpr size_t kCharacterAbilityExpectedSlots = 34;
+    static constexpr size_t kCharacterAbilityExpectedSlots = 37;
     static constexpr size_t kAbilityGetGaugeTypeSlot = 11;
     static constexpr size_t kAbilityGetGaugeVisualSlot = 12;
     static constexpr size_t kAbilityGetExtraLostDamageSlot = 18;
@@ -526,7 +525,6 @@ struct PartnerAbilitySeams {
 #endif
 
 struct StoryVnCommandSeams {
-    static constexpr std::string_view kBuildId = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
     static constexpr size_t kVnCommandExpectedSlots = 3;
     static constexpr size_t kVnCommandExecuteSlot = 2;
@@ -669,7 +667,7 @@ struct OnlineIsolationSignatures {
     static constexpr core::VerifiedEntry kResultBuilderAlt4{"ResultPanel::build_alt4"};
     static constexpr std::array<core::VerifiedEntry, 5> kResultBuilders = { kResultBuilderNormal, kResultBuilderAlt1, kResultBuilderAlt2, kResultBuilderAlt3, kResultBuilderAlt4 };
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
-    static constexpr uintptr_t kGameManagerSingletonRva = 0x19EB9A8;
+    static constexpr uintptr_t kGameManagerSingletonRva = 0x1c92968;
     static constexpr size_t    kGameManagerScoreManagerOffset = 0x30;
     static constexpr size_t    kScoreManagerDbOffset = 0x00;
     static constexpr size_t    kScoreManagerScoresVecOffset = 0x108;
@@ -678,8 +676,8 @@ struct OnlineIsolationSignatures {
     static constexpr size_t    kResultSceneHolderOffset = 0x2E8;
     static constexpr size_t    kResultHolderDataOffset = 0x18;
     static constexpr size_t    kResultDataSongIdOffset = 0x38;
-    static constexpr size_t    kResultDataNotSavedOffset = 0xAC;
-    static constexpr std::array<uintptr_t, 9> kResultUploadCheckReturnRvas = { 0x1337EB0, 0x1338244, 0x0E97EC4, 0x17FD3A0, 0x184CE74, 0x109B0AC, 0x0B14C80, 0x0FA02A4, 0x1660FFC };
+    static constexpr size_t    kResultDataNotSavedOffset = 0xb4;
+    static constexpr std::array<uintptr_t, 9> kResultUploadCheckReturnRvas = { 0x18413dc, 0x1841a28, 0x10180ac, 0x1008728, 0xc5536c, 0x108036c, 0x17ddd7c, 0x14d99e0, 0x115d2ec };
 #endif
 };
 
@@ -700,7 +698,7 @@ struct HttpClientSignatures {
 
 #ifndef ARK_RUNTIME_FORBID_RAW_BINDING_OFFSETS
 struct LiveCatalogOffsets {
-    static constexpr uintptr_t kGameManagerSingletonRva = 0x019EB9A8;
+    static constexpr uintptr_t kGameManagerSingletonRva = 0x1c92968;
     static constexpr size_t kGameManagerCatalogueOffset = 0x20;
     static constexpr size_t kTempCatalogueSize = 176;
     static constexpr size_t kSongsOrderVectorOffset = 0x00;

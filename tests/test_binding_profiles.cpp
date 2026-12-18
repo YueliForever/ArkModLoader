@@ -116,6 +116,10 @@ namespace {
 
 namespace fs = std::filesystem;
 
+constexpr std::string_view kBuildId615 = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
+constexpr std::string_view kBuildId731 = "831159a0f34cdb35295c9c190968ac75686ed23c";
+constexpr std::string_view kBuildId731c = "bddf738970cd6fb180628876195edd550cf1f763";
+
 class ShiftedProfileImage final : public core::IBinaryImage {
 public:
     explicit ShiftedProfileImage(std::string build_id) : build_id_(std::move(build_id)) {}
@@ -167,20 +171,22 @@ void test_runtime_binding_profile_loader() {
         const auto full_res = BindingProfileLoader::load_for_target(
             "android-arm64", "arm64-v8a", ark::bindings::kAndroidArm64BaselineBuildId);
         ARK_CHECK(full_res.exact_build_match && !full_res.loaded_from_external && full_res.profile != nullptr);
-        ARK_CHECK(full_res.profile->profile_id == "android-arm64-74c3213a");
+        ARK_CHECK(ark::bindings::kAndroidArm64BaselineBuildId == kBuildId731);
+        ARK_CHECK(full_res.profile->profile_id == "android-arm64-831159a0");
         ARK_CHECK(full_res.profile->source == "embedded");
-        ARK_CHECK(full_res.profile->symbols.size() >= 180);
-        ARK_CHECK(full_res.profile->vtable_slots.size() >= 40);
-        ARK_CHECK(full_res.profile->struct_offsets.size() >= 150);
+        ARK_CHECK(full_res.profile->symbols.size() == 224u);
+        ARK_CHECK(full_res.profile->vtable_slots.size() == 169u);
+        ARK_CHECK(full_res.profile->struct_offsets.size() == 364u);
         ARK_CHECK(full_res.profile->rtti_name("file_utils", "") == "N7cocos2d16FileUtilsAndroidE");
         ARK_CHECK(full_res.profile->platform_symbol("audio_provider_lib", "") == "libfmodProvider.so");
         ARK_CHECK(full_res.profile->find_symbol(ark::bindings::HttpClientSignatures::kSend.name) != nullptr);
         ARK_CHECK(full_res.profile->vtable_slot("GameplaySeams.GameSceneFinishSlot", 0) == 168);
         ARK_CHECK(full_res.profile->network_environment.has_value());
-        ARK_CHECK(full_res.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
-        ARK_CHECK(full_res.profile->network_environment->official_auth_origin == "https://auth.lowiro.com");
-        ARK_CHECK(full_res.profile->network_environment->official_api_path_prefix == "/steeptennis/40");
+        ARK_CHECK(full_res.profile->network_environment->official_api_origin == "https://arcapi-v4.lowiro.com");
+        ARK_CHECK(full_res.profile->network_environment->official_auth_origin == "https://auth-v2.lowiro.com");
+        ARK_CHECK(full_res.profile->network_environment->official_api_path_prefix == "/concentrateavailable/43");
 
+        ARK_CHECK(!BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", "831159a0").exact_build_match);
         ARK_CHECK(!BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", "74c3213a").exact_build_match);
         ARK_CHECK(!BindingProfileLoader::load_for_target(
             "android-arm64", "x86_64", ark::bindings::kAndroidArm64BaselineBuildId).exact_build_match);
@@ -197,8 +203,9 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(reparsed->struct_offsets.size() == full_res.profile->struct_offsets.size());
         ARK_CHECK(reparsed->rtti_aliases == full_res.profile->rtti_aliases);
         ARK_CHECK(reparsed->network_environment.has_value());
-        ARK_CHECK(reparsed->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
-        ARK_CHECK(reparsed->network_environment->official_api_path_prefix == "/steeptennis/40");
+        ARK_CHECK(reparsed->network_environment->official_api_origin == "https://arcapi-v4.lowiro.com");
+        ARK_CHECK(reparsed->network_environment->official_auth_origin == "https://auth-v2.lowiro.com");
+        ARK_CHECK(reparsed->network_environment->official_api_path_prefix == "/concentrateavailable/43");
 
         // Reject malformed network_environment metadata
         const std::string net_base = R"({"schema_version":2,"platform":"android-arm64","arch":"arm64-v8a","build_id":")" +
@@ -217,12 +224,12 @@ void test_runtime_binding_profile_loader() {
         struct ProfileExpectation {
             const char* platform;
             const char* arch;
-            const char* build_id;
+            std::string_view build_id;
             const char* profile_id;
         };
         const std::array<ProfileExpectation, 3> kCommunity731Profiles{{
-            {"android-arm64", "arm64-v8a", "831159a0f34cdb35295c9c190968ac75686ed23c", "android-arm64-831159a0"},
-            {"android-arm64", "arm64-v8a", "bddf738970cd6fb180628876195edd550cf1f763", "android-arm64-bddf7389"},
+            {"android-arm64", "arm64-v8a", kBuildId731, "android-arm64-831159a0"},
+            {"android-arm64", "arm64-v8a", kBuildId731c, "android-arm64-bddf7389"},
             {"ios-arm64", "arm64", "e0598f23b9ad36739b2f86feeeea682a", "ios-arm64-e0598f23"},
         }};
         for (const auto& exp : kCommunity731Profiles) {
@@ -586,21 +593,21 @@ void test_typed_native_views_and_profile_driven_layout() {
     const BindingProfile* baseline = BindingProfileLoader::baseline_profile();
     ARK_CHECK(baseline != nullptr);
     ARK_CHECK(baseline->vtable_slots.size() == 169u);
-    ARK_CHECK(baseline->struct_offsets.size() == 355u);
+    ARK_CHECK(baseline->struct_offsets.size() == 364u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorTouchOwnerOffset", 0) == 0x28u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.ArcColorReleaseTimeOffset", 0) == 0x2cu);
     ARK_CHECK(baseline->vtable_slot("GameplaySeams.RenderArcEnableClipSlot", 0) == 166u);
-    ARK_CHECK(baseline->struct_offset("GameplaySeams.RenderArcForceClipOffset", 0) == 0x2f8u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.RenderArcForceClipOffset", 0) == 0x300u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.TimingGroupRenderEndMsOffset", 0) == 4u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.TrackLayerRenderTimeMsOffset", 0) == 0x2e8u);
-    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HitSfxHistoryOffset", 0) == 0x2d0u);
-    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HoldSfxHistoryOffset", 0) == 0x2e8u);
-    ARK_CHECK(baseline->struct_offset("GameplaySeams.LogicArcGroupPtrOffset", 0) == 0xd8u);
+    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HitSfxHistoryOffset", 0) == 0x2d8u);
+    ARK_CHECK(baseline->struct_offset("AudioManagerOffsets.HoldSfxHistoryOffset", 0) == 0x2f0u);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.LogicArcGroupPtrOffset", 0) == 0xe0u);
     ARK_CHECK(baseline->vtable_slot("GLViewImplSlots.HandleTouchesCancel", 0) == 31u);
     ARK_CHECK(baseline->struct_offset("GameplaySeams.GameSceneNoFailOffset", 0) == 0x34du);
-    ARK_CHECK(baseline->struct_offset("GameplaySeams.GameStateLostShadowOffset", 0) == 0x7cu);
+    ARK_CHECK(baseline->struct_offset("GameplaySeams.GameStateLostShadowOffset", 0) == 0x3cu);
     ARK_CHECK(baseline->data_rvas.size() == 23u);
-    ARK_CHECK(baseline->code_patches.size() == 4u);
+    ARK_CHECK(baseline->code_patches.size() == 5u);
 
     auto legacy_profile = *baseline;
     legacy_profile.struct_offsets.erase("GameplaySeams.GameStateLostShadowOffset");
@@ -617,7 +624,7 @@ void test_typed_native_views_and_profile_driven_layout() {
     ARK_CHECK(roundtripped->vtable_slots.size() == baseline->vtable_slots.size());
     ARK_CHECK(roundtripped->struct_offsets.size() == baseline->struct_offsets.size());
     ARK_CHECK(roundtripped->data_rvas.size() == baseline->data_rvas.size());
-    ARK_CHECK(roundtripped->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x19EB9A8u);
+    ARK_CHECK(roundtripped->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x1c92968u);
 
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const fs::path tmp = fs::temp_directory_path() / ("ark_m8_3_profiles_" + std::to_string(stamp));
@@ -631,10 +638,10 @@ void test_typed_native_views_and_profile_driven_layout() {
         std::ofstream ofs(overlay_path, std::ios::binary);
         ofs << R"JSON({
   "schema_version": 2,
-  "profile_id": "android-arm64-74c3213a-overlay",
+  "profile_id": "android-arm64-831159a0-overlay",
   "platform": "android-arm64",
   "arch": "arm64-v8a",
-  "build_id": "74c3213a586506c8178cce7b5e21e6abe2cc01df",
+  "build_id": "831159a0f34cdb35295c9c190968ac75686ed23c",
   "symbols": {},
   "vtable_slots": {
     "DirectorSlots.MainLoop": 9
@@ -663,7 +670,7 @@ void test_typed_native_views_and_profile_driven_layout() {
     // Untouched baseline entries remain intact:
     ARK_CHECK(overlay_rb->gameplay.game_scene_game_model_offset == 0x3e0u);
     ARK_CHECK(overlay_rb->cocos_node.set_visible_slot == 42u);
-    ARK_CHECK(overlay_rb->online_isolation.game_manager_singleton_rva == 0x19EB9A8u);
+    ARK_CHECK(overlay_rb->online_isolation.game_manager_singleton_rva == 0x1c92968u);
 
     // 3. Proof without recompiling: load an external profile for a synthetic future build ID with
     //    SHIFTED struct offsets & SHIFTED vtable slots, and verify runtime services obey them!
@@ -697,6 +704,8 @@ void test_typed_native_views_and_profile_driven_layout() {
     "GameplaySeams.TimelineOverrideMsOffset": 40,
     "GameplaySeams.GameStateScoreOffset": 32,
     "GameplaySeams.GameStateHpOffset": 40,
+    "GameplaySeams.GameStateLifeBarVecBeginOffset": 0,
+    "GameplaySeams.GameStateLifeBarVecEndOffset": 0,
     "GameplaySeams.GameStateComboOffset": 104,
     "GLViewOffsets.DesignWidth": 36,
     "GLViewOffsets.DesignHeight": 40,
@@ -774,14 +783,14 @@ void test_typed_native_views_and_profile_driven_layout() {
     ARK_CHECK(st.hp == 82.5f);
     ARK_CHECK(st.combo == 321);
 
-    // Mutate HP via GameplayContext: must write to shifted offset 40 and leave baseline offset 0x1c (28) zero!
+    // The synthetic profile uses inline HP. Writing it must leave the 7.3.1 combo field intact.
     ARK_CHECK(gp.set_hp(64.25f));
     float shifted_hp_read = 0.0f;
-    float baseline_hp_read = -1.0f;
+    int32_t baseline_combo = -1;
     std::memcpy(&shifted_hp_read, score_buf + 40, sizeof(float));
-    std::memcpy(&baseline_hp_read, score_buf + 0x1c, sizeof(float));
+    std::memcpy(&baseline_combo, score_buf + GameplaySeams::kGameStateComboOffset, sizeof(baseline_combo));
     ARK_CHECK(shifted_hp_read == 64.25f);
-    ARK_CHECK(baseline_hp_read == 0.0f);
+    ARK_CHECK(baseline_combo == 0);
 
     // End game via GameplayContext: must dispatch through shifted slot[12]!
     g_shifted_finish_calls = 0;
@@ -803,7 +812,7 @@ void test_typed_native_views_and_profile_driven_layout() {
     std::memcpy(res_holder + 40, &data_ptr, sizeof(void*));
     ResultSceneView(res_scene, *rb).holder().data().set_not_saved(1);
     ARK_CHECK(res_data[196] == 1);
-    ARK_CHECK(res_data[0xAC] == 0);
+    ARK_CHECK(res_data[OnlineIsolationSignatures::kResultDataNotSavedOffset] == 0);
 
     alignas(16) uint8_t gl_buf[0x80]{};
     const float dw = 1920.0f, dh = 1080.0f, sx = 1.5f, sy = 1.5f;
@@ -845,18 +854,16 @@ void test_typed_native_views_and_profile_driven_layout() {
     fs::remove_all(tmp, ec);
 }
 
-void test_test_blindspot_closure_and_binding_facts() {
+static void check_android_binding_facts(const core::BindingProfile* baseline, int rtti_count, int scene_count) {
     using namespace ark::core;
     using namespace ark::core::crypto;
     namespace fs = std::filesystem;
 
-    // 1. Honest CTest SKIP_RETURN_CODE contract
-    static_assert(ark::tests::kTestSkipReturnCode == 77);
-
-    // 2. Load committed non-proprietary binding fact snapshot (works cleanly in CI with NO .so!)
-    fs::path facts_path = "bindings/profiles/android-arm64-74c3213a.facts.json";
+    // The snapshots are committed so CI can also check profiles without the game binaries.
+    ARK_CHECK(baseline != nullptr);
+    fs::path facts_path = fs::path("bindings/profiles") / (baseline->profile_id + ".facts.json");
     if (!fs::is_regular_file(facts_path)) {
-        facts_path = "../bindings/profiles/android-arm64-74c3213a.facts.json";
+        facts_path = ".." / facts_path;
     }
     ARK_CHECK(fs::is_regular_file(facts_path));
 
@@ -867,14 +874,11 @@ void test_test_blindspot_closure_and_binding_facts() {
     const auto parsed = json::parse(raw, &err);
     ARK_CHECK(parsed && parsed->is_obj());
 
-    const auto* baseline = BindingProfileLoader::baseline_profile();
-    ARK_CHECK(baseline != nullptr);
-
     ARK_CHECK(parsed->find("facts_schema") && parsed->find("facts_schema")->as_int(0) == 1);
     ARK_CHECK(parsed->find("profile_id") && parsed->find("profile_id")->as_str() == baseline->profile_id);
     ARK_CHECK(parsed->find("build_id") && parsed->find("build_id")->as_str() == baseline->build_id);
 
-    // 3. Verify counts and 1:1 non-proprietary SHA-256 prologue digests for EVERY baseline symbol
+    // Check the SHA-256 prologue digest of every symbol in the selected profile.
     const auto* counts = parsed->find("counts");
     ARK_CHECK(counts && counts->is_obj());
     ARK_CHECK(counts->find("profile_symbols") &&
@@ -887,7 +891,8 @@ void test_test_blindspot_closure_and_binding_facts() {
               static_cast<size_t>(counts->find("data_rvas")->as_int(0)) == baseline->data_rvas.size());
     ARK_CHECK(counts->find("core_target_names") && counts->find("core_target_names")->as_int(0) >= 68);
     ARK_CHECK(counts->find("vn_script_classes") && counts->find("vn_script_classes")->as_int(0) >= 17);
-    ARK_CHECK(counts->find("total_rtti_classes") && counts->find("total_rtti_classes")->as_int(0) >= 900);
+    ARK_CHECK(counts->find("total_rtti_classes") && counts->find("total_rtti_classes")->as_int(0) == rtti_count);
+    ARK_CHECK(counts->find("special_scene_count") && counts->find("special_scene_count")->as_int(0) == scene_count);
 
     const auto* entries = parsed->find("verified_entries");
     ARK_CHECK(entries && entries->is_obj() && entries->as_obj()->size() == baseline->symbols.size());
@@ -910,7 +915,7 @@ void test_test_blindspot_closure_and_binding_facts() {
         ARK_CHECK(sha_v->as_str() == expected_sha);
     }
 
-    // 4. Verify critical RTTI classes are recorded as present in the snapshot
+    // Critical RTTI classes must be present in each snapshot.
     const auto* rtti = parsed->find("rtti_classes");
     ARK_CHECK(rtti && rtti->is_obj());
     const char* kCriticalClasses[] = {
@@ -923,20 +928,29 @@ void test_test_blindspot_closure_and_binding_facts() {
     }
 }
 
+void test_test_blindspot_closure_and_binding_facts() {
+    using namespace ark::core;
+    static_assert(ark::tests::kTestSkipReturnCode == 77);
+
+    const auto* baseline = BindingProfileLoader::baseline_profile();
+    ARK_CHECK(baseline && baseline->build_id == kBuildId731);
+    check_android_binding_facts(baseline, 1082, 30);
+    const auto legacy = BindingProfileLoader::load_for_target("android-arm64", "arm64-v8a", kBuildId615);
+    ARK_CHECK(legacy.exact_build_match);
+    check_android_binding_facts(legacy.profile.get(), 909, 23);
+}
+
 void test_multi_build_id_profiles_and_version_adaptation() {
     using namespace ark::core;
     using namespace ark::bindings;
     namespace fs = std::filesystem;
 
-    constexpr std::string_view kBuildId731 = "831159a0f34cdb35295c9c190968ac75686ed23c";
-    constexpr std::string_view kBuildId731c = "bddf738970cd6fb180628876195edd550cf1f763";
-
-    // 1. All three embedded Android ARM64 profiles (6.x baseline, 7.3.1, 7.3.1c) must load cleanly.
+    // 1. Load each Android ARM64 build by its own ID, independently of the baseline selection.
     const auto& embedded = BindingProfileLoader::load_embedded_profiles();
     ARK_CHECK(embedded.size() >= 3u);
 
-    const auto res_base = BindingProfileLoader::load_for_target(
-        "android-arm64", "arm64-v8a", kAndroidArm64BaselineBuildId);
+    const auto res_615 = BindingProfileLoader::load_for_target(
+        "android-arm64", "arm64-v8a", kBuildId615);
     const auto res_731 = BindingProfileLoader::load_for_target(
         "android-arm64", "arm64-v8a", kBuildId731);
     const auto res_731c = BindingProfileLoader::load_for_target(
@@ -944,20 +958,30 @@ void test_multi_build_id_profiles_and_version_adaptation() {
     const auto res_unknown = BindingProfileLoader::load_for_target(
         "android-arm64", "arm64-v8a", "00112233445566778899aabbccddeeff00112233");
 
-    ARK_CHECK(res_base.exact_build_match && res_base.profile && res_base.profile->profile_id == "android-arm64-74c3213a");
+    ARK_CHECK(res_615.exact_build_match && res_615.profile && res_615.profile->profile_id == "android-arm64-74c3213a");
+    ARK_CHECK(res_615.profile->source == "embedded");
+    ARK_CHECK(res_615.profile->symbols.size() == 208u);
+    ARK_CHECK(res_615.profile->struct_offsets.size() == 355u);
+    ARK_CHECK(res_615.profile->code_patches.size() == 4u);
+    ARK_CHECK(res_615.profile->network_environment.has_value());
+    ARK_CHECK(res_615.profile->network_environment->official_api_origin == "https://arcapi-v3.lowiro.com");
+    ARK_CHECK(res_615.profile->network_environment->official_auth_origin == "https://auth.lowiro.com");
+    ARK_CHECK(res_615.profile->network_environment->official_api_path_prefix == "/steeptennis/40");
     ARK_CHECK(res_731.exact_build_match && res_731.profile && res_731.profile->profile_id == "android-arm64-831159a0");
     ARK_CHECK(res_731c.exact_build_match && res_731c.profile && res_731c.profile->profile_id == "android-arm64-bddf7389");
     ARK_CHECK(!res_unknown.exact_build_match && res_unknown.profile && res_unknown.profile->source == "unmatched");
 
     // 2. Multi-Build-ID layout guard honors exact embedded & external profiles, fails closed on relocated/unmatched.
-    const auto rb_base = ResolvedBindings::from_profile(res_base.profile.get(), kAndroidArm64BaselineBuildId);
+    const auto rb_615 = ResolvedBindings::from_profile(res_615.profile.get(), kBuildId615);
     const auto rb_731 = ResolvedBindings::from_profile(res_731.profile.get(), kBuildId731);
     const auto rb_731c = ResolvedBindings::from_profile(res_731c.profile.get(), kBuildId731c);
     const auto rb_unknown = ResolvedBindings::from_profile(res_unknown.profile.get(), "00112233445566778899aabbccddeeff00112233");
-    ARK_CHECK(rb_base && rb_base->verified_layout);
+    ARK_CHECK(rb_615 && rb_615->verified_layout);
     ARK_CHECK(rb_731 && rb_731->verified_layout);
     ARK_CHECK(rb_731c && rb_731c->verified_layout);
     ARK_CHECK(rb_unknown && !rb_unknown->verified_layout);
+    ARK_CHECK(!has_verified_game_profile(res_615.profile.get(), kBuildId731));
+    ARK_CHECK(!has_verified_game_profile(res_731.profile.get(), kBuildId615));
 
     BindingProfile relocated_prof = *res_731.profile;
     relocated_prof.source = "relocated";
@@ -971,7 +995,19 @@ void test_multi_build_id_profiles_and_version_adaptation() {
     ARK_CHECK(rb_ext && rb_ext->verified_layout);
     ARK_CHECK(!has_verified_game_profile(&ext_prof, "1111111111111111111111111111111111111111"));
 
-    // 3. Verify 7.3.1 / 7.3.1c shifted vtable slots, struct offsets, and data RVAs are resolved cleanly.
+    // 3. Verify that 6.15.0 keeps its layout while 7.3.1 and 7.3.1c use their shifted fields.
+    ARK_CHECK(rb_615->song_select.expected_slots == 193u);
+    ARK_CHECK(rb_615->gameplay.score_state_combo_offset == 92u);
+    ARK_CHECK(rb_615->gameplay.score_state_lifebar_vec_begin_offset == 0u);
+    ARK_CHECK(rb_615->gameplay.score_state_lost_shadow_offset == 0x7cu);
+    ARK_CHECK(rb_615->gameplay.logic_arc_group_ptr_offset == 0xd8u);
+    ARK_CHECK(rb_615->gameplay.render_arc_force_clip_offset == 0x2f8u);
+    ARK_CHECK(rb_615->audio.hit_sfx_history_offset == 0x2d0u);
+    ARK_CHECK(rb_615->audio.hold_sfx_history_offset == 0x2e8u);
+    ARK_CHECK(rb_615->audio.game_manager_global_rva == 0x19eb9a8u);
+    ARK_CHECK(rb_615->online_isolation.result_data_not_saved_offset == 172u);
+    ARK_CHECK(rb_615->online_isolation.game_manager_singleton_rva == 0x19eb9a8u);
+    ARK_CHECK(rb_615->online_isolation.result_upload_check_return_rvas[0] == 0x1337eb0u);
     for (const auto& rb : {rb_731, rb_731c}) {
         ARK_CHECK(rb->song_select.expected_slots == 197u);
         ARK_CHECK(rb->song_select.on_diff_changed_slot == 172u);
@@ -999,10 +1035,19 @@ void test_multi_build_id_profiles_and_version_adaptation() {
     ARK_CHECK(rb_731->online_isolation.result_upload_check_return_rvas[0] == 0x18413dcu);
     ARK_CHECK(rb_731c->online_isolation.result_upload_check_return_rvas[0] == 0x1ac596cu);
 
+    // The compiled defaults must use the international 7.3.1 layout even without a loaded profile.
+    const auto& defaults = ResolvedBindings::baseline();
+    ARK_CHECK(defaults.song_select.expected_slots == rb_731->song_select.expected_slots);
+    ARK_CHECK(defaults.gameplay.score_state_combo_offset == rb_731->gameplay.score_state_combo_offset);
+    ARK_CHECK(defaults.gameplay.score_state_lifebar_vec_begin_offset == rb_731->gameplay.score_state_lifebar_vec_begin_offset);
+    ARK_CHECK(defaults.audio.game_manager_global_rva == rb_731->audio.game_manager_global_rva);
+    ARK_CHECK(defaults.online_isolation.result_upload_check_return_rvas ==
+              rb_731->online_isolation.result_upload_check_return_rvas);
+
     // 4. ScoreStateView transparent HP indirection: 6.x inline HP vs 7.3.1+ LifeBarState vector.
     {
         std::array<uint8_t, 256> ss6{};
-        ScoreStateView v6(ss6.data(), *rb_base);
+        ScoreStateView v6(ss6.data(), *rb_615);
         v6.set_hp(64.5f);
         v6.set_initial_hp(100.0f);
         ARK_CHECK(std::fabs(v6.hp() - 64.5f) < 1e-4f);
@@ -1040,15 +1085,17 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         ARK_CHECK(v7_empty.hp() == 0.0f);
     }
 
-    // 5. Optional live offline ELF verification against local 7.3.1 & 7.3.1c binaries when present.
+    // 5. Verify the archived 6.15.0 and both 7.3.1 builds against their own local ELF files.
     struct TargetBinaryCheck {
         const char* rel_path;
         std::string_view expected_build_id;
         std::string_view expected_profile_id;
+        size_t expected_symbols;
     };
     constexpr TargetBinaryCheck kTargets[] = {
-        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0"},
-        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389"},
+        {"OtherGameLibVersion/Android/7.3.1/arm64-v8a/libcocos2dcpp.so", kBuildId731, "android-arm64-831159a0", 224},
+        {"OtherGameLibVersion/Android/7.3.1c/arm64-v8a/libcocos2dcpp.so", kBuildId731c, "android-arm64-bddf7389", 225},
+        {"OtherGameLibVersion/Android/6.15.0/arm64-v8a/libcocos2dcpp.so", kBuildId615, "android-arm64-74c3213a", 208},
     };
     const auto resolve_repo_file = [](const char* rel) -> fs::path {
         std::error_code ec;
@@ -1065,23 +1112,24 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         }
         return {};
     };
-    size_t verified_live_binaries = 0;
+    const bool require_731_pair = baseline_so_required_by_env() && !resolve_repo_file(kTargets[0].rel_path).empty();
     for (const auto& t : kTargets) {
+        const bool legacy = t.expected_build_id == kBuildId615;
         const fs::path so_path = resolve_repo_file(t.rel_path);
         if (so_path.empty()) {
+            ARK_CHECK(legacy || !require_731_pair);
             continue;
         }
-        ++verified_live_binaries;
         OfflineElf64Image img;
         ARK_CHECK(img.load(so_path.generic_string()));
         ARK_CHECK(img.build_id() == t.expected_build_id);
 
         RttiResolver rtti(img);
         const size_t rtti_count = rtti.build_index();
-        ARK_CHECK(rtti_count >= 1080u);
-        ARK_CHECK(rtti.find_class("LifeBarState") != nullptr);
-        ARK_CHECK(rtti.find_class("KonzetsuChallengeHubLayer") != nullptr);
-        ARK_CHECK(rtti.find_classes_with_prefix("SpecialScene").size() == 30u);
+        ARK_CHECK(rtti_count == (legacy ? 909u : 1082u));
+        ARK_CHECK((rtti.find_class("LifeBarState") != nullptr) == !legacy);
+        ARK_CHECK((rtti.find_class("KonzetsuChallengeHubLayer") != nullptr) == !legacy);
+        ARK_CHECK(rtti.find_classes_with_prefix("SpecialScene").size() == (legacy ? 23u : 30u));
 
         const auto loaded = BindingProfileLoader::load_for_image(
             img, "android-arm64", "arm64-v8a", {}, nullptr, &rtti);
@@ -1089,22 +1137,20 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         ARK_CHECK(loaded.profile && loaded.profile->profile_id == t.expected_profile_id);
         img.set_binding_profile(loaded.profile);
 
-        // Verify 100% of all 183 profile symbols match exact ELF prologues & build clean ARM64 trampolines!
+        // Every named entry must resolve at the exact address recorded for this build.
         SignatureResolver sig(img, loaded.profile);
         size_t verified_count = 0;
         for (const auto& [sym_name, entry] : loaded.profile->symbols) {
             if (entry.disabled) continue;
             const VerifiedEntry ve{sym_name.c_str(), entry.rva, entry.expected_bytes};
             const auto addr = sig.verify_entry(ve);
-            ARK_CHECK(addr.has_value());
-            if (addr) {
-                ++verified_count;
-            }
+            ARK_CHECK(addr == img.base_address() + entry.rva);
+            ++verified_count;
         }
         ARK_CHECK(verified_count == loaded.profile->symbols.size());
-        ARK_CHECK(verified_count >= 188u);
+        ARK_CHECK(verified_count == t.expected_symbols);
 
-        // Verify key inline-hooked prologues build valid ARM64 trampolines on 7.3.1 / 7.3.1c
+        // Check the same representative entries on all three versions.
         const auto check_trampoline = [&](const VerifiedEntry& ve) {
             const auto addr = sig.verify_entry(ve);
             ARK_CHECK(addr.has_value());
@@ -1122,7 +1168,7 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         check_trampoline(ChartCompilationSignatures::kArcTapPosition);
         check_trampoline(LiveCatalogSignatures::kCellUpdate);
 
-        // Also verify all 3 relocation seeds resolve uniquely via relocate_arm64_binding() on 7.3.1 & 7.3.1c!
+        // Check that all baseline relocation seeds resolve uniquely across versions.
         const auto* base_prof = BindingProfileLoader::baseline_profile();
         ARK_CHECK(base_prof != nullptr);
         if (base_prof) {
@@ -1142,9 +1188,6 @@ void test_multi_build_id_profiles_and_version_adaptation() {
         }
         std::cout << "  [M9.5] Verified live ELF " << t.expected_profile_id
                   << " (" << rtti_count << " RTTI classes, " << verified_count << " symbols)\n";
-    }
-    if (baseline_so_required_by_env() && !resolve_repo_file(kTargets[0].rel_path).empty()) {
-        ARK_CHECK(verified_live_binaries == 2u);
     }
 }
 
@@ -1458,7 +1501,7 @@ void test_binding_coverage_baseline_elf_verification() {
         fs::create_directories(prof_dir, ec);
 
         BindingProfile drifted = *base_prof;
-        drifted.profile_id = "android-arm64-74c3213a-drifted";
+        drifted.profile_id = base_prof->profile_id + "-drifted";
         drifted.symbols["GameModel::seek"].disabled = true;
         drifted.symbols["ChartCompile::aff_parse"].disabled = true;
         drifted.symbols["SongDatabase::getSongById"].expected_bytes[0] ^= 0xFFu;
@@ -1517,7 +1560,7 @@ void test_binding_coverage_baseline_elf_verification() {
         const fs::path prof_dir = sub_deg / "profiles";
         fs::create_directories(prof_dir, ec);
         BindingProfile drifted = *base_prof;
-        drifted.profile_id = "android-arm64-74c3213a-story-deg";
+        drifted.profile_id = base_prof->profile_id + "-story-deg";
         drifted.symbols["StoryProgress::act_selection_gate"].disabled = true;
         files::write_text_file(prof_dir / "story_deg.profile.json", drifted.to_json());
 
@@ -2462,6 +2505,10 @@ void test_ios_non_unique_rtti_and_embedded_profiles() {
         ARK_CHECK(p731.profile->vtable_slot("GLViewImplSlots.HandleTouchesBegin", 0) == 29);
         ARK_CHECK(p731.profile->struct_offset("GLViewImplSlots.GetDesignResolutionSize", 0) == 23);
         ARK_CHECK(p731.profile->struct_offset("GameplaySeams.GameSceneGameModelOffset", 0) == 0x3a0);
+        const auto ios = ResolvedBindings::from_profile(p731.profile.get(), p731.profile->build_id);
+        ARK_CHECK(ios && ios->verified_layout && ios->gameplay.game_scene_size_bytes == 1192);
+        ARK_CHECK(ios->song_select.expected_slots == 197 && ios->song_select.song_selected_slot == 190 &&
+                  ios->song_select.select_song_slot == 191);
         ARK_CHECK(p731.profile->struct_offset("GameplaySeams.GameModelDelegateOffset", 0) == 0x2a8);
         ARK_CHECK(p731.profile->struct_offset("CocosDrawNodeOffsets.Dirty", 0) == 0x370);
         ARK_CHECK(p731.profile->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x16e3ee8);

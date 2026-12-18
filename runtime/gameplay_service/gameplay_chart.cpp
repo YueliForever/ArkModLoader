@@ -25,7 +25,8 @@ void GameplayContext::try_auto_compile_custom_aff() {
     void* scene = nullptr;
     {
         std::lock_guard lock(mutex_);
-        if (auto_custom_aff_checked_ || pending_sandbox_ || !active_scene_) return;
+        if (auto_custom_aff_checked_ || !active_scene_ ||
+            (pending_sandbox_ && pending_sandbox_->target_generation == scene_generation_)) return;
         scene = active_scene_;
     }
     const bindings::GameSceneView sv(scene, bindings_.get());

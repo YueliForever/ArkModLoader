@@ -11,6 +11,8 @@
 namespace ark::runtime {
 namespace {
 
+using LaunchInterruption = SongSelectService::LaunchInterruption;
+
 bool is_result_scene(std::string_view name) {
     return name == "NormalGameResultScene" ||
            name == "CourseGameResultScene" ||
@@ -22,8 +24,7 @@ class SongSelectModule final : public SongSelectModuleBase, public IGameplayLaun
 public:
     std::pair<std::string, int32_t> last_launched_song() const override {
         if (!song_select_service_) return {{}, -1};
-        const auto last = song_select_service_->last_launched_session();
-        return {last.song_id, last.difficulty};
+        return song_select_service_->confirmed_song_for_current_scene();
     }
 
     bool launch_song(std::string_view song_id,
@@ -68,24 +69,15 @@ public:
             song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);
             song_select_service_->bind_gameplay(gameplay_ctx_);
-            song_select_service_->set_retry_launcher(
-                [this](std::string_view song_id, int32_t difficulty, int32_t /*game_mode*/, std::string* out_err) -> bool {
-                    void* song_ptr = song_select_service_
-                        ? song_select_service_->resolve_native_song(song_id)
-                        : nullptr;
-                    return gameplay_ctx_ && gameplay_ctx_->launch_native_game_scene(song_ptr, difficulty, out_err);
-                });
         }
         if (gameplay_ctx_ && ctx.bindings && ctx.bindings->verified_layout) {
             gameplay_ctx_->set_sandbox_launcher(
-                [this](std::string_view song_id, int32_t difficulty, bool blank, std::string* out_err) -> bool {
-                    if (!blank && song_select_service_ && song_select_service_->is_scene_active()) {
-                        return song_select_service_->launch_song(song_id, difficulty, 0, out_err);
+                [this](const SandboxLaunchOptions& sandbox, std::string* error) {
+                    if (!song_select_service_) {
+                        if (error) *error = "SongSelectService unavailable";
+                        return false;
                     }
-                    void* song_ptr = song_select_service_
-                        ? song_select_service_->resolve_native_song(song_id)
-                        : nullptr;
-                    return gameplay_ctx_ && gameplay_ctx_->launch_native_game_scene(song_ptr, difficulty, out_err, blank);
+                    return song_select_service_->launch_sandbox(sandbox, error);
                 });
         }
         ctx.publish->provide_service(song_select_service_.get());
@@ -102,6 +94,10 @@ public:
             });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (!song_select_service_) return;
+                if (ev.scene.name == "SongSelectScene" || ev.scene.name == "MainMenuScene" ||
+                    ev.scene.name == "StartScene") {
+                    song_select_service_->cancel_pending_launch(LaunchInterruption::Navigation);
+                }
                 if (ev.scene.name == "SongSelectScene" && ev.scene.scene) {
                     song_select_service_->attach_scene(ev.scene.scene, ev.scene.root, ev.scene.initialized);
                 } else if (is_result_scene(ev.scene.name) && ev.scene.scene) {
@@ -110,8 +106,19 @@ public:
                     (void)song_select_service_->notify_intro_cutscene(ev.scene.name, ev.scene.root);
                 }
             });
+            // init and enter may arrive in either order. Both paths sample
+            // GameplayContext, which owns the entered scene and chart identity.
+            subs_.subscribe<ChartReadyEvent>(*ctx.events, [this](const ChartReadyEvent& ev) {
+                if (song_select_service_) song_select_service_->observe_gameplay_entry(ev.chart.scene);
+            });
+            subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
+                if (song_select_service_ && ev.scene.active_game) {
+                    song_select_service_->observe_gameplay_entry(ev.scene.scene);
+                }
+            });
             subs_.subscribe<SettleGameplayEvent>(*ctx.events, [this](const SettleGameplayEvent& ev) {
-                if (ev.exit && ev.exit->result && song_select_service_) {
+                if (ev.exit && ev.exit->result && song_select_service_ &&
+                    (!gameplay_ctx_ || gameplay_ctx_->active_scene() == ev.exit->scene.scene)) {
                     song_select_service_->notify_play_result(*ev.exit->result, ev.exit->result->gauge_type);
                 }
             });
@@ -119,13 +126,24 @@ public:
                 if (!song_select_service_) return;
                 if (ev.scene.name == "SongSelectScene") {
                     song_select_service_->detach_scene(ev.scene.scene);
+                } else if (ev.scene.name == "GameScene" && ev.scene.active_game &&
+                           (!gameplay_ctx_ || !gameplay_ctx_->is_active())) {
+                    song_select_service_->cancel_pending_launch(LaunchInterruption::GameExit);
                 } else if (is_result_scene(ev.scene.name)) {
                     song_select_service_->detach_results_scene(ev.scene.scene);
                 }
             });
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
+                if (song_select_service_ && gameplay_ctx_) {
+                    song_select_service_->observe_gameplay_entry(gameplay_ctx_->active_scene());
+                }
                 if (song_select_service_ && song_select_service_->is_scene_active()) {
                     song_select_service_->poll_live_selection();
+                }
+            });
+            subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
+                if (song_select_service_ && ev.mode != ARK_SANDBOX_OFFLINE) {
+                    song_select_service_->cancel_pending_launch(LaunchInterruption::OfflineRevoked);
                 }
             });
             subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
@@ -149,6 +167,7 @@ public:
 
     void shutdown() override {
         subs_.clear();
+        if (gameplay_ctx_) gameplay_ctx_->set_sandbox_launcher({});
         if (song_select_service_) song_select_service_->uninstall();
     }
 

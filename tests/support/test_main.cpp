@@ -64,12 +64,12 @@ std::string find_baseline_so_path() {
     }
 
     static constexpr const char* kCandidates[] = {
-        "libcocos2dcpp.so",
-        "../libcocos2dcpp.so",
-        "../../libcocos2dcpp.so",
         "Others/game_binaries/baseline/libcocos2dcpp.so",
         "../Others/game_binaries/baseline/libcocos2dcpp.so",
         "../../Others/game_binaries/baseline/libcocos2dcpp.so",
+        "libcocos2dcpp.so",
+        "../libcocos2dcpp.so",
+        "../../libcocos2dcpp.so",
     };
     for (const char* candidate : kCandidates) {
         std::error_code ec;

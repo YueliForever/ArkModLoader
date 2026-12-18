@@ -2,6 +2,7 @@
 #include "support/test_files.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
+#include "support/test_life_bar.hpp"
 #include "support/test_audio_fixtures.hpp"
 #include "support/test_game_scene_fixtures.hpp"
 #include "support/test_elf.hpp"
@@ -23,6 +24,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include "ark/core/binding_profile.hpp"
 #include "ark/core/rtti_resolver.hpp"
 #include "ark/core/signature_resolver.hpp"
 #include "audio_service/fmod_audio_service.hpp"
@@ -154,9 +156,6 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
     auto put_i32 = [](std::vector<uint8_t>& buf, size_t off, int32_t v) {
         std::memcpy(buf.data() + off, &v, sizeof(v));
     };
-    auto put_f32 = [](std::vector<uint8_t>& buf, size_t off, float v) {
-        std::memcpy(buf.data() + off, &v, sizeof(v));
-    };
 
     put_ptr(fake_scene, 0, gs_vtable);
     put_ptr(fake_scene, GameplaySeams::kGameSceneTrackLayerOffset, track_layer);
@@ -174,7 +173,7 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
 
     // Populate live GameState
     put_i32(fake_state, GameplaySeams::kGameStateScoreOffset, 9876543);
-    put_f32(fake_state, GameplaySeams::kGameStateHpOffset, 72.5f);
+    TestLifeBar life_bar(fake_state, 72.5f);
     put_i32(fake_state, GameplaySeams::kGameStateComboOffset, 321);
     put_i32(fake_state, GameplaySeams::kGameStateMaxPureOffset, 300);
     put_i32(fake_state, GameplaySeams::kGameStatePureOffset, 315);
@@ -225,6 +224,7 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
     ARK_CHECK(ctx.current_hp() == 100.0f);
     ARK_CHECK(ctx.add_hp(-65.0f));
     ARK_CHECK(ctx.current_hp() > 34.9f && ctx.current_hp() < 35.1f);
+    ARK_CHECK(life_bar.hp() == 35.0f && ctx.read_state().combo == 321);
     ARK_CHECK(iso.is_session_modified());
 
     ARK_CHECK(ctx.end_game(true));
@@ -347,7 +347,7 @@ void test_precision_telemetry_and_logic_note_delta_ms() {
     svc.remove_note_judged_listener(sub);
     svc.uninstall();
 
-    // Verify DrawNode::create (0x0B2FC08) 16-byte signature against clean libcocos2dcpp.so if present
+    // Verify DrawNode::create 16-byte signature against clean libcocos2dcpp.so if present
     const std::string so_path = ark::tests::find_baseline_so_path();
     if (!so_path.empty()) {
         OfflineElf64Image bin;
@@ -355,7 +355,10 @@ void test_precision_telemetry_and_logic_note_delta_ms() {
         SignatureResolver sig(bin);
         auto dn_addr = sig.verify_entry(CocosFactorySignatures::kDrawNodeCreate);
         ARK_CHECK(dn_addr.has_value());
-        ARK_CHECK(*dn_addr == bin.base_address() + 0x0B2FC08);
+        const auto* profile = BindingProfileLoader::baseline_profile();
+        ARK_CHECK(profile && profile->build_id == bin.build_id());
+        const auto* draw = profile->find_symbol(CocosFactorySignatures::kDrawNodeCreate.name);
+        ARK_CHECK(draw && *dn_addr == bin.base_address() + draw->rva);
     } else {
         ARK_NOTE_SKIPPED_BASELINE_SO("test_gameplay:draw_node_create_sig");
     }
@@ -420,7 +423,6 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
 
     auto put_u8  = [](std::vector<uint8_t>& b, size_t off, uint8_t v)  { std::memcpy(b.data() + off, &v, 1); };
     auto put_i32 = [](std::vector<uint8_t>& b, size_t off, int32_t v)  { std::memcpy(b.data() + off, &v, 4); };
-    auto put_f32 = [](std::vector<uint8_t>& b, size_t off, float v)    { std::memcpy(b.data() + off, &v, 4); };
     auto put_ptr = [](std::vector<uint8_t>& b, size_t off, void* p)    { std::memcpy(b.data() + off, &p, sizeof(p)); };
     auto get_u8  = [](const std::vector<uint8_t>& b, size_t off) -> uint8_t { return b[off]; };
     auto get_i32 = [](const std::vector<uint8_t>& b, size_t off) -> int32_t { int32_t v=0; std::memcpy(&v, b.data()+off, 4); return v; };
@@ -437,7 +439,7 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     put_u8(tl_buf, GameplaySeams::kTimelineAudioStartedOffset, 1);
     put_i32(tl_buf, GameplaySeams::kTimelineRawAudioMsOffset, 5020); // cur_ms = 5000
     put_i32(gs_buf, GameplaySeams::kGameStateScoreOffset, 4200000);
-    put_f32(gs_buf, GameplaySeams::kGameStateHpOffset, 62.5f);
+    TestLifeBar life_bar(gs_buf, 62.5f);
     put_i32(gs_buf, GameplaySeams::kGameStateComboOffset, 150);
 
     // 2 notes: note1 at 1000ms (already hit), note2 at 3000ms (already hit & hidden RenderNote)
@@ -503,6 +505,7 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     GameplayContext gctx(&bridge, &isolator);
     gctx.bind_auxiliary_services(&audio, &practice);
     gctx.attach_game_scene(scene_buf.data(), "custom_editor_song");
+    ARK_CHECK(gctx.current_hp() == 62.5f && gctx.read_state().combo == 150);
 
     // 1. Standard mode MUST refuse seek, freeze, finish suppress & blank sandbox!
     ARK_CHECK(!gctx.seek_to_ms(2000, true, false));
@@ -759,6 +762,7 @@ struct FullRewindFixture {
     std::vector<uint8_t> chart_buf{std::vector<uint8_t>(0x100, 0)};
     std::vector<uint8_t> tl_buf{std::vector<uint8_t>(0x60, 0)};
     std::vector<uint8_t> ss_buf{std::vector<uint8_t>(0x120, 0)};
+    TestLifeBar life_bar{ss_buf, 55.0f, 0.0f};
     std::vector<uint8_t> vh_buf{std::vector<uint8_t>(0x2e0, 0)};
     std::vector<uint8_t> cam_ctrl_buf{std::vector<uint8_t>(0x2e0, 0)};
     std::vector<uint8_t> replay_q_obj{std::vector<uint8_t>(0x50, 0)};
@@ -826,8 +830,6 @@ struct FullRewindFixture {
         gp_put<int32_t>(ss_buf, G::kGameStateMaxComboOffset, 321);
         gp_put<int32_t>(ss_buf, G::kGameStateScoreOffset, 7777777);
         gp_put<int32_t>(ss_buf, G::kGameStateScoreShadowOffset, 2592592);
-        gp_put<float>(ss_buf, G::kGameStateHpOffset, 55.0f);
-        gp_put<float>(ss_buf, G::kGameStateInitialHpOffset, 0.0f);
         gp_put<int32_t>(ss_buf, G::kGameStateComboOffset, 150);
         gp_put<int32_t>(ss_buf, G::kGameStateMaxPureOffset, 100);
         gp_put<int32_t>(ss_buf, G::kGameStatePureOffset, 140);
@@ -986,6 +988,7 @@ void test_full_rewind_camera_scenecontrol_longnotes_and_score() {
     using G = ark::bindings::GameplaySeams;
     FullRewindFixture fx;
     fx.gctx.attach_game_scene(fx.scene_buf.data(), "rewind_test_song", 2);
+    ARK_CHECK(fx.gctx.current_hp() == 55.0f && fx.gctx.read_state().combo == 150);
 
     // Rewind to 3000ms (after cam1@1000, enwiden@1200, hide_on@1500; BEFORE cam2@4000, hide_off@4200, hold ticks 3000/4000)
     ARK_CHECK(fx.gctx.seek_to_ms(3000, true, true));
@@ -1022,7 +1025,8 @@ void test_full_rewind_camera_scenecontrol_longnotes_and_score() {
     ARK_CHECK(gp_get<int32_t>(fx.ss_buf, G::kGameStateMaxComboOffset) == 0 &&
               gp_get<int32_t>(fx.ss_buf, G::kGameStateScoreOffset) == 0 &&
               gp_get<int32_t>(fx.ss_buf, G::kGameStateScoreShadowOffset) == 0 &&
-              std::fabs(gp_get<float>(fx.ss_buf, G::kGameStateHpOffset) - 0.0f) < 1e-4f &&
+              std::fabs(fx.life_bar.hp()) < 1e-4f &&
+              gp_get<int32_t>(fx.ss_buf, G::kGameStateComboOffset) == 0 &&
               gp_get<int32_t>(fx.ss_buf, G::kGameStateMaxPureShadowOffset) == 0 &&
               gp_get<int32_t>(fx.ss_buf, G::kGameStatePureShadowOffset) == 0 &&
               gp_get<int32_t>(fx.ss_buf, G::kGameStateFarShadowOffset) == 0 &&
@@ -1042,6 +1046,109 @@ void test_full_rewind_camera_scenecontrol_longnotes_and_score() {
     ARK_CHECK(gp_get<uint64_t>(fx.replay_q_obj, G::kReplayQueueCursorOffset) == 0);
 }
 
+void test_launch_options_respect_owner_entry_and_scene_generation() {
+    using namespace ark::runtime;
+    FullRewindFixture fx;
+    auto& game = fx.gctx;
+    auto* scene = fx.scene_buf.data();
+    SandboxLaunchOptions opts;
+    opts.song_id = "retry_song";
+    opts.difficulty = 2;
+    opts.blank = false;
+    opts.suppress_finish = false;
+    opts.title = "Confirmed title";
+
+    // Even a same-song retry must leave the outgoing scene and its isolation intact.
+    game.attach_game_scene(scene, opts.song_id, opts.difficulty);
+    const auto old_generation = game.scene_generation();
+    const auto first = game.stage_launch_options(opts);
+    ARK_CHECK(first && !game.confirm_launch_options(first, old_generation));
+    ARK_CHECK(!game.tick_pending_sandbox() && !fx.isolator.is_session_modified());
+    ARK_CHECK(fx.title_lbl->text != opts.title);
+    game.cancel_launch_options(first);
+    const auto token = game.stage_launch_options(opts);
+    ARK_CHECK(token && token != first);
+    game.cancel_launch_options(first);
+    ARK_CHECK(!game.stage_launch_options(opts) && !game.spawn_sandbox(opts));
+    game.detach_game_scene(scene);
+    ARK_CHECK(game.has_pending_sandbox());
+    game.attach_game_scene(scene, opts.song_id, opts.difficulty);
+    const auto generation = game.scene_generation();
+    ARK_CHECK(!game.confirm_launch_options(first, generation));
+    ARK_CHECK(!game.confirm_launch_options(token, old_generation));
+    ARK_CHECK(!game.tick_pending_sandbox() && !fx.isolator.is_session_modified());
+    ARK_CHECK(game.confirm_launch_options(token, generation));
+    ARK_CHECK(!fx.isolator.is_session_modified() && game.tick_pending_sandbox());
+    ARK_CHECK(fx.title_lbl->text == opts.title && fx.isolator.is_session_modified());
+    ARK_CHECK(!game.has_pending_sandbox() && !game.tick_pending_sandbox());
+    ARK_CHECK(!game.confirm_launch_options(token, generation));
+
+    // Unconsumed reservations expire with their target, even if its pointer is recycled.
+    for (bool wrong_song : {false, true}) {
+        const auto next = game.stage_launch_options(opts);
+        ARK_CHECK(next);
+        game.detach_game_scene(scene);
+        game.attach_game_scene(scene, wrong_song ? "other" : opts.song_id, wrong_song ? 2 : 3);
+        ARK_CHECK(!game.confirm_launch_options(next, game.scene_generation()));
+        ARK_CHECK(!game.tick_pending_sandbox());
+        game.detach_game_scene(scene);
+        ARK_CHECK(!game.has_pending_sandbox());
+    }
+    const auto revoked = game.stage_launch_options(opts);
+    ARK_CHECK(revoked);
+    game.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+    ARK_CHECK(!game.has_pending_sandbox() && !game.stage_launch_options(opts));
+    game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+
+    // Non-blank launches delegate their full input before reserving any state.
+    uint64_t replacement = 0;
+    game.set_sandbox_launcher([&](const SandboxLaunchOptions& candidate, std::string*) {
+        ARK_EXPECT(!game.has_pending_sandbox() && !candidate.blank && candidate.title == opts.title);
+        ARK_EXPECT(!candidate.suppress_finish && candidate.frozen_ms == 350);
+        replacement = game.stage_launch_options(candidate);
+        return replacement != 0;
+    });
+    opts.frozen_ms = 350;
+    ARK_CHECK(game.spawn_sandbox(opts) && replacement && game.has_pending_sandbox());
+    game.cancel_launch_options(replacement);
+    opts.frozen_ms = -1;
+    replacement = 0;
+
+    // A reentrant mode change can supersede a standalone spawn before its launcher returns.
+    opts.blank = true;
+    game.set_sandbox_launcher([&](const SandboxLaunchOptions&, std::string*) {
+        ARK_EXPECT(!game.stage_launch_options(opts));
+        game.set_sandbox_mode(ARK_SANDBOX_STANDARD);
+        game.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        replacement = game.stage_launch_options(opts);
+        return false;
+    });
+    ARK_CHECK(!game.spawn_sandbox(opts));
+    ARK_CHECK(replacement && game.has_pending_sandbox());
+    game.cancel_launch_options(revoked);
+    ARK_CHECK(game.has_pending_sandbox());
+    game.cancel_launch_options(replacement);
+    ARK_CHECK(!game.has_pending_sandbox());
+
+    // A chart callback can replace the scene and stage a subsequent launch.
+    opts.blank = false;
+    opts.aff_override = "AudioOffset:0\n-\ntiming(0,120,4);\n";
+    opts.title = "Must not reach replacement";
+    const auto changing = game.stage_launch_options(opts);
+    game.attach_game_scene(scene, opts.song_id, opts.difficulty);
+    ARK_CHECK(game.confirm_launch_options(changing, game.scene_generation()));
+    uint64_t nested = 0;
+    game.set_hot_swap_callback([&](void* ptr, std::string_view, float, std::string*) {
+        game.detach_game_scene(ptr);
+        game.attach_game_scene(ptr, "replacement", 2);
+        nested = game.stage_launch_options(opts);
+        return true;
+    });
+    ARK_CHECK(!game.tick_pending_sandbox() && nested && game.has_pending_sandbox());
+    ARK_CHECK(fx.title_lbl->text != opts.title);
+    game.cancel_launch_options(nested);
+}
+
 void test_blank_sandbox_spawn_drag_calibration_and_rewind_sigs() {
     using namespace ark::bindings;
     using namespace ark::core;
@@ -1050,10 +1157,10 @@ void test_blank_sandbox_spawn_drag_calibration_and_rewind_sigs() {
     FullRewindFixture fx;
     std::string spawned_song;
     int32_t spawned_diff = -1;
-    fx.gctx.set_sandbox_launcher([&](std::string_view sid, int32_t diff, bool blank, std::string*) -> bool {
-        if (!blank) return false;
-        spawned_song = std::string(sid);
-        spawned_diff = diff;
+    fx.gctx.set_sandbox_launcher([&](const SandboxLaunchOptions& options, std::string*) {
+        if (!options.blank) return false;
+        spawned_song = options.song_id;
+        spawned_diff = options.difficulty;
         return true;
     });
 
@@ -1358,6 +1465,7 @@ ARK_REGISTER_TEST(gameplay_charts, test_gameplay_context_live_offsets_hp_and_end
 ARK_REGISTER_TEST(gameplay_charts, test_precision_telemetry_and_logic_note_delta_ms);
 ARK_REGISTER_TEST(gameplay_charts, test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch);
 ARK_REGISTER_TEST(gameplay_charts, test_full_rewind_camera_scenecontrol_longnotes_and_score);
+ARK_REGISTER_TEST(gameplay_charts, test_launch_options_respect_owner_entry_and_scene_generation);
 ARK_REGISTER_TEST(gameplay_charts, test_blank_sandbox_spawn_drag_calibration_and_rewind_sigs);
 ARK_REGISTER_TEST(gameplay_charts, test_live_chart_invalid_edits_preserve_document);
 

@@ -25,14 +25,18 @@ GameplayContext::GameplayContext(IUiBridgePort* cocos_bridge,
     : cocos_(cocos_bridge), isolator_(isolator), logger_(logger) {}
 
 void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
-    if (sandbox_mode() == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE) {
+    const bool leaving_offline = sandbox_mode() == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE;
+    if (leaving_offline) {
         if (is_blank_sandbox_mode()) set_blank_sandbox_mode(false);
         if (is_time_frozen()) set_time_frozen(false);
         (void)set_no_fail(false);
         clear_gauge_override();
         judgement_gates_.store(0, std::memory_order_release);
         if (telemetry_) telemetry_->set_finish_suppressed(active_scene(), false);
-        std::lock_guard lock(mutex_);
+    }
+    // Publish revocation together with releasing the reservation under the stage lock.
+    std::lock_guard lock(mutex_);
+    if (leaving_offline) {
         pending_sandbox_.reset();
         preview_active_ = false;
         preview_latest_id_ = 0;
@@ -54,8 +58,8 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
     {
         std::lock_guard lock(mutex_);
         if (pushed_blank_sandbox_ && pushed_blank_sandbox_->game_scene != game_scene) {
+            cancel_launch_options_locked(pushed_blank_sandbox_->token);
             pushed_blank_sandbox_.reset();
-            pending_sandbox_.reset();
         }
         active_scene_ = game_scene;
         scene_init_completed_ = false;
@@ -102,6 +106,9 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             active_scene_ = nullptr;
             if (pushed_blank_sandbox_ && detached == pushed_blank_sandbox_->game_scene) {
                 pushed_blank_sandbox_.reset();
+            }
+            // A request staged during the outgoing scene belongs to its successor.
+            if (detached && pending_sandbox_ && pending_sandbox_->target_generation == scene_generation_) {
                 pending_sandbox_.reset();
             }
             scene_init_completed_ = false;
@@ -177,19 +184,27 @@ bool GameplayContext::chart_is_mirrored() const {
 GameplayChartIdentity GameplayContext::resolve_chart_identity_locked() const {
     if (!chart_identity_.song_id.empty()) return chart_identity_;
     const auto& b = bindings_.get();
-    const uintptr_t ui_vtable = ui_layer_vt_;
-    const auto hud = bindings::GameSceneView(active_scene_, b).ui_layer();
-    if (!hud || !ui_vtable ||
-        reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(hud.raw())) != ui_vtable) {
+    const bindings::GameSceneView scene(active_scene_, b);
+    if (!scene) return {};
+    const auto identity = [&b](void* ptr, int32_t difficulty) -> GameplayChartIdentity {
+        if (!ptr || difficulty < 0 || difficulty > 4) return {};
+        const auto id = bindings::SongView(ptr, b).song_select_id_view();
+        if (!id || id->empty() || id->size() > 128 || !is_valid_custom_song_id(*id)) return {};
+        return {std::string(*id), difficulty};
+    };
+
+    // TransitionShutter can enter a constructed scene before init. Its song alone
+    // must not publish chart readiness or consume the next launch reservation.
+    if (scene_init_completed_ && b.verified_layout) {
+        auto chart = identity(scene.song_ptr(), scene.difficulty());
+        if (!chart.song_id.empty()) return chart;
+    }
+    const auto hud = scene.ui_layer();
+    if (!hud || !ui_layer_vt_ ||
+        reinterpret_cast<uintptr_t>(core::ShadowVTableManager::canonical_vtable(hud.raw())) != ui_layer_vt_) {
         return {};
     }
-    const auto song = bindings::SongView(hud.song_ptr(), b);
-    if (!song) return {};
-
-    const auto view = song.song_select_id_view();
-    if (!view || view->empty() || view->size() > 128) return {};
-    if (!is_valid_custom_song_id(*view)) return {};
-    return {std::string(*view), hud.difficulty()};
+    return identity(hud.song_ptr(), hud.difficulty());
 }
 
 GameplayChartIdentity GameplayContext::chart_identity() const {
@@ -210,6 +225,7 @@ LiveGameplayState GameplayContext::read_state() const {
 
     const bindings::GameSceneView sv(scene, b);
     st.active = true;
+    if (b.verified_layout) st.game_mode = sv.game_mode();
     st.finished = sv.is_finished();
     st.paused = sv.is_paused();
 

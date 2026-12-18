@@ -167,7 +167,7 @@ code_patch_gate "StoryProgress.hide_locked_entries";
 code_patch_gate "CommunityMode.resource_integrity_check";
 code_patch_gate "CommunityMode.offline_partner_ui";
 
-baseline "74c3213a586506c8178cce7b5e21e6abe2cc01df";
+baseline "831159a0f34cdb35295c9c190968ac75686ed23c";
 
 constants targets CoreTargetNames {
     std::string_view kAppDelegate = "AppDelegate";
@@ -298,7 +298,7 @@ constants targets OnlineIsolationSignatures {
     symbol kResultBuilderAlt4 "ResultPanel::build_alt4";
     std::array<core::VerifiedEntry, 5> kResultBuilders = { kResultBuilderNormal, kResultBuilderAlt1, kResultBuilderAlt2, kResultBuilderAlt3, kResultBuilderAlt4 };
     guard
-    uintptr_t kGameManagerSingletonRva = 0x19EB9A8;
+    uintptr_t kGameManagerSingletonRva = 0x1c92968;
     size_t    kGameManagerScoreManagerOffset = 0x30;
     size_t    kScoreManagerDbOffset = 0x00;
     size_t    kScoreManagerScoresVecOffset = 0x108;
@@ -307,8 +307,8 @@ constants targets OnlineIsolationSignatures {
     size_t    kResultSceneHolderOffset = 0x2E8;
     size_t    kResultHolderDataOffset = 0x18;
     size_t    kResultDataSongIdOffset = 0x38;
-    size_t    kResultDataNotSavedOffset = 0xAC;
-    std::array<uintptr_t, 9> kResultUploadCheckReturnRvas = { 0x1337EB0, 0x1338244, 0x0E97EC4, 0x17FD3A0, 0x184CE74, 0x109B0AC, 0x0B14C80, 0x0FA02A4, 0x1660FFC };
+    size_t    kResultDataNotSavedOffset = 0xb4;
+    std::array<uintptr_t, 9> kResultUploadCheckReturnRvas = { 0x18413dc, 0x1841a28, 0x10180ac, 0x1008728, 0xc5536c, 0x108036c, 0x17ddd7c, 0x14d99e0, 0x115d2ec };
     endguard
 }
 
@@ -326,7 +326,7 @@ constants targets HttpClientSignatures {
 }
 
 constants targets LiveCatalogOffsets guarded {
-    uintptr_t kGameManagerSingletonRva = 0x019EB9A8;
+    uintptr_t kGameManagerSingletonRva = 0x1c92968;
     size_t kGameManagerCatalogueOffset = 0x20;
     size_t kTempCatalogueSize = 176;
     size_t kSongsOrderVectorOffset = 0x00;

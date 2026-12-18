@@ -24,7 +24,7 @@
 
 | Profile ID | Game Version | Symbols | VTable Slots | Struct Offsets | Code Patches |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x-baseline` | 208 | 169 | 355 | 4 |
+| `android-arm64-74c3213a` | `6.15.0` | 208 | 169 | 355 | 4 |
 | `android-arm64-831159a0` | `7.3.1` | 224 | 169 | 364 | 5 |
 | `android-arm64-bddf7389` | `7.3.1c` | 225 | 169 | 364 | 6 |
 | `ios-arm64-c2e0da47` | `6.15.0` | 208 | 169 | 355 | 4 |
@@ -41,27 +41,27 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **268** across **23** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **35**
+- **Per-test CTest registrations**: **276** across **23** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **36**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 22 |
+| `audio_catalog` | 28 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 16 |
 | `configuration` | 5 |
 | `core_hooks` | 15 |
 | `extensions` | 10 |
-| `gameplay_charts` | 12 |
+| `gameplay_charts` | 13 |
 | `hook_contracts` | 3 |
 | `mod_isolation` | 21 |
 | `mods_sandbox` | 31 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `runtime_contracts` | 24 |
+| `runtime_contracts` | 25 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 10 |
 | `ui_ipc` | 13 |

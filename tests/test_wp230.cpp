@@ -4,6 +4,7 @@
 #include "support/test_lua_host.hpp"
 #include "support/test_runtime_config.hpp"
 #include "support/test_nodes.hpp"
+#include "support/test_life_bar.hpp"
 
 #include <array>
 #include <chrono>
@@ -270,7 +271,8 @@ struct SyntheticGameplayRig {
     std::vector<uint8_t> scene_buf;
     std::vector<uint8_t> game_buf;
     std::vector<uint8_t> timeline_buf;
-    std::vector<uint8_t> score_buf;
+    std::vector<uint8_t> score_buf = std::vector<uint8_t>(0x200, 0);
+    TestLifeBar life_bar{score_buf, 100.0f};
     std::vector<uint8_t> chart_buf;
     std::vector<uint8_t> visual_buf;
     std::vector<void*> all_notes;
@@ -279,7 +281,6 @@ struct SyntheticGameplayRig {
         scene_buf.assign(0x600, 0);
         game_buf.assign(0x200, 0);
         timeline_buf.assign(0x100, 0);
-        score_buf.assign(0x200, 0);
         chart_buf.assign(0x200, 0);
         visual_buf.assign(0x400, 0);
 
@@ -296,7 +297,6 @@ struct SyntheticGameplayRig {
         put_val<int32_t>(timeline_buf, T::kClockCurrentOffset, initial_time_ms + audio_offset_ms);
 
         put_val<int32_t>(chart_buf, G::kLogicChartAudioOffsetOffset, audio_offset_ms);
-        put_val<float>(score_buf, G::kGameStateHpOffset, 100.0f);
         put_val<int32_t>(score_buf, G::kGameStateScoreOffset, 5000000);
 
         put_val<void*>(game_buf, G::kGameLogicChartOffset, chart_buf.data());
@@ -379,6 +379,7 @@ void test_wp230a_eligibility_and_preview_transactions() {
     SyntheticGameplayRig rig(10000, 0);
     gctx.attach_game_scene(rig.scene_buf.data(), "testify", 2);
     gctx.mark_gameplay_entered(rig.scene_buf.data());
+    ARK_CHECK(gctx.current_hp() == 100.0f && gctx.read_state().combo == 0);
     const uint64_t gen1 = gctx.scene_generation();
     ARK_CHECK(gen1 == 1);
 

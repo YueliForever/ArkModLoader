@@ -724,6 +724,8 @@ void test_custom_field_end_to_end_migration_consumers_fallback_and_unload() {
         -- Verify REAL before_launch consumer ran and modified scroll_speed
         assert(ark.play.launch("e2e_song", 2))
         assert(_G.launch_saw_badge == "BETA")
+        local accepted = assert(ark.play.get_last_session())
+        assert(accepted.scroll_speed == 4.5)
 
         -- Validator rejects FORBIDDEN badge cleanly without mutating stored song
         local ok_bad = ark.catalog.hot_update_song("e2e_song", {
@@ -757,8 +759,10 @@ void test_custom_field_end_to_end_migration_consumers_fallback_and_unload() {
         assert(#_G.created_events == 2 and _G.created_events[2].generation == 2)
         assert(not ark.object.inspect(h1).valid and ark.object.inspect(h1).state == "invalidated")
         assert(ark.song_select.get_visible_songs("e2e_pack")[1].display_title == "[LOCKED] Clean Title")
-        local ok_launch_locked, err_locked = ark.play.launch("e2e_song", 2)
+        local ok_launch_locked, err_locked = ark.play.launch("e2e_song", 2, { partner_id = 97 })
         assert(not ok_launch_locked and err_locked:find("Locked by subtitle_badge"))
+        local previous = assert(ark.play.get_last_session())
+        assert(previous.partner_id == accepted.partner_id and previous.scroll_speed == 4.5)
     )LUA"));
 
     // Cross-mod field conflict is rejected and recorded in diagnostics

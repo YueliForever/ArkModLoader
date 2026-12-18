@@ -201,7 +201,13 @@ runtime::RuntimeHostConfig make_story_host_config(const fs::path& root,
         mf.required_binding_keys.clear();
     }
     cfg.open_first_party_extension = make_test_first_party_dso_opener();
-    cfg.platform = "host-test";
+    // Match the platform and architecture when the fixture requests the embedded profile.
+    if (image->build_id() == bindings::kAndroidArm64BaselineBuildId) {
+        cfg.platform = "android-arm64";
+        cfg.arch = "arm64-v8a";
+    } else {
+        cfg.platform = "host-test";
+    }
     cfg.base_files_dir = root.generic_string();
     cfg.auto_provision_builtin_manager = false;
     cfg.image = std::move(image);
@@ -511,7 +517,7 @@ void test_story_choices_native_overrides_and_gameplay_return() {
             {"VNScriptSay", "VNScriptElement", StoryVnCommandSeams::kVnCommandExpectedSlots,
              {{StoryVnCommandSeams::kVnCommandExecuteSlot, reinterpret_cast<void*>(&fake_vn_say_execute)}}},
         },
-        std::string(StoryVnCommandSeams::kBuildId));
+        std::string(kAndroidArm64BaselineBuildId));
     auto* synth_raw = synth_img.get();
 
     MockNodeOps* nodes = nullptr;
@@ -738,15 +744,14 @@ void test_story_choices_native_overrides_and_gameplay_return() {
     if (!so_path.empty()) {
         OfflineElf64Image elf;
         ARK_CHECK(elf.load(so_path));
-        if (elf.build_id() == StoryVnCommandSeams::kBuildId) {
-            RttiResolver baseline(elf);
-            ARK_CHECK(baseline.build_index() > 0);
-            for (const auto name : StoryVnCommandSeams::kVnCommandClasses) {
-                const auto* klass = baseline.find_class(name);
-                ARK_CHECK(klass && klass->vfunc_count() == StoryVnCommandSeams::kVnCommandExpectedSlots);
-                ARK_CHECK(baseline.is_derived_from(name, "VNScriptElement"));
-                ARK_CHECK(klass->vfuncs[StoryVnCommandSeams::kVnCommandExecuteSlot] != 0);
-            }
+        ARK_CHECK(elf.build_id() == kAndroidArm64BaselineBuildId);
+        RttiResolver baseline(elf);
+        ARK_CHECK(baseline.build_index() > 0);
+        for (const auto name : StoryVnCommandSeams::kVnCommandClasses) {
+            const auto* klass = baseline.find_class(name);
+            ARK_CHECK(klass && klass->vfunc_count() == StoryVnCommandSeams::kVnCommandExpectedSlots);
+            ARK_CHECK(baseline.is_derived_from(name, "VNScriptElement"));
+            ARK_CHECK(klass->vfuncs[StoryVnCommandSeams::kVnCommandExecuteSlot] != 0);
         }
     } else {
         ARK_NOTE_SKIPPED_BASELINE_SO("test_story:vn_command_rtti");

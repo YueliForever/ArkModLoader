@@ -425,6 +425,7 @@ function(ark_define_kernel_modules)
         INCLUDES runtime/song_select_service/include
         SOURCES
             runtime/song_select_service/song_select_service.cpp
+            runtime/song_select_service/song_launch.cpp
             runtime/song_select_service/song_select_module.cpp
         PUBLIC_DEPENDS catalog storage
         DEPENDS gameplay isolation registry scene_lifecycle telemetry ui_bridge

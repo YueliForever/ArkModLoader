@@ -6,6 +6,7 @@
 #include "support/test_elf.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
+#include "support/test_life_bar.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -539,10 +540,10 @@ void test_lua54_special_challenge_mod_end_to_end() {
     put_ptr(fake_bg,    GameplaySeams::kBackgroundHpBarOffset, hp_bar);
     put_ptr(fake_game,  GameplaySeams::kGameStateOffset, fake_state.data());
 
-    float init_hp = 60.0f;
-    std::memcpy(fake_state.data() + GameplaySeams::kGameStateHpOffset, &init_hp, sizeof(init_hp));
+    TestLifeBar life_bar(fake_state, 60.0f);
 
     gameplay.attach_game_scene(fake_scene.data(), "custom_resonance_trial");
+    ARK_CHECK(gameplay.current_hp() == 60.0f);
     ArkNodeHandle gs_root = bridge.register_scene_root(fake_scene.data(), "GameScene");
     lua.dispatch_scene_enter("GameScene", gs_root);
 
@@ -569,7 +570,8 @@ void test_lua54_special_challenge_mod_end_to_end() {
     }
     ARK_CHECK(gameplay.current_hp() <= 0.01f);
     ARK_CHECK(g_mock_finish_calls == 1 && g_mock_finish_lost == true);
-    ARK_CHECK(iso.should_block_online_submit("custom_resonance_trial", 0x1337EB0));
+    ARK_CHECK(iso.should_block_online_submit("custom_resonance_trial",
+                                             OnlineIsolationSignatures::kResultUploadCheckReturnRvas.front()));
 
     // 5. Clean scene exit removes all handles & tweens
     lua.dispatch_scene_exit("GameScene", gs_root);

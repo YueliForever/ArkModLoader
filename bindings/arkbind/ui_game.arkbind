@@ -63,12 +63,12 @@ imm_reloc(ldr64) "NativeMenuOffsets.PerfVisualPagePtrWordRva";
 constants targets SongSelectSeams {
     symbol kSongDbGetById "SongDatabase::getSongById";
     guard
-    size_t kSongSelectExpectedSlots = 193;
+    size_t kSongSelectExpectedSlots = 197;
     size_t kSongSelectOnDiffChangedSlot = 172;
-    size_t kSongSelectSongSelectedSlot = 188;
-    size_t kSongSelectSelectSongSlot = 189;
-    size_t kSelectedSongPtrOffset = 0x408;
-    size_t kSelectedDifficultyOffset = 0x410;
+    size_t kSongSelectSongSelectedSlot = 190;
+    size_t kSongSelectSelectSongSlot = 191;
+    size_t kSelectedSongPtrOffset = 0x410;
+    size_t kSelectedDifficultyOffset = 0x418;
     size_t kSongIdStringOffset = 0x00;
     size_t kGameManagerSongDbOffset = 0x20;
     endguard
@@ -78,7 +78,7 @@ constants targets StorySeams guarded {
     size_t kStorySceneExpectedSlots = 170;
     size_t kStorySceneOpenEntrySlot = 162;
     size_t kStoryEntryIdOffset = 0x08;
-    size_t kVNSceneExpectedSlots = 163;
+    size_t kVNSceneExpectedSlots = 164;
     size_t kVNSceneInitWithScriptSlot = 162;
     size_t kVNSceneScriptPtrOffset = 0x360;
     size_t kVNSceneEntryPtrOffset = 0x3c8;
@@ -122,7 +122,7 @@ constants targets StoryProgressSignatures {
 constants targets CustomSceneFactorySignatures {
     guard
     size_t kSceneAllocSize = 0x2E8;
-    size_t kStartSceneAllocSize = 0x400;
+    size_t kStartSceneAllocSize = 0x420;
     size_t kSceneInitSlot = 155;
     endguard
     symbol kSceneCtor "cocos2d::Scene::Scene";
@@ -133,13 +133,13 @@ constants targets CustomSceneFactorySignatures {
 }
 
 constants targets NativeMenuOffsets guarded {
-    uintptr_t kGameplayTitleReturnRva = 0x0185B330;
-    uintptr_t kGameplayPageReturnRva = 0x0185C718;
-    uintptr_t kAutoCalAudioIdxWordRva = 0x007E3160;
+    uintptr_t kGameplayTitleReturnRva = 0x11b6ec4;
+    uintptr_t kGameplayPageReturnRva = 0x11b82ac;
+    uintptr_t kAutoCalAudioIdxWordRva = 0xf577e8;
     uint32_t  kAutoCalAudioIdxOrigWord = 0x52800021u;
-    uintptr_t kPerfVisualIdxWordRva = 0x012DEB10;
+    uintptr_t kPerfVisualIdxWordRva = 0x11e8468;
     uint32_t  kPerfVisualIdxOrigWord = 0x52800041u;
-    uintptr_t kPerfVisualPagePtrWordRva = 0x012DEB68;
+    uintptr_t kPerfVisualPagePtrWordRva = 0x11e84c0;
     uint32_t  kPerfVisualPagePtrOrigWord = 0xF9400A60u;
     size_t kPauseOverlayInteractiveOffset = 0x2D8;
     size_t kPauseOverlayRootOffset = 752;
@@ -167,7 +167,7 @@ constants targets NativeMenuSignatures {
 constants targets PartnerAbilitySeams guarded {
     size_t kBackgroundCharExpectedSlots = 198;
     size_t kBackgroundCharSetCharSlot = 197;
-    size_t kCharacterAbilityExpectedSlots = 34;
+    size_t kCharacterAbilityExpectedSlots = 37;
     size_t kAbilityGetGaugeTypeSlot = 11;
     size_t kAbilityGetGaugeVisualSlot = 12;
     size_t kAbilityGetExtraLostDamageSlot = 18;
@@ -175,7 +175,6 @@ constants targets PartnerAbilitySeams guarded {
 }
 
 constants targets StoryVnCommandSeams {
-    std::string_view kBuildId = "74c3213a586506c8178cce7b5e21e6abe2cc01df";
     guard
     size_t kVnCommandExpectedSlots = 3;
     size_t kVnCommandExecuteSlot = 2;

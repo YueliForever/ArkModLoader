@@ -27,7 +27,7 @@ $env:PATH = "$env:ANDROID_HOME\cmake\3.22.1\bin;$env:PATH"
 ## 一、静态检查、生成物一致性与 Python 工具单测
 
 ```powershell
-# 1. 架构与绑定静态检查（本地有基线 libcocos2dcpp.so 时可追加 --require-so）
+# 1. 架构与绑定静态检查（本地有 Android 7.3.1 国际服基线库时可追加 --require-so）
 python tools/audit_sdk_static.py
 
 # 2. 生成物与 Schema 漂移检查
@@ -170,7 +170,7 @@ python3 tools/run_emulator_test_suite.py --platform ios --bundle-id gem.arc.aml 
   --report build/emu_ios_report.json --markdown-report build/emu_ios_report.md
 ```
 
-`1.3.1-alpha` 的 MuMu 游玩验证覆盖 Arcaea 7.3.1c，包含内置 Mod 管理器第一方扩展显隐开关与原生配置入口、Autoplay 全键型判定与 `NOT SAVED` 锁存、`ark.modes` 轨道随机/天地翻转/上隐下隐，以及 `ark.replay` 真实记录回放、暂停键无阻塞交互、内置回放管理器与 `.arkrep` v2 搭档/技能/血条重建；同时延续此前版本的动态立绘、选曲同步、离线练习与绑定档案校验。`6.x` 基线及 `7.3.1` 的绑定档案已与本地二进制校验。FMOD 预排程音效的设备验证覆盖钩点安装，实际播放时序待专项验证。
+`1.3.1-alpha` 的 MuMu 游玩验证覆盖 Arcaea 7.3.1c，包含内置 Mod 管理器第一方扩展显隐开关与原生配置入口、Autoplay 全键型判定与 `NOT SAVED` 锁存、`ark.modes` 轨道随机/天地翻转/上隐下隐，以及 `ark.replay` 真实记录回放、暂停键无阻塞交互、内置回放管理器与 `.arkrep` v2 搭档/技能/血条重建；同时延续此前版本的动态立绘、选曲同步、离线练习与绑定档案校验。当时已用本地二进制校验 `6.15.0` 和 `7.3.1` 的绑定档案。FMOD 预排程音效的设备验证覆盖钩点安装，实际播放时序待专项验证。
 
 ---
 

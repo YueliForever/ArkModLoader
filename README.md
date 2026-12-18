@@ -103,11 +103,11 @@
 
 | Profile ID | 对应 Arcaea 版本 | 平台架构 | 已启用 / 总符号项 | 虚表槽位 | 结构体偏移 | 代码补丁位点 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 203 / 203 | 169 | 355 | 4 / 4 |
-| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 219 / 219 | 169 | 364 | 5 / 5 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 220 / 220 | 169 | 364 | 6 / 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 203（VTable 模式） | 169 | 355 | 4（VTable 模式） |
-| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **258 / 260（含 41 个 FMOD / AudioProvider 静态符号，AOT 静态桥接）** | 169 | 364 | **5（AOT 门控）** |
+| `android-arm64-74c3213a` | `6.15.0` 兼容版本 | Android `arm64-v8a` | 208 / 208 | 169 | 355 | 4 / 4 |
+| `android-arm64-831159a0` | **`7.3.1` 国际服基线** | Android `arm64-v8a` | 224 / 224 | 169 | 364 | 5 / 5 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 225 / 225 | 169 | 364 | 6 / 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` 兼容版本 | iOS `arm64` (Mach-O) | 108 / 208（VTable 模式） | 169 | 355 | 0 / 4（VTable 模式） |
+| `ios-arm64-e0598f23` | **`7.3.1` 基线** | iOS `arm64` (Mach-O) | **263 / 265（含 41 个 FMOD / AudioProvider 静态符号，AOT 静态桥接）** | 169 | 364 | **5 / 5（AOT 门控）** |
 
 > **双端 AOT 静态桥接说明**：双端离线插桩现已统一至共享静态桥接 **ABI v2**（`core/include/ark/core/aot_static_bridge.hpp` 与 `tools/patcher/aot_bridge_emitter.py`）：
 > - **Android ELF**：`ark_patcher.py patch --aot-bridge auto|on|off`（默认 `on`）在命中已核验或 `--auto-adapt` 生成的 Profile 时，可通过 `elf_aot_bridge.py` 向 `libcocos2dcpp.so` 追加 16KB（`0x4000`）页对齐的 RX + RW `PT_LOAD` 段与 `PT_NOTE`（`NT_ARK_BRIDGE` / `"ARK\0"`）描述符，运行期零可执行页改写；显式传入 `off` 时进入 VTable-only 模式。

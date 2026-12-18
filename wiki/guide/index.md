@@ -50,13 +50,13 @@
 
 启动时加载器会读取 Android `libcocos2dcpp.so` 的 GNU Build-ID 或 iOS `Arc-mobile` 的 Mach-O `LC_UUID`，并匹配 `bindings/profiles/*.profile.json`（内置 5 份档案均已升级至 Schema v3.1，含网络环境元数据，运行时继续兼容外部 Schema v2/v3）：
 
-| Profile ID | 对应版本 | 目标架构 | 已核验符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
+| Profile ID | 对应版本 | 目标架构 | 已启用 / 总符号项 | 虚表槽 | 结构体偏移 | 代码补丁 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| `android-arm64-74c3213a` | `6.x` 基线（含 6.15.0） | Android `arm64-v8a` | 203 | 169 | 355 | 4 |
-| `android-arm64-831159a0` | `7.3.1` 国际服 | Android `arm64-v8a` | 219 | 169 | 364 | 5 |
-| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 220 | 169 | 364 | 6 |
-| `ios-arm64-c2e0da47` | `6.15.0` | iOS `arm64` (Mach-O) | 203（VTable 模式） | 169 | 355 | 4（VTable 模式） |
-| `ios-arm64-e0598f23` | `7.3.1` | iOS `arm64` (Mach-O) | **258 / 260（含 41 个 FMOD/AudioProvider 静态符号，AOT 静态桥接）** | 169 | 364 | **5（AOT 门控）** |
+| `android-arm64-74c3213a` | `6.15.0` 兼容版本 | Android `arm64-v8a` | 208 / 208 | 169 | 355 | 4 / 4 |
+| `android-arm64-831159a0` | **`7.3.1` 国际服基线** | Android `arm64-v8a` | 224 / 224 | 169 | 364 | 5 / 5 |
+| `android-arm64-bddf7389` | `7.3.1c` 国服 | Android `arm64-v8a` | 225 / 225 | 169 | 364 | 6 / 6 |
+| `ios-arm64-c2e0da47` | `6.15.0` 兼容版本 | iOS `arm64` (Mach-O) | 108 / 208（VTable 模式） | 169 | 355 | 0 / 4（VTable 模式） |
+| `ios-arm64-e0598f23` | **`7.3.1` 基线** | iOS `arm64` (Mach-O) | **263 / 265（含 41 个 FMOD/AudioProvider 静态符号，AOT 静态桥接）** | 169 | 364 | **5 / 5（AOT 门控）** |
 
 ::: info 本地档案覆盖
 若需测试其他游戏版本，可将经人工核对后的 `*.profile.json` 放入加载器数据目录 `<base_files_dir>/profiles/` 下重启测试。可在 Lua 中调用 `ark.registry.host_profile()` 查看当前生效的 Profile 与能力状态。

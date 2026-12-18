@@ -68,6 +68,13 @@ struct OfflineProfileSummary {
     uint64_t unique_charts_played = 0;
 };
 
+// The version is local to this history service. Even reselecting the same
+// partner invalidates a launch prepared against an earlier choice.
+struct PartnerSelection {
+    int32_t id = 0;
+    uint64_t version = 0;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Offline History & Profile Storage (`storage`).
  */
@@ -92,7 +99,9 @@ public:
     [[nodiscard]] virtual OfflineProfileSummary profile() const = 0;
     virtual void set_display_name(std::string_view name) = 0;
     virtual void set_selected_partner(int32_t partner_id) = 0;
-    [[nodiscard]] virtual int32_t selected_partner() const = 0;
+    [[nodiscard]] virtual bool try_set_selected_partner(int32_t partner_id, uint64_t expected_version) = 0;
+    [[nodiscard]] virtual PartnerSelection partner_selection() const = 0;
+    [[nodiscard]] int32_t selected_partner() const { return partner_selection().id; }
 };
 
 [[nodiscard]] std::string compute_history_grade(int32_t score);
