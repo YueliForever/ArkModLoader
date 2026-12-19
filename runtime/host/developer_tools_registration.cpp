@@ -34,14 +34,42 @@ DeveloperToolsRegistration::DeveloperToolsRegistration(
                 if (ipc.owner_mod_id() == mod_id) {
                     return fail("Start IPC from the protected Mod Manager before syncing its target");
                 }
-                const auto* value = params.find("changes");
-                const auto* changes = value ? value->as_arr() : nullptr;
-                if (!changes) return fail("Expected a changes array");
-                const auto result = reload->sync_dev_files(mod_id, *changes);
+                const auto pending = [&](uint64_t id) {
+                    return ok(JsonVal{JsonObject{{"pending", JsonVal{true}}, {"request_id", JsonVal{std::to_string(id)}}}});
+                };
+                SingleReloadResult result;
+                if (const auto* key = params.find("request_id")) {
+                    const auto id = key->as_str();
+                    uint64_t number = 0;
+                    auto parsed = std::from_chars(id.data(), id.data() + id.size(), number);
+                    if (parsed.ec != std::errc{} || parsed.ptr != id.data() + id.size()) return fail("Invalid sync id");
+                    const auto ticket = main_thread.find_request(number);
+                    if (!ticket) return fail("Unconfirmed sync. Receipt expired or unavailable");
+                    const auto receipt = ticket.receipt();
+                    if (!receipt) return pending(number);
+                    const auto* sync = std::any_cast<DevSyncResult>(&receipt->result);
+                    if (!sync || sync->target != mod_id) return fail("Unconfirmed sync for this target");
+                    result = *sync;
+                } else {
+                    const auto* value = params.find("changes");
+                    const auto* changes = value ? value->as_arr() : nullptr;
+                    if (!changes) return fail("Expected a changes array");
+                    if (const auto* async = params.find("async"); async && async->as_bool()) {
+                        std::string error;
+                        const auto ticket = reload->submit_sync(std::string(mod_id), *changes, error);
+                        return ticket ? pending(ticket.id()) : fail(error);
+                    }
+                    result = reload->sync_dev_files(mod_id, *changes);
+                }
                 if (!result.files_committed) return fail(result.error);
                 JsonArray reloaded;
                 for (const auto& id : result.reloaded_ids) reloaded.emplace_back(JsonVal{id});
                 return ok(JsonVal{JsonObject{{"reloaded", JsonVal{std::move(reloaded)}},
+                    {"files_committed", JsonVal{result.files_committed}},
+                    {"configuration_saved", JsonVal{result.configuration_saved}},
+                    {"requires_restart", JsonVal{result.requires_restart}},
+                    {"unconfirmed", JsonVal{result.unconfirmed}},
+                    {"stage", JsonVal{result.stage}},
                     {"reload_error", JsonVal{result.ok ? std::string{} : result.error}}}});
             }
             if (method == "events.trace_snapshot") {

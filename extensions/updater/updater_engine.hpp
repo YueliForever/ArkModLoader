@@ -79,10 +79,12 @@ private:
     void register_mod_settings();
     void handle_manifest_fetched(const ArkNetResponseView& resp);
     void handle_signature_fetched(const ArkNetResponseView& resp);
-    void start_next_artifact_download_locked();
+    void start_next_artifact_download_locked(std::unique_lock<std::mutex>& lock);
     void handle_artifact_downloaded(const ArkNetResponseView& resp);
-    void execute_staged_updates_locked();
-    void trigger_native_repack_locked(const std::vector<ReleaseArtifact>& native_items);
+    void apply_next_package(std::unique_lock<std::mutex>& lock);
+    void package_finished(uint64_t id, uint32_t committed, bool applied, bool restart,
+                          const char* stage, const char* error);
+    void trigger_native_repack_locked(const std::vector<ReleaseArtifact>& native_items, std::unique_lock<std::mutex>& lock);
     [[nodiscard]] std::string resolve_download_url_locked(const std::string& raw_url) const;
     [[nodiscard]] bool artifact_matches_host(const ReleaseArtifact& a) const noexcept;
     [[nodiscard]] bool parse_and_stage_manifest_locked(std::string_view raw_json,
@@ -135,6 +137,11 @@ private:
     std::string pending_manifest_raw_;
     uint64_t active_net_req_ = 0;
     size_t download_cursor_ = 0;
+    size_t install_cursor_ = 0;
+    uint64_t active_package_ = 0;
+    uint64_t active_repack_ = 0;
+    uint32_t committed_packages_ = 0;
+    bool restart_required_ = false;
     bool allow_downgrade_active_ = false;
 };
 

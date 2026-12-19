@@ -14,8 +14,9 @@ extern "C" {
 
 #define ARK_RUNTIME_SERVICES_API_MOD_ID "ark"
 #define ARK_RUNTIME_SERVICES_API_NAME "runtime_services"
-#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010008u
+#define ARK_RUNTIME_SERVICES_API_VERSION 0x00010009u
 
+typedef void (*ArkPackageResultFn)(uint64_t request_id, uint32_t committed, bool applied, bool requires_restart, const char* stage, const char* error, void* user_data);
 typedef bool (*ArkPauseTimelineQueryFn)(int32_t* current_ms, int32_t* duration_ms, void* user_data);
 typedef bool (*ArkPauseTimelineSeekFn)(int32_t target_ms, void* user_data);
 typedef bool (*ArkKvEntryVisitor)(const char* key, const char* value, void* user_data);
@@ -126,6 +127,7 @@ typedef struct ArkRuntimeServicesAPI {
     bool (*settings_mod_get_option)(const char* mod_id, const char* item_id, int32_t* out_option);
     bool (*settings_mod_get_float)(const char* mod_id, const char* item_id, float* out_value);
     bool (*settings_mod_set_option)(const char* mod_id, const char* item_id, int32_t option_index);
+    uint64_t (*manager_import_async)(const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data);
 } ArkRuntimeServicesAPI;
 
 #ifdef __cplusplus

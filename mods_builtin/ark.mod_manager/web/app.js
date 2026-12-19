@@ -101,7 +101,7 @@
       diagLines.push('需重启生效：状态变更需要重启游戏进程后完全生效（原生模块在进程退出前保持隔离）。');
     }
     if(m.last_error){
-      diagLines.push('异常详情：' + m.last_error);
+      diagLines.push((m.blocked_stage || '异常') + '  ' + m.last_error);
     } else if(m.quarantined){
       diagLines.push('已安全隔离：该 Mod 因启动或运行崩溃被隔离，可点击下方「重试」重新尝试加载。');
     }
@@ -126,7 +126,7 @@
 
     // Runtime kind & manifest metadata
     var runtimeKind = m.is_native ? '原生 + Lua / 原生二进制' : 'Lua 脚本';
-    if(m.native_active) runtimeKind += '（原生实例运行中）';
+    if(m.native_active) runtimeKind += '（原生库驻留）';
     var metaLine = runtimeKind + ' · 清单 v' + (m.manifest_version || 1)
       + ' · API ' + (m.loader_api || '默认兼容 (v1)')
       + ' · 优先级 ' + (m.priority || 0);
@@ -164,6 +164,8 @@
     appendDetailRow(body, '运行形态', metaLine);
     appendDetailRow(body, '作者', m.author || '未知');
     appendDetailRow(body, '沙箱策略', sbLine);
+    if(m.package_status) appendDetailRow(body, '包与实例', m.package_status);
+    if(m.source) appendDetailRow(body, '来源', m.source + (m.integrity === 'verified_at_install' ? '（安装时已验签）' : ''));
     appendDetailRow(body, '当前状态', statusText);
     appendDetailRow(body, '权限授权', permText);
 
@@ -228,13 +230,31 @@
       foot.appendChild(cfgBtn);
     }
     if(!m.protected && !m.virtual_extension){
+      if(!m.enabled && !m.loaded && !m.requires_restart){
+        var clear = document.createElement('button');
+        clear.className = 'btn btn-danger';
+        clear.textContent = '清空数据';
+        clear.onclick = function(){
+          if(!clear.dataset.armed){
+            clear.dataset.armed = '1';
+            clear.textContent = '确认永久清空存储与文件';
+            return;
+          }
+          invoke('clear_mod_data', { id: m.id, confirm: true }).then(function(res){
+            closeDetail();
+            setStatus(res.message);
+            refreshState();
+          }).catch(function(e){ setStatus(String(e && e.message || e)); });
+        };
+        foot.appendChild(clear);
+      }
       var delBtn = document.createElement('button');
       delBtn.className = 'btn btn-danger';
       delBtn.textContent = '卸载 Mod';
       delBtn.onclick = function(){
         if(!delBtn.dataset.armed){
           delBtn.dataset.armed = '1';
-          delBtn.textContent = '再次点击确认卸载';
+          delBtn.textContent = '确认卸载并保留数据';
           return;
         }
         invoke('uninstall_mod', { id: m.id }).then(function(res){

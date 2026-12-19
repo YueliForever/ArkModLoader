@@ -1817,6 +1817,19 @@ function ark.manager.import_archive(...) end
 ---@return any
 function ark.manager.import_pending(...) end
 
+---Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only).
+---[stability=stable, tier=manager, thread=main_gl, since=3.3]
+---@param path string
+---@param callback function
+---@return integer
+---@return string?
+function ark.manager.import_async(path, callback) end
+
+---[stability=stable, tier=manager, thread=main_gl, since=3.3]
+---@param ... any
+---@return any
+function ark.manager.clear_mod_data(...) end
+
 ---[stability=stable, tier=standard, thread=main_gl, since=0.1]
 ---@param ... any
 ---@return any

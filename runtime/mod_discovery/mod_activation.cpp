@@ -233,6 +233,16 @@ bool HotReloadManager::stop_instances(const std::vector<std::string>& ids, bool 
         }
     }
     pending_ = !stops_.empty();
+    if (pending_) {
+        std::lock_guard lock(mutex_);
+        for (auto& state : mods_) {
+            if (const auto it = activations_.find(state.id); it != activations_.end() &&
+                it->second.stage == InstanceStage::Stopping) {
+                state.loaded = false;
+                state.blocked_stage = "drain";
+            }
+        }
+    }
     for (const auto& id : ids) {
         auto it = activations_.find(id);
         if (it == activations_.end() || it->second.stage != InstanceStage::Stopping) continue;
@@ -335,6 +345,7 @@ bool HotReloadManager::drain_stops() {
                 if (m.id != id) continue;
                 if (!a.scripts_only) {
                     m.loaded = false;
+                    m.blocked_stage = resident ? "restart" : failures ? "cleanup" : "";
                     m.native_active = resident;
                     m.requires_restart = resident;
                 }
@@ -369,14 +380,15 @@ void HotReloadManager::poll_retirements() {
             (void)reload_after_mutation();
             return;
         }
-        auto resumed = reload_mod_impl(*target, nullptr);
+        auto plan = prepare_change(*target, scan_users());
+        auto resumed = apply_change(plan);
         if (resumed.ok || pending_) return;
         // Replanning needs the old dependency edges. Once it fails (for
         // example a manifest changed during drain), forget the retired IDs.
         std::lock_guard lock(mutex_);
         std::erase_if(mounted_user_mod_ids_, [&](const auto& id) { return !activations_.contains(id); });
         for (auto& mod : mods_) {
-            if (mod.id == *target && !mod.loaded) mod.last_error = resumed.error;
+            if (std::ranges::find(*target, mod.id) != target->end() && !mod.loaded) mod.last_error = resumed.error;
         }
     }
     if (b_.purge_vfs_cache) b_.purge_vfs_cache();
@@ -393,7 +405,7 @@ void HotReloadManager::retire_user_tree(const std::vector<std::string>& ids, std
     hot_reload_detail::RunningMods running;
     {
         std::lock_guard lock(mutex_);
-        running = hot_reload_detail::snapshot_running(mounted_user_mod_ids_, known_manifests_, active_native_mods_);
+        running = hot_reload_detail::snapshot_running(mounted_user_mod_ids_, live_manifests_, active_native_mods_);
     }
     const auto plan = hot_reload_detail::plan_retirement(ids, running);
     const bool done = stop_instances(plan.stop);
@@ -409,6 +421,7 @@ void HotReloadManager::retire_user_tree(const std::vector<std::string>& ids, std
             if (std::ranges::find(ids, state.id) == ids.end())
                 state.last_error = std::string(reason) + (ids.size() == 1 ? ids.front() : "multiple packages");
         }
+        for (const auto& id : plan.affected) live_manifests_.erase(id);
         std::erase_if(mounted_user_mod_ids_, [&](const auto& key) { return plan.affected.contains(key); });
         if (done) update = recompute_all_sandbox_policies_locked();
     }

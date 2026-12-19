@@ -1,6 +1,8 @@
 #include "hot_reload_internal.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <utility>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -12,7 +14,6 @@
 #include "data/amod_package.hpp"
 #include "data/atomic_document_store.hpp"
 #include "data/private_native_dcl.hpp"
-#include "data/zip_archive.hpp"
 #include "host/native_extension_lifecycle.hpp"
 #include "wasm_host/wasm_host_port.hpp"
 
@@ -23,52 +24,6 @@ using namespace hot_reload_detail;
 
 namespace {
 
-bool has_zip_extension(const fs::path& p) {
-    std::string ext = core::path_to_utf8(p.extension());
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".zip";
-}
-
-bool has_archive_extension(const fs::path& p) {
-    return has_zip_extension(p) || data::AmodPackageVerifier::has_amod_extension(p);
-}
-
-std::string sanitize_group_folder_name(std::string_view raw) {
-    std::string out;
-    out.reserve(std::min<size_t>(raw.size(), 96u));
-    for (unsigned char c : raw) {
-        if (out.size() >= 96u) break;
-        if (c < 0x20u || c == '/' || c == '\\' || c == ':' || c == '*' ||
-            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-            if (!out.empty() && out.back() != '_') out.push_back('_');
-        } else if (c == ' ') {
-            if (!out.empty() && out.back() != '_') out.push_back('_');
-        } else {
-            out.push_back(static_cast<char>(c));
-        }
-    }
-    // Strip any ".." path traversal tokens
-    size_t pos = 0;
-    while ((pos = out.find("..")) != std::string::npos) {
-        out.replace(pos, 2, "_");
-    }
-    while (!out.empty() && (out.front() == '.' || out.front() == '_')) out.erase(out.begin());
-    while (!out.empty() && (out.back() == '.' || out.back() == '_')) out.pop_back();
-    if (out.empty()) out = "imported_mods";
-    return out;
-}
-
-struct ScopedDirCleanup {
-    fs::path dir;
-    ~ScopedDirCleanup() {
-        if (!dir.empty()) {
-            std::error_code ec;
-            fs::remove_all(dir, ec);
-        }
-    }
-};
-
 struct InstallBatchItem {
     std::string id;
     fs::path src_dir;
@@ -78,6 +33,9 @@ struct InstallBatchItem {
     fs::path backup_dir;
     fs::path backup_orig_dir;
     std::optional<bool> existed_before;
+    std::string revision;
+    std::string previous;
+    std::string version;
 };
 
 bool directory_present(const fs::path& path, bool& present, std::string& error) {
@@ -101,9 +59,38 @@ bool contained_path(const fs::path& path, const fs::path& parent) {
     return !ec && is_strictly_inside_root(canonical, parent);
 }
 
+} // namespace
+
+namespace hot_reload_detail {
+
 class InstallTransaction {
 public:
     explicit InstallTransaction(fs::path root) : root_(std::move(root)) {}
+    std::string operation = "install";
+    std::string phase;
+    std::string key;
+    std::string source = "directory";
+    std::string package;
+    std::string signature;
+    std::string detail;
+    bool preserve_disabled = false;
+
+    bool unchanged(bool staged) const {
+        for (const auto& item : items) {
+            if (item.revision.empty()) continue; // Legacy journal.
+            const auto& directory = staged ? item.staged_dir : item.dst_dir;
+            const auto& old = item.orig_dir.empty() ? item.dst_dir : item.orig_dir;
+            if (staged && !item.previous.empty() && core::crypto::sha256_file(
+                    core::path_to_generic_utf8(old / "mod.json")) != item.previous) return false;
+            if (operation == "delete") {
+                std::error_code ec;
+                if (!staged && (fs::exists(item.dst_dir, ec) || ec)) return false;
+            } else if (core::crypto::sha256_file(core::path_to_generic_utf8(directory / "mod.json")) != item.revision)
+                return false;
+        }
+        return true;
+    }
+
 
     PersistenceResult stage(const HotReloadConfig& config,
                             const std::function<std::string(const fs::path&)>& prepare = {}) {
@@ -114,6 +101,8 @@ public:
             if (ec) return io_failure("Failed to create install transaction: " + ec.message());
         } while (true);
         ScopedDirCleanup cleanup{dir_};
+        key = core::path_to_utf8(dir_.filename()) + "-" +
+            std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
         for (const auto* name : {"new", "bak_dst", "bak_prior"}) {
             fs::create_directory(dir_ / name, ec);
             if (ec) return io_failure("Failed to prepare staging directory: " + ec.message());
@@ -128,6 +117,10 @@ public:
             bool destination_exists = false;
             if (!directory_present(item.dst_dir, destination_exists, error)) return io_failure(error);
             item.existed_before = destination_exists;
+            if (operation == "delete") {
+                if (!destination_exists) return io_failure("Package directory disappeared");
+                continue;
+            }
             if (config.stage_mod_dir) {
                 if (!config.stage_mod_dir(item.id, core::path_to_generic_utf8(item.src_dir),
                                           core::path_to_generic_utf8(item.staged_dir), error) && error.empty()) {
@@ -135,7 +128,7 @@ public:
                 }
             } else {
                 auto options = fs::copy_options::recursive;
-                if (prepare) options |= fs::copy_options::skip_symlinks;
+                options |= fs::copy_options::skip_symlinks;
                 fs::copy(item.src_dir, item.staged_dir, options, ec);
                 if (ec) error = ec.message();
             }
@@ -145,12 +138,12 @@ public:
                                   (error.empty() ? "staged mod.json missing" : error));
             }
         }
-        auto prepared = save_journal(config, "swapping");
-        if (prepared.ok()) cleanup.dir.clear();
-        return prepared;
+        cleanup.dir.clear();
+        return PersistenceResult::success({});
     }
 
     PersistenceResult swap(const HotReloadConfig& config) {
+        if (!unchanged(true)) return io_failure("Package changed before swap");
         auto rename_step = [&](const InstallBatchItem& item, const fs::path& from,
                                const fs::path& to, std::string& error) {
             if (config.rename_mod_dir) {
@@ -168,9 +161,10 @@ public:
                 return io_failure("Failed to back up original mod '" + item.id + "': " + error);
             if (item.existed_before.value_or(false) && !rename_step(item, item.dst_dir, item.backup_dir, error))
                 return io_failure("Failed to back up destination '" + item.id + "': " + error);
-            if (!rename_step(item, item.staged_dir, item.dst_dir, error))
+            if (operation != "delete" && !rename_step(item, item.staged_dir, item.dst_dir, error))
                 return io_failure("Failed to activate mod '" + item.id + "': " + error);
         }
+        if (!unchanged(false)) return io_failure("Package changed during swap");
         return save_journal(config, "committed");
     }
 
@@ -180,10 +174,10 @@ public:
         const auto doc = data::load_versioned_document(
             dir_ / "tx_journal.dat",
             "mod_install_tx",
-            2,
+            3,
             [&](uint32_t from_version, core::json::JsonVal& payload) -> bool {
-                if (from_version != 1 || !payload.is_obj()) return false;
-                legacy_schema_v1 = true;
+                if ((from_version != 1 && from_version != 2) || !payload.is_obj()) return false;
+                legacy_schema_v1 = from_version == 1;
                 return true;
             },
             /*persist_migrated=*/false);
@@ -200,9 +194,21 @@ public:
         }
         if (!doc.ok() || !doc.payload.is_obj()) return io_failure("Unreadable install journal: " + doc.error);
 
-        const auto state = string_field(doc.payload, "state");
-        if (state != "swapping" && state != "committed") return io_failure("Unknown install journal state");
-        committed = state == "committed";
+        phase = string_field(doc.payload, "state");
+        if (phase != "swapping" && phase != "committed" && phase != "configured" &&
+            phase != "restart" && phase != "applied" && phase != "failed" &&
+            phase != "unconfirmed" && phase != "deferred") return io_failure("Unknown install journal state");
+        if (!doc.migrated) {
+            key = string_field(doc.payload, "key");
+            operation = string_field(doc.payload, "operation");
+            source = string_field(doc.payload, "source");
+            package = string_field(doc.payload, "package");
+            signature = string_field(doc.payload, "signature");
+            detail = string_field(doc.payload, "detail");
+            if (const auto* keep = doc.payload.find("preserve_disabled")) preserve_disabled = keep->as_bool();
+            if (key.empty() || (operation != "install" && operation != "delete" && operation != "sync"))
+                return io_failure("Invalid transaction header");
+        } else if (phase != "committed" && phase != "swapping") return io_failure("Invalid legacy phase");
         group_created = core::path_from_utf8(string_field(doc.payload, "created_group_dir"));
         if (!group_created.empty() && !live_path(group_created)) return io_failure("Invalid install group path");
         const auto* entries = doc.payload.find("entries");
@@ -212,6 +218,13 @@ public:
         for (const auto& entry : *entries->as_arr()) {
             InstallBatchItem item;
             item.id = string_field(entry, "mod_id");
+            if (is_reserved_system_mod_id(item.id) || item.id.find_first_of("/\\:") != item.id.npos ||
+                item.id.starts_with('.') || std::ranges::find(items, item.id, &InstallBatchItem::id) != items.end())
+                return io_failure("Invalid or protected transaction member");
+            item.revision = string_field(entry, "revision");
+            item.previous = string_field(entry, "previous");
+            item.version = string_field(entry, "version");
+            if (!doc.migrated && item.revision.size() != 64) return io_failure("Invalid package revision");
             item.dst_dir = core::path_from_utf8(string_field(entry, "dst_dir"));
             item.staged_dir = core::path_from_utf8(string_field(entry, "staged_dir"));
             if (legacy_schema_v1) {
@@ -256,6 +269,7 @@ public:
         if (ec) return io_failure("Failed to retire install transaction: " + ec.message());
         // A crash during deletion can leave no journal, but this name records that cleanup is safe.
         fs::remove_all(retired, ec);
+        if (ec) return io_failure("Package cleanup deferred: " + ec.message());
         return PersistenceResult::success({});
     }
 
@@ -267,7 +281,7 @@ public:
 
     std::vector<InstallBatchItem> items;
     fs::path group_created;
-    bool committed = false;
+
 
 private:
     static std::string string_field(const core::json::JsonVal& object, const char* key) {
@@ -291,7 +305,7 @@ private:
             return contained_path(path, canonical_tx) &&
                    paths_refer_to_same_dir(path, dir_ / kind / item.id);
         };
-        return !item.id.empty() && core::path_to_utf8(item.dst_dir.filename()) == item.id &&
+        return !item.id.empty() && (operation == "delete" || core::path_to_utf8(item.dst_dir.filename()) == item.id) &&
                live_path(item.dst_dir) && valid_slot(item.staged_dir, "new") &&
                valid_slot(item.backup_dir, "bak_dst") &&
                (item.orig_dir.empty() || (live_path(item.orig_dir) &&
@@ -359,7 +373,8 @@ private:
         return restore_backup(item.backup_orig_dir, item.orig_dir, error);
     }
 
-    PersistenceResult save_journal(const HotReloadConfig& config, std::string_view state) const {
+public:
+    PersistenceResult save_journal(const HotReloadConfig& config, std::string_view state) {
         if (config.allow_install_journal_write && !config.allow_install_journal_write(state)) {
             return io_failure("Install transaction journal write rejected (" + std::string(state) + ")");
         }
@@ -368,6 +383,9 @@ private:
         for (const auto& item : items) {
             core::json::JsonObject entry;
             entry.emplace_back("mod_id", core::json::JsonVal{item.id});
+            entry.emplace_back("revision", core::json::JsonVal{item.revision});
+            entry.emplace_back("previous", core::json::JsonVal{item.previous});
+            entry.emplace_back("version", core::json::JsonVal{item.version});
             entry.emplace_back("dst_dir", core::json::JsonVal{core::path_to_generic_utf8(item.dst_dir)});
             const auto& original = item.orig_dir.empty() && item.existed_before.value()
                 ? item.dst_dir : item.orig_dir;
@@ -380,21 +398,64 @@ private:
         }
         core::json::JsonObject root;
         root.emplace_back("state", core::json::JsonVal{std::string(state)});
+        root.emplace_back("preserve_disabled", core::json::JsonVal{preserve_disabled});
+        root.emplace_back("operation", core::json::JsonVal{operation});
+        root.emplace_back("key", core::json::JsonVal{key});
+        root.emplace_back("source", core::json::JsonVal{source});
+        root.emplace_back("package", core::json::JsonVal{package});
+        root.emplace_back("signature", core::json::JsonVal{signature});
+        root.emplace_back("detail", core::json::JsonVal{detail});
         root.emplace_back("created_group_dir", core::json::JsonVal{core::path_to_generic_utf8(group_created)});
         root.emplace_back("entries", core::json::JsonVal{std::move(entries)});
         std::string error;
-        if (!data::save_versioned_document(dir_ / "tx_journal.dat", "mod_install_tx", 2,
+        if (!data::save_versioned_document(dir_ / "tx_journal.dat", "mod_install_tx", 3,
                                            core::json::JsonVal{std::move(root)}, &error)) {
             return io_failure("Failed to write install transaction journal (" + std::string(state) + "): " + error);
         }
+        phase = state;
         return PersistenceResult::success({});
     }
 
+    PersistenceResult finish(const HotReloadConfig& config) const {
+        if (config.allow_install_journal_write && !config.allow_install_journal_write("cleanup"))
+            return io_failure("Package cleanup deferred");
+        // Keep one bounded diagnostic receipt, never use it as runtime authority.
+        if (!key.empty()) {
+            std::string bytes, error;
+            if (!data::read_file_bytes(dir_ / "tx_journal.dat", bytes) ||
+                !data::atomic_write_file(root_ / ".ark_last_install.dat", bytes, &error))
+                return io_failure("Cannot retain package result: " + error);
+        }
+        // Keep the first previous copy until a confirmed replacement or explicit uninstall.
+        const auto rollback = root_ / ".ark_rollback";
+        std::error_code ec;
+        bool exists = false;
+        std::string error;
+        if (!directory_present(rollback, exists, error)) return io_failure(error);
+        for (const auto& item : items) {
+            const auto saved = rollback / item.id;
+            if (phase == "failed" || phase == "unconfirmed") {
+                const auto& old = item.orig_dir.empty() ? item.backup_dir : item.backup_orig_dir;
+                if (!item.previous.empty() && !fs::exists(saved, ec) && !ec) {
+                    fs::create_directories(rollback, ec);
+                    if (!ec) fs::rename(old, saved, ec);
+                }
+            } else if (exists && (phase == "applied" || operation == "delete")) {
+                fs::remove_all(saved, ec);
+            }
+            if (ec) return io_failure("Package rollback copy: " + ec.message());
+        }
+        prune_previous_group_dirs();
+        if (operation == "delete") prune_empty_ancestors(items.front().dst_dir.parent_path(), root_);
+        return cleanup();
+    }
+
+private:
     fs::path root_;
     fs::path dir_;
 };
 
-} // namespace
+} // namespace hot_reload_detail
 
 bool HotReloadManager::recover_interrupted_installs_gated() {
     if (restore_recovery_pending_) return false;
@@ -421,6 +482,8 @@ bool HotReloadManager::recover_interrupted_installs_gated() {
             tx_dirs.push_back(entry.path());
         } else if (name.starts_with(".ark_install_gc_")) {
             fs::remove_all(entry.path(), entry_ec);
+            if (entry_ec && b_.logger) b_.logger->log(ARK_LOG_WARN, "HotReload",
+                "Package cleanup deferred: " + entry_ec.message());
         }
     }
     if (ec) return false;
@@ -432,21 +495,52 @@ bool HotReloadManager::recover_interrupted_installs_gated() {
         InstallTransaction transaction(root_canon);
         auto recovered = transaction.load(dir);
         if (recovered.ok()) {
-            if (transaction.committed) {
-                std::vector<std::string> ids;
-                for (const auto& item : transaction.items) ids.push_back(item.id);
-                recovered = enable_installed_mods(ids);
-                if (recovered.ok()) {
-                    transaction.prune_previous_group_dirs();
-                    recovered = transaction.cleanup();
-                }
+            auto& tx = transaction;
+            if (tx.phase.empty() || tx.phase == "swapping") {
+                recovered = tx.rollback();
             } else {
-                recovered = transaction.rollback();
+                if (tx.phase == "deferred") {
+                    if (native_startup_attempted_ || !activations_.empty() || !active_native_mods_.empty())
+                        return false; // Only the next process can publish the prepared revision.
+                    if (!tx.unchanged(true)) { pending_committed_install_ = true; return false; }
+                    recovered = tx.save_journal(b_, "swapping");
+                    if (recovered.ok()) recovered = tx.swap(b_);
+                    if (!recovered.ok()) {
+                        const auto rollback = tx.rollback();
+                        if (!rollback.ok()) recovered = rollback;
+                    } else tx.phase = "committed";
+                }
+                if (recovered.ok() && !tx.unchanged(false)) recovered = io_failure("Committed files changed");
+                if (recovered.ok() && tx.phase == "committed") {
+                    recovered = save_install_state(tx);
+                    if (recovered.ok() && !tx.key.empty()) {
+                        tx.detail = "Configuration recovered. Re-evaluate on startup";
+                        recovered = tx.save_journal(b_, "restart");
+                    }
+                } else if (recovered.ok() && tx.phase == "configured") {
+                    tx.detail = "Activation unconfirmed after interruption. No automatic retry";
+                    recovered = tx.save_journal(b_, "unconfirmed");
+                }
+                if (recovered.ok() && tx.phase == "unconfirmed" && tx.operation != "delete") {
+                    std::lock_guard lock(mutex_);
+                    for (const auto& item : tx.items)
+                        recovery_notes_[item.id] = "Activation unconfirmed. Inspect and enable explicitly";
+                    recovered = save_toggle_overrides_locked();
+                }
+                if (recovered.ok()) {
+                    for (const auto& item : tx.items) {
+                        if (active_native_mods_.contains(item.id) || activations_.contains(item.id)) {
+                            recovered = io_failure("Old package held until restart");
+                            break;
+                        }
+                    }
+                    if (recovered.ok()) recovered = tx.finish(b_);
+                }
             }
         }
         if (!recovered.ok()) {
             all_recovered = false;
-            pending_committed_install_ |= transaction.committed;
+            pending_committed_install_ = true;
             if (b_.logger) {
                 b_.logger->log(ARK_LOG_ERROR, "HotReload",
                     "Install transaction " + core::path_to_utf8(dir.filename()) + " pending: " + recovered.error().context);
@@ -458,6 +552,10 @@ bool HotReloadManager::recover_interrupted_installs_gated() {
 
 
 void HotReloadManager::load_toggle_overrides_locked() {
+    state_unreadable_ = false;
+    install_sources_.clear();
+    recovery_notes_.clear();
+    configured_transaction_.clear();
     toggle_overrides_.clear();
     granted_consents_.clear();
     allow_unbundled_native_extensions_ = false;
@@ -467,6 +565,16 @@ void HotReloadManager::load_toggle_overrides_locked() {
     const auto doc = data::load_versioned_document(
         state_path, "mods_state", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
+        if (const auto* tx = doc.payload.find("transaction"); tx && tx->is_str())
+            configured_transaction_ = tx->as_str();
+        if (const auto* notes = doc.payload.find("unconfirmed"); notes && notes->is_obj()) {
+            for (const auto& [id, note] : *notes->as_obj())
+                if (note.is_str()) recovery_notes_[id] = note.as_str();
+        }
+        if (const auto* sources = doc.payload.find("sources"); sources && sources->is_obj()) {
+            for (const auto& [id, source] : *sources->as_obj())
+                if (source.is_str()) install_sources_[id] = source.as_str();
+        }
         if (const auto* toggles = doc.payload.find("enabled"); toggles && toggles->is_obj()) {
             for (const auto& [id, v] : *toggles->as_obj()) {
                 if (v.is_bool()) toggle_overrides_[id] = v.as_bool();
@@ -487,7 +595,10 @@ void HotReloadManager::load_toggle_overrides_locked() {
         }
         return;
     }
-    if (doc.status != data::DocumentLoadStatus::LegacyFormat) return;
+    if (doc.status != data::DocumentLoadStatus::LegacyFormat) {
+        state_unreadable_ = doc.status != data::DocumentLoadStatus::NotFound;
+        return;
+    }
 
     // Seamless fallback for pre- legacy `mods_state.dat` line format
     std::ifstream ifs(state_path);
@@ -516,10 +627,22 @@ void HotReloadManager::load_toggle_overrides_locked() {
 }
 
 PersistenceResult HotReloadManager::save_toggle_overrides_locked() const {
+    return write_preferences(toggle_overrides_, granted_consents_, install_sources_,
+                             configured_transaction_, allow_unbundled_native_extensions_, recovery_notes_);
+}
+
+PersistenceResult HotReloadManager::write_preferences(const std::unordered_map<std::string, bool>& toggles,
+    const std::unordered_map<std::string, uint32_t>& consents,
+    const std::unordered_map<std::string, std::string>& origins, const std::string& key, bool native,
+    const std::unordered_map<std::string, std::string>& notes) const {
     if (restore_recovery_pending_) return io_failure("Backup recovery pending");
     if (b_.state_file_path.empty()) return PersistenceResult::success({});
+    const auto path = core::path_from_utf8(b_.state_file_path);
+    std::string reason;
+    if (!data::prepare_document_update(path, "mods_state", 1, &reason))
+        return io_failure("Failed to save mod state: " + reason);
     std::vector<std::pair<std::string, bool>> sorted_toggles(
-        toggle_overrides_.begin(), toggle_overrides_.end());
+        toggles.begin(), toggles.end());
     std::sort(sorted_toggles.begin(), sorted_toggles.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     core::json::JsonObject enabled_obj;
@@ -529,7 +652,7 @@ PersistenceResult HotReloadManager::save_toggle_overrides_locked() const {
     }
 
     std::vector<std::pair<std::string, uint32_t>> sorted_consents(
-        granted_consents_.begin(), granted_consents_.end());
+        consents.begin(), consents.end());
     std::sort(sorted_consents.begin(), sorted_consents.end(),
               [](const auto& a, const auto& b) { return a.first < b.first; });
     core::json::JsonObject consents_obj;
@@ -538,10 +661,17 @@ PersistenceResult HotReloadManager::save_toggle_overrides_locked() const {
     }
 
     core::json::JsonObject root;
+    core::json::JsonObject sources;
+    for (const auto& [id, source] : origins) sources.emplace_back(id, core::json::JsonVal{source});
+    core::json::JsonObject unresolved;
+    for (const auto& [id, message] : notes) unresolved.emplace_back(id, core::json::JsonVal{message});
+    root.emplace_back("unconfirmed", core::json::JsonVal{std::move(unresolved)});
+    root.emplace_back("sources", core::json::JsonVal{std::move(sources)});
+    root.emplace_back("transaction", core::json::JsonVal{key});
     root.emplace_back("enabled", core::json::JsonVal{std::move(enabled_obj)});
     root.emplace_back("consents", core::json::JsonVal{std::move(consents_obj)});
     root.emplace_back("allow_unbundled_native_extensions",
-                      core::json::JsonVal{allow_unbundled_native_extensions_});
+                      core::json::JsonVal{native});
     std::string error;
     if (!data::save_versioned_document(
             core::path_from_utf8(b_.state_file_path), "mods_state", /*schema_version=*/1,
@@ -559,30 +689,267 @@ bool HotReloadManager::report_state_write_error_locked(
     return false;
 }
 
-PersistenceResult HotReloadManager::enable_installed_mods(const std::vector<std::string>& ids) {
+PersistenceResult HotReloadManager::save_install_state(const InstallTransaction& tx) {
+    if (!tx.key.empty() && configured_transaction_ == tx.key) return PersistenceResult::success({});
+    const auto priv = core::path_from_utf8(b_.private_files_dir.empty() ? effective_base_files_dir() : b_.private_files_dir);
+    for (const auto& item : tx.items) {
+        if (priv.empty()) continue;
+        if (!tx.package.empty()) {
+            std::string error;
+            if (!data::PrivateNativeDclStore::record_attestation(priv, item.id, tx.package, tx.signature, &error))
+                return io_failure("Native attestation failed: " + error);
+        } else {
+            data::PrivateNativeDclStore::clear_attestation(priv, item.id);
+            if (data::PrivateNativeDclStore::has_attestation(priv, item.id))
+                return io_failure("Cannot retire stale native attestation");
+        }
+    }
+    // The lifecycle gate serializes preference writers. Readers keep the
+    // previous snapshot until the atomic document has reached disk.
+    auto toggles = toggle_overrides_;
+    auto consents = granted_consents_;
+    auto sources = install_sources_;
+    auto notes = recovery_notes_;
+    for (const auto& item : tx.items) {
+        if (tx.operation != "sync") {
+            if (!tx.key.empty()) consents.erase(item.id);
+            if (tx.operation == "delete") toggles.erase(item.id);
+            else if (!tx.preserve_disabled || !toggles.contains(item.id)) toggles[item.id] = true;
+        }
+        if (tx.operation != "sync") notes.erase(item.id);
+        if (tx.operation == "delete") sources.erase(item.id);
+        else sources[item.id] = tx.source;
+    }
+    const auto saved = write_preferences(toggles, consents, sources, tx.key, allow_unbundled_native_extensions_, notes);
     {
         std::lock_guard lock(mutex_);
-        auto previous = toggle_overrides_;
-        for (const auto& id : ids) toggle_overrides_[id] = true;
-        auto saved = save_toggle_overrides_locked();
         if (!saved.ok()) {
-            toggle_overrides_ = std::move(previous);
-            for (const auto& id : ids) {
-                report_state_write_error_locked(id, saved.error().context, nullptr);
-            }
+            for (const auto& item : tx.items) state_write_errors_[item.id] = saved.error().context;
             return saved;
         }
-        for (const auto& id : ids) state_write_errors_.erase(id);
+        toggle_overrides_.swap(toggles);
+        granted_consents_.swap(consents);
+        install_sources_.swap(sources);
+        recovery_notes_.swap(notes);
+        configured_transaction_ = tx.key;
+        for (const auto& item : tx.items) {
+            state_write_errors_.erase(item.id);
+        }
     }
-    if (b_.crash_guard) {
-        for (const auto& id : ids) (void)b_.crash_guard->clear_quarantine(id);
-    }
+    if (b_.crash_guard && tx.operation != "sync")
+        for (const auto& item : tx.items) (void)b_.crash_guard->clear_quarantine(item.id);
     return PersistenceResult::success({});
 }
 
+bool HotReloadManager::can_replace_files(const std::vector<std::string>& ids) const {
+    if (b_.scripts_drained && !b_.scripts_drained()) return false;
+    for (const auto& id : ids) {
+        if (active_native_mods_.contains(id)) return false;
+        if (auto it = activations_.find(id); it != activations_.end()) {
+            const auto& a = it->second;
+            if ((a.package && !a.package->drained()) || (a.lua && !a.lua->drained()) ||
+                (a.wasm && !a.wasm->drained()) || a.native) return false;
+        }
+    }
+    return true;
+}
+
+SingleReloadResult HotReloadManager::commit_package_change(InstallTransaction& tx, const AsyncRequest& request) {
+    SingleReloadResult result;
+    result.stage = "preflight";
+    const auto reject = [&](std::string reason) {
+        result.error = std::move(reason);
+        const auto cleanup = tx.cleanup();
+        if (!cleanup.ok()) result.error += ". " + cleanup.error().context;
+        return result;
+    };
+    std::vector<std::string> ids;
+    if (state_unreadable_) return reject("Cannot replace packages with unreadable mod preferences");
+    auto disk = scan_users();
+    for (auto& item : tx.items) {
+        ids.push_back(item.id);
+        const auto old = std::ranges::find(disk, item.id, &core::ModManifest::id);
+        if (old != disk.end()) {
+            item.previous = old->source_sha256;
+            const auto& previous = item.orig_dir.empty() ? item.dst_dir : item.orig_dir;
+            if (!paths_refer_to_same_dir(core::path_from_utf8(old->mod_directory), previous))
+                return reject("Installation path changed: " + item.id);
+            disk.erase(old);
+        } else if (item.existed_before.value_or(false) || !item.orig_dir.empty()) {
+            return reject("Refused to overwrite unknown directory: " + item.id);
+        }
+        if (tx.operation == "delete") {
+            item.revision = item.previous;
+            continue;
+        }
+        std::string raw, error;
+        if (!data::read_file_bytes(item.staged_dir / "mod.json", raw)) return reject("Cannot read staged manifest");
+        auto staged = ModScanner::parse_manifest_json(raw, core::path_to_generic_utf8(item.dst_dir), &error);
+        if (!staged || staged->manifest.id != item.id) return reject("Staged manifest changed: " + error);
+        const auto& manifest = staged->manifest;
+        const auto entry_present = [&](const fs::path& entry) {
+            std::error_code ec;
+            return !entry.empty() && contained_path(item.staged_dir / entry, item.staged_dir) &&
+                   fs::is_regular_file(item.staged_dir / entry, ec);
+        };
+        if (manifest.has_lua_entry() &&
+            !entry_present(core::path_from_utf8(manifest.entry_script).lexically_relative(item.dst_dir)))
+            return reject("Missing staged Lua entry: " + item.id);
+        if (!manifest.wasm_entry.empty() && !entry_present(core::path_from_utf8(manifest.wasm_entry)))
+            return reject("Missing staged WebAssembly entry: " + item.id);
+        item.revision = staged->manifest.source_sha256;
+        item.version = staged->manifest.version.to_string();
+        disk.push_back(std::move(staged->manifest));
+    }
+    // LifecycleGate excludes concurrent writers. The worker owns staging and
+    // durable writes. Only Main/GL may inspect providers or enter user code.
+    const auto on_main = [&](auto fn) {
+        if (!request) { fn(); return true; }
+        return b_.main_thread->post_and_wait([&](std::string*) {
+            fn();
+            return true;
+        }, std::chrono::seconds(10), {}, &result.error);
+    };
+    ChangePlan change;
+    bool borrowed = false, replacing_live = false;
+    if (!on_main([&] {
+        change = prepare_change(ids, std::move(disk), false, tx.operation == "install", false, tx.operation == "delete");
+        borrowed = !can_replace_files(change.reload.stop);
+        replacing_live = std::ranges::any_of(ids, [&](const auto& id) { return activations_.contains(id); });
+    })) return reject(result.error);
+    auto& plan = change.reload;
+    if (!plan.error.empty()) return reject(plan.error);
+    if (tx.operation == "delete" && plan.requires_restart) return reject("Disable native dependents and restart first");
+    const bool deferred = plan.requires_restart && (replacing_live || !plan.stop.empty());
+    if (!deferred && borrowed) return reject("Package in use. Retry after callbacks drain");
+    // Other consumers in the closure are not part of the directory swap.
+    // Recheck those inputs without a second directory traversal or solve.
+    const auto consumers_unchanged = [&] {
+        for (const auto& mod : plan.activation.ordered_mods) {
+            if (std::ranges::find(ids, mod.id) != ids.end()) continue;
+            const auto file = core::path_from_utf8(mod.mod_directory) / "mod.json";
+            if (core::crypto::sha256_file(core::path_to_generic_utf8(file)) != mod.source_sha256) return false;
+        }
+        return true;
+    };
+    if (stopping_ || !tx.unchanged(true) || (deferred && !consumers_unchanged()))
+        return reject("Package changed or host stopping");
+    if (request && request.phase() != RequestPhase::Committed && !request.commit())
+        return reject("Import cancelled before commit");
+    if (deferred) {
+        tx.preserve_disabled = true;
+        const auto journal = tx.save_journal(b_, "deferred");
+        if (!journal.ok()) return reject(journal.error().context);
+        result.files_committed = result.requires_restart = true;
+        result.stage = "restart";
+        std::lock_guard lock(mutex_);
+        for (const auto& item : tx.items) {
+            auto st = std::ranges::find(mods_, item.id, &ModRuntimeState::id);
+            if (st == mods_.end()) {
+                auto candidate = std::ranges::find(change.states, item.id, &ModRuntimeState::id);
+                mods_.push_back(std::move(*candidate));
+                st = std::prev(mods_.end());
+                st->version = item.version;
+            }
+            st->source = tx.source;
+            st->installed_version = item.version;
+            st->staged = st->requires_restart = true;
+            st->blocked_stage = "restart";
+            st->last_error = "Update staged. Restart to replace the resident package";
+        }
+        return result;
+    }
+    result.stage = "swap";
+    const auto journal = tx.save_journal(b_, "swapping");
+    if (!journal.ok()) return reject(journal.error().context);
+    auto step = consumers_unchanged() ? tx.swap(b_) : io_failure("Dependent changed before swap");
+    if (!step.ok()) {
+        result.error = step.error().context;
+        const auto restored = tx.rollback();
+        if (!restored.ok()) {
+            pending_committed_install_ = true;
+            result.error += ". Recovery pending: " + restored.error().context;
+        }
+        return result;
+    }
+    pending_committed_install_ = true;
+    result.files_committed = true;
+    result.stage = "configuration";
+    step = save_install_state(tx);
+    result.configuration_saved = step.ok();
+    if (step.ok()) step = tx.save_journal(b_, "configured");
+    if (!step.ok()) {
+        result.error = "Files committed. " + step.error().context;
+        result.requires_restart = true;
+        std::lock_guard lock(mutex_);
+        for (const auto& item : tx.items) {
+            auto st = std::ranges::find(mods_, item.id, &ModRuntimeState::id);
+            if (st == mods_.end()) {
+                mods_.emplace_back();
+                st = std::prev(mods_.end());
+                st->id = st->name = item.id;
+                st->enabled = false;
+            }
+            st->installed_version = item.version;
+            st->mod_dir = core::path_to_generic_utf8(item.dst_dir);
+            st->blocked_stage = "configuration";
+            st->last_error = result.error;
+            st->requires_restart = true;
+        }
+        return result;
+    }
+    change.committed = true;
+    if (!tx.unchanged(false) || !consumers_unchanged()) {
+        result.error = "Files changed after configuration. Activation unconfirmed";
+        result.unconfirmed = true;
+    } else if (!on_main([&] { result = apply_change(change); })) {
+        result.unconfirmed = true;
+        if (result.error.empty()) result.error = "No Main/GL confirmation";
+    }
+    result.files_committed = result.configuration_saved = true;
+    tx.detail = result.error;
+    const auto phase = result.unconfirmed ? "unconfirmed" : !result.error.empty() ? "failed" :
+                       result.requires_restart ? "restart" : "applied";
+    step = tx.save_journal(b_, phase);
+    const bool recorded = step.ok();
+    if (step.ok() && !pending_ && !result.unconfirmed) step = tx.finish(b_);
+    if (!step.ok() || result.unconfirmed) {
+        result.ok = false;
+        result.unconfirmed |= !recorded;
+        result.requires_restart = true;
+        result.stage = result.unconfirmed ? "unconfirmed" : "cleanup";
+        if (!step.ok()) {
+            if (!result.error.empty()) result.error += ". ";
+            result.error += "Files and configuration committed. " + step.error().context;
+        }
+        std::lock_guard lock(mutex_);
+        for (auto& st : mods_) {
+            const auto item = std::ranges::find(tx.items, st.id, &InstallBatchItem::id);
+            if (item == tx.items.end()) continue;
+            st.installed_version = item->version;
+            st.last_error = result.error;
+            st.blocked_stage = result.stage;
+            st.requires_restart = true;
+        }
+    }
+    pending_committed_install_ = !step.ok() || pending_ || result.unconfirmed;
+    return result;
+}
 
 SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, const core::json::JsonArray& changes) {
     SingleReloadResult result;
+    LifecycleGate gate(*this, LifecycleOp::Install, &result.error);
+    if (!gate) {
+        result.effective_sandbox = effective_sandbox_mode();
+        return result;
+    }
+    return sync_gated(mod_id, changes, {});
+}
+
+SingleReloadResult HotReloadManager::sync_gated(std::string_view mod_id, const core::json::JsonArray& changes,
+                                                const AsyncRequest& request) {
+    SingleReloadResult result;
+    result.stage = "staging";
     if (changes.empty() || changes.size() > 512 || in_safe_mode() || b_.mods_root_dir.empty()) {
         result.error = "Invalid file count or Mod sync unavailable";
         return result;
@@ -609,11 +976,6 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
                ext == ".html" || ext == ".htm" || ext == ".css" || ext == ".js" ||
                ext == ".mjs" || ext == ".json" || ext == ".svg";
     };
-    LifecycleGate gate(*this, LifecycleOp::Install, &result.error);
-    if (!gate) {
-        result.effective_sandbox = effective_sandbox_mode();
-        return result;
-    }
     if (!recover_interrupted_installs_gated()) {
         result.error = "A previous installation needs recovery before Mod sync";
         return result;
@@ -651,6 +1013,8 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
         return result;
     }
     InstallTransaction transaction(root);
+    transaction.operation = "sync";
+    transaction.source = "developer";
     InstallBatchItem item;
     item.id = mod_id;
     item.src_dir = target;
@@ -716,73 +1080,17 @@ SingleReloadResult HotReloadManager::sync_dev_files(std::string_view mod_id, con
         result.error = staged.error().context;
         return result;
     }
-    const auto swapped = transaction.swap(b_);
-    if (!swapped.ok()) {
-        const auto restored = transaction.rollback();
-        result.error = restored.ok() ? swapped.error().context : restored.error().context;
-        return result;
-    }
-    (void)transaction.cleanup();
-    result = reload_mod_impl(mod_id, nullptr);
-    result.files_committed = true;
-    return result;
+    return commit_package_change(transaction, request);
 }
 
-
-bool HotReloadManager::import_mod(std::string_view source_dir, std::string* out_error) {
-    if (source_dir.empty() || b_.mods_root_dir.empty()) {
-        if (out_error) *out_error = "Invalid import source or mods directory";
-        return false;
-    }
-
-    const fs::path src = core::path_from_utf8(source_dir);
-    std::error_code ec;
-    if (!fs::is_directory(src, ec)) {
-        if (out_error) *out_error = "Import path is not a directory";
-        return false;
-    }
-
-    const fs::path manifest_path = src / "mod.json";
-    if (!fs::is_regular_file(manifest_path, ec)) {
-        if (out_error) *out_error = "Missing mod.json in import directory";
-        return false;
-    }
-
-    std::ifstream ifs(manifest_path, std::ios::binary);
-    std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-    std::string parse_err;
-    auto parsed = ModScanner::parse_manifest_json(json, core::path_to_generic_utf8(src), &parse_err);
-    if (!parsed) {
-        if (out_error) *out_error = "Invalid mod.json: " + parse_err;
-        return false;
-    }
-    const std::string& mod_id = parsed->manifest.id;
-    if (!is_safe_mod_folder_name(mod_id)) {
-        if (out_error) *out_error = "Unsafe mod id for installation: " + mod_id;
-        return false;
-    }
-
-    std::string error;
-    if (install_mod_batch({InstallSource{mod_id, src}}, {}, error)) {
-        const fs::path priv_dir = b_.private_files_dir.empty()
-                                      ? core::path_from_utf8(effective_base_files_dir())
-                                      : core::path_from_utf8(b_.private_files_dir);
-        if (!priv_dir.empty()) {
-            data::PrivateNativeDclStore::clear_attestation(priv_dir, mod_id);
-        }
-        return true;
-    }
-    if (out_error) *out_error = std::move(error);
-    return false;
-}
-
-bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sources,
-                                         std::string_view group, std::string& error) {
-    LifecycleGate gate(*this, LifecycleOp::Install, &error);
-    if (!gate) return false;
+SingleReloadResult HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sources,
+    std::string_view group, std::string source_type, const AsyncRequest& request, std::string package, std::string signature) {
+    SingleReloadResult result;
+    result.stage = "staging";
+    auto& error = result.error;
     if (!recover_interrupted_installs_gated()) {
         error = "A previous installation needs recovery before another import";
-        return false;
+        return result;
     }
 
     std::error_code ec;
@@ -790,19 +1098,26 @@ bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sourc
     fs::create_directories(mods_root_fs, ec);
     if (ec) {
         error = "Failed to create mods directory: " + ec.message();
-        return false;
+        return result;
     }
     const auto root = fs::weakly_canonical(mods_root_fs, ec);
     if (ec) {
         error = "Failed to resolve mods directory: " + ec.message();
-        return false;
+        return result;
     }
     const auto install_base = group.empty() ? root : root / core::path_from_utf8(group);
 
     InstallTransaction transaction(root);
+    transaction.source = std::move(source_type);
+    transaction.package = std::move(package);
+    transaction.signature = std::move(signature);
     if (!group.empty()) {
+        if (is_reserved_system_mod_id(group) || fs::exists(install_base / "mod.json", ec)) {
+            error = "Cannot install inside a package or protected folder";
+            return result;
+        }
         bool group_exists = false;
-        if (!directory_present(install_base, group_exists, error)) return false;
+        if (!directory_present(install_base, group_exists, error)) return result;
         if (!group_exists) transaction.group_created = install_base;
     }
 
@@ -813,11 +1128,11 @@ bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sourc
                 [&](const auto& candidate) { return candidate.id == source.id; });
             if (is_reserved_system_mod_id(source.id) || (mod != mods_.end() && mod->protected_mod)) {
                 error = "Cannot overwrite protected system mod: " + source.id;
-                return false;
+                return result;
             }
-            if (active_native_mods_.contains(source.id)) {
+            if (active_native_mods_.contains(source.id) && (mod == mods_.end() || !mod->loaded)) {
                 error = "Disable the running native mod and restart before replacing: " + source.id;
-                return false;
+                return result;
             }
 
             InstallBatchItem item;
@@ -826,18 +1141,18 @@ bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sourc
             item.dst_dir = install_base / source.id;
             if (paths_refer_to_same_dir(item.src_dir, item.dst_dir)) {
                 error = "Import source is already the active installation directory";
-                return false;
+                return result;
             }
             if (mod != mods_.end() && !mod->mod_dir.empty() &&
                 !paths_refer_to_same_dir(core::path_from_utf8(mod->mod_dir), item.dst_dir)) {
                 const auto previous = fs::weakly_canonical(core::path_from_utf8(mod->mod_dir), ec);
                 if (ec) {
                     error = "Failed to resolve previous installation of '" + source.id + "': " + ec.message();
-                    return false;
+                    return result;
                 }
                 bool previous_exists = false;
                 if (is_strictly_inside_root(previous, root)) {
-                    if (!directory_present(previous, previous_exists, error)) return false;
+                    if (!directory_present(previous, previous_exists, error)) return result;
                     if (previous_exists) item.orig_dir = previous;
                 }
             }
@@ -847,281 +1162,10 @@ bool HotReloadManager::install_mod_batch(const std::vector<InstallSource>& sourc
 
     const auto staged = transaction.stage(b_);
     if (!staged.ok()) {
-        error = staged.error().context;
-        return false;
-    }
-
-    // Lua can initiate imports. Do not call it while holding install_mutex_.
-    // A failed swap leaves the live VMs untouched. A successful one uses the
-    // normal dependency-ordered teardown in reload_all_mods, exactly once.
-    auto installed = transaction.swap(b_);
-    if (!installed.ok()) {
-        error = installed.error().context;
-        const auto restored = transaction.rollback();
-        if (!restored.ok()) error += "; recovery pending: " + restored.error().context;
-        return false;
-    }
-
-    std::vector<std::string> ids;
-    ids.reserve(transaction.items.size());
-    for (const auto& item : transaction.items) ids.push_back(item.id);
-    pending_committed_install_ = true;
-    installed = enable_installed_mods(ids);
-    if (installed.ok()) {
-        transaction.prune_previous_group_dirs();
-        installed = transaction.cleanup();
-        pending_committed_install_ = !installed.ok();
-    }
-    if (!installed.ok()) error = installed.error().context;
-    (void)reload_after_mutation();
-    return installed.ok();
-}
-
-ArchiveImportResult HotReloadManager::import_mod_archive(std::string_view zip_path,
-                                                         std::string_view display_name) {
-    ArchiveImportResult result{};
-    if (zip_path.empty() || b_.mods_root_dir.empty()) {
-        result.error = "Invalid archive path or mods directory";
+        result.error = staged.error().context;
         return result;
     }
-
-    std::error_code ec;
-    const fs::path src_zip = core::path_from_utf8(zip_path);
-    if (!fs::is_regular_file(src_zip, ec)) {
-        result.error = "Archive file does not exist";
-        return result;
-    }
-
-    const fs::path stage_parent = !b_.import_dir.empty() ? core::path_from_utf8(b_.import_dir)
-                                                         : core::path_from_utf8(b_.mods_root_dir);
-    fs::create_directories(stage_parent, ec);
-    const uint64_t seq = next_archive_stage_seq();
-    const fs::path stage_root = stage_parent / (".ark_zip_stage_" + std::to_string(seq));
-    ScopedDirCleanup cleanup{stage_root};
-
-    const fs::path outer_dir = stage_root / "outer";
-    bool verified_native_amod = false;
-    std::string attested_mod_id;
-    std::string attested_pkg_json;
-    std::string attested_sig_json;
-    if (data::AmodPackageVerifier::has_amod_extension(src_zip)) {
-        std::vector<AmodTrustedPublisher> pubs_copy;
-        {
-            std::lock_guard lock(mutex_);
-            pubs_copy = trusted_publishers_;
-        }
-        const auto store = build_trust_store(pubs_copy, effective_base_files_dir(), result.error);
-        if (!store) return result;
-        data::AmodVerifyOptions vopts;
-        vopts.loader_api_version = b_.loader_api_version;
-        vopts.require_trusted_signature = b_.require_trusted_amod_signatures;
-        vopts.extract_payload = true;
-        const auto vres = data::AmodPackageVerifier::verify_package(src_zip, outer_dir, &*store, vopts);
-        if (!vres.ok) {
-            result.error = vres.error.empty() ? "Signed .amod verification failed" : vres.error;
-            return result;
-        }
-        // Automatically route signed `package_type: "profile"` .amod packages into profiles_dir.
-        if (vres.metadata.package_type == data::AmodPackageType::Profile) {
-            const auto pres = install_profile_package(zip_path);
-            if (!pres.ok) {
-                result.error = pres.error;
-                return result;
-            }
-            result.imported_count = 1;
-            result.requires_restart = true;
-            result.installed_profile_id = pres.profile_id;
-            result.installed_profile_path = pres.installed_path;
-            result.imported_ids.push_back(pres.profile_id);
-            return result;
-        }
-        if (vres.contains_native_binary && vres.signed_by_trusted_key) {
-            verified_native_amod = true;
-            attested_mod_id = vres.metadata.id;
-            attested_pkg_json = vres.raw_package_json;
-            attested_sig_json = vres.raw_signature_json;
-        }
-    } else {
-        const auto outer_res = SecureZipExtractor::extract(core::path_to_utf8(src_zip), core::path_to_utf8(outer_dir));
-        if (!outer_res.ok) {
-            result.error = outer_res.error.empty() ? "Failed to extract ZIP archive" : outer_res.error;
-            return result;
-        }
-    }
-
-    std::vector<InstallSource> discovered;
-    std::unordered_set<std::string> seen_ids;
-    size_t nested_zip_count = 0;
-    size_t nested_extract_seq = 0;
-    std::string first_err;
-
-    auto register_mod_dir = [&](const fs::path& mod_dir) -> bool {
-        const fs::path manifest_path = mod_dir / "mod.json";
-        std::ifstream ifs(manifest_path, std::ios::binary);
-        if (!ifs) {
-            if (first_err.empty()) first_err = "Failed to open mod.json";
-            return false;
-        }
-        std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-        std::string parse_err;
-        auto parsed = ModScanner::parse_manifest_json(json, core::path_to_generic_utf8(mod_dir), &parse_err);
-        if (!parsed) {
-            if (first_err.empty()) first_err = "Invalid mod.json: " + parse_err;
-            return false;
-        }
-        const std::string& mod_id = parsed->manifest.id;
-        if (!is_safe_mod_folder_name(mod_id)) {
-            if (first_err.empty()) first_err = "Unsafe mod id: " + mod_id;
-            return false;
-        }
-        if (seen_ids.insert(mod_id).second) {
-            discovered.push_back(InstallSource{mod_id, mod_dir});
-        }
-        return true;
-    };
-
-    constexpr int kMaxDirDepth = 6;
-    constexpr int kMaxZipDepth = 2;
-
-    auto collect_from_dir = [&](auto&& self, const fs::path& dir, int dir_depth, int zip_depth) -> void {
-        if (dir_depth > kMaxDirDepth) return;
-        std::error_code f_ec;
-        if (fs::is_regular_file(dir / "mod.json", f_ec)) {
-            (void)register_mod_dir(dir);
-            return;
-        }
-
-        std::vector<fs::path> subdirs;
-        std::vector<fs::path> zip_files;
-        std::error_code it_ec;
-        for (const auto& entry : fs::directory_iterator(dir, it_ec)) {
-            std::error_code e_ec;
-            if (entry.is_symlink(e_ec)) continue;
-            const std::string fname = core::path_to_utf8(entry.path().filename());
-            if (fname.empty() || fname[0] == '.' || fname == "__MACOSX") continue;
-            if (entry.is_directory(e_ec)) {
-                subdirs.push_back(entry.path());
-            } else if (entry.is_regular_file(e_ec) && has_zip_extension(entry.path())) {
-                zip_files.push_back(entry.path());
-            }
-        }
-        std::sort(subdirs.begin(), subdirs.end());
-        std::sort(zip_files.begin(), zip_files.end());
-
-        for (const auto& sub : subdirs) {
-            self(self, sub, dir_depth + 1, zip_depth);
-        }
-
-        if (zip_depth < kMaxZipDepth) {
-            for (const auto& zf : zip_files) {
-                ++nested_zip_count;
-                const fs::path inner_dir = stage_root / ("inner_" + std::to_string(++nested_extract_seq));
-                const auto inner_res = SecureZipExtractor::extract(core::path_to_utf8(zf), core::path_to_utf8(inner_dir));
-                if (!inner_res.ok) {
-                    if (first_err.empty()) {
-                        first_err = "Nested ZIP error (" + core::path_to_utf8(zf.filename()) + "): " + inner_res.error;
-                    }
-                    continue;
-                }
-                self(self, inner_dir, 0, zip_depth + 1);
-            }
-        }
-    };
-
-    collect_from_dir(collect_from_dir, outer_dir, 0, 0);
-
-    if (discovered.empty() || !first_err.empty()) {
-        result.error = first_err.empty() ? "No valid mod.json found in ZIP archive" : first_err;
-        return result;
-    }
-
-    // Nested and multi-Mod archives install into a common group directory.
-    std::string group;
-    if (discovered.size() > 1 || nested_zip_count > 0) {
-        const auto requested = core::path_to_utf8(core::path_from_utf8(display_name).stem());
-        group = sanitize_group_folder_name(requested.empty() ? core::path_to_utf8(src_zip.stem()) : requested);
-    }
-    if (!install_mod_batch(discovered, group, result.error)) return result;
-
-    const fs::path priv_dir = b_.private_files_dir.empty()
-                                  ? core::path_from_utf8(effective_base_files_dir())
-                                  : core::path_from_utf8(b_.private_files_dir);
-    if (!priv_dir.empty()) {
-        for (const auto& mod : discovered) {
-            if (verified_native_amod && mod.id == attested_mod_id) {
-                std::string att_err;
-                if (!data::PrivateNativeDclStore::record_attestation(
-                        priv_dir, mod.id, attested_pkg_json, attested_sig_json, &att_err)) {
-                    if (b_.logger) {
-                        b_.logger->log(ARK_LOG_WARN, "HotReload",
-                                       "Failed to record signed native attestation for '" + mod.id + "': " + att_err);
-                    }
-                }
-                result.requires_restart = true;
-            } else {
-                data::PrivateNativeDclStore::clear_attestation(priv_dir, mod.id);
-            }
-        }
-    }
-
-    result.target_subdir = std::move(group);
-    for (const auto& mod : discovered) result.imported_ids.push_back(mod.id);
-    result.imported_count = result.imported_ids.size();
-    if (b_.logger) {
-        b_.logger->log(ARK_LOG_INFO, "HotReload",
-                       "Imported " + std::to_string(result.imported_count) + " mod(s) from archive '" +
-                           core::path_to_utf8(src_zip.filename()) + "'" +
-                           (result.target_subdir.empty() ? " into mods/" : (" into mods/" + result.target_subdir + "/")));
-    }
-    return result;
-}
-
-size_t HotReloadManager::import_pending_mods(std::string* out_error) {
-    if (b_.import_dir.empty()) {
-        if (out_error) *out_error = "Import staging directory not configured";
-        return 0;
-    }
-    std::error_code ec;
-    const fs::path import_dir_fs = core::path_from_utf8(b_.import_dir);
-    fs::create_directories(import_dir_fs, ec);
-    if (!fs::is_directory(import_dir_fs, ec)) return 0;
-
-    size_t imported = 0;
-    std::string last_err;
-    std::vector<fs::path> entries;
-    for (const auto& entry : fs::directory_iterator(import_dir_fs, ec)) {
-        const std::string fname = core::path_to_utf8(entry.path().filename());
-        if (fname.empty() || fname[0] == '.') continue;
-        entries.push_back(entry.path());
-    }
-    std::sort(entries.begin(), entries.end());
-
-    for (const auto& path : entries) {
-        std::error_code e_ec;
-        if (fs::is_directory(path, e_ec)) {
-            std::string err;
-            if (import_mod(core::path_to_generic_utf8(path), &err)) {
-                ++imported;
-                std::error_code rm_ec;
-                fs::remove_all(path, rm_ec);
-            } else if (!err.empty()) {
-                last_err = err;
-            }
-        } else if (fs::is_regular_file(path, e_ec) && has_archive_extension(path)) {
-            const auto res = import_mod_archive(core::path_to_generic_utf8(path));
-            if (res.error.empty() && res.imported_count > 0) {
-                imported += res.imported_count;
-                std::error_code rm_ec;
-                fs::remove(path, rm_ec);
-            } else if (!res.error.empty()) {
-                last_err = res.error;
-            }
-        }
-    }
-    if (imported == 0 && out_error) {
-        *out_error = last_err.empty() ? "No valid mods found in import folder" : last_err;
-    }
-    return imported;
+    return commit_package_change(transaction, request);
 }
 
 bool HotReloadManager::delete_mod(std::string_view mod_id, std::string* out_error) {
@@ -1174,171 +1218,60 @@ bool HotReloadManager::delete_mod(std::string_view mod_id, std::string* out_erro
         return false;
     }
 
-    const fs::path parent_dir = target_canon.parent_path();
-    bool saved_state = true;
-    fs::remove_all(target_canon, ec);
-    if (ec) {
-        if (out_error) *out_error = "Failed to delete mod files: " + ec.message();
+    InstallTransaction tx(root_canon);
+    tx.operation = "delete";
+    InstallBatchItem item;
+    item.id = mod_id;
+    item.dst_dir = target_canon;
+    tx.items.push_back(std::move(item));
+    const auto staged = tx.stage(b_);
+    if (!staged.ok()) {
+        if (out_error) *out_error = staged.error().context;
         return false;
     }
-    prune_empty_ancestors(parent_dir, root_canon);
-
-    {
-        std::lock_guard lock(mutex_);
-        toggle_overrides_.erase(std::string(mod_id));
-        granted_consents_.erase(std::string(mod_id));
-        const auto saved = save_toggle_overrides_locked();
-        if (!saved.ok()) {
-            saved_state = report_state_write_error_locked(
-                mod_id, "Mod files deleted, but settings were not saved: " + saved.error().context, out_error);
-        } else {
-            state_write_errors_.erase(std::string(mod_id));
-        }
-    }
-    if (b_.crash_guard) {
-        b_.crash_guard->clear_quarantine(mod_id);
-    }
-    const fs::path priv_dir = b_.private_files_dir.empty()
-                                  ? core::path_from_utf8(effective_base_files_dir())
-                                  : core::path_from_utf8(b_.private_files_dir);
-    if (!priv_dir.empty()) {
-        data::PrivateNativeDclStore::clear_attestation(priv_dir, mod_id);
-    }
-    (void)reload_after_mutation();
-    if (b_.logger) {
-        b_.logger->log(ARK_LOG_INFO, "HotReload", "Deleted user mod '" + std::string(mod_id) + "'");
-    }
-    return saved_state;
+    const auto result = commit_package_change(tx);
+    if (out_error) *out_error = result.error;
+    return result.ok;
 }
 
-
-BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_view dest_zip_path) const {
-    BackupArchiveResult out;
-    const std::string base_dir_str = effective_base_files_dir();
-    if (base_dir_str.empty()) {
-        out.error = "Base directory is not configured";
-        return out;
-    }
-
-    const fs::path base_dir = core::path_from_utf8(base_dir_str);
-    fs::path out_zip = dest_zip_path.empty()
-                           ? (base_dir / "logs" / ("ark_diagnostics_" + format_utc_stamp_compact() + ".zip"))
-                           : core::path_from_utf8(dest_zip_path);
-
-    std::vector<ZipWriteEntry> entries;
-    using core::json::JsonArray;
-    using core::json::JsonObject;
-    using core::json::JsonVal;
-    const auto add = [&](std::string name, JsonObject object) {
-        entries.push_back(ZipWriteEntry{.archive_path = std::move(name), .source_file = {},
-            .inline_bytes = core::json::serialize(JsonVal{std::move(object)}), .is_inline = true});
+bool HotReloadManager::clear_mod_data(std::string_view mod_id, std::string* out_error) {
+    LifecycleGate gate(*this, LifecycleOp::Delete, out_error);
+    if (!gate) return false;
+    const auto fail = [&](std::string message) {
+        if (out_error) *out_error = std::move(message);
+        return false;
     };
-
-    std::unordered_map<std::string, size_t> anonymous_ids;
-    const auto mod_index = [&](const std::string& id) {
-        return anonymous_ids.try_emplace(id, anonymous_ids.size() + 1).first->second;
-    };
-    JsonArray mods;
-    {
-        std::lock_guard lock(mutex_);
-        for (const auto& m : mods_) {
-            const size_t index = mod_index(m.id);
-            mods.emplace_back(JsonVal{JsonObject{
-                {"mod_index", JsonVal{static_cast<double>(index)}}, {"enabled", JsonVal{m.enabled}},
-                {"loaded", JsonVal{m.loaded}}, {"quarantined", JsonVal{m.quarantined}},
-                {"has_error", JsonVal{!m.last_error.empty()}},
-            }});
-        }
+    const std::string id(mod_id);
+    auto bucket = id;
+    std::ranges::transform(bucket, bucket.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (!is_safe_mod_folder_name(id) || is_reserved_system_mod_id(bucket) ||
+        id.starts_with('.') || id.ends_with('.') || b_.base_files_dir.empty() ||
+        bucket == "offline_history" || bucket == "score_purge_queue" || bucket == "local_score_song_ids")
+        return fail("Invalid or protected storage namespace");
+    const auto states = list_mods();
+    const auto state = std::ranges::find(states, id, &ModRuntimeState::id);
+    if (state == states.end() || state->enabled || state->protected_mod || state->requires_restart ||
+        state->loaded || active_native_mods_.contains(id) || activations_.contains(id) ||
+        !recover_interrupted_installs_gated()) return fail("Disable the installed package before clearing its data");
+    if (b_.on_backup_prepare && !b_.on_backup_prepare()) return fail("Cannot flush user data");
+    const auto root = core::path_from_utf8(b_.base_files_dir) / "mod_data";
+    const auto kv = root / (id + ".dat");
+    const auto files = root / id / "files";
+    std::error_code ec;
+    for (const auto& path : {root, kv, root / id, files}) {
+        if (fs::is_symlink(path, ec) || (ec && ec != std::errc::no_such_file_or_directory))
+            return fail("Unsafe storage path");
     }
-    add("ARK_DIAGNOSTICS_MANIFEST.json", {{"format", JsonVal{std::string("ark_diagnostics_bundle")}},
-        {"schema_version", JsonVal{2.0}}, {"created_at_utc", JsonVal{format_utc_iso8601()}},
-        {"loader_api", JsonVal{b_.loader_api_version.to_string()}}, {"mods", JsonVal{std::move(mods)}}});
-
-    const auto crash = b_.crash_guard ? b_.crash_guard->status() : BootGuardStatus{};
-    add("boot_and_crash.json", {{"safe_mode", JsonVal{crash.safe_mode}},
-        {"consecutive_crashes", JsonVal{static_cast<double>(crash.consecutive_crashes)}},
-        {"last_signal", JsonVal{static_cast<double>(crash.last_crash_signal)}},
-        {"targeted_quarantine", JsonVal{crash.targeted_quarantine_applied}}});
-
-    const auto snapshot = b_.published_capabilities ? b_.published_capabilities->load() : nullptr;
-    const CapabilityGraph empty;
-    const auto& graph = snapshot ? *snapshot : empty;
-    // A mod controls its own tags and error text. Preserve the relationship to
-    // the bundle's mod_index without exposing names, file paths or script errors.
-    std::unordered_map<std::string, std::string> private_providers;
-    JsonArray modules;
-    for (const auto& module : graph.modules) {
-        auto id = module.module_id;
-        if (module.user_mod) {
-            id = "mod#" + std::to_string(mod_index(module.module_id));
-            private_providers.emplace(module.module_id, id);
-        }
-        modules.emplace_back(JsonVal{JsonObject{
-            {"module", JsonVal{id}},
-            {"state", JsonVal{std::string(module_activation_state_name(module.state))}},
-            {"stage", JsonVal{std::string(module_stage_name(module.stage))}},
-            {"reason", JsonVal{module.user_mod ? std::string{} : module.reason}},
-            {"required", JsonVal{static_cast<double>(module.required_bindings_total)}},
-            {"satisfied", JsonVal{static_cast<double>(module.required_bindings_satisfied)}},
-        }});
-    }
-    JsonArray capabilities;
-    size_t private_capability_index = 0;
-    for (const auto& c : graph.capability_statuses) {
-        const auto owner = private_providers.find(c.owner_module_id);
-        const bool redact = owner != private_providers.end();
-        const auto name = redact ? "capability#" + std::to_string(++private_capability_index) : c.capability;
-        capabilities.emplace_back(JsonVal{JsonObject{{"capability", JsonVal{name}},
-            {"module", JsonVal{redact ? owner->second : c.owner_module_id}}, {"active", JsonVal{c.active}},
-            {"supported", JsonVal{c.supported}}, {"ready", JsonVal{c.active}},
-            {"reason", JsonVal{redact ? std::string{} : c.reason}},
-            {"binding_coverage", JsonVal{c.coverage_ratio()}}}});
-    }
-    add("capability_graph.json", {{"version", JsonVal{static_cast<double>(graph.version)}},
-        {"scene_generation", JsonVal{static_cast<double>(graph.scene_generation)}},
-        {"scene_active", JsonVal{graph.scene_active}}, {"enforced", JsonVal{graph.binding_enforcement_active}},
-        {"binding_coverage", JsonVal{graph.binding_coverage_ratio}}, {"modules", JsonVal{std::move(modules)}},
-        {"capabilities", JsonVal{std::move(capabilities)}}});
-    add("binding_report.json", b_.binding_diagnostics ? b_.binding_diagnostics() : JsonObject{});
-
-    const auto sec = platform_security_status();
-    add("platform_security.json", {
-        {"platform", JsonVal{sec.platform}},
-        {"native_abi", JsonVal{sec.native_abi}},
-        {"private_dcl_available", JsonVal{sec.private_dcl_available}},
-        {"allow_unbundled_native_extensions", JsonVal{sec.allow_unbundled_native_extensions}},
-        {"staged_dcl_count", JsonVal{static_cast<double>(sec.staged_dcl_count)}},
-        {"ios_cs_debugged", JsonVal{sec.ios_cs_debugged}},
-        {"ios_cs_flags", JsonVal{static_cast<double>(sec.ios_cs_flags)}},
-        {"ios_execution_mode", JsonVal{sec.ios_execution_mode}},
-        {"aot_static_bridge", JsonVal{sec.aot_static_bridge}},
-    });
-
-    auto metrics = b_.script_engine ? b_.script_engine->list_mod_metrics() : std::vector<ModResourceMetrics>{};
-    std::ranges::sort(metrics, [](const auto& a, const auto& b) {
-        if (a.max_call_time_us != b.max_call_time_us) return a.max_call_time_us > b.max_call_time_us;
-        return a.mod_id < b.mod_id;
-    });
-    JsonArray top;
-    for (const auto& m : metrics) {
-        if (top.size() == 5) break;
-        if (m.callback_count == 0) continue;
-        const size_t index = mod_index(m.mod_id);
-        top.emplace_back(JsonVal{JsonObject{{"mod_index", JsonVal{static_cast<double>(index)}},
-            {"callback_count", JsonVal{static_cast<double>(m.callback_count)}},
-            {"max_call_time_us", JsonVal{static_cast<double>(m.max_call_time_us)}},
-            {"total_time_us", JsonVal{static_cast<double>(m.total_time_us)}}}});
-    }
-    add("mod_callback_metrics.json", {{"top", JsonVal{std::move(top)}}});
-
-    const std::string out_zip_utf8 = core::path_to_generic_utf8(out_zip);
-    const auto zres = SecureZipWriter::create_from_entries(out_zip_utf8, entries);
-    out.ok = zres.ok;
-    out.archive_path = out_zip_utf8;
-    out.file_count = zres.file_count;
-    out.total_bytes = zres.total_bytes;
-    out.error = zres.error;
-    return out;
+    const auto doc = data::load_versioned_document(kv, "mod_storage." + id, 1);
+    if (!doc.ok() && doc.status != data::DocumentLoadStatus::NotFound &&
+        doc.status != data::DocumentLoadStatus::LegacyFormat) return fail("Unknown storage format. Original retained");
+    if (b_.set_backup_writes_paused) b_.set_backup_writes_paused(true);
+    fs::remove(kv, ec);
+    if (!ec) fs::remove_all(files, ec);
+    if (b_.on_backup_restored) b_.on_backup_restored();
+    if (b_.set_backup_writes_paused) b_.set_backup_writes_paused(false);
+    if (ec) return fail("Data cleanup incomplete: " + ec.message());
+    return true;
 }
 
 } // namespace ark::runtime

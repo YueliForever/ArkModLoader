@@ -127,7 +127,11 @@ function M.actions(ctx)
                             end
                             state.status_text = string.format("已恢复 %d 个文件（%d 个 Mod）",
                                 r.restored_files or 0, r.restored_mods or 0)
-                            if inactive > 0 then
+                            if r.activation_error and r.activation_error ~= "" then
+                                state.status_text = state.status_text .. "，需检查权限或依赖，" .. common.truncate_str(r.activation_error, 44)
+                            elseif r.requires_restart then
+                                state.status_text = state.status_text .. "，请重启并检查生效状态"
+                            elseif inactive > 0 then
                                 state.status_text = state.status_text .. string.format("，%d 个已启用 Mod 未启动，请查看详情", inactive)
                             end
                         else

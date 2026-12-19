@@ -57,10 +57,10 @@ ExtensionTopoResult resolve_extension_load_order(
                         pruned = true;
                         break;
                     }
-                    if (unique[it->second].version < dep.min_version) {
+                    if (!dep.accepts(unique[it->second].version)) {
                         valid[i] = false;
                         reject_reason[i] = "Dependency '" + dep.id + "' version below required " +
-                                           dep.min_version.to_string();
+                                           dep.requirement();
                         pruned = true;
                         break;
                     }

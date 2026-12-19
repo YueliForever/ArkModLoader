@@ -37,7 +37,7 @@ public:
     static int lua_capability_gate_trampoline(lua_State* L);
 
     /* Template lifecycle (caller holds VM mutex) */
-    void init_template_locked(lua_State* L, const std::function<void()>& replay_native_namespaces);
+    void init_template_locked(lua_State* L, bool system, const std::function<void()>& replay_native_namespaces);
     void reset_for_vm_close_locked();
     void forget_vm_locked(lua_State* L);
 
@@ -97,6 +97,7 @@ private:
 
     void apply_namespace_to_template_locked(lua_State* L, const OwnedNamespaceRecord& ns);
 
+    lua_State* system_vm_ = nullptr;
     std::unordered_map<lua_State*, int> ark_templates_;
     std::deque<OwnedFunctionSpec> owned_fn_specs_;
     std::vector<OwnedNamespaceRecord> registered_namespaces_;

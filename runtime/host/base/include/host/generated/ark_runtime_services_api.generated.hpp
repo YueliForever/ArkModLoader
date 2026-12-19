@@ -66,7 +66,8 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
     decltype(ArkRuntimeServicesAPI::pause_remove_timeline_button) pause_remove_timeline_button,
     decltype(ArkRuntimeServicesAPI::settings_mod_get_option) settings_mod_get_option,
     decltype(ArkRuntimeServicesAPI::settings_mod_get_float) settings_mod_get_float,
-    decltype(ArkRuntimeServicesAPI::settings_mod_set_option) settings_mod_set_option) noexcept {
+    decltype(ArkRuntimeServicesAPI::settings_mod_set_option) settings_mod_set_option,
+    decltype(ArkRuntimeServicesAPI::manager_import_async) manager_import_async) noexcept {
     return {
         .api_version = ARK_RUNTIME_SERVICES_API_VERSION,
         .struct_size = sizeof(ArkRuntimeServicesAPI),
@@ -130,6 +131,7 @@ inline ArkRuntimeServicesAPI make_ArkRuntimeServicesAPI(
         .settings_mod_get_option = settings_mod_get_option,
         .settings_mod_get_float = settings_mod_get_float,
         .settings_mod_set_option = settings_mod_set_option,
+        .manager_import_async = manager_import_async,
     };
 }
 

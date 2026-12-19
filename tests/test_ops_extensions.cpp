@@ -27,6 +27,9 @@
 #include "support/test_assert.hpp"
 #include "support/test_dso.hpp"
 #include "support/test_files.hpp"
+#include "support/test_amod.hpp"
+#include "mod_discovery/hot_reload_manager.hpp"
+#include "data/atomic_document_store.hpp"
 #include "support/test_host_fixtures.hpp"
 
 namespace ark::tests {
@@ -470,11 +473,8 @@ void test_diagnostics_extension_export_and_chunked_upload() {
 void test_updater_extension_ed25519_and_repackage_flow() {
     using namespace runtime;
 
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path root = fs::temp_directory_path() / ("ark-ops-upd-" + std::to_string(stamp));
-    std::error_code ec;
-    fs::remove_all(root, ec);
-    fs::create_directories(root, ec);
+    const files::ScopedTempDir workspace("ark-ops-upd");
+    const auto& root = workspace.path();
 
     // Deterministic test Ed25519 keypair
     uint8_t seed[32]{};
@@ -517,6 +517,14 @@ void test_updater_extension_ed25519_and_repackage_flow() {
         "  ]\n"
         "}\n";
     const std::string good_sig = sign_manifest(good_manifest);
+    const auto mod_path = root / "hotfix.amod";
+    ARK_CHECK(build_signed_mod_amod(mod_path, "demo.update", "1.0.0", "^1.0.0", "update-key", "ark.tests", seed,
+        {{"mod.json", R"({"manifest_version":2,"id":"demo.update","version":"1.0.0","loader_api":"^1.0.0","entry_script":"main.lua","permissions":[]})"},
+         {"main.lua", "ready = true"}}, {}));
+    const auto mod_bytes = read_text_file(mod_path);
+    files::write_text_file(root / "amod_trust.json",
+        R"({"schema_version":1,"keys":[{"key_id":"update-key","publisher":"ark.tests","public_key":")" +
+        pub_hex + R"("}]})");
 
     const std::string old_manifest =
         "{\n"
@@ -545,6 +553,9 @@ void test_updater_extension_ed25519_and_repackage_flow() {
         } else if (url.ends_with("/release-manifest.json.sig")) {
             resp.status = 200;
             resp.body = good_sig + "\n";
+        } else if (url.ends_with(".amod")) {
+            resp.status = 200;
+            resp.body = url.ends_with("invalid.amod") ? "invalid" : mod_bytes;
         } else if (url.ends_with("/libarkloader.so")) {
             resp.status = 200;
             // Simulate an older transport that needs an explicit cap for this artifact.
@@ -680,9 +691,41 @@ void test_updater_extension_ed25519_and_repackage_flow() {
     ARK_CHECK(!upd_api->verify_manifest_blob(oversized_manifest.data(), oversized_manifest.size(), oversized_sig.c_str(),
                                              err_buf, sizeof(err_buf)));
     ARK_CHECK(std::string_view(err_buf).find("download size limit") != std::string_view::npos);
+    ARK_CHECK(ust.current_version_code != 90909u);
+    const auto artifact = [](const std::string& id, const std::string& bytes) {
+        return R"({"platform":"any","arch":"any","layer":"mod_amod","id":")" + id +
+            R"(","url":"https://releases.community.example/)" + id + R"(.amod","sha256":")" +
+            core::crypto::sha256_hex(bytes.data(), bytes.size()) + R"(","size":)" + std::to_string(bytes.size()) + "}";
+    };
+    const auto install = [&](unsigned code, bool partial) {
+        const auto release = R"({"manifest_schema":1,"channel":"stable","version":"10.1.0","version_code":)" +
+            std::to_string(code) + R"(,"artifacts":[)" + artifact("valid", mod_bytes) +
+            (partial ? "," + artifact("invalid", "invalid") : "") + "]}";
+        const auto sig = sign_manifest(release);
+        ARK_CHECK(upd_api->verify_manifest_blob(release.data(), release.size(), sig.c_str(), err_buf, sizeof(err_buf)));
+        ARK_CHECK(upd_api->apply_update(false, err_buf, sizeof(err_buf)));
+        ARK_CHECK(pump_until(host, [&] { return upd_api->get_status(&ust) && !ust.busy; }, kStagingTimeoutMs));
+        std::cout << "Package update " << code << " " << ust.state << " " << ust.last_message << '\n';
+    };
+    const auto record = root / "mod_data/ark.updater.dat";
+    install(100100, true);
+    ARK_CHECK(std::string_view(ust.state) == "error" && ust.current_version_code != 100100u);
+    const auto first = host.hot_reload()->activation_owner("demo.update", core::Backend::Lua);
+    ARK_CHECK(first && first->active() && read_text_file(record).find("installed_hotfix") == std::string::npos);
+    install(100100, false);
+    ARK_CHECK(std::string_view(ust.state) == "completed" && ust.current_version_code == 100100u);
+    ARK_CHECK(!first->active());
+    const auto doc = data::load_versioned_document(record, "mod_storage.ark.updater", 1);
+    ARK_CHECK(doc.ok() && doc.payload.find("installed_hotfix") &&
+        doc.payload.find("installed_hotfix")->as_str() == "100100\nstable\n10.1.0");
+    fs::rename(record, root / "held");
+    fs::create_directory(record);
+    install(100101, false);
+    ARK_CHECK(std::string_view(ust.state) == "unconfirmed" && ust.current_version_code == 100100u);
+    fs::remove(record);
+    fs::rename(root / "held", record);
 
     host.shutdown();
-    fs::remove_all(root, ec);
 }
 
 void test_ios_ipa_repackager_and_macho_sig_strip() {

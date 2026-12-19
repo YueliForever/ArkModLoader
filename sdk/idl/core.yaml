@@ -792,6 +792,7 @@ lua:
           - [bool, safe_mode, safe_mode]
           - [bool, requires_restart, requires_restart]
           - [bool, safe_mode_exit_scheduled, safe_mode_exit_scheduled]
+          - [string, error, error]
           - [bool, busy, busy]
           - [integer, discovered, discovered]
           - [integer, loaded, loaded]
@@ -1494,6 +1495,14 @@ lua:
               - [c_string, id, id]
               - [c_string, name, name]
               - [c_string, version, version]
+              - [string, installed_version, installed_version]
+              - [string, desired_version, desired_version]
+              - [string, running_version, running_version]
+              - [string, resident_version, resident_version]
+              - [integer, instance_id, instance_id]
+              - [string, source, source]
+              - [string, integrity, integrity]
+              - [string, blocked_stage, blocked_stage]
               - [integer, manifest_version, manifest_version]
               - [string, loader_api, loader_api]
               - [integer, priority, priority]
@@ -1569,6 +1578,8 @@ lua:
             result: record
             fields:
               - [bool, ok, ok]
+              - [string, stage, stage]
+              - [bool, unconfirmed, unconfirmed]
               - [bool, requires_restart, requires_restart]
               - - enum_str
                 - sandbox
@@ -1646,6 +1657,34 @@ lua:
           tier: standard
           thread: main_gl
           since: "0.1"
+          stability: stable
+          auto_gate: false
+        - name: import_async
+          c_fn: lua_manager_import_async
+          capability: ARK_CAP_NONE
+          tier: manager
+          thread: main_gl
+          since: "3.3"
+          stability: stable
+          auto_gate: false
+          signature: "(path: string, callback: function) -> integer, string?"
+          doc: "Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only)."
+        - name: clear_mod_data
+          bind:
+            service: "HotReloadManager"
+            method: "clear_mod_data"
+            args:
+              - ["cstr", 1]
+            before_service: 1
+            caller_guard: ["cpp:HotReloadManager::kBuiltinModManagerId", "Only ark.mod_manager can clear user data"]
+            result: "bool_error"
+            error_encoding: "c_string"
+            missing: "Manager unavailable"
+          c_fn: lua_manager_clear_mod_data
+          capability: ARK_CAP_NONE
+          tier: manager
+          thread: main_gl
+          since: "3.3"
           stability: stable
           auto_gate: false
         - name: delete_mod
@@ -1998,6 +2037,9 @@ lua:
             result: record
             fields:
               - [bool, ok, ok]
+              - [bool, files_committed, files_committed]
+              - [bool, requires_restart, requires_restart]
+              - [string, activation_error, activation_error]
               - [integer, restored_files, restored_files]
               - [integer, restored_mods, restored_mods]
               - [string_array, restored_mod_ids, restored_mod_ids]

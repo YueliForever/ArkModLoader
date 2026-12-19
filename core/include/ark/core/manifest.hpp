@@ -54,6 +54,14 @@ struct SemVerRange {
 struct ModDependency {
     std::string id;
     SemVer min_version{};
+    std::optional<SemVerRange> range{};
+
+    [[nodiscard]] bool accepts(const SemVer& version) const noexcept {
+        return version >= min_version && (!range || range->matches(version));
+    }
+    [[nodiscard]] std::string requirement() const {
+        return range ? range->raw : min_version.to_string();
+    }
 };
 
 struct ModIncompatibility {

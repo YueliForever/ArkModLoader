@@ -1,4 +1,7 @@
 #include "hot_reload_internal.hpp"
+#include "host/native_extension_lifecycle.hpp"
+#include "wasm_host/wasm_host_port.hpp"
+#include <sstream>
 
 #include <algorithm>
 #include <cctype>
@@ -24,7 +27,7 @@ namespace {
 using core::json::JsonObject;
 using core::json::JsonVal;
 
-bool path_contains_protected_manager(const fs::path& dir) {
+bool is_protected_package(const fs::path& dir) {
     std::error_code ec;
     const fs::path manifest = dir / "mod.json";
     if (fs::is_regular_file(manifest, ec)) {
@@ -32,19 +35,19 @@ bool path_contains_protected_manager(const fs::path& dir) {
         if (ifs) {
             std::string json((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
             auto parsed = ModScanner::parse_manifest_json(json, core::path_to_generic_utf8(dir), nullptr);
-            if (parsed && parsed->manifest.id == HotReloadManager::kBuiltinModManagerId) {
+            if (parsed && is_reserved_system_mod_id(parsed->manifest.id)) {
                 return true;
             }
         }
     }
-    return core::path_to_utf8(dir.filename()) == HotReloadManager::kBuiltinModManagerId;
+    return is_reserved_system_mod_id(core::path_to_utf8(dir.filename()));
 }
 
 bool is_backup_excluded_mods_entry(std::string_view rel_posix) {
     if (rel_posix.empty()) return true;
     const size_t slash = rel_posix.find('/');
     const std::string_view top = (slash == std::string_view::npos) ? rel_posix : rel_posix.substr(0, slash);
-    if (top.empty() || top[0] == '.' || top == HotReloadManager::kBuiltinModManagerId) {
+    if (top.empty() || top[0] == '.' || is_reserved_system_mod_id(top)) {
         return true;
     }
     // Unsigned full backups must never archive executable/native binaries; signed native
@@ -64,7 +67,7 @@ bool is_backup_excluded_mods_entry(std::string_view rel_posix) {
 std::vector<std::string> backup_mod_ids(const fs::path& root) {
     std::vector<std::string> ids;
     for (const auto& mod : ModScanner::scan_directory(core::path_to_generic_utf8(root), nullptr, true)) {
-        if (!mod.id.empty() && mod.id != HotReloadManager::kBuiltinModManagerId) ids.push_back(mod.id);
+        if (!mod.id.empty() && !is_reserved_system_mod_id(mod.id)) ids.push_back(mod.id);
     }
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -347,7 +350,7 @@ void prepare_mods(const RestoreItem& item, const fs::path& ready, const JsonVal&
     std::vector<fs::path> excluded;
     for (auto it = fs::recursive_directory_iterator(ready); it != fs::recursive_directory_iterator(); ++it) {
         const auto relative = core::path_to_generic_utf8(it->path().lexically_relative(ready));
-        if (is_backup_excluded_mods_entry(relative)) {
+        if (is_backup_excluded_mods_entry(relative) || (it->is_directory() && is_protected_package(it->path()))) {
             it.disable_recursion_pending();
             excluded.push_back(it->path());
         } else if (it->is_regular_file()) {
@@ -366,35 +369,119 @@ void prepare_mods(const RestoreItem& item, const fs::path& ready, const JsonVal&
     result.restored_mods = static_cast<uint32_t>(expected.size());
 
     if (!item.had_old) return;
-    for (const auto& entry : fs::directory_iterator(item.live)) {
-        const auto name = entry.path().filename();
-        if (!core::path_to_utf8(name).starts_with('.') &&
-            !(entry.is_directory() && path_contains_protected_manager(entry.path()))) continue;
-        if (fs::exists(ready / name)) throw std::runtime_error("Backup conflicts with a protected mod");
-        retain_local(entry.path(), ready / name);
+    for (auto it = fs::recursive_directory_iterator(item.live); it != fs::recursive_directory_iterator(); ++it) {
+        const auto rel = it->path().lexically_relative(item.live);
+        if (!core::path_to_utf8(*rel.begin()).starts_with('.') &&
+            !(it->is_directory() && is_protected_package(it->path()))) continue;
+        it.disable_recursion_pending();
+        if (fs::exists(ready / rel)) throw std::runtime_error("Backup conflicts with a protected mod");
+        fs::create_directories((ready / rel).parent_path());
+        retain_local(it->path(), ready / rel);
     }
+}
+
+bool private_storage(std::string_view relative) {
+    auto name = std::string(relative.substr(0, relative.find('/')));
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return name == "ark.diagnostics.dat" || name == "ark.updater.dat" || name.ends_with(".legacy.bak");
+}
+
+void prepare_storage(const RestoreItem& item, const fs::path& ready) {
+    const auto check = [](const fs::directory_entry& file) {
+        if (!file.is_regular_file() || file.path().extension() != ".dat") return;
+        const auto id = core::path_to_utf8(file.path().stem());
+        const auto doc = data::load_versioned_document(file.path(), "mod_storage." + id, 1);
+        if (doc.status == data::DocumentLoadStatus::UnsupportedSchema)
+            throw std::runtime_error("Unsupported storage version: " + id);
+    };
+    for (const auto& file : fs::directory_iterator(ready)) {
+        if (private_storage(core::path_to_utf8(file.path().filename()))) fs::remove_all(file.path());
+        else check(file);
+    }
+    if (!item.had_old) return;
+    for (const auto& file : fs::directory_iterator(item.live)) {
+        const auto name = file.path().filename();
+        if (!private_storage(core::path_to_utf8(name))) check(file);
+        // Historical snapshots can omit entire user buckets or files.
+        retain_local(file.path(), ready / name);
+    }
+}
+
+// Updater trust settings and the diagnostics endpoint/token are also
+// mirrored by SettingsRegistry. Neither copy may cross the device boundary.
+JsonVal portable_settings(const JsonVal& incoming, const JsonVal* local) {
+    JsonObject settings;
+    const auto private_key = [](std::string_view key) {
+        return key.starts_with("ark.updater|") || key.starts_with("ark.diagnostics|");
+    };
+    for (const auto& [name, value] : *incoming.as_obj()) {
+        if (!name.starts_with("mod_")) {
+            settings.emplace_back(name, value);
+            continue;
+        }
+        if (!value.is_obj()) continue;
+        JsonObject filtered;
+        for (const auto& pair : *value.as_obj())
+            if (!private_key(pair.first)) filtered.push_back(pair);
+        settings.emplace_back(name, JsonVal{std::move(filtered)});
+    }
+    if (local && local->is_obj()) {
+        for (const auto& [name, value] : *local->as_obj()) {
+            if (!value.is_obj() || !name.starts_with("mod_")) continue;
+            auto target = std::ranges::find_if(settings, [&](const auto& p) { return p.first == name; });
+            for (const auto& pair : *value.as_obj()) {
+                if (!private_key(pair.first)) continue;
+                if (target == settings.end()) {
+                    settings.emplace_back(name, JsonVal{JsonObject{}});
+                    target = std::prev(settings.end());
+                }
+                std::get<JsonObject>(target->second.v).push_back(pair);
+            }
+        }
+    }
+    return JsonVal{std::move(settings)};
+}
+
+JsonVal portable_state(const data::DocumentLoadResult& doc, bool local_opt_in) {
+    // Import preferences only. Consent, provenance and transaction IDs belong to this installation.
+    JsonObject enabled;
+    if (doc.status == data::DocumentLoadStatus::LegacyFormat) {
+        std::istringstream lines(doc.legacy_bytes);
+        for (std::string line; std::getline(lines, line);) {
+            if (line.ends_with('\r')) line.pop_back();
+            auto eq = line.find('=');
+            if (!eq || eq == std::string::npos || line.starts_with('#') || line.starts_with("consent:")) continue;
+            const auto value = line.substr(eq + 1);
+            enabled.emplace_back(line.substr(0, eq), JsonVal{value == "1" || value == "true"});
+        }
+    } else if (const auto* toggles = doc.payload.find("enabled"); toggles && toggles->is_obj()) {
+        for (const auto& [id, value] : *toggles->as_obj()) {
+            if (value.is_bool() || value.is_num()) enabled.emplace_back(id, value);
+        }
+    }
+    JsonObject prefs;
+    prefs.emplace_back("enabled", JsonVal{std::move(enabled)});
+    prefs.emplace_back("allow_unbundled_native_extensions", JsonVal{local_opt_in});
+    return JsonVal{std::move(prefs)};
 }
 
 void prepare_document(const RestoreItem& item, const fs::path& ready, bool local_opt_in) {
     const bool state = item.key == "state";
-    auto doc = data::load_versioned_document(ready, state ? "mods_state" : "settings", 1);
-    if (doc.status == data::DocumentLoadStatus::LegacyFormat) return;
-    if (!doc.ok() || !doc.payload.is_obj()) {
-        throw std::runtime_error("Invalid backup document '" + item.entry + "'" +
-                                 (doc.error.empty() ? std::string{} : (": " + doc.error)));
-    }
-    // Sanitize before publication so even an immediate restart cannot import an opt-in.
-    if (state && !local_opt_in) {
-        auto* allow = doc.payload.find_mut("allow_unbundled_native_extensions");
-        if (allow && allow->as_bool()) {
-            *allow = JsonVal{false};
-            std::string error;
-            if (!data::save_versioned_document(ready, "mods_state", 1, doc.payload, &error)) {
-                throw std::runtime_error("Cannot stage local native policy: " + error);
-            }
-        }
-    }
+    const auto ns = state ? "mods_state" : "settings";
+    std::string error;
+    if (!data::prepare_document_update(item.live, ns, 1, &error))
+        throw std::runtime_error("Cannot replace " + item.entry + ": " + error);
+    auto doc = data::load_versioned_document(ready, ns, 1);
+    if (doc.status != data::DocumentLoadStatus::LegacyFormat && (!doc.ok() || !doc.payload.is_obj()))
+        throw std::runtime_error("Invalid backup document " + item.entry + ": " + doc.error);
+    if (!state && doc.status == data::DocumentLoadStatus::LegacyFormat) return;
+    const auto local = data::load_versioned_document(item.live, ns, 1);
+    auto content = state ? portable_state(doc, local_opt_in) :
+        portable_settings(doc.payload, local.ok() ? &local.payload : nullptr);
+    if (!data::save_versioned_document(ready, ns, 1, content, &error))
+        throw std::runtime_error("Cannot stage local policy: " + error);
 }
+
 
 std::vector<RestoreItem> prepare_restore(const fs::path& stage, const HotReloadConfig& cfg,
                                          RestoreBackupResult& result) {
@@ -414,7 +501,7 @@ std::vector<RestoreItem> prepare_restore(const fs::path& stage, const HotReloadC
             if (!flag || !flag->is_bool() || flag->as_bool() != supplied) {
                 throw std::runtime_error("Backup manifest mismatch: " + item.entry);
             }
-            if (!supplied) continue;
+            if (!supplied && (item.key != "state" || item.live.empty() || !present(item.live, false))) continue;
         }
         if (item.live.empty()) {
             if (supplied) throw std::runtime_error("Unconfigured restore destination: " + item.key);
@@ -423,6 +510,7 @@ std::vector<RestoreItem> prepare_restore(const fs::path& stage, const HotReloadC
         item.had_old = present(item.live, item.directory);
         const auto ready = stage / "ready" / item.key;
         if (supplied) fs::rename(source, ready);
+        else if (item.key == "state") fs::copy_file(item.live, ready);
         else fs::create_directory(ready); // A valid empty mods list replaces all user mods.
         if (item.key == "mods") {
             prepare_mods(item, ready, manifest, result);
@@ -430,6 +518,7 @@ std::vector<RestoreItem> prepare_restore(const fs::path& stage, const HotReloadC
             for (const auto& file : fs::recursive_directory_iterator(ready)) {
                 if (file.is_regular_file()) ++result.restored_files;
             }
+            if (item.key == "mod_data") prepare_storage(item, ready);
             if (item.key == "profiles" && item.had_old) retain_local(item.live, ready);
         } else {
             ++result.restored_files;
@@ -440,10 +529,14 @@ std::vector<RestoreItem> prepare_restore(const fs::path& stage, const HotReloadC
     return plan;
 }
 
-void clear_restored_attestations(const HotReloadConfig& cfg, const std::vector<std::string>& ids) {
-    if (cfg.private_files_dir.empty()) return;
-    const auto root = core::path_from_utf8(cfg.private_files_dir);
-    for (const auto& id : ids) data::PrivateNativeDclStore::clear_attestation(root, id);
+bool clear_restored_attestations(const HotReloadConfig& cfg, const std::vector<std::string>& ids) {
+    const auto root = core::path_from_utf8(cfg.private_files_dir.empty() ? cfg.base_files_dir : cfg.private_files_dir);
+    if (root.empty()) return true;
+    for (const auto& id : ids) {
+        data::PrivateNativeDclStore::clear_attestation(root, id);
+        if (data::PrivateNativeDclStore::has_attestation(root, id)) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -501,6 +594,7 @@ BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_z
         return true;
     };
 
+    ScopedDirCleanup documents;
     auto collect_single_file = [&](const fs::path& src, std::string_view arc_path,
                                    bool& out_present) -> bool {
         std::error_code ec;
@@ -519,7 +613,27 @@ BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_z
         }
         ZipWriteEntry e;
         e.archive_path = std::string(arc_path);
+        const bool state = arc_path == "state/mods_state.dat";
+        const auto ns = state ? "mods_state" : "settings";
+        const auto doc = data::load_versioned_document(src, ns, 1);
+        if (doc.status != data::DocumentLoadStatus::LegacyFormat && (!doc.ok() || !doc.payload.is_obj())) {
+            out.error = "Cannot export unsupported or invalid " + e.archive_path;
+            return false;
+        }
         e.source_file = src;
+        if (state || doc.ok()) {
+            if (documents.dir.empty()) {
+                const auto stage = src.parent_path() / (".ark_export_" + std::to_string(next_archive_stage_seq()));
+                if (!fs::create_directory(stage, ec)) {
+                    out.error = "Cannot stage portable settings: " + ec.message();
+                    return false;
+                }
+                documents.dir = stage;
+            }
+            e.source_file = documents.dir / ns;
+            const auto content = state ? portable_state(doc, false) : portable_settings(doc.payload, nullptr);
+            if (!data::save_versioned_document(e.source_file, ns, 1, content, &out.error)) return false;
+        }
         entries.push_back(std::move(e));
         out_present = true;
         return true;
@@ -556,7 +670,8 @@ BackupArchiveResult HotReloadManager::export_full_backup(std::string_view dest_z
 
     bool has_mod_data = false;
     if (!base_dir.empty()) {
-        if (!collect_dir(base_dir / "mod_data", "mod_data", {}, has_mod_data)) {
+        if (!collect_dir(base_dir / "mod_data", "mod_data",
+                         [](std::string_view path) { return !private_storage(path); }, has_mod_data)) {
             return out;
         }
     }
@@ -654,8 +769,9 @@ bool HotReloadManager::recover_interrupted_restore(const HotReloadConfig& cfg, s
         }
         if (pending) rollback_restore(work / "pending", cfg);
         if (committed) {
-            if (!cfg.private_files_dir.empty() && !cfg.mods_root_dir.empty()) {
-                clear_restored_attestations(cfg, backup_mod_ids(core::path_from_utf8(cfg.mods_root_dir)));
+            if (!cfg.mods_root_dir.empty()) {
+                if (!clear_restored_attestations(cfg, backup_mod_ids(core::path_from_utf8(cfg.mods_root_dir))))
+                    throw std::runtime_error("Cannot retire stale native attestations");
             }
             fs::rename(work / "committed", work / "stage");
         }
@@ -706,6 +822,8 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
         const auto zip = SecureZipExtractor::extract(std::string(src_zip_path), core::path_to_generic_utf8(stage / "incoming"));
         if (!zip.ok) throw std::runtime_error("Cannot extract backup: " + zip.error);
 
+        if (b_.on_backup_prepare && !b_.on_backup_prepare()) throw std::runtime_error("Cannot flush user data");
+        write_pause.pause();
         const auto plan = prepare_restore(stage, b_, result);
         bool allow_native_dcl = false;
         {
@@ -716,7 +834,8 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
         for (const auto& item : plan) {
             if (!item.directory) prepare_document(item, stage / "ready" / item.key, allow_native_dcl);
         }
-        write_pause.pause();
+        if (stopping_ || !can_replace_files(mounted_user_mod_ids_))
+            throw std::runtime_error("Active files in use. Retry when callbacks drain");
         publish_restore(work, plan, b_);
     } catch (const std::exception& ex) {
         result = {};
@@ -739,17 +858,160 @@ RestoreBackupResult HotReloadManager::restore_full_backup(std::string_view src_z
         std::lock_guard lock(mutex_);
         load_toggle_overrides_locked();
         state_write_errors_.clear();
+        recovery_notes_.clear();
     }
-    clear_restored_attestations(b_, result.restored_mod_ids);
+    result.files_committed = true;
+    if (!clear_restored_attestations(b_, result.restored_mod_ids)) {
+        restore_recovery_pending_ = result.requires_restart = true;
+        result.error = "Files restored, stale native attestations remain. Restart required";
+        write_pause.resume();
+        return result;
+    }
+    if (b_.on_backup_restored) b_.on_backup_restored();
+    write_pause.resume();
+    auto change = prepare_change({}, scan_users(), false, false, true);
+    const auto applied = apply_change(change);
+    result.requires_restart = applied.requires_restart || applied.unconfirmed;
+    result.activation_error = applied.error;
+    result.ok = true;
+    if (applied.unconfirmed) {
+        restore_recovery_pending_ = true;
+        return result;
+    }
     std::error_code ec;
     fs::rename(work / "committed", work / "stage", ec);
     if (!ec) fs::remove_all(work / "stage", ec);
     if (ec && b_.logger) b_.logger->log(ARK_LOG_WARN, "HotReload", "Restore cleanup deferred: " + ec.message());
-    if (b_.on_backup_restored) b_.on_backup_restored();
-    write_pause.resume();
-    (void)reload_after_mutation();
-    result.ok = true;
     return result;
+}
+
+BackupArchiveResult HotReloadManager::export_boot_and_crash_logs(std::string_view dest_zip_path) const {
+    BackupArchiveResult out;
+    const std::string base_dir_str = effective_base_files_dir();
+    if (base_dir_str.empty()) {
+        out.error = "Base directory is not configured";
+        return out;
+    }
+
+    const fs::path base_dir = core::path_from_utf8(base_dir_str);
+    fs::path out_zip = dest_zip_path.empty()
+                           ? (base_dir / "logs" / ("ark_diagnostics_" + format_utc_stamp_compact() + ".zip"))
+                           : core::path_from_utf8(dest_zip_path);
+
+    std::vector<ZipWriteEntry> entries;
+    using core::json::JsonArray;
+    using core::json::JsonObject;
+    using core::json::JsonVal;
+    const auto add = [&](std::string name, JsonObject object) {
+        entries.push_back(ZipWriteEntry{.archive_path = std::move(name), .source_file = {},
+            .inline_bytes = core::json::serialize(JsonVal{std::move(object)}), .is_inline = true});
+    };
+
+    std::unordered_map<std::string, size_t> anonymous_ids;
+    const auto mod_index = [&](const std::string& id) {
+        return anonymous_ids.try_emplace(id, anonymous_ids.size() + 1).first->second;
+    };
+    JsonArray mods;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& m : mods_) {
+            const size_t index = mod_index(m.id);
+            mods.emplace_back(JsonVal{JsonObject{
+                {"mod_index", JsonVal{static_cast<double>(index)}}, {"enabled", JsonVal{m.enabled}},
+                {"loaded", JsonVal{m.loaded}}, {"quarantined", JsonVal{m.quarantined}},
+                {"has_error", JsonVal{!m.last_error.empty()}},
+            }});
+        }
+    }
+    add("ARK_DIAGNOSTICS_MANIFEST.json", {{"format", JsonVal{std::string("ark_diagnostics_bundle")}},
+        {"schema_version", JsonVal{2.0}}, {"created_at_utc", JsonVal{format_utc_iso8601()}},
+        {"loader_api", JsonVal{b_.loader_api_version.to_string()}}, {"mods", JsonVal{std::move(mods)}}});
+
+    const auto crash = b_.crash_guard ? b_.crash_guard->status() : BootGuardStatus{};
+    add("boot_and_crash.json", {{"safe_mode", JsonVal{crash.safe_mode}},
+        {"consecutive_crashes", JsonVal{static_cast<double>(crash.consecutive_crashes)}},
+        {"last_signal", JsonVal{static_cast<double>(crash.last_crash_signal)}},
+        {"targeted_quarantine", JsonVal{crash.targeted_quarantine_applied}}});
+
+    const auto snapshot = b_.published_capabilities ? b_.published_capabilities->load() : nullptr;
+    const CapabilityGraph empty;
+    const auto& graph = snapshot ? *snapshot : empty;
+    // A mod controls its own tags and error text. Preserve the relationship to
+    // the bundle's mod_index without exposing names, file paths or script errors.
+    std::unordered_map<std::string, std::string> private_providers;
+    JsonArray modules;
+    for (const auto& module : graph.modules) {
+        auto id = module.module_id;
+        if (module.user_mod) {
+            id = "mod#" + std::to_string(mod_index(module.module_id));
+            private_providers.emplace(module.module_id, id);
+        }
+        modules.emplace_back(JsonVal{JsonObject{
+            {"module", JsonVal{id}},
+            {"state", JsonVal{std::string(module_activation_state_name(module.state))}},
+            {"stage", JsonVal{std::string(module_stage_name(module.stage))}},
+            {"reason", JsonVal{module.user_mod ? std::string{} : module.reason}},
+            {"required", JsonVal{static_cast<double>(module.required_bindings_total)}},
+            {"satisfied", JsonVal{static_cast<double>(module.required_bindings_satisfied)}},
+        }});
+    }
+    JsonArray capabilities;
+    size_t private_capability_index = 0;
+    for (const auto& c : graph.capability_statuses) {
+        const auto owner = private_providers.find(c.owner_module_id);
+        const bool redact = owner != private_providers.end();
+        const auto name = redact ? "capability#" + std::to_string(++private_capability_index) : c.capability;
+        capabilities.emplace_back(JsonVal{JsonObject{{"capability", JsonVal{name}},
+            {"module", JsonVal{redact ? owner->second : c.owner_module_id}}, {"active", JsonVal{c.active}},
+            {"supported", JsonVal{c.supported}}, {"ready", JsonVal{c.active}},
+            {"reason", JsonVal{redact ? std::string{} : c.reason}},
+            {"binding_coverage", JsonVal{c.coverage_ratio()}}}});
+    }
+    add("capability_graph.json", {{"version", JsonVal{static_cast<double>(graph.version)}},
+        {"scene_generation", JsonVal{static_cast<double>(graph.scene_generation)}},
+        {"scene_active", JsonVal{graph.scene_active}}, {"enforced", JsonVal{graph.binding_enforcement_active}},
+        {"binding_coverage", JsonVal{graph.binding_coverage_ratio}}, {"modules", JsonVal{std::move(modules)}},
+        {"capabilities", JsonVal{std::move(capabilities)}}});
+    add("binding_report.json", b_.binding_diagnostics ? b_.binding_diagnostics() : JsonObject{});
+
+    const auto sec = platform_security_status();
+    add("platform_security.json", {
+        {"platform", JsonVal{sec.platform}},
+        {"native_abi", JsonVal{sec.native_abi}},
+        {"private_dcl_available", JsonVal{sec.private_dcl_available}},
+        {"allow_unbundled_native_extensions", JsonVal{sec.allow_unbundled_native_extensions}},
+        {"staged_dcl_count", JsonVal{static_cast<double>(sec.staged_dcl_count)}},
+        {"ios_cs_debugged", JsonVal{sec.ios_cs_debugged}},
+        {"ios_cs_flags", JsonVal{static_cast<double>(sec.ios_cs_flags)}},
+        {"ios_execution_mode", JsonVal{sec.ios_execution_mode}},
+        {"aot_static_bridge", JsonVal{sec.aot_static_bridge}},
+    });
+
+    auto metrics = b_.script_engine ? b_.script_engine->list_mod_metrics() : std::vector<ModResourceMetrics>{};
+    std::ranges::sort(metrics, [](const auto& a, const auto& b) {
+        if (a.max_call_time_us != b.max_call_time_us) return a.max_call_time_us > b.max_call_time_us;
+        return a.mod_id < b.mod_id;
+    });
+    JsonArray top;
+    for (const auto& m : metrics) {
+        if (top.size() == 5) break;
+        if (m.callback_count == 0) continue;
+        const size_t index = mod_index(m.mod_id);
+        top.emplace_back(JsonVal{JsonObject{{"mod_index", JsonVal{static_cast<double>(index)}},
+            {"callback_count", JsonVal{static_cast<double>(m.callback_count)}},
+            {"max_call_time_us", JsonVal{static_cast<double>(m.max_call_time_us)}},
+            {"total_time_us", JsonVal{static_cast<double>(m.total_time_us)}}}});
+    }
+    add("mod_callback_metrics.json", {{"top", JsonVal{std::move(top)}}});
+
+    const std::string out_zip_utf8 = core::path_to_generic_utf8(out_zip);
+    const auto zres = SecureZipWriter::create_from_entries(out_zip_utf8, entries);
+    out.ok = zres.ok;
+    out.archive_path = out_zip_utf8;
+    out.file_count = zres.file_count;
+    out.total_bytes = zres.total_bytes;
+    out.error = zres.error;
+    return out;
 }
 
 } // namespace ark::runtime

@@ -932,7 +932,7 @@ void StandaloneUpdaterExtension::handle_signature_fetched(const ArkNetResponseVi
 }
 
 bool StandaloneUpdaterExtension::apply_update(bool allow_downgrade, std::string* out_err) {
-    std::lock_guard lock(mutex_);
+    std::unique_lock lock(mutex_);
     if (busy_) {
         if (out_err) *out_err = "Update already in progress";
         return false;
@@ -951,7 +951,9 @@ bool StandaloneUpdaterExtension::apply_update(bool allow_downgrade, std::string*
     }
     const bool has_hotfix = std::any_of(candidate_.matching_artifacts.begin(), candidate_.matching_artifacts.end(),
                                        [](const ReleaseArtifact& art) { return is_hotfix_layer(art.layer); });
-    if (has_hotfix && (!services_ || !services_->storage_set_string ||
+    if (has_hotfix && (!services_ || !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, manager_import_async) ||
+                       !services_->manager_import_async || !services_->storage_get_string ||
+                       !services_->storage_set_string || !services_->storage_save || !services_->storage_remove_key ||
                        candidate_.version_code <= std::max(current_version_code_, installed_hotfix_code_) ||
                        candidate_.channel.empty() || candidate_.channel.find_first_of("\r\n") != std::string::npos ||
                        candidate_.version.find_first_of("\r\n") != std::string::npos ||
@@ -974,17 +976,19 @@ bool StandaloneUpdaterExtension::apply_update(bool allow_downgrade, std::string*
 
     busy_ = true;
     allow_downgrade_active_ = allow_downgrade;
-    download_cursor_ = 0;
+    download_cursor_ = install_cursor_ = 0;
+    committed_packages_ = 0;
+    restart_required_ = false;
     state_ = "downloading";
     progress_percent_ = 5;
     last_message_ = "Downloading verified update artifacts...";
-    start_next_artifact_download_locked();
+    start_next_artifact_download_locked(lock);
     return true;
 }
 
-void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
+void StandaloneUpdaterExtension::start_next_artifact_download_locked(std::unique_lock<std::mutex>& lock) {
     if (download_cursor_ >= candidate_.matching_artifacts.size()) {
-        execute_staged_updates_locked();
+        apply_next_package(lock);
         return;
     }
     auto& art = candidate_.matching_artifacts[download_cursor_];
@@ -1006,6 +1010,7 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
     spec.expected_sha256 = art.sha256.c_str();
 
     char err_buf[256]{};
+    lock.unlock();
     const uint64_t req = net_->request(
         kModId, &spec,
         [](const ArkNetResponseView* resp, void* ud) {
@@ -1014,6 +1019,7 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
             }
         },
         nullptr, g_ext.callback_token(), err_buf, sizeof(err_buf));
+    lock.lock();
     if (req == 0) {
         busy_ = false;
         state_ = "error";
@@ -1028,8 +1034,8 @@ void StandaloneUpdaterExtension::start_next_artifact_download_locked() {
 }
 
 void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponseView& resp) {
-    std::lock_guard lock(mutex_);
-    if (resp.request_id != active_net_req_) return;
+    std::unique_lock lock(mutex_);
+    if (!busy_ || !active_net_req_ || resp.request_id != active_net_req_) return;
     active_net_req_ = 0;
     if ((resp.error && resp.error[0]) || resp.status < 200 || resp.status >= 300) {
         busy_ = false;
@@ -1042,8 +1048,11 @@ void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponse
     if (platform_ && platform_->sha256_file) {
         char got_hex[65]{};
         char err_buf[128]{};
-        if (!platform_->sha256_file(art.staged_file.c_str(), got_hex, err_buf, sizeof(err_buf)) ||
-            std::string_view(got_hex) != art.sha256) {
+        lock.unlock();
+        const bool matched = platform_->sha256_file(art.staged_file.c_str(), got_hex, err_buf, sizeof(err_buf)) &&
+                             std::string_view(got_hex) == art.sha256;
+        lock.lock();
+        if (!matched) {
             std::error_code ec;
             fs::remove(art.staged_file, ec);
             busy_ = false;
@@ -1053,83 +1062,101 @@ void StandaloneUpdaterExtension::handle_artifact_downloaded(const ArkNetResponse
         }
     }
     ++download_cursor_;
-    start_next_artifact_download_locked();
+    start_next_artifact_download_locked(lock);
 }
 
-void StandaloneUpdaterExtension::execute_staged_updates_locked() {
-    std::vector<ReleaseArtifact> native_items;
-    uint32_t l1_applied = 0;
-    bool need_reload = false;
-
-    for (const auto& art : candidate_.matching_artifacts) {
-        if (art.layer == "profile_amod") {
-            if (!services_ || !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, manager_install_profile_package)) {
-                busy_ = false;
-                state_ = "error";
-                last_message_ = "Profile installer service unavailable";
-                return;
-            }
-            char err_buf[256]{};
-            if (!services_->manager_install_profile_package(art.staged_file.c_str(), err_buf, sizeof(err_buf))) {
-                busy_ = false;
-                state_ = "error";
-                last_message_ = "Failed installing profile " + art.id + ": " + err_buf;
-                return;
-            }
-            ++l1_applied;
-        } else if (art.layer == "mod_amod") {
-            if (!services_ || !ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, manager_import_mod_archive)) {
-                busy_ = false;
-                state_ = "error";
-                last_message_ = "Mod archive installer service unavailable";
-                return;
-            }
-            uint32_t imported = 0;
-            char err_buf[256]{};
-            if (!services_->manager_import_mod_archive(art.staged_file.c_str(), art.id.c_str(),
-                                                       &imported, err_buf, sizeof(err_buf))) {
-                busy_ = false;
-                state_ = "error";
-                last_message_ = "Failed importing mod " + art.id + ": " + err_buf;
-                return;
-            }
-            ++l1_applied;
-            need_reload = true;
-        } else if (art.layer == "native_apk" || art.layer == "native_ipa") {
-            native_items.push_back(art);
-        }
-    }
-
-    if (l1_applied > 0) {
-        installed_hotfix_channel_ = candidate_.channel;
-        installed_hotfix_code_ = candidate_.version_code;
-        const std::string record = std::to_string(installed_hotfix_code_) + "\n" +
-                                   installed_hotfix_channel_ + "\n" + candidate_.version;
-        if (!services_->storage_set_string(kStorageBucket, "installed_hotfix", record.c_str())) {
-            busy_ = false;
-            state_ = "error";
-            last_message_ = "Applied hotfix packages but could not persist release version";
-            return;
-        }
-    }
-    if (need_reload && services_ && ARK_API_HAS_FIELD(services_, ArkRuntimeServicesAPI, manager_reload_all)) {
-        (void)services_->manager_reload_all();
-    }
-
-    if (native_items.empty()) {
-        current_version_ = candidate_.version;
-        current_version_code_ = candidate_.version_code;
+void StandaloneUpdaterExtension::package_finished(uint64_t id, uint32_t committed, bool applied,
+                                                   bool restart, const char* stage, const char* error) {
+    std::unique_lock lock(mutex_);
+    if (!busy_ || !active_package_ || active_package_ != id) return;
+    active_package_ = 0;
+    committed_packages_ += committed;
+    if (!committed || (!applied && !restart) || (error && *error)) {
+        state_ = stage && std::string_view(stage) == "unconfirmed" ? "unconfirmed" : "error";
+        last_message_ = std::to_string(committed_packages_) + " package(s) committed. " +
+            candidate_.matching_artifacts[install_cursor_].id + " at " + (stage ? stage : "import") +
+            ": " + (error && *error ? error : "Activation not confirmed");
         busy_ = false;
-        state_ = "completed";
-        progress_percent_ = 100;
-        last_message_ = "Applied " + std::to_string(l1_applied) + " hot-update package(s) (no repack needed)";
+        return;
+    }
+    restart_required_ |= restart;
+    ++install_cursor_;
+    apply_next_package(lock);
+}
+
+void StandaloneUpdaterExtension::apply_next_package(std::unique_lock<std::mutex>& lock) {
+    // busy_ pins the verified candidate until the last receipt. Each importer
+    // has already activated its affected closure before reporting success.
+    const auto& artifacts = candidate_.matching_artifacts;
+    while (install_cursor_ < artifacts.size()) {
+        const auto& art = artifacts[install_cursor_];
+        if (!is_hotfix_layer(art.layer)) {
+            ++install_cursor_;
+            continue;
+        }
+        state_ = "installing";
+        last_message_ = "Installing " + art.id;
+        lock.unlock();
+        const auto request = services_->manager_import_async(art.staged_file.c_str(), art.id.c_str(),
+            art.layer == "profile_amod",
+            [](uint64_t id, uint32_t count, bool applied, bool restart,
+               const char* stage, const char* error, void* ud) {
+                if (auto self = g_ext.acquire_callback(ud))
+                    self->package_finished(id, count, applied, restart, stage, error);
+            }, g_ext.callback_token());
+        lock.lock();
+        active_package_ = request;
+        if (!request) {
+            state_ = "error";
+            last_message_ = std::to_string(committed_packages_) + " package(s) committed. Cannot submit " + art.id;
+            busy_ = false;
+        }
         return;
     }
 
-    trigger_native_repack_locked(native_items);
+    std::vector<ReleaseArtifact> native_items;
+    for (const auto& art : artifacts) {
+        if (art.layer == "native_apk" || art.layer == "native_ipa") native_items.push_back(art);
+    }
+    if (!native_items.empty()) {
+        trigger_native_repack_locked(native_items, lock);
+        return;
+    }
+    if (restart_required_) {
+        busy_ = false;
+        state_ = "restart_required";
+        last_message_ = "Files installed. Restart and verify activation before confirming the release";
+        return;
+    }
+
+    const auto record = std::to_string(candidate_.version_code) + "\n" + candidate_.channel + "\n" + candidate_.version;
+    lock.unlock();
+    char previous[512]{};
+    size_t len = 0;
+    const bool had_record = services_->storage_get_string(kStorageBucket, "installed_hotfix", previous, sizeof(previous), &len);
+    const bool staged = committed_packages_ && services_->storage_set_string(kStorageBucket, "installed_hotfix", record.c_str());
+    const bool saved = staged && services_->storage_save(kStorageBucket);
+    if (staged && !saved) {
+        if (had_record) services_->storage_set_string(kStorageBucket, "installed_hotfix", previous);
+        else services_->storage_remove_key(kStorageBucket, "installed_hotfix");
+    }
+    lock.lock();
+    busy_ = false;
+    if (!saved) {
+        state_ = "unconfirmed";
+        last_message_ = "Packages applied. Could not persist the release version";
+        return;
+    }
+    installed_hotfix_channel_ = candidate_.channel;
+    current_version_code_ = installed_hotfix_code_ = candidate_.version_code;
+    current_version_ = candidate_.version;
+    state_ = "completed";
+    progress_percent_ = 100;
+    last_message_ = "Applied " + std::to_string(committed_packages_) + " package(s)";
 }
 
-void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<ReleaseArtifact>& native_items) {
+void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<ReleaseArtifact>& native_items,
+                                                              std::unique_lock<std::mutex>& lock) {
     if (!platform_ || !ARK_API_HAS_FIELD(platform_, ArkPlatformBridgeAPI, repackage_and_install_update)) {
         busy_ = false;
         state_ = "error";
@@ -1176,27 +1203,37 @@ void StandaloneUpdaterExtension::trigger_native_repack_locked(const std::vector<
     last_message_ = is_ios ? "Repackaging unsigned iOS IPA..." : "Repackaging & signing Android APK...";
 
     const std::string spec_str = js.str();
+    lock.unlock();
     const uint64_t req_id = platform_->repackage_and_install_update(
         kModId, spec_str.c_str(),
-        [](uint64_t /*id*/, uint32_t pct, const char* stage, void* ud) {
+        [](uint64_t id, uint32_t pct, const char* stage, void* ud) {
             auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
+            if (!id || id != self->active_repack_) return;
             self->progress_percent_ = 60u + (std::min<uint32_t>(pct, 100u) * 40u) / 100u;
             if (stage && stage[0]) self->last_message_ = stage;
         },
-        [](uint64_t /*id*/, int32_t ok, const char* out_path, const char* msg, void* ud) {
+        [](uint64_t id, int32_t ok, const char* out_path, const char* msg, void* ud) {
             auto self = g_ext.acquire_callback(ud);
             if (!self) return;
             std::lock_guard lk(self->mutex_);
+            if (!id || id != self->active_repack_) return;
+            self->active_repack_ = 0;
             self->busy_ = false;
             self->last_output_path_ = out_path ? out_path : "";
             self->last_message_ = msg ? msg : (ok ? "Update ready" : "Repackage failed");
             self->state_ = ok ? "completed" : "error";
-            if (ok) self->progress_percent_ = 100;
+            if (ok) {
+                self->progress_percent_ = 100;
+                self->last_message_ += ". Repack complete. Device installation and restart not confirmed";
+            }
+            if (self->committed_packages_) self->last_message_ += ". Packages committed: " +
+                std::to_string(self->committed_packages_);
         },
-g_ext.callback_token());
-
+        g_ext.callback_token());
+    lock.lock();
+    active_repack_ = req_id;
     if (req_id == 0) {
         busy_ = false;
         state_ = "error";

@@ -127,7 +127,12 @@ function M.render(ctx, m)
     add_wrapped_paragraph("Mod ID：" .. mod_id, 0.54, common.COL_INK_MUTED, 4.0)
     local runtime_kind = m.is_native and "原生 + Lua / 原生二进制" or "Lua 脚本"
     if m.native_active then
-        runtime_kind = runtime_kind .. "（原生实例运行中）"
+        runtime_kind = runtime_kind .. "（原生库驻留）"
+    end
+    add_wrapped_paragraph(common.package_status(m), 0.55, common.COL_INK_MUTED, 4.0)
+    if m.source then
+        add_wrapped_paragraph("来源 " .. m.source .. (m.integrity == "verified_at_install"
+            and "（安装时已验签）" or ""), 0.52, common.COL_INK_MUTED, 4.0)
     end
     local api_str = (type(m.loader_api) == "string" and m.loader_api ~= "") and m.loader_api or "默认兼容 (v1)"
     add_wrapped_paragraph(string.format(
@@ -188,7 +193,7 @@ function M.render(ctx, m)
             add_wrapped_paragraph("状态变更需要重启游戏进程后完全生效（原生模块在进程退出前保持隔离）。", 0.53, common.COL_BADGE_WARN, 4.0)
         end
         if type(m.last_error) == "string" and m.last_error ~= "" then
-            add_wrapped_paragraph("详细信息：" .. m.last_error, 0.53, common.COL_BADGE_ERROR, 4.0)
+            add_wrapped_paragraph((m.blocked_stage or "") .. "  " .. m.last_error, 0.53, common.COL_BADGE_ERROR, 4.0)
         elseif m.quarantined then
             add_wrapped_paragraph("该 Mod 因启动或运行崩溃已被安全隔离；可点击下方「重试」重新尝试加载。", 0.53, common.COL_BADGE_ERROR, 4.0)
         end
@@ -318,6 +323,25 @@ function M.render(ctx, m)
             on_click = on_toggle,
         })
 
+        if not m.enabled and not m.loaded and not m.requires_restart then
+            local armed = state.pending_delete_id == "data:" .. mod_id
+            table.insert(detail_actions, {
+                style = armed and "danger_solid" or "danger",
+                text = armed and "确认清空" or "清空数据",
+                font_scale = 0.52,
+                on_click = function()
+                    if armed then
+                        state.pending_delete_id = nil
+                        local ok, why = ark.manager.clear_mod_data(mod_id)
+                        state.status_text = ok and "已清空存储和用户文件，保留设置" or why
+                    else
+                        state.pending_delete_id = "data:" .. mod_id
+                        state.status_text = "再次点击将永久清空 " .. mod_name .. " 的存储和用户文件，保留设置"
+                    end
+                    ctx.rebuild_panel(true)
+                end,
+            })
+        end
         local confirming = (state.pending_delete_id == mod_id)
         table.insert(detail_actions, {
             style = confirming and "danger_solid" or "danger",
@@ -335,11 +359,11 @@ function M.render(ctx, m)
                 if ok then
                     local restore_s = state.saved_list_scroll or 0.0
                     state.detail_mod_id = nil
-                    state.status_text   = "已删除 Mod: " .. mod_name
+                    state.status_text   = "已卸载并保留用户数据 " .. mod_name
                     common.update_entry_badge()
                     local host_root_cur = state.panel_host_root ~= 0 and state.panel_host_root or state.scene_root
                     ctx.close_panel()
-                    state.status_text = "已删除 Mod: " .. mod_name
+                    state.status_text = "已卸载并保留用户数据 " .. mod_name
                     ctx.open_panel(true, restore_s, host_root_cur)
                 else
                     state.status_text = "删除失败: " .. (err or "未知错误")

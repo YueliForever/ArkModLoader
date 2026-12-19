@@ -616,61 +616,12 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
 
     local function on_import()
         state.pending_delete_id = nil
-        local pst = (ark.platform and ark.platform.status) and ark.platform.status() or nil
-        if pst and pst.jni_bridge_available and ark.platform.pick_file and ark.manager.import_archive then
-            state.status_text = "请在文件选择器中选择 Mod 压缩包 (.zip)..."
-            if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
-                common.set_text(state.status_label, state.status_text)
-            end
-            local req_id, pick_err = ark.platform.pick_file("*/*", function(ok, staged_path, err)
-                local function release_stage()
-                    if ark.platform and ark.platform.release_import_stage
-                        and type(staged_path) == "string" and staged_path ~= "" then
-                        local stage_dir = staged_path:match("^(.*)[/\\][^/\\]+$")
-                        if stage_dir and stage_dir ~= "" then
-                            pcall(ark.platform.release_import_stage, stage_dir)
-                        end
-                    end
-                end
-                if not ok or type(staged_path) ~= "string" or staged_path == "" then
-                    release_stage()
-                    state.status_text = (err and err ~= "")
-                        and ("已取消或读取失败: " .. common.truncate_str(err, 40))
-                        or "已取消选择压缩包"
-                else
-                    local count, imp_err, _ids, subdir = ark.manager.import_archive(staged_path)
-                    release_stage()
-                    if count and count > 0 then
-                        state.status_text = (subdir and subdir ~= "")
-                            and string.format("已导入 %d 个 Mod 至 mods/%s/ 并完成热重载", count, subdir)
-                            or string.format("已导入 %d 个 Mod 至 mods/ 并完成热重载", count)
-                    else
-                        state.status_text = "导入失败: " .. common.truncate_str(imp_err or "压缩包中未发现有效 Mod", 44)
-                    end
-                end
-                common.update_entry_badge()
-                if state.panel_open then M.rebuild_panel(false) end
-            end)
-            if not req_id then
-                state.status_text = "无法打开文件选择器: " .. common.truncate_str(pick_err or "未知错误", 40)
-                if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
-                    common.set_text(state.status_label, state.status_text)
-                end
-            end
-            return
+        common.import_packages(function()
+            if state.panel_open then M.rebuild_panel(false) end
+        end)
+        if state.status_label ~= 0 and ark.ui.is_valid(state.status_label) then
+            common.set_text(state.status_label, state.status_text)
         end
-
-        local count, err = ark.manager.import_pending()
-        if count and count > 0 then
-            state.status_text = string.format("成功导入 %d 个 Mod 并完成热重载", count)
-        else
-            local idir = ark.manager.get_import_dir() or "import/"
-            state.status_text = (err and err ~= "")
-                and ("导入提示: " .. common.truncate_str(err, 42))
-                or ("未发现待导入 Mod，请放入: " .. common.truncate_str(idir, 36))
-        end
-        common.update_entry_badge()
-        M.rebuild_panel(false)
     end
 
     local function on_reload()
@@ -682,6 +633,8 @@ function M.open_panel(skip_intro_anim, initial_scroll, host_root_override, force
             state.status_text = res.safe_mode_exit_scheduled
                 and "当前仍处于安全模式，请重启游戏以完成退出并加载 Mod"
                 or "当前处于安全模式，用户 Mod 已暂停；请先退出安全模式并重启"
+        elseif res and res.error and res.error ~= "" then
+            state.status_text = "重载未完成，" .. common.truncate_str(res.error, 50)
         elseif res and res.requires_restart then
             state.status_text = "需要重启后才能完成热重载"
         elseif res then

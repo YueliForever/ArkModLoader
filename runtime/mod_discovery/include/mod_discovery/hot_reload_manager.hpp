@@ -28,6 +28,7 @@
 namespace ark::runtime {
 
 class IWasmHostPort;
+namespace hot_reload_detail { class InstallTransaction; }
 
 enum class InstanceStage : uint8_t { Preparing, Activating, Ready, Stopping, Releasing, Stopped };
 
@@ -35,6 +36,15 @@ struct ModRuntimeState {
     std::string id;
     std::string name;
     std::string version;
+    // version keeps the legacy running-first display. These fields do not fall back.
+    std::string installed_version;
+    std::string desired_version;
+    std::string running_version;
+    std::string resident_version;
+    uint64_t instance_id = 0;
+    std::string source;
+    std::string integrity;
+    std::string blocked_stage;
     uint32_t manifest_version = 1;
     std::string loader_api;
     int32_t priority = 0;
@@ -45,6 +55,7 @@ struct ModRuntimeState {
     bool is_native_binary = false;
     bool native_active = false;   /* Native binary instance is currently active in the running process */
     bool requires_restart = false;
+    bool staged = false; // A deferred journal owns this revision until cold startup.
     size_t cleanup_failures = 0;
     bool incompatible_api = false;  /* Manifest v2 loader_api constraint not satisfied */
     bool awaiting_consent = false;  /* Manifest v2 high-risk permissions pending user confirmation */
@@ -196,16 +207,21 @@ struct SingleReloadResult {
     ArkSandboxMode effective_sandbox = ARK_SANDBOX_STANDARD;
     std::string error;
     bool files_committed = false;
+    bool configuration_saved = false;
+    bool unconfirmed = false;
+    std::string stage;
 };
 
-struct ArchiveImportResult {
+struct DevSyncResult : SingleReloadResult {
+    std::string target;
+};
+
+struct ArchiveImportResult : SingleReloadResult {
     size_t imported_count = 0;
-    bool requires_restart = false;
     std::string target_subdir;
     std::string installed_profile_id;
     std::string installed_profile_path;
     std::vector<std::string> imported_ids;
-    std::string error;
 };
 
 struct BackupArchiveResult {
@@ -219,6 +235,9 @@ struct BackupArchiveResult {
 
 struct RestoreBackupResult {
     bool ok = false;
+    bool files_committed = false;
+    bool requires_restart = false;
+    std::string activation_error;
     uint32_t restored_files = 0;
     uint32_t restored_mods = 0;
     std::vector<std::string> restored_mod_ids;
@@ -229,7 +248,7 @@ struct RestoreBackupResult {
  * HotReloadManager - Zero-Restart VFS/Lua Hot Load/Unload, Import/Delete,
  * Protected Built-in System Mod Support & Automatic Per-Mod Fault Rollback.
  */
-class HotReloadManager {
+class HotReloadManager : public std::enable_shared_from_this<HotReloadManager> {
 public:
     static constexpr std::string_view kBuiltinModManagerId = "ark.mod_manager";
 
@@ -253,6 +272,7 @@ public:
     /* Isolated single-mod hot reload: tears down and reloads ONLY target_mod_id and
      * its transitive dependent closure, leaving all unrelated running user mods live. */
     SingleReloadResult reload_mod(std::string_view mod_id);
+    AsyncRequest submit_sync(std::string mod_id, core::json::JsonArray changes, std::string& error);
     SingleReloadResult sync_dev_files(std::string_view mod_id, const core::json::JsonArray& changes);
 
     bool set_mod_enabled(std::string_view mod_id, bool enabled, std::string* out_error = nullptr);
@@ -273,7 +293,11 @@ public:
                                                   std::string_view expected_platform = {},
                                                   std::string_view expected_arch = {},
                                                   std::string_view expected_build_id = {});
+    // An empty path consumes the import inbox. The caller supplies a Main/GL observer.
+    AsyncRequest submit_import(std::string path, AsyncRequest::Listener observer, std::string& error,
+                               std::string display = {}, std::optional<bool> profile = {});
     size_t import_pending_mods(std::string* out_error = nullptr);
+    bool clear_mod_data(std::string_view mod_id, std::string* out_error = nullptr);
     bool delete_mod(std::string_view mod_id, std::string* out_error = nullptr);
 
     /* Escape hatch & local migration helpers (one-click backup/restore, recent-mod disable, log export) */
@@ -310,6 +334,12 @@ public:
     void set_sandbox_changed_callback(SandboxChangedCallback cb);
 
 private:
+    struct ChangePlan;
+    ChangePlan prepare_change(std::vector<std::string> ids, std::vector<core::ModManifest> scanned,
+                              bool startup = false, bool installing = false, bool restoring = false,
+                              bool deleting = false);
+    SingleReloadResult apply_change(ChangePlan& change);
+    std::vector<core::ModManifest> scan_users() const;
     struct InstallSource {
         std::string id;
         std::filesystem::path source_dir;
@@ -359,11 +389,27 @@ private:
     void publish_sandbox(const SandboxUpdate& update);
     void load_toggle_overrides_locked();
     [[nodiscard]] core::Result<std::monostate> save_toggle_overrides_locked() const;
+    core::Result<std::monostate> write_preferences(const std::unordered_map<std::string, bool>& toggles,
+        const std::unordered_map<std::string, uint32_t>& consents,
+        const std::unordered_map<std::string, std::string>& sources, const std::string& key, bool native,
+        const std::unordered_map<std::string, std::string>& notes) const;
     bool report_state_write_error_locked(std::string_view mod_id, std::string error,
                                          std::string* out_error);
-    [[nodiscard]] core::Result<std::monostate> enable_installed_mods(const std::vector<std::string>& ids);
-    bool install_mod_batch(const std::vector<InstallSource>& sources,
-                           std::string_view group, std::string& error);
+    core::Result<std::monostate> save_install_state(const hot_reload_detail::InstallTransaction& tx);
+    template<typename Job>
+    AsyncRequest submit_install(Job job, AsyncRequest::Listener observer, std::string& error);
+    SingleReloadResult sync_gated(std::string_view id, const core::json::JsonArray& changes, const AsyncRequest& request);
+    ArchiveImportResult import_inbox(const AsyncRequest& request);
+    ArchiveImportResult import_archive_gated(std::string_view path, std::string_view display, const AsyncRequest& request,
+                                            std::optional<bool> profile = {});
+    ArchiveImportResult import_directory_gated(std::string_view path, const AsyncRequest& request);
+    ProfileInstallSummary install_profile_gated(std::string_view path, std::string_view platform = {},
+                                               std::string_view arch = {}, std::string_view build_id = {});
+    SingleReloadResult commit_package_change(hot_reload_detail::InstallTransaction& tx, const AsyncRequest& request = {});
+    SingleReloadResult install_mod_batch(const std::vector<InstallSource>& sources, std::string_view group,
+                                         std::string source, const AsyncRequest& request,
+                                         std::string package = {}, std::string signature = {});
+    bool can_replace_files(const std::vector<std::string>& ids) const;
     struct Activation {
         InstanceStage stage = InstanceStage::Preparing;
         bool native_started = false;
@@ -378,7 +424,7 @@ private:
     bool stop_instances(const std::vector<std::string>& ids, bool refresh = false, bool notify = true);
     bool drain_stops();
     std::deque<std::string> stops_;
-    std::optional<std::string> resume_reload_;
+    std::optional<std::vector<std::string>> resume_reload_;
     std::atomic<bool> stopping_{false};
     std::atomic<bool> pending_{false};
     struct ActivationResult {
@@ -411,12 +457,17 @@ private:
     std::unordered_map<std::string, uint64_t> providers_;
     std::atomic<bool> restore_recovery_pending_ = false;
     bool pending_committed_install_ = false;
+    bool state_unreadable_ = false;
+    std::string configured_transaction_;
     mutable std::mutex mutex_;
     mutable LifecycleOp active_op_ = LifecycleOp::None;
     std::unordered_map<std::string, bool> toggle_overrides_;
     std::unordered_map<std::string, uint32_t> granted_consents_;
     std::unordered_map<std::string, std::string> state_write_errors_;
-    std::unordered_map<std::string, core::ModManifest> known_manifests_;
+    // The live graph is independent of the latest disk scan, including rejected replacements.
+    std::unordered_map<std::string, core::ModManifest> live_manifests_;
+    std::unordered_map<std::string, std::string> install_sources_;
+    std::unordered_map<std::string, std::string> recovery_notes_;
     struct RiskReport {
         core::OwnerToken owner;
         std::string reason;

@@ -15,7 +15,7 @@
 | Converged C-ABI version | **v2.2** (`ArkHostAPI`: **18** bootstrap methods) | `sdk/idl/manifest.yaml` / `sdk/c_api/abi_v2.0.lock.json` |
 | Public C-ABI headers / structs / enums | **28** / **139** / **21** | `sdk/c_api/*.h` |
 | Unified IDL event catalog entries | **23** | `sdk/idl/*.yaml` |
-| Declarative Lua SDK namespaces / functions | **49** / **853** | `sdk/idl/*.yaml` |
+| Declarative Lua SDK namespaces / functions | **49** / **855** | `sdk/idl/*.yaml` |
 | Validated mod & extension manifests (`mod.json`) | **18** | `examples/`, `extensions/`, `mods_builtin/` |
 | Formal JSON Schemas (Draft 2020-12) | **5** | `schemas/*.schema.json` |
 | Non-proprietary binding fact snapshots | **5** | `bindings/profiles/*.facts.json` |
@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **324** across **24** suites
+- **Per-test CTest registrations**: **328** across **24** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -58,11 +58,11 @@
 | `gameplay_charts` | 17 |
 | `hook_contracts` | 3 |
 | `lifecycle` | 7 |
-| `mod_isolation` | 24 |
+| `mod_isolation` | 27 |
 | `mods_sandbox` | 31 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `runtime_contracts` | 41 |
+| `runtime_contracts` | 42 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 11 |
 | `ui_ipc` | 14 |

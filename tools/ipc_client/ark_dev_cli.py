@@ -79,6 +79,7 @@ def run_watch(args: argparse.Namespace, token: str | None) -> int:
 
     schema = validate_schemas.load_schema("schemas/mod.manifest.schema.json")
     synced: dict[str, bytes] = {}
+    in_flight = False
     mod_id = None
     last_error = None
     client = ArkJsonRpcClient(args.host, args.port, token=token)
@@ -134,21 +135,39 @@ def run_watch(args: argparse.Namespace, token: str | None) -> int:
                     if "error" in reply:
                         client.close()
                         raise ValueError(reply["error"]["message"])
-                reply = client.call("dev.sync", {"mod_id": mod_id, "changes": changes})
+                # Once sent, a dropped connection must not silently replay an activation.
+                in_flight = True
+                reply = client.call("dev.sync", {"mod_id": mod_id, "changes": changes, "async": True})
+                deadline = time.monotonic() + 300
+                while "result" in reply and reply["result"].get("pending"):
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("Sync unconfirmed. Inspect package status before retrying")
+                    time.sleep(0.05)
+                    reply = client.call("dev.sync", {"mod_id": mod_id, "request_id": reply["result"]["request_id"]})
                 if "error" in reply:
                     if reply["error"].get("code") == -32004:
                         client.close()
                     raise ValueError(reply["error"]["message"])
+                result = reply["result"]
+                in_flight = False
+                if result.get("unconfirmed"):
+                    print(f"[WATCH] {mod_id}: outcome unconfirmed. Inspect before retrying", file=sys.stderr, flush=True)
+                    return 1
                 synced = files
                 last_error = None
-                result = reply["result"]
                 if reload_error := result.get("reload_error"):
-                    print(f"[WATCH] {mod_id}: files saved, reload failed: {reload_error}", file=sys.stderr, flush=True)
+                    stage = result.get("stage", "reload")
+                    print(f"[WATCH] {mod_id}: files committed, {stage} failed: {reload_error}", file=sys.stderr, flush=True)
+                elif result.get("requires_restart"):
+                    print(f"[WATCH] {mod_id}: restart required", file=sys.stderr, flush=True)
                 elif mod_id not in result.get("reloaded", []):
                     print(f"[WATCH] {mod_id}: files saved, Mod is inactive", file=sys.stderr, flush=True)
                 else:
                     print(f"[OK] {mod_id}: synchronized and reloaded {len(changes)} file(s)", flush=True)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+                if in_flight:
+                    print(f"[WATCH] {mod_id}: sync stopped. Inspect before retrying: {exc}", file=sys.stderr, flush=True)
+                    return 1
                 if isinstance(exc, (OSError, RuntimeError)):
                     client.close()
                 if str(exc) != last_error:

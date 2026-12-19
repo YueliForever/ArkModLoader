@@ -24,6 +24,7 @@ class LuaScriptHost;
 enum class LuaAccessTier : uint8_t {
     Standard = 0,     /* Safe in official / standard mode */
     OfflineOnly = 1,  /* Requires ARK_SANDBOX_OFFLINE (or community policy) */
+    Manager = 3,      /* Published only in the built-in system VM */
     Privileged = 2,   /* Requires an explicit manifest capability */
 };
 
@@ -150,6 +151,7 @@ inline const char* lua_access_tier_name(LuaAccessTier tier) noexcept {
     switch (tier) {
         case LuaAccessTier::Standard:    return "standard";
         case LuaAccessTier::OfflineOnly: return "offline";
+        case LuaAccessTier::Manager:     return "manager";
         case LuaAccessTier::Privileged:  return "privileged";
     }
     return "standard";

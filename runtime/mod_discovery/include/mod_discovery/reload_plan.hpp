@@ -34,6 +34,7 @@ struct ReloadCandidates {
     std::unordered_set<std::string> high_risk_edits;
     core::SemVer loader_api;
     bool official = true;
+    bool full = false;
 };
 
 struct ReloadPlan {
@@ -49,6 +50,6 @@ struct ReloadPlan {
 // candidate dependencies and versioned incompatibilities.
 std::vector<std::string> plan_stop_all(const std::vector<std::string>& mounted);
 ReloadPlan plan_retirement(const std::vector<std::string>& targets, const RunningMods& running);
-ReloadPlan plan_reload(const std::string& target, const RunningMods& running, const ReloadCandidates& candidates);
+ReloadPlan plan_reload(const std::vector<std::string>& targets, const RunningMods& running, const ReloadCandidates& candidates);
 
 } // namespace ark::runtime::hot_reload_detail

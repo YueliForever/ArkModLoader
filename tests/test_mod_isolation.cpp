@@ -791,10 +791,12 @@ void test_permission_consent_escalation_and_persistence() {
         "entry_script": "main.lua",
         "permissions": ["community_server", "native_hook"]
     })");
+    const auto previous = mgr.activation_owner("demo.community_v2", ark::core::Backend::Lua);
     const auto esc_r = mgr.reload_mod("demo.community_v2");
     ARK_CHECK(!esc_r.ok && esc_r.error.find("native_hook") != std::string::npos);
     const auto st_comm_esc = find_state("demo.community_v2");
-    ARK_CHECK(st_comm_esc && !st_comm_esc->loaded && st_comm_esc->awaiting_consent &&
+    ARK_CHECK(previous && previous->active() && !previous->permits(ARK_CAP_NATIVE_HOOK));
+    ARK_CHECK(st_comm_esc && st_comm_esc->loaded && st_comm_esc->awaiting_consent &&
               st_comm_esc->pending_permissions.size() == 1 &&
               st_comm_esc->pending_permissions[0] == "native_hook");
 
@@ -1041,9 +1043,15 @@ void test_mod_storage_preserves_unreadable_documents() {
     ModStorageService reopened(root.generic_string());
     ARK_CHECK(reopened.get_string("new", "key") == "created");
 
-    ARK_CHECK(storage.clear_mod("future"));
-    ARK_CHECK(storage.load_mod("future"));
-    ARK_CHECK(storage.list_entries("future").empty());
+    std::string before, after;
+    ARK_CHECK(read_file_bytes(future, before));
+    ARK_CHECK(!storage.clear_mod("future"));
+    ARK_CHECK(read_file_bytes(future, after) && before == after);
+    ARK_CHECK(!storage.load_mod("future"));
+    ARK_CHECK(storage.clear_mod("new"));
+    ARK_CHECK(storage.load_mod("new"));
+    ARK_CHECK(storage.list_entries("new").empty());
+    ARK_CHECK(read_file_bytes(root / "legacy.dat.legacy.bak", after) && after == "key=legacy\\nvalue\r\n");
 }
 
 void test_mod_storage_private_file_commit() {
@@ -2066,13 +2074,228 @@ void test_reload_preserves_live_state_on_conflict_or_invalid_manifest() {
     ARK_CHECK(mgr.load_initial_mods().loaded == 2);
     f.write("theme.base", 2);
     ARK_CHECK(mgr.reload_mod("theme.extra").ok);
+    const auto base = mgr.activation_owner("theme.base", ark::core::Backend::Lua);
+    const auto extra = mgr.activation_owner("theme.extra", ark::core::Backend::Lua);
+    ARK_CHECK(!mgr.reload_mod("theme.base").ok);
+    ARK_CHECK(base && extra && base->active() && extra->active());
+    ARK_CHECK(mgr.reload_all_mods().loaded == 2);
+    ARK_CHECK(base->active() && extra->active());
     std::string error;
+    ARK_CHECK(f.lua.execute_script("theme.base", 0, "assert(marker == 42)", &error));
+    f.write("theme.extra", 2, R"(,"dependencies":{"theme.base":"^1.0.0"})");
+    ARK_CHECK(!mgr.reload_mod("theme.base").ok && base->active() && extra->active());
+    f.write("theme.base", 2, R"(,"depends":["theme.extra"])");
+    f.write("theme.extra", 2, R"(,"depends":["theme.base"])");
+    ARK_CHECK(!mgr.reload_all_mods().error.empty() && base->active() && extra->active());
     ARK_CHECK(f.lua.execute_script("theme.base", 0, "assert(marker == 42)", &error));
     files::write_text_file(f.root / "mods/theme.extra/mod.json", "{");
     const auto bad = mgr.reload_mod("theme.extra");
     ARK_CHECK(!bad.ok && !bad.error.empty());
     ARK_CHECK(f.lua.mod_env_count() == 2);
     ARK_CHECK(f.lua.execute_script("theme.extra", 0, "assert(ok)", &error));
+}
+
+void test_package_commit_receipts_and_reopen() {
+    using namespace runtime;
+    {
+        ReloadFixture f;
+        f.write("pkg", 1);
+        const auto file = f.root / "mods_state.dat";
+        ARK_CHECK(data::save_versioned_document(file, "mods_state", 99, core::json::JsonVal{core::json::JsonObject{}}));
+        const auto original = files::read_text_file(file);
+        HotReloadManager manager(f.config());
+        ARK_CHECK(manager.load_initial_mods().loaded == 0);
+        ARK_CHECK(manager.list_mods().at(0).blocked_stage == "configuration");
+        ARK_CHECK(!manager.set_mod_enabled("pkg", true));
+        ARK_CHECK(!manager.delete_mod("pkg") && files::read_text_file(file) == original);
+        ARK_CHECK(std::filesystem::exists(f.root / "mods/pkg/main.lua"));
+    }
+    namespace fs = std::filesystem;
+    for (const bool committed : {false, true}) {
+        ReloadFixture f;
+        f.write("pkg", 1, "", "marker=1");
+        f.write("consumer", 1, R"(,"dependencies":{"pkg":"1.0.0"})", "marker=2");
+        const auto src = f.root / "src";
+        files::write_text_file(src / "mod.json", R"({"id":"pkg","version":"2.0.0","entry_script":"main.lua"})");
+        auto cfg = f.config();
+        cfg.allow_install_journal_write = [&](std::string_view phase) {
+            if (phase == (committed ? "configured" : "swapping"))
+                f.write("consumer", 2, R"(,"dependencies":{"pkg":"^3.0.0"})");
+            return true;
+        };
+        HotReloadManager manager(cfg);
+        ARK_CHECK(manager.load_initial_mods().loaded == 2);
+        std::string error;
+        ARK_CHECK(!manager.import_mod(src.string(), &error) && error.find("entry") != std::string::npos);
+        files::write_text_file(src / "main.lua", "marker=3");
+        ARK_CHECK(!manager.import_mod(src.string(), &error));
+        ARK_CHECK(error.find(committed ? "unconfirmed" : "before swap") != std::string::npos);
+        ARK_CHECK(f.stopped.empty() && f.lua.execute_script("pkg", 0, "assert(marker==1)", &error));
+        ARK_CHECK(f.lua.execute_script("consumer", 0, "assert(marker==2)", &error));
+        ARK_CHECK(files::read_text_file(f.root / "mods/pkg/main.lua") == (committed ? "marker=3" : "marker=1"));
+    }
+    for (const std::string fault : {"swapping", "committed", "configured", "applied", "cleanup", "failed"}) {
+        ReloadFixture f;
+        f.write("pkg", 1, "", "marker = 1");
+        const auto src = f.root / "src";
+        files::write_text_file(src / "mod.json", R"({"id":"pkg","version":"2.0.0","entry_script":"main.lua"})");
+        files::write_text_file(src / "main.lua", fault == "failed" ? "error('bad replacement')" : "marker = 2");
+        auto cfg = f.config();
+        int hits = 0;
+        {
+            auto run = cfg;
+            run.allow_install_journal_write = [&](std::string_view phase) {
+                if (phase != fault) return true;
+                ++hits;
+                return false;
+            };
+            HotReloadManager manager(std::move(run));
+            ARK_CHECK(manager.load_initial_mods().loaded == 1);
+            const auto old = manager.activation_owner("pkg", core::Backend::Lua);
+            std::string error;
+            ARK_CHECK(!manager.import_mod(src.string(), &error) && !error.empty() && hits == 1);
+            const bool pre = fault == "swapping" || fault == "committed" || fault == "configured";
+            ARK_CHECK(old && old->active() == pre);
+            if (pre) ARK_CHECK(f.lua.execute_script("pkg", 0, "assert(marker == 1)", &error));
+            else if (fault != "failed") ARK_CHECK(f.lua.execute_script("pkg", 0, "assert(marker == 2)", &error));
+        }
+        const auto stops = f.stopped.size();
+        for (int restart = 0; restart < 2; ++restart) {
+            HotReloadManager reopened(cfg);
+            ARK_CHECK(f.stopped.size() == stops && f.lua.mod_env_count() == 0);
+            for (const auto& entry : fs::directory_iterator(f.root / "mods"))
+                ARK_CHECK(!entry.path().filename().string().starts_with(".ark_tx_"));
+            const auto receipt = data::load_versioned_document(f.root / "mods/.ark_last_install.dat", "mod_install_tx", 3);
+            if (fault == "swapping" || fault == "committed") {
+                ARK_CHECK(receipt.status == data::DocumentLoadStatus::NotFound);
+                ARK_CHECK(files::read_text_file(f.root / "mods/pkg/main.lua") == "marker = 1");
+            } else {
+                ARK_CHECK(receipt.ok() && receipt.payload.find("state"));
+                ARK_CHECK(receipt.payload.find("state")->as_str() == (fault == "cleanup" ? "applied" :
+                    fault == "configured" ? "restart" : "unconfirmed"));
+                ARK_CHECK(files::read_text_file(f.root / "mods/pkg/main.lua") != "marker = 1");
+                if (fault == "applied" || fault == "failed") {
+                    ARK_CHECK(reopened.load_initial_mods().loaded == 0);
+                    ARK_CHECK(reopened.list_mods().at(0).blocked_stage == "unconfirmed");
+                    ARK_CHECK(files::read_text_file(f.root / "mods/.ark_rollback/pkg/main.lua") == "marker = 1");
+                }
+            }
+        }
+    }
+}
+
+void test_package_inbox_cancel_partial_and_shutdown() {
+    using namespace runtime;
+    using namespace std::chrono_literals;
+    namespace fs = std::filesystem;
+    ReloadFixture f;
+    MainThreadDispatcher main;
+    main.bind_current_thread_as_main();
+    auto cfg = f.config();
+    cfg.main_thread = &main;
+    cfg.import_dir = (f.root / "inbox").string();
+    std::atomic<bool> stop_after_configuration{false};
+    cfg.allow_install_journal_write = [&](std::string_view state) {
+        if (state == "configured" && stop_after_configuration.load()) main.stop_accepting();
+        return true;
+    };
+    const auto src = f.root / "inbox/pkg";
+    files::write_text_file(src / "mod.json", R"({"id":"pkg","version":"2.0.0","entry_script":"main.lua"})");
+    files::write_text_file(src / "main.lua", "x=42");
+    files::write_text_file(f.root / "inbox/z_bad/mod.json", "{");
+    auto manager = std::make_shared<HotReloadManager>(cfg);
+    int calls = 0;
+    std::string error;
+    auto submit = [&]() {
+        return manager->submit_import({}, [&](const RequestReceipt&) { ++calls; }, error);
+    };
+    const auto wait = [&](const AsyncRequest& request) {
+        const auto until = std::chrono::steady_clock::now() + 10s;
+        while ((!main.workers_drained() || !request.terminal()) && std::chrono::steady_clock::now() < until) {
+            main.drain();
+            std::this_thread::sleep_for(1ms);
+        }
+        main.drain();
+        ARK_CHECK(request.terminal() && main.workers_drained());
+    };
+    const auto cancelled = submit();
+    ARK_CHECK(cancelled && !submit() && !manager->delete_mod("pkg", &error));
+    ARK_CHECK(cancelled.cancel() == RequestCancel::Cancelled);
+    wait(cancelled);
+    ARK_CHECK(calls == 1 && fs::exists(src) && !fs::exists(f.root / "mods/pkg"));
+    const auto partial = submit();
+    wait(partial);
+    ARK_CHECK(calls == 2 && partial.phase() == RequestPhase::Failed);
+    const auto* batch = std::any_cast<ArchiveImportResult>(&partial.receipt()->result);
+    ARK_CHECK(batch && batch->imported_count == 1 && !batch->error.empty());
+    ARK_CHECK(batch->stage == "validation" && batch->files_committed && batch->configuration_saved);
+    ARK_CHECK(!fs::exists(src) && fs::exists(f.root / "inbox/z_bad") && f.stopped.empty());
+    ARK_CHECK(f.lua.execute_script("pkg", 0, "assert(x == 42)", &error));
+    const auto sync = manager->submit_sync("pkg", {core::json::JsonVal{core::json::JsonObject{
+        {"path", core::json::JsonVal{std::string("main.lua")}},
+        {"hex", core::json::JsonVal{std::string("783d3433")}}}}}, error);
+    ARK_CHECK(sync);
+    wait(sync);
+    const auto saved = main.find_request(sync.id()).receipt();
+    ARK_CHECK(saved && saved->phase == RequestPhase::Succeeded);
+    const auto* info = std::any_cast<DevSyncResult>(&saved->result);
+    ARK_CHECK(info && info->files_committed && info->configuration_saved && info->target == "pkg");
+    ARK_CHECK(f.lua.execute_script("pkg", 0, "assert(x == 43)", &error) && f.stopped.size() == 1);
+    stop_after_configuration = true;
+    const auto last = manager->submit_sync("pkg", {core::json::JsonVal{core::json::JsonObject{
+        {"path", core::json::JsonVal{std::string("main.lua")}},
+        {"hex", core::json::JsonVal{std::string("783d3434")}}}}}, error);
+    ARK_CHECK(last);
+    wait(last);
+    ARK_CHECK(last.phase() == RequestPhase::Unconfirmed && calls == 2);
+    auto receipt = last.receipt();
+    const auto* pending = std::any_cast<DevSyncResult>(&receipt->result);
+    ARK_CHECK(pending && pending->files_committed && pending->configuration_saved && pending->unconfirmed);
+    ARK_CHECK(files::read_text_file(f.root / "mods/pkg/main.lua") == "x=44");
+    ARK_CHECK(f.lua.execute_script("pkg", 0, "assert(x == 43)", &error));
+    main.stop_accepting();
+    manager.reset();
+    HotReloadManager reopened(f.config());
+    ARK_CHECK(reopened.load_initial_mods().loaded == 0 && reopened.list_mods().at(0).blocked_stage == "unconfirmed");
+}
+
+void test_package_delete_preserves_user_content() {
+    using namespace runtime;
+    namespace fs = std::filesystem;
+    ReloadFixture f;
+    f.write("pkg", 1);
+    auto cfg = f.config();
+    const auto kv = f.root / "mod_data/pkg.dat";
+    const auto content = f.root / "mod_data/pkg/files/song.txt";
+    files::write_text_file(kv, "score=7");
+    files::write_text_file(content, "user song");
+    files::write_text_file(f.root / "mod_data/other.dat", "other");
+    files::write_text_file(f.root / "mods_state.dat", "pkg=1\nconsent:pkg=7\n");
+    std::string error;
+    {
+        HotReloadManager manager(cfg);
+        ARK_CHECK(manager.load_initial_mods().loaded == 1);
+        ARK_CHECK(!manager.clear_mod_data("pkg", &error));
+        ARK_CHECK(manager.delete_mod("pkg", &error));
+        ARK_CHECK(!fs::exists(f.root / "mods/pkg") && manager.granted_mod_permissions("pkg") == 0);
+        ARK_CHECK(files::read_text_file(kv) == "score=7" && files::read_text_file(content) == "user song");
+        ARK_CHECK(files::read_text_file(f.root / "mods_state.dat.legacy.bak").find("consent:pkg") != std::string::npos);
+    }
+    f.write("pkg", 2);
+    {
+        auto broken = cfg;
+        broken.allow_install_journal_write = [](auto state) { return state != "configured"; };
+        HotReloadManager manager(broken);
+        ARK_CHECK(manager.load_initial_mods().loaded == 1);
+        ARK_CHECK(!manager.delete_mod("pkg", &error) && !error.empty());
+    }
+    HotReloadManager manager(cfg);
+    ARK_CHECK(!fs::exists(f.root / "mods/pkg") && fs::exists(kv) && fs::exists(content));
+    f.write("pkg", 3);
+    ARK_CHECK(manager.load_initial_mods().loaded == 1 && manager.set_mod_enabled("pkg", false));
+    ARK_CHECK(!manager.clear_mod_data("../other", &error));
+    ARK_CHECK(manager.clear_mod_data("pkg", &error));
+    ARK_CHECK(!fs::exists(kv) && !fs::exists(content) && fs::exists(f.root / "mod_data/other.dat"));
 }
 
 void test_lua_provider_publication_during_reload() {
@@ -2247,6 +2470,9 @@ void test_provider_diagnostics_preserve_anonymous_ownership() {
     host.shutdown();
 }
 
+ARK_REGISTER_TEST(mod_isolation, test_package_commit_receipts_and_reopen);
+ARK_REGISTER_TEST(mod_isolation, test_package_inbox_cancel_partial_and_shutdown);
+ARK_REGISTER_TEST(mod_isolation, test_package_delete_preserves_user_content);
 ARK_REGISTER_TEST(mod_isolation, test_lua_provider_publication_during_reload);
 ARK_REGISTER_TEST(mod_isolation, test_provider_diagnostics_preserve_anonymous_ownership);
 

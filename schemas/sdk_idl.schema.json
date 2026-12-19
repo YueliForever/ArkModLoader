@@ -211,7 +211,7 @@
                         "since": { "type": "string" },
                         "doc": { "type": "string" },
                         "capability": { "type": "string" },
-                        "tier": { "type": "string", "enum": ["standard", "offline", "offline_only", "privileged"] },
+                        "tier": { "type": "string", "enum": ["standard", "offline", "offline_only", "privileged", "manager"] },
                         "thread": { "type": "string" },
                         "stability": { "type": "string", "enum": ["stable", "experimental", "deprecated"] },
                         "auto_gate": { "type": "boolean" },

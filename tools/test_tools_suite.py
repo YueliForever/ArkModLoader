@@ -118,6 +118,24 @@ class ToolsSelfTestSuite(unittest.TestCase):
             self.assertIn("ui/icon.svg", watched)
             self.assertNotIn("ui/ignore.bin", watched)
 
+            # A lost response after commit must never cause a second submission.
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            args = SimpleNamespace(watch=root, interval=0.1, luac="luac", host="localhost", port=0)
+            (root / "mod.json").write_text(
+                '{"id":"demo.web","name":"Web","version":"1.0.0","entry_script":"main.lua"}', encoding="utf-8")
+            with patch.object(ark_dev_cli, "ArkJsonRpcClient") as factory, \
+                    patch.object(ark_dev_cli.subprocess, "run", return_value=SimpleNamespace(
+                        stdout=b"Lua 5.4", stderr=b"", returncode=0)), \
+                    patch.object(ark_dev_cli.time, "sleep", side_effect=[None, KeyboardInterrupt]):
+                client = factory.return_value
+                client.call.side_effect = [{"result": {"pending": True, "request_id": "37"}},
+                                           ConnectionError("receipt lost")]
+                self.assertEqual(ark_dev_cli.run_watch(args, "token"), 1)
+                self.assertEqual(client.call.call_count, 2)
+                self.assertTrue(client.call.call_args_list[0].args[1]["async"])
+                self.assertEqual(client.call.call_args_list[1].args[1], {"mod_id": "demo.web", "request_id": "37"})
+
     def test_request_boundary_contract(self) -> None:
         check = audit_sdk_static.request_boundary_errors
         admit = "auto r = dispatcher->accept_request(owner, domain);"
@@ -159,8 +177,15 @@ class ToolsSelfTestSuite(unittest.TestCase):
             loader_->set_profile_source(nullptr); modules_.clear(); main_thread_.reset();
         """
         plans = """
-            void HotReloadManager::reload_internal() { execute_activation_plan(all); }
-            void HotReloadManager::reload_mod_impl() { execute_activation_plan(affected); }
+            void HotReloadManager::reload_internal() { apply_change(all); }
+            void HotReloadManager::reload_mod_impl() { apply_change(affected); }
+            void HotReloadManager::apply_change() { execute_activation_plan(affected); }
+            void HotReloadManager::sync_gated() { commit_package_change(tx); }
+            void HotReloadManager::install_mod_batch() { commit_package_change(tx); }
+            void HotReloadManager::delete_mod() { commit_package_change(tx); }
+            void HotReloadManager::commit_package_change() {
+                prepare_change(ids); tx.swap(config); save_install_state(tx); apply_change(plan);
+            }
         """
         executor = """
             bool HotReloadManager::stop_instances() {
@@ -179,7 +204,10 @@ class ToolsSelfTestSuite(unittest.TestCase):
         self.assertTrue(check(shutdown.replace("modules_.shutdown(); main_thread_->clear();",
                                               "main_thread_->clear(); modules_.shutdown();"), plans, executor))
         self.assertTrue(check(shutdown + " loader_.reset();", plans, executor))
-        self.assertTrue(check(shutdown, plans.replace("execute_activation_plan(all)", "load_script_provider(m)"), executor))
+        self.assertTrue(check(shutdown, plans.replace("apply_change(all)", "load_script_provider(m)"), executor))
+        self.assertTrue(check(shutdown, plans.replace("prepare_change(ids);", ""), executor))
+        self.assertTrue(check(shutdown, plans.replace("commit_package_change(tx);",
+                                                      "commit_package_change(tx); reload_all_mods();", 1), executor))
         self.assertTrue(check(shutdown, plans + "vm->remove_callbacks_for_mod(id);", executor))
         self.assertTrue(check(shutdown, plans, executor.replace("token->drained()", '"token->drained()"')))
         self.assertTrue(check(shutdown, plans, executor.replace("owner->disconnect();", "/* owner->disconnect(); */")))

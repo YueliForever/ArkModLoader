@@ -370,67 +370,58 @@ std::optional<DiscoveredMod> ModScanner::parse_manifest_json(
         }
     }
 
-    auto add_dependency = [&](std::string dep_id, core::SemVer min_ver) {
-        if (dep_id.empty()) return;
-        for (auto& existing : mod.manifest.dependencies) {
-            if (existing.id == dep_id) {
-                if (min_ver > existing.min_version) existing.min_version = min_ver;
-                return;
-            }
+    // A bare dependency version has historically been a minimum. Explicit
+    // operators use the same AND clauses as loader_api and incompatibilities.
+    auto add_dependency = [&](const std::string& id, const std::string& expression) {
+        if (id.empty() || id == mod.manifest.id) {
+            if (out_error) *out_error = "Invalid or self dependency: " + id;
+            return false;
         }
-        mod.manifest.dependencies.push_back(core::ModDependency{std::move(dep_id), min_ver});
+        auto& deps = mod.manifest.dependencies;
+        auto it = std::ranges::find(deps, id, &core::ModDependency::id);
+        if (it == deps.end()) it = deps.emplace(deps.end(), core::ModDependency{id, {}});
+        if (expression.empty()) return true;
+        if (const auto minimum = core::SemVer::parse(expression)) {
+            it->min_version = std::max(*minimum, it->min_version);
+            return true;
+        }
+        const auto combined = it->range ? it->range->raw + " " + expression : expression;
+        it->range = core::SemVerRange::parse(combined);
+        if (!it->range && out_error) *out_error = "Invalid SemVer in dependency '" + id + "'";
+        return it->range.has_value();
     };
-
-    if (const auto* deps_val = root.find("dependencies")) {
-        if (deps_val->is_obj()) {
-            for (const auto& [dep_id, dep_val] : *deps_val->as_obj()) {
-                core::SemVer min_ver{0, 0, 0};
-                if (dep_val.is_str()) {
-                    if (auto sv = core::SemVer::parse(dep_val.as_str())) {
-                        min_ver = *sv;
-                    }
+    for (const auto* field : {"dependencies", "depends"}) {
+        const auto* deps = root.find(field);
+        if (!deps) continue;
+        if (deps->is_obj()) {
+            for (const auto& [id, value] : *deps->as_obj()) {
+                if (!value.is_str()) {
+                    if (out_error) *out_error = "Invalid dependency version: " + id;
+                    return std::nullopt;
                 }
-                add_dependency(dep_id, min_ver);
+                if (!add_dependency(id, value.as_str())) return std::nullopt;
             }
-        } else if (strict_v2) {
-            if (out_error) *out_error = "Field 'dependencies' must be an object";
-            return std::nullopt;
-        }
-    }
-
-    // Manifest v3: `depends` (array of mod IDs or {id: min_version} map)
-    if (const auto* v3_deps = root.find("depends")) {
-        if (v3_deps->is_arr()) {
-            for (const auto& elem : *v3_deps->as_arr()) {
-                if (!elem.is_str() || elem.as_str().empty()) {
-                    if (out_error) *out_error = "Field 'depends' array entries must be non-empty strings";
+        } else if (deps->is_arr()) {
+            for (const auto& value : *deps->as_arr()) {
+                if (value.is_str()) {
+                    if (!add_dependency(value.as_str(), {})) return std::nullopt;
+                    continue;
+                }
+                const auto* id = value.find("id");
+                const auto* version = value.find("version");
+                const auto* minimum = value.find("min_version");
+                const auto* optional = value.find("optional");
+                if (!id || !id->is_str() || (version && !version->is_str()) ||
+                    (minimum && !minimum->is_str()) || (optional && !optional->is_bool())) {
+                    if (out_error) *out_error = "Invalid dependency declaration";
                     return std::nullopt;
                 }
-                if (elem.as_str() == mod.manifest.id) {
-                    if (out_error) *out_error = "Manifest cannot list itself in 'depends'";
-                    return std::nullopt;
-                }
-                add_dependency(elem.as_str(), core::SemVer{0, 0, 0});
-            }
-        } else if (v3_deps->is_obj()) {
-            for (const auto& [dep_id, dep_val] : *v3_deps->as_obj()) {
-                if (dep_id.empty() || dep_id == mod.manifest.id) {
-                    if (out_error) *out_error = "Invalid dependency id in 'depends'";
-                    return std::nullopt;
-                }
-                core::SemVer min_ver{0, 0, 0};
-                if (dep_val.is_str() && !dep_val.as_str().empty()) {
-                    auto sv = core::SemVer::parse(dep_val.as_str());
-                    if (!sv) {
-                        if (out_error) *out_error = "Invalid SemVer in 'depends." + dep_id + "'";
-                        return std::nullopt;
-                    }
-                    min_ver = *sv;
-                }
-                add_dependency(dep_id, min_ver);
+                if (optional && optional->as_bool()) continue;
+                if (!add_dependency(id->as_str(), version ? version->as_str() : "") ||
+                    (minimum && !add_dependency(id->as_str(), minimum->as_str()))) return std::nullopt;
             }
         } else {
-            if (out_error) *out_error = "Field 'depends' must be an array or object";
+            if (out_error) *out_error = "Dependencies must be an array or object";
             return std::nullopt;
         }
     }

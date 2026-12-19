@@ -431,6 +431,13 @@ bool abi_manager_import_mod_archive(const char* archive_path, const char* displa
     return ops.import_mod_archive(ops.ctx, archive_path, display_name, out_imported_count, out_err, out_err_cap);
 }
 
+uint64_t abi_manager_import_async(const char* path, const char* display, bool profile,
+                                  ArkPackageResultFn callback, void* user_data) {
+    auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
+    const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
+    return ops.import_async ? ops.import_async(ops.ctx, path, display, profile, callback, user_data) : 0;
+}
+
 bool abi_manager_reload_all() {
     auto* f = core::ServiceInstanceSlot<RuntimeServicesFacade>::get();
     const auto ops = f ? f->manager_ops() : RuntimeServicesManagerOps{};
@@ -553,7 +560,8 @@ void RuntimeServicesFacade::reset_to_defaults() noexcept {
         abi_pause_remove_timeline_button,
         abi_settings_mod_get_option,
         abi_settings_mod_get_float,
-        abi_settings_mod_set_option);
+        abi_settings_mod_set_option,
+        abi_manager_import_async);
 }
 
 bool RuntimeServicesFacade::export_to_mod_bus(core::ModBus& bus) {

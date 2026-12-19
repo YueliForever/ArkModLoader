@@ -49,7 +49,7 @@ import mini_yaml  # noqa: E402
 import sdk_runtime_codegen  # noqa: E402
 import sdk_wasm_codegen  # noqa: E402
 
-VALID_TIERS = {"standard", "offline", "privileged"}
+VALID_TIERS = {"standard", "offline", "privileged", "manager"}
 VALID_THREADS = {"any", "main_gl"}
 VALID_STABILITIES = {"stable", "experimental", "deprecated"}
 VALID_CAPABILITIES = {
@@ -76,6 +76,7 @@ TIER_TO_CPP = {
     "standard": "LuaAccessTier::Standard",
     "offline": "LuaAccessTier::OfflineOnly",
     "privileged": "LuaAccessTier::Privileged",
+    "manager": "LuaAccessTier::Manager",
 }
 
 THREAD_TO_CPP = {

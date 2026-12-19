@@ -83,18 +83,16 @@ ReloadPlan plan_retirement(const std::vector<std::string>& targets, const Runnin
     return affected_mods(targets, running, nullptr);
 }
 
-ReloadPlan plan_reload(const std::string& target, const RunningMods& running, const ReloadCandidates& next) {
-    auto plan = affected_mods({target}, running, &next);
+ReloadPlan plan_reload(const std::vector<std::string>& targets, const RunningMods& running, const ReloadCandidates& next) {
+    auto plan = affected_mods(targets, running, &next);
     std::vector<core::ModManifest> candidates;
     std::unordered_set<std::string> ids;
     for (const auto& id : plan.affected) {
         auto live = running.instances.find(id);
         auto disk = next.disk.find(id);
-        if ((live != running.instances.end() && live->second.native) ||
-            (disk != next.disk.end() && disk->second.is_native_entry())) {
+        if (!next.full && ((live != running.instances.end() && live->second.native) ||
+            (disk != next.disk.end() && disk->second.is_native_entry()))) {
             plan.requires_restart = true;
-            plan.error = "Restart required for native mod: " + id;
-            return plan;
         }
         if (disk != next.disk.end() && !next.unavailable.contains(id)) {
             candidates.push_back(disk->second);
@@ -123,9 +121,11 @@ ReloadPlan plan_reload(const std::string& target, const RunningMods& running, co
             break;
         }
     }
+    // Reject the replacement if *any* live member would become unsatisfied.
+    // Explicit disable and deletion are retirement commands, not replacement.
     for (const auto& rejected : plan.activation.rejected_mods) {
-        if (rejected.id == target && running.instances.contains(target)) {
-            plan.error = rejected.reason;
+        if (running.instances.contains(rejected.id)) {
+            plan.error = rejected.id + ": " + rejected.reason;
             break;
         }
     }

@@ -11,6 +11,7 @@
 #include "ark/core/result.hpp"
 #include "data/amod_package.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
+#include "mod_discovery/reload_plan.hpp"
 
 namespace ark::runtime::hot_reload_detail {
 
@@ -29,4 +30,30 @@ PersistenceResult io_failure(std::string message);
 std::string format_utc_stamp_compact();
 std::string format_utc_iso8601();
 
+struct ScopedDirCleanup {
+    std::filesystem::path dir;
+    ~ScopedDirCleanup() {
+        if (!dir.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(dir, ec);
+        }
+    }
+};
+
 } // namespace ark::runtime::hot_reload_detail
+
+namespace ark::runtime {
+
+struct HotReloadManager::ChangePlan {
+    std::vector<std::string> targets;
+    hot_reload_detail::ReloadCandidates candidates;
+    hot_reload_detail::ReloadPlan reload;
+    std::vector<ModRuntimeState> states;
+    bool safe = false;
+    bool retiring = false;
+    bool restoring = false;
+    bool committed = false;
+    uint64_t capabilities = 0;
+};
+
+} // namespace ark::runtime

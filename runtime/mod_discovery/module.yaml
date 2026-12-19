@@ -15,6 +15,7 @@ sources:
   - runtime/mod_discovery/mod_activation.cpp
   - runtime/mod_discovery/reload_plan.cpp
   - runtime/mod_discovery/install_transaction_engine.cpp
+  - runtime/mod_discovery/package_import.cpp
   - runtime/mod_discovery/full_backup.cpp
   - runtime/mod_discovery/mod_trust_verifier.cpp
   - runtime/mod_discovery/system_bundle_provisioner.cpp

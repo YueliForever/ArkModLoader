@@ -664,8 +664,12 @@ function M.classify_mod(m)
         state_tag = "需重启生效"
         badge_col = M.COL_BADGE_WARN
         sub_text  = "[需重启生效]  " .. compact_tags .. "  ·  " .. m.id
+    elseif m.last_error and m.last_error ~= "" then
+        state_tag = m.loaded and "旧版运行中" or "已阻塞"
+        badge_col = M.COL_BADGE_WARN
+        sub_text = "[" .. state_tag .. "]  " .. compact_tags .. "  ·  点击查看原因"
     elseif m.loaded then
-        state_tag = "已启用"
+        state_tag = "运行中"
         if disp_code == "EDIT" or disp_code == "HACK" then
             badge_col = M.COL_BADGE_ERROR
         elseif m.risk_warning then
@@ -673,9 +677,10 @@ function M.classify_mod(m)
         else
             badge_col = M.COL_BADGE_ENABLED
         end
-        sub_text = "[已启用]  " .. compact_tags .. "  ·  " .. m.id
+        sub_text = "[运行中]  " .. compact_tags .. "  ·  " .. m.id
     else
-        sub_text = "[已禁用]  " .. compact_tags .. "  ·  " .. m.id
+        state_tag = m.enabled and "已启用未运行" or "已禁用"
+        sub_text = "[" .. state_tag .. "]  " .. compact_tags .. "  ·  " .. m.id
     end
     return disp_code, disp_zh, compact_tags, state_tag, badge_col, sub_text
 end
@@ -789,6 +794,63 @@ function M.apply_panel_intro_anim(base, panel_scale, skip_intro_anim)
         ark.fx.scale(base, panel_scale, panel_scale, 0.22, "out_back")
         ark.fx.fade(base, 0, 255, 0.18, "out_quad")
     end
+end
+
+function M.import_packages(refresh)
+    local function finish(message)
+        M.state.status_text = message
+        M.update_entry_badge()
+        refresh()
+    end
+    local function submit(path, release)
+        M.state.status_text = "正在校验并安装，请稍候"
+        local id, why = ark.manager.import_async(path, function(count, reason, restart, stage)
+            if release then release() end
+            local msg = string.format("已提交 %d 个包", count)
+            if reason and reason ~= "" then
+                msg = msg .. "，" .. stage .. " 阶段异常，" .. M.truncate_str(reason, 58)
+            elseif restart then
+                msg = msg .. "，重启后检查生效状态"
+            else
+                msg = msg .. "，已生效"
+            end
+            finish(msg)
+        end)
+        if not id or id == 0 then
+            if release then release() end
+            finish(why or "未能提交安装请求")
+        end
+    end
+    local pst = ark.platform and ark.platform.status and ark.platform.status()
+    if not (pst and pst.jni_bridge_available and ark.platform.pick_file) then
+        submit("")
+        return
+    end
+    M.state.status_text = "请选择 .zip 或 .amod 文件"
+    local id, why = ark.platform.pick_file("*/*", function(ok, path, err)
+        local function release()
+            local dir = type(path) == "string" and path:match("^(.*)[/\\][^/\\]+$")
+            if dir and dir ~= "" and ark.platform.release_import_stage then
+                pcall(ark.platform.release_import_stage, dir)
+            end
+        end
+        if not ok or type(path) ~= "string" or path == "" then
+            release()
+            finish(err and err ~= "" and err or "已取消选择")
+            return
+        end
+        submit(path, release)
+    end)
+    if not id or id == 0 then finish(why or "无法打开文件选择器") end
+end
+
+function M.package_status(m)
+    local function version(v) return v and v ~= "" and v or "无" end
+    local msg = "已安装 " .. version(m.installed_version or m.version)
+        .. "   期望 " .. (m.enabled and version(m.desired_version or m.version) or "禁用")
+        .. "   运行 " .. version(m.running_version or (m.loaded and m.version))
+    if m.native_active then msg = msg .. "   原生驻留 " .. version(m.resident_version) end
+    return msg
 end
 
 return M

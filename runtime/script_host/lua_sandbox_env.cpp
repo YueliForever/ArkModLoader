@@ -519,11 +519,12 @@ int LuaSandboxEnv::lua_mod_identity_gc(lua_State* L) {
     return 0;
 }
 
-void LuaSandboxEnv::init_template_locked(lua_State* L,
+void LuaSandboxEnv::init_template_locked(lua_State* L, bool system,
                                          const std::function<void()>& replay_native_namespaces) {
     if (!L) return;
     lua_newtable(L);
     const int template_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    if (system) system_vm_ = L;
     ark_templates_.insert_or_assign(L, template_ref);
 
     for (const auto& ns : registered_namespaces_) {
@@ -544,10 +545,12 @@ void LuaSandboxEnv::init_template_locked(lua_State* L,
 void LuaSandboxEnv::reset_for_vm_close_locked() {
     mod_envs_.clear();
     deprecated_warned_.clear();
+    system_vm_ = nullptr;
     ark_templates_.clear();
 }
 
 void LuaSandboxEnv::forget_vm_locked(lua_State* L) {
+    if (system_vm_ == L) system_vm_ = nullptr;
     ark_templates_.erase(L);
 }
 
@@ -590,6 +593,7 @@ void LuaSandboxEnv::apply_namespace_to_template_locked(lua_State* L, const Owned
 
     for (const OwnedFunctionSpec* entry : ns.functions) {
         if (!entry || !entry->spec.fn || entry->name.empty()) continue;
+        if (entry->spec.tier == LuaAccessTier::Manager && L != system_vm_) continue;
         lua_pushlstring(L, entry->name.data(), entry->name.size());
         const bool needs_gate =
             (entry->spec.auto_gate_capability && entry->spec.required_capability != ARK_CAP_NONE) ||

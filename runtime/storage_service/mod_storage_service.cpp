@@ -138,7 +138,8 @@ bool ModStorageService::flush_bucket_locked(const std::string& mod_id, ModBucket
 
     std::string err;
     const std::string ns = "mod_storage." + mod_id;
-    if (!data::save_versioned_document(
+    if (!data::prepare_document_update(core::path_from_utf8(path), ns, 1, &err) ||
+        !data::save_versioned_document(
             core::path_from_utf8(path), ns, /*schema_version=*/1,
             core::json::JsonVal{std::move(obj)}, &err)) {
         if (logger_) {

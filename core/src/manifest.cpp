@@ -564,7 +564,7 @@ LoadPlan ModResolver::resolve(const std::vector<ModManifest>& manifests,
                 continue;
             }
             const auto& target = manifests[it->second];
-            if (target.version < dep.min_version) {
+            if (!dep.accepts(target.version)) {
                 plan.errors.push_back("Mod '" + manifests[i].id + "' requires '" + dep.id + "' >= min version");
                 continue;
             }
@@ -729,12 +729,12 @@ PartialLoadPlan ModResolver::resolve_partial(const std::vector<ModManifest>& man
                         pruned_any = true;
                         break;
                     }
-                    if (manifests[dep_idx].version < dep.min_version) {
+                    if (!dep.accepts(manifests[dep_idx].version)) {
                         valid[i] = false;
                         reject_reason[i] =
                             "Required dependency '" + dep.id + "' version " +
-                            manifests[dep_idx].version.to_string() + " < required " +
-                            dep.min_version.to_string();
+                            manifests[dep_idx].version.to_string() + (dep.range ? " does not meet required " : " < required ") +
+                            dep.requirement();
                         pruned_any = true;
                         break;
                     }
@@ -748,12 +748,12 @@ PartialLoadPlan ModResolver::resolve_partial(const std::vector<ModManifest>& man
                         pruned_any = true;
                         break;
                     }
-                    if (prov.version < dep.min_version) {
+                    if (!dep.accepts(prov.version)) {
                         valid[i] = false;
                         reject_reason[i] =
                             "Required dependency '" + dep.id + "' version " +
-                            prov.version.to_string() + " < required " +
-                            dep.min_version.to_string();
+                            prov.version.to_string() + (dep.range ? " does not meet required " : " < required ") +
+                            dep.requirement();
                         pruned_any = true;
                         break;
                     }

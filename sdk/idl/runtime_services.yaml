@@ -13,7 +13,7 @@ c_api:
     - stdint.h
   mod_id: ark
   api_name: runtime_services
-  version: "1.8"
+  version: "1.9"
   declarations:
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_MOD_ID
@@ -23,7 +23,11 @@ c_api:
       value: "\"runtime_services\""
     - kind: macro
       name: ARK_RUNTIME_SERVICES_API_VERSION
-      value: "0x00010008u"
+      value: "0x00010009u"
+    - kind: callback
+      name: ArkPackageResultFn
+      return_type: void
+      params: "uint64_t request_id, uint32_t committed, bool applied, bool requires_restart, const char* stage, const char* error, void* user_data"
     - kind: callback
       name: ArkPauseTimelineQueryFn
       return_type: bool
@@ -317,5 +321,9 @@ c_api:
         - name: settings_mod_set_option
           return_type: bool
           params: "const char* mod_id, const char* item_id, int32_t option_index"
+        - name: manager_import_async
+          return_type: uint64_t
+          params: "const char* path, const char* display_name, bool profile, ArkPackageResultFn callback, void* user_data"
+          lua_equiv: ark.manager.import_async
 lua:
   namespaces: []

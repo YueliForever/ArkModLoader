@@ -76,7 +76,7 @@ bool LuaScriptHost::init_vm_locked(LuaVmCore& core) {
     auto* previous = std::exchange(selected_vm_, &core);
     lua_pushcfunction(L, [](lua_State* state) {
         auto* host = static_cast<LuaScriptHost*>(lua_touserdata(state, 1));
-        host->sandbox_.init_template_locked(state, [host, state]() {
+        host->sandbox_.init_template_locked(state, host->selected_vm_ == host->system_vm_.get(), [host, state]() {
             host->native_bridge_.replay_namespaces_to_template_locked(state, host->sandbox_.ark_template_ref(state));
         });
         return 0;

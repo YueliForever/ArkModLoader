@@ -226,18 +226,30 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
             const auto res = self->manager_->import_mod_archive(
                 archive_path, display_name ? std::string_view(display_name) : std::string_view{});
             if (out_imported_count) *out_imported_count = static_cast<uint32_t>(res.imported_count);
-            if (res.imported_count == 0 && out_err && out_err_cap > 0) {
-                const size_t n = std::min(res.error.size(), out_err_cap - 1);
-                if (n > 0) std::memcpy(out_err, res.error.data(), n);
-                out_err[n] = '\0';
+            if (out_err && out_err_cap > 0) {
+                std::snprintf(out_err, out_err_cap, "%s", !res.error.empty() ? res.error.c_str() :
+                              res.requires_restart ? "Package installed. Restart required" : "");
             }
-            return res.imported_count > 0;
+            return res.ok && res.imported_count > 0;
+        };
+        mops.import_async = [](void* ctx, const char* path, const char* display, bool profile,
+                               ArkPackageResultFn cb, void* user_data) -> uint64_t {
+            auto* self = static_cast<ManagerCommands*>(ctx);
+            if (!self || !self->manager_ || !path || !*path || !cb) return 0;
+            std::string error;
+            return self->manager_->submit_import(path, [cb, user_data](const RequestReceipt& receipt) {
+                const auto* r = std::any_cast<ArchiveImportResult>(&receipt.result);
+                cb(receipt.id, r ? static_cast<uint32_t>(r->imported_count) : 0u,
+                   r && r->ok, r && r->requires_restart,
+                   r ? r->stage.c_str() : receipt.phase == RequestPhase::Unconfirmed ? "unconfirmed" : "import",
+                   receipt.error.c_str(), user_data);
+            }, error, display ? display : "", profile).id();
         };
         mops.reload_all = [](void* ctx) -> bool {
             auto* self = static_cast<ManagerCommands*>(ctx);
             if (!self || !self->manager_) return false;
             const auto result = self->manager_->reload_all_mods();
-            if (result.busy || result.safe_mode || result.requires_restart || result.quarantined) return false;
+            if (!result.error.empty() || result.busy || result.safe_mode || result.requires_restart || result.quarantined) return false;
             for (const auto& mod : self->manager_->list_mods()) {
                 if (mod.enabled && (!mod.loaded || mod.requires_restart)) return false;
             }
@@ -326,22 +338,21 @@ void ManagerCommands::archive_dropped(std::string staged_path) {
                          "External archive staged into import/: " + staged_path);
     }
     if (!main_thread_) return;
-    main_thread_->post([weak = weak_manager(), logger = logger_, path = std::move(staged_path)] {
+    if (!main_thread_->post([weak = weak_manager(), logger = logger_] {
         const auto manager = weak.lock();
         if (!manager) return;
-        std::string err;
-        const size_t imported = manager->import_pending_mods(&err);
-        if (logger) {
-            if (imported > 0) {
-                logger->log(ARK_LOG_INFO, "FileHandoff",
-                                 "Auto-imported " + std::to_string(imported) +
-                                     " mod(s) from OS handoff: " + path);
-            } else {
-                logger->log(ARK_LOG_WARN, "FileHandoff",
-                                 "External archive queued in import/ (" + path + "): " + err);
-            }
-        }
-    });
+        std::string reason;
+        const auto ticket = manager->submit_import({}, [logger](const RequestReceipt& receipt) {
+            if (!logger) return;
+            const auto* result = std::any_cast<ArchiveImportResult>(&receipt.result);
+            const auto count = result ? result->imported_count : 0u;
+            const auto detail = !receipt.error.empty() ? receipt.error :
+                result && result->requires_restart ? "Restart required" : "Applied";
+            logger->log(receipt.phase == RequestPhase::Succeeded ? ARK_LOG_INFO : ARK_LOG_WARN,
+                        "FileHandoff", "Packages committed: " + std::to_string(count) + ". " + detail);
+        }, reason);
+        if (!ticket && logger) logger->log(ARK_LOG_WARN, "FileHandoff", "Inbox retained: " + reason);
+    }) && logger_) logger_->log(ARK_LOG_WARN, "FileHandoff", "Inbox retained. Dispatcher unavailable");
 }
 
 } // namespace ark::runtime

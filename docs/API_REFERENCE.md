@@ -4,8 +4,8 @@
 > Runtime reflection is also available directly inside Lua via `ark.registry.api_metadata([namespace], [stability])`.
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
-- **C-ABI Version**: `v2.2` (frozen) — `31` versioned tables, `528` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `853` functions (`765` stable / `88` experimental / `0` deprecated), `17` root constants
+- **C-ABI Version**: `v2.2` (frozen) — `31` versioned tables, `529` C functions
+- **Lua SDK**: `49` namespaces (including root `ark`), `855` functions (`767` stable / `88` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -33,7 +33,7 @@
 | `ArkPlatformBridgeAPI` | [`ark_platform_bridge_api.h`](../sdk/c_api/ark_platform_bridge_api.h) | `ark:platform_bridge` | `1.5` | 26 |
 | `ArkWebViewAPI` | [`ark_webview_api.h`](../sdk/c_api/ark_webview_api.h) | `ark:webview` | `1.0` | 11 |
 | `ArkI18nThemeAPI` | [`ark_i18n_theme_api.h`](../sdk/c_api/ark_i18n_theme_api.h) | `ark:i18n_theme` | `1.0` | 11 |
-| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.8` | 60 |
+| `ArkRuntimeServicesAPI` | [`ark_runtime_services_api.h`](../sdk/c_api/ark_runtime_services_api.h) | `ark:runtime_services` | `1.9` | 61 |
 | `ArkLiveArtAPI` | [`ark_live_art_api.h`](../sdk/c_api/ark_live_art_api.h) | `ark:live_art` | `1.1` | 11 |
 | `ArkPartnerSkillAPI` | [`ark_partner_api.h`](../sdk/c_api/ark_partner_api.h) | `ark:partners` | `1.1` | 14 |
 | `ArkStoryVnAPI` | [`ark_story_vn_api.h`](../sdk/c_api/ark_story_vn_api.h) | `ark:story_vn` | `1.1` | 12 |
@@ -95,7 +95,7 @@
 | [`ark.ipc`](#arkipc) | 18 | `0.2` | Capability-gated 127.0.0.1 loopback TCP/WebSocket IPC bridge |
 | [`ark.json`](#arkjson) | 3 | `0.6` | Safe bounded JSON encoder and decoder |
 | [`ark.live_art`](#arklive_art) | 15 | `0.6` | Dynamic Live-Art sprites, flipbooks, and Sprite3D backends |
-| [`ark.manager`](#arkmanager) | 32 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
+| [`ark.manager`](#arkmanager) | 34 | `0.1` | Built-in Mod Manager control, single-mod reload, and diagnostics |
 | [`ark.modes`](#arkmodes) | 33 | `0.6` | Custom courses and composable gameplay modifiers |
 | [`ark.net`](#arknet) | 19 | `0.3` | Sandboxed HTTP client, streaming downloads, community server routing, and official/community server detection |
 | [`ark.notes`](#arknotes) | 5 | `0.4` | Composable custom AFF keywords, note types, and render transforms |
@@ -613,6 +613,8 @@ Built-in Mod Manager control, single-mod reload, and diagnostics *(since `0.1`)*
 | `ark.manager.import_mod` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.manager.import_archive` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.manager.import_pending` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
+| `ark.manager.import_async` | `stable` | `manager` | - | `main_gl` | `3.3` | - | `(path: string, callback: function) -> integer, string?` — Import a staged archive or the inbox for an empty path. Callback receives count, error, restart and stage (ark.mod_manager only). |
+| `ark.manager.clear_mod_data` | `stable` | `manager` | - | `main_gl` | `3.3` | - |  |
 | `ark.manager.delete_mod` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.manager.in_safe_mode` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |
 | `ark.manager.exit_safe_mode` | `stable` | `standard` | - | `main_gl` | `0.1` | - |  |

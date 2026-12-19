@@ -572,11 +572,21 @@ def lifecycle_boundary_errors(shutdown: str, reload_sources: str, lifecycle: str
                 return source[start.end():start.end() + brace.end()]
         return ""
 
-    for name in ("reload_internal", "reload_mod_impl"):
+    for name in ("reload_internal", "reload_mod_impl", "apply_change"):
         body = method(reload_sources, name)
-        if (not re.search(r"\bexecute_activation_plan\s*\(", body) or
+        expected = "execute_activation_plan" if name == "apply_change" else "apply_change"
+        if (not re.search(rf"\b{expected}\s*\(", body) or
                 re.search(r"\b(?:load_script_provider|load_script_entries|begin_activation|start_native)\s*\(", body)):
             errors.append(f"{name} must use the shared activation executor")
+    for name in ("sync_gated", "install_mod_batch", "delete_mod"):
+        body = method(reload_sources, name)
+        if len(re.findall(r"\bcommit_package_change\s*\(", body)) != 1 or re.search(
+                r"\b(?:reload_internal|reload_all_mods|reload_after_mutation|apply_change)\s*\(", body):
+            errors.append(f"{name} must use one package commit without an extra reload")
+    commit = method(reload_sources, "commit_package_change")
+    if not re.search(r"\bprepare_change\s*\(.*?\.swap\s*\(.*?\bsave_install_state\s*\(.*?\bapply_change\s*\(",
+                     commit, re.S):
+        errors.append("Package commit must preflight before swap and persist configuration before activation")
     if re.search(r"\bteardown_mod_resources\s*\(", reload_sources + lifecycle):
         errors.append("Retired teardown path must not return")
     stop = method(lifecycle, "stop_instances")
@@ -1084,10 +1094,13 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
                                if p.name != "mod_activation.cpp")
     for problem in lifecycle_boundary_errors(shutdown, reload_sources, lifecycle):
         fail(errors, problem)
+    updater = strip_cpp_comments_and_strings((ROOT / "extensions/updater/plugin.cpp").read_text(encoding="utf-8"))
+    if re.search(r"\bmanager_reload_all\s*\(", updater):
+        fail(errors, "The updater must consume the import result without a second reload")
     guards = (runtime / "lua_projection/generated/idl_manager_lua_bind.generated.hpp").read_text(encoding="utf-8")
     for problem in activation_boundary_errors(all_module_cpp, lifecycle, guards):
         fail(errors, problem)
-    for domain in ("audio_service", "platform_bridge", "net_service", "webview_service",
+    for domain in ("audio_service", "platform_bridge", "net_service", "webview_service", "mod_discovery",
                    "chart_service/live_catalog", "gameplay_service", "song_select_service"):
         code = "\n".join(p.read_text(encoding="utf-8") for p in (runtime / domain).rglob("*")
                          if p.suffix in (".cpp", ".hpp"))

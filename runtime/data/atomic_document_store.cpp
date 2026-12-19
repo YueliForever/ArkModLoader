@@ -445,4 +445,33 @@ std::vector<std::string> AtomicDocumentStore::list_namespaces() const {
     return out;
 }
 
+bool prepare_document_update(const std::filesystem::path& path, std::string_view ns,
+                             uint32_t version, std::string* error) {
+    const auto current = load_versioned_document(path, ns, version);
+    if (current.ok() || current.status == DocumentLoadStatus::NotFound) return true;
+    if (current.status == DocumentLoadStatus::LegacyFormat) {
+        auto backup = path;
+        backup += ".legacy.bak";
+        std::error_code ec;
+        if (!std::filesystem::exists(backup, ec) && !ec)
+            return atomic_write_file(backup, current.legacy_bytes, error);
+        std::string bytes;
+        if (!ec && read_file_bytes(backup, bytes)) {
+            if (bytes == current.legacy_bytes) return true;
+            // Repeated legacy restores can contain different revisions.
+            for (size_t n = 1; n <= 1024; ++n) {
+                auto older = path;
+                older += "." + std::to_string(n) + ".legacy.bak";
+                if (!std::filesystem::exists(older, ec) && !ec)
+                    return atomic_write_file(older, current.legacy_bytes, error);
+                if (ec || !read_file_bytes(older, bytes)) break;
+                if (bytes == current.legacy_bytes) return true;
+            }
+        }
+    }
+    if (error) *error = "Original retained: " + (current.error.empty()
+        ? std::string("cannot preserve legacy document") : current.error);
+    return false;
+}
+
 } // namespace ark::runtime::data

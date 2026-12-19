@@ -19,7 +19,7 @@ def lua_generated_path(source: str) -> pathlib.Path:
     src = pathlib.Path(source)
     return src.parent / "generated" / f"idl_{src.stem}.generated.hpp"
 
-TIERS = {"standard": "Standard", "offline": "OfflineOnly", "privileged": "Privileged"}
+TIERS = {"standard": "Standard", "offline": "OfflineOnly", "privileged": "Privileged", "manager": "Manager"}
 THREADS = {"any": "Any", "main_gl": "MainGl"}
 STABILITIES = {"stable": "Stable", "experimental": "Experimental", "deprecated": "Deprecated"}
 FREQUENCIES = {"lifecycle": "Lifecycle", "high": "High", "frame_hot": "FrameHot"}

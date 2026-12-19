@@ -1018,7 +1018,8 @@ bool SettingsRegistry::save_to_file(std::string_view path) const {
         root.emplace_back("mod_texts", pack_strings(merged_mod_texts));
     }
 
-    return data::save_versioned_document(
+    return data::prepare_document_update(core::path_from_utf8(path), "settings", 1) &&
+        data::save_versioned_document(
         core::path_from_utf8(path), "settings", /*schema_version=*/1,
         core::json::JsonVal{std::move(root)});
 }

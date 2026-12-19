@@ -327,9 +327,8 @@ void test_specialscene_timeline_and_vfs_lazy_merge() {
     ARK_CHECK(fired_ops[2] == "play_audio:songs/my_song/sound/fx.ogg");
 
     // 2. VfsHookService lazy PreResolve callback reading original slot[5] + merging on demand!
-    const fs::path tmp_cache = fs::temp_directory_path() / "ark_test_lazy_vfs";
-    std::error_code ec;
-    fs::remove_all(tmp_cache, ec);
+    const files::ScopedTempDir workspace("ark_test_lazy_vfs");
+    const auto& tmp_cache = workspace.path();
 
     GameStdStringBridge::bind_assign_fn(&mock_game_string_assign);
     GameStdStringBridge::bind_delete_fn([](void*) {}); // mock_game_string_assign owns unique_ptr buffers
@@ -371,7 +370,6 @@ void test_specialscene_timeline_and_vfs_lazy_merge() {
     ARK_CHECK(res.view().find("vfs_merged/songs/songlist") != std::string_view::npos);
 
     vfs_svc.uninstall();
-    fs::remove_all(tmp_cache, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -382,9 +380,8 @@ void test_mod_storage_and_custom_unlock_rule_guardrails() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_mod_storage";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
+    const files::ScopedTempDir workspace("ark_test_mod_storage");
+    const auto& tmp_dir = workspace.path();
 
     // 1. ModStorageService validation, escaping, typed round-trip & reload persistence
     {
@@ -456,7 +453,6 @@ void test_mod_storage_and_custom_unlock_rule_guardrails() {
 
     catalog.unregister_mod("mod_x");
     ARK_CHECK(catalog.list_unlock_rules().empty());
-    fs::remove_all(tmp_dir, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -468,9 +464,8 @@ void test_lua54_special_challenge_mod_end_to_end() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_special_challenge_e2e";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
+    const files::ScopedTempDir workspace("ark_test_special_challenge_e2e");
+    const auto& tmp_dir = workspace.path();
 
     auto ops = std::make_unique<MockNodeOps>();
     MockNodeOps* ops_raw = ops.get();
@@ -587,8 +582,6 @@ void test_lua54_special_challenge_mod_end_to_end() {
     bridge.cleanup_scene(fake_scene.data());
     ARK_CHECK(bridge.live_handle_count() == 0);
     ARK_CHECK(fx.active_count() == 0);
-
-    fs::remove_all(tmp_dir, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -714,9 +707,8 @@ void test_crash_guard_bootloop_safe_mode_and_quarantine() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_crash_guard";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
+    const files::ScopedTempDir workspace("ark_test_crash_guard");
+    const auto& tmp = workspace.path();
 
     // Boot 1: clean startup, crashes mid-loading "bad.native_mod" (never reaches mark_boot_stable)
     {
@@ -767,8 +759,6 @@ void test_crash_guard_bootloop_safe_mode_and_quarantine() {
         ARK_CHECK(cg.clear_quarantine("flaky.lua_mod"));
         ARK_CHECK(!cg.is_quarantined("flaky.lua_mod"));
     }
-
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -779,9 +769,9 @@ void test_hot_reload_manager_and_per_mod_rollback() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_hot_reload";
+    const files::ScopedTempDir workspace("ark_test_hot_reload");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
 
     const fs::path sys_dir   = tmp / "system_mods";
     const fs::path mods_dir  = tmp / "mods";
@@ -893,8 +883,6 @@ void test_hot_reload_manager_and_per_mod_rollback() {
     ARK_CHECK(mgr.rollback_and_quarantine("good.skin_mod", "runtime error x3"));
     ARK_CHECK(!vfs.resolve("img/tap.png").has_value());
     ARK_CHECK(cg.is_quarantined("good.skin_mod"));
-
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -911,9 +899,9 @@ void test_builtin_lua_mod_manager_end_to_end() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_builtin_mod_manager";
+    const files::ScopedTempDir workspace("ark_test_builtin_mod_manager");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
 
     const fs::path user_mods    = tmp / "mods";
     const fs::path import_dir   = tmp / "import";
@@ -1266,8 +1254,6 @@ void test_builtin_lua_mod_manager_end_to_end() {
     const auto manager = std::ranges::find(mods_after_reload, "ark.mod_manager", &ModRuntimeState::id);
     ARK_CHECK(manager != mods_after_reload.end() && manager->protected_mod && manager->loaded);
     ARK_CHECK(manager->name != "Duplicate Manager" && manager->version != "9.9.9");
-
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -1595,9 +1581,9 @@ void test_multilevel_mods_and_zip_archive_importer() {
         return buf;
     };
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_multilevel_zip_import";
+    const files::ScopedTempDir workspace("ark_test_multilevel_zip_import");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
     const fs::path mods_dir = tmp / "mods";
     const fs::path import_dir = tmp / "import";
     const fs::path zips_dir = tmp / "zips";
@@ -1746,8 +1732,6 @@ void test_multilevel_mods_and_zip_archive_importer() {
     ARK_CHECK(mgr.delete_mod("demo.deep"));
     ARK_CHECK(!fs::exists(mods_dir / "category"));
     ARK_CHECK(fs::is_directory(mods_dir));
-
-    fs::remove_all(tmp, ec);
 }
 
 
@@ -1820,9 +1804,9 @@ void test_atomic_mod_updates_and_archive_rollback() {
         return false;
     };
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_atomic_mod_updates";
+    const files::ScopedTempDir workspace("ark_test_atomic_mod_updates");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
 
     const fs::path mods_dir = tmp / "mods";
     const fs::path import_dir = tmp / "import";
@@ -2063,8 +2047,6 @@ void test_atomic_mod_updates_and_archive_rollback() {
     ARK_CHECK(recovered_doc.ok());
     const auto* enabled = recovered_doc.payload.find("enabled");
     ARK_CHECK(enabled && enabled->find("demo.editable") && enabled->find("demo.editable")->as_bool());
-
-    fs::remove_all(tmp, ec);
 }
 
 void test_mod_install_recovery_at_each_rename() {
@@ -2072,9 +2054,9 @@ void test_mod_install_recovery_at_each_rename() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const auto temp = fs::temp_directory_path() / "ark_install_recovery_steps";
+    const files::ScopedTempDir workspace("ark_install_recovery_steps");
+    const auto& temp = workspace.path();
     std::error_code ec;
-    fs::remove_all(temp, ec);
 
     for (size_t steps = 0; steps <= 11; ++steps) {
         const auto root = temp / std::to_string(steps) / "mods";
@@ -2175,16 +2157,14 @@ void test_mod_install_recovery_at_each_rename() {
         ARK_CHECK(data::read_file_bytes(legacy_dst / "settings.txt", contents));
         ARK_CHECK(contents == "possibly already restored" && fs::exists(legacy_tx / "tx_journal.dat"));
     }
-    fs::remove_all(temp, ec);
 }
 
 void test_mod_manager_reports_unwritable_settings() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const auto temp = fs::temp_directory_path() / "ark_mod_manager_unwritable_settings";
-    std::error_code ec;
-    fs::remove_all(temp, ec);
+    const files::ScopedTempDir workspace("ark_mod_manager_unwritable_settings");
+    const auto& temp = workspace.path();
     const auto mods = temp / "mods";
     const auto state_file = temp / "mods_state.dat";
     const auto held_state = temp / "previous.dat";
@@ -2260,7 +2240,6 @@ void test_mod_manager_reports_unwritable_settings() {
     ARK_CHECK(manager.revoke_mod_permissions("demo.consent"));
     HotReloadManager after_retry(config);
     ARK_CHECK(after_retry.granted_mod_permissions("demo.consent") == ARK_CAP_NONE);
-    fs::remove_all(temp, ec);
 }
 
 ARK_REGISTER_TEST(mods_sandbox, test_anomaly_hook_service_live_vtable);
@@ -2279,9 +2258,8 @@ void test_mod_private_vfs_prefix_and_spritesheet_preregistration() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path root = fs::temp_directory_path() / "ark_test_mod_spritesheets_vfs";
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    const files::ScopedTempDir workspace("ark_test_mod_spritesheets_vfs");
+    const auto& root = workspace.path();
     const fs::path mods_dir = root / "mods";
 
     // Two mods with identically named private icon.png + mod.alpha with pre-packed spritesheets.json
@@ -2378,8 +2356,6 @@ void test_mod_private_vfs_prefix_and_spritesheet_preregistration() {
     ARK_CHECK(!vfs.resolve("mod.alpha/sprites/icon.png").has_value());
     ARK_CHECK(!bridge.find_sprite_frame("mod.alpha/sprites/icon.png").has_value());
     ARK_CHECK(vfs.resolve("mod.beta/sprites/icon.png").has_value());
-
-    fs::remove_all(root, ec);
 }
 
 void test_manifest_entry_and_budget_contract() {
@@ -2406,7 +2382,8 @@ void test_manifest_entry_and_budget_contract() {
 void test_dev_sync_validates_paths_and_refreshes_breakpoints() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
-    const auto tmp = files::make_temp_dir("ark_dev_sync");
+    const files::ScopedTempDir workspace("ark_dev_sync");
+    const auto& tmp = workspace.path();
     const auto mods_dir = tmp / "mods";
     files::write_text_file(mods_dir / "demo.alpha/mod.json",
                            R"({"id":"demo.alpha","version":"1.0.0","entry_script":"main.lua"})");
@@ -2446,13 +2423,13 @@ void test_dev_sync_validates_paths_and_refreshes_breakpoints() {
     }}});
     ARK_CHECK(deleted.ok && !fs::exists(mods_dir / "demo.alpha" / "nested" / "watch.lua"));
 
-    fs::remove_all(tmp);
 }
 
 void test_diagnostics_redaction_and_manager_permissions() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
-    const auto tmp = files::make_temp_dir("ark_diagnostics");
+    const files::ScopedTempDir workspace("ark_diagnostics");
+    const auto& tmp = workspace.path();
     const auto cache_dir = tmp / "cache";
     files::write_text_file(tmp / "mods/demo.restore/mod.json",
                            R"({"id":"demo.restore","version":"1.0.0","entry_script":"main.lua"})");
@@ -2508,7 +2485,6 @@ void test_diagnostics_redaction_and_manager_permissions() {
         local b = ark.manager.export_backup()
         assert(b.ok == true and type(b.archive_path) == "string" and b.file_count >= 5)
     )LUA", &err));
-    fs::remove_all(tmp);
 }
 
 void test_lifecycle_interleaving_restore_install_delete_and_callbacks() {
@@ -2516,7 +2492,8 @@ void test_lifecycle_interleaving_restore_install_delete_and_callbacks() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = files::make_temp_dir("ark_lifecycle_interleave");
+    const files::ScopedTempDir workspace("ark_lifecycle_interleave");
+    const auto& tmp = workspace.path();
     const fs::path live = tmp / "live";
     const fs::path src_backup = tmp / "backup_src";
     const fs::path src_v2 = tmp / "src_v2";
@@ -2702,8 +2679,6 @@ void test_lifecycle_interleaving_restore_install_delete_and_callbacks() {
         ARK_CHECK(mgr.list_mods().empty());
     }
 
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 ARK_REGISTER_TEST(mods_sandbox, test_dev_sync_validates_paths_and_refreshes_breakpoints);

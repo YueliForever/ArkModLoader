@@ -75,6 +75,10 @@ using DocumentMigrator =
     const DocumentMigrator& migrator = {},
     bool persist_migrated = false);
 
+// Before replacing a user document, retain legacy bytes and refuse unknown envelopes.
+[[nodiscard]] bool prepare_document_update(const std::filesystem::path& path, std::string_view ns,
+                             uint32_t version, std::string* error = nullptr);
+
 /* Validate namespace identifier (alphanumeric, '.', '_', '-', no path traversal). */
 [[nodiscard]] bool is_valid_document_namespace(std::string_view ns) noexcept;
 

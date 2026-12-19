@@ -16,6 +16,7 @@ struct ReloadSummary {
     size_t loaded = 0;
     size_t quarantined = 0;
     ArkSandboxMode effective_sandbox = ARK_SANDBOX_STANDARD;
+    std::string error;
     bool busy = false; // A concurrent lifecycle operation prevented the reload.
 };
 

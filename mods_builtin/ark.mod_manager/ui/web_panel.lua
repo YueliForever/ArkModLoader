@@ -119,6 +119,10 @@ local function build_snapshot()
             id = tostring(m.id or ""),
             name = tostring(m.name or m.id or ""),
             version = tostring(m.version or "0.0.0"),
+            package_status = common.package_status(m),
+            source = m.source,
+            integrity = m.integrity,
+            blocked_stage = m.blocked_stage,
             author = tostring(m.author or ""),
             description = tostring(m.description or ""),
             manifest_version = tonumber(m.manifest_version) or 1,
@@ -232,60 +236,16 @@ function M.open(fallback_open_cocos)
                 action.run()
                 return { ok = true, message = common.state.status_text or "" }
             elseif method == "import_mod" then
-                local pst = (ark.platform and ark.platform.status) and ark.platform.status() or nil
-                if pst and pst.jni_bridge_available and ark.platform.pick_file and ark.manager and ark.manager.import_archive then
-                    common.state.status_text = "请在文件选择器中选择 Mod 压缩包 (.zip)..."
-                    local req_id, pick_err = ark.platform.pick_file("*/*", function(ok, staged_path, perr)
-                        local function release_stage()
-                            if ark.platform and ark.platform.release_import_stage
-                                and type(staged_path) == "string" and staged_path ~= "" then
-                                local stage_dir = staged_path:match("^(.*)[/\\][^/\\]+$")
-                                if stage_dir and stage_dir ~= "" then
-                                    pcall(ark.platform.release_import_stage, stage_dir)
-                                end
-                            end
-                        end
-                        if not ok or type(staged_path) ~= "string" or staged_path == "" then
-                            release_stage()
-                            common.state.status_text = (perr and perr ~= "")
-                                and ("已取消或读取失败: " .. common.truncate_str(perr, 40))
-                                or "已取消选择压缩包"
-                        else
-                            local count, imp_err, _ids, subdir = ark.manager.import_archive(staged_path)
-                            release_stage()
-                            if count and count > 0 then
-                                common.state.status_text = (subdir and subdir ~= "")
-                                    and string.format("已导入 %d 个 Mod 至 mods/%s/ 并完成热重载", count, subdir)
-                                    or string.format("已导入 %d 个 Mod 至 mods/ 并完成热重载", count)
-                            else
-                                common.state.status_text = "导入失败: " .. common.truncate_str(imp_err or "压缩包中未发现有效 Mod", 44)
-                            end
-                        end
-                        if common.update_entry_badge then common.update_entry_badge() end
-                        if M.is_open() then
-                            ark.webview.post_message(active_handle, "manager:refresh", {})
-                        end
-                    end)
-                    if not req_id then
-                        common.state.status_text = "无法打开文件选择器: " .. common.truncate_str(pick_err or "未知错误", 40)
-                        return nil, common.state.status_text
-                    end
-                    return { ok = true, pending = true, message = common.state.status_text }
-                end
-
-                if not (ark.manager and ark.manager.import_pending) then
-                    return nil, "当前宿主不支持导入 Mod"
-                end
-                local count, ierr = ark.manager.import_pending()
-                if count and count > 0 then
-                    common.state.status_text = string.format("成功导入 %d 个 Mod 并完成热重载", count)
-                else
-                    local idir = (ark.manager.get_import_dir and ark.manager.get_import_dir()) or "import/"
-                    common.state.status_text = (ierr and ierr ~= "")
-                        and ("导入提示: " .. common.truncate_str(ierr, 42))
-                        or ("未发现待导入 Mod，请放入: " .. common.truncate_str(idir, 36))
-                end
-                if common.update_entry_badge then common.update_entry_badge() end
+                common.import_packages(function()
+                    if M.is_open() then ark.webview.post_message(active_handle, "manager:refresh", {}) end
+                end)
+                return { ok = true, pending = true, message = common.state.status_text }
+            elseif method == "clear_mod_data" then
+                local id = payload and payload.id
+                if type(id) ~= "string" or not payload.confirm then return nil, "请确认清空用户数据" end
+                local ok, why = ark.manager.clear_mod_data(id)
+                if not ok then return nil, why end
+                common.state.status_text = "已清空存储和用户文件，保留设置"
                 return { ok = true, message = common.state.status_text }
             elseif method == "toggle_mod" then
                 local id = payload and payload.id
@@ -322,7 +282,7 @@ function M.open(fallback_open_cocos)
                 local ok, rerr = ark.manager.delete_mod(id)
                 if not ok then return nil, tostring(rerr or "delete failed") end
                 if common.update_entry_badge then common.update_entry_badge() end
-                common.state.status_text = "已删除 Mod: " .. id
+                common.state.status_text = "已卸载并保留用户数据 " .. id
                 return { ok = true, message = common.state.status_text }
             elseif method == "open_config" then
                 local id = payload and payload.id
@@ -368,6 +328,7 @@ function M.open(fallback_open_cocos)
                 local res = ark.manager.reload_all()
                 if common.update_entry_badge then common.update_entry_badge() end
                 if not res then return nil, "未收到重载结果" end
+                if res.error and res.error ~= "" then return nil, res.error end
                 if res.busy then return nil, "其他操作正在进行，请稍后重试" end
                 if res.safe_mode then
                     common.state.status_text = res.safe_mode_exit_scheduled

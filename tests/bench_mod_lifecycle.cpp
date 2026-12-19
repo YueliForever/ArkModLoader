@@ -8,6 +8,8 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
+#include "data/zip_archive.hpp"
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -351,8 +353,8 @@ int run_catalog_bench(const fs::path& base, int warmup, int iters) {
 int run_scan_bench(const fs::path& base, const std::vector<int>& scales, int warmup, int iters) {
     std::cout << "\n=== Mod Discovery Scan & Reload Plan Benchmark (warmup=" << warmup
               << ", iters=" << iters << ") ===\n";
-    std::cout << "| Mods | Manifest Bytes | Scan p50 (ms) | Scan p95 (ms) | Plan-Leaf p50 (us) | Plan-Root p50 (us) |\n";
-    std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: |\n";
+    std::cout << "| Mods | Manifest Bytes | Scan p50 (ms) | Scan p95 (ms) | Plan-Leaf p50/p95 (us) | Plan-Root p50/p95 (us) | Solve p50/p95 (us) | Install p50/p95 (ms) | Reopen committed p50/p95 (ms) | ZIP wall p50/p95 (ms) | ZIP main p50/p95 (ms) |\n";
+    std::cout << "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n";
     std::cout << std::fixed << std::setprecision(2);
 
     for (int n : scales) {
@@ -389,16 +391,22 @@ int run_scan_bench(const fs::path& base, const std::vector<int>& scales, int war
         candidates.loader_api = ModManifest::current_loader_api_version();
 
         const std::string leaf_id = "mod.item" + std::to_string(n - 1);
-        std::vector<double> leaf_us, root_us;
+        std::vector<double> leaf_us, root_us, solve_us, install_ms, recover_ms;
         leaf_us.reserve(static_cast<size_t>(iters));
         root_us.reserve(static_cast<size_t>(iters));
         for (int r = 0; r < warmup + iters; ++r) {
             const auto t0 = Clock::now();
-            const auto pl = hot_reload_detail::plan_reload(leaf_id, running, candidates);
+            const auto pl = hot_reload_detail::plan_reload({leaf_id}, running, candidates);
             const double lu = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
             const auto t1 = Clock::now();
-            const auto pr = hot_reload_detail::plan_reload("mod.item0", running, candidates);
+            const auto pr = hot_reload_detail::plan_reload({"mod.item0"}, running, candidates);
             const double ru = std::chrono::duration<double, std::micro>(Clock::now() - t1).count();
+            const auto start = Clock::now();
+            const auto solved = ModResolver::resolve_partial(latest_scan, {}, candidates.loader_api,
+                                                            ModManifest::current_c_abi_version(), true);
+            const auto solve = std::chrono::duration<double, std::micro>(Clock::now() - start).count();
+            if (static_cast<int>(solved.ordered_mods.size()) != n) return 9;
+            if (r >= warmup) solve_us.push_back(solve);
             if (pl.stop.size() != 1u || static_cast<int>(pr.stop.size()) != n) return 8;
             if (r >= warmup) {
                 leaf_us.push_back(lu);
@@ -406,9 +414,76 @@ int run_scan_bench(const fs::path& base, const std::vector<int>& scales, int war
             }
         }
 
+        const auto input = root / "incoming";
+        write_mod_fixture(input, leaf_id, "1.0.0", "", "ok = true");
+        const auto source = (input / "mods" / leaf_id).generic_string();
+        for (int r = 0; r < warmup + iters; ++r) {
+            CountingLuaHost lua;
+            auto cfg = make_reload_config(root, lua);
+            const auto state = fs::path(cfg.state_file_path);
+            {
+                HotReloadManager manager(cfg);
+                if (static_cast<int>(manager.load_initial_mods().loaded) != n) return 10;
+                const auto start = Clock::now();
+                if (!manager.import_mod(source)) return 11;
+                if (r >= warmup) install_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+                fs::rename(state, root / "held");
+                fs::create_directory(state);
+                if (manager.import_mod(source)) return 12;
+                fs::remove(state);
+                fs::rename(root / "held", state);
+            }
+            const auto start = Clock::now();
+            HotReloadManager reopened(cfg);
+            if (r >= warmup) recover_ms.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+            for (const auto& entry : fs::directory_iterator(root / "mods")) {
+                if (entry.path().filename().string().starts_with(".ark_tx_")) return 13;
+            }
+        }
+        // Sum admission plus actual dispatcher calls. The worker wait and
+        // synthetic frame pacing are counted only in end-to-end wall time.
+        std::vector<double> async_wall, async_main;
+        const auto archive = (root / "leaf.zip").generic_string();
+        if (!SecureZipWriter::create_from_entries(archive, {
+                {"mod.json", fs::path(source) / "mod.json"}, {"main.lua", fs::path(source) / "main.lua"}}).ok) return 14;
+        {
+            MainThreadDispatcher dispatcher;
+            dispatcher.bind_current_thread_as_main();
+            CountingLuaHost lua;
+            auto cfg = make_reload_config(root, lua);
+            cfg.main_thread = &dispatcher;
+            auto manager = std::make_shared<HotReloadManager>(cfg);
+            if (static_cast<int>(manager->load_initial_mods().loaded) != n) return 15;
+            for (int r = 0; r < warmup + iters; ++r) {
+                bool delivered = false;
+                std::string error;
+                const auto start = Clock::now();
+                const auto ticket = manager->submit_import(archive, [&](const RequestReceipt&) { delivered = true; }, error);
+                auto occupied = Clock::now() - start;
+                if (!ticket) return 16;
+                while (!delivered || !dispatcher.workers_drained()) {
+                    const auto tick = Clock::now();
+                    if (tick - start > std::chrono::seconds(10)) return 17;
+                    dispatcher.drain();
+                    occupied += Clock::now() - tick;
+                    if (!delivered) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                if (ticket.phase() != RequestPhase::Succeeded) return 18;
+                if (r >= warmup) {
+                    async_wall.push_back(std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+                    async_main.push_back(std::chrono::duration<double, std::milli>(occupied).count());
+                }
+            }
+        }
         std::cout << "| " << n << " | " << total_manifest_bytes << " | "
                   << percentile(scan_ms, 0.50) << " | " << percentile(scan_ms, 0.95) << " | "
-                  << percentile(leaf_us, 0.50) << " | " << percentile(root_us, 0.50) << " |\n";
+                  << percentile(leaf_us, 0.50) << "/" << percentile(leaf_us, 0.95) << " | "
+                  << percentile(root_us, 0.50) << "/" << percentile(root_us, 0.95) << " | "
+                  << percentile(solve_us, 0.50) << "/" << percentile(solve_us, 0.95) << " | "
+                  << percentile(install_ms, 0.50) << "/" << percentile(install_ms, 0.95) << " | "
+                  << percentile(recover_ms, 0.50) << "/" << percentile(recover_ms, 0.95) << " | "
+                  << percentile(async_wall, 0.50) << "/" << percentile(async_wall, 0.95) << " | "
+                  << percentile(async_main, 0.50) << "/" << percentile(async_main, 0.95) << " |\n";
     }
     return 0;
 }

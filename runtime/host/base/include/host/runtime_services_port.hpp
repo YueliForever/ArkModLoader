@@ -129,6 +129,8 @@ struct RuntimeServicesManagerOps {
     bool (*import_mod_archive)(void* ctx, const char* archive_path, const char* display_name,
                                uint32_t* out_imported_count, char* out_err, size_t out_err_cap) = nullptr;
     bool (*reload_all)(void* ctx) = nullptr;
+    uint64_t (*import_async)(void* ctx, const char* path, const char* display, bool profile,
+                             ArkPackageResultFn callback, void* user_data) = nullptr;
 };
 
 struct RuntimeServicesSettingsUiOps {

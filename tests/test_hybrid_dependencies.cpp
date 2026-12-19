@@ -129,6 +129,48 @@ void test_hybrid_refresh_preserves_resident_provider() {
     ARK_CHECK(!manager.activation_owner("demo.consumer", Backend::Lua));
 }
 
+void test_hybrid_update_retains_files_until_restart() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir root("ark_hybrid_restart");
+    const auto dir = root / "mods/resident";
+    files::write_text_file(dir / "mod.json",
+        R"({"id":"resident","version":"1.0.0","native_entry":"lib.so","entry_script":"main.lua"})");
+    files::write_text_file(dir / "main.lua", "version=1");
+    files::write_text_file(root / "incoming/mod.json",
+        R"({"id":"resident","version":"2.0.0","native_entry":"lib.so","entry_script":"main.lua"})");
+    files::write_text_file(root / "incoming/main.lua", "version=2");
+    HotReloadConfig cfg;
+    TestLuaHost lua(TestLuaBindings{});
+    cfg.script_engine = &lua;
+    cfg.mods_root_dir = (root / "mods").generic_string();
+    cfg.state_file_path = (root / "mods_state.dat").generic_string();
+    int starts = 0;
+    cfg.load_native_mod = [&](const ModManifest&, std::string&) { ++starts; return true; };
+    cfg.has_native_instance = [](const OwnerToken&) { return false; };
+    std::string error;
+    {
+        HotReloadManager live(cfg);
+        ARK_CHECK(live.load_initial_mods().loaded == 1);
+        const auto owner = live.activation_owner("resident", Backend::Native);
+        ARK_CHECK(live.import_mod((root / "incoming").generic_string(), &error) && !error.empty());
+        ARK_CHECK(files::read_text_file(dir / "main.lua") == "version=1" && starts == 1);
+        const auto states = live.list_mods();
+        ARK_CHECK(states.size() == 1 && states[0].requires_restart && states[0].installed_version == "2.0.0");
+        ARK_CHECK(states[0].running_version == "1.0.0" && states[0].resident_version == "1.0.0");
+        ARK_CHECK(live.reload_all_mods().requires_restart && owner->active());
+        ARK_CHECK(live.reload_mod("resident").requires_restart && owner->active());
+        ARK_CHECK(live.list_mods().at(0).desired_version == "2.0.0");
+        ARK_CHECK(lua.execute_script("resident", 0, "assert(version==1)", &error));
+    }
+    HotReloadManager cold(cfg);
+    ARK_CHECK(cold.load_initial_mods().loaded == 1 && starts == 2);
+    ARK_CHECK(files::read_text_file(dir / "main.lua") == "version=2");
+    ARK_CHECK(lua.execute_script("resident", 0, "assert(version==2)", &error));
+    for (const auto& file : std::filesystem::directory_iterator(root / "mods"))
+        ARK_CHECK(!file.path().filename().string().starts_with(".ark_tx_"));
+}
+
 void test_hybrid_revocation_retires_dependent_activations() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -161,8 +203,8 @@ void test_hybrid_revocation_retires_dependent_activations() {
     config.has_native_instance = [](const OwnerToken&) { return false; };
     config.script_engine = &lua;
     config.crash_guard = &guard;
-    // When a provider disappears during a full refresh, its resident hybrid
-    // dependent must not emit a second unload after its old script retired.
+    // A refresh cannot unload a resident consumer to replace its provider.
+    // Explicit revocation below must still retire both exactly once.
     {
         auto isolated = config;
         isolated.crash_guard = nullptr;
@@ -172,8 +214,10 @@ void test_hybrid_revocation_retires_dependent_activations() {
         const auto entry = root / "mods/demo.provider/main.lua";
         files::write_text_file(entry, "error('provider failed')");
         const auto failed = refresh.reload_all_mods();
-        ARK_CHECK(failed.loaded == 0 && resident && !resident->active());
-        ARK_CHECK(std::ranges::count(stopped, "demo.consumer") == 1);
+        ARK_CHECK(failed.loaded == 2 && failed.requires_restart && resident && resident->active());
+        ARK_CHECK(stopped.empty());
+        std::string err;
+        ARK_CHECK(lua.execute_script("demo.provider", 0, "assert(provided)", &err));
         files::write_text_file(entry, "provided = true");
     }
     stopped.clear();
@@ -630,6 +674,7 @@ void test_partial_dependency_resolution_and_host_provided_extensions() {
 }
 
 ARK_REGISTER_TEST(runtime_contracts, test_hybrid_refresh_preserves_resident_provider);
+ARK_REGISTER_TEST(runtime_contracts, test_hybrid_update_retains_files_until_restart);
 ARK_REGISTER_TEST(runtime_contracts, test_hybrid_revocation_retires_dependent_activations);
 ARK_REGISTER_TEST(runtime_contracts, test_hybrid_mod_lua_failure_native_teardown_and_fallback);
 ARK_REGISTER_TEST(runtime_contracts, test_partial_dependency_resolution_and_host_provided_extensions);

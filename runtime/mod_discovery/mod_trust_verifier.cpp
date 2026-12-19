@@ -108,6 +108,12 @@ ProfileInstallSummary HotReloadManager::install_profile_package(std::string_view
     ProfileInstallSummary out;
     LifecycleGate gate(*this, LifecycleOp::Install, &out.error);
     if (!gate) return out;
+    return install_profile_gated(amod_path, expected_platform, expected_arch, expected_build_id);
+}
+
+ProfileInstallSummary HotReloadManager::install_profile_gated(std::string_view amod_path,
+    std::string_view expected_platform, std::string_view expected_arch, std::string_view expected_build_id) {
+    ProfileInstallSummary out;
     if (amod_path.empty()) {
         out.error = "Empty .amod profile package path";
         return out;
@@ -201,8 +207,8 @@ HotReloadManager::SandboxUpdate HotReloadManager::recompute_all_sandbox_policies
             apply_sandbox_policy_locked(dummy, true, st);
             continue;
         }
-        auto mit = known_manifests_.find(st.id);
-        if (mit != known_manifests_.end()) {
+        auto mit = live_manifests_.find(st.id);
+        if (mit != live_manifests_.end()) {
             apply_sandbox_policy_locked(mit->second, false, st);
         } else if (auto nit = active_native_mods_.find(st.id); nit != active_native_mods_.end()) {
             apply_sandbox_policy_locked(nit->second, false, st);
@@ -288,6 +294,10 @@ bool HotReloadManager::grant_mod_permissions(std::string_view mod_id, uint32_t m
             if (out_error) *out_error = "Mod not found or protected";
             return false;
         }
+        if (mod->staged) {
+            if (out_error) *out_error = "Restart before granting permissions to the staged revision";
+            return false;
+        }
         if (pending_committed_install_) {
             return report_state_write_error_locked(id, "An installation is waiting for mod state to be saved", out_error);
         }
@@ -336,6 +346,12 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
             return false;
         }
 
+        const auto live = live_manifests_.find(id);
+        const auto native = active_native_mods_.find(id);
+        stop_native = b_.enforce_permission_consent && native != active_native_mods_.end() &&
+                      native->second.requires_user_consent();
+        retire = stop_native || (live != live_manifests_.end() && b_.enforce_permission_consent &&
+                                 live->second.requires_user_consent());
         granted_consents_.erase(id);
         mod->granted_capabilities = 0;
         const uint32_t risk = mod->high_risk_capabilities;
@@ -359,7 +375,8 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
         if (!error.empty()) error += ". ";
         error += "Restart required to stop the native Mod";
     }
-    if (reload_lua && !retire && !pending_) (void)reload_mod_impl(id, nullptr);
+    if (reload_lua && !retire && !pending_ && error.empty())
+        return apply_saved_change_gated(id, true, out_error);
     if (error.empty()) return true;
 
     std::lock_guard lock(mutex_);

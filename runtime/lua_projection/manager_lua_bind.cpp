@@ -27,6 +27,34 @@ int lua_manager_mod_metrics(lua_State* L) {
     return 1;
 }
 
+int lua_manager_import_async(lua_State* L) {
+    auto* host = get_host(L);
+    auto* manager = host && core::is_manager() ? manager_ports(host).hot_reload_manager : nullptr;
+    if (!manager) {
+        lua_pushinteger(L, 0);
+        lua_pushliteral(L, "Import is restricted to ark.mod_manager");
+        return 2;
+    }
+    const auto* path = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    auto guard = lua_bind::retain_lua_ref(L, host, 2);
+    const auto owner = lua_bind::caller_mod_id(L);
+    std::string error;
+    auto request = manager->submit_import(path, [host, guard, owner](const RequestReceipt& receipt) {
+        const auto* result = std::any_cast<ArchiveImportResult>(&receipt.result);
+        lua_bind::invoke_lua_callback(host, guard, owner, "manager.import_async", 4, [&](lua_State* vm) {
+            lua_pushinteger(vm, result ? static_cast<lua_Integer>(result->imported_count) : 0);
+            lua_pushstring(vm, receipt.error.c_str());
+            lua_pushboolean(vm, result && result->requires_restart);
+            lua_pushstring(vm, result && !result->stage.empty() ? result->stage.c_str() :
+                receipt.phase == RequestPhase::Unconfirmed ? "unconfirmed" : "import");
+        });
+    }, error);
+    lua_pushinteger(L, static_cast<lua_Integer>(request.id()));
+    if (request) lua_pushnil(L); else lua_pushstring(L, error.c_str());
+    return 2;
+}
+
 int lua_manager_disable_recent_mod(lua_State* L) {
     auto* host = get_host(L);
     if (!host || !core::is_manager()) {

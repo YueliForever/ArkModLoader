@@ -57,6 +57,7 @@ void test_restore_commit_failure_keeps_running_mod() {
     write_text_file(live / "profiles/local.json", "only local");
     write_text_file(live / "mods/.metadata", "hidden");
     write_text_file(live / "mods/ark.mod_manager/custom", "protected");
+    write_text_file(live / "mods/group/ark.updater/custom", "local updater");
 
     TestLuaHost lua;
     auto cfg = backup_config(live);
@@ -91,6 +92,7 @@ void test_restore_commit_failure_keeps_running_mod() {
     ARK_CHECK(read_text_file(live / "mod_data/score") == "123");
     ARK_CHECK(read_text_file(live / "mods/.metadata") == "hidden");
     ARK_CHECK(read_text_file(live / "mods/ark.mod_manager/custom") == "protected");
+    ARK_CHECK(read_text_file(live / "mods/group/ark.updater/custom") == "local updater");
     ARK_CHECK(read_text_file(live / "profiles/local.json") == "only local");
 }
 
@@ -460,10 +462,16 @@ void test_backup_v2_integrity_and_tamper_rejection() {
 
     // 6. v1 compatibility still restores cleanly on the v2-capable reader
     seed_backup_files(source, "v1_compat");
+    write_text_file(source / "mods_state.dat", "demo.restore=1\nconsent:demo.restore=7\n");
     const auto v1_compat_zip = tmp / "backup_v1_compat.zip";
     ARK_CHECK(src_mgr.export_full_backup(v1_compat_zip.generic_string(), 1u).ok);
-    const auto ok_v1 = live_mgr.restore_full_backup(v1_compat_zip.generic_string());
-    ARK_CHECK(ok_v1.ok);
+    const auto legacy = tmp / "v1_original";
+    ARK_CHECK(SecureZipExtractor::extract(v1_compat_zip.generic_string(), legacy.generic_string()).ok);
+    ARK_CHECK(read_text_file(legacy / "state/mods_state.dat").find("consent:") == std::string::npos);
+    write_text_file(legacy / "state/mods_state.dat", "demo.restore=1\nconsent:demo.restore=7\n");
+    repack_from(legacy, tmp / "v1_import.zip");
+    const auto ok_v1 = live_mgr.restore_full_backup((tmp / "v1_import.zip").generic_string());
+    ARK_CHECK(ok_v1.ok && ok_v1.files_committed && !live_mgr.granted_mod_permissions("demo.restore"));
     ARK_CHECK(lua.execute_script("demo.restore", 0, "assert(VALUE == 'v1_compat')", &err));
 }
 
@@ -615,9 +623,19 @@ void test_backup_upgrade_rollback_future_doc_and_attestation_drill() {
         ARK_CHECK(old_settings.save_persisted());
         core::json::JsonObject state_payload;
         state_payload.emplace_back("allow_unbundled_native_extensions", core::json::JsonVal{true});
+        state_payload.emplace_back("consents", core::json::JsonVal{core::json::JsonObject{
+            {"demo.migrate", core::json::JsonVal{42.0}}}});
+        write_text_file(old_dev / "mod_data/ark.updater.dat", "private key");
+        write_text_file(new_dev / "mod_data/ark.diagnostics.dat", "local token");
         state_payload.emplace_back("toggles", core::json::JsonVal{core::json::JsonObject{}});
         ARK_CHECK(data::save_versioned_document(old_dev / "mods_state.dat", "mods_state", 1u,
                                                 core::json::JsonVal{std::move(state_payload)}));
+        auto settings = data::load_versioned_document(old_dev / "settings.cfg", "settings", 1);
+        ARK_CHECK(settings.ok() && settings.payload.find_mut("mod_texts"));
+        *settings.payload.find_mut("mod_texts") = core::json::JsonVal{core::json::JsonObject{
+            {"ark.diagnostics|upload_token", core::json::JsonVal{std::string("sensitive_token")}},
+            {"ark.updater|pubkey_hex", core::json::JsonVal{std::string("private_trust")}}}};
+        ARK_CHECK(data::save_versioned_document(old_dev / "settings.cfg", "settings", 1, settings.payload));
         const auto exp_v1 = old_mgr.export_full_backup((tmp / "from_2_9_v1.zip").generic_string(), 1u);
         ARK_CHECK(exp_v1.ok);
     }
@@ -650,9 +668,30 @@ void test_backup_upgrade_rollback_future_doc_and_attestation_drill() {
     HotReloadManager new_mgr(std::move(new_cfg));
     ARK_CHECK(new_mgr.load_initial_mods().loaded == 1);
 
-    const auto migrated = new_mgr.restore_full_backup(v1_from_2_9.generic_string());
+    ARK_CHECK(data::save_versioned_document(new_dev / "settings.cfg", "settings", 1,
+        core::json::JsonVal{core::json::JsonObject{{"mod_texts", core::json::JsonVal{core::json::JsonObject{
+            {"ark.diagnostics|upload_token", core::json::JsonVal{std::string("local_token")}}}}}}}));
+    const auto historical = tmp / "historical";
+    ARK_CHECK(SecureZipExtractor::extract(v1_from_2_9.generic_string(), historical.generic_string()).ok);
+    ARK_CHECK(!fs::exists(historical / "mod_data/ark.updater.dat"));
+    ARK_CHECK(read_text_file(historical / "config/settings.cfg").find("sensitive_token") == std::string::npos);
+    ARK_CHECK(read_text_file(historical / "config/settings.cfg").find("private_trust") == std::string::npos);
+    ARK_CHECK(read_text_file(historical / "state/mods_state.dat").find("consents") == std::string::npos);
+    // Historical v1 writers included device settings and consent. Feed those original bytes back.
+    fs::copy_file(old_dev / "mods_state.dat", historical / "state/mods_state.dat", fs::copy_options::overwrite_existing);
+    fs::copy_file(old_dev / "settings.cfg", historical / "config/settings.cfg", fs::copy_options::overwrite_existing);
+    write_text_file(historical / "mod_data/ark.diagnostics.dat", "stale token");
+    std::vector<ZipWriteEntry> historical_entries;
+    ARK_CHECK(SecureZipWriter::collect_directory_entries_checked(historical, "", historical_entries).ok);
+    ARK_CHECK(SecureZipWriter::create_from_entries((tmp / "v1_old.zip").generic_string(), historical_entries).ok);
+    const auto migrated = new_mgr.restore_full_backup((tmp / "v1_old.zip").generic_string());
+    ARK_CHECK(read_text_file(new_dev / "settings.cfg").find("sensitive_token") == std::string::npos);
     ARK_CHECK(migrated.ok && migrated.restored_mods == 1u);
+    ARK_CHECK(read_text_file(new_dev / "settings.cfg").find("local_token") != std::string::npos);
     ARK_CHECK(!new_mgr.allow_unbundled_native_extensions());
+    ARK_CHECK(new_mgr.granted_mod_permissions("demo.migrate") == 0);
+    ARK_CHECK(!fs::exists(new_dev / "mod_data/ark.updater.dat"));
+    ARK_CHECK(read_text_file(new_dev / "mod_data/ark.diagnostics.dat") == "local token");
     ARK_CHECK(!data::PrivateNativeDclStore::has_attestation(new_priv, "demo.migrate"));
     ARK_CHECK(new_settings.get_mod_option("demo.migrate", "theme") == std::optional<int32_t>{1});
     ARK_CHECK(read_text_file(new_dev / "mod_data/demo.migrate.dat") == "kv_from_2_9");
