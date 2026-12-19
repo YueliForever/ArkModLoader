@@ -97,6 +97,13 @@ struct PlayLaunchRequest {
     float scroll_speed = 0.0f;
 };
 
+struct LaunchEntry {
+    uint64_t scene_generation;
+    uint64_t catalog_revision;
+    std::string song_id;
+    int32_t difficulty;
+};
+
 struct PlayLaunchHookPayload {
     const PlayLaunchRequest* request = nullptr;
     bool allow = true;
@@ -146,7 +153,8 @@ public:
                       core::NativeHookRegistry& hook_registry,
                       IUiBridgePort* bridge = nullptr,
                       ICatalogPort* catalog = nullptr,
-                      core::ILogger* logger = nullptr);
+                      core::ILogger* logger = nullptr,
+                      MainThreadDispatcher* dispatcher = nullptr);
     ~SongSelectService() override;
 
     SongSelectService(const SongSelectService&) = delete;
@@ -226,10 +234,12 @@ public:
                                   std::string* out_error = nullptr) override;
     bool retry_last_song(std::string* out_error = nullptr);
     bool launch_sandbox(const SandboxLaunchOptions& sandbox, std::string* out_error);
+    [[nodiscard]] uint64_t last_launch_request_id() const;
+    [[nodiscard]] bool launch_in_progress() const;
 
     // A new GameScene can enter before its chart is readable, or vice versa.
     void observe_gameplay_entry(void* scene);
-    enum class LaunchInterruption { Navigation, Selection, GameExit, OfflineRevoked, Catalog, Shutdown };
+    enum class LaunchInterruption { Navigation, Selection, GameExit, OfflineRevoked, Catalog, Restart, Expired, Shutdown };
     void cancel_pending_launch(LaunchInterruption reason);
     [[nodiscard]] std::pair<std::string, int32_t> confirmed_song_for_current_scene() const;
 
@@ -282,6 +292,8 @@ private:
     [[nodiscard]] PartnerSelection partner_selection() const;
 
     std::shared_ptr<SongSelectRuntimeState> state_;
+    std::unique_ptr<MainThreadDispatcher> local_dispatcher_;
+    MainThreadDispatcher* dispatcher_;
     void discover_native_layers_locked(void* scene_ptr, ArkNodeHandle root_handle);
 
     const core::IBinaryImage& image_;

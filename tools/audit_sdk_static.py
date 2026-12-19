@@ -506,6 +506,26 @@ def has_owner_registration(body: str, methods: str, cleanup: str) -> bool:
     return False
 
 
+def request_boundary_errors(source: str, *, has_close_notification: bool = False) -> list[str]:
+    """Requests share admission and delivery. A WebView close slot is a lifetime signal."""
+    code = strip_cpp_comments_and_strings(source)
+    errors = []
+    if not re.search(r"(?:->|\.)\s*accept_request\s*\(", code):
+        errors.append("missing dispatcher request admission")
+    if has_close_notification:
+        # Exactly one reservation per view, transferred to the close-only post.
+        # Ordinary WebView RPCs must still pass the same check as the other domains.
+        for pattern in (r"\bclose_slot\s*=\s*\w+->reserve_completion\s*\(\s*\)",
+                        r"\bCompletionSlot\s+close_slot\s*;",
+                        r"\bCompletionSlot\s+slot\s*;",
+                        r"if\s*\(\s*closing\s*\)\s*return\s+\w+->post_completion\s*\("):
+            code = re.sub(pattern, "", code, count=1)
+    if re.search(r"\b(?:reserve_completion|post_completion)\s*\(|"
+                 r"\b(?:CompletionSlot|completion_task|pending_waveforms_)\b", code):
+        errors.append("domain duplicates request completion ownership")
+    return errors
+
+
 def activation_boundary_errors(modules: str, teardown: str, manager: str) -> list[str]:
     errors = []
     modules, teardown, manager = map(strip_cpp_comments, (modules, teardown, manager))
@@ -1020,6 +1040,12 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     guards = (runtime / "lua_projection/generated/idl_manager_lua_bind.generated.hpp").read_text(encoding="utf-8")
     for problem in activation_boundary_errors(all_module_cpp, lifecycle, guards):
         fail(errors, problem)
+    for domain in ("audio_service", "platform_bridge", "net_service", "webview_service",
+                   "chart_service/live_catalog", "gameplay_service", "song_select_service"):
+        code = "\n".join(p.read_text(encoding="utf-8") for p in (runtime / domain).rglob("*")
+                         if p.suffix in (".cpp", ".hpp"))
+        for problem in request_boundary_errors(code, has_close_notification=domain == "webview_service"):
+            fail(errors, f"{domain}: {problem}")
     for cls in sorted(teardown_classes - TEARDOWN_EXEMPT):
         body, cleanup = teardown_contracts[cls]
         if cleanup == "remove_callbacks_for_mod":

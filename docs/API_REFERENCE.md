@@ -5,7 +5,7 @@
 > For Lua ↔ C-ABI parity coverage, see [`docs/SDK_PARITY_REPORT.md`](SDK_PARITY_REPORT.md); for Lua stability guarantees, see [`ADR-003`](adr/ADR-003-lua-api-stability-policy.md).
 
 - **C-ABI Version**: `v2.2` (frozen) — `31` versioned tables, `528` C functions
-- **Lua SDK**: `49` namespaces (including root `ark`), `850` functions (`765` stable / `85` experimental / `0` deprecated), `17` root constants
+- **Lua SDK**: `49` namespaces (including root `ark`), `853` functions (`765` stable / `88` experimental / `0` deprecated), `17` root constants
 
 ## C-ABI Tables (`sdk/c_api/`)
 
@@ -102,7 +102,7 @@
 | [`ark.object`](#arkobject) | 8 | `1.3` | Controlled managed/native object handle lifecycle (create, get/set field, construct, validate, atomic publish, release, inspect) |
 | [`ark.parser`](#arkparser) | 24 | `1.3` | Universal parser takeover (observe/transform/extend/replace), Unified IR, extension fields, validators & diagnostics |
 | [`ark.partners`](#arkpartners) | 19 | `0.6` | Custom partners, stat overrides, and polymorphic CharacterAbility hooks |
-| [`ark.platform`](#arkplatform) | 30 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
+| [`ark.platform`](#arkplatform) | 33 | `0.5` | Capability-gated native dialogs, SAF file pickers, ZIP, and asset store |
 | [`ark.play`](#arkplay) | 6 | `0.1` | Programmatic play launch, intro cutscene hooks, and result listeners |
 | [`ark.profile`](#arkprofile) | 4 | `0.2` | Offline player profile display state |
 | [`ark.reflect`](#arkreflect) | 5 | `2.2` | Whitelist-driven controlled engine reflection (ark.reflect). Read-only inspection requires engine_reflect; field writes, mutating calls, and virtual method hooks strictly require ARK_SANDBOX_OFFLINE + NOT SAVED + OnlineSyncIsolator isolation. |
@@ -810,6 +810,9 @@ Capability-gated native dialogs, SAF file pickers, ZIP, and asset store *(since 
 | `ark.platform.extract_zip_secure` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.extract_zip_secure` | `(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer\|string, integer?` — Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768). |
 | `ark.platform.sha256_file` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.sha256_file` |  |
 | `ark.platform.store_commit` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_commit` |  |
+| `ark.platform.store_commit_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(namespace: string, item_id: string, staged_dir: string, callback: function) -> integer?, string?` — Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result. |
+| `ark.platform.copy_import_file_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(src: string, dst: string, callback: function) -> integer?, string?` — Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
+| `ark.platform.extract_zip_secure_async` | `experimental` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.3` | - | `(zip: string, dir: string, max_entries: integer, callback: function) -> integer?, string?` — Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running. |
 | `ark.platform.copy_import_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(src_path: string, dst_path: string) -> boolean, string?` — Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write) |
 | `ark.platform.store_patch_file` | `stable` | `privileged` | `ARK_CAP_FILE_IMPORT` | `main_gl` | `3.1` | - | `(namespace: string, item_id: string, rel_path: string, src_path?: string) -> table?, string?` — Atomically add, replace, or remove (when src_path is nil/empty) a single file in an existing asset store item, creating a new SHA-256 verified revision |
 | `ark.platform.store_get` | `stable` | `privileged` | `ARK_CAP_PLATFORM_UI` | `main_gl` | `0.5` | `ArkPlatformBridgeAPI.store_get` |  |

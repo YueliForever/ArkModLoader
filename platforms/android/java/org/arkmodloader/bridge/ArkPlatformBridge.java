@@ -74,6 +74,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
@@ -142,7 +143,7 @@ public final class ArkPlatformBridge {
     private static native void nativeOnDialogResult(long reqId, int accepted, String text);
     private static native void nativeOnPickerResult(long reqId, int ok, String stagedPath, String error);
     private static native void nativeOnImageResult(long reqId, int ok, int width, int height, long bytes, String error);
-    private static native boolean nativeOnKeyEvent(int keyCode, String keyName, int action, int metaState);
+    private static native boolean nativePostKeyEvent(long id, int keyCode, String keyName, int action, int metaState);
     private static native void nativeOnUpdateProgress(long reqId, int percent, String stage);
     private static native void nativeOnUpdateResult(long reqId, int ok, String outputPath, String message);
     private static native String nativeOnEscapeHatchAction(int action);
@@ -150,6 +151,50 @@ public final class ArkPlatformBridge {
     private static native void nativeOnStoragePermissionGranted();
 
     private ArkPlatformBridge() {}
+
+    // UI accepts a bounded key queue. GL and the UI timeout compete to claim
+    // each key exactly once. Only the original UI callback can forward it.
+    private static final class PendingKey {
+        final AtomicBoolean claimed = new AtomicBoolean();
+        final Runnable fallback;
+        PendingKey(Runnable fallback) { this.fallback = fallback; }
+    }
+    private static final ConcurrentHashMap<Long, PendingKey> KEYS = new ConcurrentHashMap<>();
+    private static long nextKeyId;
+
+    private static boolean claimKeyEvent(long id) {
+        PendingKey key = KEYS.get(id);
+        return key != null && key.claimed.compareAndSet(false, true);
+    }
+
+    private static void finishKeyEvent(long id, boolean consumed) {
+        MAIN_HANDLER.post(() -> {
+            PendingKey key = KEYS.remove(id);
+            if (key != null && !consumed) key.fallback.run();
+        });
+    }
+
+    private static boolean postKeyEvent(Activity activity, Window.Callback original, KeyEvent ev, int action) {
+        if (KEYS.size() >= 32) return false;
+        final KeyEvent copy = new KeyEvent(ev);
+        final int code = copy.getKeyCode();
+        final long id = ++nextKeyId;
+        KEYS.put(id, new PendingKey(() -> {
+            if (owner() != activity || original != sOriginalCallback.get() || ArkWebViewBridge.hasOpenViews()) return;
+            if (code == KeyEvent.KEYCODE_BACK ? sBlockBackKey : sBlockKeyboard) return;
+            original.dispatchKeyEvent(copy);
+        }));
+        try {
+            if (nativePostKeyEvent(id, code, normalizeKeyName(code), action, ev.getMetaState())) {
+                MAIN_HANDLER.postDelayed(() -> {
+                    if (claimKeyEvent(id)) finishKeyEvent(id, false);
+                }, 50);
+                return true;
+            }
+        } catch (UnsatisfiedLinkError ignored) {}
+        KEYS.remove(id);
+        return false;
+    }
 
     public static void initialize(Activity owner, String stagingDirPath) {
         sActivity = new WeakReference<>(owner);
@@ -1700,11 +1745,7 @@ public final class ArkPlatformBridge {
                                 if (sKeyForwarding && !ArkWebViewBridge.hasOpenViews()) {
                                     int action = ev.getAction() == KeyEvent.ACTION_UP ? 1 :
                                                  (ev.getRepeatCount() > 0 ? 2 : 0);
-                                    try {
-                                        if (nativeOnKeyEvent(code, normalizeKeyName(code), action, ev.getMetaState())) {
-                                            return Boolean.TRUE;
-                                        }
-                                    } catch (UnsatisfiedLinkError ignored) {}
+                                    if (postKeyEvent(a, orig, ev, action)) return Boolean.TRUE;
                                 }
                                 if (code == KeyEvent.KEYCODE_BACK && sBlockBackKey && !ArkWebViewBridge.hasOpenViews()) {
                                     return Boolean.TRUE;

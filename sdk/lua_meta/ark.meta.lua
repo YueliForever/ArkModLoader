@@ -2711,6 +2711,35 @@ function ark.platform.sha256_file(...) end
 ---@return any
 function ark.platform.store_commit(...) end
 
+---Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result.
+---[stability=experimental, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_FILE_IMPORT]
+---@param namespace string
+---@param item_id string
+---@param staged_dir string
+---@param callback function
+---@return integer?
+---@return string?
+function ark.platform.store_commit_async(namespace, item_id, staged_dir, callback) end
+
+---Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running.
+---[stability=experimental, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_FILE_IMPORT]
+---@param src string
+---@param dst string
+---@param callback function
+---@return integer?
+---@return string?
+function ark.platform.copy_import_file_async(src, dst, callback) end
+
+---Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running.
+---[stability=experimental, tier=privileged, thread=main_gl, since=3.3, cap=ARK_CAP_FILE_IMPORT]
+---@param zip string
+---@param dir string
+---@param max_entries integer
+---@param callback function
+---@return integer?
+---@return string?
+function ark.platform.extract_zip_secure_async(zip, dir, max_entries, callback) end
+
 ---Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write)
 ---[stability=stable, tier=privileged, thread=main_gl, since=3.1, cap=ARK_CAP_FILE_IMPORT]
 ---@param src_path string

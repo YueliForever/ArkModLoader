@@ -21,7 +21,7 @@
 | Code Patches (`code_patches`) | 6 | **5** |
 | RTTI Targets (`rtti`) | 70 | 0 missing |
 
-- **Lua API Coverage Snapshot**: **304/850** functions (35.8%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
+- **Lua API Coverage Snapshot**: **307/853** functions (36.0%) referenced across `mods_builtin/` + `examples/`; **14/49** Lua namespaces carry zero direct game-binary binding cost (pure host/infra services).
 
 ## 2. Runtime Modules & Standalone Extensions Ranked by Direct Binding Cost
 
@@ -89,7 +89,7 @@
 | `ark.anomaly` | `gameplay` | 5 | 0/5 (0%) | **81** | 2021 | 6 | 6 | 21 | 0 | 6 | `anomaly`, `gfx` |
 | `ark.gfx` | `graphics_media` | 21 | 0/21 (0%) | **69** | 2021 | 5 | 4 | 21 | 0 | 5 | `gfx` |
 | `ark.story` | `story_vn` | 44 | 1/44 (2%) | **56** | 2181 | 3 | 8 | 0 | 1 | 2 | `ark.story` |
-| `ark.platform` | `platform_bridge` | 30 | 26/30 (87%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `platform_bridge`, `storage` |
+| `ark.platform` | `platform_bridge` | 33 | 29/33 (88%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `platform_bridge`, `storage` |
 | `ark.history` | `lua_services` | 10 | 5/10 (50%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `storage` |
 | `ark.profile` | `lua_services` | 4 | 0/4 (0%) | **56** | 56 | 8 | 0 | 10 | 0 | 2 | `isolation`, `storage` |
 | `ark.parser` | `chart_pipeline` | 24 | 1/24 (4%) | **45** | 242 | 9 | 0 | 0 | 0 | 0 | `catalog` |

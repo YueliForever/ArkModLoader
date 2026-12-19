@@ -79,13 +79,19 @@ bool LiveCatalogService::hot_register_song_gl(const LiveSongSpec& spec, std::str
     return false;
 }
 
-BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<LiveSongSpec>& specs) {
+BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<LiveSongSpec>& specs,
+                                                             bool restoring) {
     BatchCatalogResult result;
     if (specs.empty()) return result;
 
     std::vector<LiveSongSpec> validated;
     validated.reserve(specs.size());
     std::set<std::string> seen_in_batch;
+    std::set<std::string> pending;
+    if (!restoring) {
+        std::lock_guard lock(data_mutex_);
+        for (const auto& item : restore_queue_) pending.insert(item.spec.song_id);
+    }
 
     for (const auto& raw_spec : specs) {
         if (raw_spec.song_id.empty() || !is_valid_custom_song_id(raw_spec.song_id)) {
@@ -104,10 +110,23 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             result.failed.emplace_back(raw_spec.song_id, "Duplicate song_id in registration batch");
             continue;
         }
+        if (pending.contains(raw_spec.song_id)) {
+            result.failed.emplace_back(raw_spec.song_id, "Song is already pending materialization");
+            continue;
+        }
         /* Strict compliance guard: NEVER register or override an official song ID! */
         if (is_official_song_id(raw_spec.song_id)) {
             result.failed.emplace_back(
                 raw_spec.song_id, "Refused: song_id '" + raw_spec.song_id + "' belongs to the official catalog");
+            continue;
+        }
+        if (restoring) {
+            if (raw_spec.activation && !raw_spec.activation->active()) {
+                result.failed.emplace_back(raw_spec.song_id, "Retired catalogue owner");
+                continue;
+            }
+            // Restore the exact approved revision. Do not execute parser hooks a second time.
+            validated.push_back(raw_spec);
             continue;
         }
         std::string working_json = raw_spec.song_json;
@@ -226,31 +245,73 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
         CatalogTreeAdapter::safe_vector_size(CatalogTreeAdapter::songs_order(list, b), kMaxLiveSongs, &current_count) &&
         current_count > 0;
     if (!native_ready) {
-        // On real Android/iOS startup, mods can restore persisted songs BEFORE Arcaea finishes
-        // populating native SongDatabase. Queue them into restore_queue_ and mount VFS/catalog
-        // metadata immediately so on_gl_frame_tick() materializes every song as soon as
-        // SongDatabase stabilizes (zero lost songs on restart!).
-        std::vector<LiveSongSpec> to_queue;
-        to_queue.reserve(validated.size());
+        // Publishing the local overlay commits this operation. Later native
+        // materialization has its own outcome, never another registration attempt.
+        auto* dispatcher = main_thread_.load(std::memory_order_acquire);
+        auto batch = dispatcher && !restoring
+            ? std::make_shared<live_catalog_detail::Materialization>(
+                  *dispatcher, validated.front().owner_mod_id, dispatcher_owner_)
+            : nullptr;
+        if (!batch || !batch->request) {
+            for (const auto& s : validated) {
+                result.failed.emplace_back(s.song_id, restoring ? "Native catalogue no longer ready"
+                                                              : "Catalogue request unavailable");
+            }
+            return result;
+        }
+
+        // Recheck after user parser extensions. An inner call can claim a previously free ID.
         {
             std::lock_guard lock(data_mutex_);
-            for (const auto& s : validated) {
-                if (active_songs_.contains(s.song_id)) {
-                    result.failed.emplace_back(s.song_id, "Song '" + s.song_id + "' is already hot-registered");
+            pending.clear();
+            for (const auto& item : restore_queue_) pending.insert(item.spec.song_id);
+            size_t projected = pending.size() + active_songs_.size();
+            std::erase_if(validated, [&](const LiveSongSpec& song) {
+                if (active_songs_.contains(song.song_id) || pending.contains(song.song_id)) {
+                    result.failed.emplace_back(song.song_id, "Song is already registered or pending");
+                } else if (projected >= kMaxSessionSongs) {
+                    result.failed.emplace_back(song.song_id, "Session custom song limit reached");
+                } else {
+                    ++projected;
+                    return false;
+                }
+                return true;
+            });
+        }
+        if (validated.empty() || !batch->request.commit()) {
+            for (const auto& s : validated) result.failed.emplace_back(s.song_id, "Catalogue request expired");
+            batch->request.cancel();
+            batch->request.release();
+            return result;
+        }
+        std::vector<bool> protected_scores(validated.size(), true);
+        if (online_isolator_) {
+            std::vector<std::pair<std::string, bool>> batch_prot;
+            batch_prot.reserve(validated.size());
+            for (const auto& s : validated) batch_prot.emplace_back(s.song_id, s.keep_local_scores);
+            protected_scores = online_isolator_->register_protected_songs_batch(batch_prot);
+        }
+        std::vector<LiveSongSpec> to_queue;
+        {
+            std::lock_guard lock(data_mutex_);
+            for (size_t i = 0; i < validated.size(); ++i) {
+                auto& s = validated[i];
+                if (i >= protected_scores.size() || !protected_scores[i]) {
+                    result.failed.emplace_back(s.song_id, "Cannot protect custom song scores");
                     continue;
                 }
-                std::erase_if(restore_queue_, [&](const LiveSongSpec& q) { return q.song_id == s.song_id; });
-                restore_queue_.push_back(s);
-                to_queue.push_back(s);
+                restore_queue_.push_back({s, batch});
                 result.succeeded_ids.push_back(s.song_id);
+                to_queue.push_back(std::move(s));
             }
         }
-        if (online_isolator_ && !to_queue.empty()) {
-            std::vector<std::pair<std::string, bool>> batch_prot;
-            batch_prot.reserve(to_queue.size());
-            for (const auto& s : to_queue) batch_prot.emplace_back(s.song_id, s.keep_local_scores);
-            (void)online_isolator_->register_protected_songs_batch(batch_prot);
+        if (to_queue.empty()) {
+            batch->request.finish(RequestPhase::Failed, "Cannot protect custom song scores");
+            return result;
         }
+        batch->remaining = to_queue.size();
+        result.request_id = batch->request.id();
+        batch->request.await_confirmation();
         std::vector<std::string> affected_packs;
         for (const auto& s : to_queue) {
             mount_song_vfs(s);
@@ -262,24 +323,22 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
                 affected_packs.push_back(s.pack_id);
             }
         }
-        if (!to_queue.empty()) {
-            uint64_t rev = 0;
-            {
-                std::lock_guard lock(data_mutex_);
-                rev = ++revision_;
-            }
-            notify_catalog_changed(CatalogInvalidation{
-                .revision = rev,
-                .song_ids = result.succeeded_ids,
-                .pack_ids = std::move(affected_packs),
-                .metadata = true,
-                .covers = false,
-                .assets = true,
-                .song_select = false,
-            });
-            log(ARK_LOG_INFO, "Deferred " + std::to_string(to_queue.size()) +
-                                  " custom song(s) until native SongDatabase finishes loading");
+        uint64_t rev = 0;
+        {
+            std::lock_guard lock(data_mutex_);
+            rev = ++revision_;
         }
+        notify_catalog_changed(CatalogInvalidation{
+            .revision = rev,
+            .song_ids = result.succeeded_ids,
+            .pack_ids = std::move(affected_packs),
+            .metadata = true,
+            .covers = false,
+            .assets = true,
+            .song_select = false,
+        });
+        log(ARK_LOG_INFO, "Deferred " + std::to_string(to_queue.size()) +
+                              " custom song(s) until native SongDatabase finishes loading");
         return result;
     }
 
@@ -1053,12 +1112,21 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
 
     std::vector<std::pair<std::string, std::shared_ptr<RetainedSong>>> targets;
     std::set<std::string> seen;
+    std::set<std::string> withdrawn;
     {
         std::lock_guard lock(data_mutex_);
         for (const auto& id : song_ids) {
             if (!seen.insert(id).second) continue;
             auto it = active_songs_.find(id);
             if (it == active_songs_.end() || !it->second) {
+                const auto pending = std::find_if(restore_queue_.begin(), restore_queue_.end(),
+                    [&](const PendingSong& row) { return row.spec.song_id == id; });
+                if (pending != restore_queue_.end() &&
+                    (!core::current_owner() || pending->spec.activation == core::current_owner())) {
+                    withdrawn.insert(id);
+                    result.succeeded_ids.push_back(id);
+                    continue;
+                }
                 result.failed.emplace_back(id, "Song '" + id + "' is not hot-registered");
                 continue;
             }
@@ -1068,6 +1136,10 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
             }
             targets.emplace_back(id, it->second);
         }
+    }
+    if (!withdrawn.empty()) {
+        discard_pending([&](const LiveSongSpec& song) { return withdrawn.contains(song.song_id); },
+                        "Removed before native materialization");
     }
     if (targets.empty()) return result;
 

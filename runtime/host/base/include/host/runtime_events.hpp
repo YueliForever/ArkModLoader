@@ -52,20 +52,24 @@ inline constexpr int32_t kSandboxHostPropagation = -100;
  * Replaces the former broadcast virtual methods on `IRuntimeModule`.
  */
 struct SandboxChangedEvent {
+    static constexpr std::string_view change_source = "Sandbox";
     ArkSandboxMode mode = ARK_SANDBOX_STANDARD;
 };
 
 struct NetworkModeChangedEvent {
+    static constexpr std::string_view change_source = "Network";
     ArkNetworkMode mode = ARK_NET_MODE_OFFICIAL;
 };
 
 struct ServerEnvironmentChangedEvent {
+    static constexpr std::string_view change_source = "Network";
     bool is_official = true;
     ArkNetworkMode network_mode = ARK_NET_MODE_OFFICIAL;
     std::string connected_url;
 };
 
 struct ModHighRiskEditEvent {
+    static constexpr std::string_view change_source = "Mod";
     std::string mod_id;
     std::string reason;
 };
@@ -75,6 +79,7 @@ struct ModUnloadEvent {
 };
 
 struct CatalogChangedEvent {
+    static constexpr std::string_view change_source = "Catalog";
     uint64_t revision = 0;
     std::vector<std::string> song_ids;
     std::vector<std::string> pack_ids;

@@ -8,16 +8,11 @@
 
 namespace ark::runtime {
 
-MainThreadDispatcher::MainThreadDispatcher(size_t max_queue_size, core::ILogger* logger,
-                                           UnboundThreadPolicy unbound_policy)
-    : max_queue_size_(max_queue_size == 0 ? 1 : max_queue_size),
-      logger_(logger), unbound_policy_(unbound_policy),
-      reserved_completions_(std::make_shared<std::atomic<size_t>>(0)) {}
-
 MainThreadDispatcher::CompletionSlot& MainThreadDispatcher::CompletionSlot::operator=(
     CompletionSlot&& other) noexcept {
     if (this != &other) {
         if (counter_) counter_->fetch_sub(1, std::memory_order_relaxed);
+        managed_ = other.managed_;
         counter_ = std::move(other.counter_);
     }
     return *this;
@@ -69,17 +64,24 @@ uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void
         if (found != mod_generations_.end()) {
             generation = found->second;
             generation_id = generation->load(std::memory_order_relaxed);
-            if (!generation_id || (owner && generation_id != owner->generation)) return 0;
+            if (!generation_id || (owner && generation_id != kImplicitGeneration && generation_id != owner->generation)) return 0;
         }
     }
     const bool full = queue_.size() >= max_queue_size_;
+    if (!slot && owner) {
+        size_t count = 0;
+        for (const auto* tasks : {&queue_, &ready_}) {
+            for (const auto& task : *tasks) {
+                if (task.owner && task.owner->instance_id == owner->instance_id && !task.completion_slot &&
+                    ++count >= kTasksPerInstance) {
+                    ++dropped_total_;
+                    return 0;
+                }
+            }
+        }
+    }
     if (full && !slot) {
         ++dropped_total_;
-        if (logger_) {
-            logger_->log(ARK_LOG_WARN, "MainThread",
-                         "Task queue full (" + std::to_string(max_queue_size_) +
-                             "); dropping task for owner='" + std::string(owner_mod_id) + "'");
-        }
         return 0;
     }
     const uint64_t id = next_id_++;
@@ -142,7 +144,8 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
     if (const auto& owner = core::current_owner()) {
         std::lock_guard lock(mutex_);
         const auto it = mod_generations_.find(owner->mod_id);
-        if (!owner->active() || (it != mod_generations_.end() && it->second->load() != owner->generation)) {
+        if (!owner->active() || (it != mod_generations_.end() && it->second->load() != kImplicitGeneration &&
+                                 it->second->load() != owner->generation)) {
             if (out_error) *out_error = "Activation expired";
             return false;
         }
@@ -255,6 +258,10 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
 }
 
 bool MainThreadDispatcher::cancel(uint64_t task_id) {
+    return cancel_task(task_id, false);
+}
+
+bool MainThreadDispatcher::cancel_task(uint64_t task_id, bool managed) {
     if (task_id == 0) return false;
     TaskList dropped;
     std::lock_guard lock(mutex_);
@@ -262,6 +269,7 @@ bool MainThreadDispatcher::cancel(uint64_t task_id) {
         const auto it = std::find_if(tasks->begin(), tasks->end(),
                                      [task_id](const PendingTask& t) { return t.id == task_id; });
         if (it != tasks->end()) {
+            if (!managed && it->completion_slot.managed_) return false;
             if (core::current_owner() && it->owner != core::current_owner()) return false;
             dropped.splice(dropped.end(), *tasks, it);
             ++cancelled_total_;
@@ -270,6 +278,7 @@ bool MainThreadDispatcher::cancel(uint64_t task_id) {
         }
     }
     if (current_task_ && current_task_->id == task_id) {
+        if (!managed && current_task_->completion_slot.managed_) return false;
         if (core::current_owner() && current_task_->owner != core::current_owner()) return false;
         auto pending = TaskState::Pending;
         if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) {
@@ -283,8 +292,13 @@ bool MainThreadDispatcher::cancel(uint64_t task_id) {
 size_t MainThreadDispatcher::cancel_for_owner(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return 0;
     TaskList dropped;
-    std::lock_guard lock(mutex_);
-    return cancel_owner_locked(owner_mod_id, dropped, core::current_owner());
+    size_t count;
+    {
+        std::lock_guard lock(mutex_);
+        count = cancel_owner_locked(owner_mod_id, dropped, core::current_owner());
+    }
+    retire_requests({}, owner_mod_id);
+    return count;
 }
 
 size_t MainThreadDispatcher::cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped,
@@ -324,8 +338,16 @@ size_t MainThreadDispatcher::drain(size_t max_tasks) {
     if (!is_main_thread()) return 0;
     {
         std::lock_guard lock(mutex_);
-        if (draining_ || queue_.empty()) return 0;
+        if (draining_) return 0;
         draining_ = true;
+    }
+    sweep_requests();
+    {
+        std::lock_guard lock(mutex_);
+        if (queue_.empty()) {
+            draining_ = false;
+            return 0;
+        }
         const size_t count = (max_tasks == 0) ? queue_.size() : std::min(max_tasks, queue_.size());
         auto last = std::next(queue_.begin(), static_cast<TaskList::difference_type>(count));
         ready_.splice(ready_.end(), queue_, queue_.begin(), last);
@@ -387,6 +409,8 @@ size_t MainThreadDispatcher::drain(size_t max_tasks) {
 }
 
 void MainThreadDispatcher::clear() {
+    // Drop queued work first. Destructors reentering during the following
+    // request sweep must never leave a new record without its queued task.
     TaskList dropped;
     {
         std::lock_guard lock(mutex_);
@@ -401,6 +425,7 @@ void MainThreadDispatcher::clear() {
             }
         }
     }
+    sweep_requests(true);
 }
 
 size_t MainThreadDispatcher::pending_count() const {

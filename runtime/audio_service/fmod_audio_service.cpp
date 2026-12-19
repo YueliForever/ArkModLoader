@@ -74,7 +74,7 @@ uint32_t read_u32_le(const uint8_t* p) noexcept {
            (static_cast<uint32_t>(p[3]) << 24);
 }
 
-bool decode_wav_waveform(const WaveformRequest& req, WaveformResult& out) {
+bool decode_wav_waveform(const WaveformRequest& req, const AsyncRequest& request, WaveformResult& out) {
     std::ifstream in(core::path_from_utf8(req.resolved_path), std::ios::binary);
     if (!in) {
         out.error = "Unable to open audio file: " + req.resolved_path;
@@ -99,6 +99,7 @@ bool decode_wav_waveform(const WaveformRequest& req, WaveformResult& out) {
     bool have_data = false;
 
     while (in && (!have_fmt || !have_data)) {
+        if (!request.live()) return false;
         uint8_t hdr[8]{};
         if (!in.read(reinterpret_cast<char*>(hdr), 8)) break;
         const uint32_t chunk_sz = read_u32_le(hdr + 4);
@@ -164,11 +165,12 @@ bool decode_wav_waveform(const WaveformRequest& req, WaveformResult& out) {
     in.clear();
     in.seekg(data_pos + static_cast<std::streamoff>(start_frame * frame_bytes));
 
-    constexpr size_t kChunkFrames = 4096u;
-    std::vector<uint8_t> buf(kChunkFrames * frame_bytes);
+    const size_t chunk_frames = std::clamp<size_t>(65536u / frame_bytes, 1, 4096);
+    std::vector<uint8_t> buf(chunk_frames * frame_bytes);
     uint64_t frames_read = 0;
     while (frames_read < range_frames && in) {
-        const uint64_t want_frames = std::min<uint64_t>(kChunkFrames, range_frames - frames_read);
+        if (!request.live()) return false;
+        const uint64_t want_frames = std::min<uint64_t>(chunk_frames, range_frames - frames_read);
         const size_t want_bytes = static_cast<size_t>(want_frames * frame_bytes);
         in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want_bytes));
         const size_t got_bytes = static_cast<size_t>(in.gcount());
@@ -218,6 +220,10 @@ bool decode_wav_waveform(const WaveformRequest& req, WaveformResult& out) {
         frames_read += got_frames;
     }
 
+    if (frames_read != range_frames) {
+        out.error = "Incomplete WAV sample data";
+        return false;
+    }
     out.bins.resize(static_cast<size_t>(bin_count), 0.0f);
     double max_val = 0.0;
     for (int32_t i = 0; i < bin_count; ++i) {
@@ -443,7 +449,6 @@ FmodAudioService::FmodAudioService(core::ILogger* logger, MainThreadDispatcher* 
                                    const core::VirtualFileSystem* vfs)
     : logger_(logger),
       vfs_(vfs),
-      alive_(std::make_shared<std::atomic<bool>>(true)),
       slots_(std::make_unique<DetourSlots>()) {
     dispatcher_owner_ = "fmod_audio:" + std::to_string(reinterpret_cast<uintptr_t>(this));
     if (main_thread) {
@@ -455,25 +460,22 @@ FmodAudioService::FmodAudioService(core::ILogger* logger, MainThreadDispatcher* 
 }
 
 FmodAudioService::~FmodAudioService() {
-    if (alive_) alive_->store(false, std::memory_order_release);
+    active_dispatcher()->retire_requests(dispatcher_owner_);
     {
         std::lock_guard lock(waveform_mutex_);
         waveform_stop_ = true;
         waveform_queue_.clear();
-        pending_waveforms_.clear();
     }
     waveform_cv_.notify_all();
     if (waveform_worker_.joinable()) {
         waveform_worker_.join();
     }
-    if (auto* disp = dispatcher_.load(std::memory_order_acquire)) {
-        disp->cancel_for_owner(dispatcher_owner_);
-    }
     uninstall_provider_hooks();
 }
 
 void FmodAudioService::bind_main_thread(MainThreadDispatcher* main_thread) {
-    if (main_thread) {
+    if (main_thread && main_thread != active_dispatcher()) {
+        active_dispatcher()->retire_requests(dispatcher_owner_);
         dispatcher_.store(main_thread, std::memory_order_release);
     }
 }
@@ -984,23 +986,10 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
     if (release_bgm_control(owner_mod_id)) {
         ++removed;
     }
+    removed += active_dispatcher()->retire_requests(dispatcher_owner_, owner_mod_id);
     {
         std::lock_guard lock(waveform_mutex_);
-        for (auto it = pending_waveforms_.begin(); it != pending_waveforms_.end();) {
-            if (it->second.owner_mod_id == owner_mod_id && it->second.owner == core::current_owner()) {
-                if (auto* disp = dispatcher_.load(std::memory_order_acquire)) {
-                    core::OwnerScope host({});
-                    (void)disp->cancel(it->second.completion_task);
-                }
-                it = pending_waveforms_.erase(it);
-                ++removed;
-            } else {
-                ++it;
-            }
-        }
-        std::erase_if(waveform_queue_, [this](const PendingWaveformJob& job) {
-            return !pending_waveforms_.contains(job.req_id);
-        });
+        std::erase_if(waveform_queue_, [](const auto& job) { return !job.request.live(); });
     }
     return removed;
 }
@@ -2119,24 +2108,26 @@ size_t FmodAudioService::waveform_cache_size() const {
     return waveform_lru_.size();
 }
 
-bool FmodAudioService::decode_waveform_via_fmod(const WaveformRequest& req, WaveformResult& out) const {
-    if (!api_.channel_get_system_object || !api_.system_create_sound ||
-        !api_.sound_get_format || !api_.sound_read_data || !api_.sound_release ||
-        !api_.sound_get_length) {
-        return false;
-    }
+void* FmodAudioService::waveform_system() const {
+    if (!dispatcher_.load()->is_main_thread() || !api_.channel_get_system_object ||
+        !api_.system_create_sound || !api_.sound_get_format || !api_.sound_read_data ||
+        !api_.sound_release || !api_.sound_get_length) return nullptr;
     void* ch = cached_channel_.load(std::memory_order_acquire);
     if (!ch && gameplay_bgm_layout_verified_) {
         if (void* prov = resolve_audio_provider()) {
             ch = bindings::AudioProviderView(prov, bindings_.get()).bgm_channel_at(0);
         }
     }
-    if (!ch) return false;
-    void* sys = nullptr;
-    if (api_.channel_get_system_object(ch, &sys) != 0 || !sys) return false;
+    void* system = nullptr;
+    return ch && api_.channel_get_system_object(ch, &system) == 0 ? system : nullptr;
+}
 
+bool FmodAudioService::decode_waveform_via_fmod(const PendingWaveformJob& job, WaveformResult& out) {
+    if (!job.system || !job.request.live()) return false;
+    const auto& req = job.req;
+    const auto& api = job.api;
     void* sound = nullptr;
-    if (api_.system_create_sound(sys, req.resolved_path.c_str(),
+    if (api.system_create_sound(job.system, req.resolved_path.c_str(),
                                  kFmodModeOpenOnly | kFmodModeCreateStream, nullptr, &sound) != 0 ||
         !sound) {
         out.error = "FMOD failed to open audio stream";
@@ -2146,24 +2137,24 @@ bool FmodAudioService::decode_waveform_via_fmod(const WaveformRequest& req, Wave
         int (*rel)(void*) = nullptr;
         void* s = nullptr;
         ~SoundGuard() { if (rel && s) (void)rel(s); }
-    } guard{api_.sound_release, sound};
+    } guard{api.sound_release, sound};
 
     int stype = 0, sfmt = 0, channels = 0, bits = 0;
-    if (api_.sound_get_format(sound, &stype, &sfmt, &channels, &bits) != 0 || channels <= 0 || bits <= 0) {
+    if (api.sound_get_format(sound, &stype, &sfmt, &channels, &bits) != 0 || channels <= 0 || channels > 32 || bits <= 0) {
         out.error = "FMOD failed to query audio format";
         return false;
     }
     float freq = 44100.0f;
     int prio = 0;
-    if (api_.sound_get_defaults) {
-        (void)api_.sound_get_defaults(sound, &freq, &prio);
+    if (api.sound_get_defaults) {
+        (void)api.sound_get_defaults(sound, &freq, &prio);
     }
     if (!std::isfinite(freq) || freq < 1000.0f) freq = 44100.0f;
 
     uint32_t length_ms = 0;
-    (void)api_.sound_get_length(sound, &length_ms, FmodApiTable::kTimeUnitMs);
+    (void)api.sound_get_length(sound, &length_ms, FmodApiTable::kTimeUnitMs);
     uint32_t length_pcm_bytes = 0;
-    (void)api_.sound_get_length(sound, &length_pcm_bytes, 4u /* FMOD_TIMEUNIT_PCMBYTES */);
+    (void)api.sound_get_length(sound, &length_pcm_bytes, 4u /* FMOD_TIMEUNIT_PCMBYTES */);
 
     const uint32_t bps = static_cast<uint32_t>(bits / 8);
     if (bps == 0 || bps > 4u) {
@@ -2192,9 +2183,11 @@ bool FmodAudioService::decode_waveform_via_fmod(const WaveformRequest& req, Wave
     const bool is_fmod_float = (sfmt == 5 /* FMOD_SOUND_FORMAT_PCMFLOAT */);
 
     while (cur_frame < end_frame) {
+        if (!job.request.live()) return false;
         uint32_t got = 0;
-        const int rc = api_.sound_read_data(sound, chunk.data(), static_cast<uint32_t>(chunk.size()), &got);
-        if (got == 0) break;
+        const int rc = api.sound_read_data(sound, chunk.data(), static_cast<uint32_t>(chunk.size()), &got);
+        if (got > chunk.size()) return false;
+        if (got < frame_bytes) break;
         const uint64_t got_frames = got / frame_bytes;
         for (uint64_t f = 0; f < got_frames; ++f, ++cur_frame) {
             if (cur_frame < start_frame) continue;
@@ -2259,7 +2252,8 @@ bool FmodAudioService::decode_waveform_via_fmod(const WaveformRequest& req, Wave
     return true;
 }
 
-WaveformResult FmodAudioService::decode_waveform_sync(const WaveformRequest& req) {
+WaveformResult FmodAudioService::decode_waveform_sync(const PendingWaveformJob& job) {
+    const auto& req = job.req;
     WaveformResult res{};
     if (req.resolved_path.empty()) {
         res.error = "Audio path is empty";
@@ -2270,11 +2264,11 @@ WaveformResult FmodAudioService::decode_waveform_sync(const WaveformRequest& req
         return *cached;
     }
 
-    if (decode_wav_waveform(req, res)) {
+    if (decode_wav_waveform(req, job.request, res)) {
         store_waveform_cache(key, res);
         return res;
     }
-    if (res.error.empty() && decode_waveform_via_fmod(req, res)) {
+    if (res.error.empty() && decode_waveform_via_fmod(job, res)) {
         store_waveform_cache(key, res);
         return res;
     }
@@ -2302,38 +2296,15 @@ void FmodAudioService::waveform_worker_loop() {
             waveform_queue_.pop_front();
         }
 
-        WaveformResult res = decode_waveform_sync(job.req);
-        std::lock_guard lock(waveform_mutex_);
-        complete_waveform_locked(job.req_id, std::move(res));
-    }
-}
-
-void FmodAudioService::complete_waveform_locked(uint64_t req_id, WaveformResult result) {
-    const auto pending = pending_waveforms_.find(req_id);
-    if (pending == pending_waveforms_.end()) return;
-    auto* disp = active_dispatcher();
-    // The cache and decoding queue belong to this service. The stored callback
-    // independently checks the activation that accepted the request.
-    core::OwnerScope host({});
-    const uint64_t task_id = disp->post_completion(
-        std::move(pending->second.completion_slot),
-        [this, alive = alive_, req_id, result = std::move(result)]() {
-            if (!alive->load(std::memory_order_acquire)) return;
-            WaveformCallback callback;
-            {
-                std::lock_guard lock(waveform_mutex_);
-                const auto ready = pending_waveforms_.find(req_id);
-                if (ready == pending_waveforms_.end()) return;
-                callback = std::move(ready->second.callback);
-                pending_waveforms_.erase(ready);
-            }
-            callback(req_id, result);
-        },
-        dispatcher_owner_);
-    if (task_id != 0) {
-        pending->second.completion_task = task_id;
-    } else {
-        pending_waveforms_.erase(pending);
+        if (!job.request.live()) continue;
+        WaveformResult result;
+        try {
+            result = decode_waveform_sync(job);
+        } catch (...) {
+            result.error = "Waveform decoding failed";
+        }
+        const auto phase = result.ok ? RequestPhase::Succeeded : RequestPhase::Failed;
+        job.request.complete(phase, result.ok ? "" : "decode_failed", std::move(result));
     }
 }
 
@@ -2377,29 +2348,46 @@ std::string FmodAudioService::resolve_waveform_source_path(
 uint64_t FmodAudioService::extract_waveform(std::string owner_mod_id,
                                             WaveformRequest req,
                                             WaveformCallback cb) {
-    if (!cb || req.resolved_path.empty()) return 0;
+    auto* dispatcher = active_dispatcher();
+    if (!cb || req.resolved_path.empty() || (dispatcher->has_main_thread() && !dispatcher->is_main_thread())) return 0;
     req.bins = std::clamp(req.bins, 16, 4096);
     const std::string key = build_waveform_cache_key(req);
 
-    auto completion_slot = active_dispatcher()->reserve_completion();
-    if (!completion_slot) return 0;
-    auto cached = lookup_waveform_cache(key);
-    uint64_t req_id = 0;
-    {
-        std::lock_guard lock(waveform_mutex_);
-        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return 0;
-        req_id = next_waveform_req_id_++;
-        pending_waveforms_.emplace(req_id, PendingWaveform{
-            std::move(owner_mod_id), core::owned_callback(std::move(cb)), std::move(completion_slot)});
-        if (cached) {
-            complete_waveform_locked(req_id, std::move(*cached));
-            return req_id;
-        }
-        waveform_queue_.push_back(PendingWaveformJob{req_id, std::move(req)});
-        ensure_waveform_worker_locked();
+    auto request = dispatcher->accept_request(owner_mod_id, dispatcher_owner_);
+    if (!request) return 0;
+    if (!request.subscribe([cb = std::move(cb)](const RequestReceipt& receipt) {
+            if (auto* res = std::any_cast<WaveformResult>(&receipt.result)) {
+                cb(receipt.id, *res);
+            } else {
+                WaveformResult failure;
+                failure.error = receipt.error;
+                cb(receipt.id, failure);
+            }
+        })) {
+        request.cancel();
+        return 0;
     }
-    waveform_cv_.notify_one();
-    return req_id;
+    if (auto cached = lookup_waveform_cache(key)) {
+        if (request.complete(RequestPhase::Succeeded, {}, std::move(*cached))) return request.id();
+    } else {
+        void* system = waveform_system();
+        try {
+            std::lock_guard lock(waveform_mutex_);
+            if (waveform_queue_.size() >= MainThreadDispatcher::kMaxReservedCompletions)
+                std::erase_if(waveform_queue_, [](const auto& job) { return !job.request.live(); });
+            if (!waveform_stop_ && request.live() &&
+                waveform_queue_.size() < MainThreadDispatcher::kMaxReservedCompletions) {
+                ensure_waveform_worker_locked();
+                waveform_queue_.push_back(PendingWaveformJob{request, std::move(req), system, api_});
+                waveform_cv_.notify_one();
+                return request.id();
+            }
+        } catch (const std::exception&) {
+            // Failed admission must not retain the subscriber.
+        }
+    }
+    request.retire();
+    return 0;
 }
 
 bool FmodAudioService::register_bgm_source_override(std::string_view owner_mod_id,

@@ -10,8 +10,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include "ark/core/rtti_resolver.hpp"
@@ -508,7 +510,16 @@ void test_legacy_import_assets_and_deletion_recovery() {
     fs::create_directories(stage);
     std::ofstream(stage / "fixture.txt") << "old";
 
-    PlatformBridgeService platform((root / "store").string(), stage.parent_path().string());
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    // Keep the worker occupied to deterministically exercise pre-commit cancellation.
+    std::promise<void> resume;
+    auto ready = resume.get_future();
+    PlatformBridgeService platform((root / "store").string(), stage.parent_path().string(), nullptr,
+        &dispatcher, {}, [&](const auto&, const auto&) {
+            return PlatformBridgeService::UpdateResult{
+                ready.wait_for(std::chrono::seconds(5)) == std::future_status::ready, {}, {}};
+        });
     ModStorageService storage((root / "storage").string());
     ark::tests::TestLuaBindings bindings;
     ark::core::VirtualFileSystem vfs;
@@ -518,6 +529,53 @@ void test_legacy_import_assets_and_deletion_recovery() {
     ark::tests::TestLuaHost lua(std::move(bindings));
     constexpr std::string_view owner = "ark.custom_importer";
     lua.set_mod_capabilities(owner, ARK_CAP_FILE_IMPORT | ARK_CAP_VFS_OVERLAY);
+    lua.set_mod_experimental_apis(owner, true);
+
+    bool resumed = false;
+    ARK_CHECK(platform.repackage_and_install_update("host", "{}", {},
+        [&](uint64_t, bool ok, const auto&, const auto&) { resumed = ok; }));
+    int cancelled = 0;
+    auto id = platform.store_commit_async(std::string(owner), std::string(owner), "cancel_me",
+        stage.string(), {}, [&](const RequestReceipt& receipt) {
+            if (receipt.phase == RequestPhase::Cancelled && dispatcher.is_main_thread()) ++cancelled;
+        });
+    auto request = dispatcher.find_request(id);
+    ARK_CHECK(request && request.phase() == RequestPhase::Preparing);
+    ARK_CHECK(!platform.store_delete(owner, "cancel_me"));
+    ARK_CHECK(!platform.store_commit(owner, "cancel_me", stage.string()));
+    ARK_CHECK(request.cancel() == RequestCancel::Cancelled);
+    run_script(lua, owner, "local dir = [[" + stage.generic_string() + "]]\n" + R"LUA(
+        local platform = ark.platform
+        assert(not platform.store_commit_async("another", "x", dir, function() end))
+        commits = 0
+        local request
+        request = assert(platform.store_commit_async("ark.custom_importer", "async", dir,
+            function(record, err, rid)
+                assert(request == rid and record.item_id == "async" and err == "")
+                assert(platform.store_get("ark.custom_importer", "async").revision == record.revision)
+                commits = commits + 1
+            end))
+        assert(request > 0 and commits == 0)
+    )LUA");
+    resume.set_value();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (platform.status().pending_requests && std::chrono::steady_clock::now() < deadline) {
+        dispatcher.drain();
+        std::this_thread::yield();
+    }
+    ARK_CHECK(platform.status().pending_requests == 0 && resumed && cancelled == 1);
+    ARK_CHECK(!platform.store_get(owner, "cancel_me"));
+    ARK_CHECK(platform.store_verify(owner, "async"));
+    run_script(lua, owner, "assert(commits == 1)");
+    const auto old = platform.store_get(owner, "async");
+    const auto duplicate = platform.store_commit(owner, "async", stage.string());
+    ARK_CHECK(old && duplicate && duplicate->revision == old->revision);
+    std::ofstream(stage / "blocked.exe") << "blocked";
+    ARK_CHECK(!platform.store_commit(owner, "async", stage.string()));
+    const auto kept = platform.store_get(owner, "async");
+    ARK_CHECK(kept && kept->revision == old->revision && platform.store_verify(owner, "async"));
+    fs::remove(stage / "blocked.exe");
+    ARK_CHECK(platform.store_delete(owner, "async"));
 
     const auto record = platform.store_commit(owner, "corrupt", stage.string());
     ARK_CHECK(record.has_value());
@@ -1687,7 +1745,16 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
     // 1. GameplayTimingService C++ & Lua is_relaunching() lifecycle
     FmodAudioService audio;
     OnlineSyncIsolator isolator;
-    GameplayTimingService timing(&audio, &isolator);
+    MainThreadDispatcher queue;
+    queue.bind_current_thread_as_main();
+    struct Scenes final : ITimingScenePort {
+        RestartScene current{11, "practice", 2};
+        RestartScene entered_chart(void*) const override { return current; }
+        void interrupt_launch() override { current.launch_busy = false; }
+        void timeline_changed() override {}
+    } scenes;
+    GameplayTimingService timing(&audio, &isolator, nullptr, &queue);
+    timing.bind_timing_scene(&scenes);
     timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     ark::tests::TestLuaBindings bindings;
     bindings.audio = &audio;
@@ -1707,6 +1774,10 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
 
     timing.handle_relaunch_pre(&fake_scene_a, 0);
     ARK_CHECK(timing.is_relaunching());
+    auto restart = queue.find_request(timing.last_restart_request_id());
+    ARK_CHECK(restart && restart.cancel() == RequestCancel::TooLate);
+    timing.observe_restart_clock(&fake_scene_a, true);
+    ARK_CHECK(restart.phase() == RequestPhase::AwaitingConfirmation);
     run_script(lua, "test.relaunch_probe", "assert(ark.game.is_relaunching() == true)");
     timing.detach_scene(&fake_scene_a);
     ARK_CHECK(timing.is_relaunching());
@@ -1717,7 +1788,31 @@ void test_practice_relaunch_and_specialscene_rewind_restoration() {
     timing.attach_scene(&fake_scene_b);
     ARK_CHECK(!timing.is_relaunching());
     run_script(lua, "test.relaunch_probe", "assert(ark.game.is_relaunching() == false)");
+    // The existing Lua guard follows scene attachment. The request still
+    // needs a sample from the entered successor with the actual chart.
+    ++scenes.current.generation;
+    timing.observe_restart_clock(&fake_scene_a, true);
+    timing.observe_restart_clock(&fake_scene_b, false);
+    ARK_CHECK(timing.restart_pending());
+    timing.observe_restart_clock(&fake_scene_b, true);
+    ARK_CHECK(restart.phase() == RequestPhase::Succeeded && !timing.restart_pending());
+    timing.handle_relaunch_pre(&fake_scene_b, 0);
+    auto mismatch = queue.find_request(timing.last_restart_request_id());
+    ARK_CHECK(mismatch && mismatch.id() != restart.id());
     timing.detach_scene(&fake_scene_b);
+    timing.attach_scene(&fake_scene_a);
+    ++scenes.current.generation;
+    scenes.current.difficulty = 3;
+    timing.observe_restart_clock(&fake_scene_a, true);
+    ARK_CHECK(mismatch.phase() == RequestPhase::Unconfirmed);
+    scenes.current.difficulty = 2;
+    timing.observe_restart_clock(&fake_scene_a, true);
+    ARK_CHECK(mismatch.phase() == RequestPhase::Unconfirmed);
+    scenes.current.launch_busy = true;
+    timing.handle_relaunch_pre(&fake_scene_a, 0);
+    auto conflict = queue.find_request(timing.last_restart_request_id());
+    ARK_CHECK(!scenes.current.launch_busy && conflict.phase() == RequestPhase::Unconfirmed);
+    timing.detach_scene(&fake_scene_a);
 
     // 1b. GameplayTimingService::compute_seek_delta across the GameTimeline seek==0 (-3000ms) discontinuity
     ARK_CHECK(GameplayTimingService::compute_seek_delta(-2496, 0, 11900) == 11396);     // pre-roll -> positive

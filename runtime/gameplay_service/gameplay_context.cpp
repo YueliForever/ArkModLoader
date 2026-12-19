@@ -1,6 +1,7 @@
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/timing_port.hpp"
 #include "host/capability_graph.hpp"
+#include "host/typed_event_bus.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,8 +23,17 @@ namespace ark::runtime {
 GameplayContext::GameplayContext(IUiBridgePort* cocos_bridge,
                                  ISandboxIsolationPort* isolator,
                                  core::ILogger* logger,
-                                 const CapabilitySnapshot* capabilities)
-    : cocos_(cocos_bridge), isolator_(isolator), logger_(logger), capabilities_(capabilities) {}
+                                 const CapabilitySnapshot* capabilities,
+                                 MainThreadDispatcher* dispatcher)
+    : cocos_(cocos_bridge), isolator_(isolator), logger_(logger), capabilities_(capabilities),
+      local_dispatcher_(dispatcher ? nullptr : std::make_unique<MainThreadDispatcher>()),
+      dispatcher_(dispatcher ? dispatcher : local_dispatcher_.get()) {
+    if (local_dispatcher_) local_dispatcher_->bind_current_thread_as_main();
+}
+
+GameplayContext::~GameplayContext() {
+    if (pending_sandbox_) cancel_launch_options_locked(pending_sandbox_->token);
+}
 
 void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
     const bool leaving_offline = sandbox_mode() == ARK_SANDBOX_OFFLINE && mode != ARK_SANDBOX_OFFLINE;
@@ -38,7 +48,7 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
     // Publish revocation together with releasing the reservation under the stage lock.
     std::lock_guard lock(mutex_);
     if (leaving_offline) {
-        pending_sandbox_.reset();
+        if (pending_sandbox_) cancel_launch_options_locked(pending_sandbox_->token);
         preview_active_ = false;
         preview_latest_id_ = 0;
         preview_return_ms_ = 0;
@@ -66,6 +76,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
         active_scene_ = game_scene;
         scene_init_completed_ = false;
         if (game_scene) {
+            invalidate_frame_sample();
             generation = ++scene_generation_;
             chart_identity_ = {std::string(song_id), difficulty};
             chart_revision_ = 1;
@@ -114,7 +125,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             }
             // A request staged during the outgoing scene belongs to its successor.
             if (detached && pending_sandbox_ && pending_sandbox_->target_generation == scene_generation_) {
-                pending_sandbox_.reset();
+                cancel_launch_options_locked(pending_sandbox_->token);
             }
             scene_init_completed_ = false;
             original_no_fail_.reset();
@@ -219,6 +230,8 @@ GameplayChartIdentity GameplayContext::chart_identity() const {
 }
 
 LiveGameplayState GameplayContext::read_state() const {
+    if (!on_scene_thread()) return {};
+    const auto frame = TypedEventBus::current_event().frame;
     const auto& b = bindings_.get();
     LiveGameplayState st{};
 
@@ -228,6 +241,7 @@ LiveGameplayState GameplayContext::read_state() const {
         scene = active_scene_;
     }
     if (!scene) return st;
+    if (frame && frame == sampled_frame_) return frame_state_;
 
     const bindings::GameSceneView sv(scene, b);
     st.active = true;
@@ -257,6 +271,10 @@ LiveGameplayState GameplayContext::read_state() const {
         st.lost      = gs.lost();
     }
 
+    if (frame) {
+        frame_state_ = st;
+        sampled_frame_ = frame;
+    }
     return st;
 }
 
@@ -307,6 +325,7 @@ ArkNodeHandle GameplayContext::track_layer_handle() const {
 }
 
 bool GameplayContext::set_hp(float new_hp) {
+    if (!on_scene_thread()) return false;
     if (isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) {
@@ -325,6 +344,7 @@ bool GameplayContext::set_hp(float new_hp) {
 
     const float clamped = std::clamp(new_hp, 0.0f, 100.0f);
     gs.set_hp(clamped);
+    invalidate_frame_sample();
     if (isolator_) {
         isolator_->mark_session_modified("custom_hp");
     }
@@ -337,6 +357,7 @@ bool GameplayContext::add_hp(float delta_hp) {
 }
 
 bool GameplayContext::end_game(bool track_lost) {
+    if (!on_scene_thread()) return false;
     if (isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) {
@@ -362,6 +383,7 @@ bool GameplayContext::end_game(bool track_lost) {
         isolator_->mark_session_modified(track_lost ? "custom_end_game_lost" : "custom_end_game_clear");
     }
 
+    invalidate_frame_sample();
     sv.finish_vcall(track_lost);
     return true;
 }

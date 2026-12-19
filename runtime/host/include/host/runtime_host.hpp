@@ -205,6 +205,7 @@ private:
     std::optional<WasmEnvironment> wasm_;
     std::optional<ManagerCommands> manager_;
     std::optional<DeveloperToolsRegistration> developer_tools_;
+    bool dispatching_frame_ = false;
     TypedEventBus::FastChannel<PreFrameEvent> pre_frame_ch_;
     TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
     TypedEventBus::FastChannel<PostFrameEvent> post_frame_ch_;

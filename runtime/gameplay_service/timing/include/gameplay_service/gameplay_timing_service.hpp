@@ -14,6 +14,7 @@
 #include "ark/core/native_hook_registry.hpp"
 #include "game/views/gameplay_views.hpp"
 #include "gameplay_service/audio_clock_sync.hpp"
+#include "host/main_thread_dispatcher.hpp"
 
 namespace ark::runtime {
 
@@ -24,7 +25,8 @@ class ISandboxIsolationPort;
 class GameplayTimingService : public IGameplayTimingPort {
 public:
     GameplayTimingService(IAudioPort* audio, ISandboxIsolationPort* isolator,
-                          core::ILogger* logger = nullptr);
+                          core::ILogger* logger = nullptr,
+                          MainThreadDispatcher* dispatcher = nullptr);
     ~GameplayTimingService() override;
 
     void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
@@ -38,6 +40,9 @@ public:
     void set_sandbox_mode(ArkSandboxMode mode);
     void attach_scene(void* scene) override;
     void detach_scene(void* scene) override;
+    void bind_timing_scene(ITimingScenePort* source) override { timing_scene_ = source; }
+    bool restart_pending() const override { return !restart_.terminal(); }
+    [[nodiscard]] uint64_t last_restart_request_id() const;
     void unregister_mod(std::string_view mod_id);
 
     static constexpr float kMinClockRate = 0.25f;
@@ -80,10 +85,12 @@ public:
 
     void handle_clock_update_post(void* clock);
     void handle_relaunch_pre(void* scene, int32_t restart);
+    void observe_restart_clock(void* scene, bool valid);
     float adjust_chart_scroll_speed(float speed) const;
 
 private:
     void reset_controls();
+    void begin_relaunch_guard(void* scene);
     void reset_clock_history(bool reset_offsets);
     bool require_offline_and_latch(std::string_view reason);
     void* active_game_model() const;
@@ -116,6 +123,11 @@ private:
     AudioClockSync sync_;
     std::atomic<int64_t> relaunch_guard_until_{0};
     std::atomic<void*> relaunching_scene_{nullptr};
+    std::unique_ptr<MainThreadDispatcher> local_dispatcher_;
+    MainThreadDispatcher* dispatcher_;
+    ITimingScenePort* timing_scene_ = nullptr;
+    AsyncRequest restart_;
+    RestartScene origin_;
     bool captured_base_offset_ = false;
     int32_t base_total_offset_ms_ = 0;
     int32_t base_aff_offset_ms_ = 0;

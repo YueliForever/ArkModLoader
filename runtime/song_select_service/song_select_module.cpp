@@ -58,12 +58,20 @@ public:
         return song_select_service_ ? song_select_service_->get_partner() : 0;
     }
 
+    bool launch_in_progress() const override {
+        return song_select_service_ && song_select_service_->launch_in_progress();
+    }
+
+    void interrupt_for_restart() override {
+        if (song_select_service_) song_select_service_->cancel_pending_launch(LaunchInterruption::Restart);
+    }
+
     bool on_init(RuntimeContext& ctx) override {
         gameplay_ctx_ = deps().gameplay;
         if (deps().rtti_facet && deps().hook_facet) {
             song_select_service_ = std::make_unique<SongSelectService>(
                 *ctx.image, deps().rtti_facet->rtti_resolver(), deps().hook_facet->hook_registry(),
-                deps().ui_bridge, deps().catalog, ctx.logger);
+                deps().ui_bridge, deps().catalog, ctx.logger, ctx.main_thread);
             song_select_service_->bind_parser_extensions(deps().parser_extension);
             song_select_service_->bind_isolation(deps().sandbox_isolation);
             song_select_service_->bind_history(deps().history);

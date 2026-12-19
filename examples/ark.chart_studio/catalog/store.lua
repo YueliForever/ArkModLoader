@@ -1099,7 +1099,10 @@ end
 
 -- Startup chunked restoration: pushes persisted packs, songs, and hidden pack state
 -- onto state.runtime.frame_queue so launch never causes frame hitch or watchdog timeout.
+local pending_restore
+
 function M.enqueue_startup_restore(on_complete)
+    if pending_restore then return end
     M.ensure_custom_category()
     M.apply_score_policy()
 
@@ -1111,14 +1114,14 @@ function M.enqueue_startup_restore(on_complete)
     table.sort(pack_list, function(a, b) return a.id < b.id end)
 
     -- 1. Register persisted custom packs (2 per frame), self-healing any legacy non-native covers
-    local healed_any_pack = false
+    local plan = { songs = {}, pack_count = #pack_list, on_complete = on_complete }
     for i = 1, #pack_list, 2 do
         local chunk_end = math.min(#pack_list, i + 1)
         q:push(function()
             for j = i, chunk_end do
                 local p = pack_list[j].rec
                 if heal_legacy_non_native_pack_cover(p.id, p) then
-                    healed_any_pack = true
+                    plan.healed_pack = true
                 end
                 local safe_native = M.resolve_native_pack_cover(p)
                 if p.native_cover_path == nil then p.native_cover_path = safe_native end
@@ -1134,43 +1137,67 @@ function M.enqueue_startup_restore(on_complete)
         end, "restore_packs_" .. i)
     end
 
-    -- 2. Register persisted custom songs in batches of 8 per frame via hot_register_songs
-    local song_list = {}
+    -- Snapshot only records present at startup. A new import can complete while the
+    -- game is still preparing its database and must not be submitted a second time.
     for sid, srec in pairs(state.data.songs) do
-        song_list[#song_list + 1] = { id = sid, rec = srec }
+        plan.songs[#plan.songs + 1] = { id = sid, rec = srec }
     end
-    table.sort(song_list, function(a, b) return a.id < b.id end)
+    table.sort(plan.songs, function(a, b) return a.id < b.id end)
+    pending_restore = plan
+    M.pump_startup_restore()
+end
 
+function M.pump_startup_restore()
+    local plan = pending_restore
+    if not plan then return end
+    local song_list = plan.songs
+    -- Wait outside FrameQueue. Queuing every batch against an empty native
+    -- database would consume all request slots and starve unrelated work.
+    if #song_list > 0 and ark.catalog and ark.catalog.live_status then
+        local status = ark.catalog.live_status()
+        if status and status.hooks_installed and not status.catalogue_ready then return end
+    end
+    pending_restore = nil
+
+    -- 2. Register persisted custom songs in batches of 8 per frame via hot_register_songs
+    local q = state.runtime.frame_queue
+    local accepted = 0
     local BATCH = 8
     for i = 1, #song_list, BATCH do
         local chunk_end = math.min(#song_list, i + BATCH - 1)
         q:push(function()
             local batch = {}
             for j = i, chunk_end do
-                local srec = song_list[j].rec
-                -- Verify asset store directory still exists when store_item_id is set
-                if srec.store_item_id and srec.store_item_id ~= "" and ark.platform and ark.platform.store_get then
-                    local ok, arec = pcall(ark.platform.store_get, state.MOD_ID, srec.store_item_id)
-                    if ok and arec and arec.root_dir and arec.root_dir ~= "" then
-                        srec.directory = arec.root_dir
-                        srec.revision = arec.revision or srec.revision
+                local row = song_list[j]
+                local srec = row.rec
+                if state.data.songs[row.id] == srec then
+                    if srec.store_item_id and srec.store_item_id ~= "" and ark.platform and ark.platform.store_get then
+                        local ok, arec = pcall(ark.platform.store_get, state.MOD_ID, srec.store_item_id)
+                        if ok and arec and arec.root_dir and arec.root_dir ~= "" then
+                            srec.directory = arec.root_dir
+                            srec.revision = arec.revision or srec.revision
+                        end
                     end
+                    batch[#batch + 1] = make_live_song_spec(srec)
                 end
-                batch[#batch + 1] = make_live_song_spec(srec)
             end
             if #batch > 0 and ark.catalog.hot_register_songs then
                 local rok, rres = pcall(ark.catalog.hot_register_songs, batch)
                 if not rok and ark and ark.log then
                     ark.log("[ChartStudio] startup restore batch error: " .. tostring(rres))
-                elseif type(rres) == "table" and ark and ark.log then
+                elseif type(rres) == "table" then
                     local fcnt = type(rres.failed) == "table" and #rres.failed or 0
                     local scnt = type(rres.registered or rres.succeeded) == "table" and #(rres.registered or rres.succeeded) or 0
-                    if fcnt > 0 then
+                    accepted = accepted + scnt
+                    if fcnt > 0 and ark.log then
                         ark.log("[ChartStudio] startup restore batch: succeeded=" .. tostring(scnt) .. " failed=" .. tostring(fcnt))
                     end
                 end
             elseif #batch > 0 and ark.catalog.hot_register_song then
-                for _, sp in ipairs(batch) do pcall(ark.catalog.hot_register_song, sp) end
+                for _, sp in ipairs(batch) do
+                    local ok, registered = pcall(ark.catalog.hot_register_song, sp)
+                    if ok and registered then accepted = accepted + 1 end
+                end
             end
         end, "restore_songs_" .. i)
     end
@@ -1188,11 +1215,11 @@ function M.enqueue_startup_restore(on_complete)
             and ark and ark.catalog and ark.catalog.set_pack_order then
             pcall(ark.catalog.set_pack_order, state.data.pack_order)
         end
-        if healed_any_pack then
+        if plan.healed_pack then
             state.save(true)
         end
         bump_mutation()
-        if on_complete then on_complete(#pack_list, #song_list) end
+        if plan.on_complete then plan.on_complete(plan.pack_count, accepted, #song_list) end
     end, "restore_hidden_packs")
 end
 

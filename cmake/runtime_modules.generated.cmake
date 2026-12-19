@@ -28,6 +28,7 @@ function(ark_define_infra_libraries)
         SOURCES
             runtime/host/c_abi_event_projection.cpp
             runtime/host/main_thread_dispatcher.cpp
+            runtime/host/async_request.cpp
             runtime/host/module_registry.cpp
             runtime/host/capability_snapshot.cpp
             runtime/host/registry_port.cpp

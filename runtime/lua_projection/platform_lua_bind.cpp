@@ -139,6 +139,66 @@ static std::optional<AssetStoreRecord> store_commit_lua(PlatformBridgeService& b
     return b.store_commit(ns, id, staged, err);
 }
 
+static PlatformBridgeService::ImportCallback import_callback(
+    LuaScriptHost* host, const std::string& owner, lua_State* L, int index, const char* name) {
+    return [host, owner, name, ref = retain_lua_ref(L, host, index)](const RequestReceipt& receipt) {
+        invoke_lua_callback(host, ref, owner, name, 3, [&](lua_State* vm) {
+            const auto* record = std::any_cast<AssetStoreRecord>(&receipt.result);
+            if (record && receipt.phase == RequestPhase::Succeeded) push_asset_record(vm, *record);
+            else if (const auto* count = std::any_cast<uint32_t>(&receipt.result)) lua_pushinteger(vm, *count);
+            else lua_pushnil(vm);
+            if (receipt.phase == RequestPhase::Unconfirmed) lua_pushliteral(vm, "unconfirmed");
+            else lua_pushlstring(vm, receipt.error.data(), receipt.error.size());
+            lua_pushinteger(vm, static_cast<lua_Integer>(receipt.id));
+        });
+    };
+}
+
+static std::optional<uint64_t> stage_import_async_lua(PlatformBridgeService& bridge, LuaScriptHost* host,
+    const std::string& owner, lua_State* L, std::string* err, bool zip) {
+    const auto src = lua_bind::arg_sv(L, 1);
+    const auto dst = lua_bind::arg_sv(L, 2);
+    const int index = zip ? 4 : 3;
+    luaL_checktype(L, index, LUA_TFUNCTION);
+    std::optional<uint32_t> limit;
+    if (zip) limit = static_cast<uint32_t>(std::clamp<lua_Integer>(luaL_checkinteger(L, 3), 1, 32768));
+    auto* storage = platform_ports(host).mod_storage;
+    auto id = bridge.stage_import_async(owner, std::string(src), std::string(dst), limit,
+        storage ? storage->mod_files_root(owner) : std::string{},
+        import_callback(host, owner, L, index, zip ? "platform.extract_zip_secure_async" : "platform.copy_import_file_async"), err);
+    if (!id) return std::nullopt;
+    return id;
+}
+
+static std::optional<uint64_t> copy_import_file_async_lua(PlatformBridgeService& bridge, LuaScriptHost* host,
+    const std::string& owner, lua_State* L, std::string* err) {
+    return stage_import_async_lua(bridge, host, owner, L, err, false);
+}
+
+static std::optional<uint64_t> extract_zip_secure_async_lua(PlatformBridgeService& bridge, LuaScriptHost* host,
+    const std::string& owner, lua_State* L, std::string* err) {
+    return stage_import_async_lua(bridge, host, owner, L, err, true);
+}
+
+static std::optional<uint64_t> store_commit_async_lua(PlatformBridgeService& bridge, LuaScriptHost* host,
+                                                      const std::string& owner, lua_State* L, std::string* err) {
+    const auto ns = lua_bind::arg_sv(L, 1);
+    const auto item = lua_bind::arg_sv(L, 2);
+    const auto dir = lua_bind::arg_sv(L, 3);
+    luaL_checktype(L, 4, LUA_TFUNCTION);
+    if (!is_privileged_store_caller(owner, ns)) {
+        if (err) *err = "store namespace must match active mod id";
+        return std::nullopt;
+    }
+    auto* storage = platform_ports(host).mod_storage;
+    auto callback = import_callback(host, owner, L, 4, "platform.store_commit_async");
+    const auto id = bridge.store_commit_async(owner, std::string(ns), std::string(item), std::string(dir),
+                                              storage ? storage->mod_files_root(owner) : std::string{},
+                                              std::move(callback), err);
+    if (!id) return std::nullopt;
+    return id;
+}
+
 static bool copy_import_file_lua(PlatformBridgeService& b, LuaScriptHost* host, const std::string& m, const char* src, const char* dst, std::string* err) {
     if (!is_confined_import_path(host, &b, m, src, true, false) ||
         !is_confined_import_path(host, &b, m, dst, false, true)) {

@@ -417,6 +417,7 @@ void ModuleRegistry::initialize(RuntimeContext& ctx, ModuleStartSummary& summary
     snapshot_ = std::make_shared<CapabilitySnapshot>();
     ctx.published_capabilities = snapshot_.get();
     services_.provide(snapshot_.get());
+    events_.bind_dispatcher(ctx.main_thread);
     ctx.events = &events_;
     if (core_facets_.rtti && ctx.rtti_class_count == 0) {
         ctx.rtti_class_count = core_facets_.rtti->total_rtti_classes();
@@ -585,6 +586,7 @@ void ModuleRegistry::advance(RuntimeContext& ctx, ModuleStage target, const std:
     const bool gl = target == ModuleStage::GlReady;
     const bool deferred = gl && has_pending_deferred_hooks();
     phase_ = gl ? Phase::NotifyingGl : Phase::NotifyingRuntime;
+    events_.bind_dispatcher(ctx.main_thread);
     ctx.events = &events_;
     ctx.binding_coverage = this;
     ctx.published_capabilities = snapshot_.get();

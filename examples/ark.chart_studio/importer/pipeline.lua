@@ -411,40 +411,46 @@ function M.analyze_plan_conflicts(plan, official_song_ids, opts)
 end
 
 -- =============================================================================
--- Cooperative WebP image transcoding helper (3.2.0-beta process_image)
+-- The platform callback carries (ImageProcessResult, request_id). An accepted
+-- write must finish before the source directory can be hashed or deleted.
 -- =============================================================================
 
-local function transcode_webp_to_png(src_full, dst_full)
-    if not (ark and ark.platform and ark.platform.process_image) then
-        return false, "process_image unavailable"
-    end
-    local done = false
-    local ok_res = false
-    local err_res = ""
-    local ok_call, req_id = pcall(ark.platform.process_image, src_full, dst_full, {
-        width = 0,
-        height = 0,
-        fit = "contain",
-        format = "png",
-        quality = 95,
-    }, function(ok, res, err)
-        ok_res = (ok == true)
-        err_res = tostring(err or (type(res) == "table" and res.error) or "")
-        done = true
+local function await_import(start)
+    local done, value, reason
+    local id, err = start(function(result, failure)
+        done, value, reason = true, result, failure
     end)
-    if not ok_call or not req_id or req_id == 0 then
-        return false, "process_image failed to start"
+    if not id or id == 0 then return nil, err end
+    while not done do coroutine.yield() end
+    return value, reason
+end
+
+local function copy_file(src, dst)
+    if coroutine.isyieldable() and ark.platform.copy_import_file_async then
+        return await_import(function(cb) return ark.platform.copy_import_file_async(src, dst, cb) end)
     end
-    local yields = 0
-    while not done and yields < 120 do
-        if coroutine and coroutine.isyieldable and coroutine.isyieldable() then
-            coroutine.yield()
-            yields = yields + 1
-        else
-            break
-        end
+    return ark.platform.copy_import_file(src, dst)
+end
+
+local function extract_archive(zip, dir)
+    if coroutine.isyieldable() and ark.platform.extract_zip_secure_async then
+        return await_import(function(cb) return ark.platform.extract_zip_secure_async(zip, dir, 32768, cb) end)
     end
-    return done and ok_res, err_res
+    if state.detect_host_capabilities().zip_max_entries_opt then
+        return ark.platform.extract_zip_secure(zip, dir, { max_entries = 32768 })
+    end
+    return ark.platform.extract_zip_secure(zip, dir)
+end
+
+local function await_image(start)
+    if not coroutine.isyieldable() then return false end
+    local result
+    local ok, id = pcall(start, function(res)
+        result = type(res) == "table" and res or { ok = false, error = "unconfirmed" }
+    end)
+    if not ok or not id or id == 0 then return false end
+    while not result do coroutine.yield() end
+    return result.ok, result.error
 end
 
 -- Stage a single song plan into a clean canonical directory and commit to SHA-256 Asset Store
@@ -460,13 +466,16 @@ local function stage_and_commit_song(song_plan, stage_opts)
     local stage_dir, stage_rel = make_work_dir("stage_" .. sid)
 
     local copied_any = false
+    local write_unconfirmed = false
     local written_rel = {} -- lowercase rel path -> true
 
     local function copy_rel(src_name, dst_name)
         if not src_name or src_name == "" then return nil end
         local src_full = resolve_asset_full_path(src_dir, src_name)
         local dst_full = utils.join_path(stage_dir, dst_name)
-        local ok, err = ark.platform.copy_import_file(src_full, dst_full)
+        if write_unconfirmed then return nil, "unconfirmed" end
+        local ok, err = copy_file(src_full, dst_full)
+        if err == "unconfirmed" then write_unconfirmed = true end
         if not ok then return nil, err end
         copied_any = true
         written_rel[utils.lower_ascii(utils.norm_path(dst_name))] = true
@@ -474,19 +483,27 @@ local function stage_and_commit_song(song_plan, stage_opts)
     end
 
     local function copy_image_rel(src_name, dst_stem)
-        if not src_name or src_name == "" then return nil end
+        if write_unconfirmed or not src_name or src_name == "" then return nil end
         local ext = utils.ext_lower(src_name)
         local src_full = resolve_asset_full_path(src_dir, src_name)
         if ext == "webp" then
             local dst_name = dst_stem .. ".png"
             local dst_full = utils.join_path(stage_dir, dst_name)
-            local tok = transcode_webp_to_png(src_full, dst_full)
+            local tok, err = await_image(function(cb)
+                return ark.platform.process_image(src_full, dst_full, {
+                    width = 0, height = 0, fit = "contain", format = "png", quality = 95,
+                }, cb)
+            end)
             if tok then
                 copied_any = true
                 written_rel[utils.lower_ascii(utils.norm_path(dst_name))] = true
                 return dst_name
             end
-            return copy_rel(src_name, dst_stem .. ".png")
+            if err == "timeout" or err == "unconfirmed" then
+                write_unconfirmed = true
+                return nil
+            end
+            return copy_rel(src_name, dst_stem .. ".webp")
         end
         local out_ext = (ext == "png") and "png" or "jpg"
         -- Best-effort media header sanity check on non-webp images (log warning only, never false-reject)
@@ -501,7 +518,7 @@ local function stage_and_commit_song(song_plan, stage_opts)
     end
 
     local function fail_and_clean(msg)
-        cleanup_storage_rel_dir(stage_rel)
+        if not write_unconfirmed then cleanup_storage_rel_dir(stage_rel) end
         return nil, msg
     end
 
@@ -570,11 +587,11 @@ local function stage_and_commit_song(song_plan, stage_opts)
     if assets.jacket_file and assets.jacket_file ~= "" then
         staged_jacket = copy_image_rel(assets.jacket_file, "base")
     end
-    if not staged_jacket and ark.platform and ark.platform.render_placeholder_cover then
+    if not staged_jacket and not write_unconfirmed and ark.platform and ark.platform.render_placeholder_cover then
         local ph_path = utils.join_path(stage_dir, "base.png")
         local title = utils.pick_localized(song_plan.song_obj and song_plan.song_obj.title_localized, sid)
         local artist = (song_plan.song_obj and song_plan.song_obj.artist) or ""
-        pcall(ark.platform.render_placeholder_cover, ph_path, {
+        local spec = {
             title = title,
             subtitle = artist,
             width = 512,
@@ -583,9 +600,16 @@ local function stage_and_commit_song(song_plan, stage_opts)
             bg_bottom_color = "#12152C",
             accent_color = "#6CE4FF",
             style = "jacket_square",
-        })
-        staged_jacket = "base.png"
-        written_rel["base.png"] = true
+        }
+        local rendered, err = await_image(function(cb)
+            return ark.platform.render_placeholder_cover(ph_path, spec, cb)
+        end)
+        if rendered then
+            staged_jacket = "base.png"
+            written_rel["base.png"] = true
+        elseif err == "timeout" or err == "unconfirmed" then
+            write_unconfirmed = true
+        end
     end
 
     local staged_small = nil
@@ -620,6 +644,9 @@ local function stage_and_commit_song(song_plan, stage_opts)
         end
     end
 
+    -- Leave an uncertain write in its unique staging directory for stale-work cleanup.
+    if write_unconfirmed then return nil, "文件写入结果未确认，已停止导入" end
+
     -- 5. Full-folder unknown/extra file import (default ON): preserve all other files & asset subdirs
     --    (e.g. extra SFX, videos, scripts, storyboard layers, textures) so nothing is ever lost!
     local copied_extra_count = 0
@@ -641,6 +668,7 @@ local function stage_and_commit_song(song_plan, stage_opts)
         end
     end
 
+    if write_unconfirmed then return nil, "文件写入结果未确认，已停止导入" end
     if not copied_any then
         return fail_and_clean("未发现可复制的谱面或音频文件")
     end
@@ -649,8 +677,15 @@ local function stage_and_commit_song(song_plan, stage_opts)
     local existing = state.data.songs[sid]
     local store_item_id = (existing and existing.store_item_id and existing.store_item_id ~= "")
         and existing.store_item_id or ("song_" .. sid)
-    local rec, cerr = ark.platform.store_commit(state.MOD_ID, store_item_id, stage_dir)
-    cleanup_storage_rel_dir(stage_rel)
+    local rec, cerr
+    if ark.platform.store_commit_async and coroutine.isyieldable() then
+        rec, cerr = await_import(function(cb)
+            return ark.platform.store_commit_async(state.MOD_ID, store_item_id, stage_dir, cb)
+        end)
+    else
+        rec, cerr = ark.platform.store_commit(state.MOD_ID, store_item_id, stage_dir)
+    end
+    if cerr ~= "unconfirmed" then cleanup_storage_rel_dir(stage_rel) end
     if not rec then
         return nil, "提交资产库失败: " .. tostring(cerr)
     end
@@ -717,7 +752,7 @@ local function persist_incomplete_assets(inc)
         local dst_rel = (norm:sub(1, 1) == "/" or norm:match("^[A-Za-z]:") or norm:find("..", 1, true))
             and utils.basename(norm) or norm
         local dst_full = utils.join_path(managed_dir, dst_rel)
-        local ok = ark.platform.copy_import_file(src_full, dst_full)
+        local ok = copy_file(src_full, dst_full)
         if ok then
             any_copied = true
             copied[norm] = dst_rel
@@ -1224,15 +1259,9 @@ function M.prepare_plan_from_zip(zip_path, opts, on_ready)
 
     state.runtime.frame_queue:push(function()
         local extract_dir, extract_rel = make_work_dir("unzip")
-        local caps = state.detect_host_capabilities()
-        local ok, fcount_or_err
-        if caps.zip_max_entries_opt then
-            ok, fcount_or_err = ark.platform.extract_zip_secure(zip_path, extract_dir, { max_entries = 32768 })
-        else
-            ok, fcount_or_err = ark.platform.extract_zip_secure(zip_path, extract_dir)
-        end
+        local ok, fcount_or_err = extract_archive(zip_path, extract_dir)
         if not ok then
-            cleanup_storage_rel_dir(extract_rel)
+            if fcount_or_err ~= "unconfirmed" then cleanup_storage_rel_dir(extract_rel) end
             state.runtime.import_busy = false
             state.runtime.import_status = ""
             state.runtime.import_progress = 0
@@ -1456,15 +1485,9 @@ function M.import_zip(zip_path, opts, on_complete)
 
     state.runtime.frame_queue:push(function()
         local extract_dir, extract_rel = make_work_dir("unzip")
-        local caps = state.detect_host_capabilities()
-        local ok, fcount_or_err
-        if caps.zip_max_entries_opt then
-            ok, fcount_or_err = ark.platform.extract_zip_secure(zip_path, extract_dir, { max_entries = 32768 })
-        else
-            ok, fcount_or_err = ark.platform.extract_zip_secure(zip_path, extract_dir)
-        end
+        local ok, fcount_or_err = extract_archive(zip_path, extract_dir)
         if not ok then
-            cleanup_storage_rel_dir(extract_rel)
+            if fcount_or_err ~= "unconfirmed" then cleanup_storage_rel_dir(extract_rel) end
             state.runtime.import_busy = false
             state.runtime.import_status = ""
             state.notify("解压失败: " .. tostring(fcount_or_err), 3.5)

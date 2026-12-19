@@ -307,6 +307,8 @@ void test_story_mode_routes_vnscript_commands_and_song_transition() {
     RuntimeHost host;
     const auto summary = host.start(make_story_host_config(tmp_dir, std::move(synth_img), &ops_raw));
     ARK_CHECK(summary.error.empty() && host.is_started());
+    // Story choices issue synchronous launch commands on the simulated GL thread.
+    host.main_thread()->bind_current_thread_as_main();
 
     auto& modules = host.module_registry();
     auto* bridge = modules.service<CocosBridge>();
@@ -524,6 +526,8 @@ void test_story_choices_native_overrides_and_gameplay_return() {
     RuntimeHost host;
     const auto summary = host.start(make_story_host_config(dir, std::move(synth_img), &nodes));
     ARK_CHECK(summary.error.empty() && host.is_started());
+    // Story choices issue synchronous launch commands on the simulated GL thread.
+    host.main_thread()->bind_current_thread_as_main();
 
     auto& loader = *host.loader();
     auto& bus = loader.mod_bus();

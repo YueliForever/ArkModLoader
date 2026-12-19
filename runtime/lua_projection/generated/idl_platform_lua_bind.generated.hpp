@@ -316,6 +316,84 @@ static int lua_platform_store_commit(lua_State* L) {
     return 1;
 }
 
+static int lua_platform_store_commit_async(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = platform_ports(host).platform_bridge_service;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "platform_bridge unavailable");
+        return 2;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_FILE_IMPORT))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "missing required capability 'file_import'");
+        return 2;
+    }
+    const auto arg1 = host;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    std::string error;
+    const auto value = store_commit_async_lua(*service, arg1, arg2, L, &error);
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>((*value)));
+    return 1;
+}
+
+static int lua_platform_copy_import_file_async(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = platform_ports(host).platform_bridge_service;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "platform_bridge unavailable");
+        return 2;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_FILE_IMPORT))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "missing required capability 'file_import'");
+        return 2;
+    }
+    const auto arg1 = host;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    std::string error;
+    const auto value = copy_import_file_async_lua(*service, arg1, arg2, L, &error);
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>((*value)));
+    return 1;
+}
+
+static int lua_platform_extract_zip_secure_async(lua_State* L) {
+    auto* host = lua_bind::get_host(L);
+    auto* service = platform_ports(host).platform_bridge_service;
+    if (!service) {
+        lua_pushnil(L);
+        lua_pushstring(L, "platform_bridge unavailable");
+        return 2;
+    }
+    if (!host || (!host->has_capability(lua_bind::caller_mod_id(L), ARK_CAP_FILE_IMPORT))) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "missing required capability 'file_import'");
+        return 2;
+    }
+    const auto arg1 = host;
+    const auto& arg2 = lua_bind::caller_mod_id(L);
+    std::string error;
+    const auto value = extract_zip_secure_async_lua(*service, arg1, arg2, L, &error);
+    if (!value) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>((*value)));
+    return 1;
+}
+
 static int lua_platform_copy_import_file(lua_State* L) {
     auto* host = lua_bind::get_host(L);
     auto* service = platform_ports(host).platform_bridge_service;
@@ -696,6 +774,9 @@ static void idl_register_platform(ILuaBindingRegistrar& reg) {
         {"extract_zip_secure", lua_platform_extract_zip_secure, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(zip_path: string, dest_dir: string, opts?: table) -> boolean, integer|string, integer?", "0.5", "Extract a ZIP archive safely into staging or mod private data. Default max_entries is 16384 (optional opts.max_entries up to 32768).", false, LuaApiStability::Stable},
         {"sha256_file", lua_platform_sha256_file, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
         {"store_commit", lua_platform_store_commit, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},
+        {"store_commit_async", lua_platform_store_commit_async, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(namespace: string, item_id: string, staged_dir: string, callback: function) -> integer?, string?", "3.3", "Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result.", false, LuaApiStability::Experimental},
+        {"copy_import_file_async", lua_platform_copy_import_file_async, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src: string, dst: string, callback: function) -> integer?, string?", "3.3", "Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running.", false, LuaApiStability::Experimental},
+        {"extract_zip_secure_async", lua_platform_extract_zip_secure_async, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(zip: string, dir: string, max_entries: integer, callback: function) -> integer?, string?", "3.3", "Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running.", false, LuaApiStability::Experimental},
         {"copy_import_file", lua_platform_copy_import_file, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(src_path: string, dst_path: string) -> boolean, string?", "3.1", "Safely copy a non-executable binary file from staging, asset store, or mod private data into staging or mod private data (max 256 MiB, atomic write)", false, LuaApiStability::Stable},
         {"store_patch_file", lua_platform_store_patch_file, ARK_CAP_FILE_IMPORT, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, "(namespace: string, item_id: string, rel_path: string, src_path?: string) -> table?, string?", "3.1", "Atomically add, replace, or remove (when src_path is nil/empty) a single file in an existing asset store item, creating a new SHA-256 verified revision", false, LuaApiStability::Stable},
         {"store_get", lua_platform_store_get, ARK_CAP_PLATFORM_UI, LuaAccessTier::Privileged, LuaThreadAffinity::MainGl, nullptr, "0.5", nullptr, false, LuaApiStability::Stable},

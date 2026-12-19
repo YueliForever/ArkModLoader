@@ -34,6 +34,7 @@ public:
     static constexpr const char* kGatedFnMarkerMetaName = "ark.gated_fn_marker";
 
     static int lua_mod_identity_gc(lua_State* L);
+    static int lua_capability_gate_trampoline(lua_State* L);
 
     /* Template lifecycle (caller holds VM mutex) */
     void init_template_locked(lua_State* L, const std::function<void()>& replay_native_namespaces);

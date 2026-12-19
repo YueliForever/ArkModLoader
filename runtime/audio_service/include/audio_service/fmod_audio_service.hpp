@@ -251,7 +251,6 @@ public:
                                                                   const std::optional<std::string>& custom_audio_override,
                                                                   const HostPathResolverFn& vfs_resolver);
     uint64_t extract_waveform(std::string owner_mod_id, WaveformRequest req, WaveformCallback cb);
-    [[nodiscard]] WaveformResult decode_waveform_sync(const WaveformRequest& req);
     [[nodiscard]] size_t waveform_cache_size() const;
 
     /* Pre-rendered BGM source override hook slot (for high-quality offline time-stretch extensions) */
@@ -315,15 +314,12 @@ private:
     struct DetourSlots;
     core::ResourceDomain ownership_;
     struct PendingWaveformJob {
-        uint64_t req_id = 0;
+        AsyncRequest request;
         WaveformRequest req;
-    };
-    struct PendingWaveform {
-        std::string owner_mod_id;
-        WaveformCallback callback;
-        MainThreadDispatcher::CompletionSlot completion_slot;
-        uint64_t completion_task = 0;
-        core::OwnerToken owner = core::current_owner();
+        // FMOD System is borrowed until the service joins its worker. No
+        // live game provider or playback channel crosses the queue.
+        void* system;
+        FmodApiTable api;
     };
     struct BgmSourceOverride {
         std::string owner_mod_id;
@@ -348,19 +344,19 @@ private:
     void detach_pitch_dsp_slot(void* channel, std::atomic<void*>& slot) noexcept;
     void ensure_waveform_worker_locked();
     void waveform_worker_loop();
-    void complete_waveform_locked(uint64_t req_id, WaveformResult result);
     MainThreadDispatcher* active_dispatcher() noexcept;
     [[nodiscard]] static std::string build_waveform_cache_key(const WaveformRequest& req);
     [[nodiscard]] std::optional<WaveformResult> lookup_waveform_cache(const std::string& key);
     void store_waveform_cache(const std::string& key, const WaveformResult& res);
-    [[nodiscard]] bool decode_waveform_via_fmod(const WaveformRequest& req, WaveformResult& out) const;
+    [[nodiscard]] void* waveform_system() const;
+    WaveformResult decode_waveform_sync(const PendingWaveformJob& job);
+    static bool decode_waveform_via_fmod(const PendingWaveformJob& job, WaveformResult& out);
 
     core::ILogger* logger_ = nullptr;
     const core::VirtualFileSystem* vfs_ = nullptr;
     std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
     std::atomic<MainThreadDispatcher*> dispatcher_{nullptr};
     std::string dispatcher_owner_;
-    std::shared_ptr<std::atomic<bool>> alive_;
     core::NativeHookRegistry* registry_ = nullptr;
     uint64_t load_bgm_hook_ = 0;
     uint64_t play_bgm_hook_ = 0;
@@ -444,9 +440,7 @@ private:
     std::condition_variable waveform_cv_;
     bool waveform_stop_ = false;
     std::thread waveform_worker_;
-    uint64_t next_waveform_req_id_ = 1;
     std::deque<PendingWaveformJob> waveform_queue_;
-    std::unordered_map<uint64_t, PendingWaveform> pending_waveforms_;
     std::list<std::pair<std::string, WaveformResult>> waveform_lru_;
     std::unordered_map<std::string, std::list<std::pair<std::string, WaveformResult>>::iterator> waveform_cache_idx_;
 };

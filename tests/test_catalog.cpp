@@ -27,6 +27,7 @@
 #include "chart_service/catalog_service.hpp"
 #include "chart_service/custom_chart_service.hpp"
 #include "chart_service/live_catalog_service.hpp"
+#include "chart_service/live_catalog_internal.hpp"
 #include "cocos312/game_string.hpp"
 #include "game/catalog_tree_adapter.hpp"
 #include "game/targets.hpp"
@@ -672,6 +673,7 @@ void seed_sample_history(const std::string& hist_file) {
 
 struct SongSelectResultsFixture {
     files::ScopedTempDir tmp;
+    runtime::MainThreadDispatcher dispatcher;
     runtime::HistoryService hist;
     core::VirtualFileSystem vfs;
     runtime::CustomChartService custom_charts;
@@ -716,14 +718,15 @@ struct SongSelectResultsFixture {
               ops_raw = m.get();
               return m;
           }()),
-          gctx(&bridge, &isolator),
+          gctx(&bridge, &isolator, nullptr, nullptr, &dispatcher),
           resolver(fake_img),
           hook_reg(&fake_img, &hook_backend),
           hook_arb(&registry),
           ss_vtable(bindings::SongSelectSeams::kSongSelectExpectedSlots, nullptr),
-          ss_svc(fake_img, resolver, hook_reg, &bridge, &catalog, nullptr) {
+          ss_svc(fake_img, resolver, hook_reg, &bridge, &catalog, nullptr, &dispatcher) {
         using namespace ark::bindings;
         using namespace ark::runtime;
+        dispatcher.bind_current_thread_as_main();
         catalog.set_asset_reader([](std::string_view p) -> std::optional<std::string> {
             if (p == "songs/packlist") {
                 return R"({"packs":[{"id":"base","name_localized":{"en":"Arcaea"}},{"id":"custom_pack","name_localized":{"en":"Community Pack"}}]})";
@@ -1128,6 +1131,114 @@ void test_launch_cancellation_and_synchronous_entry() {
     game.detach_game_scene(scene.data());
 }
 
+void test_launch_request_attribution_and_reentry() {
+    using namespace ark::runtime;
+    using Phase = RequestPhase;
+    bool detached = false;
+    alignas(16) std::array<uint8_t, bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
+    SongSelectResultsFixture fx("ark_launch_source");
+    auto& songs = fx.ss_svc;
+    auto& queue = fx.dispatcher;
+    const auto request = [&] { return queue.find_request(songs.last_launch_request_id()); };
+    bool worker_accepted = true;
+    const auto partner = songs.get_partner();
+    int observed_partner = -1;
+    std::thread worker([&] {
+        worker_accepted = songs.launch_song("fairytale", 2) ||
+                          songs.select_song("fairytale", 2, false) || songs.set_difficulty(3) ||
+                          songs.set_partner(7) || songs.select_pack("base") ||
+                          songs.set_native_ui_visible(false);
+        songs.poll_live_selection();
+        observed_partner = songs.current_selection().partner_id;
+    });
+    worker.join();
+    ARK_CHECK(!worker_accepted && !request() && SongSelectResultsFixture::g_launched == 0);
+    ARK_CHECK(observed_partner == partner && songs.get_partner() == partner && !queue.pending_count());
+
+    // Callback-driven changes are real commands. Each fact waits until the
+    // outer audience has received its original snapshot.
+    std::vector<int> seen;
+    // The final capture may call back into the service during unregistration.
+    auto capture = std::shared_ptr<void>(nullptr, [&](void*) { detached = songs.is_scene_active(); });
+    ARK_CHECK(songs.add_selection_listener("observer", [capture = std::move(capture)](const auto&) {
+        (void)capture;
+    }));
+    songs.add_selection_listener("observer", [&](const SongSelectionState& selection) {
+        seen.push_back(selection.partner_id);
+        if (selection.partner_id == 8) {
+            ARK_EXPECT(songs.set_partner(9) && songs.set_partner(10));
+        }
+    });
+    ARK_CHECK(songs.set_partner(8) && seen == std::vector<int>{8});
+    queue.drain();
+    ARK_CHECK((seen == std::vector<int>{8, 9, 10}));
+    songs.unregister_mod("observer");
+    ARK_CHECK(detached);
+
+    songs.add_before_launch_listener("cancel", [&](const PlayLaunchRequest&) {
+        auto current = request();
+        ARK_EXPECT(current.phase() == Phase::Preparing && current.cancel() == RequestCancel::Cancelled);
+        return true;
+    });
+    ARK_CHECK(!songs.launch_song("fairytale", 2) && request().phase() == Phase::Cancelled);
+    ARK_CHECK(SongSelectResultsFixture::g_launched == 0);
+    songs.unregister_mod("cancel");
+
+    core::ModManifest manifest;
+    manifest.id = "test.launch";
+    auto old = core::issue_owner(manifest, core::Backend::Lua);
+    auto fresh = core::issue_owner(manifest, core::Backend::Lua);
+    AsyncRequest first;
+    int deliveries = 0;
+    {
+        core::OwnerScope scope(old);
+        ARK_CHECK(songs.launch_song("fairytale", 2));
+        first = request();
+        ARK_CHECK(first && first.phase() == Phase::AwaitingConfirmation);
+        ARK_CHECK(first.cancel() == RequestCancel::TooLate);
+        ARK_CHECK(first.subscribe([&](const RequestReceipt&) { ++deliveries; }));
+    }
+    old->revoke();
+    {
+        core::OwnerScope scope(fresh);
+        ARK_CHECK(!queue.find_request(first.id()) && !request());
+        ARK_CHECK(!songs.launch_song("fairytale", 2) && request().phase() == Phase::Failed);
+        ARK_CHECK(SongSelectResultsFixture::g_launched == 1);
+        ARK_CHECK(songs.set_difficulty(0) && first.phase() == Phase::Unconfirmed);
+        // A second explicit submission is allowed. Late entry of the first
+        // same-chart request must never become proof for the replacement.
+        ARK_CHECK(songs.launch_song("fairytale", 2));
+        auto second = request();
+        ARK_CHECK(second && second.id() != first.id());
+        ARK_CHECK(second.subscribe([&](const RequestReceipt& result) {
+            ARK_EXPECT(core::current_owner() == fresh && result.phase == Phase::Unconfirmed);
+            ++deliveries;
+        }));
+        fx.gctx.attach_game_scene(scene.data(), "fairytale", 2);
+        fx.gctx.mark_gameplay_entered(scene.data());
+        songs.observe_gameplay_entry(scene.data());
+        songs.observe_gameplay_entry(scene.data());
+        ARK_CHECK(second.phase() == Phase::Unconfirmed && second.receipt() &&
+                  second.receipt()->error == "ambiguous_source");
+        ARK_CHECK(!songs.retry_last_song() && deliveries == 0);
+        fx.gctx.detach_game_scene(scene.data());
+    }
+    queue.drain();
+    ARK_CHECK(deliveries == 1 && SongSelectResultsFixture::g_launched == 2);
+    ARK_CHECK(songs.launch_song("fairytale", 2));
+    auto accepted = request();
+    fx.gctx.attach_game_scene(scene.data(), "fairytale", 2);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    songs.observe_gameplay_entry(scene.data());
+    ARK_CHECK(accepted.phase() == Phase::Succeeded && accepted.receipt());
+    const auto* entry = std::any_cast<LaunchEntry>(&accepted.receipt()->result);
+    ARK_CHECK(entry && entry->scene_generation == fx.gctx.scene_generation() &&
+              entry->song_id == "fairytale" && entry->difficulty == 2);
+    ARK_CHECK(accepted.release() && !request());
+    fx.gctx.detach_game_scene(scene.data());
+    ARK_CHECK(songs.retry_last_song() && request().id() != accepted.id());
+}
+
 void test_launch_and_blank_carrier_do_not_share_entry() {
     using namespace ark::runtime;
     SongSelectResultsFixture fx("ark_launch_carrier");
@@ -1411,6 +1522,33 @@ void test_live_catalog_pack_vfs_cleanup_and_concurrent_reads() {
     MainThreadDispatcher dispatcher;
     dispatcher.bind_current_thread_as_main();
     LiveCatalogService live(&vfs, &catalog, &custom_charts, &isolator, nullptr, &dispatcher);
+
+    // One import spans the 128-song native restore budget. A withdrawal in
+    // the second frame must not be reported as a successful first-frame batch.
+    {
+        ModManifest owner;
+        owner.id = "mod.custom";
+        OwnerScope scope(issue_owner(owner, Backend::Lua));
+        live_catalog_detail::Materialization batch(dispatcher, owner.id, "catalog");
+        ARK_CHECK(batch.request && batch.request.commit() && batch.request.await_confirmation());
+        batch.remaining = 129;
+        int callbacks = 0;
+        ARK_CHECK(batch.request.subscribe([&](const RequestReceipt&) { ++callbacks; }));
+        for (int i = 0; i < 128; ++i) batch.resolve("song_" + std::to_string(i));
+        dispatcher.drain();
+        ARK_CHECK(callbacks == 0 && !batch.request.receipt());
+        ARK_CHECK(batch.request.cancel() == RequestCancel::TooLate);
+        batch.resolve("withdrawn", "pack removed");
+        const auto receipt = batch.request.receipt();
+        ARK_CHECK(receipt && receipt->phase == RequestPhase::Failed && callbacks == 0);
+        const auto* summary = std::any_cast<BatchCatalogResult>(&receipt->result);
+        ARK_CHECK(summary && summary->succeeded_ids.size() == 128 && summary->failed.size() == 1);
+        ARK_CHECK(summary->failed.front().first == "withdrawn" && receipt->error == "pack removed");
+        batch.resolve("withdrawn");
+        dispatcher.drain();
+        ARK_CHECK(callbacks == 1 && batch.request.receipt() == receipt);
+        ARK_CHECK(batch.request.release());
+    }
 
     std::atomic<int> cover_invalidations{0};
     live.set_pack_cover_invalidator([&]() {
@@ -2052,6 +2190,7 @@ ARK_REGISTER_TEST(audio_catalog, test_rejected_launch_preserves_selection_and_hi
 ARK_REGISTER_TEST(audio_catalog, test_launch_revalidates_after_callbacks);
 ARK_REGISTER_TEST(audio_catalog, test_launch_preserves_newer_user_writes);
 ARK_REGISTER_TEST(audio_catalog, test_launch_cancellation_and_synchronous_entry);
+ARK_REGISTER_TEST(audio_catalog, test_launch_request_attribution_and_reentry);
 ARK_REGISTER_TEST(audio_catalog, test_launch_and_blank_carrier_do_not_share_entry);
 ARK_REGISTER_TEST(audio_catalog, test_native_launch_preview_and_confirmed_retry);
 ARK_REGISTER_TEST(audio_catalog, test_offline_play_launch_cutscene_and_independent_results);

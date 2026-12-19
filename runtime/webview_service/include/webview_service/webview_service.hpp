@@ -3,6 +3,7 @@
 #include "ark/core/activation.hpp"
 
 #include <atomic>
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -129,6 +130,11 @@ private:
     };
 
     core::ResourceDomain ownership_;
+    struct Invocation {
+        AsyncRequest request;
+        uint64_t page_id;
+    };
+    using Invocations = std::unordered_map<uint64_t, Invocation>;
     struct ViewInstance {
         core::OwnerToken token = core::current_owner();
         core::OwnerToken requester;
@@ -153,6 +159,14 @@ private:
         bool visible = true;
         bool paused_for_gameplay = false;
         bool ready_fired = false;
+        uint64_t revision = 1;
+        std::string document;
+        std::string retired_document;
+        uint64_t newest_id = 0;
+        std::bitset<MainThreadDispatcher::kTasksPerInstance> seen;
+        Invocations invocations;
+        MainThreadDispatcher::CompletionSlot close_slot;
+        bool remember(uint64_t page_id);
         bool push_scene = true;
         ArkNodeHandle host_scene_root = kInvalidNodeHandle;
         std::function<void(ArkNodeHandle root, bool was_pushed)> dismiss_host_scene;
@@ -164,13 +178,13 @@ private:
     void publish_backend_change(std::unique_lock<std::mutex>& lock, bool previous);
     void log(ArkLogLevel level, std::string_view msg) const;
     bool accessible_locked(uint64_t handle) const;
-    void run_on_main(uint64_t handle, std::function<void()> fn);
+    bool run_on_main(uint64_t handle, std::function<void()> fn, bool closing = false);
+    static void invalidate(Invocations requests);
     bool close_internal(uint64_t handle,
                         std::string_view reason,
                         bool notify_backend,
                         bool dismiss_host_scene);
-    void dispatch_js_message_on_main(uint64_t handle, const std::string& raw_json);
-    void evaluate_js_locked(const WebViewBackend& backend, uint64_t handle, const std::string& js) const;
+    void dispatch_js_message_on_main(uint64_t handle, const std::string& raw_json, int64_t deadline_ms);
 
     static bool normalize_relative_asset_path(std::string_view raw, std::string& out_clean) noexcept;
     static bool parse_virtual_url(std::string_view raw_url,
@@ -184,12 +198,13 @@ private:
 
     std::string mods_root_dir_;
     core::ILogger* logger_ = nullptr;
+    std::unique_ptr<MainThreadDispatcher> owned_dispatcher_;
     MainThreadDispatcher* main_thread_ = nullptr;
     core::IVfsFacet* vfs_ = nullptr;
 
     std::atomic<bool> safe_mode_{false};
     std::atomic<bool> in_gameplay_{false};
-    std::atomic<bool> shutting_down_{false};
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::atomic<uint32_t> max_concurrent_{kDefaultMaxConcurrent};
 
     mutable std::mutex mutex_;

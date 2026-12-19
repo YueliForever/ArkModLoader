@@ -125,6 +125,47 @@ bool LiveCatalogService::run_on_gl_thread(std::function<bool(std::string*)> fn, 
         out_error);
 }
 
+void LiveCatalogService::unpublish_pending(std::string_view id) {
+    {
+        std::lock_guard lock(data_mutex_);
+        if (active_songs_.contains(std::string(id))) return;
+    }
+    unmount_song_vfs(id);
+    if (catalog_) catalog_->remove_live_record(CatalogRecordKind::Song, id);
+    if (parser_ext_) parser_ext_->invalidate_objects("song", id);
+}
+
+void LiveCatalogService::discard_pending(const std::function<bool(const LiveSongSpec&)>& predicate,
+                                         std::string_view reason) {
+    std::vector<std::string> retired;
+    uint64_t revision = 0;
+    {
+        std::lock_guard lock(data_mutex_);
+        std::erase_if(restore_queue_, [&](const PendingSong& entry) {
+            const auto& spec = entry.spec;
+            if (predicate) {
+                if (!predicate(spec)) return false;
+            } else if ((!spec.activation || spec.activation->active()) &&
+                       (!entry.batch || entry.batch->request.live())) {
+                return false;
+            }
+            if (entry.batch) entry.batch->resolve(spec.song_id, reason);
+            retired.push_back(spec.song_id);
+            return true;
+        });
+        if (retired.empty()) return;
+        revision = ++revision_;
+    }
+    for (const auto& id : retired) unpublish_pending(id);
+    notify_catalog_changed(CatalogInvalidation{
+        .revision = revision,
+        .song_ids = std::move(retired),
+        .pack_ids = {},
+        .metadata = true,
+        .assets = true,
+    });
+}
+
 void LiveCatalogService::on_gl_frame_tick() {
     if (auto* mt = main_thread_.load(std::memory_order_acquire)) {
         mt->bind_current_thread_as_main();
@@ -132,6 +173,8 @@ void LiveCatalogService::on_gl_frame_tick() {
     }
 
     const uint64_t frame = frame_counter_.fetch_add(1, std::memory_order_relaxed) + 1;
+    // Expired rows must also retire if the native database never becomes ready.
+    if (frame % 60 == 0) discard_pending({}, "Expired catalogue request");
 
     /* 1. Periodically flush durable custom score purges (every 120 frames) */
     if (online_isolator_ && (frame % 120) == 0) {
@@ -154,6 +197,7 @@ void LiveCatalogService::on_gl_frame_tick() {
     }
 
     bool rebuilt = false;
+    std::vector<std::string> invalidated;
     {
         std::lock_guard lock(data_mutex_);
         if (last_native_catalogue_ && last_native_catalogue_ != list) {
@@ -170,13 +214,12 @@ void LiveCatalogService::on_gl_frame_tick() {
             }
         }
         if (rebuilt) {
-            log(ARK_LOG_INFO, "Detected native SongDatabase rebuild; queueing active custom songs for restore");
             for (auto& kv : active_songs_) {
                 if (kv.second) {
                     kv.second->active = false;
-                    restore_queue_.push_back(kv.second->spec);
+                    restore_queue_.push_back({kv.second->spec, {}});
                 }
-                if (parser_ext_) parser_ext_->invalidate_objects("song", kv.first);
+                invalidated.push_back(kv.first);
             }
             active_songs_.clear();
             detached_hidden_packs_.clear();
@@ -192,6 +235,10 @@ void LiveCatalogService::on_gl_frame_tick() {
             stable_catalogue_frames_.store(0, std::memory_order_release);
         }
         last_native_catalogue_ = list;
+    }
+    if (rebuilt) {
+        log(ARK_LOG_INFO, "Detected native SongDatabase rebuild; queueing active custom songs for restore");
+        if (parser_ext_) for (const auto& id : invalidated) parser_ext_->invalidate_objects("song", id);
     }
 
     /* Wait for native catalogue count to stabilize (90 frames ~1.5s) before collision check / restore */
@@ -222,38 +269,48 @@ void LiveCatalogService::on_gl_frame_tick() {
     }
 
     std::vector<LiveSongSpec> restore_batch;
+    std::vector<std::shared_ptr<live_catalog_detail::Materialization>> batches;
+    std::vector<std::string> expired;
     {
         std::lock_guard lock(data_mutex_);
         constexpr size_t kRestoreBatchSize = 128;
-        while (!restore_queue_.empty() && restore_batch.size() < kRestoreBatchSize) {
-            restore_batch.push_back(std::move(restore_queue_.front()));
+        while (!restore_queue_.empty() && restore_batch.size() + expired.size() < kRestoreBatchSize) {
+            auto entry = std::move(restore_queue_.front());
             restore_queue_.pop_front();
+            if ((entry.spec.activation && !entry.spec.activation->active()) ||
+                (entry.batch && !entry.batch->request.live())) {
+                if (entry.batch) entry.batch->resolve(entry.spec.song_id, "Expired catalogue request");
+                expired.push_back(entry.spec.song_id);
+                continue;
+            }
+            restore_batch.push_back(std::move(entry.spec));
+            batches.push_back(std::move(entry.batch));
         }
     }
+    for (const auto& id : expired) unpublish_pending(id);
     if (!restore_batch.empty()) {
-        /* Ensure every referenced pack is live before committing the song batch */
-        std::set<std::string> ensured_packs;
-        for (const auto& item : restore_batch) {
-            if (!ensured_packs.insert(item.pack_id).second) continue;
-            LivePackSpec pack_to_restore;
-            bool has_pack = false;
-            {
-                std::lock_guard lock(data_mutex_);
-                auto pit = registered_packs_.find(item.pack_id);
-                if (pit != registered_packs_.end()) {
-                    pack_to_restore = pit->second;
-                    has_pack = true;
-                }
-            }
-            if (has_pack) {
-                std::string pack_err;
-                (void)hot_register_pack_gl(pack_to_restore, &pack_err);
+        // hot_register_songs_gl already ensures pack materialization. Running
+        // the public registration again would re-enter pack parser extensions.
+        const auto res = hot_register_songs_gl(restore_batch, true);
+        for (size_t i = 0; i < restore_batch.size(); ++i) {
+            const auto& id = restore_batch[i].song_id;
+            const auto failure = std::find_if(res.failed.begin(), res.failed.end(),
+                                              [&](const auto& row) { return row.first == id; });
+            if (failure != res.failed.end()) {
+                if (batches[i]) batches[i]->resolve(id, failure->second);
+                unpublish_pending(id);
+                log(ARK_LOG_WARN, "Failed to restore hot-registered song '" + id + "': " + failure->second);
+            } else if (std::find(res.succeeded_ids.begin(), res.succeeded_ids.end(), id) ==
+                       res.succeeded_ids.end()) {
+                if (batches[i]) batches[i]->request.finish(RequestPhase::Unconfirmed,
+                                                            "Missing native result for " + id);
+            } else if (batches[i]) {
+                batches[i]->resolve(id);
             }
         }
-        const auto res = hot_register_songs_gl(restore_batch);
-        for (const auto& [sid, err] : res.failed) {
-            log(ARK_LOG_WARN, "Failed to restore hot-registered song '" + sid + "': " + err);
-        }
+        // Our own successful insertion changed the count. It need not restart
+        // the startup stability timer before every subsequent 128-song batch.
+        stable_catalogue_count_ += res.succeeded_ids.size();
     }
 
     bool sync_hidden = false;
@@ -374,7 +431,7 @@ CollisionReport LiveCatalogService::check_and_purge_collisions(const std::vector
         {
             std::lock_guard lock(data_mutex_);
             for (const auto& kv : active_songs_) to_check.push_back(kv.first);
-            for (const auto& r : restore_queue_) to_check.push_back(r.song_id);
+            for (const auto& r : restore_queue_) to_check.push_back(r.spec.song_id);
         }
         if (custom_charts_) {
             for (const auto& c : custom_charts_->charts()) to_check.push_back(c.song_id);
@@ -415,11 +472,9 @@ CollisionReport LiveCatalogService::check_and_purge_collisions(const std::vector
     {
         std::lock_guard lock(data_mutex_);
         collision_count_ += static_cast<uint32_t>(collided.size());
-        restore_queue_.erase(
-            std::remove_if(restore_queue_.begin(), restore_queue_.end(),
-                           [&](const LiveSongSpec& s) { return collided.count(s.song_id) != 0; }),
-            restore_queue_.end());
     }
+    discard_pending([&](const LiveSongSpec& song) { return collided.contains(song.song_id); },
+                    "Official song collision");
 
     /* Evict colliding custom entries from active live registration & VFS in one batch, preserving official songs */
     std::vector<std::string> active_evictions;
@@ -551,7 +606,9 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
                    entry.second->spec.owner_mod_id == mod_id;
         };
         const auto owns_pack = [mod_id](const auto& entry) { return entry.second.activation == core::current_owner() && entry.second.owner_mod_id == mod_id; };
-        const auto owns_pending = [mod_id](const auto& song) { return song.activation == core::current_owner() && song.owner_mod_id == mod_id; };
+        const auto owns_pending = [mod_id](const PendingSong& song) {
+            return song.spec.activation == core::current_owner() && song.spec.owner_mod_id == mod_id;
+        };
         if (std::none_of(active_songs_.begin(), active_songs_.end(), owns_song) &&
             std::none_of(registered_packs_.begin(), registered_packs_.end(), owns_pack) &&
             std::none_of(restore_queue_.begin(), restore_queue_.end(), owns_pending) &&
@@ -595,14 +652,11 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
 
     std::vector<std::string> owned_packs;
     std::vector<std::string> detached_packs;
-    std::vector<std::string> pending_songs;
+    discard_pending([&](const LiveSongSpec& song) {
+        return song.activation == core::current_owner() && song.owner_mod_id == mod_id;
+    }, "Catalogue owner retired");
     {
         std::lock_guard lock(data_mutex_);
-        std::erase_if(restore_queue_, [&](const LiveSongSpec& song) {
-            if (song.activation != core::current_owner() || song.owner_mod_id != mod_id) return false;
-            if (!active_songs_.contains(song.song_id)) pending_songs.push_back(song.song_id);
-            return true;
-        });
         std::erase_if(undo_history_, [&](const UndoRecord& rec) { return rec.activation == core::current_owner() && rec.owner_mod_id == mod_id; });
         // Never cascade an unload into another mod's songs. A shared or
         // host-provided pack must remain in the native order and lookup tree.
@@ -611,14 +665,13 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
             const bool shared = std::any_of(active_songs_.begin(), active_songs_.end(), [&](const auto& entry) {
                 return entry.second && entry.second->spec.pack_id == id;
             }) || std::any_of(restore_queue_.begin(), restore_queue_.end(), [&](const auto& song) {
-                return song.pack_id == id;
+                return song.spec.pack_id == id;
             });
             if (shared || !custom_pack_ids_.contains(id)) detached_packs.push_back(id);
             else owned_packs.push_back(id);
         }
         for (const auto& id : detached_packs) forget_pack_locked(id);
     }
-    for (const auto& id : pending_songs) unmount_song_vfs(id);
     for (const auto& id : detached_packs) {
         unmount_pack_cover_vfs(id);
         if (catalog_) {
@@ -679,6 +732,7 @@ LiveCatalogStatus LiveCatalogService::status() const {
         st.index_swaps = index_swaps_;
         st.revision = revision_;
     }
+    if (auto* mt = main_thread_.load(std::memory_order_acquire); mt && !mt->is_main_thread()) return st;
     if (void* list = current_native_catalogue()) {
         const auto& b = bindings_.get();
         size_t sc = 0, pc = 0;

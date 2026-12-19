@@ -55,56 +55,60 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
     std::vector<std::pair<core::OwnerToken, std::string>> errors;
     LuaScriptHost::ModErrorCallback err_cb;
     core::EventDelivery delivery;
+    std::shared_ptr<const LuaEventList> snap;
     {
         std::lock_guard lock(host.vm_mutex());
-        const auto snap = event_channels_[idx].snapshot;
+        snap = event_channels_[idx].snapshot;
         if (!snap || snap->empty()) return true;
         err_cb = host.error_callback();
-        for (const auto& entry : *snap) {
-            if (!entry->alive.load(std::memory_order_acquire)) continue;
-            if (entry->filtered && !entry->filter.matches(keys)) continue;
-            LuaScriptHost::ScopedVm selected(host, entry->vm);
-            lua_State* L = selected.state();
-            if (!L || !lua_checkstack(L, 2)) continue;
-            const int nresults = entry->result_requested ? 1 : 0;
-            LuaScriptHost::ScopedModExecution exec(&host, entry->vm->owner->mod_id, desc.phase_name, desc.is_frame);
-            struct Call {
-                int ref;
-                RawArgPusher push;
-                void* ctx;
-                int arg_count;
-                int result_count;
-            } call{entry->ref, push_args, push_ctx, desc.arg_count, nresults};
-            lua_pushcfunction(L, [](lua_State* state) {
-                const auto& call = *static_cast<const Call*>(lua_touserdata(state, 1));
-                lua_rawgeti(state, LUA_REGISTRYINDEX, call.ref);
-                if (call.push) call.push(state, call.ctx);
-                lua_call(state, call.arg_count, call.result_count);
-                return call.result_count;
-            });
-            lua_pushlightuserdata(L, &call);
-            host.reset_watchdog();
-            if (lua_pcall(L, 1, nresults, 0) != LUA_OK) {
-                exec.mark_error();
-                const char* err = lua_tostring(L, -1);
-                std::string emsg = err ? err : (std::string(desc.lua_name) + " error");
-                host.log(ARK_LOG_ERROR,
-                         std::string(desc.lua_name) + " callback error (" + entry->vm->owner->mod_id + "): " + emsg);
-                lua_pop(L, 1);
-                errors.emplace_back(entry->vm->owner, std::move(emsg));
-            } else if (nresults != 0) {
-                ArkEventResult result = ARK_EVENT_PROPAGATE;
-                if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
-                    result = ARK_EVENT_CANCEL_DEFAULT;
-                } else if (entry->intercept && lua_isinteger(L, -1)) {
-                    const auto flags = lua_tointeger(L, -1);
-                    if (flags >= 0 && flags <= ARK_EVENT_STOP_AND_CANCEL_DEFAULT) {
-                        result = static_cast<ArkEventResult>(flags);
-                    }
+    }
+    for (const auto& entry : *snap) {
+        if (entry->filtered && !entry->filter.matches(keys)) continue;
+        // Only serialize access to the selected Lua state, never the walk
+        // over all subscribers. The snapshot may outlive a VM retirement.
+        std::lock_guard execution(host.vm_mutex());
+        if (!entry->alive.load(std::memory_order_acquire)) continue;
+        LuaScriptHost::ScopedVm selected(host, entry->vm);
+        lua_State* L = selected.state();
+        if (!L || !lua_checkstack(L, 2)) continue;
+        const int nresults = entry->result_requested ? 1 : 0;
+        LuaScriptHost::ScopedModExecution exec(&host, entry->vm->owner->mod_id, desc.phase_name, desc.is_frame);
+        struct Call {
+            int ref;
+            RawArgPusher push;
+            void* ctx;
+            int arg_count;
+            int result_count;
+        } call{entry->ref, push_args, push_ctx, desc.arg_count, nresults};
+        lua_pushcfunction(L, [](lua_State* state) {
+            const auto& call = *static_cast<const Call*>(lua_touserdata(state, 1));
+            lua_rawgeti(state, LUA_REGISTRYINDEX, call.ref);
+            if (call.push) call.push(state, call.ctx);
+            lua_call(state, call.arg_count, call.result_count);
+            return call.result_count;
+        });
+        lua_pushlightuserdata(L, &call);
+        host.reset_watchdog();
+        if (lua_pcall(L, 1, nresults, 0) != LUA_OK) {
+            exec.mark_error();
+            const char* err = lua_tostring(L, -1);
+            std::string emsg = err ? err : (std::string(desc.lua_name) + " error");
+            host.log(ARK_LOG_ERROR,
+                     std::string(desc.lua_name) + " callback error (" + entry->vm->owner->mod_id + "): " + emsg);
+            lua_pop(L, 1);
+            errors.emplace_back(entry->vm->owner, std::move(emsg));
+        } else if (nresults != 0) {
+            ArkEventResult result = ARK_EVENT_PROPAGATE;
+            if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+                result = ARK_EVENT_CANCEL_DEFAULT;
+            } else if (entry->intercept && lua_isinteger(L, -1)) {
+                const auto flags = lua_tointeger(L, -1);
+                if (flags >= 0 && flags <= ARK_EVENT_STOP_AND_CANCEL_DEFAULT) {
+                    result = static_cast<ArkEventResult>(flags);
                 }
-                lua_pop(L, 1);
-                if (!delivery.add(result)) break;
             }
+            lua_pop(L, 1);
+            if (!delivery.add(result)) break;
         }
     }
     if (err_cb) {

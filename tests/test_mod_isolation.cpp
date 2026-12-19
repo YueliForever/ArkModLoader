@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -488,6 +489,8 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
         const size_t mem_after_unload = bounded_lua.vm_memory_bytes();
         ARK_CHECK(bounded_lua.mod_env_count() == 1);
         ARK_CHECK(mem_after_unload < mem_with_20);
+        std::fprintf(stderr, "Lua environments in bytes: one=%zu, with 20 more=%zu, average increment=%zu, after unload=%zu\n",
+                     after_1_env, mem_with_20, (mem_with_20 - after_1_env) / 20u, mem_after_unload);
         ARK_CHECK((mem_with_20 - after_1_env) / 20u < 80u * 1024u); // Lua state plus lazy bindings.
         ARK_CHECK(mem_after_unload <= after_1_env + 4096u);
     }

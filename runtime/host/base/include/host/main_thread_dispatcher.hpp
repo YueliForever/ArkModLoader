@@ -15,7 +15,7 @@
 #include <utility>
 
 #include "ark/core/hal.hpp"
-#include "ark/core/activation.hpp"
+#include "host/async_request.hpp"
 
 namespace ark::runtime {
 
@@ -66,6 +66,8 @@ public:
 
     private:
         friend class MainThreadDispatcher;
+        friend struct RequestBook;
+        bool managed_ = false;
         explicit CompletionSlot(std::shared_ptr<std::atomic<size_t>> counter)
             : counter_(std::move(counter)) {}
         std::shared_ptr<std::atomic<size_t>> counter_;
@@ -74,6 +76,24 @@ public:
     explicit MainThreadDispatcher(size_t max_queue_size = kDefaultMaxQueueSize,
                                   core::ILogger* logger = nullptr,
                                   UnboundThreadPolicy unbound_policy = UnboundThreadPolicy::Reject);
+
+    ~MainThreadDispatcher();
+
+    // During startup, policy changes must reach the assembling modules before
+    // activation. This does not grant access to native scene objects.
+    bool is_event_thread() const noexcept {
+        return has_main_thread() ? is_main_thread() : std::this_thread::get_id() == assembly_thread_;
+    }
+
+    static constexpr size_t kMaxRequestRecords = 2 * kMaxReservedCompletions;
+    static constexpr size_t kRequestsPerInstance = 32;
+    static constexpr size_t kTasksPerInstance = 256;
+    static constexpr auto kReceiptRetention = std::chrono::seconds(60);
+
+    [[nodiscard]] AsyncRequest accept_request(std::string_view owner_mod_id, std::string_view domain,
+        std::chrono::milliseconds timeout = std::chrono::seconds(60));
+    [[nodiscard]] AsyncRequest find_request(uint64_t id) const;
+    size_t retire_requests(std::string_view domain, std::string_view owner_mod_id = {});
 
     MainThreadDispatcher(const MainThreadDispatcher&) = delete;
     MainThreadDispatcher& operator=(const MainThreadDispatcher&) = delete;
@@ -139,6 +159,9 @@ public:
     [[nodiscard]] MainThreadTaskStats stats() const;
 
 private:
+    friend struct RequestBook;
+    static constexpr ModGenerationId kImplicitGeneration = UINT64_MAX;
+    bool cancel_task(uint64_t task_id, bool managed);
     enum class TaskState { Pending, Running, Cancelled };
     struct PendingTask {
         PendingTask(uint64_t task_id, std::string_view owner, std::function<void()> callback,
@@ -161,6 +184,8 @@ private:
 
     using TaskList = std::list<PendingTask>;
     uint64_t post_task(CompletionSlot slot, std::function<void()> fn, std::string_view owner_mod_id);
+    void sweep_requests(bool shutdown = false);
+    std::shared_ptr<RequestBook> requests_;
     core::ResourceDomain ownership_;
     size_t cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped,
                                const core::OwnerToken& instance = {});
@@ -170,6 +195,7 @@ private:
     core::ILogger* logger_ = nullptr;
     UnboundThreadPolicy unbound_policy_;
     std::atomic<bool> main_thread_known_{false};
+    const std::thread::id assembly_thread_ = std::this_thread::get_id();
     std::thread::id main_thread_id_{};
     mutable std::mutex mutex_;
     TaskList queue_;

@@ -28,6 +28,7 @@
 #include "gameplay_service/live_chart_port.hpp"
 #include "gameplay_service/telemetry_port.hpp"
 #include "host/gameplay_probe.hpp"
+#include "host/main_thread_dispatcher.hpp"
 #include "note_pipeline/note_pipeline_port.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
@@ -63,8 +64,9 @@ public:
     GameplayContext(IUiBridgePort* cocos_bridge = nullptr,
                     ISandboxIsolationPort* isolator = nullptr,
                     core::ILogger* logger = nullptr,
-                    const CapabilitySnapshot* capabilities = nullptr);
-    ~GameplayContext() override = default;
+                    const CapabilitySnapshot* capabilities = nullptr,
+                    MainThreadDispatcher* dispatcher = nullptr);
+    ~GameplayContext() override;
 
     void set_bindings(std::shared_ptr<const bindings::ResolvedBindings> bindings) {
         bindings_.set(std::move(bindings));
@@ -91,6 +93,7 @@ public:
 
     /* Verified read-only state introspection */
     [[nodiscard]] LiveGameplayState read_state() const override;
+    void invalidate_frame_sample() noexcept { sampled_frame_ = 0; }
     [[nodiscard]] int32_t current_time_ms() const override;
     [[nodiscard]] float current_hp() const override;
     [[nodiscard]] ArkGameplayGaugeContext read_gauge_context() const override;
@@ -387,6 +390,7 @@ private:
         uint64_t token;
         uint64_t target_generation;
         bool confirmed = false;
+        AsyncRequest blank_request;
 
         bool matches(const GameplayChartIdentity& chart) const {
             return !chart.song_id.empty() && chart.song_id == options.song_id && chart.difficulty == options.difficulty;
@@ -394,6 +398,11 @@ private:
     };
     uint64_t next_launch_token_ = 1;
     std::optional<PendingSandbox> pending_sandbox_;
+    bool on_scene_thread() const noexcept {
+        return dispatcher_->has_main_thread() ? dispatcher_->is_main_thread() : is_gameplay_thread();
+    }
+    std::unique_ptr<MainThreadDispatcher> local_dispatcher_;
+    MainThreadDispatcher* dispatcher_;
     struct PushedBlankSandbox {
         void* game_scene;
         void* loading_scene;
@@ -404,6 +413,9 @@ private:
     SandboxLauncherFn sandbox_launcher_;
 
     /* live chart edit & decoupled speed state */
+    // Owned by the scene thread. SDK observers of this frame share one sample.
+    mutable uint64_t sampled_frame_ = 0;
+    mutable LiveGameplayState frame_state_{};
     uint64_t scene_generation_ = 0;
     uint64_t chart_revision_ = 0;
     bool chart_edit_active_ = false;

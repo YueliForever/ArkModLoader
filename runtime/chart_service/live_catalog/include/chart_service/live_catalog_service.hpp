@@ -168,7 +168,13 @@ struct BatchCatalogResult {
     std::vector<std::string> succeeded_ids;
     std::vector<std::pair<std::string, std::string>> failed;
     uint32_t index_swaps = 0;
+    // Nonzero when the metadata is published but native materialization is pending.
+    uint64_t request_id = 0;
 };
+
+namespace live_catalog_detail {
+struct Materialization;
+}
 
 struct LiveCatalogStatus {
     bool hooks_installed = false;
@@ -473,7 +479,9 @@ private:
     [[nodiscard]] bool is_pack_hidden_locked(std::string_view pack_id) const;
     bool hot_register_song_gl(const LiveSongSpec& spec, std::string* out_error);
     bool hot_update_song_gl(const LiveSongUpdateSpec& patch, std::string* out_error);
-    BatchCatalogResult hot_register_songs_gl(const std::vector<LiveSongSpec>& specs);
+    BatchCatalogResult hot_register_songs_gl(const std::vector<LiveSongSpec>& specs, bool restoring = false);
+    void discard_pending(const std::function<bool(const LiveSongSpec&)>& predicate, std::string_view reason);
+    void unpublish_pending(std::string_view id);
     bool hot_unregister_song_gl(std::string_view song_id, std::string* out_error);
     BatchCatalogResult hot_unregister_songs_gl(const std::vector<std::string>& song_ids);
     struct StagedTransaction;
@@ -586,7 +594,12 @@ private:
     uint64_t revision_ = 0;
     std::deque<UndoRecord> undo_history_;
     void* last_native_catalogue_ = nullptr;
-    std::deque<LiveSongSpec> restore_queue_;
+    struct PendingSong {
+        LiveSongSpec spec;
+        // Rebuilding an already applied database is host maintenance.
+        std::shared_ptr<live_catalog_detail::Materialization> batch;
+    };
+    std::deque<PendingSong> restore_queue_;
     size_t stable_catalogue_count_ = 0;
     std::atomic<size_t> stable_catalogue_frames_{0};
     bool startup_collision_checked_ = false;

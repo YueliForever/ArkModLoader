@@ -80,7 +80,8 @@ void GameplayCAbiBridge::init_tables() {
         }
         if (!self->cfg_.gameplay || !self->cfg_.gameplay->is_active()) return false;
         const auto st = self->cfg_.gameplay->read_state();
-        out->active = st.active ? 1 : 0;
+        if (!st.active) return false;
+        out->active = 1;
         out->paused = st.paused ? 1 : 0;
         out->finished = st.finished ? 1 : 0;
         out->_pad0 = 0;

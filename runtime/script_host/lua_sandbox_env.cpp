@@ -21,23 +21,17 @@ extern "C" {
 
 namespace ark::runtime {
 
-namespace {
-
-struct GatedFnMarker {
-    const LuaFunctionSpec* spec = nullptr;
-    const char* full_name = nullptr;
-};
-
-int lua_capability_gate_trampoline(lua_State* L) {
+int LuaSandboxEnv::lua_capability_gate_trampoline(lua_State* L) {
     const auto* id = lua_bind::get_mod_identity(L, 1);
-    const auto* spec = static_cast<const LuaFunctionSpec*>(lua_touserdata(L, lua_upvalueindex(2)));
-    const char* full_name = static_cast<const char*>(lua_touserdata(L, lua_upvalueindex(3)));
+    const auto* marker = static_cast<const OwnedFunctionSpec* const*>(lua_touserdata(L, lua_upvalueindex(2)));
+    const auto* entry = marker ? *marker : nullptr;
+    const auto* spec = entry ? &entry->spec : nullptr;
     if (!id || !id->host || !spec || !spec->fn) {
         lua_pushnil(L);
         lua_pushliteral(L, "LuaScriptHost unavailable");
         return 2;
     }
-    const char* api_label = (full_name && full_name[0]) ? full_name : (spec->name ? spec->name : "api");
+    const char* api_label = entry->full_name.c_str();
     if (spec->auto_gate_capability &&
         spec->required_capability != ARK_CAP_NONE &&
         !id->host->has_capability(id->mod_id, spec->required_capability)) {
@@ -59,6 +53,8 @@ int lua_capability_gate_trampoline(lua_State* L) {
     }
     return spec->fn(L);
 }
+
+namespace {
 
 int lua_readonly_newindex(lua_State* L) {
     return luaL_error(L, "attempt to modify read-only Ark API table");
@@ -176,7 +172,10 @@ int lua_sandbox_require_impl(lua_State* L) {
     const auto* id = lua_bind::get_mod_identity(L, 1);
     const int env_upval = lua_upvalueindex(2);
     const int loaded_upval = lua_upvalueindex(3);
-    const int loading_upval = lua_upvalueindex(4);
+    if (lua_isnil(L, loaded_upval)) {
+        lua_newtable(L);
+        lua_replace(L, loaded_upval);
+    }
 
     auto fail = [L](const std::string& msg) -> int {
         lua_pushlstring(L, msg.data(), msg.size());
@@ -192,21 +191,15 @@ int lua_sandbox_require_impl(lua_State* L) {
         return fail("require('" + std::string(raw_name) + "'): invalid or unsafe module path");
     }
 
-    /* Fast path: already loaded in this mod's private module cache */
+    // The private cache itself marks an in-progress load. No module can
+    // return this table. False is a valid, cached module result.
     lua_pushlstring(L, rel.data(), rel.size());
     lua_rawget(L, loaded_upval);
-    if (!lua_isnil(L, -1)) {
-        return 1;
-    }
-    lua_pop(L, 1);
-
-    /* Cycle detection */
-    lua_pushlstring(L, rel.data(), rel.size());
-    lua_rawget(L, loading_upval);
-    if (lua_toboolean(L, -1) != 0) {
+    if (lua_rawequal(L, -1, loaded_upval)) {
         lua_pop(L, 1);
         return fail("require('" + std::string(raw_name) + "'): circular module dependency detected");
     }
+    if (!lua_isnil(L, -1)) return 1;
     lua_pop(L, 1);
 
     /* Embedded read-only standard library namespace (`ark_stdlib` / `ark_stdlib.*`).
@@ -217,14 +210,14 @@ int lua_sandbox_require_impl(lua_State* L) {
             return fail("require('" + std::string(raw_name) + "'): unknown ark_stdlib module");
         }
         lua_pushlstring(L, rel.data(), rel.size());
-        lua_pushboolean(L, 1);
-        lua_rawset(L, loading_upval);
+        lua_pushvalue(L, loaded_upval);
+        lua_rawset(L, loaded_upval);
 
         const std::string chunk_name = "@" + rel + ".lua";
         if (luaL_loadbufferx(L, mod->source, mod->size, chunk_name.c_str(), "t") != LUA_OK) {
             lua_pushlstring(L, rel.data(), rel.size());
             lua_pushnil(L);
-            lua_rawset(L, loading_upval);
+            lua_rawset(L, loaded_upval);
             return -1;
         }
         lua_pushvalue(L, env_upval);
@@ -234,12 +227,12 @@ int lua_sandbox_require_impl(lua_State* L) {
         if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
             lua_pushlstring(L, rel.data(), rel.size());
             lua_pushnil(L);
-            lua_rawset(L, loading_upval);
+            lua_rawset(L, loaded_upval);
             return -1;
         }
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
-        lua_rawset(L, loading_upval);
+        lua_rawset(L, loaded_upval);
 
         if (lua_isnil(L, -1)) {
             lua_pop(L, 1);
@@ -306,17 +299,16 @@ int lua_sandbox_require_impl(lua_State* L) {
         }
     }
 
-    /* Mark loading = true */
     lua_pushlstring(L, rel.data(), rel.size());
-    lua_pushboolean(L, 1);
-    lua_rawset(L, loading_upval);
+    lua_pushvalue(L, loaded_upval);
+    lua_rawset(L, loaded_upval);
 
     const std::string chunk_name = "@" + id->mod_id + "/" + rel + ".lua";
     /* Strictly text-only ("t") — blocks precompiled Lua bytecode inside sandbox! */
     if (luaL_loadbufferx(L, code.data(), code.size(), chunk_name.c_str(), "t") != LUA_OK) {
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
-        lua_rawset(L, loading_upval);
+        lua_rawset(L, loaded_upval);
         return -1;
     }
 
@@ -328,14 +320,14 @@ int lua_sandbox_require_impl(lua_State* L) {
     if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
         lua_pushlstring(L, rel.data(), rel.size());
         lua_pushnil(L);
-        lua_rawset(L, loading_upval);
+        lua_rawset(L, loaded_upval);
         return -1;
     }
 
     /* Clear loading guard */
     lua_pushlstring(L, rel.data(), rel.size());
     lua_pushnil(L);
-    lua_rawset(L, loading_upval);
+    lua_rawset(L, loaded_upval);
 
     if (lua_isnil(L, -1)) {
         lua_pop(L, 1);
@@ -395,13 +387,10 @@ void push_bound_template_value(lua_State* L, int val_idx, int identity_ud_idx, i
         lua_pushvalue(L, id_ud);
         lua_pushvalue(L, val); // The closure keeps the marker alive until GC.
         lua_pushcclosure(L, NativeLuaBridgeAdapter::lua_native_bridge_trampoline, 2);
-    } else if (auto* marker = static_cast<GatedFnMarker*>(
-                   luaL_testudata(L, val, LuaSandboxEnv::kGatedFnMarkerMetaName));
-               marker && marker->spec) {
+    } else if (luaL_testudata(L, val, LuaSandboxEnv::kGatedFnMarkerMetaName)) {
         lua_pushvalue(L, id_ud);
-        lua_pushlightuserdata(L, const_cast<LuaFunctionSpec*>(marker->spec));
-        lua_pushlightuserdata(L, const_cast<char*>(marker->full_name));
-        lua_pushcclosure(L, lua_capability_gate_trampoline, 3);
+        lua_pushvalue(L, val);
+        lua_pushcclosure(L, LuaSandboxEnv::lua_capability_gate_trampoline, 2);
     } else if (lua_iscfunction(L, val)) {
         lua_bind::push_mod_cfunction(L, lua_tocfunction(L, val), id_ud);
     } else if (lua_istable(L, val)) {
@@ -606,10 +595,11 @@ void LuaSandboxEnv::apply_namespace_to_template_locked(lua_State* L, const Owned
             (entry->spec.auto_gate_capability && entry->spec.required_capability != ARK_CAP_NONE) ||
             entry->spec.stability != LuaApiStability::Stable;
         if (needs_gate) {
-            auto* marker = static_cast<GatedFnMarker*>(
-                lua_newuserdatauv(L, sizeof(GatedFnMarker), 0));
-            marker->spec = &entry->spec;
-            marker->full_name = entry->full_name.c_str();
+            // The host's append-only deque keeps the complete definition stable across
+            // namespace replacement. Each VM and bound closure can share a single reference.
+            auto* marker = static_cast<const OwnedFunctionSpec**>(
+                lua_newuserdatauv(L, sizeof(const OwnedFunctionSpec*), 0));
+            *marker = entry;
             luaL_setmetatable(L, kGatedFnMarkerMetaName);
         } else {
             lua_pushcfunction(L, entry->spec.fn);
@@ -673,9 +663,8 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
     /* Strictly confined, text-only, per-mod sandboxed `require(modname)` */
     lua_pushvalue(L, identity_ud_idx);
     lua_pushvalue(L, env_idx);
-    lua_newtable(L); /* per-mod loaded module cache */
-    lua_newtable(L); /* per-mod active loading guard for cycle detection */
-    lua_pushcclosure(L, lua_sandbox_require, 4);
+    lua_pushnil(L); // Private cache allocated on first require.
+    lua_pushcclosure(L, lua_sandbox_require, 3);
     lua_setfield(L, env_idx, "require");
 
     int ark_cache_ref = LUA_NOREF;

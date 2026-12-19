@@ -17,6 +17,27 @@ namespace live_catalog_detail {
 
 inline constexpr size_t kMaxSessionSongs = 16384;
 
+// GL-only aggregation. A single import can span multiple frame budgets or
+// lose members to a collision or removal before the native index is ready.
+struct Materialization {
+    Materialization(MainThreadDispatcher& dispatcher, std::string_view owner, std::string_view domain)
+        : request(dispatcher.accept_request(owner, domain, std::chrono::minutes(10))) {}
+
+    AsyncRequest request;
+    size_t remaining = 0;
+    BatchCatalogResult applied;
+
+    void resolve(std::string_view id, std::string_view error = {}) {
+        if (!remaining || request.terminal()) return;
+        if (error.empty()) applied.succeeded_ids.emplace_back(id);
+        else applied.failed.emplace_back(id, error);
+        if (--remaining) return;
+        auto reason = applied.failed.empty() ? std::string{} : applied.failed.front().second;
+        const auto phase = reason.empty() ? RequestPhase::Succeeded : RequestPhase::Failed;
+        request.finish(phase, std::move(reason), std::move(applied));
+    }
+};
+
 // Parser input is thread-local. Restore the outer document on nested calls
 // and exceptions so the loader never keeps a pointer to a dead string.
 class ScopedListOverride {

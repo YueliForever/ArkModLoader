@@ -661,6 +661,7 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
                                       const ArkReplaySeekState* state,
                                       std::span<const ArkReplayJudgeEvent> boundary_events,
                                       bool restore_scene_controls) {
+    if (!on_scene_thread()) return false;
     if (replay_seek != (isolator_ && isolator_->is_playfield_controlled())) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked seek_to_ms(): requires ARK_SANDBOX_OFFLINE");
@@ -731,6 +732,7 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
         timeline.set_paused_time_base(preroll ? target_ms : start_chart_ms);
     }
     if (rewinding) audio_->clear_gameplay_hit_sfx_history();
+    invalidate_frame_sample();
     if (timing_) timing_->note_timeline_seeked(target_ms);
 
     if (notes) {
@@ -863,6 +865,7 @@ int32_t GameplayContext::compute_segment_lead_start_ms(int32_t start_ms,
 }
 
 bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions opts) {
+    if (!on_scene_thread()) return false;
     // Check before changing either cutoff, even when the caller already queried.
     const auto eligibility = get_eligibility();
     if (!eligibility.practice.allows()) return false;
@@ -1157,6 +1160,7 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
         if (gm) gm.set_is_paused(true);
     }
     if (!was_frozen && gm) gm.set_is_paused(keep_paused);
+    invalidate_frame_sample();
     const auto timeline = gm.timeline();
     const bool pause_audio = was_frozen || keep_paused || (timeline && !timeline.audio_started());
     if (audio_) (void)audio_->set_bgm_paused(pause_audio, 0);
@@ -1174,6 +1178,7 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
 }
 
 bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
+    if (!on_scene_thread()) return false;
     if (frozen && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_time_frozen(): requires ARK_SANDBOX_OFFLINE");
@@ -1206,6 +1211,7 @@ bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
     } else if (!was_frozen || !was_paused) {
         resume_after_freeze_ = !was_paused;
     }
+    invalidate_frame_sample();
     time_frozen_.store(frozen, std::memory_order_release);
     if (frozen && !was_frozen && isolator_) {
         isolator_->mark_session_modified("time_freeze");
@@ -1214,6 +1220,7 @@ bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
 }
 
 bool GameplayContext::set_finish_suppressed(bool suppressed) {
+    if (!on_scene_thread()) return false;
     if (suppressed && isolator_ && isolator_->is_playfield_controlled()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_finish_suppressed(): requires ARK_SANDBOX_OFFLINE");
@@ -1351,6 +1358,7 @@ void GameplayContext::remove_blank_sandbox_exit_ui(void* /*scene*/, bool restore
 }
 
 bool GameplayContext::exit_sandbox() {
+    if (!on_scene_thread()) return false;
     void* scene = nullptr;
     void* origin = nullptr;
     decltype(native_director_get_) director_get = nullptr;
@@ -1393,6 +1401,7 @@ bool GameplayContext::exit_sandbox() {
 }
 
 bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
+    if (!on_scene_thread()) return false;
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_blank_sandbox_mode(): requires ARK_SANDBOX_OFFLINE");
         return false;
@@ -1423,6 +1432,7 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
             gm.set_is_paused(freeze);
             timeline.set_clock_frozen(freeze ? 1 : 0);
         }
+        invalidate_frame_sample();
     };
 
     if (enabled) {
@@ -1489,6 +1499,7 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
                                                int32_t difficulty,
                                                std::string* out_error,
                                                bool blank) {
+    if (!on_scene_thread()) return false;
     if (!song_ptr) {
         if (out_error) *out_error = "Carrier Song* could not be resolved";
         return false;
@@ -1607,6 +1618,10 @@ bool GameplayContext::apply_sandbox_options_on_active_scene(const SandboxLaunchO
 }
 
 uint64_t GameplayContext::stage_launch_options(SandboxLaunchOptions opts, std::string* out_error) {
+    if (!dispatcher_->is_main_thread() || (timing_ && timing_->restart_pending())) {
+        if (out_error) *out_error = "Launch requires Main/GL thread and no pending restart";
+        return 0;
+    }
     std::lock_guard lock(mutex_);
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE) {
         if (out_error) *out_error = "Offline launch overrides (aff_override/scroll_speed/side/meta) require ARK_SANDBOX_OFFLINE";
@@ -1617,11 +1632,12 @@ uint64_t GameplayContext::stage_launch_options(SandboxLaunchOptions opts, std::s
         return 0;
     }
     const auto token = next_launch_token_++;
-    pending_sandbox_ = PendingSandbox{std::move(opts), token, scene_generation_ + 1};
+    pending_sandbox_ = PendingSandbox{std::move(opts), token, scene_generation_ + 1, false, {}};
     return token;
 }
 
 bool GameplayContext::matches_launch_reservation(uint64_t token, uint64_t generation) const {
+    if (!dispatcher_->is_main_thread() || (timing_ && timing_->restart_pending())) return false;
     std::lock_guard lock(mutex_);
     if (pending_sandbox_ && pending_sandbox_->target_generation == generation) {
         return pending_sandbox_->token == token;
@@ -1635,7 +1651,12 @@ bool GameplayContext::matches_launch_reservation(uint64_t token, uint64_t genera
 }
 
 void GameplayContext::cancel_launch_options_locked(uint64_t token) {
-    if (pending_sandbox_ && pending_sandbox_->token == token) pending_sandbox_.reset();
+    if (pending_sandbox_ && pending_sandbox_->token == token) {
+        if (const auto& blank = pending_sandbox_->blank_request) {
+            blank.finish(RequestPhase::Unconfirmed, "carrier_interrupted");
+        }
+        pending_sandbox_.reset();
+    }
 }
 
 void GameplayContext::cancel_launch_options(uint64_t token) {
@@ -1653,6 +1674,10 @@ bool GameplayContext::confirm_launch_options(uint64_t token, uint64_t generation
 }
 
 bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_error) {
+    if (!dispatcher_->is_main_thread()) {
+        if (out_error) *out_error = "Sandbox requires Main/GL thread";
+        return false;
+    }
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (out_error) *out_error = "spawn_sandbox requires ARK_SANDBOX_OFFLINE";
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked spawn_sandbox(): requires ARK_SANDBOX_OFFLINE");
@@ -1684,9 +1709,29 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
     // A non-blank launch goes through SongSelect gates and reserves its
     // final, field-adjusted options there. Only blank launches are local.
     if (!opts.blank) return launcher(opts, out_error);
+    const auto request = dispatcher_->accept_request({}, "blank_sandbox");
+    if (!request) {
+        if (out_error) *out_error = "Sandbox request unavailable";
+        return false;
+    }
     const auto token = stage_launch_options(opts, out_error);
-    if (!token) return false;
-    if (!launcher(opts, out_error)) {
+    if (!token || !request.commit()) {
+        request.finish(RequestPhase::Failed, "reservation_refused");
+        if (token) cancel_launch_options(token);
+        return false;
+    }
+    // Keep ownership local until the launcher returns. A synchronous
+    // refusal outranks a nested change of sandbox mode or scene.
+    bool accepted = false;
+    try {
+        accepted = launcher(opts, out_error);
+    } catch (...) {
+        request.finish(RequestPhase::Unconfirmed, "carrier_interrupted");
+        cancel_launch_options(token);
+        throw;
+    }
+    if (!accepted) {
+        request.finish(RequestPhase::Failed, "carrier_refused");
         cancel_launch_options(token);
         return false;
     }
@@ -1694,8 +1739,12 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
     // still checks the target scene and chart before consuming the reservation.
     {
         std::lock_guard lock(mutex_);
-        if (!pending_sandbox_ || pending_sandbox_->token != token) return true;
-        pending_sandbox_->confirmed = true;
+        if (!pending_sandbox_ || pending_sandbox_->token != token || !request.await_confirmation()) {
+            request.finish(RequestPhase::Unconfirmed, "carrier_interrupted");
+            cancel_launch_options_locked(token);
+            return true;
+        }
+        pending_sandbox_->blank_request = request;
     }
     // If launcher synchronously attached the scene (e.g. in host tests), apply immediately if layers exist.
     (void)tick_pending_sandbox();
@@ -1703,6 +1752,7 @@ bool GameplayContext::spawn_sandbox(SandboxLaunchOptions opts, std::string* out_
 }
 
 bool GameplayContext::tick_pending_sandbox() {
+    if (!dispatcher_->is_main_thread()) return false;
     std::optional<PendingSandbox> ready;
     std::optional<PushedBlankSandbox> launch;
     decltype(native_director_get_) director_get = nullptr;
@@ -1710,9 +1760,13 @@ bool GameplayContext::tick_pending_sandbox() {
     {
         std::lock_guard lock(mutex_);
         scene = active_scene_;
+        if (pending_sandbox_ && pending_sandbox_->blank_request && pending_sandbox_->blank_request.terminal()) {
+            cancel_launch_options_locked(pending_sandbox_->token);
+            return false;
+        }
         if (scene && pending_sandbox_ && pending_sandbox_->target_generation == scene_generation_) {
             const auto& pending = *pending_sandbox_;
-            if (!pending.confirmed) return false;
+            if (!pending.confirmed && !pending.blank_request) return false;
             const auto model = bindings::GameSceneView(scene, bindings_.get()).game_model();
             if (!model || (pending.options.blank && !model.timeline())) return false;
             // A pushed blank sandbox also has the exact native scene identity.
@@ -1722,7 +1776,7 @@ bool GameplayContext::tick_pending_sandbox() {
                 const auto chart = resolve_chart_identity_locked();
                 if (chart.song_id.empty() || chart.difficulty < 0) return false;
                 if (!pending.matches(chart)) {
-                    pending_sandbox_.reset();
+                    cancel_launch_options_locked(pending.token);
                     return false;
                 }
             }
@@ -1755,6 +1809,13 @@ bool GameplayContext::tick_pending_sandbox() {
         return false;
     }
     const bool applied = apply_sandbox_options_on_active_scene(ready->options, ready->target_generation);
+    if (const auto& request = ready->blank_request) {
+        if (applied && scene_generation() == ready->target_generation && active_scene() == scene) {
+            request.finish(RequestPhase::Succeeded, {}, ready->target_generation);
+        } else {
+            request.finish(RequestPhase::Unconfirmed, "carrier_not_applied");
+        }
+    }
     if (!applied && logger_) {
         logger_->log(ARK_LOG_WARN, "GameplayContext", "Sandbox launch rejected by active GameScene");
     }

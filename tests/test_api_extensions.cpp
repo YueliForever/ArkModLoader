@@ -560,8 +560,11 @@ void test_platform_image_processing_toast_and_key_guard() {
         cover_res = r;
         cover_called = true;
     });
-    ARK_CHECK(r1 != 0u);
-    bridge.drain_on_main_thread();
+    ARK_CHECK(r1 != 0u && !cover_called);
+    for (int i = 0; i < 1000 && !cover_called; ++i) {
+        bridge.drain_on_main_thread();
+        if (!cover_called) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
     ARK_CHECK(cover_called && cover_res.ok && cover_res.width == 128 && cover_res.height == 160 && cover_res.bytes > 0u);
     ARK_CHECK(has_png_signature_and_dimensions(placeholder_path, 128, 160));
 
@@ -610,20 +613,24 @@ void test_platform_image_processing_toast_and_key_guard() {
     ARK_CHECK(PlatformBridgeService::dispatch_native_key_event(back));
     ARK_CHECK(key_cb_calls == 1);
 
-    auto window_key = [&] { return PlatformBridgeService::dispatch_native_key_event(back); };
-    auto forwarded = std::async(std::launch::async, window_key);
-    while (forwarded.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        dispatcher.drain();
-        std::this_thread::yield();
-    }
-    ARK_CHECK(forwarded.get() && key_cb_calls == 2);
+    // The UI thread can return before GL runs. A key that yielded to the
+    // original window callback must not also invoke a script later.
+    bool consumed = false;
+    bool claimable = true;
+    auto window_key = [&] {
+        return PlatformBridgeService::post_native_key_event(back, [&] { return claimable; },
+            [&](bool result) { consumed = result; });
+    };
+    ARK_CHECK(std::async(std::launch::async, window_key).get());
+    ARK_CHECK(!consumed && key_cb_calls == 1);
+    ARK_CHECK(dispatcher.drain() == 1 && consumed && key_cb_calls == 2);
     ARK_CHECK(dispatcher.post([] {}) != 0);
     ARK_CHECK(!std::async(std::launch::async, window_key).get());
     ARK_CHECK(dispatcher.drain() == 1 && key_cb_calls == 2);
-    auto expired = std::async(std::launch::async, window_key);
-    ARK_CHECK(!expired.get());
-    dispatcher.drain();
-    ARK_CHECK(key_cb_calls == 2);
+    consumed = false;
+    ARK_CHECK(std::async(std::launch::async, window_key).get());
+    claimable = false;
+    ARK_CHECK(dispatcher.drain() == 1 && !consumed && key_cb_calls == 2);
 
     std::error_code ec;
     fs::remove_all(tmp, ec);
@@ -867,6 +874,39 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
     ARK_CHECK(dispatcher.drain() == 1 && dispatcher.pending_count() == 0);
     ARK_CHECK(done2 && r2.ok && r2.cache_hit && r2.bins.size() == 32u);
 
+    // A cached result competes with cancellation like a worker result. A new
+    // activation may reuse the audio data but must never receive the old callback.
+    {
+        ark::core::ModManifest manifest;
+        manifest.id = "wave.test";
+        auto old = ark::core::issue_owner(manifest, ark::core::Backend::Lua,
+                                          dispatcher.begin_mod_generation(manifest.id));
+        int calls = 0;
+        uint64_t retired = 0;
+        {
+            ark::core::OwnerScope scope(old);
+            auto id = audio.extract_waveform(manifest.id, req, [&](uint64_t id, const WaveformResult& result) {
+                ARK_EXPECT(!result.ok && result.error == "cancelled");
+                ARK_EXPECT(dispatcher.find_request(id).phase() == RequestPhase::Cancelled);
+                ++calls;
+            });
+            ARK_CHECK(dispatcher.find_request(id).cancel() == RequestCancel::Cancelled && calls == 0);
+            ARK_CHECK(dispatcher.drain() == 1 && calls == 1);
+            retired = audio.extract_waveform(manifest.id, req, [&](auto, const auto&) { ++calls; });
+            ARK_CHECK(retired && dispatcher.pending_count() == 1);
+        }
+        old->revoke();
+        auto next = ark::core::issue_owner(manifest, ark::core::Backend::Lua,
+                                           dispatcher.begin_mod_generation(manifest.id));
+        ark::core::OwnerScope scope(next);
+        ARK_CHECK(!dispatcher.find_request(retired));
+        auto id = audio.extract_waveform(manifest.id, req, [&](uint64_t, const WaveformResult& result) {
+            ARK_EXPECT(result.ok && result.cache_hit && ark::core::current_owner() == next);
+            ++calls;
+        });
+        ARK_CHECK(id && id != retired && dispatcher.drain() == 1 && calls == 2);
+    }
+
     // BGM source override matching (exact difficulty beats wildcard -1)
     audio.set_desired_song_rate(0.5f);
     ARK_CHECK(audio.set_bgm_source_override("mod.prac", "testify", -1, 0.5f, "/cache/testify_base_050.ogg"));
@@ -980,8 +1020,11 @@ void test_platform_late_results_after_rebind() {
     dispatcher.begin_mod_generation("demo");
     const auto previous = request(second);
     ARK_CHECK(previous != 0 && previous != stale);
+    auto previous_ticket = dispatcher.find_request(previous);
+    ARK_CHECK(previous_ticket && previous_ticket.phase() == RequestPhase::AwaitingConfirmation);
     dispatcher.end_mod_generation("demo");
     second.unregister_mod("demo");
+    ARK_CHECK(previous_ticket.released() && second.status().pending_requests == 0);
     dispatcher.begin_mod_generation("demo");
     const auto current = request(second);
     ARK_CHECK(current != 0);
@@ -990,10 +1033,12 @@ void test_platform_late_results_after_rebind() {
         ARK_CHECK(target);
         target->post_dialog_result(stale, true, "old service");
         target->post_dialog_result(previous, true, "old mod");
+        target->post_dialog_result(previous, false, "duplicate");
         target->post_dialog_result(current, true, "current");
     }
     dispatcher.drain();
     ARK_CHECK(delivered == std::vector<std::string>{"current"});
+    ARK_CHECK(previous_ticket.phase() == RequestPhase::Succeeded && !previous_ticket.receipt());
     ARK_CHECK(second.status().pending_requests == 0);
     fs::remove_all(tmp);
 }
@@ -1132,7 +1177,9 @@ void test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore() {
 
     // Tick past poll_interval_ms (100ms) -> delivers exactly ONE coalesced batch event
     bridge.tick_store_watches(0.15f);
-    dispatcher.drain();
+    for (int i = 0; i < 1000 && !dispatcher.pending_count(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    ARK_CHECK(dispatcher.drain() == 1);
 
     ARK_CHECK(lua.execute_script("mod.a", 0, R"LUA(
         assert(#watch_events == 1, "expected 1 coalesced watch batch, got " .. tostring(#watch_events))
@@ -1462,6 +1509,45 @@ void test_platform_copy_import_file_store_patch_and_data_dir_helpers() {
     fs::remove_all(tmp, rm_ec);
 }
 
+// A worker can only deliver after the Lua entry point returns to the host.
+// Simulate that boundary without charging disk latency to the Lua frame budget.
+static bool drain_studio_imports(ark::runtime::PlatformBridgeService& bridge) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (bridge.status().pending_requests != 0) {
+        bridge.drain_on_main_thread();
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+static bool run_studio_import_script(TestLuaHost& lua, ark::runtime::PlatformBridgeService& bridge,
+                                     const std::string& script, std::string& error) {
+    constexpr auto mod = "ark.chart_studio";
+    if (!lua.execute_script(mod, 0,
+            "_G.__import_case = coroutine.create(function()\n"
+            "local function pump_frames(queue, frames)\n"
+            "    for _ = 1, frames do\n"
+            "        if queue:pending() == 0 then break end\n"
+            "        queue:step(4)\n"
+            "        coroutine.yield()\n"
+            "    end\n"
+            "end\n" + script + "\nend)", &error)) return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (!lua.execute_script(mod, 0, "assert(coroutine.resume(_G.__import_case))", &error)) return false;
+        const auto status = lua.eval_repl(mod, "coroutine.status(_G.__import_case)");
+        if (!status.ok) {
+            error = status.error;
+            return false;
+        }
+        if (status.result == "dead") return lua.execute_script(mod, 0, "_G.__import_case = nil", &error);
+        if (!drain_studio_imports(bridge)) break;
+    }
+    error = "Chart Studio import did not complete before the test deadline";
+    return false;
+}
+
 void test_chart_studio_mod_end_to_end() {
     using namespace ark::core;
     using namespace ark::runtime;
@@ -1643,7 +1729,7 @@ void test_chart_studio_mod_end_to_end() {
         "-- Nested multi-pack directory scan & plan\n"
         "local done_summary = nil\n"
         "assert(pipeline.import_directory(bundle, {}, function(sum) done_summary = sum end))\n"
-        "for _ = 1, 30 do state.runtime.frame_queue:step(4) end\n"
+        "pump_frames(state.runtime.frame_queue, 30)\n"
         "assert(done_summary ~= nil, 'import_directory did not finish')\n"
         "assert(done_summary.packs_imported == 2, 'expected 2 packs, got ' .. tostring(done_summary.packs_imported))\n"
         "assert(done_summary.songs_imported == 1, 'expected 1 song, got ' .. tostring(done_summary.songs_imported))\n"
@@ -1725,7 +1811,7 @@ void test_chart_studio_mod_end_to_end() {
         "assert(store.delete_song('track_alpha', false))\n"
         "assert(store.delete_pack('pack_nebula', 'cascade'))\n";
 
-    const bool e2e_ok = lua.execute_script("ark.chart_studio", 0, test_script, &err);
+    const bool e2e_ok = run_studio_import_script(lua, bridge, test_script, err);
     if (!err.empty()) std::cerr << "chart_studio e2e err: " << err << '\n';
     ARK_CHECK(e2e_ok);
     ARK_CHECK(err.empty());
@@ -1928,11 +2014,11 @@ void test_chart_studio_webview_frontend_end_to_end() {
         "assert(web_shell.should_use_webview() == true)\n"
         "local done_sum = nil\n"
         "assert(pipeline.import_directory(bundle, {}, function(sum) done_sum = sum end))\n"
-        "for _ = 1, 20 do state.runtime.frame_queue:step(4) end\n"
+        "pump_frames(state.runtime.frame_queue, 20)\n"
         "assert(done_sum and done_sum.packs_imported == 1 and done_sum.songs_imported == 1)\n"
         "assert(shell.mount(ss_root, 'custom_scene'))\n"
         "assert(web_shell.is_open() == true)\n";
-    ARK_CHECK(lua.execute_script("ark.chart_studio", 0, setup_script, &err));
+    ARK_CHECK(run_studio_import_script(lua, bridge, setup_script, err));
     if (!err.empty()) std::cerr << "chart_studio webview setup err: " << err << '\n';
     ARK_CHECK(err.empty());
 
@@ -2356,6 +2442,38 @@ void test_phase1_runtime_vfs_exists_lenient_json_side_and_zip() {
     ARK_CHECK(ok);
     ARK_CHECK(err.empty());
 
+    lua.set_mod_experimental_apis("test.phase1", true);
+    const auto async_out = (stage_root / "async_out").generic_string();
+    const auto target = (stage_root / "copied.txt").generic_string();
+    ARK_CHECK(lua.execute_script("test.phase1", 0,
+        "local zip, dir, dst = [[" + zip_path.generic_string() + "]], [[" + async_out + "]], [[" + target + "]]\n"
+        "local outside = [[" + (tmp / "outside.txt").generic_string() + "]]\n" + R"LUA(
+        local p = ark.platform
+        async_steps = 0
+        local unpack, copy, denied
+        unpack = assert(p.extract_zip_secure_async(zip, dir, 16, function(n, err, id)
+            assert(id == unpack and n == 2 and err == "" and async_steps == 0)
+            async_steps = 1
+            copy = assert(p.copy_import_file_async(dir .. "/a.txt", dst, function(count, msg, rid)
+                assert(rid == copy and count == 1 and msg == "" and async_steps == 1)
+                async_steps = 2
+                denied = assert(p.copy_import_file_async(dst, outside, function(bad, reason, token)
+                    assert(token == denied and bad == nil and #reason > 0 and async_steps == 2)
+                    async_steps = 3
+                end))
+            end))
+        end))
+        assert(unpack > 0 and async_steps == 0)
+    )LUA", &err));
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (bridge.status().pending_requests && std::chrono::steady_clock::now() < limit) {
+        dispatcher.drain();
+        std::this_thread::yield();
+    }
+    ARK_CHECK(!bridge.status().pending_requests && !fs::exists(tmp / "outside.txt"));
+    ARK_CHECK(lua.execute_script("test.phase1", 0, "assert(async_steps == 3)", &err));
+    ARK_CHECK(PlatformBridgeService::sha256_file(target) == PlatformBridgeService::sha256_file((zip_src / "a.txt").generic_string()));
+
     std::error_code ec;
     fs::remove_all(tmp, ec);
 }
@@ -2538,9 +2656,7 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
         "local state = require('core.state')\n"
         "local store = require('catalog.store')\n"
         "local pipeline = require('importer.pipeline')\n"
-        "local function pump()\n"
-        "  for _ = 1, 80 do state.runtime.frame_queue:step(4) end\n"
-        "end\n"
+        "local function pump() pump_frames(state.runtime.frame_queue, 80) end\n"
         "-- 1. Prepare & inspect Bundle 1 (aggregated broken songlist + BG detection + dl_ + deleted + unknown files)\n"
         "local prev1, perr1 = nil, nil\n"
         "assert(pipeline.prepare_plan_from_directory(b1, { source_label = 'b1' }, function(p, e) prev1 = p; perr1 = e end))\n"
@@ -2646,7 +2762,7 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
         "assert(#state.data.incomplete_queue == 0 and state.data.songs.partial_song ~= nil)\n"
         "assert(pipeline.clear_incomplete_queue() == 0)\n";
 
-    const bool ok = lua.execute_script("ark.chart_studio", 0, script, &err);
+    const bool ok = run_studio_import_script(lua, bridge, script, err);
     if (!err.empty()) std::cerr << "chart_studio phase1 err: " << err << '\n';
     ARK_CHECK(ok);
     ARK_CHECK(err.empty());
@@ -2890,12 +3006,17 @@ void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
     // 2. Concurrent 12-song import (via frame_queue) + simultaneous get_snapshot refresh (via web.jobs)
     ARK_CHECK(lua.execute_script("ark.chart_studio", 0,
         "local pipeline = require('importer.pipeline')\n"
-        "assert(pipeline.import_directory([[" + bundle_root.generic_string() + "]], {}))\n",
+        "assert(pipeline.import_directory([[" + bundle_root.generic_string() + "]], {},\n"
+        "  function(summary) _G.__stress_imported = summary.songs_imported end))\n",
         &err));
     ARK_CHECK(err.empty());
     rec.evals.clear();
     wv_svc.post_js_message(h, R"({"type":"invoke","id":102,"method":"get_snapshot","payload":{"refresh":true}})");
-    pump_real_frames(220);
+    for (int frame = 0; frame < 220; ++frame) {
+        pump_real_frames(1);
+        ARK_CHECK(drain_studio_imports(bridge));
+    }
+    ARK_CHECK(lua.execute_script("ark.chart_studio", 0, "assert(_G.__stress_imported == 12)", &err));
     if (!mod_errors.empty()) std::cerr << "watchdog stress mod_errors[2]: " << mod_errors[0] << '\n';
     ARK_CHECK(mod_errors.empty());
     ARK_CHECK(has_reply_ok(102, "vanilla_song_0"));
@@ -3336,6 +3457,8 @@ void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
                 local orig_zip = real_ark.platform and real_ark.platform.extract_zip_secure
                 local plat_proxy = setmetatable({}, {
                     __index = function(_, k)
+                        if k == "extract_zip_secure_async" or k == "copy_import_file_async" or
+                            k == "store_commit_async" then return nil end
                         if k == "extract_zip_secure" and orig_zip then
                             return function(src, dst) return orig_zip(src, dst) end
                         end
@@ -3452,6 +3575,59 @@ void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
         ARK_CHECK(ok3 && err.empty());
         // Native VFS MUST NOT have the misnamed GIF mounted!
         ARK_CHECK(!vfs.resolve("songs/pack/1080_select_pk_gif.png").has_value());
+
+        // More than 32 batches must wait for native readiness without blocking
+        // unrelated frame jobs. Only readiness is simulated, registration uses the real service.
+        auto restore_step = [&](std::string_view code) {
+            const bool ok = lua.execute_script("ark.chart_studio", 0, code, &err);
+            if (!err.empty()) std::cerr << "startup restore: " << err << '\n';
+            ARK_CHECK(ok && err.empty());
+        };
+        restore_step(simulate_320_host ? "restore = { hooked = false }" : "restore = { hooked = true }");
+        restore_step(R"LUA(
+            local t, real, state = restore, ark, require('core.state')
+            t.batches, t.seen, t.done, t.largest = 0, {}, 0, 0
+            local catalog = setmetatable({}, { __index = real.catalog })
+            function catalog.live_status()
+                return { hooks_installed = t.hooked, catalogue_ready = t.ready == true }
+            end
+            function catalog.hot_register_songs(rows)
+                t.batches, t.largest = t.batches + 1, math.max(t.largest, #rows)
+                for _, row in ipairs(rows) do t.seen[row.song_id] = (t.seen[row.song_id] or 0) + 1 end
+                return real.catalog.hot_register_songs(rows)
+            end
+            _G.ark = setmetatable({ catalog = catalog }, { __index = real })
+            local n = t.hooked and 259 or 2
+            for i = 1, n do
+                local id = 'restore_' .. i
+                state.data.songs[id] = { id = id, pack_id = 'pk_gif', keep_local_scores = false,
+                    song_json = i == n and '' or '{"difficulties":[{"ratingClass":2,"rating":8}]}' }
+            end
+            require('catalog.store').enqueue_startup_restore(function(_, accepted, total)
+                t.done, t.accepted, t.total = t.done + 1, accepted, total
+            end)
+            state.runtime.frame_queue:push(function() t.other_job = true end)
+        )LUA");
+        for (int i = 0; i < 40; ++i) lua.dispatch_frame(0.016f);
+        restore_step("assert(restore.other_job)");
+        if (!simulate_320_host) {
+            restore_step(R"LUA(
+                assert(restore.batches == 0 and restore.done == 0)
+                local songs = require('core.state').data.songs
+                songs.restore_1, songs.restore_2, songs.added = nil, { id = 'restore_2' }, { id = 'added' }
+                restore.ready = true
+            )LUA");
+            for (int i = 0; i < 80; ++i) lua.dispatch_frame(0.016f);
+        }
+        restore_step(R"LUA(
+            local t = restore
+            assert(t.done == 1 and t.total == (t.hooked and 259 or 2))
+            assert(t.accepted == (t.hooked and 256 or 1)) -- last record lacks song_json
+            assert(t.batches == (t.hooked and 33 or 1) and t.largest <= 8)
+            if t.hooked then assert(not t.seen.restore_1 and not t.seen.restore_2 and not t.seen.added) end
+            for i = (t.hooked and 3 or 1), t.total do assert(t.seen['restore_' .. i] == 1) end
+        )LUA");
+        ARK_CHECK(live.status().active_custom_songs == (simulate_320_host ? 1u : 256u));
     };
 
     run_scenario(/*simulate_320_host=*/true);

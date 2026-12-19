@@ -271,12 +271,13 @@ local function bootstrap_once()
     extensions.probe_all()
     conflicts.scan()
 
-    store.enqueue_startup_restore(function(n_packs, n_songs)
+    store.enqueue_startup_restore(function(n_packs, accepted, n_songs)
         query.invalidate()
         pipeline.cleanup_stale_work_dirs()
         if n_packs > 0 or n_songs > 0 then
             if ark and ark.log then
-                ark.log(string.format("[ChartStudio] Restored %d packs & %d custom songs", n_packs, n_songs))
+                ark.log(string.format("[ChartStudio] Startup restore inspected %d packs, accepted %d/%d songs",
+                    n_packs, accepted, n_songs))
             end
         end
     end)
@@ -520,6 +521,7 @@ if events and events.on_frame then
     events.on_frame(function(dt)
         -- Advance monotonic ms clock every frame (sandbox strips os.clock!)
         utils.tick_clock(dt)
+        store.pump_startup_restore()
         if state.runtime.current_scene == "" then
             sync_active_scene_if_needed()
         end

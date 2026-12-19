@@ -12,7 +12,7 @@
 #include "webview_service/webview_port.hpp"
 #include "webview_service/webview_service.hpp"
 
-#include <atomic>
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -70,7 +70,6 @@ struct LuaReplyClosureState {
     LuaScriptHost* host = nullptr;
     uint64_t handle = 0;
     uint64_t req_id = 0;
-    std::shared_ptr<std::atomic<bool>> replied;
     core::OwnerToken owner = core::current_owner();
 };
 
@@ -82,11 +81,7 @@ int lua_webview_reply_closure_gc(lua_State* L) {
 
 int lua_webview_reply_closure_call(lua_State* L) {
     auto* st = static_cast<LuaReplyClosureState*>(lua_touserdata(L, lua_upvalueindex(1)));
-    if (!st || !st->host || !st->replied || !core::same_owner(st->owner)) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    if (st->replied->exchange(true, std::memory_order_acq_rel)) {
+    if (!st || !st->host || !core::same_owner(st->owner)) {
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -129,10 +124,9 @@ int lua_webview_reply_closure_call(lua_State* L) {
 void push_reply_closure(lua_State* L,
                         LuaScriptHost* host,
                         uint64_t handle,
-                        uint64_t req_id,
-                        const std::shared_ptr<std::atomic<bool>>& replied) {
+                        uint64_t req_id) {
     void* mem = lua_newuserdatauv(L, sizeof(LuaReplyClosureState), 0);
-    new (mem) LuaReplyClosureState{host, handle, req_id, replied};
+    new (mem) LuaReplyClosureState{host, handle, req_id};
     if (luaL_newmetatable(L, "ark.webview.reply_state")) {
         lua_pushcfunction(L, &lua_webview_reply_closure_gc);
         lua_setfield(L, -2, "__gc");
@@ -254,7 +248,6 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
         auto guard = retain_lua_ref(L, host, lua_gettop(L));
         cbs.on_invoke = [host, guard, owner](uint64_t h, uint64_t req_id, const std::string& method,
                                              const std::string& payload_json) {
-            auto replied = std::make_shared<std::atomic<bool>>(false);
             bool callback_finished = false;
             bool has_sync_result = false;
             bool sync_ok = true;
@@ -269,13 +262,12 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
                     } else {
                         lua_pushnil(st);
                     }
-                    push_reply_closure(st, host, h, req_id, replied);
+                    push_reply_closure(st, host, h, req_id);
                     lua_pushinteger(st, static_cast<lua_Integer>(h));
                     lua_pushinteger(st, static_cast<lua_Integer>(req_id));
                 },
                 [&](lua_State* st) {
                     callback_finished = true;
-                    if (replied->load(std::memory_order_acquire)) return;
                     const int top = lua_gettop(st);
                     if (top < 2) return;
                     const int r1 = top - 1;
@@ -299,7 +291,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
                     }
                 });
 
-            if (has_sync_result && !replied->exchange(true, std::memory_order_acq_rel)) {
+            if (has_sync_result) {
                 if (auto* wv = webview_ports(host).web_view) {
                     std::string err;
                     if (!wv->reply(h, req_id, sync_ok, sync_json, &err) && sync_ok) {
@@ -309,7 +301,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
                         (void)wv->reply(h, req_id, false, err_json);
                     }
                 }
-            } else if (!callback_finished && !replied->exchange(true, std::memory_order_acq_rel)) {
+            } else if (!callback_finished) {
                 if (auto* wv = webview_ports(host).web_view) {
                     (void)wv->reply(h, req_id, false, "\"Lua on_invoke handler failed\"");
                 }

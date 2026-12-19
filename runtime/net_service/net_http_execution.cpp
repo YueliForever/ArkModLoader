@@ -136,19 +136,6 @@ uint64_t NetService::submit(std::string_view owner,
         error = "invalid endpoint, url, method, headers, path or request body";
         return 0;
     }
-    auto* dispatcher = main_thread_.load(std::memory_order_acquire);
-    if ((on_complete || on_progress) && !dispatcher) {
-        error = "MainThreadDispatcher is required for async network callbacks";
-        return 0;
-    }
-    MainThreadDispatcher::CompletionSlot completion_slot;
-    if (on_complete) {
-        completion_slot = dispatcher->reserve_completion();
-        if (!completion_slot) {
-            error = "Network completion capacity reached";
-            return 0;
-        }
-    }
     const std::string mod_id(owner);
     const bool is_dynamic_url = !request.url.empty();
     const std::string mock_ep = is_dynamic_url ? std::string("__url__") : request.endpoint;
@@ -158,22 +145,58 @@ uint64_t NetService::submit(std::string_view owner,
     }
 
     uint64_t id = 0;
+    PendingMap released;
     {
         std::lock_guard lock(mutex_);
+        for (auto it = pending_.begin(); it != pending_.end();) {
+            const auto& ticket = it->second.request;
+            // A standalone polling client has no mandatory frame pump.
+            if (ticket.released() || (ticket.terminal() && !ticket.receipt())) {
+                released.insert(pending_.extract(it++));
+            } else ++it;
+        }
         if (!validate_download_path_locked(request.download_path, error)) {
             return 0;
         }
-        // Delivered and dispatcher-cancelled callbacks release their payload outside this service.
-        std::erase_if(pending_, [](const auto& entry) {
-            return entry.second.completion_task != 0 && entry.second.delivery.expired();
-        });
-        if (pending_.size() >= kMaxRequests ||
+        auto* dispatcher = main_thread_.load(std::memory_order_acquire);
+        if ((on_complete || on_progress) && !dispatcher) {
+            error = "MainThreadDispatcher is required for async network callbacks";
+            return 0;
+        }
+        if (!dispatcher) {
+            if (!polling_dispatcher_) polling_dispatcher_ = std::make_unique<MainThreadDispatcher>();
+            dispatcher = polling_dispatcher_.get();
+        }
+        if (stopping_ || pending_.size() >= kMaxRequests || jobs_.size() >= kMaxRequests ||
             std::count_if(pending_.begin(), pending_.end(), [&mod_id](const auto& entry) {
-                return entry.second.owner == mod_id && core::same_owner(entry.second.token);
+                return entry.second.owner == mod_id && core::same_owner(entry.second.request.owner());
             }) >= static_cast<std::ptrdiff_t>(kMaxRequestsPerMod)) {
             error = "network request limit reached";
             return 0;
         }
+
+        auto admit = [&](bool routed) -> AsyncRequest {
+            if (!track_owner(owner, error)) return {};
+            const auto deadline = std::clamp(request.total_timeout_ms ? request.total_timeout_ms : 120000u,
+                                             1000u, 600000u);
+            auto ticket = dispatcher->accept_request(owner, "net.http", std::chrono::milliseconds(deadline));
+            if (!ticket) {
+                error = "Network completion capacity reached";
+                return {};
+            }
+            const auto subscription = on_complete
+                ? ticket.subscribe([this, alive = alive_](const RequestReceipt& receipt) {
+                    if (alive->load(std::memory_order_acquire)) deliver_response(receipt);
+                }) : 0;
+            if (on_complete && !subscription) {
+                ticket.retire();
+                error = "Network completion unavailable";
+                return {};
+            }
+            pending_.emplace(ticket.id(), Pending{mod_id, routed, ticket, subscription, std::move(on_complete),
+                                                   std::move(on_progress), std::nullopt, request.cancel_flag});
+            return ticket;
+        };
 
         auto enqueue_live = [&](std::string target_url) -> uint64_t {
             if (!transport_) {
@@ -184,37 +207,31 @@ uint64_t NetService::submit(std::string_view owner,
                 error = "mod HTTP requests must NEVER target official lowiro.com hosts";
                 return 0;
             }
-            if (!track_owner(owner, error)) return 0;
             ensure_worker_started_locked();
-            const uint64_t req_id = next_id_++;
-            auto cancel = request.cancel_flag;
-            pending_.emplace(req_id, Pending{mod_id, true, std::nullopt, std::move(on_complete),
-                                            std::move(cancel), std::move(completion_slot), {}});
-            jobs_.push_back({req_id, mod_id, std::move(target_url), std::move(request), std::move(on_progress)});
+            const auto ticket = admit(true);
+            if (!ticket) return 0;
+            if (pending_.at(ticket.id()).on_progress) {
+                request.on_progress = [this, ticket, alive = alive_](uint64_t received, int64_t total) {
+                    if (alive->load(std::memory_order_acquire)) enqueue_progress(ticket, received, total);
+                };
+            }
+            jobs_.push_back({ticket, std::move(target_url), std::move(request)});
             wake_.notify_one();
-            return req_id;
+            return ticket.id();
         };
 
         auto dispatch_mock = [&](const char* missing_msg) -> uint64_t {
             auto mock = mocks_.find({core::resource_key(owner), mock_ep, request.method, mock_path});
-            // Host-supplied offline fixtures are scoped to a stable endpoint namespace.
-            if (mock == mocks_.end() && core::current_owner()) {
+            if (mock == mocks_.end() && core::current_owner())
                 mock = mocks_.find({mod_id, mock_ep, request.method, mock_path});
-            }
             if (mock == mocks_.end()) {
                 error = missing_msg;
                 return 0;
             }
-            if (!track_owner(owner, error)) return 0;
-            const uint64_t req_id = next_id_++;
-            pending_.emplace(req_id, Pending{mod_id, false, std::nullopt, std::move(on_complete),
-                                            request.cancel_flag, std::move(completion_slot), {}});
-            complete_locked(req_id, request, mock->second, 0.0, true);
-            if (!pending_.contains(req_id)) {
-                error = "Network completion could not be queued";
-                return 0;
-            }
-            return req_id;
+            auto ticket = admit(false);
+            if (!ticket) return 0;
+            complete_locked(ticket, request, mock->second, 0.0, true);
+            return ticket.id();
         };
 
         const auto net_mode = network_mode_.load(std::memory_order_acquire);
@@ -263,39 +280,71 @@ uint64_t NetService::submit(std::string_view owner,
 }
 
 bool NetService::cancel_request(std::string_view owner, uint64_t id) {
-    if (id == 0) return false;
-    std::lock_guard lock(mutex_);
-    const auto it = pending_.find(id);
-    if (it == pending_.end() || !core::same_owner(it->second.token) || (!owner.empty() && it->second.owner != owner)) {
-        return false;
+    PendingMap::node_type entry;
+    AsyncRequest request;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = pending_.find(id);
+        if (it == pending_.end() || !core::same_owner(it->second.request.owner()) ||
+            (!owner.empty() && it->second.owner != owner)) return false;
+        request = it->second.request;
     }
-    const bool cancelled = cancel_pending_locked(it->second);
-    std::erase_if(jobs_, [id](const Job& j) { return j.id == id; });
-    pending_.erase(it);
-    return cancelled;
+    // A write already handed to the remote server, or a rename already
+    // committed, must keep tracking its real response.
+    if (request.cancel() != RequestCancel::Cancelled) return false;
+    {
+        std::lock_guard lock(mutex_);
+        entry = pending_.extract(id);
+        if (entry) entry.mapped().cancel_flag->store(true, std::memory_order_release);
+        std::erase_if(jobs_, [id](const Job& job) { return job.ticket.id() == id; });
+    }
+    // The legacy callback is silent on cancellation. Other subscribers
+    // retain the terminal record and get their own cancellation notification.
+    if (entry && entry.mapped().subscription) request.unsubscribe(entry.mapped().subscription);
+    return true;
 }
 
-bool NetService::cancel_pending_locked(Pending& pending) {
-    if (pending.cancel_flag) pending.cancel_flag->store(true, std::memory_order_release);
-    if (pending.completion_task == 0) return true;
-    auto* dispatcher = main_thread_.load(std::memory_order_acquire);
-    return dispatcher && dispatcher->cancel(pending.completion_task);
+void NetService::retire(PendingMap& retired) {
+    for (auto& [_, pending] : retired) {
+        pending.cancel_flag->store(true, std::memory_order_release);
+        pending.request.retire();
+    }
+}
+
+void NetService::detach_routes_locked(bool routed, PendingMap& retired) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (it->second.routed == routed) retired.insert(pending_.extract(it++));
+        else ++it;
+    }
+    if (routed) jobs_.clear();
 }
 
 std::optional<NetResponse> NetService::take_response(std::string_view owner, uint64_t id, std::string& state) {
-    std::lock_guard lock(mutex_);
-    const auto found = pending_.find(id);
-    if (found == pending_.end() || !core::same_owner(found->second.token) || found->second.owner != owner || found->second.completion_task != 0) {
+    PendingMap::node_type entry;
+    std::shared_ptr<const RequestReceipt> receipt;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = pending_.find(id);
+        if (it == pending_.end() || !core::same_owner(it->second.request.owner()) ||
+            it->second.owner != owner || it->second.on_complete) {
+            state = "unknown_request";
+            return std::nullopt;
+        }
+        auto& ticket = it->second.request;
+        if (!ticket.terminal() && !ticket.released()) {
+            state = "pending";
+            return std::nullopt;
+        }
+        receipt = ticket.receipt();
+        entry = pending_.extract(it);
+    }
+    if (!receipt) {
         state = "unknown_request";
         return std::nullopt;
     }
-    if (!found->second.response) {
-        state = "pending";
-        return std::nullopt;
-    }
-    auto response = std::move(found->second.response);
-    pending_.erase(found);
-    return response;
+    if (std::any_cast<NetDiagnostic>(&receipt->result) && entry.mapped().response)
+        return std::move(entry.mapped().response);
+    return NetResponse{0, {}, receipt->error};
 }
 
 std::vector<NetDiagnostic> NetService::diagnostics(std::string_view owner) const {
@@ -315,13 +364,15 @@ void NetService::unregister_mod(std::string_view owner) {
     ArkNetworkMode next_mode = ARK_NET_MODE_OFFICIAL;
     bool next_official = true;
     std::string next_url;
+    PendingMap retired;
     {
         std::lock_guard lock(mutex_);
-        for (auto& [_, pend] : pending_) {
-            if (pend.owner == owner && pend.token == core::current_owner()) (void)cancel_pending_locked(pend);
+        for (auto it = pending_.begin(); it != pending_.end();) {
+            if (it->second.owner == owner && it->second.request.owner() == core::current_owner())
+                retired.insert(pending_.extract(it++));
+            else ++it;
         }
-        std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner && entry.second.token == core::current_owner(); });
-        std::erase_if(jobs_, [this](const auto& job) { return !pending_.contains(job.id); });
+        std::erase_if(jobs_, [&retired](const Job& job) { return retired.contains(job.ticket.id()); });
         std::erase_if(mocks_, [owner](const auto& entry) { return std::get<0>(entry.first) == core::resource_key(owner); });
         std::erase_if(backend_routes_, [owner](const auto& r) { return r.owner == owner && r.owner_id == caller_id(); });
         if (community_profile_.has_value() && community_profile_owner_ == core::resource_key(owner)) {
@@ -351,6 +402,13 @@ void NetService::unregister_mod(std::string_view owner) {
         }
         diagnostics_.erase(core::resource_key(owner));
     }
+    // Unloading a caller leaves the host responsible for submitted writes.
+    // Only interrupt a transport whose pre-commit cancellation actually won.
+    for (auto& [_, pending] : retired) {
+        pending.request.retire();
+        if (pending.request.phase() == RequestPhase::Cancelled)
+            pending.cancel_flag->store(true, std::memory_order_release);
+    }
     if (notify_mode) {
         if (cb) cb(next_mode, std::nullopt);
         if (env_cb) env_cb(next_official, next_mode, next_url);
@@ -359,12 +417,24 @@ void NetService::unregister_mod(std::string_view owner) {
 
 
 void NetService::complete_locked(
-    uint64_t id, const NetRequest& request, NetResponse response, double elapsed_ms, bool mocked) {
-    if (stopping_) return;
+    const AsyncRequest& ticket, const NetRequest& request, NetResponse response, double elapsed_ms, bool mocked) {
+    if (ticket.terminal()) return;
+    // A transport failure after a mutating HTTP call cannot establish
+    // whether the peer processed it. Never replay that operation.
+    const bool uncertain = ticket.phase() == RequestPhase::AwaitingConfirmation && !response.status;
+    if (uncertain && response.error.empty()) response.error = "HTTP result unconfirmed";
+    const auto phase = uncertain ? RequestPhase::Unconfirmed :
+                       response.error.empty() ? RequestPhase::Succeeded : RequestPhase::Failed;
+    const auto id = ticket.id();
     const auto pending = pending_.find(id);
-    if (pending == pending_.end()) return;
-    core::OwnerScope scope(pending->second.token);
-    if (pending->second.token && !pending->second.token->active()) return;
+    if (stopping_ || pending == pending_.end() || ticket.released() ||
+        (ticket.owner() && !ticket.owner()->active())) {
+        // The worker still owns the outcome after the last listener has
+        // detached. Resolve committed writes without retaining large bodies.
+        ticket.finish(phase, std::move(response.error));
+        return;
+    }
+    core::OwnerScope scope(ticket.owner());
     auto& events = diagnostics_[core::resource_key(pending->second.owner)];
     if (events.size() == kMaxDiagnosticsPerMod) events.pop_front();
     const std::string diag_ep = request.url.empty() ? request.endpoint : std::string("url");
@@ -372,50 +442,128 @@ void NetService::complete_locked(
                                       ? request.path.substr(0, request.path.find('?'))
                                       : redact_url(request.url);
     events.push_back({id, diag_ep, request.method, diag_path, response.status, elapsed_ms, mocked});
-    auto* mt = main_thread_.load(std::memory_order_acquire);
-    if (!mt || !pending->second.on_complete) {
-        pending->second.response = std::move(response);
-        return;
+    auto error = response.error;
+    pending->second.response = std::move(response);
+    if (pending->second.on_complete) {
+        ticket.complete(phase, std::move(error), events.back());
+    } else {
+        // The polling API has no mandatory frame pump. Offline mocks are
+        // readable immediately and live results are consumed exactly once.
+        ticket.finish(phase, std::move(error), events.back());
     }
-    auto delivery = std::make_shared<CompletedDispatch>(CompletedDispatch{
-        std::move(pending->second.on_complete), std::move(response)});
-    pending->second.delivery = delivery;
-    pending->second.completion_task = mt->post_completion(
-        std::move(pending->second.completion_slot),
-        [alive = alive_, id, delivery = std::move(delivery)]() {
-            if (alive->load(std::memory_order_acquire)) {
-                delivery->callback(id, delivery->response);
-            }
-        },
-        pending->second.owner);
-    if (pending->second.completion_task == 0) pending_.erase(pending);
 }
 
-void NetService::dispatch_progress_to_main_thread(uint64_t id,
-                                                  std::string owner,
-                                                  ProgressCallback cb,
-                                                  std::shared_ptr<std::atomic<bool>> cancel_flag,
-                                                  uint64_t bytes_received,
-                                                  int64_t total_bytes) {
-    auto* mt = main_thread_.load(std::memory_order_acquire);
-    if (!mt || !cb || !alive_->load(std::memory_order_acquire)) return;
-    core::OwnerToken token;
+void NetService::deliver_response(const RequestReceipt& receipt) {
+    PendingMap::node_type entry;
     {
         std::lock_guard lock(mutex_);
-        const auto it = pending_.find(id);
-        if (it == pending_.end()) return;
-        token = it->second.token;
+        entry = pending_.extract(receipt.id);
     }
-    core::OwnerScope scope(std::move(token));
-    auto alive = alive_;
-    (void)mt->post(
-        [alive = std::move(alive), cb = std::move(cb), cancel_flag = std::move(cancel_flag),
-         id, bytes_received, total_bytes]() {
-            if (!alive->load(std::memory_order_acquire) ||
-                (cancel_flag && cancel_flag->load(std::memory_order_acquire))) return;
-            cb(id, bytes_received, total_bytes);
-        },
-        owner);
+    if (!entry) return;
+    auto& pending = entry.mapped();
+    if (receipt.phase == RequestPhase::Cancelled) {
+        pending.cancel_flag->store(true, std::memory_order_release);
+        return;
+    }
+    if (!core::same_owner(pending.request.owner())) return;
+    // Only the accepted transport proposal carries its diagnostic. A GL
+    // deadline can replace a queued 200 with a timeout or unconfirmed write.
+    if (pending.response && std::any_cast<NetDiagnostic>(&receipt.result)) {
+        pending.on_complete(receipt.id, *pending.response);
+    } else {
+        pending.cancel_flag->store(true, std::memory_order_release);
+        pending.on_complete(receipt.id, NetResponse{0, {}, receipt.error});
+    }
+}
+
+void NetService::enqueue_progress(const AsyncRequest& ticket, uint64_t received, int64_t total) {
+    ticket.progress([this, alive = alive_, id = ticket.id(), received, total] {
+        if (!alive->load(std::memory_order_acquire)) return;
+        ProgressCallback callback;
+        {
+            std::lock_guard lock(mutex_);
+            const auto it = pending_.find(id);
+            if (it == pending_.end() || !core::same_owner(it->second.request.owner())) return;
+            callback = it->second.on_progress;
+        }
+        if (callback) callback(id, received, total);
+    });
+}
+
+NetResponse NetService::execute_job(Job& job) {
+    namespace fs = std::filesystem;
+    auto& request = job.request;
+    const auto& ticket = job.ticket;
+    auto cancelled = [&] {
+        return !ticket.live() || request.cancel_flag->load(std::memory_order_acquire);
+    };
+    auto failure = [](std::string error) { return NetResponse{0, {}, std::move(error)}; };
+    if (cancelled()) return failure("HTTP request cancelled");
+
+    // Both native transports stream and rename to the supplied path. Confine
+    // them to a new sibling staging directory so cancellation, verification
+    // failure and a failed final rename cannot destroy an existing download.
+    const bool downloading = !request.download_path.empty();
+    const auto destination = core::path_from_utf8(request.download_path);
+    struct Staging {
+        fs::path directory;
+        ~Staging() {
+            if (directory.empty()) return;
+            std::error_code ec;
+            fs::remove(directory / "download", ec);
+            fs::remove(directory, ec);
+        }
+    } staging;
+    std::error_code ec;
+    if (downloading) {
+        if (destination.has_parent_path()) fs::create_directories(destination.parent_path(), ec);
+        const auto dir = destination.parent_path() / (".ark_download_" + std::to_string(ticket.id()));
+        if (ec || !fs::create_directory(dir, ec)) return failure("Failed to stage download");
+        staging.directory = dir;
+        request.download_path = core::path_to_generic_utf8(dir / "download");
+        request.max_body_bytes = download_limit(request.max_body_bytes);
+    }
+
+    const bool remote_write = request.method != "GET" && request.method != "HEAD";
+    if (cancelled() || (remote_write && !ticket.commit())) return failure("HTTP request cancelled");
+    if (remote_write) ticket.await_confirmation();
+    auto response = transport_(job.target_url, request);
+    // An actual remote response remains evidence even after the caller
+    // retired. Only the subsequent local publication still requires a lease.
+    if (response.final_url.empty()) response.final_url = job.target_url;
+    if (!response.bytes_received) response.bytes_received = response.body.size();
+    if (!downloading || !response.error.empty() || response.status < 200 || response.status >= 300) return response;
+
+    if (cancelled()) return NetResponse{response.status, {}, "HTTP download cancelled"};
+    const auto temporary = staging.directory / "download";
+    if (response.downloaded_path.empty()) {
+        if (response.body.size() > request.max_body_bytes) return failure("HTTP download exceeds size limit");
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) return failure("Failed to open temporary download file");
+        out.write(response.body.data(), static_cast<std::streamsize>(response.body.size()));
+        out.close();
+        if (!out) return failure("Failed writing downloaded file");
+        response.sha256 = core::crypto::sha256_hex(response.body.data(), response.body.size());
+        response.bytes_received = response.body.size();
+        response.body.clear();
+        if (request.on_progress) request.on_progress(response.bytes_received, static_cast<int64_t>(response.bytes_received));
+    } else if (core::path_from_utf8(response.downloaded_path) != temporary) {
+        return failure("Unexpected transport download path");
+    }
+    const auto size = fs::file_size(temporary, ec);
+    if (ec) return failure("Missing staged download");
+    if (size > request.max_body_bytes) return failure("HTTP download exceeds size limit");
+    if (!request.expected_sha256.empty()) {
+        if (response.sha256.empty()) response.sha256 = core::crypto::sha256_file(request.download_path).value_or("");
+        if (!equals_ascii_ci(response.sha256, request.expected_sha256))
+            return failure("Downloaded file SHA-256 verification failed");
+    }
+    if (cancelled() || (!remote_write && !ticket.commit()))
+        return NetResponse{response.status, {}, "HTTP download cancelled"};
+    fs::rename(temporary, destination, ec);
+    if (ec) return failure("Failed finalizing downloaded file: " + ec.message());
+    response.downloaded_path = core::path_to_generic_utf8(destination);
+    return response;
 }
 
 void NetService::worker_loop() {
@@ -430,117 +578,15 @@ void NetService::worker_loop() {
         }
         const auto start = std::chrono::steady_clock::now();
         NetResponse response;
-        const auto cancelled = [&] {
-            return (job.token && !job.token->active()) ||
-                   (job.request.cancel_flag && job.request.cancel_flag->load(std::memory_order_acquire));
-        };
-        if (cancelled()) {
-            response.error = "HTTP request cancelled";
-        } else {
-            if (job.on_progress) {
-                auto cb_copy = job.on_progress;
-                auto owner_copy = job.owner;
-                const uint64_t req_id = job.id;
-                job.request.on_progress = [this, req_id, owner_copy = std::move(owner_copy),
-                                           cancel_flag = job.request.cancel_flag,
-                                           cb_copy = std::move(cb_copy)](uint64_t rx, int64_t total) {
-                    dispatch_progress_to_main_thread(req_id, owner_copy, cb_copy, cancel_flag, rx, total);
-                };
-            }
-            const bool stream_to_disk = !job.request.download_path.empty();
-            if (stream_to_disk) {
-                job.request.max_body_bytes = download_limit(job.request.max_body_bytes);
-            }
-            try {
-                response = transport_(job.target_url, job.request);
-            } catch (...) {
-                response.error = "network transport failed";
-            }
-
-            if (cancelled()) continue;
-            // Fallback disk finalization when a host/mock transport returned body bytes in memory
-            // for a download_path request (Android transport streams directly and sets downloaded_path).
-            if (stream_to_disk && response.downloaded_path.empty() &&
-                response.body.size() > job.request.max_body_bytes && response.error.empty() &&
-                response.status >= 200 && response.status < 300) {
-                response.error = "HTTP download exceeds size limit";
-                response.body.clear();
-            }
-            if (stream_to_disk && response.downloaded_path.empty() &&
-                response.error.empty() && response.status >= 200 && response.status < 300) {
-                const std::filesystem::path dst_path = core::path_from_utf8(job.request.download_path);
-                const std::filesystem::path tmp_path = core::path_from_utf8(job.request.download_path + ".ark_tmp");
-                std::error_code ec;
-                if (dst_path.has_parent_path()) {
-                    std::filesystem::create_directories(dst_path.parent_path(), ec);
-                }
-                const std::string sha = core::crypto::sha256_hex(response.body.data(), response.body.size());
-                if (!job.request.expected_sha256.empty() &&
-                    !equals_ascii_ci(sha, job.request.expected_sha256)) {
-                    response.error = "Downloaded file SHA-256 verification failed";
-                    response.body.clear();
-                } else {
-                    std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
-                    if (!ofs.is_open()) {
-                        response.error = "Failed to open temporary download file";
-                    } else {
-                        ofs.write(response.body.data(), static_cast<std::streamsize>(response.body.size()));
-                        ofs.flush();
-                        const bool ok = ofs.good();
-                        ofs.close();
-                        if (!ok || cancelled()) {
-                            std::filesystem::remove(tmp_path, ec);
-                            response.error = "Failed writing downloaded file";
-                        } else {
-                            std::filesystem::remove(dst_path, ec);
-                            ec.clear();
-                            std::filesystem::rename(tmp_path, dst_path, ec);
-                            if (ec) {
-                                std::filesystem::remove(tmp_path, ec);
-                                response.error = "Failed finalizing downloaded file: " + ec.message();
-                            } else {
-                                response.bytes_received = response.body.size();
-                                response.sha256 = sha;
-                                response.downloaded_path = core::path_to_generic_utf8(dst_path);
-                                response.body.clear();
-                                if (job.on_progress) {
-                                    dispatch_progress_to_main_thread(
-                                        job.id, job.owner, job.on_progress, job.request.cancel_flag,
-                                        response.bytes_received, static_cast<int64_t>(response.bytes_received));
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if (!job.request.expected_sha256.empty() && !response.downloaded_path.empty() &&
-                       response.error.empty()) {
-                std::string actual_sha = response.sha256;
-                if (actual_sha.empty()) {
-                    if (auto computed = core::crypto::sha256_file(response.downloaded_path)) {
-                        actual_sha = *computed;
-                        response.sha256 = actual_sha;
-                    }
-                }
-                if (cancelled()) continue;
-                if (actual_sha.empty() || !equals_ascii_ci(actual_sha, job.request.expected_sha256)) {
-                    std::error_code rm_ec;
-                    std::filesystem::remove(core::path_from_utf8(response.downloaded_path), rm_ec);
-                    response.downloaded_path.clear();
-                    response.error = "Downloaded file SHA-256 verification failed";
-                }
-            }
-            if (response.final_url.empty()) response.final_url = job.target_url;
-            if (response.bytes_received == 0 && !response.body.empty()) {
-                response.bytes_received = response.body.size();
-            }
+        try {
+            response = execute_job(job);
+        } catch (...) {
+            response.error = "network transport failed";
         }
         const auto elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start);
-        {
-            std::lock_guard lock(mutex_);
-            complete_locked(job.id, job.request, std::move(response), elapsed.count(), false);
-        }
+        std::lock_guard lock(mutex_);
+        complete_locked(job.ticket, job.request, std::move(response), elapsed.count(), false);
     }
 }
-
 
 } // namespace ark::runtime

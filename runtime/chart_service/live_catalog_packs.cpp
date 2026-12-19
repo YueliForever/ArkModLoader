@@ -495,7 +495,6 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
     }
     const std::string pid(pack_id);
     std::vector<std::string> pack_songs;
-    std::vector<std::string> pending_songs;
     {
         std::lock_guard lock(data_mutex_);
         auto pit = registered_packs_.find(pid);
@@ -513,10 +512,15 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
             if (rec && rec->spec.pack_id == pid) pack_songs.push_back(sid);
         }
         for (const auto& song : restore_queue_) {
-            if (song.pack_id == pid) pending_songs.push_back(song.song_id);
+            if (song.spec.pack_id != pid) continue;
+            if (core::current_owner() && song.spec.activation != core::current_owner()) {
+                if (out_error) *out_error = "Pack contains pending songs owned by another activation";
+                return false;
+            }
+            pack_songs.push_back(song.spec.song_id);
         }
     }
-    if ((!pack_songs.empty() || !pending_songs.empty()) && !cascade_songs) {
+    if (!pack_songs.empty() && !cascade_songs) {
         if (out_error) {
             *out_error = "Pack '" + pid + "' still contains custom songs (pass cascade_songs=true to remove them)";
         }
@@ -541,11 +545,8 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
             if (it->second.empty()) it = hidden_packs_by_mod_.erase(it);
             else ++it;
         }
-        std::erase_if(restore_queue_, [&](const LiveSongSpec& s) { return s.pack_id == pid; });
-        std::erase_if(pending_songs, [&](const auto& id) { return active_songs_.contains(id); });
         committed_rev = ++revision_;
     }
-    for (const auto& id : pending_songs) unmount_song_vfs(id);
     unmount_pack_cover_vfs(pid);
     if (catalog_) {
         catalog_->set_custom_pack_category(pid, "");

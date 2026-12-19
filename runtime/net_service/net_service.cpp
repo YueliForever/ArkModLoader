@@ -186,19 +186,28 @@ NetService::~NetService() {
     alive_->store(false, std::memory_order_release);
     unexport_from_mod_bus();
     uninstall_native_observer();
+    PendingMap retired;
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
-        for (auto& [_, pend] : pending_) {
-            (void)cancel_pending_locked(pend);
-        }
+        retired.swap(pending_);
+        jobs_.clear();
     }
+    retire(retired);
+    retired.clear();
     wake_.notify_one();
     if (worker_.joinable()) worker_.join();
 }
 
 void NetService::bind_main_thread(MainThreadDispatcher* main_thread) noexcept {
-    main_thread_.store(main_thread, std::memory_order_release);
+    PendingMap retired;
+    {
+        std::lock_guard lock(mutex_);
+        if (main_thread_.exchange(main_thread) == main_thread) return;
+        retired.swap(pending_);
+        jobs_.clear();
+    }
+    retire(retired);
 }
 
 void NetService::set_game_version(std::string_view game_version) {
@@ -346,18 +355,16 @@ std::optional<ArkNetworkMode> NetService::parse_network_mode(std::string_view na
 
 
 void NetService::set_sandbox_mode(ArkSandboxMode mode) {
-    std::lock_guard lock(mutex_);
-    if (mode_ == mode) return;
-    mode_ = mode;
-    if (mode == ARK_SANDBOX_STANDARD &&
-        network_mode_.load(std::memory_order_acquire) != ARK_NET_MODE_OFFLINE) {
-        for (auto& [_, pend] : pending_) {
-            if (!pend.routed) (void)cancel_pending_locked(pend);
-        }
-        std::erase_if(pending_, [](const auto& entry) { return !entry.second.routed; });
+    PendingMap retired;
+    {
+        std::lock_guard lock(mutex_);
+        if (mode_ == mode) return;
+        mode_ = mode;
+        if (mode == ARK_SANDBOX_STANDARD && network_mode_.load() != ARK_NET_MODE_OFFLINE)
+            detach_routes_locked(false, retired);
     }
+    retire(retired);
 }
-
 
 void NetService::init_exported_api_table() {
     auto c_get_mode = []() -> ArkNetworkMode {

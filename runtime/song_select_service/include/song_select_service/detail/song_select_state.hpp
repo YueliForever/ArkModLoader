@@ -3,6 +3,7 @@
 #include <atomic>
 
 #include "game/views/memory_view.hpp"
+#include "host/main_thread_dispatcher.hpp"
 #include "song_select_service/song_select_service.hpp"
 
 namespace ark::runtime {
@@ -11,15 +12,16 @@ using SongSelectedFn = void (*)(void* self, void* song_ptr, int32_t diff, int32_
                                 void* map_step, bool confirm_play, bool arg6);
 
 struct LaunchAttempt {
-    enum class Phase { Idle, Preparing, Submitting, Rejected, Accepted };
-    uint64_t id = 0;
+    // Only the synchronous call owns this guard. A preview has no request.
+    AsyncRequest ticket;
     PlayLaunchRequest request;
-    Phase phase = Phase::Idle;
     bool interrupted = false;
+
+    bool submitting() const { return ticket && ticket.phase() == RequestPhase::Committed; }
 };
 
 struct LaunchRecord {
-    uint64_t id = 0;
+    AsyncRequest ticket;
     PlayLaunchRequest request;
     PlayLaunchOptions input;  // Re-evaluate the original input, never apply field modifiers twice.
     uint64_t catalog_revision = 0;
@@ -75,10 +77,15 @@ struct SongSelectRuntimeState {
 
     // Synchronous calls are serialized across external callbacks. Only an
     // accepted request may wait for entry, and only a confirmed one can retry.
-    LaunchAttempt attempt;
+    std::optional<LaunchAttempt> attempt;
+    uint64_t last_request_id = 0;
     PlayLaunchRequest last_accepted;
     std::optional<LaunchRecord> pending;
     std::optional<LaunchRecord> confirmed;
+    // An interrupted native submission can still enter. Two distinct unresolved
+    // targets for one generation conservatively make its attribution unknown.
+    std::optional<LaunchEntry> uncertain;
+    bool notifying_selection = false;
 
     std::unordered_map<std::string, void*> song_ptr_cache;
     void* last_validated_song_ptr = nullptr;

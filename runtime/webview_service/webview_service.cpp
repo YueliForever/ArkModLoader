@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,8 @@ uint64_t next_webview_handle_seq() noexcept {
     static std::atomic<uint64_t> seq{1};
     return seq.fetch_add(1, std::memory_order_relaxed);
 }
+
+constexpr int64_t kInvokeTimeoutMs = 15000;
 
 int64_t steady_now_ms() noexcept {
     using namespace std::chrono;
@@ -360,7 +363,8 @@ WebViewService::WebViewService(std::string mods_root_dir,
                                std::function<void(bool)> backend_readiness)
     : mods_root_dir_(std::move(mods_root_dir)),
       logger_(logger),
-      main_thread_(main_thread),
+      owned_dispatcher_(main_thread ? nullptr : std::make_unique<MainThreadDispatcher>()),
+      main_thread_(main_thread ? main_thread : owned_dispatcher_.get()),
       safe_mode_(safe_mode),
       backend_readiness_(std::move(backend_readiness)),
       c_api_(idl::make_ArkWebViewAPI(
@@ -375,7 +379,7 @@ WebViewService::~WebViewService() {
 }
 
 void WebViewService::shutdown() {
-    if (shutting_down_.exchange(true, std::memory_order_acq_rel)) return;
+    if (!alive_->exchange(false, std::memory_order_acq_rel)) return;
     if (mod_bus_) {
         idl::unexport_api(*mod_bus_, c_api_);
         mod_bus_ = nullptr;
@@ -398,6 +402,7 @@ void WebViewService::shutdown() {
     }
 
     for (auto& inst : closing) {
+        invalidate(std::move(inst->invocations));
         if (backend_copy.close) {
             backend_copy.close(inst->handle);
         }
@@ -411,12 +416,13 @@ void WebViewService::shutdown() {
 
 void WebViewService::bind_main_thread(MainThreadDispatcher* main_thread) {
     std::lock_guard lock(mutex_);
-    main_thread_ = main_thread;
+    if (!main_thread && !owned_dispatcher_) owned_dispatcher_ = std::make_unique<MainThreadDispatcher>();
+    main_thread_ = main_thread ? main_thread : owned_dispatcher_.get();
 }
 
 void WebViewService::bind_backend(WebViewBackend backend) {
     std::unique_lock lock(mutex_);
-    if (shutting_down_.load(std::memory_order_acquire)) return;
+    if (!alive_->load(std::memory_order_acquire)) return;
     std::swap(backend_, backend);
     publish_backend_change(lock, static_cast<bool>(backend.open));
 }
@@ -455,7 +461,7 @@ void WebViewService::set_max_concurrent(uint32_t max_concurrent) noexcept {
 }
 
 bool WebViewService::export_to_mod_bus(core::ModBus& bus) {
-    if (shutting_down_.load(std::memory_order_acquire)) return false;
+    if (!alive_->load(std::memory_order_acquire)) return false;
     if (mod_bus_ && mod_bus_ != &bus) return false;
     if (!idl::export_api(bus, c_api_)) return false;
     mod_bus_ = &bus;
@@ -697,9 +703,11 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
     js << "(function(){\n"
        << "if(window.arkWeb && window.arkWeb.__initialized) return;\n"
        << "var _seq=1, _pending={}, _listeners={}, _readySent=false, _revealed=false;\n"
+       << "var _epoch=(window.performance && performance.timeOrigin) || Date.now();\n"
+       << "var _document=Math.floor(_epoch*1000)+'-'+Math.random().toString(36).slice(2);\n"
        << "var _safeArea=" << sa_buf << ";\n"
        << "function _sendRaw(obj){\n"
-       << "  var s=JSON.stringify(obj);\n"
+       << "  obj.document=_document; var s=JSON.stringify(obj);\n"
        << "  if(window._arkNativeBridge && typeof window._arkNativeBridge.postMessage==='function'){\n"
        << "    window._arkNativeBridge.postMessage(s); return true;\n"
        << "  }\n"
@@ -729,7 +737,7 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
        << "      var id=_seq++;\n"
        << "      var timer=setTimeout(function(){\n"
        << "        if(_pending[id]){ delete _pending[id]; reject(new Error('arkWeb.invoke timeout: '+method)); }\n"
-       << "      },15000);\n"
+       << "      }," << kInvokeTimeoutMs << ");\n"
        << "      _pending[id]={resolve:resolve,reject:reject,timer:timer};\n"
        << "      if(!_sendRaw({type:'invoke',id:id,method:String(method||''),payload:(payload===undefined?null:payload)})){\n"
        << "        clearTimeout(timer); delete _pending[id]; reject(new Error('Native WebView bridge unavailable'));\n"
@@ -762,6 +770,7 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
        << "window.__arkWebReceive=function(msg){\n"
        << "  if(!msg || typeof msg!=='object') return;\n"
        << "  if(msg.type==='reply'){\n"
+       << "    if(msg.document!==_document) return;\n"
        << "    var p=_pending[msg.id]; if(!p) return;\n"
        << "    clearTimeout(p.timer); delete _pending[msg.id];\n"
        << "    if(msg.ok) p.resolve(msg.payload);\n"
@@ -776,6 +785,7 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
        << "    if(any){ any.slice().forEach(function(fn){ try{ fn(msg.event,msg.payload); }catch(e){} }); }\n"
        << "  }\n"
        << "};\n"
+       << "_sendRaw({type:'document'});\n"
        << "window.arkWeb=Object.freeze(api);\n"
        << "try{ window.dispatchEvent(new Event('arkWebReady')); }catch(e){}\n"
        << "if(document.readyState==='loading'){\n"
@@ -789,7 +799,7 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
 
 WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks callbacks) {
     WebViewOpenResult result;
-    if (shutting_down_.load(std::memory_order_acquire)) {
+    if (!alive_->load(std::memory_order_acquire)) {
         result.error = "WebViewService is shutting down";
         return result;
     }
@@ -843,8 +853,12 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
 
     WebViewBackend backend_copy;
     uint64_t handle = 0;
-    WebViewSafeAreaInsets safe_area{};
     std::shared_ptr<ViewInstance> inst;
+    {
+        std::lock_guard lock(mutex_);
+        backend_copy = backend_;
+    }
+    const auto safe_area = backend_copy.get_safe_area ? backend_copy.get_safe_area() : WebViewSafeAreaInsets{};
     {
         std::lock_guard lock(mutex_);
         if (!backend_.open) {
@@ -857,8 +871,10 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
             return result;
         }
         backend_copy = backend_;
-        if (backend_copy.get_safe_area) {
-            safe_area = backend_copy.get_safe_area();
+        auto close_slot = main_thread_->reserve_completion();
+        if (!close_slot) {
+            result.error = "No capacity for WebView close notification";
+            return result;
         }
 
         {
@@ -875,6 +891,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         handle = next_webview_handle_seq();
         inst = std::make_shared<ViewInstance>();
         inst->handle = handle;
+        inst->close_slot = std::move(close_slot);
         inst->requester = std::move(spec.requester);
         inst->owner_mod_id = spec.owner_mod_id;
         inst->mod_root_dir = !spec.mod_root_dir.empty()
@@ -960,6 +977,7 @@ bool WebViewService::close_internal(uint64_t handle,
         backend_copy = backend_;
     }
 
+    invalidate(std::move(inst->invocations));
     if (notify_backend && backend_copy.close) {
         backend_copy.close(handle);
     }
@@ -976,9 +994,22 @@ bool WebViewService::close_internal(uint64_t handle,
     return true;
 }
 
-void WebViewService::evaluate_js_locked(const WebViewBackend& backend, uint64_t handle, const std::string& js) const {
-    if (backend.eval_js) {
-        backend.eval_js(handle, js);
+// Bounded replay window for page-local sequence numbers. A repeated invoke
+// must never run an extension twice, even if its first reply was synchronous.
+bool WebViewService::ViewInstance::remember(uint64_t page_id) {
+    if (page_id > newest_id) {
+        seen <<= static_cast<size_t>(page_id - newest_id);
+        newest_id = page_id;
+    }
+    const auto age = newest_id - page_id;
+    if (age >= seen.size() || seen.test(static_cast<size_t>(age))) return false;
+    seen.set(static_cast<size_t>(age));
+    return true;
+}
+
+void WebViewService::invalidate(Invocations requests) {
+    for (auto& [_, call] : requests) {
+        call.request.finish(RequestPhase::Unconfirmed, "WebView document retired");
     }
 }
 
@@ -1017,7 +1048,7 @@ bool WebViewService::post_message(uint64_t handle,
     js += ",payload:";
     js.append(effective_payload);
     js += "});";
-    evaluate_js_locked(backend_copy, handle, js);
+    backend_copy.eval_js(handle, js);
     return true;
 }
 
@@ -1037,31 +1068,48 @@ bool WebViewService::reply(uint64_t handle,
     }
 
     WebViewBackend backend_copy;
+    uint64_t page_id = 0;
+    std::string document;
     {
         std::lock_guard lock(mutex_);
         if (!accessible_locked(handle)) {
             if (out_error) *out_error = "WebView handle is not open";
             return false;
         }
+        auto& inst = *views_.at(handle);
+        auto it = inst.invocations.find(req_id);
+        if (it == inst.invocations.end() || !backend_.eval_js) {
+            if (out_error) *out_error = "WebView invocation unavailable";
+            return false;
+        }
+        // The reply acknowledges a handler result. The OS may still drop
+        // evaluated JavaScript if this document has gone away.
+        const auto phase = ok ? RequestPhase::Succeeded : RequestPhase::Failed;
+        const auto& request = it->second.request;
+        if (!request.finish(phase, ok ? "" : "handler rejected", it->second.page_id) || request.phase() != phase) {
+            if (out_error) *out_error = "WebView invocation expired";
+            inst.invocations.erase(it);
+            return false;
+        }
+        page_id = it->second.page_id;
+        inst.invocations.erase(it);
+        document = inst.document;
         backend_copy = backend_;
-    }
-    if (!backend_copy.eval_js) {
-        if (out_error) *out_error = "WebView backend eval_js unavailable";
-        return false;
     }
 
     std::string js;
     js.reserve(raw.size() + 128);
     js += "window.__arkWebReceive && window.__arkWebReceive({type:'reply',id:";
-    js += std::to_string(req_id);
+    js += std::to_string(page_id);
     js += ok ? ",ok:true,payload:" : ",ok:false,error:";
     if (is_valid_json_or_empty(raw)) {
         js.append(raw);
     } else {
         js += json_quote(raw);
     }
+    if (!document.empty()) js += ",document:" + json_quote(document);
     js += "});";
-    evaluate_js_locked(backend_copy, handle, js);
+    backend_copy.eval_js(handle, js);
     return true;
 }
 
@@ -1082,14 +1130,21 @@ bool WebViewService::set_visible(uint64_t handle, bool visible) {
 
 bool WebViewService::reload(uint64_t handle) {
     WebViewBackend backend_copy;
+    Invocations retired;
     {
         std::lock_guard lock(mutex_);
-        if (!accessible_locked(handle)) return false;
+        if (!accessible_locked(handle) || !backend_.reload) return false;
+        auto& view = *views_.at(handle);
+        retired.swap(view.invocations);
+        ++view.revision;
+        if (!view.document.empty()) view.retired_document = std::exchange(view.document, {});
+        view.newest_id = 0;
+        view.seen.reset();
+        view.ready_fired = false;
         backend_copy = backend_;
     }
-    if (backend_copy.reload) {
-        backend_copy.reload(handle);
-    }
+    invalidate(std::move(retired));
+    backend_copy.reload(handle);
     return true;
 }
 
@@ -1264,6 +1319,7 @@ void WebViewService::on_frame() {
     {
         std::lock_guard lock(mutex_);
         for (auto& [h, inst] : views_) {
+            std::erase_if(inst->invocations, [](const auto& entry) { return entry.second.request.terminal(); });
             if (inst->waiting_gameplay_ready && inst->gameplay_ready_settle_frames > 0) {
                 --inst->gameplay_ready_settle_frames;
                 if (inst->gameplay_ready_settle_frames == 0) {
@@ -1486,41 +1542,89 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
     return make_error_response(err.find("escapes") != std::string::npos ? 403 : 404, err);
 }
 
-void WebViewService::run_on_main(uint64_t handle, std::function<void()> fn) {
-    if (!fn || shutting_down_.load(std::memory_order_acquire)) return;
-    MainThreadDispatcher* mt = nullptr;
-    std::shared_ptr<ViewInstance> view;
+bool WebViewService::run_on_main(uint64_t handle, std::function<void()> fn, bool closing) {
+    if (!fn || !alive_->load(std::memory_order_acquire)) return false;
+    MainThreadDispatcher* mt;
+    MainThreadDispatcher::CompletionSlot slot;
+    core::OwnerToken lifetime;
+    std::string owner;
+    uint64_t revision;
     {
         std::lock_guard lock(mutex_);
-        auto it = views_.find(handle);
-        if (it == views_.end() || !accessible_locked(handle)) return;
-        view = it->second;
+        if (!accessible_locked(handle)) return false;
+        auto& view = *views_.at(handle);
+        lifetime = view.requester ? view.requester : view.token;
+        owner = lifetime ? lifetime->mod_id : view.owner_mod_id;
+        revision = view.revision;
+        if (closing) {
+            if (!view.close_slot) return false;
+            slot = std::move(view.close_slot);
+        }
         mt = main_thread_;
     }
-    if (mt) {
-        const auto& lifetime = view->requester ? view->requester : view->token;
-        core::OwnerScope scope(lifetime);
-        (void)mt->post([weak = std::weak_ptr(view), fn = std::move(fn)] {
-            if (auto live = weak.lock()) {
-                core::OwnerScope executor(live->token);
-                fn();
-            }
-        }, lifetime ? lifetime->mod_id : view->owner_mod_id);
-    } else {
-        core::OwnerScope scope(view->token);
+    core::OwnerScope scope(lifetime);
+    auto run = [this, handle, closing, revision, fn = std::move(fn), alive = alive_] {
+        if (!alive->load(std::memory_order_acquire)) return;
+        core::OwnerToken executor;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = views_.find(handle);
+            if (it == views_.end()) return;
+            const auto& view = *it->second;
+            if ((!closing && view.revision != revision) || (view.token && !view.token->active())) return;
+            executor = view.token;
+        }
+        core::OwnerScope executing(std::move(executor));
         fn();
-    }
+    };
+    if (closing) return mt->post_completion(std::move(slot), std::move(run), owner) != 0;
+    return mt->post(std::move(run), owner) != 0;
+}
+
+static void reject_invoke(const WebViewBackend& backend, uint64_t handle, uint64_t page_id,
+                          const std::string& document) {
+    if (!backend.eval_js || document.size() > 96) return;
+    auto js = "window.__arkWebReceive && window.__arkWebReceive({type:'reply',id:" +
+              std::to_string(page_id) + ",ok:false,error:'WebView busy',document:" + json_quote(document) + "});";
+    backend.eval_js(handle, js);
 }
 
 void WebViewService::post_js_message(uint64_t handle, std::string raw_json) {
     if (raw_json.empty() || raw_json.size() > kMaxMessageBytes) return;
-    run_on_main(handle, [this, handle, msg = std::move(raw_json)]() {
-        dispatch_js_message_on_main(handle, msg);
-    });
+    auto msg = std::make_shared<std::string>(std::move(raw_json));
+    const auto deadline_ms = steady_now_ms() + kInvokeTimeoutMs;
+    if (run_on_main(handle, [this, handle, msg, deadline_ms] {
+            dispatch_js_message_on_main(handle, *msg, deadline_ms);
+        })) return;
+    // No command was admitted. Return explicit backpressure via the platform
+    // thread adapter without entering Lua or touching game state.
+    auto parsed = core::json::parse(*msg);
+    if (!parsed || !parsed->is_obj()) return;
+    const auto* type = parsed->find("type");
+    const auto* id = parsed->find("id");
+    if (!type || type->as_str() != "invoke" || !id || id->as_int(0) <= 0) return;
+    WebViewBackend backend;
+    {
+        std::lock_guard lock(mutex_);
+        if (!accessible_locked(handle)) return;
+        backend = backend_;
+    }
+    const auto* page = parsed->find("document");
+    reject_invoke(backend, handle, static_cast<uint64_t>(id->as_int(0)), page ? page->as_str() : "");
 }
 
-void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::string& raw_json) {
-    if (shutting_down_.load(std::memory_order_acquire)) return;
+static uint64_t document_epoch(std::string_view document) {
+    const auto sep = document.find('-');
+    if (!sep || sep == std::string_view::npos || sep + 1 == document.size()) return 0;
+    uint64_t value = 0;
+    const auto* end = document.data() + sep;
+    const auto parsed = std::from_chars(document.data(), end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end ? value : 0;
+}
+
+void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::string& raw_json,
+                                                int64_t deadline_ms) {
+    if (!alive_->load(std::memory_order_acquire)) return;
     auto parsed = core::json::parse(raw_json);
     if (!parsed || !parsed->is_obj()) return;
 
@@ -1528,14 +1632,37 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
     if (!type_val || !type_val->is_str()) return;
     const std::string type = type_val->as_str();
 
+    Invocations retired;
     std::shared_ptr<ViewInstance> inst;
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
         if (it == views_.end()) return;
         inst = it->second;
+        if (const auto* page = parsed->find("document")) {
+            if (!page->is_str() || page->as_str().empty() || page->as_str().size() > 96) return;
+            if (inst->document != page->as_str()) {
+                // In-page navigation can replace a document without a host
+                // reload. A late bootstrap, including one from a page older
+                // than the last retirement, cannot claim this generation.
+                const auto& last = inst->document.empty() ? inst->retired_document : inst->document;
+                // DOM-ready also establishes the page if its first notice
+                // met a full queue. Invocations never establish a session.
+                if ((type != "document" && type != "ready") ||
+                    document_epoch(page->as_str()) <= document_epoch(last)) return;
+                retired.swap(inst->invocations);
+                inst->document = page->as_str();
+                inst->newest_id = 0;
+                inst->seen.reset();
+                inst->ready_fired = false;
+            }
+        } else if (!inst->document.empty() || !inst->retired_document.empty()) {
+            return;
+        }
     }
 
+    if (!retired.empty()) invalidate(std::move(retired));
+    if (type == "document") return;
     if (type == "ready") {
         bool should_fire = false;
         {
@@ -1580,14 +1707,47 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
         if (!id_val || !method_val || !method_val->is_str()) return;
         const int64_t raw_id = id_val->as_int(0);
         if (raw_id <= 0) return;
-        const uint64_t req_id = static_cast<uint64_t>(raw_id);
+        const uint64_t page_id = static_cast<uint64_t>(raw_id);
+        AsyncRequest request;
+        WebViewBackend backend;
+        std::string document;
+        {
+            std::lock_guard lock(mutex_);
+            if (!accessible_locked(handle) || !inst->remember(page_id)) return;
+            const auto& lifetime = inst->requester ? inst->requester : inst->token;
+            core::OwnerScope caller(lifetime);
+            // Time in the GL queue consumes the same deadline as the page's
+            // Promise. Never run an abandoned command after a long pause.
+            const auto remaining_ms = deadline_ms - steady_now_ms();
+            if (remaining_ms <= 0) return;
+            request = main_thread_->accept_request(lifetime ? lifetime->mod_id : inst->owner_mod_id,
+                                                   "webview.invoke", std::chrono::milliseconds(remaining_ms));
+            if (request && request.commit()) {
+                request.await_confirmation();
+                inst->invocations.emplace(request.id(), Invocation{request, page_id});
+            } else {
+                backend = backend_;
+                document = inst->document;
+                request = {};
+            }
+        }
+        if (!request) {
+            reject_invoke(backend, handle, page_id, document);
+            return;
+        }
+        const uint64_t req_id = request.id();
         const std::string method = method_val->as_str();
         std::string payload_json = "null";
         if (const auto* pv = parsed->find("payload")) {
             payload_json = core::json::serialize(*pv);
         }
         if (inst->callbacks.on_invoke) {
-            inst->callbacks.on_invoke(handle, req_id, method, payload_json);
+            try {
+                inst->callbacks.on_invoke(handle, req_id, method, payload_json);
+            } catch (...) {
+                (void)reply(handle, req_id, false, "WebView invoke handler failed");
+                throw;
+            }
         } else {
             (void)reply(handle, req_id, false, "No invoke handler registered");
         }
@@ -1597,24 +1757,21 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
 void WebViewService::post_closed(uint64_t handle, std::string reason) {
     run_on_main(handle, [this, handle, r = std::move(reason)]() {
         (void)close_internal(handle, r.empty() ? "platform_closed" : r, false, true);
-    });
+    }, true);
 }
 
 void WebViewService::post_back_pressed(uint64_t handle) {
-    run_on_main(handle, [this, handle]() {
-        bool should_close = false;
-        {
-            std::lock_guard lock(mutex_);
-            const auto it = views_.find(handle);
-            if (it == views_.end()) return;
-            should_close = it->second->close_on_back;
-        }
-        if (should_close) {
-            (void)close_internal(handle, "back_pressed", true, true);
-        } else {
-            (void)post_message(handle, "ark:back", "{}");
-        }
-    });
+    bool should_close;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = views_.find(handle);
+        if (it == views_.end()) return;
+        should_close = it->second->close_on_back;
+    }
+    run_on_main(handle, [this, handle, should_close] {
+        if (should_close) (void)close_internal(handle, "back_pressed", true, true);
+        else (void)post_message(handle, "ark:back", "{}");
+    }, should_close);
 }
 
 void WebViewService::post_render_process_gone(uint64_t handle, bool crashed) {
@@ -1624,7 +1781,7 @@ void WebViewService::post_render_process_gone(uint64_t handle, bool crashed) {
         std::string("WebView render process gone for mod '") + owner + "' (crashed=" + (crashed ? "1" : "0") + ")");
     run_on_main(handle, [this, handle, crashed]() {
         (void)close_internal(handle, crashed ? "render_process_crashed" : "render_process_killed", false, true);
-    });
+    }, true);
 }
 
 void WebViewService::log(ArkLogLevel level, std::string_view msg) const {

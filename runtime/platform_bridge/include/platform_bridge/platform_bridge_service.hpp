@@ -5,13 +5,17 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <future>
+#include <condition_variable>
+#include <deque>
+#include <thread>
+#include <variant>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ark/core/hal.hpp"
@@ -147,6 +151,7 @@ public:
     using DialogCallback = std::function<void(uint64_t req_id, bool accepted, const std::string& text)>;
     using PickerCallback = std::function<void(uint64_t req_id, bool ok, const std::string& staged_path, const std::string& error)>;
     using ImageCallback = std::function<void(uint64_t req_id, const ImageProcessResult& result)>;
+    using ImportCallback = std::function<void(const RequestReceipt&)>;
     using UpdateProgressCallback = std::function<void(uint64_t req_id, uint32_t percent, const std::string& stage)>;
     using UpdateResultCallback = std::function<void(uint64_t req_id, bool ok, const std::string& output_path, const std::string& message)>;
     using StoreWatchCallback = std::function<void(const StoreWatchEvent& ev)>;
@@ -273,6 +278,8 @@ public:
     bool set_window_input_block(bool block_touch, bool block_back_key, bool block_keyboard) override;
     void set_key_event_handler(KeyEventHandler handler) override;
     static bool dispatch_native_key_event(const PlatformKeyEvent& ev);
+    static bool post_native_key_event(PlatformKeyEvent ev, std::function<bool()> claim,
+                                      std::function<void(bool)> finish);
     [[nodiscard]] static bool is_protected_system_key(int32_t android_key_code) noexcept;
 
     /* Async UI Dialogs (require ARK_CAP_PLATFORM_UI at Lua/caller gate) */
@@ -321,7 +328,10 @@ public:
     /* Safe binary file copy for confined mod staging/data directories */
     bool copy_import_file(const std::string& src_path,
                           const std::string& dst_path,
-                          std::string* out_error = nullptr) const;
+                          std::string* out_error = nullptr, const AsyncRequest& request = {}) const;
+    uint64_t stage_import_async(std::string owner, std::string src, std::string dst,
+                                std::optional<uint32_t> zip_limit, std::string mod_files_root,
+                                ImportCallback callback, std::string* out_error = nullptr);
 
     /* Pure-C++ RFC 6234 SHA-256 */
     [[nodiscard]] static std::string sha256_bytes(const void* data, size_t len);
@@ -333,6 +343,9 @@ public:
                                                  std::string_view item_id,
                                                  const std::string& staged_dir,
                                                  std::string* out_error = nullptr);
+    uint64_t store_commit_async(std::string owner, std::string ns, std::string item_id,
+                                std::string staged_dir, std::string mod_files_root,
+                                ImportCallback callback, std::string* out_error = nullptr);
     std::optional<AssetStoreRecord> store_patch_file(std::string_view ns,
                                                      std::string_view item_id,
                                                      std::string_view rel_path,
@@ -367,55 +380,38 @@ public:
     [[nodiscard]] static bool has_blocked_binary_magic(const uint8_t* data, size_t len) noexcept;
 
 private:
+    struct StoreWrite;
+    std::shared_ptr<StoreWrite> begin_store_write(std::string_view ns, std::string_view item_id,
+                                                  std::string* out_error);
+    std::mutex writers_mutex_;
+    std::unordered_set<std::string> store_writers_;
     core::ResourceDomain ownership_;
-    struct PendingDialog {
-        std::string owner_mod_id;
-        DialogCallback cb;
-        MainThreadDispatcher::CompletionSlot completion;
-        core::OwnerToken token = core::current_owner();
-    };
-
-    struct PendingPicker {
-        std::string owner_mod_id;
-        PickerCallback cb;
-        MainThreadDispatcher::CompletionSlot completion;
-        core::OwnerToken token = core::current_owner();
-    };
-
-    struct PendingImage {
-        std::string owner_mod_id;
-        ImageCallback cb;
-        MainThreadDispatcher::CompletionSlot completion;
-        core::OwnerToken token = core::current_owner();
-    };
-
-    struct PendingUpdate {
-        std::string owner_mod_id;
+    struct UpdateCallbacks {
         UpdateProgressCallback on_progress;
         UpdateResultCallback on_complete;
-        MainThreadDispatcher::CompletionSlot completion;
-        core::OwnerToken token = core::current_owner();
+    };
+    // Only the GL-side adapter holds extension callbacks. Workers carry request
+    // handles and domain data, never script references.
+    using ImportWork = std::function<std::any(const AsyncRequest&, std::string&)>;
+    uint64_t submit_import(const std::string& owner, ImportCallback callback, ImportWork work,
+                           std::string* out_error);
+    struct Pending {
+        std::string owner_mod_id;
+        AsyncRequest request;
+        std::variant<DialogCallback, PickerCallback, ImageCallback, UpdateCallbacks, ImportCallback> callback;
     };
 
-    struct CompletedEvent {
-        enum class Kind : uint8_t { Dialog = 0, Picker = 1, Image = 2, UpdateProgress = 3, UpdateResult = 4 };
-        Kind kind = Kind::Dialog;
-        uint64_t req_id = 0;
-        bool ok_or_accepted = false;
-        uint32_t progress_percent = 0;
-        std::string text_or_path;
-        std::string error;
-        ImageProcessResult image_result{};
-    };
-
-    template <class Requests, class Callback>
-    uint64_t begin_request_locked(Requests& requests, std::string& owner, Callback& callback,
-                                  uint32_t required = ARK_CAP_FILE_IMPORT);
-    template <class Requests>
-    void post_terminal(Requests& requests, CompletedEvent event);
-
+    template<class Callback>
+    AsyncRequest begin_request_locked(std::string_view owner, Callback& callback,
+                                      uint32_t required, bool submit);
+    template<class Callback>
+    AsyncRequest pending_request(uint64_t id);
+    void collect_released_requests();
+    void discard_request(uint64_t id);
+    void deliver_result(const RequestReceipt& receipt);
+    bool enqueue_worker(std::function<void()> work);
+    void worker_loop();
     MainThreadDispatcher* active_dispatcher() noexcept;
-    void deliver_completed_event(const CompletedEvent& ev);
     void deliver_store_watch(const StoreWatchEvent& ev);
     void log(ArkLogLevel level, std::string_view msg) const;
 
@@ -430,7 +426,9 @@ private:
 
     UpdateBuilder build_update_;
     std::function<void(bool)> readiness_sink_;
-    std::vector<std::future<void>> update_workers_;
+    std::condition_variable wake_worker_;
+    std::deque<std::function<void()>> work_;
+    std::thread worker_;
     mutable std::mutex mutex_;
     JniDispatch jni_{};
     struct StoreWatchFileStamp {
@@ -439,6 +437,9 @@ private:
         bool is_dir = false;
         bool operator==(const StoreWatchFileStamp&) const noexcept = default;
     };
+
+    static std::unordered_map<std::string, StoreWatchFileStamp> scan_snapshot(
+        const std::string& root, bool recursive, uint32_t cap);
 
     struct StoreWatchEntry {
         uint64_t id = 0;
@@ -453,15 +454,13 @@ private:
         bool recursive = true;
         float accum_ms = 0.0f;
         uint64_t generation = 0;
+        bool scheduled = false;
         std::unordered_map<std::string, StoreWatchFileStamp> snapshot;
         StoreWatchCallback cb;
         core::OwnerToken token = core::current_owner();
     };
 
-    std::unordered_map<uint64_t, PendingDialog> pending_dialogs_;
-    std::unordered_map<uint64_t, PendingPicker> pending_pickers_;
-    std::unordered_map<uint64_t, PendingImage> pending_images_;
-    std::unordered_map<uint64_t, PendingUpdate> pending_updates_;
+    std::unordered_map<uint64_t, Pending> pending_;
     std::unordered_map<uint64_t, StoreWatchEntry> store_watches_;
     std::atomic<uint32_t> store_watch_count_{0};
     std::atomic<uint64_t> next_watch_id_{1};

@@ -100,7 +100,24 @@ ArkGameplaySnapshot to_c_snapshot(const LiveGameplayState& st) noexcept {
 
 class GameplayModule;
 
-class GameplayModule final : public GameplayModuleBase {
+class GameplayModule final : public GameplayModuleBase, private ITimingScenePort {
+    RestartScene entered_chart(void* scene) const override {
+        if (!gameplay_ctx_ || !gameplay_ctx_->is_gameplay_thread() ||
+            gameplay_ctx_->active_scene() != scene) return {};
+        auto chart = gameplay_ctx_->chart_identity();
+        const auto* launches = gameplay_ctx_->launch_binding().source();
+        return {gameplay_ctx_->scene_generation(), std::move(chart.song_id), chart.difficulty,
+                gameplay_ctx_->has_pending_sandbox() || (launches && launches->launch_in_progress())};
+    }
+
+    void timeline_changed() override {
+        if (gameplay_ctx_) gameplay_ctx_->invalidate_frame_sample();
+    }
+
+    void interrupt_launch() override {
+        if (auto* launches = gameplay_ctx_->launch_binding().source()) launches->interrupt_for_restart();
+    }
+
 public:
     bool on_init(RuntimeContext& ctx) override {
         events_ = ctx.events;
@@ -123,7 +140,8 @@ public:
         touch_router_ = deps().touch_router;
         note_pipeline_ = deps().note_pipeline;
 
-        gameplay_ctx_ = std::make_unique<GameplayContext>(cocos, iso, ctx.logger, ctx.published_capabilities);
+        gameplay_ctx_ = std::make_unique<GameplayContext>(cocos, iso, ctx.logger, ctx.published_capabilities,
+                                                          ctx.main_thread);
         gameplay_ctx_->set_bindings(ctx.bindings);
         if (ctx.image) {
             gameplay_ctx_->bind_game_image(*ctx.image);
@@ -152,6 +170,7 @@ public:
         }
         if (auto* tm = deps().gameplay_timing) {
             gameplay_ctx_->bind_timing(tm);
+            tm->bind_timing_scene(this);
         }
         if (auto* tel = deps().telemetry) {
             tel->set_finish_listener([this](void* scene_ptr, bool is_early_or_lost) {
@@ -352,6 +371,7 @@ public:
     }
 
     void shutdown() override {
+        if (auto* tm = deps().gameplay_timing) tm->bind_timing_scene(nullptr);
         if (long_note_bound_) {
             note_pipeline_->clear_long_note_continuation();
             long_note_bound_ = false;

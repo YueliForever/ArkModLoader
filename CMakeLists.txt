@@ -724,6 +724,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     ark_add_test_suite(ark_test_sdk_audit
         tests/test_sdk_audit.cpp
         tests/test_runtime_contracts.cpp
+        tests/test_async_requests.cpp
         tests/test_hook_contracts.cpp
         tests/test_sdk_contracts.cpp
         tests/test_mod_isolation.cpp

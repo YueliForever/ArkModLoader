@@ -14,23 +14,55 @@
 #include <vector>
 
 #include "ark/core/event_result.hpp"
+#include "host/main_thread_dispatcher.hpp"
 
 namespace ark::runtime {
 
 /* Domain-neutral engine frame-phase lifecycle events */
 struct PreFrameEvent {
     float dt = 0.0f;
+    uint64_t frame = 0;
 };
 
 struct FrameTickEvent {
     float dt = 0.0f;
+    uint64_t frame = 0;
 };
 
 struct PostFrameEvent {
     float dt = 0.0f;
+    uint64_t frame = 0;
+};
+
+// Scoped metadata is separate from the public ABI payload. Borrowed engine
+// events never escape the publishing stack.
+struct EventContext {
+    std::string_view source;
+    uint64_t owner_id;
+    uint64_t sequence;
+    uint64_t frame;
+    uint64_t scene;
+    uint64_t revision;
 };
 
 namespace detail {
+
+struct Publication {
+    const void* channel;
+    EventContext context;
+    Publication* previous;
+    static inline thread_local Publication* current = nullptr;
+    static inline std::atomic<uint64_t> sequence{1};
+
+    Publication(const void* slot, EventContext value) noexcept
+        : channel(slot), context(value), previous(std::exchange(current, this)) {}
+    ~Publication() { current = previous; }
+    static bool active(const void* slot) noexcept {
+        for (auto* p = current; p; p = p->previous)
+            if (p->channel == slot) return true;
+        return false;
+    }
+};
 
 inline size_t next_event_type_id() noexcept {
     static std::atomic<size_t> counter{0};
@@ -143,6 +175,11 @@ private:
 
 public:
     TypedEventBus() = default;
+    void bind_dispatcher(MainThreadDispatcher* main) noexcept { main_ = main; }
+    static EventContext current_event() noexcept {
+        return detail::Publication::current ? detail::Publication::current->context : EventContext{};
+    }
+    uint64_t rejected_changes() const noexcept { return rejected_.load(); }
     ~TypedEventBus() = default;
 
     TypedEventBus(const TypedEventBus&) = delete;
@@ -175,20 +212,21 @@ public:
             return publish_v2(event).count;
         }
         core::EventDelivery publish_v2(const EventT& event) const {
-            return slot_ ? slot_->publish_erased(&event, generation_) : core::EventDelivery{};
+            return slot_ ? bus_->dispatch(*slot_, event, generation_) : core::EventDelivery{};
         }
 
     private:
         friend class TypedEventBus;
-        explicit FastChannel(const ChannelSlot* slot) noexcept
-            : slot_(slot), generation_(slot->generation.load(std::memory_order_acquire)) {}
+        FastChannel(const TypedEventBus* bus, const ChannelSlot* slot) noexcept
+            : bus_(bus), slot_(slot), generation_(slot->generation.load(std::memory_order_acquire)) {}
+        const TypedEventBus* bus_ = nullptr;
         const ChannelSlot* slot_ = nullptr;
         uint64_t generation_ = 0;
     };
 
     template <typename EventT>
     [[nodiscard]] FastChannel<EventT> bind_channel() {
-        return FastChannel<EventT>(&slot_for(detail::event_type_id<EventT>()));
+        return FastChannel<EventT>(this, &slot_for(detail::event_type_id<EventT>()));
     }
 
     template <typename EventT, typename Fn>
@@ -236,6 +274,7 @@ public:
         if (!handle) return false;
         ChannelSlot* slot = find_slot(handle.type_id);
         if (!slot) return false;
+        std::shared_ptr<const DispatchTable> retired;
         std::lock_guard lock(slot->mutex);
         if (!slot->table || slot->table->entries.empty()) return false;
         auto next = std::make_shared<DispatchTable>(*slot->table);
@@ -250,6 +289,7 @@ public:
             next->intercepts = std::any_of(next->entries.begin(), next->entries.end(),
                                            [](const DispatchEntry& entry) { return entry.intercepts; });
         }
+        retired = std::move(slot->table);
         slot->table = (after == 0u) ? nullptr : std::move(next);
         slot->count.store(after, std::memory_order_release);
         return true;
@@ -263,7 +303,7 @@ public:
     template <typename EventT>
     core::EventDelivery publish_v2(const EventT& event) const {
         const ChannelSlot* slot = find_slot_const(detail::event_type_id<EventT>());
-        return slot ? slot->publish_erased(&event) : core::EventDelivery{};
+        return slot ? dispatch(*slot, event, 0) : core::EventDelivery{};
     }
 
     template <typename EventT>
@@ -296,10 +336,12 @@ public:
     }
 
     void clear() {
+        main_ = nullptr;
+        std::vector<std::shared_ptr<const DispatchTable>> retired;
         for (auto& slot : fast_slots_) {
             std::lock_guard lock(slot.mutex);
             slot.generation.fetch_add(1, std::memory_order_release);
-            slot.table.reset();
+            if (slot.table) retired.push_back(std::move(slot.table));
             slot.count.store(0u, std::memory_order_release);
         }
         std::lock_guard lock(overflow_mutex_);
@@ -307,12 +349,58 @@ public:
             if (!slot) continue;
             std::lock_guard slock(slot->mutex);
             slot->generation.fetch_add(1, std::memory_order_release);
-            slot->table.reset();
+            if (slot->table) retired.push_back(std::move(slot->table));
             slot->count.store(0u, std::memory_order_release);
         }
     }
 
 private:
+    template<class Event>
+    core::EventDelivery dispatch(const ChannelSlot& slot, const Event& event, uint64_t expected) const {
+        if (!slot.count.load(std::memory_order_acquire)) return {};
+        const auto& owner = core::current_owner();
+        auto context = current_event();
+        context.owner_id = owner ? owner->owner_id : 0;
+        context.source = "runtime";
+        if constexpr (requires { Event::change_source; }) {
+            context.source = Event::change_source;
+            if constexpr (requires { event.revision; }) context.revision = event.revision;
+            // Only value-owned change notifications can be deferred. Vetoes,
+            // borrowed scenes, exit and settlement retain synchronous ordering.
+            auto* main = main_.load(std::memory_order_acquire);
+            if (main && (detail::Publication::active(&slot) || !main->is_event_thread())) {
+                const auto epoch = expected ? expected : slot.generation.load();
+                if (!main->post([life = std::weak_ptr(life_), &slot, event, context, epoch]() mutable {
+                        if (life.expired() || slot.generation.load() != epoch) return;
+                        context.frame = current_event().frame;
+                        context.sequence = detail::Publication::sequence.fetch_add(1, std::memory_order_relaxed);
+                        detail::Publication guard(&slot, context);
+                        slot.publish_erased(&event, epoch);
+                    })) ++rejected_;
+                return {};
+            }
+        } else if constexpr (requires { event.scene.root; }) {
+            context.source = "scene";
+            context.scene = event.scene.root;
+        } else if constexpr (requires { event.chart.revision; }) {
+            context.source = "gameplay";
+            context.revision = event.chart.revision;
+            context.scene = event.chart.root;
+        }
+        context.sequence = detail::Publication::sequence.fetch_add(1, std::memory_order_relaxed);
+        if constexpr (std::is_same_v<Event, FrameTickEvent> || std::is_same_v<Event, PreFrameEvent> ||
+                      std::is_same_v<Event, PostFrameEvent>) {
+            context.source = "frame";
+            context.frame = event.frame ? event.frame : context.sequence;
+        }
+        detail::Publication guard(&slot, context);
+        return slot.publish_erased(&event, expected);
+    }
+
+    std::atomic<MainThreadDispatcher*> main_{nullptr};
+    std::shared_ptr<char> life_ = std::make_shared<char>();
+    mutable std::atomic<uint64_t> rejected_{0};
+
     static void insert_entry(ChannelSlot& slot, DispatchEntry entry) {
         std::lock_guard lock(slot.mutex);
         auto next = slot.table ? std::make_shared<DispatchTable>(*slot.table)

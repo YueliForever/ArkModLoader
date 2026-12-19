@@ -28,6 +28,55 @@ bool is_path_under_base(const fs::path& candidate, const fs::path& base) {
 
 } // namespace
 
+std::unordered_map<std::string, PlatformBridgeService::StoreWatchFileStamp>
+PlatformBridgeService::scan_snapshot(const std::string& root, bool recursive, uint32_t cap) {
+    const auto root_fs = core::path_from_utf8(root);
+    std::unordered_map<std::string, StoreWatchFileStamp> snap;
+    std::error_code sec;
+    if (!fs::is_directory(root_fs, sec) || sec) return snap;
+    auto visit = [&](const fs::directory_entry& ent) {
+        if (snap.size() >= cap) return;
+        std::error_code tec;
+        const auto st = ent.symlink_status(tec);
+        if (tec || fs::is_symlink(st)) return;
+        if (!fs::is_regular_file(st) && !fs::is_directory(st)) return;
+        const fs::path rel = fs::relative(ent.path(), root_fs, tec);
+        if (tec || rel.empty()) return;
+        const std::string rel_s = core::path_to_generic_utf8(rel);
+        if (rel_s.empty() || rel_s == "." || rel_s.starts_with("..")) return;
+        StoreWatchFileStamp stamp{};
+        stamp.is_dir = fs::is_directory(st);
+        if (!stamp.is_dir) {
+            const auto fsz = fs::file_size(ent.path(), tec);
+            if (!tec) stamp.size = fsz;
+        }
+        tec.clear();
+        const auto wt = fs::last_write_time(ent.path(), tec);
+        if (!tec) {
+            stamp.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wt.time_since_epoch()).count();
+        }
+        snap.emplace(rel_s, stamp);
+    };
+    if (recursive) {
+        for (auto it = fs::recursive_directory_iterator(root_fs, fs::directory_options::skip_permission_denied, sec);
+             !sec && it != fs::recursive_directory_iterator(); it.increment(sec)) {
+            if (it.depth() > 10) {
+                it.disable_recursion_pending();
+                continue;
+            }
+            visit(*it);
+            if (snap.size() >= cap) break;
+        }
+    } else {
+        for (auto it = fs::directory_iterator(root_fs, fs::directory_options::skip_permission_denied, sec);
+             !sec && it != fs::directory_iterator(); it.increment(sec)) {
+            visit(*it);
+            if (snap.size() >= cap) break;
+        }
+    }
+    return snap;
+}
+
 std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod_id,
                                                            const StoreWatchOptions& opts,
                                                            std::string_view mod_files_root,
@@ -107,54 +156,7 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
     const std::string root_utf8 = core::path_to_generic_utf8(target_dir);
     const std::string dedupe_key = opts.key.empty() ? root_utf8 : opts.key;
 
-    auto scan_snapshot = [&](const fs::path& root_fs, bool recursive, uint32_t cap) {
-        std::unordered_map<std::string, StoreWatchFileStamp> snap;
-        std::error_code sec;
-        if (!fs::is_directory(root_fs, sec) || sec) return snap;
-        auto visit = [&](const fs::directory_entry& ent) {
-            if (snap.size() >= cap) return;
-            std::error_code tec;
-            const auto st = ent.symlink_status(tec);
-            if (tec || fs::is_symlink(st)) return;
-            if (!fs::is_regular_file(st) && !fs::is_directory(st)) return;
-            const fs::path rel = fs::relative(ent.path(), root_fs, tec);
-            if (tec || rel.empty()) return;
-            const std::string rel_s = core::path_to_generic_utf8(rel);
-            if (rel_s.empty() || rel_s == "." || rel_s.starts_with("..")) return;
-            StoreWatchFileStamp stamp{};
-            stamp.is_dir = fs::is_directory(st);
-            if (!stamp.is_dir) {
-                const auto fsz = fs::file_size(ent.path(), tec);
-                if (!tec) stamp.size = fsz;
-            }
-            tec.clear();
-            const auto wt = fs::last_write_time(ent.path(), tec);
-            if (!tec) {
-                stamp.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wt.time_since_epoch()).count();
-            }
-            snap.emplace(rel_s, stamp);
-        };
-        if (recursive) {
-            for (auto it = fs::recursive_directory_iterator(root_fs, fs::directory_options::skip_permission_denied, sec);
-                 !sec && it != fs::recursive_directory_iterator(); it.increment(sec)) {
-                if (it.depth() > 10) {
-                    it.disable_recursion_pending();
-                    continue;
-                }
-                visit(*it);
-                if (snap.size() >= cap) break;
-            }
-        } else {
-            for (auto it = fs::directory_iterator(root_fs, fs::directory_options::skip_permission_denied, sec);
-                 !sec && it != fs::directory_iterator(); it.increment(sec)) {
-                visit(*it);
-                if (snap.size() >= cap) break;
-            }
-        }
-        return snap;
-    };
-
-    auto baseline = scan_snapshot(target_dir, opts.recursive, max_entries);
+    auto baseline = scan_snapshot(root_utf8, opts.recursive, max_entries);
 
     StoreWatchCallback retired_cb;
     uint64_t watch_id = 0;
@@ -176,6 +178,13 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
                 store_watches_.erase(it);
                 break;
             }
+        }
+        if (store_watches_.size() >= 128 ||
+            std::count_if(store_watches_.begin(), store_watches_.end(), [&](const auto& record) {
+                return record.second.owner_mod_id == owner_mod_id && record.second.token == token;
+            }) >= 16) {
+            if (out_error) *out_error = "Store watch limit reached";
+            return std::nullopt;
         }
         watch_id = next_watch_id_.fetch_add(1, std::memory_order_relaxed);
         StoreWatchEntry entry{};
@@ -266,6 +275,7 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
         std::string root_dir;
         bool recursive = true;
         uint32_t max_entries = 4096;
+        uint64_t generation = 0;
     };
     std::vector<ScanTask> tasks;
     {
@@ -274,78 +284,18 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
             if (watch_id != 0 && id != watch_id) continue;
             if (core::current_owner() && !core::same_owner(w.token)) continue;
             if (!owner_mod_id.empty() && w.owner_mod_id != owner_mod_id) continue;
-            tasks.push_back(ScanTask{id, w.root_dir, w.recursive, w.max_entries});
+            tasks.push_back(ScanTask{id, w.root_dir, w.recursive, w.max_entries, w.generation});
         }
     }
     if (tasks.empty()) return 0;
 
-    struct ScanResult {
-        uint64_t id = 0;
-        std::unordered_map<std::string, StoreWatchFileStamp> fresh;
-    };
-    std::vector<ScanResult> scanned;
-    scanned.reserve(tasks.size());
-    for (const auto& t : tasks) {
-        std::unordered_map<std::string, StoreWatchFileStamp> snap;
-        std::error_code ec;
-        const fs::path root_fs = core::path_from_utf8(t.root_dir);
-        if (fs::is_directory(root_fs, ec) && !ec) {
-            auto visit = [&](const fs::directory_entry& ent) {
-                if (snap.size() >= t.max_entries) return;
-                std::error_code tec;
-                const auto st = ent.symlink_status(tec);
-                if (tec || fs::is_symlink(st)) return;
-                if (!fs::is_regular_file(st) && !fs::is_directory(st)) return;
-                const fs::path rel = fs::relative(ent.path(), root_fs, tec);
-                if (tec || rel.empty()) return;
-                const std::string rel_s = core::path_to_generic_utf8(rel);
-                if (rel_s.empty() || rel_s == "." || rel_s.starts_with("..")) return;
-                StoreWatchFileStamp stamp{};
-                stamp.is_dir = fs::is_directory(st);
-                if (!stamp.is_dir) {
-                    const auto fsz = fs::file_size(ent.path(), tec);
-                    if (!tec) stamp.size = fsz;
-                }
-                tec.clear();
-                const auto wt = fs::last_write_time(ent.path(), tec);
-                if (!tec) {
-                    stamp.mtime_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(wt.time_since_epoch()).count();
-                }
-                snap.emplace(rel_s, stamp);
-            };
-            if (t.recursive) {
-                for (auto it = fs::recursive_directory_iterator(root_fs, fs::directory_options::skip_permission_denied, ec);
-                     !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-                    if (it.depth() > 10) {
-                        it.disable_recursion_pending();
-                        continue;
-                    }
-                    visit(*it);
-                    if (snap.size() >= t.max_entries) break;
-                }
-            } else {
-                for (auto it = fs::directory_iterator(root_fs, fs::directory_options::skip_permission_denied, ec);
-                     !ec && it != fs::directory_iterator(); it.increment(ec)) {
-                    visit(*it);
-                    if (snap.size() >= t.max_entries) break;
-                }
-            }
-        }
-        scanned.push_back(ScanResult{t.id, std::move(snap)});
-    }
-
-    struct DispatchItem {
-        std::string owner;
-        core::OwnerToken token;
-        StoreWatchEvent ev;
-    };
-    std::vector<DispatchItem> to_dispatch;
-    const int64_t ts = now_unix_ms();
-    {
-        std::lock_guard lock(mutex_);
-        for (auto& sr : scanned) {
-            auto it = store_watches_.find(sr.id);
-            if (it == store_watches_.end()) continue;
+    uint32_t dispatched = 0;
+    for (const auto& task : tasks) {
+        auto fresh = scan_snapshot(task.root_dir, task.recursive, task.max_entries);
+        {
+            std::lock_guard lock(mutex_);
+            auto it = store_watches_.find(task.id);
+            if (it == store_watches_.end() || it->second.generation != task.generation) continue;
             auto& w = it->second;
             w.accum_ms = 0.0f;
 
@@ -354,7 +304,7 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
             ev.key = w.key;
             ev.scope_kind = w.scope_kind;
             ev.ns = w.ns;
-            for (const auto& [rel, stamp] : sr.fresh) {
+            for (const auto& [rel, stamp] : fresh) {
                 auto prev = w.snapshot.find(rel);
                 if (prev == w.snapshot.end()) {
                     ev.added.push_back(rel);
@@ -363,42 +313,36 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
                 }
             }
             for (const auto& [rel, _] : w.snapshot) {
-                if (!sr.fresh.contains(rel)) {
+                if (!fresh.contains(rel)) {
                     ev.removed.push_back(rel);
                 }
             }
-            w.snapshot = std::move(sr.fresh);
             if (ev.added.empty() && ev.modified.empty() && ev.removed.empty()) {
                 continue;
             }
             std::sort(ev.added.begin(), ev.added.end());
             std::sort(ev.modified.begin(), ev.modified.end());
             std::sort(ev.removed.begin(), ev.removed.end());
-            w.generation += 1;
-            ev.generation = w.generation;
-            ev.total_files = static_cast<uint32_t>(w.snapshot.size());
-            ev.scanned_at_ms = ts;
-            if (w.cb) {
-                to_dispatch.push_back(DispatchItem{w.owner_mod_id, w.token, std::move(ev)});
+            ev.generation = w.generation + 1;
+            ev.total_files = static_cast<uint32_t>(fresh.size());
+            ev.scanned_at_ms = now_unix_ms();
+            core::OwnerScope scope(w.token);
+            if (active_dispatcher()->post([this, alive = alive_, ev = std::move(ev)] {
+                    if (alive->load(std::memory_order_acquire)) deliver_store_watch(ev);
+                }, w.owner_mod_id)) {
+                // Commit the new baseline only after admission. A full queue
+                // leaves this diff observable at the next poll.
+                ++w.generation;
+                w.snapshot = std::move(fresh);
+                ++dispatched;
             }
         }
     }
-
-    auto* d = active_dispatcher();
-    for (auto& item : to_dispatch) {
-        core::OwnerScope scope(item.token);
-        if (d) {
-            (void)d->post(
-                [this, alive = alive_, ev = std::move(item.ev)]() {
-                    if (alive->load(std::memory_order_acquire)) deliver_store_watch(ev);
-                },
-                item.owner);
-        }
-    }
-    return static_cast<uint32_t>(to_dispatch.size());
+    return dispatched;
 }
 
 void PlatformBridgeService::tick_store_watches(float dt) {
+    collect_released_requests();
     if (store_watch_count_.load(std::memory_order_relaxed) == 0) return;
     if (!(dt > 0.0f)) return;
     const float dt_ms = std::min(dt * 1000.0f, 5000.0f);
@@ -407,14 +351,23 @@ void PlatformBridgeService::tick_store_watches(float dt) {
         std::lock_guard lock(mutex_);
         for (auto& [id, w] : store_watches_) {
             w.accum_ms += dt_ms;
-            if (w.accum_ms >= static_cast<float>(w.poll_interval_ms)) {
+            if (!w.scheduled && w.accum_ms >= static_cast<float>(w.poll_interval_ms)) {
+                w.scheduled = true;
                 w.accum_ms = 0.0f;
                 due_ids.push_back(id);
             }
         }
     }
     for (uint64_t id : due_ids) {
-        (void)poll_store_watches({}, id);
+        auto done = [this, id] {
+            std::lock_guard lock(mutex_);
+            if (auto it = store_watches_.find(id); it != store_watches_.end()) it->second.scheduled = false;
+        };
+        if (!enqueue_worker([this, id, done] {
+                try { (void)poll_store_watches({}, id); }
+                catch (...) { done(); throw; }
+                done();
+            })) done();
     }
 }
 

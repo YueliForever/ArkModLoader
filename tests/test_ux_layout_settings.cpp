@@ -700,6 +700,11 @@ void test_lua_sandboxed_require_and_modular_manager() {
         local mu = require("lib.math_util")
         return { sum = mu.add(20, 22) }
     )LUA");
+    write_text_file(mod_dir / "retry.lua", R"LUA(
+        tries = (tries or 0) + 1
+        if tries == 1 then error("first attempt") end
+        return false
+    )LUA");
     write_text_file(mod_dir / "cyc_a.lua", "require('cyc_b'); return 1\n");
     write_text_file(mod_dir / "cyc_b.lua", "require('cyc_a'); return 1\n");
     // Fake Lua 5.4 bytecode signature (`\x1bLua`) MUST be rejected by text-only `"t"` loader!
@@ -719,6 +724,10 @@ void test_lua_sandboxed_require_and_modular_manager() {
         assert(pcall(require, "/etc/passwd") == false)
         assert(pcall(require, "C:/Windows/win.ini") == false)
         assert(pcall(require, "cyc_a") == false)
+        local ok, cause = pcall(require, "cyc_b")
+        assert(not ok and cause:find("circular module dependency", 1, true))
+        assert(not pcall(require, "retry"))
+        assert(require("retry") == false and require("retry") == false and tries == 2)
         assert(pcall(require, "compiled") == false)
         REQUIRE_ALL_OK = true
     )LUA");

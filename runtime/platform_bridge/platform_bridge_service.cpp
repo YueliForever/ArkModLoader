@@ -5,6 +5,7 @@
 #include "ark/core/fs_utf8.hpp"
 #include "ark/core/json.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
+#include "data/atomic_document_store.hpp"
 #include "data/package_repackager.hpp"
 #include "data/zip_archive.hpp"
 
@@ -33,7 +34,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// OS callbacks can outlive a host. Never reuse request numbers on a fresh bridge.
+// Local namespace for bridge labels and temporary file names only.
 uint64_t next_platform_bridge_seq() noexcept {
     static std::atomic<uint64_t> seq{1};
     return seq.fetch_add(1, std::memory_order_relaxed);
@@ -789,20 +790,14 @@ void PlatformBridgeService::shutdown() {
     }
     active_guard_.reset();
     JniDispatch retired;
-    std::vector<std::future<void>> workers;
-    decltype(pending_dialogs_) dialogs;
-    decltype(pending_pickers_) pickers;
-    decltype(pending_images_) images;
-    decltype(pending_updates_) updates;
+    decltype(pending_) retired_requests;
+    decltype(work_) queued;
     decltype(store_watches_) watches;
     {
         std::lock_guard lock(mutex_);
         retired = std::exchange(jni_, JniDispatch{});
-        workers.swap(update_workers_);
-        dialogs.swap(pending_dialogs_);
-        pickers.swap(pending_pickers_);
-        images.swap(pending_images_);
-        updates.swap(pending_updates_);
+        queued.swap(work_);
+        retired_requests.swap(pending_);
         watches.swap(store_watches_);
         store_watch_count_.store(0, std::memory_order_release);
     }
@@ -810,13 +805,14 @@ void PlatformBridgeService::shutdown() {
     callback_guard_.reset();
     if (retired.available() && readiness_sink_) readiness_sink_(false);
     // Release captured script references on the main thread, outside mutex_.
-    dialogs.clear();
-    pickers.clear();
-    images.clear();
-    updates.clear();
+    for (auto& [_, pending] : retired_requests) {
+        pending.request.retire();
+    }
+    retired_requests.clear();
     watches.clear();
-    // A worker may still be posting its final result. Never wait under mutex_.
-    for (auto& worker : workers) worker.wait();
+    queued.clear();
+    wake_worker_.notify_one();
+    if (worker_.joinable()) worker_.join();
     if (auto* d = active_dispatcher()) {
         d->cancel_for_owner(dispatcher_owner_);
     }
@@ -824,6 +820,14 @@ void PlatformBridgeService::shutdown() {
 
 void PlatformBridgeService::bind_main_thread(MainThreadDispatcher* main_thread) {
     if (auto* prev = active_dispatcher(); prev && prev != main_thread) {
+        decltype(pending_) retired;
+        {
+            std::lock_guard lock(mutex_);
+            retired.swap(pending_);
+        }
+        for (auto& [_, pending] : retired) {
+            pending.request.retire();
+        }
         prev->cancel_for_owner(dispatcher_owner_);
     }
     if (main_thread) {
@@ -949,7 +953,7 @@ ZipExtractResult PlatformBridgeService::extract_zip_secure(const std::string& zi
 
 bool PlatformBridgeService::copy_import_file(const std::string& src_path,
                                              const std::string& dst_path,
-                                             std::string* out_error) const {
+                                             std::string* out_error, const AsyncRequest& request) const {
     constexpr uint64_t kMaxImportCopyBytes = 256ull * 1024ull * 1024ull;
     auto fail = [&](std::string_view msg) {
         if (out_error) *out_error = msg;
@@ -1017,6 +1021,7 @@ bool PlatformBridgeService::copy_import_file(const std::string& src_path,
         }
         std::vector<char> buf(65536);
         while (ifs) {
+            if (request && !request.live()) break;
             ifs.read(buf.data(), static_cast<std::streamsize>(buf.size()));
             const auto got = ifs.gcount();
             if (got > 0) {
@@ -1041,6 +1046,10 @@ bool PlatformBridgeService::copy_import_file(const std::string& src_path,
         }
     }
 
+    if (request && !request.commit()) {
+        fs::remove(tmp_fs, ec);
+        return fail("Import copy cancelled");
+    }
     ec.clear();
     fs::rename(tmp_fs, dst_fs, ec);
     if (ec) {
@@ -1060,146 +1069,271 @@ static bool can_access_store(std::string_view ns) noexcept {
     return !token || (token->permits(ARK_CAP_FILE_IMPORT) && (token->mod_id == ns || core::is_manager()));
 }
 
-std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_view ns,
-                                                                    std::string_view item_id,
-                                                                    const std::string& staged_dir,
-                                                                    std::string* out_error) {
-    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id)) {
-        if (out_error) *out_error = "Invalid asset store namespace or item_id";
-        return std::nullopt;
+// A store item has one writer from admission through publication. Readers keep
+// seeing the previous current.rev while the next revision is prepared.
+struct PlatformBridgeService::StoreWrite {
+    PlatformBridgeService* service = nullptr;
+    std::string key;
+    ~StoreWrite() {
+        if (!service) return;
+        std::lock_guard lock(service->writers_mutex_);
+        service->store_writers_.erase(key);
     }
-    std::error_code ec;
-    const fs::path staged_fs = core::path_from_utf8(staged_dir);
-    if (store_root_.empty() || !fs::is_directory(staged_fs, ec)) {
-        if (out_error) *out_error = "Invalid store root or staged directory";
-        return std::nullopt;
-    }
+};
 
-    /* 1. Walk staged_dir safely, reject symlinks/executables/ELF/DEX, compute per-file SHA-256 */
-    struct StagedFile {
-        std::string rel;
-        fs::path src;
-        std::string sha256;
-        uint64_t size = 0;
+std::shared_ptr<PlatformBridgeService::StoreWrite> PlatformBridgeService::begin_store_write(
+    std::string_view ns, std::string_view item_id, std::string* out_error) {
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
+        if (out_error) *out_error = "Invalid asset store namespace, item_id, or root";
+        return {};
+    }
+    // Store tokens are ASCII. Fold case to serialize aliases on case-insensitive filesystems.
+    std::string key = std::string(ns) + "/" + std::string(item_id);
+    for (char& c : key) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    auto writer = std::make_shared<StoreWrite>();
+    writer->key = std::move(key);
+    std::lock_guard lock(writers_mutex_);
+    if (!store_writers_.insert(writer->key).second) {
+        if (out_error) *out_error = "Asset store item busy";
+        return {};
+    }
+    writer->service = this;
+    return writer;
+}
+
+namespace {
+struct AssetInput {
+    std::string rel;
+    fs::path src;
+    std::string digest{};
+};
+
+struct UnpublishedDirectory {
+    fs::path path;
+    ~UnpublishedDirectory() {
+        if (path.empty()) return;
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+};
+
+// Full imports and single-file patches share one writer. Digest the exact
+// bytes copied to a private directory so the revision identifies its content.
+std::optional<AssetStoreRecord> publish_assets(
+    const std::string& store_root, std::string_view ns, std::string_view item_id,
+    std::vector<AssetInput> files, std::string* out_error, const AsyncRequest& request = {}) {
+    using Bridge = PlatformBridgeService;
+    auto fail = [&](std::string_view message) -> std::optional<AssetStoreRecord> {
+        if (out_error) *out_error = message;
+        return std::nullopt;
     };
-    std::vector<StagedFile> files;
-    const fs::path src_root = fs::weakly_canonical(staged_fs, ec);
-    if (ec) {
-        if (out_error) *out_error = "Cannot canonicalize staged directory";
-        return std::nullopt;
-    }
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.rel < b.rel; });
+    std::error_code ec;
+    const auto root = fs::weakly_canonical(core::path_from_utf8(store_root), ec);
+    if (ec || root.empty()) return fail("Invalid asset store root");
+    const auto item = root / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
+    if (!path_is_inside_root(item, root)) return fail("Store path escapes store_root");
+    fs::create_directories(item, ec);
+    if (ec) return fail("Cannot create store item directory");
 
-    for (auto it = fs::recursive_directory_iterator(src_root, fs::directory_options::none, ec);
-         !ec && it != fs::recursive_directory_iterator(); ++it) {
-        if (it.depth() > 10) {
-            if (out_error) *out_error = "Staged directory exceeds max depth";
-            return std::nullopt;
-        }
-        const auto st = it->symlink_status(ec);
-        if (ec || fs::is_symlink(st)) {
-            if (out_error) *out_error = "Symlinks are forbidden in staged assets";
-            return std::nullopt;
-        }
-        if (!fs::is_regular_file(st)) continue;
-        if (files.size() >= 4096) {
-            if (out_error) *out_error = "Staged asset exceeds 4096 file limit";
-            return std::nullopt;
-        }
-
-        const std::string rel = core::path_to_generic_utf8(fs::relative(it->path(), src_root, ec));
-        if (ec || rel == ".ark_manifest.sha256" || !is_safe_relative_entry_path(rel) ||
-            is_blocked_executable_filename(rel)) {
-            if (out_error) *out_error = "Blocked or unsafe file in staged assets: " + rel;
-            return std::nullopt;
-        }
-
-        uint8_t head[4]{};
-        {
-            std::ifstream hfs(it->path(), std::ios::binary);
-            hfs.read(reinterpret_cast<char*>(head), 4);
-            const auto got = static_cast<size_t>(hfs.gcount());
-            if (has_blocked_binary_magic(head, got)) {
-                if (out_error) *out_error = "Blocked ELF/DEX binary payload: " + rel;
-                return std::nullopt;
-            }
-        }
-
-        std::string herr;
-        auto digest = sha256_file(core::path_to_utf8(it->path()), &herr);
-        if (!digest) {
-            if (out_error) *out_error = herr;
-            return std::nullopt;
-        }
-        const uint64_t fsz = fs::file_size(it->path(), ec);
-        files.push_back(StagedFile{rel, it->path(), *digest, fsz});
-    }
-
-    if (ec || files.empty()) {
-        if (out_error) *out_error = "Staged directory contains no regular files";
-        return std::nullopt;
-    }
-
-    std::sort(files.begin(), files.end(),
-              [](const StagedFile& a, const StagedFile& b) { return a.rel < b.rel; });
-
+    const auto tmp = item / (".incoming_" + std::to_string(next_platform_bridge_seq()));
+    if (!fs::create_directory(tmp, ec)) return fail("Cannot create private asset directory");
+    UnpublishedDirectory cleanup{tmp};
     std::ostringstream manifest;
-    uint64_t total_bytes = 0;
-    for (const auto& f : files) {
-        manifest << f.sha256 << "  " << f.size << "  " << f.rel << '\n';
-        total_bytes += f.size;
-    }
-    const std::string manifest_str = manifest.str();
-    const std::string bundle_sha = sha256_bytes(manifest_str.data(), manifest_str.size());
-    const std::string rev = bundle_sha.substr(0, 16);
-
-    /* 2. Materialize into <store_root>/<ns>/<item_id>/rev_<rev>/ */
-    const fs::path store_root_fs = core::path_from_utf8(store_root_);
-    fs::create_directories(store_root_fs, ec);
-    const fs::path item_root = store_root_fs / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
-    const fs::path rev_dir   = item_root / ("rev_" + rev);
-    fs::create_directories(rev_dir, ec);
-    if (ec) {
-        if (out_error) *out_error = "Failed to create revision directory";
-        return std::nullopt;
-    }
-
-    for (const auto& f : files) {
-        const fs::path dst = rev_dir / core::path_from_utf8(f.rel);
+    std::vector<uint8_t> buffer(65536);
+    uint64_t total = 0;
+    for (auto& file : files) {
+        if (request && !request.live()) return fail("Asset import cancelled");
+        const auto dst = tmp / core::path_from_utf8(file.rel);
         fs::create_directories(dst.parent_path(), ec);
-        fs::copy_file(f.src, dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            if (out_error) *out_error = "Failed to store file: " + f.rel;
-            return std::nullopt;
+        if (ec || fs::exists(dst, ec) || ec) return fail("Conflicting asset path: " + file.rel);
+        const auto st = fs::symlink_status(file.src, ec);
+        if (ec || !fs::is_regular_file(st)) return fail("Invalid source file: " + file.rel);
+        std::ifstream in(file.src, std::ios::binary);
+        std::ofstream out(dst, std::ios::binary);
+        if (!in || !out) return fail("Cannot open asset file: " + file.rel);
+        Sha256Ctx digest;
+        uint64_t size = 0;
+        while (in) {
+            if (request && !request.live()) return fail("Asset import cancelled");
+            in.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(buffer.size()));
+            const auto count = static_cast<size_t>(in.gcount());
+            if (size == 0 && Bridge::has_blocked_binary_magic(buffer.data(), count))
+                return fail("Blocked executable binary payload: " + file.rel);
+            if (count == 0) break;
+            out.write(reinterpret_cast<const char*>(buffer.data()), in.gcount());
+            if (!out) return fail("Cannot write asset file: " + file.rel);
+            digest.update(buffer.data(), count);
+            size += count;
         }
+        out.close();
+        if (in.bad() || !out) return fail("Incomplete asset copy: " + file.rel);
+        total += size;
+        file.digest = digest.final_hex();
+        manifest << file.digest << "  " << size << "  " << file.rel << '\n';
+    }
+    const auto contents = manifest.str();
+    const auto sha = Bridge::sha256_bytes(contents.data(), contents.size());
+    const auto rev = sha.substr(0, 16);
+    const auto live = item / ("rev_" + rev);
+    const auto marker = ".ark_manifest.sha256";
+    const bool reuse = fs::exists(live, ec);
+    if (ec) return fail("Cannot inspect asset revision");
+    if (reuse) {
+        if (!path_is_inside_root(live, root) || Bridge::sha256_file(core::path_to_utf8(live / marker)) != sha)
+            return fail("Conflicting asset revision");
+        for (const auto& file : files) {
+            if (request && !request.live()) return fail("Asset import cancelled");
+            const auto rel = core::path_from_utf8(file.rel);
+            if (!path_is_inside_root(live / rel, live) ||
+                Bridge::sha256_file(core::path_to_utf8(live / rel)) != file.digest)
+                return fail("Existing revision differs: " + file.rel);
+        }
+    } else {
+        std::ofstream out(tmp / marker, std::ios::binary);
+        out << contents;
+        out.close();
+        if (!out) return fail("Cannot write asset manifest");
     }
 
-    /* 3. Write revision manifest & atomically switch current.rev */
-    {
-        std::ofstream mfs(rev_dir / ".ark_manifest.sha256", std::ios::binary | std::ios::trunc);
-        mfs << manifest_str;
+    std::ostringstream pointer;
+    pointer << rev << '\n' << sha << '\n' << files.size() << '\n' << total << '\n';
+    AssetStoreRecord record{std::string(ns), std::string(item_id), rev, sha, core::path_to_utf8(live),
+                            static_cast<uint32_t>(files.size()), total};
+    // Once the final rename sequence begins the host owns its outcome.
+    if (request && !request.commit()) return fail("Asset import cancelled");
+    if (!reuse) {
+        fs::rename(tmp, live, ec);
+        if (ec) return fail("Cannot publish asset revision");
+        cleanup.path.clear();
     }
-    {
-        const fs::path cur_tmp = item_root / "current.rev.tmp";
-        const fs::path cur_dst = item_root / "current.rev";
-        std::ofstream cfs(cur_tmp, std::ios::binary | std::ios::trunc);
-        cfs << rev << '\n' << bundle_sha << '\n' << files.size() << '\n' << total_bytes << '\n';
-        cfs.close();
-        fs::rename(cur_tmp, cur_dst, ec);
-        if (ec) {
-            fs::copy_file(cur_tmp, cur_dst, fs::copy_options::overwrite_existing, ec);
-            fs::remove(cur_tmp, ec);
-        }
-    }
+    if (!data::atomic_write_file(item / "current.rev", pointer.str(), out_error)) return std::nullopt;
+    return record;
+}
 
-    AssetStoreRecord rec;
-    rec.ns = std::string(ns);
-    rec.item_id = std::string(item_id);
-    rec.revision = rev;
-    rec.sha256 = bundle_sha;
-    rec.root_dir = core::path_to_utf8(rev_dir);
-    rec.file_count = static_cast<uint32_t>(files.size());
-    rec.total_bytes = total_bytes;
-    return rec;
+std::optional<AssetStoreRecord> import_assets(
+    const std::string& store_root, std::string_view ns, std::string_view item_id,
+    const std::string& staged_dir, std::string* out_error, const AsyncRequest& request = {}) {
+    auto fail = [&](std::string_view message) -> std::optional<AssetStoreRecord> {
+        if (out_error) *out_error = message;
+        return std::nullopt;
+    };
+    std::error_code ec;
+    const fs::path source = fs::canonical(core::path_from_utf8(staged_dir), ec);
+    if (ec || !fs::is_directory(source, ec)) return fail("Invalid staged directory");
+    std::vector<AssetInput> files;
+    for (fs::recursive_directory_iterator it(source, ec), end; !ec && it != end; it.increment(ec)) {
+        if (request && !request.live()) return fail("Asset import cancelled");
+        if (it.depth() > 10) return fail("Staged directory exceeds max depth");
+        const auto st = it->symlink_status(ec);
+        if (ec || fs::is_symlink(st)) return fail("Symlinks are forbidden in staged assets");
+        if (!fs::is_regular_file(st)) continue;
+        if (files.size() >= 4096) return fail("Staged asset exceeds 4096 file limit");
+        const auto rel = core::path_to_generic_utf8(it->path().lexically_relative(source));
+        if (rel == ".ark_manifest.sha256" || !PlatformBridgeService::is_safe_relative_entry_path(rel) ||
+            PlatformBridgeService::is_blocked_executable_filename(rel))
+            return fail("Blocked or unsafe file in staged assets: " + rel);
+        files.push_back({rel, it->path()});
+    }
+    if (ec || files.empty()) return fail("Cannot read regular files from staged directory");
+    return publish_assets(store_root, ns, item_id, std::move(files), out_error, request);
+}
+} // namespace
+
+std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(
+    std::string_view ns, std::string_view item_id, const std::string& staged_dir, std::string* out_error) {
+    auto writer = begin_store_write(ns, item_id, out_error);
+    if (!writer) return std::nullopt;
+    return import_assets(store_root_, ns, item_id, staged_dir, out_error);
+}
+
+uint64_t PlatformBridgeService::submit_import(const std::string& owner, ImportCallback callback,
+                                               ImportWork work, std::string* out_error) {
+    collect_released_requests();
+    if (!callback || owner.empty()) {
+        if (out_error) *out_error = "Invalid asset import request";
+        return 0;
+    }
+    AsyncRequest request;
+    {
+        std::lock_guard lock(mutex_);
+        request = begin_request_locked(owner, callback, ARK_CAP_FILE_IMPORT, false);
+    }
+    if (!request) {
+        if (out_error) *out_error = "Asset import denied or queue full";
+        return 0;
+    }
+    if (!enqueue_worker([request, work = std::move(work)]() mutable {
+        if (!request.live()) return;
+        try {
+            std::string error;
+            std::any result;
+            {
+                core::OwnerScope scope(request.owner());
+                result = work(request, error);
+            }
+            work = {}; // Drop any per-item writer before the consumer can reenter.
+            if (result.has_value()) request.complete(RequestPhase::Succeeded, {}, std::move(result));
+            else request.complete(RequestPhase::Failed, std::move(error));
+        } catch (...) {
+            work = {};
+            request.complete(request.phase() == RequestPhase::Committed
+                                 ? RequestPhase::Unconfirmed : RequestPhase::Failed,
+                             "Asset import interrupted");
+        }
+    })) {
+        discard_request(request.id());
+        if (out_error) *out_error = "Asset import queue full";
+        return 0;
+    }
+    return request.id();
+}
+
+uint64_t PlatformBridgeService::store_commit_async(
+    std::string owner, std::string ns, std::string item_id, std::string staged_dir, std::string mod_files_root,
+    ImportCallback callback, std::string* out_error) {
+    if (staged_dir.empty() || staged_dir.find('\0') != std::string::npos || (!core::is_manager() && owner != ns)) {
+        if (out_error) *out_error = "Invalid asset import request";
+        return 0;
+    }
+    auto writer = begin_store_write(ns, item_id, out_error);
+    if (!writer) return 0;
+    return submit_import(owner, std::move(callback),
+        [this, owner, writer = std::move(writer), ns = std::move(ns), item = std::move(item_id),
+         dir = std::move(staged_dir), root = std::move(mod_files_root)]
+        (const AsyncRequest& request, std::string& error) -> std::any {
+            if (!is_confined_import_path(owner, dir, root, true, false)) {
+                error = "Staged directory outside import scope";
+                return {};
+            }
+            auto record = import_assets(store_root_, ns, item, dir, &error, request);
+            if (record) return std::move(*record);
+            return {};
+        }, out_error);
+}
+
+uint64_t PlatformBridgeService::stage_import_async(
+    std::string owner, std::string src, std::string dst, std::optional<uint32_t> zip_limit,
+    std::string mod_files_root, ImportCallback callback, std::string* out_error) {
+    return submit_import(owner, std::move(callback),
+        [this, owner, src = std::move(src), dst = std::move(dst), zip_limit, root = std::move(mod_files_root)]
+        (const AsyncRequest& request, std::string& error) -> std::any {
+            if (!is_confined_import_path(owner, src, root, true, false) ||
+                !is_confined_import_path(owner, dst, root, false, true)) {
+                error = "Paths outside import scope";
+                return {};
+            }
+            if (zip_limit) {
+                // Extraction can create several entries and has no rollback.
+                if (!request.commit()) return {};
+                auto result = extract_zip_secure(src, dst, *zip_limit);
+                if (result.ok) return result.file_count;
+                error = std::move(result.error);
+            } else if (copy_import_file(src, dst, &error, request)) {
+                return uint32_t{1};
+            }
+            return {};
+        }, out_error);
 }
 
 std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::string_view ns,
@@ -1212,9 +1346,8 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
         if (out_error) *out_error = msg;
         return std::nullopt;
     };
-    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
-        return fail("Invalid asset store namespace, item_id, or store root");
-    }
+    auto writer = begin_store_write(ns, item_id, out_error);
+    if (!writer) return std::nullopt;
     if (rel_path.empty() || rel_path == ".ark_manifest.sha256" ||
         !is_safe_relative_entry_path(rel_path) || is_blocked_executable_filename(rel_path)) {
         return fail("Blocked or unsafe relative target path");
@@ -1239,16 +1372,10 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
         return fail("Normalized target path is unsafe");
     }
 
-    struct PatchedFile {
-        std::string rel;
-        fs::path src;
-        std::string sha256;
-        uint64_t size = 0;
-    };
-    std::vector<PatchedFile> files;
+    std::vector<AssetInput> files;
 
     // 1. Validate optional replacement/new source file first.
-    std::optional<PatchedFile> replacement;
+    std::optional<AssetInput> replacement;
     if (!src_path.empty()) {
         if (src_path.find('\0') != std::string::npos) return fail("Invalid source path");
         const fs::path src_fs = core::path_from_utf8(src_path);
@@ -1264,18 +1391,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
         if (ec || fsz > kMaxPatchFileBytes) {
             return fail("Replacement file exceeds 256 MiB limit");
         }
-        uint8_t head[4]{};
-        {
-            std::ifstream hfs(src_fs, std::ios::binary);
-            hfs.read(reinterpret_cast<char*>(head), 4);
-            if (has_blocked_binary_magic(head, static_cast<size_t>(hfs.gcount()))) {
-                return fail("Blocked executable binary payload");
-            }
-        }
-        std::string herr;
-        auto digest = sha256_file(core::path_to_utf8(src_fs), &herr);
-        if (!digest) return fail(herr);
-        replacement = PatchedFile{target_rel, src_fs, std::move(*digest), fsz};
+        replacement = AssetInput{target_rel, src_fs};
     }
 
     // 2. Collect existing revision files except target_rel and manifest.
@@ -1292,12 +1408,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
             return fail("Unsafe file in existing asset revision: " + rel);
         }
         if (files.size() >= 4096) return fail("Asset exceeds 4096 file limit");
-        std::string herr;
-        auto digest = sha256_file(core::path_to_utf8(it->path()), &herr);
-        if (!digest) return fail(herr);
-        const uint64_t fsz = fs::file_size(it->path(), ec);
-        if (ec) return fail("Failed reading existing asset size");
-        files.push_back(PatchedFile{rel, it->path(), std::move(*digest), fsz});
+        files.push_back({rel, it->path()});
     }
     if (ec) return fail("Failed scanning current asset revision");
 
@@ -1309,86 +1420,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
         return fail("Cannot remove the last file from an asset store item");
     }
 
-    std::sort(files.begin(), files.end(),
-              [](const PatchedFile& a, const PatchedFile& b) { return a.rel < b.rel; });
-
-    std::ostringstream manifest;
-    uint64_t total_bytes = 0;
-    for (const auto& f : files) {
-        manifest << f.sha256 << "  " << f.size << "  " << f.rel << '\n';
-        total_bytes += f.size;
-    }
-    const std::string manifest_str = manifest.str();
-    const std::string bundle_sha = sha256_bytes(manifest_str.data(), manifest_str.size());
-    const std::string rev = bundle_sha.substr(0, 16);
-
-    const fs::path item_root = store_root_fs / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
-    const fs::path rev_dir = item_root / ("rev_" + rev);
-    if (rev == cur->revision && fs::is_directory(rev_dir, ec)) {
-        return *cur;
-    }
-
-    // 3. Stage into a temp sibling directory, then publish atomically.
-    const fs::path tmp_rev = item_root / ("rev_" + rev + ".tmp_" + std::to_string(next_platform_bridge_seq()));
-    fs::create_directories(tmp_rev, ec);
-    if (ec) return fail("Failed to create temporary revision directory");
-
-    for (const auto& f : files) {
-        const fs::path dst = tmp_rev / core::path_from_utf8(f.rel);
-        fs::create_directories(dst.parent_path(), ec);
-        if (ec) {
-            fs::remove_all(tmp_rev, ec);
-            return fail("Failed to create subdirectories for patched asset");
-        }
-        fs::copy_file(f.src, dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) {
-            fs::remove_all(tmp_rev, ec);
-            return fail("Failed to copy patched file: " + f.rel);
-        }
-    }
-    {
-        std::ofstream mfs(tmp_rev / ".ark_manifest.sha256", std::ios::binary | std::ios::trunc);
-        mfs << manifest_str;
-        if (!mfs) {
-            mfs.close();
-            fs::remove_all(tmp_rev, ec);
-            return fail("Failed to write revision manifest");
-        }
-    }
-
-    if (fs::exists(rev_dir, ec)) {
-        // Identical target revision already existed (e.g. reverted to prior content): refresh in place.
-        fs::remove_all(rev_dir, ec);
-        ec.clear();
-    }
-    fs::rename(tmp_rev, rev_dir, ec);
-    if (ec) {
-        fs::remove_all(tmp_rev, ec);
-        return fail("Failed to publish patched revision directory");
-    }
-
-    {
-        const fs::path cur_tmp = item_root / "current.rev.tmp";
-        const fs::path cur_dst = item_root / "current.rev";
-        std::ofstream cfs(cur_tmp, std::ios::binary | std::ios::trunc);
-        cfs << rev << '\n' << bundle_sha << '\n' << files.size() << '\n' << total_bytes << '\n';
-        cfs.close();
-        fs::rename(cur_tmp, cur_dst, ec);
-        if (ec) {
-            fs::copy_file(cur_tmp, cur_dst, fs::copy_options::overwrite_existing, ec);
-            fs::remove(cur_tmp, ec);
-        }
-    }
-
-    AssetStoreRecord rec;
-    rec.ns = std::string(ns);
-    rec.item_id = std::string(item_id);
-    rec.revision = rev;
-    rec.sha256 = bundle_sha;
-    rec.root_dir = core::path_to_utf8(rev_dir);
-    rec.file_count = static_cast<uint32_t>(files.size());
-    rec.total_bytes = total_bytes;
-    return rec;
+    return publish_assets(store_root_, ns, item_id, std::move(files), out_error);
 }
 
 std::optional<AssetStoreRecord> PlatformBridgeService::store_get(std::string_view ns,
@@ -1485,10 +1517,8 @@ std::vector<AssetStoreRecord> PlatformBridgeService::store_list(std::string_view
 }
 
 bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view item_id, std::string* out_error) {
-    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
-        if (out_error) *out_error = "Invalid namespace or item_id";
-        return false;
-    }
+    auto writer = begin_store_write(ns, item_id, out_error);
+    if (!writer) return false;
     std::error_code ec;
     const fs::path store_root_fs = core::path_from_utf8(store_root_);
     const fs::path canon_store = fs::weakly_canonical(store_root_fs, ec);
@@ -1506,6 +1536,8 @@ bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view i
 }
 
 uint32_t PlatformBridgeService::store_gc(std::string_view ns, std::string_view item_id) {
+    auto writer = begin_store_write(ns, item_id, nullptr);
+    if (!writer) return 0;
     const auto cur = store_get(ns, item_id);
     if (!cur) return 0;
     const std::string keep_name = "rev_" + cur->revision;
@@ -1523,17 +1555,101 @@ uint32_t PlatformBridgeService::store_gc(std::string_view ns, std::string_view i
     return removed;
 }
 
-template <class Requests, class Callback>
-uint64_t PlatformBridgeService::begin_request_locked(Requests& requests, std::string& owner, Callback& callback, uint32_t required) {
-    if (!alive_->load(std::memory_order_acquire)) return 0;
-    if (const auto& token = core::current_owner(); token && (!token->permits(required) || token->mod_id != owner)) return 0;
-    const auto id = next_platform_bridge_seq();
-    if (!callback) return id;
-    if (!ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 700, core::ResourceThread::MainGl)) return 0;
-    auto slot = active_dispatcher()->reserve_completion();
-    if (!slot) return 0;
-    requests.emplace(id, typename Requests::mapped_type{std::move(owner), std::move(callback), std::move(slot)});
-    return id;
+bool PlatformBridgeService::enqueue_worker(std::function<void()> work) {
+    std::lock_guard lock(mutex_);
+    if (!alive_->load(std::memory_order_acquire) || work_.size() >= 32) return false;
+    try {
+        if (!worker_.joinable()) worker_ = std::thread(&PlatformBridgeService::worker_loop, this);
+        work_.push_back(std::move(work));
+    } catch (...) {
+        return false;
+    }
+    wake_worker_.notify_one();
+    return true;
+}
+
+void PlatformBridgeService::worker_loop() {
+    for (;;) {
+        std::function<void()> work;
+        {
+            std::unique_lock lock(mutex_);
+            wake_worker_.wait(lock, [this] { return !alive_->load() || !work_.empty(); });
+            if (!alive_->load()) return;
+            work = std::move(work_.front());
+            work_.pop_front();
+        }
+        try {
+            work();
+        } catch (...) {
+            log(ARK_LOG_ERROR, "Platform worker failed");
+        }
+    }
+}
+
+template<class Callback>
+AsyncRequest PlatformBridgeService::begin_request_locked(std::string_view owner, Callback& callback,
+                                                        uint32_t required, bool submit) {
+    if (!alive_->load(std::memory_order_acquire)) return {};
+    if (const auto& token = core::current_owner(); token && (!token->permits(required) || token->mod_id != owner)) return {};
+    if (!ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 700, core::ResourceThread::MainGl)) return {};
+    constexpr auto domain = std::is_same_v<Callback, PickerCallback> ? "platform.picker" :
+                            std::is_same_v<Callback, DialogCallback> ? "platform.dialog" :
+                            std::is_same_v<Callback, ImageCallback> ? "platform.image" :
+                            std::is_same_v<Callback, UpdateCallbacks> ? "platform.update" : "platform.import";
+    auto request = active_dispatcher()->accept_request(owner, domain, std::chrono::minutes(10));
+    if (!request) return {};
+    if (!request.subscribe([this, alive = alive_](const RequestReceipt& result) {
+            if (alive->load(std::memory_order_acquire)) deliver_result(result);
+        }) || (submit && !request.commit())) {
+        request.retire();
+        return {};
+    }
+    // The native UI owns its dialog once submitted. Revocation detaches the
+    // adapter and cannot promise to dismiss it or roll back an export.
+    if (submit) request.await_confirmation();
+    pending_.emplace(request.id(), Pending{std::string(owner), request, std::move(callback)});
+    return request;
+}
+
+template<class Callback>
+AsyncRequest PlatformBridgeService::pending_request(uint64_t id) {
+    std::lock_guard lock(mutex_);
+    const auto it = pending_.find(id);
+    if (it == pending_.end() || !std::holds_alternative<Callback>(it->second.callback)) return {};
+    return it->second.request;
+}
+
+void PlatformBridgeService::collect_released_requests() {
+    std::vector<decltype(Pending::callback)> released;
+    std::lock_guard lock(mutex_);
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        auto& pending = it->second;
+        if (!pending.request.released()) {
+            ++it;
+            continue;
+        }
+        // Keep the callback type and ticket until the platform response
+        // arrives. Releasing a subscription cannot cancel a submitted write.
+        std::visit([&](auto& callback) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(callback)>, UpdateCallbacks>) {
+                if (!callback.on_progress && !callback.on_complete) return;
+            } else if (!callback) return;
+            released.emplace_back(std::exchange(callback, {}));
+        }, pending.callback);
+        if (pending.request.terminal()) it = pending_.erase(it);
+        else ++it;
+    }
+}
+
+void PlatformBridgeService::discard_request(uint64_t id) {
+    decltype(pending_)::node_type entry;
+    {
+        std::lock_guard lock(mutex_);
+        entry = pending_.extract(id);
+    }
+    if (entry) {
+        entry.mapped().request.retire();
+    }
 }
 
 uint64_t PlatformBridgeService::show_alert(std::string owner_mod_id,
@@ -1541,13 +1657,14 @@ uint64_t PlatformBridgeService::show_alert(std::string owner_mod_id,
                                            const std::string& message,
                                            const std::string& ok_label,
                                            DialogCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
-        if (!req_id) return 0;
         fn = jni_.show_alert;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_PLATFORM_UI, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id, title, message, ok_label);
@@ -1563,13 +1680,14 @@ uint64_t PlatformBridgeService::show_confirm(std::string owner_mod_id,
                                              const std::string& ok_label,
                                              const std::string& cancel_label,
                                              DialogCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
-        if (!req_id) return 0;
         fn = jni_.show_confirm;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_PLATFORM_UI, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id, title, message, ok_label, cancel_label);
@@ -1586,13 +1704,14 @@ uint64_t PlatformBridgeService::show_text_input(std::string owner_mod_id,
                                                 const std::string& ok_label,
                                                 const std::string& cancel_label,
                                                 DialogCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
-        if (!req_id) return 0;
         fn = jni_.show_text_input;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_PLATFORM_UI, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id, title, hint, initial_text, ok_label, cancel_label);
@@ -1623,13 +1742,14 @@ uint64_t PlatformBridgeService::show_form(std::string owner_mod_id,
     }
     const std::string fields_json = core::json::serialize(core::json::JsonVal{std::move(arr)});
 
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
-        if (!req_id) return 0;
         fn = jni_.show_form;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_PLATFORM_UI, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id, title, message, fields_json, ok_label, cancel_label);
@@ -1640,13 +1760,14 @@ uint64_t PlatformBridgeService::show_form(std::string owner_mod_id,
 }
 
 uint64_t PlatformBridgeService::pick_directory(std::string owner_mod_id, PickerCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_pickers_, owner_mod_id, cb);
-        if (!req_id) return 0;
         fn = jni_.pick_directory;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_FILE_IMPORT, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id);
@@ -1659,13 +1780,14 @@ uint64_t PlatformBridgeService::pick_directory(std::string owner_mod_id, PickerC
 uint64_t PlatformBridgeService::pick_file(std::string owner_mod_id,
                                           const std::string& mime_type,
                                           PickerCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_pickers_, owner_mod_id, cb);
-        if (!req_id) return 0;
         fn = jni_.pick_file;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_FILE_IMPORT, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         fn(req_id, mime_type);
@@ -1680,6 +1802,7 @@ uint64_t PlatformBridgeService::export_file_to_directory(std::string owner_mod_i
                                                          const std::string& suggested_name,
                                                          const std::string& mime_type,
                                                          PickerCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> fn;
     {
@@ -1689,7 +1812,7 @@ uint64_t PlatformBridgeService::export_file_to_directory(std::string owner_mod_i
         const auto& owner = core::current_owner();
         const auto required = owner && owner->backend == core::Backend::Native
             ? ARK_CAP_PLATFORM_UI : ARK_CAP_FILE_IMPORT;
-        req_id = begin_request_locked(pending_pickers_, owner_mod_id, cb, required);
+        req_id = begin_request_locked(owner_mod_id, cb, required, false).id();
         if (!req_id) return 0;
         fn = jni_.export_file_to_directory;
     }
@@ -1717,6 +1840,9 @@ uint64_t PlatformBridgeService::export_file_to_directory(std::string owner_mod_i
     }
     const std::string effective_mime = mime_type.empty() ? std::string("application/octet-stream") : mime_type;
     if (fn) {
+        auto request = pending_request<PickerCallback>(req_id);
+        if (!request.commit()) return req_id;
+        request.await_confirmation();
         fn(req_id, src_path, clean_name, effective_mime);
     } else {
         post_picker_result(req_id, false, "", "System directory export picker unavailable on this host");
@@ -1724,58 +1850,22 @@ uint64_t PlatformBridgeService::export_file_to_directory(std::string owner_mod_i
     return req_id;
 }
 
-template <class Requests>
-void PlatformBridgeService::post_terminal(Requests& requests, CompletedEvent event) {
-    const auto id = event.req_id;
-    std::string owner;
-    core::OwnerToken token;
-    MainThreadDispatcher::CompletionSlot slot;
-    {
-        std::lock_guard lock(mutex_);
-        auto it = requests.find(id);
-        if (it == requests.end() || !it->second.completion) return;
-        owner = it->second.owner_mod_id.empty() ? dispatcher_owner_ : it->second.owner_mod_id;
-        token = it->second.token;
-        slot = std::move(it->second.completion); // Ignore duplicate terminal events.
-    }
-    auto* dispatcher = active_dispatcher();
-    core::OwnerScope scope(std::move(token));
-    if (!dispatcher || !dispatcher->post_completion(std::move(slot),
-            [this, alive = alive_, event = std::move(event)] {
-                if (alive->load(std::memory_order_acquire)) deliver_completed_event(event);
-            }, owner)) {
-        // Destroy any captured callback after releasing the service lock.
-        typename Requests::node_type rejected;
-        std::lock_guard lock(mutex_);
-        rejected = requests.extract(id);
-    }
-}
-
 void PlatformBridgeService::post_dialog_result(uint64_t req_id, bool accepted, std::string text) {
-    CompletedEvent ev;
-    ev.kind = CompletedEvent::Kind::Dialog;
-    ev.req_id = req_id;
-    ev.ok_or_accepted = accepted;
-    ev.text_or_path = std::move(text);
-    post_terminal(pending_dialogs_, std::move(ev));
+    auto request = pending_request<DialogCallback>(req_id);
+    if (request) request.complete(accepted ? RequestPhase::Succeeded : RequestPhase::Failed, {}, std::move(text));
 }
 
 void PlatformBridgeService::post_picker_result(uint64_t req_id, bool ok, std::string staged_path, std::string error) {
-    CompletedEvent ev;
-    ev.kind = CompletedEvent::Kind::Picker;
-    ev.req_id = req_id;
-    ev.ok_or_accepted = ok;
-    ev.text_or_path = std::move(staged_path);
-    ev.error = std::move(error);
-    post_terminal(pending_pickers_, std::move(ev));
+    auto request = pending_request<PickerCallback>(req_id);
+    if (request) request.complete(ok ? RequestPhase::Succeeded : RequestPhase::Failed,
+                                  std::move(error), std::move(staged_path));
 }
 
 void PlatformBridgeService::post_image_result(uint64_t req_id, ImageProcessResult result) {
-    CompletedEvent ev;
-    ev.kind = CompletedEvent::Kind::Image;
-    ev.req_id = req_id;
-    ev.image_result = std::move(result);
-    post_terminal(pending_images_, std::move(ev));
+    auto request = pending_request<ImageCallback>(req_id);
+    const auto phase = result.ok ? RequestPhase::Succeeded : RequestPhase::Failed;
+    auto error = result.error;
+    if (request) request.complete(phase, std::move(error), std::move(result));
 }
 
 bool PlatformBridgeService::show_toast(const std::string& message, bool long_duration) {
@@ -1796,13 +1886,14 @@ bool PlatformBridgeService::show_toast(const std::string& message, bool long_dur
 uint64_t PlatformBridgeService::process_image(std::string owner_mod_id,
                                               const ImageProcessSpec& spec,
                                               ImageCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_images_, owner_mod_id, cb);
-        if (!req_id) return 0;
         fn = jni_.process_image;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_FILE_IMPORT, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         core::json::JsonObject obj;
@@ -1827,13 +1918,14 @@ uint64_t PlatformBridgeService::process_image(std::string owner_mod_id,
 uint64_t PlatformBridgeService::render_placeholder_cover(std::string owner_mod_id,
                                                          const PlaceholderCoverSpec& spec,
                                                          ImageCallback cb) {
+    collect_released_requests();
     uint64_t req_id = 0;
     std::function<void(uint64_t, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_images_, owner_mod_id, cb);
-        if (!req_id) return 0;
         fn = jni_.render_placeholder_cover;
+        req_id = begin_request_locked(owner_mod_id, cb, ARK_CAP_FILE_IMPORT, bool(fn)).id();
+        if (!req_id) return 0;
     }
     if (fn) {
         core::json::JsonObject obj;
@@ -1847,9 +1939,17 @@ uint64_t PlatformBridgeService::render_placeholder_cover(std::string owner_mod_i
         obj.emplace_back("accent_color", core::json::JsonVal{spec.accent_color});
         obj.emplace_back("style", core::json::JsonVal{spec.style.empty() ? std::string("pack_card") : spec.style});
         fn(req_id, core::json::serialize(core::json::JsonVal{std::move(obj)}));
-    } else {
-        auto result = render_placeholder_cover_host(spec);
-        post_image_result(req_id, std::move(result));
+    } else if (!enqueue_worker([this, req_id, spec] {
+        auto request = pending_request<ImageCallback>(req_id);
+        if (!request || !request.commit()) return;
+        try {
+            post_image_result(req_id, render_placeholder_cover_host(spec));
+        } catch (...) {
+            request.complete(RequestPhase::Failed, "Placeholder rendering failed");
+        }
+    })) {
+        discard_request(req_id);
+        return 0;
     }
     return req_id;
 }
@@ -1879,7 +1979,7 @@ void PlatformBridgeService::set_key_event_handler(KeyEventHandler handler) {
     const bool enable = static_cast<bool>(handler);
     {
         std::lock_guard lock(mutex_);
-        key_event_handler_ = std::move(handler);
+        key_event_handler_.swap(handler);
         fwd_fn = jni_.set_key_forwarding_enabled;
     }
     if (fwd_fn) fwd_fn(enable);
@@ -1887,136 +1987,87 @@ void PlatformBridgeService::set_key_event_handler(KeyEventHandler handler) {
 
 bool PlatformBridgeService::dispatch_native_key_event(const PlatformKeyEvent& ev) {
     if (is_protected_system_key(ev.key_code)) return false;
-    // Android calls from the window thread. Only the GL thread may enter Lua.
-    using KeyTask = std::packaged_task<bool()>;
-    std::shared_ptr<KeyTask> pending;
     KeyEventHandler handler;
     {
         auto target = acquire_callback_target();
-        if (!target) return false;
-        auto* dispatcher = target->active_dispatcher();
-        if (!dispatcher || !dispatcher->has_main_thread()) return false;
-        if (dispatcher->is_main_thread()) {
-            std::lock_guard lock(target->mutex_);
-            handler = target->key_event_handler_;
-        } else {
-            pending = std::make_shared<KeyTask>([ev, alive = target->alive_] {
-                KeyEventHandler current;
-                {
-                    auto bound = acquire_callback_target();
-                    if (!bound || bound->alive_ != alive) return false;
-                    std::lock_guard lock(bound->mutex_);
-                    current = bound->key_event_handler_;
-                }
-                return current && current(ev);
-            });
-            const auto id = dispatcher->post([weak = std::weak_ptr<KeyTask>(pending)] {
-                if (auto task = weak.lock()) (*task)();
-            }, target->dispatcher_owner_);
-            if (!id) return false;
-        }
+        if (!target || !target->active_dispatcher()->is_main_thread()) return false;
+        std::lock_guard lock(target->mutex_);
+        handler = target->key_event_handler_;
     }
-    if (!pending) return handler && handler(ev);
-
-    // Never hold the service slot while waiting. An expired key must not run on a later frame.
-    auto result = pending->get_future();
-    if (result.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready) return false;
-    return result.get();
+    return handler && handler(ev);
 }
 
-void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
-    if (ev.kind == CompletedEvent::Kind::Dialog) {
-        DialogCallback cb;
-        {
-            std::lock_guard lock(mutex_);
-            auto it = pending_dialogs_.find(ev.req_id);
-            if (it != pending_dialogs_.end() && core::same_owner(it->second.token)) {
-                cb = std::move(it->second.cb);
-                pending_dialogs_.erase(it);
+bool PlatformBridgeService::post_native_key_event(PlatformKeyEvent ev, std::function<bool()> claim,
+                                                  std::function<void(bool)> finish) {
+    if (is_protected_system_key(ev.key_code) || !claim || !finish) return false;
+    auto target = acquire_callback_target();
+    if (!target || !target->active_dispatcher()->has_main_thread()) return false;
+    // The OS owns the fallback. Claim it before calling listeners so that
+    // an expired or dropped key cannot act on a later frame.
+    return target->active_dispatcher()->post(
+        [alive = target->alive_, ev = std::move(ev), claim = std::move(claim), finish = std::move(finish)] {
+            if (!alive->load(std::memory_order_acquire) || !claim()) return;
+            bool consumed = false;
+            try {
+                consumed = dispatch_native_key_event(ev);
+            } catch (...) {
+                finish(false);
+                throw;
             }
-        }
-        if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path);
-    } else if (ev.kind == CompletedEvent::Kind::Picker) {
-        PickerCallback cb;
-        {
-            std::lock_guard lock(mutex_);
-            auto it = pending_pickers_.find(ev.req_id);
-            if (it != pending_pickers_.end() && core::same_owner(it->second.token)) {
-                cb = std::move(it->second.cb);
-                pending_pickers_.erase(it);
-            }
-        }
-        if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path, ev.error);
-    } else if (ev.kind == CompletedEvent::Kind::Image) {
-        ImageCallback cb;
-        {
-            std::lock_guard lock(mutex_);
-            auto it = pending_images_.find(ev.req_id);
-            if (it != pending_images_.end() && core::same_owner(it->second.token)) {
-                cb = std::move(it->second.cb);
-                pending_images_.erase(it);
-            }
-        }
-        if (cb) cb(ev.req_id, ev.image_result);
-    } else if (ev.kind == CompletedEvent::Kind::UpdateProgress) {
-        UpdateProgressCallback cb;
-        {
-            std::lock_guard lock(mutex_);
-            if (auto it = pending_updates_.find(ev.req_id); it != pending_updates_.end() && core::same_owner(it->second.token)) {
-                cb = it->second.on_progress;
-            }
-        }
-        if (cb) cb(ev.req_id, ev.progress_percent, ev.text_or_path);
-    } else if (ev.kind == CompletedEvent::Kind::UpdateResult) {
-        UpdateResultCallback cb;
-        {
-            std::lock_guard lock(mutex_);
-            auto it = pending_updates_.find(ev.req_id);
-            if (it != pending_updates_.end() && core::same_owner(it->second.token)) {
-                cb = std::move(it->second.on_complete);
-                pending_updates_.erase(it);
-            }
-        }
-        if (cb) cb(ev.req_id, ev.ok_or_accepted, ev.text_or_path, ev.error);
+            finish(consumed);
+        }, target->dispatcher_owner_) != 0;
+}
+
+void PlatformBridgeService::deliver_result(const RequestReceipt& receipt) {
+    decltype(pending_)::node_type entry;
+    {
+        std::lock_guard lock(mutex_);
+        entry = pending_.extract(receipt.id);
     }
+    if (!entry) return;
+    auto& pending = entry.mapped();
+    if (!core::same_owner(pending.request.owner())) return;
+    const bool ok = receipt.phase == RequestPhase::Succeeded;
+    const auto* text = std::any_cast<std::string>(&receipt.result);
+    const std::string empty;
+    std::visit([&](auto& callback) {
+        using Callback = std::decay_t<decltype(callback)>;
+        if constexpr (std::is_same_v<Callback, UpdateCallbacks>) {
+            if (callback.on_complete) callback.on_complete(receipt.id, ok, text ? *text : empty, receipt.error);
+        } else if constexpr (std::is_same_v<Callback, ImageCallback>) {
+            const auto* image = std::any_cast<ImageProcessResult>(&receipt.result);
+            if (callback) callback(receipt.id, image ? *image : ImageProcessResult{false, 0, 0, 0, receipt.error});
+        } else if constexpr (std::is_same_v<Callback, PickerCallback>) {
+            if (callback) callback(receipt.id, ok, text ? *text : empty, receipt.error);
+        } else if constexpr (std::is_same_v<Callback, DialogCallback>) {
+            if (callback) callback(receipt.id, ok, text ? *text : receipt.error);
+        } else if (callback) {
+            callback(receipt);
+        }
+    }, pending.callback);
 }
 
 void PlatformBridgeService::post_update_progress(uint64_t req_id, uint32_t percent, std::string stage) {
-    std::string owner = dispatcher_owner_;
-    core::OwnerToken token;
-    {
-        std::lock_guard lock(mutex_);
-        const auto it = pending_updates_.find(req_id);
-        if (it == pending_updates_.end() || !it->second.completion) return;
-        if (!it->second.owner_mod_id.empty()) owner = it->second.owner_mod_id;
-        token = it->second.token;
-    }
-    core::OwnerScope scope(std::move(token));
-    auto* d = active_dispatcher();
-    if (!d) return;
-    CompletedEvent ev;
-    ev.kind = CompletedEvent::Kind::UpdateProgress;
-    ev.req_id = req_id;
-    ev.progress_percent = percent;
-    ev.text_or_path = std::move(stage);
-    auto alive = alive_;
-    (void)d->post(
-        [this, alive = std::move(alive), ev = std::move(ev)]() {
-            if (!alive->load(std::memory_order_acquire)) return;
-            deliver_completed_event(ev);
-        },
-        owner);
+    auto request = pending_request<UpdateCallbacks>(req_id);
+    if (!request) return;
+    request.progress([this, alive = alive_, req_id, percent, stage = std::move(stage)] {
+        if (!alive->load(std::memory_order_acquire)) return;
+        UpdateProgressCallback callback;
+        {
+            std::lock_guard lock(mutex_);
+            auto it = pending_.find(req_id);
+            if (it == pending_.end() || !core::same_owner(it->second.request.owner())) return;
+            callback = std::get<UpdateCallbacks>(it->second.callback).on_progress;
+        }
+        if (callback) callback(req_id, percent, stage);
+    });
 }
 
 void PlatformBridgeService::post_update_result(uint64_t req_id, bool ok,
                                                std::string output_path, std::string message) {
-    CompletedEvent ev;
-    ev.kind = CompletedEvent::Kind::UpdateResult;
-    ev.req_id = req_id;
-    ev.ok_or_accepted = ok;
-    ev.text_or_path = std::move(output_path);
-    ev.error = std::move(message);
-    post_terminal(pending_updates_, std::move(ev));
+    auto request = pending_request<UpdateCallbacks>(req_id);
+    if (request) request.complete(ok ? RequestPhase::Succeeded : RequestPhase::Failed,
+                                  std::move(message), std::move(output_path));
 }
 
 bool PlatformBridgeService::ed25519_verify_hex(std::string_view sig_hex,
@@ -2139,50 +2190,35 @@ uint64_t PlatformBridgeService::repackage_and_install_update(std::string owner_m
                                                              const std::string& spec_json,
                                                              UpdateProgressCallback on_progress,
                                                              UpdateResultCallback on_complete) {
-    uint64_t req_id = 0;
+    AsyncRequest request;
     std::function<void(uint64_t, const std::string&)> fn;
+    collect_released_requests();
+    UpdateCallbacks callbacks{std::move(on_progress), std::move(on_complete)};
     {
         std::lock_guard lock(mutex_);
-        if (!alive_->load(std::memory_order_acquire)) return 0;
-        req_id = next_platform_bridge_seq();
-        auto slot = active_dispatcher()->reserve_completion();
-        if (!slot) return 0;
-        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 700, core::ResourceThread::MainGl)) return 0;
-        pending_updates_[req_id] = PendingUpdate{std::move(owner_mod_id),
-                                                 std::move(on_progress),
-                                                 std::move(on_complete), std::move(slot)};
         fn = jni_.repackage_and_install_update;
+        request = begin_request_locked(owner_mod_id, callbacks, 0, bool(fn));
     }
+    if (!request) return 0;
     if (fn) {
-        fn(req_id, spec_json);
-        return req_id;
+        fn(request.id(), spec_json);
+    } else if (!enqueue_worker([this, request, spec_json] {
+        if (!request.commit()) return;
+        try {
+            auto result = build_update_(spec_json, [this, id = request.id()](uint32_t percent, const std::string& stage) {
+                post_update_progress(id, percent, stage);
+            });
+            post_update_result(request.id(), result.ok, std::move(result.path), std::move(result.message));
+        } catch (const std::exception& ex) {
+            request.complete(RequestPhase::Failed, ex.what());
+        } catch (...) {
+            request.complete(RequestPhase::Failed, "Update builder failed");
+        }
+    })) {
+        discard_request(request.id());
+        return 0;
     }
-
-    auto run = [this, req_id, spec_json, owner = core::current_owner()] {
-        if (!alive_->load(std::memory_order_acquire) || (owner && !owner->active())) return;
-        auto result = build_update_(spec_json, [this, req_id](uint32_t percent, const std::string& stage) {
-            post_update_progress(req_id, percent, stage);
-        });
-        post_update_result(req_id, result.ok, std::move(result.path), std::move(result.message));
-    };
-    try {
-        std::lock_guard lock(mutex_);
-        if (!alive_->load(std::memory_order_acquire)) return 0;
-        std::erase_if(update_workers_, [](auto& worker) {
-            return worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-        });
-        update_workers_.reserve(update_workers_.size() + 1);
-        update_workers_.push_back(std::async(std::launch::async, [this, req_id, run = std::move(run)] {
-            try {
-                run();
-            } catch (const std::exception& ex) {
-                post_update_result(req_id, false, "", ex.what());
-            }
-        }));
-    } catch (const std::exception& ex) {
-        post_update_result(req_id, false, "", ex.what());
-    }
-    return req_id;
+    return request.id();
 }
 
 void PlatformBridgeService::drain_on_main_thread() {
@@ -2238,29 +2274,25 @@ SafeAreaInsets PlatformBridgeService::get_safe_area_insets() const {
 
 void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
-    // GL owns these callbacks. Platform UI backends own their dialogs and
-    // pickers. After detaching here, late UI completions find no request.
-    // User callbacks may re-enter the service when their last capture is released.
-    decltype(pending_dialogs_) dialogs;
-    decltype(pending_pickers_) pickers;
-    decltype(pending_images_) images;
-    decltype(pending_updates_) updates;
+    // Keep typed tickets addressable for OS callbacks after the caller
+    // retires. Only a terminal result or deadline can settle a submitted UI.
+    std::vector<AsyncRequest> retired;
     decltype(store_watches_) watches;
-    auto detach = [mod_id](auto& requests, auto& retired) {
-        for (auto it = requests.begin(); it != requests.end();) {
-            if (it->second.owner_mod_id == mod_id && it->second.token == core::current_owner()) {
-                retired.insert(requests.extract(it++));
-            }
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& [_, pending] : pending_) {
+            if (pending.owner_mod_id == mod_id && pending.request.owner() == core::current_owner())
+                retired.push_back(pending.request);
+        }
+        for (auto it = store_watches_.begin(); it != store_watches_.end();) {
+            if (it->second.owner_mod_id == mod_id && it->second.token == core::current_owner())
+                watches.insert(store_watches_.extract(it++));
             else ++it;
         }
-    };
-    std::lock_guard lock(mutex_);
-    detach(pending_dialogs_, dialogs);
-    detach(pending_pickers_, pickers);
-    detach(pending_images_, images);
-    detach(pending_updates_, updates);
-    detach(store_watches_, watches);
-    store_watch_count_.store(static_cast<uint32_t>(store_watches_.size()), std::memory_order_release);
+        store_watch_count_.store(static_cast<uint32_t>(store_watches_.size()), std::memory_order_release);
+    }
+    for (const auto& request : retired) request.retire();
+    collect_released_requests();
 }
 
 PlatformBridgeStatus PlatformBridgeService::status() const {
@@ -2268,8 +2300,8 @@ PlatformBridgeStatus PlatformBridgeService::status() const {
     PlatformBridgeStatus st;
     st.jni_bridge_available = jni_.available();
     st.zlib_deflate_available = SecureZipExtractor::has_zlib_deflate();
-    st.pending_requests = static_cast<uint32_t>(
-        pending_dialogs_.size() + pending_pickers_.size() + pending_images_.size() + pending_updates_.size());
+    st.pending_requests = static_cast<uint32_t>(std::count_if(pending_.begin(), pending_.end(),
+        [](const auto& entry) { return !entry.second.request.released(); }));
     st.store_root = store_root_;
     st.staging_root = staging_root_;
     return st;

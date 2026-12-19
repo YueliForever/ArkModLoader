@@ -3,6 +3,7 @@
 #include <climits>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace ark::runtime {
@@ -49,6 +50,22 @@ struct ClockSample {
     bool rejected = false;
 };
 
+// Timing can identify an entered chart and invalidate its sample after
+// native writes without retaining a gameplay model or a scene pointer.
+struct RestartScene {
+    uint64_t generation = 0;
+    std::string song_id;
+    int32_t difficulty = -1;
+    bool launch_busy = false;
+};
+
+struct ITimingScenePort {
+    virtual ~ITimingScenePort() = default;
+    virtual RestartScene entered_chart(void* scene) const = 0;
+    virtual void interrupt_launch() = 0;
+    virtual void timeline_changed() = 0;
+};
+
 /**
  * Narrow Pure-Virtual Service Port for Chart Clock, BGM Rate & Relaunch Control (`timing`).
  */
@@ -63,6 +80,8 @@ public:
 
     virtual void attach_scene(void* scene) = 0;
     virtual void detach_scene(void* scene) = 0;
+    virtual void bind_timing_scene(ITimingScenePort* source) = 0;
+    virtual bool restart_pending() const = 0;
 
     virtual bool set_clock_rate(float rate) = 0;
     [[nodiscard]] virtual float clock_rate() const noexcept = 0;

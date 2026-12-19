@@ -118,6 +118,20 @@ class ToolsSelfTestSuite(unittest.TestCase):
             self.assertIn("ui/icon.svg", watched)
             self.assertNotIn("ui/ignore.bin", watched)
 
+    def test_request_boundary_contract(self) -> None:
+        check = audit_sdk_static.request_boundary_errors
+        admit = "auto r = dispatcher->accept_request(owner, domain);"
+        self.assertEqual(check(admit + "r.complete(phase);"), [])
+        self.assertTrue(check("// " + admit))
+        self.assertTrue(check(f'log("{admit}");'))
+        self.assertTrue(check(admit + "dispatcher->post_completion(slot, cb);"))
+        self.assertTrue(check(admit + "uint64_t completion_task = 0;"))
+        close = (admit + "CompletionSlot close_slot; auto close_slot = main->reserve_completion(); "
+                 "CompletionSlot slot; if (closing) return main->post_completion(slot, cb);")
+        self.assertEqual(check(close, has_close_notification=True), [])
+        self.assertTrue(check(close + "main->post_completion(slot, cb);", has_close_notification=True))
+        self.assertTrue(check(close + "auto rpc = main->reserve_completion();", has_close_notification=True))
+
     def test_activation_registration_contract(self) -> None:
         registered = audit_sdk_static.has_owner_registration
         field = "core::ResourceDomain domain_;"

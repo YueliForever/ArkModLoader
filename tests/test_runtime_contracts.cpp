@@ -1968,6 +1968,8 @@ void test_launch_confirmation_through_runtime_events() {
     RuntimeHost host;
     (void)host.start(make_test_runtime_config(tmp));
     ARK_CHECK(host.is_started() && host.gameplay_c_abi_bridge());
+    // The synthetic lifecycle below bypasses the first director tick.
+    host.main_thread()->bind_current_thread_as_main();
     const auto& api = host.gameplay_c_abi_bridge()->gameplay_api();
     auto& modules = host.module_registry();
     auto& bus = modules.events();

@@ -3,9 +3,12 @@
 #include "support/test_assert.hpp"
 #include "support/test_lua_host.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -1113,8 +1116,245 @@ void test_activation_platform_network_and_webview_delivery() {
     ARK_CHECK(delivered == 3 && bridge.status().pending_requests == 0);
     next->revoke();
     ARK_CHECK(!views.is_open(b.view) && recorder.closed.size() == 2);
+
+    auto guard = std::make_shared<int>(1);
+    std::weak_ptr<int> captured = guard;
+    const auto detached = bridge.pick_file("demo.reader", "*/*", [guard, &delivered](auto&&...) { ++delivered; });
+    guard.reset();
+    auto request_handle = dispatcher.find_request(detached);
+    ARK_CHECK(request_handle && request_handle.cancel() == RequestCancel::TooLate);
+    ARK_CHECK(request_handle.release());
+    bridge.tick_store_watches(0);
+    ARK_CHECK(captured.expired() && bridge.status().pending_requests == 0);
+    bridge.post_picker_result(detached, true, "late", {});
+    dispatcher.drain();
+    ARK_CHECK(request_handle.phase() == RequestPhase::Succeeded && delivered == 3);
 }
 
+void test_webview_document_request_retirement_and_reentrancy() {
+    using namespace ark::runtime;
+    MainThreadDispatcher dispatcher(1);
+    dispatcher.bind_current_thread_as_main();
+    MockWebViewRecorder recorder;
+    WebViewService views("", false, nullptr, &dispatcher);
+    auto backend = recorder.make_backend();
+    backend.get_safe_area = [&] {
+        (void)views.status(); // Backend callbacks must be outside the service mutex.
+        return WebViewSafeAreaInsets{};
+    };
+    views.bind_backend(std::move(backend));
+    WebViewOpenSpec spec;
+    spec.owner_mod_id = "demo.reader";
+    spec.inline_html = "<html></html>";
+    std::vector<uint64_t> requests;
+    WebViewCallbacks callbacks;
+    callbacks.on_invoke = [&](uint64_t, uint64_t id, const auto&, const auto&) {
+        requests.push_back(id);
+    };
+    const auto h = views.open(spec, std::move(callbacks)).handle;
+    ARK_CHECK(h != 0);
+    const auto bootstrap = R"({"type":"document","document":"100-old"})";
+    const auto loaded = R"({"type":"document","document":"200-new"})";
+    const auto command = R"({"type":"invoke","id":1,"method":"save","document":"100-old"})";
+    views.post_js_message(h, bootstrap);
+    ARK_CHECK(dispatcher.drain() == 1);
+    views.post_js_message(h, command);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 1);
+    auto before = dispatcher.find_request(requests.front());
+    ARK_CHECK(before && before.cancel() == RequestCancel::TooLate);
+    views.post_js_message(h, command);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 1);
+    views.post_js_message(h, R"({"type":"invoke","id":2,"method":"save","document":"100-old"})");
+    ARK_CHECK(views.reload(h));
+    dispatcher.drain();
+    ARK_CHECK(requests.size() == 1 && before.phase() == RequestPhase::Unconfirmed);
+    // A native callback can also arrive *after* the reload and must not
+    // bind the old document to this new session.
+    views.post_js_message(h, command);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 1);
+    const auto fresh = R"({"type":"invoke","id":1,"method":"save","document":"200-new"})";
+    views.post_js_message(h, fresh);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 1);
+    views.post_js_message(h, loaded);
+    ARK_CHECK(dispatcher.drain() == 1);
+    views.post_js_message(h, fresh); // Page-local id starts over, host token must not.
+    dispatcher.drain();
+    ARK_CHECK(requests.size() == 2 && requests[0] != requests[1]);
+    ARK_CHECK(!views.reply(h, requests[0], true, "{}"));
+    ARK_CHECK(views.reply(h, requests[1], true, "{}"));
+    ARK_CHECK(!views.reply(h, requests[1], false, "duplicate"));
+    ARK_CHECK(recorder.evals.size() == 1 && recorder.evals.front().second.find("id:1,ok:true") != std::string::npos);
+    views.post_js_message(h, fresh);
+    dispatcher.drain();
+    ARK_CHECK(requests.size() == 2);
+    ARK_CHECK(dispatcher.post([] {}) != 0);
+    views.post_js_message(h, R"({"type":"invoke","id":3,"method":"save","document":"200-new"})");
+    ARK_CHECK(recorder.evals.size() == 2 && recorder.evals.back().second.find("id:3,ok:false") != std::string::npos);
+    views.post_closed(h, "OS dismissed");
+    views.post_closed(h, "duplicate");
+    ARK_CHECK(dispatcher.drain() == 1 && views.is_open(h));
+    ARK_CHECK(dispatcher.drain() == 1 && !views.is_open(h));
+
+    WebViewCallbacks next;
+    next.on_invoke = [&](uint64_t, uint64_t id, const auto&, const auto&) { requests.push_back(id); };
+    const auto page = views.open(spec, std::move(next)).handle;
+    ARK_CHECK(page);
+    views.post_js_message(page, bootstrap);
+    ARK_CHECK(dispatcher.drain() == 1);
+    views.post_js_message(page, command);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 3);
+    const auto previous = dispatcher.find_request(requests.back());
+    views.post_js_message(page, loaded);
+    ARK_CHECK(dispatcher.drain() == 1 && previous.phase() == RequestPhase::Unconfirmed);
+    views.post_js_message(page, fresh);
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 4);
+    views.post_js_message(page, bootstrap); // Late old document notification.
+    ARK_CHECK(dispatcher.drain() == 1 && requests.size() == 4);
+    ARK_CHECK(!views.reply(page, previous.id(), true, "{}"));
+    ARK_CHECK(views.reply(page, requests.back(), true, "{}"));
+    ARK_CHECK(dispatcher.post([] {}) != 0);
+    views.post_back_pressed(page);
+    ARK_CHECK(dispatcher.drain() == 1 && views.is_open(page));
+    ARK_CHECK(dispatcher.drain() == 1 && !views.is_open(page));
+}
+
+void test_http_cancel_before_publication_and_remote_commit() {
+    using namespace ark::runtime;
+    const auto tmp = make_temp_dir("http_commit");
+    const auto destination = tmp / "destination.bin";
+    std::ofstream(destination) << "original";
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    std::promise<void> wrote_staging, sending, allow_get, allow_post, allow_retired;
+    std::promise<std::shared_ptr<std::atomic<bool>>> handed_off;
+    int delivered = 0;
+    int progress = 0;
+    NetService net("", [&](const std::string&, const NetRequest& request) {
+        if (request.method == "POST") {
+            if (request.url.ends_with("/late")) return NetResponse{200, "late body", {}};
+            if (request.url.ends_with("/retire")) {
+                handed_off.set_value(request.cancel_flag);
+                if (allow_retired.get_future().wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+                    return NetResponse{0, {}, "test transport timed out"};
+                return NetResponse{200, "accepted", {}};
+            }
+            sending.set_value();
+            allow_post.get_future().wait_for(std::chrono::seconds(5));
+            return NetResponse{0, {}, "disconnected"};
+        }
+        std::ofstream(request.download_path) << "replacement";
+        for (int i = 0; i < 2048; ++i) request.on_progress(i, 2048);
+        wrote_staging.set_value();
+        allow_get.get_future().wait_for(std::chrono::seconds(5));
+        NetResponse response{200, {}, {}};
+        response.downloaded_path = request.download_path;
+        return response;
+    }, &dispatcher);
+    NetRequest download{};
+    download.url = "https://cdn.example.org/file";
+    download.download_path = destination.generic_string();
+    std::string error;
+    auto id = net.submit("demo.reader", download, error,
+                         [&](uint64_t, const auto&) { ++delivered; },
+                         [&](uint64_t, uint64_t amount, int64_t) {
+                             ARK_EXPECT(amount == 2047);
+                             ++progress;
+                         });
+    ARK_CHECK(id && wrote_staging.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    ARK_CHECK(dispatcher.pending_count() == 1);
+    ARK_CHECK(dispatcher.drain() == 1 && progress == 1);
+    auto cancelled = dispatcher.find_request(id);
+    int observed = 0;
+    ARK_CHECK(cancelled.subscribe([&](const RequestReceipt& receipt) {
+        ARK_EXPECT(receipt.phase == RequestPhase::Cancelled);
+        ++observed;
+    }) != 0);
+    ARK_CHECK(net.cancel_request("demo.reader", id));
+    ARK_CHECK(dispatcher.drain() == 1 && observed == 1 && delivered == 0);
+    ARK_CHECK(cancelled.phase() == RequestPhase::Cancelled && !net.cancel_request("demo.reader", id));
+    allow_get.set_value();
+
+    NetRequest post{};
+    post.url = "https://cdn.example.org/write";
+    post.method = "POST";
+    auto write_id = net.submit("demo.reader", post, error, [&](uint64_t req, const NetResponse& response) {
+        ARK_EXPECT(dispatcher.is_main_thread());
+        ARK_EXPECT(dispatcher.find_request(req).phase() == RequestPhase::Unconfirmed);
+        ARK_EXPECT(response.error == "disconnected");
+        ARK_EXPECT(!net.cancel_request("demo.reader", req));
+        ++delivered;
+    });
+    ARK_CHECK(write_id && sending.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    ARK_CHECK(!net.cancel_request("demo.reader", write_id));
+    std::string content;
+    std::ifstream(destination) >> content;
+    ARK_CHECK(content == "original");
+    allow_post.set_value();
+    for (int i = 0; i < 1000 && !delivered; ++i) {
+        dispatcher.drain();
+        if (!delivered) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ARK_CHECK(delivered == 1 && progress == 1);
+
+    // Revoke the actual instance between sending and receiving the POST.
+    // The host still records the result without holding the script callback.
+    core::ModManifest manifest;
+    manifest.id = "demo.writer";
+    manifest.capabilities = ARK_CAP_NET_ROUTE;
+    const auto owner = core::issue_owner(manifest, core::Backend::Lua);
+    post.url = "https://cdn.example.org/retire";
+    AsyncRequest detached;
+    std::weak_ptr<int> captured;
+    {
+        core::OwnerScope scope(owner);
+        auto guard = std::make_shared<int>(1);
+        captured = guard;
+        const auto id = net.submit(manifest.id, post, error, [guard, &delivered](auto, const auto&) { ++delivered; });
+        ARK_CHECK(id);
+        detached = dispatcher.find_request(id);
+    }
+    auto sent = handed_off.get_future();
+    ARK_CHECK(sent.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    auto interrupt = sent.get();
+    ARK_CHECK(detached && detached.phase() == RequestPhase::AwaitingConfirmation);
+    owner->revoke();
+    ARK_CHECK(detached.released() && captured.expired() && interrupt && !interrupt->load());
+    allow_retired.set_value();
+    for (int i = 0; i < 1000 && !detached.terminal(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    dispatcher.drain();
+    ARK_CHECK(detached.phase() == RequestPhase::Succeeded && !detached.receipt() && delivered == 1);
+
+    // A 200 proposed on the worker does not prove that the GL decision
+    // beat the confirmation deadline.
+    post.url = "https://cdn.example.org/late";
+    post.total_timeout_ms = 1000;
+    auto late = net.submit("demo.reader", post, error, [&](uint64_t req, const NetResponse& response) {
+        ARK_EXPECT(dispatcher.find_request(req).phase() == RequestPhase::Unconfirmed);
+        ARK_EXPECT(!response.status && response.body.empty() && response.error == "timeout");
+        ++delivered;
+    });
+    ARK_CHECK(late);
+    for (int i = 0; i < 1000 && !dispatcher.pending_count(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    ARK_CHECK(dispatcher.pending_count() == 1);
+    auto ticket = dispatcher.find_request(late);
+    ARK_CHECK(ticket && ticket.phase() == RequestPhase::AwaitingConfirmation);
+    while (ticket.live()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    ARK_CHECK(dispatcher.drain() == 1 && delivered == 2);
+    net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFLINE, error));
+    ARK_CHECK(net.register_mock("demo.reader", post, NetResponse{200, "private", {}}, error));
+    const auto released = net.submit("demo.reader", post, error);
+    ARK_CHECK(released && dispatcher.find_request(released).release());
+    ARK_CHECK(!net.take_response("demo.reader", released, error) && error == "unknown_request");
+    ARK_CHECK(std::distance(fs::directory_iterator(tmp), fs::directory_iterator{}) == 1);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+ARK_REGISTER_TEST(webview, test_http_cancel_before_publication_and_remote_commit);
+ARK_REGISTER_TEST(webview, test_webview_document_request_retirement_and_reentrancy);
 ARK_REGISTER_TEST(webview, test_activation_manager_store_authority);
 ARK_REGISTER_TEST(webview, test_activation_platform_network_and_webview_delivery);
 ARK_REGISTER_TEST(webview, test_webview_offline_asset_sandbox_and_csp);

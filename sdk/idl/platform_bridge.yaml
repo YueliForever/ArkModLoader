@@ -670,6 +670,72 @@ lua:
           auto_gate: false
           source_file: runtime/lua_projection/platform_lua_bind.cpp
           c_equiv: ArkPlatformBridgeAPI.store_commit
+        - name: store_commit_async
+          bind:
+            service: PlatformBridgeService
+            function: store_commit_async_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_platform_store_commit_async
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "3.3"
+          stability: experimental
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "(namespace: string, item_id: string, staged_dir: string, callback: function) -> integer?, string?"
+          doc: "Commit a staged directory on a worker. Keep the source unchanged until callback(record_or_nil, error, request_id) on Main/GL. A returned ID means accepted. Check store_get before taking further action on an unconfirmed result."
+        - name: copy_import_file_async
+          bind:
+            service: PlatformBridgeService
+            function: copy_import_file_async_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_platform_copy_import_file_async
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "3.3"
+          stability: experimental
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "(src: string, dst: string, callback: function) -> integer?, string?"
+          doc: "Copy one confined import file on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running."
+        - name: extract_zip_secure_async
+          bind:
+            service: PlatformBridgeService
+            function: extract_zip_secure_async_lua
+            args:
+              - [host]
+              - [mod_id]
+              - [lua_state]
+            capability_guard: [ARK_CAP_FILE_IMPORT, "missing required capability 'file_import'"]
+            missing: "platform_bridge unavailable"
+            result: nil_error
+            nil_error_kind: integer
+          c_fn: lua_platform_extract_zip_secure_async
+          capability: ARK_CAP_FILE_IMPORT
+          tier: privileged
+          thread: main_gl
+          since: "3.3"
+          stability: experimental
+          auto_gate: false
+          source_file: runtime/lua_projection/platform_lua_bind.cpp
+          signature: "(zip: string, dir: string, max_entries: integer, callback: function) -> integer?, string?"
+          doc: "Extract a confined archive into a fresh staging directory on a worker. Keep the paths reserved until callback(file_count_or_nil, error, request_id) on Main/GL. An unconfirmed write may still be running."
         - name: copy_import_file
           bind:
             service: PlatformBridgeService

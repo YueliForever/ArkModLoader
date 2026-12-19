@@ -169,6 +169,26 @@ int main(int argc, char** argv) {
         }));
     }
 
+    {
+        using namespace ark::runtime;
+        MainThreadDispatcher main;
+        main.bind_current_thread_as_main();
+        results.push_back(run_bench("Request admit + complete + deliver + release", 100, 10000, [&] {
+            auto r = main.accept_request("bench.owner", "audio");
+            bool delivered = false;
+            if (!r.subscribe([&](const RequestReceipt& receipt) {
+                    delivered = receipt.phase == RequestPhase::Succeeded && receipt.id == r.id();
+                }) || !r.complete(RequestPhase::Succeeded) || main.drain() != 1 || !delivered ||
+                !r.release()) std::abort();
+        }));
+        for (size_t i = 0; i < main.kMaxRequestRecords; ++i) {
+            if (!main.accept_request({}, "retained").finish(RequestPhase::Succeeded)) std::abort();
+        }
+        results.push_back(run_bench("Dispatcher drain (full receipt retention)", 100, 10000, [&] {
+            if (main.drain()) std::abort();
+        }));
+    }
+
     // 1. TypedEventBus::FastChannel<FrameTickEvent> (0 / 4 / 16 raw subscribers)
     {
         using namespace ark::runtime;

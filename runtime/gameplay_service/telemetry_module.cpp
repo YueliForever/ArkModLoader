@@ -37,8 +37,9 @@ public:
         if (ctx.summary) ctx.summary->set_health("telemetry", telemetry_ok_);
         if (telemetry_ok_) {
             if (!ctx.summary || !ctx.summary->health("director_tick")) {
-                telemetry_->set_frame_tick_listener([this](float dt) {
-                    if (frame_tick_ch_.bound()) frame_tick_ch_.publish(FrameTickEvent{dt});
+                telemetry_->set_frame_tick_listener([this, host_frame = ctx.on_director_frame](float dt) {
+                    if (host_frame) host_frame(dt);
+                    else if (frame_tick_ch_.bound()) frame_tick_ch_.publish(FrameTickEvent{dt});
                 });
                 owns_frame_tick_ = true;
             }

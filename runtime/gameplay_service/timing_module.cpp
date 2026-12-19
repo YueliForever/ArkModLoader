@@ -14,7 +14,7 @@ public:
     bool on_init(RuntimeContext& ctx) override {
         timing_ = std::make_unique<GameplayTimingService>(
             deps().audio,
-            deps().sandbox_isolation, ctx.logger);
+            deps().sandbox_isolation, ctx.logger, ctx.main_thread);
         timing_->set_bindings(ctx.bindings);
         ctx.publish->provide_service(timing_.get());
         ctx.publish->provide_port<IGameplayTimingPort>(timing_.get());

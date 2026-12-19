@@ -337,6 +337,27 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
     ARK_CHECK(st.max_pure == 300 && st.pure == 315 && st.far == 6 && st.lost == 2);
     ARK_CHECK(!st.paused && !st.finished);
 
+    // Two frame observers see the same game sample. The next frame gets a
+    // fresh sample, and an off-thread SDK read must not follow scene pointers.
+    {
+        ark::runtime::TypedEventBus bus;
+        int32_t first = -1;
+        int32_t second = -1;
+        bus.subscribe<ark::runtime::FrameTickEvent>([&](const auto&) {
+            first = ctx.current_time_ms();
+            put_i32(fake_timeline, GameplaySeams::kTimelineRawAudioMsOffset, 46100);
+        });
+        bus.subscribe<ark::runtime::FrameTickEvent>([&](const auto&) { second = ctx.read_state().time_ms; });
+        bus.publish(ark::runtime::FrameTickEvent{});
+        ARK_CHECK(first == 45000 && second == first);
+        bus.publish(ark::runtime::FrameTickEvent{});
+        ARK_CHECK(first == 46000 && second == first);
+        bool read_active = true;
+        std::thread wrong_thread([&] { read_active = ctx.read_state().active; });
+        wrong_thread.join();
+        ARK_CHECK(!read_active);
+    }
+
     // Pre-roll negative audio formula check (`raw <= 0` subtracts 3000ms)
     put_i32(fake_timeline, GameplaySeams::kTimelineRawAudioMsOffset, 0);
     ARK_CHECK(ctx.current_time_ms() == -3100);
@@ -773,7 +794,21 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     ARK_CHECK(gctx.seek_to_ms(6000, false, false));
     ARK_CHECK(gctx.current_time_ms() == 6000 && channel.pos_ms == 6020);
     ARK_CHECK(get_u8(tl_buf, GameplaySeams::kTimelineUseOverrideOffset) == 1);
-    ARK_CHECK(gctx.set_blank_sandbox_mode(true));
+    bool blocked = false;
+    std::thread worker([&] {
+        blocked = !gctx.seek_to_ms(5500, false, false) && !gctx.set_time_frozen(true, 5500) &&
+                  !gctx.set_blank_sandbox_mode(true);
+    });
+    worker.join();
+    ARK_CHECK(blocked && gctx.current_time_ms() == 6000);
+    ark::runtime::TypedEventBus frame;
+    bool changed = false;
+    frame.subscribe<ark::runtime::FrameTickEvent>([&](const auto&) {
+        const auto before = gctx.read_state();
+        changed = !before.paused && gctx.set_blank_sandbox_mode(true) && gctx.read_state().paused;
+    });
+    frame.publish(ark::runtime::FrameTickEvent{});
+    ARK_CHECK(changed);
     gctx.set_sandbox_mode(ARK_SANDBOX_STANDARD);
     ARK_CHECK(!gctx.is_blank_sandbox_mode() && !gctx.is_time_frozen());
     ARK_CHECK(!gctx.is_finish_suppressed() && !gctx.read_state().paused);
@@ -1656,6 +1691,12 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
     GameplayCAbiBridge bridge(cfg);
     ARK_CHECK(bridge.export_to_mod_bus(bus));
     const auto& api = bridge.gameplay_api();
+    ArkGameplaySnapshot snapshot{};
+    snapshot.time_ms = 991;
+    bool published_off_thread = true;
+    std::thread observer([&] { published_off_thread = api.get_gameplay_snapshot(&snapshot); });
+    observer.join();
+    ARK_CHECK(!published_off_thread && snapshot.time_ms == 991);
     ArkGameplayEligibilitySnapshot native{};
     ARK_CHECK(api.get_eligibility(&native) && native.preview_eligible && native.scene_generation == allowed.scene_generation);
 

@@ -1,4 +1,4 @@
-#include "chart_service/live_catalog_service.hpp"
+#include "chart_service/live_catalog_internal.hpp"
 #include "host/generated/ark_live_catalog_api.generated.hpp"
 
 #include <algorithm>
@@ -698,16 +698,21 @@ LiveCatalogService::LiveCatalogService(core::VirtualFileSystem* vfs,
 
 LiveCatalogService::~LiveCatalogService() {
     alive_->store(false, std::memory_order_release);
-    if (auto* mt = main_thread_.load(std::memory_order_acquire)) {
-        mt->cancel_for_owner(dispatcher_owner_);
-    }
+    bind_main_thread(nullptr);
     uninstall();
 }
 
 void LiveCatalogService::bind_main_thread(MainThreadDispatcher* main_thread) noexcept {
     if (auto* prev = main_thread_.exchange(main_thread, std::memory_order_acq_rel);
         prev && prev != main_thread) {
+        prev->retire_requests(dispatcher_owner_);
         prev->cancel_for_owner(dispatcher_owner_);
+        std::lock_guard lock(data_mutex_);
+        for (const auto& entry : restore_queue_) {
+            if (entry.batch && !entry.batch->request.terminal()) {
+                entry.batch->request.finish(RequestPhase::Unconfirmed, "Catalogue dispatcher detached");
+            }
+        }
     }
 }
 

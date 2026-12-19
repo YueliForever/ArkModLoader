@@ -7,7 +7,7 @@
 
 - **C-ABI Contract Version**: `v2.2` (FROZEN)
 - **Total C-ABI Table Methods**: `528` (`231` mapped to Lua = **43.8%**; `297` native-only ABI/hook/binary-event primitives)
-- **Total Lua SDK Functions**: `850` (`199` mapped directly to C-ABI = **23.4%**; `651` Lua-only ergonomics & kernel services)
+- **Total Lua SDK Functions**: `853` (`199` mapped directly to C-ABI = **23.3%**; `654` Lua-only ergonomics & kernel services)
 
 ## Per-Domain Parity Matrix
 
@@ -29,7 +29,7 @@
 | [`input_pipeline`](../sdk/idl/input_pipeline.yaml) | `ArkInputPipelineAPI` | 20 | 6 | 14 | 6 |
 | [`ui_tree`](../sdk/idl/ui_tree.yaml) | `ArkUiTreeAPI` | 70 | 42 | 163 | 31 |
 | [`graphics_media`](../sdk/idl/graphics_media.yaml) | `ArkGraphicsMediaAPI` | 25 | 8 | 21 | 7 |
-| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 26 | 16 | 45 | 16 |
+| [`platform_bridge`](../sdk/idl/platform_bridge.yaml) | `ArkPlatformBridgeAPI` | 26 | 16 | 48 | 16 |
 | [`webview`](../sdk/idl/webview.yaml) | `ArkWebViewAPI` | 11 | 9 | 12 | 9 |
 | [`i18n_theme`](../sdk/idl/i18n_theme.yaml) | `ArkI18nThemeAPI` | 11 | 6 | 21 | 6 |
 | [`runtime_services`](../sdk/idl/runtime_services.yaml) | `ArkRuntimeServicesAPI` | 60 | 8 | 0 | 0 |
@@ -137,7 +137,7 @@
 
 - **C-ABI Table**: `ArkPlatformBridgeAPI` (16/26 methods mapped to Lua)
   - Native/C-only (10): `get_status`, `show_text_input`, `unregister_mod`, `ed25519_verify_hex`, `get_host_app_info`, `copy_text_to_clipboard`, `share_file`, `open_url`, `collect_platform_diagnostics`, `repackage_and_install_update`
-- **Lua Functions**: 16/45 mapped directly to C-ABI methods
+- **Lua Functions**: 16/48 mapped directly to C-ABI methods
 
 ### Domain: `webview` — Sandboxed Offline OS WebView Surfaces for Mod Popups, Config UIs & Custom Scenes
 

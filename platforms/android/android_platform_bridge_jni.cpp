@@ -79,8 +79,23 @@ static void JNICALL ark_jni_on_image_result(JNIEnv* env, jclass /*cls*/, jlong r
     bridge->post_image_result(static_cast<uint64_t>(req_id), std::move(res));
 }
 
-static jboolean JNICALL ark_jni_on_key_event(JNIEnv* env, jclass /*cls*/, jint key_code,
-                                             jstring key_name, jint action, jint meta_state) {
+static void with_bridge_jni(const std::function<void(JNIEnv*)>& fn) {
+    if (!g_bridge_vm || !g_platform_bridge_cls) return;
+    JNIEnv* jenv = nullptr;
+    bool attached = false;
+    if (g_bridge_vm->GetEnv(reinterpret_cast<void**>(&jenv), JNI_VERSION_1_6) != JNI_OK) {
+        if (g_bridge_vm->AttachCurrentThread(&jenv, nullptr) != JNI_OK || !jenv) return;
+        attached = true;
+    }
+    if (jenv->PushLocalFrame(32) == JNI_OK) {
+        fn(jenv);
+        jenv->PopLocalFrame(nullptr);
+    }
+    if (jenv->ExceptionCheck()) jenv->ExceptionClear();
+    if (attached) g_bridge_vm->DetachCurrentThread();
+}
+
+static jboolean dispatch_key(JNIEnv* env, jlong id, jint key_code, jstring key_name, jint action, jint meta_state) {
     runtime::PlatformKeyEvent ev;
     ev.key_code = static_cast<int32_t>(key_code);
     ev.action = static_cast<int32_t>(action);
@@ -94,11 +109,39 @@ static jboolean JNICALL ark_jni_on_key_event(JNIEnv* env, jclass /*cls*/, jint k
         }
     }
     try {
-        return runtime::PlatformBridgeService::dispatch_native_key_event(ev) ? JNI_TRUE : JNI_FALSE;
+        using Bridge = runtime::PlatformBridgeService;
+        if (!id) return Bridge::dispatch_native_key_event(ev) ? JNI_TRUE : JNI_FALSE;
+        const auto claim = env->GetStaticMethodID(g_platform_bridge_cls, "claimKeyEvent", "(J)Z");
+        const auto finish = env->GetStaticMethodID(g_platform_bridge_cls, "finishKeyEvent", "(JZ)V");
+        if (!claim || !finish) {
+            env->ExceptionClear();
+            return JNI_FALSE;
+        }
+        return Bridge::post_native_key_event(std::move(ev), [id, claim] {
+            bool accepted = false;
+            with_bridge_jni([&](JNIEnv* gl) {
+                accepted = gl->CallStaticBooleanMethod(g_platform_bridge_cls, claim, id) == JNI_TRUE;
+            });
+            return accepted;
+        }, [id, finish](bool consumed) {
+            with_bridge_jni([&](JNIEnv* gl) {
+                gl->CallStaticVoidMethod(g_platform_bridge_cls, finish, id, consumed ? JNI_TRUE : JNI_FALSE);
+            });
+        }) ? JNI_TRUE : JNI_FALSE;
     } catch (...) {
         // A failed listener must not unwind through the JNI boundary.
         return JNI_FALSE;
     }
+}
+
+static jboolean JNICALL ark_jni_on_key_event(JNIEnv* env, jclass /*cls*/, jint key_code,
+                                             jstring key_name, jint action, jint meta_state) {
+    return dispatch_key(env, 0, key_code, key_name, action, meta_state);
+}
+
+static jboolean JNICALL ark_jni_post_key_event(JNIEnv* env, jclass, jlong id, jint key_code,
+                                               jstring key_name, jint action, jint meta_state) {
+    return dispatch_key(env, id, key_code, key_name, action, meta_state);
 }
 
 static void JNICALL ark_jni_on_update_progress(JNIEnv* env, jclass /*cls*/, jlong req_id,
@@ -298,6 +341,8 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     };
     const bool image_callback = register_optional({"nativeOnImageResult", "(JIIIJLjava/lang/String;)V",
                                                      reinterpret_cast<void*>(&ark_jni_on_image_result)});
+    const bool posted_keys = register_optional({"nativePostKeyEvent", "(JILjava/lang/String;II)Z",
+                                                reinterpret_cast<void*>(&ark_jni_post_key_event)});
     const bool key_callback = register_optional({"nativeOnKeyEvent", "(ILjava/lang/String;II)Z",
                                                    reinterpret_cast<void*>(&ark_jni_on_key_event)});
     const bool upd_prog_cb = register_optional({"nativeOnUpdateProgress", "(JILjava/lang/String;)V",
@@ -314,7 +359,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     const auto process_image = image_callback ? optional_method("processImageAsync", "(JLjava/lang/String;)V") : nullptr;
     const auto render_cover = image_callback ? optional_method("renderPlaceholderCoverAsync", "(JLjava/lang/String;)V") : nullptr;
     const auto block_window_input = optional_method("setWindowInputBlock", "(ZZZ)V");
-    const auto forward_keys = key_callback ? optional_method("setKeyForwardingEnabled", "(Z)V") : nullptr;
+    const auto forward_keys = (key_callback || posted_keys) ? optional_method("setKeyForwardingEnabled", "(Z)V") : nullptr;
     const auto get_app_info = optional_method("getHostAppInfoJson", "()Ljava/lang/String;");
     const auto copy_clip = optional_method("copyToClipboard", "(Ljava/lang/String;)Ljava/lang/String;");
     const auto open_url_m = optional_method("openUrl", "(Ljava/lang/String;)Ljava/lang/String;");
@@ -330,21 +375,7 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
     env->DeleteLocalRef(local_cls);
     init_platform_bridge_activity(vm);
 
-    auto with_jni = [](const std::function<void(JNIEnv*)>& fn) {
-        if (!g_bridge_vm || !g_platform_bridge_cls) return;
-        JNIEnv* jenv = nullptr;
-        bool attached = false;
-        if (g_bridge_vm->GetEnv(reinterpret_cast<void**>(&jenv), JNI_VERSION_1_6) != JNI_OK) {
-            if (g_bridge_vm->AttachCurrentThread(&jenv, nullptr) != JNI_OK || !jenv) return;
-            attached = true;
-        }
-        if (jenv->PushLocalFrame(32) == JNI_OK) {
-            fn(jenv);
-            jenv->PopLocalFrame(nullptr);
-        }
-        if (jenv->ExceptionCheck()) jenv->ExceptionClear();
-        if (attached) g_bridge_vm->DetachCurrentThread();
-    };
+    auto with_jni = &with_bridge_jni;
 
     runtime::PlatformBridgeService::JniDispatch disp;
     disp.show_alert = [with_jni](uint64_t id, const std::string& t, const std::string& m, const std::string& ok) {

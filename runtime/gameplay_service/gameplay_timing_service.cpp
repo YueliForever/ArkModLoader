@@ -145,8 +145,13 @@ struct GameplayTimingService::DetourSlots {
 
 GameplayTimingService::GameplayTimingService(IAudioPort* audio,
                                                ISandboxIsolationPort* isolator,
-                                               core::ILogger* logger)
-    : audio_(audio), isolator_(isolator), logger_(logger) {}
+                                               core::ILogger* logger,
+                                               MainThreadDispatcher* dispatcher)
+    : audio_(audio), isolator_(isolator), logger_(logger),
+      local_dispatcher_(dispatcher ? nullptr : std::make_unique<MainThreadDispatcher>()),
+      dispatcher_(dispatcher ? dispatcher : local_dispatcher_.get()) {
+    if (local_dispatcher_) local_dispatcher_->bind_current_thread_as_main();
+}
 
 GameplayTimingService::~GameplayTimingService() {
     uninstall();
@@ -216,6 +221,9 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
 }
 
 void GameplayTimingService::uninstall() {
+    if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "shutdown");
+    restart_ = {};
+    timing_scene_ = nullptr;
     if (registry_) {
         if (clock_hook_) registry_->unhook(clock_hook_, "ark:gameplay_timing");
         if (relaunch_hook_) registry_->unhook(relaunch_hook_, "ark:gameplay_timing");
@@ -235,6 +243,7 @@ void GameplayTimingService::uninstall() {
 void GameplayTimingService::set_sandbox_mode(ArkSandboxMode mode) {
     sandbox_mode_.store(mode, std::memory_order_release);
     if (mode != ARK_SANDBOX_OFFLINE) {
+        if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "offline_revoked");
         std::lock_guard lock(mutex_);
         reset_controls();
     }
@@ -272,13 +281,52 @@ bool GameplayTimingService::is_relaunching() const noexcept {
            monotonic_ms() < relaunch_guard_until_.load(std::memory_order_acquire);
 }
 
-void GameplayTimingService::handle_relaunch_pre(void* scene, int32_t /*restart*/) {
-    if (scene) {
-        active_scene_.store(scene, std::memory_order_release);
-        relaunching_scene_.store(scene, std::memory_order_release);
-    }
+void GameplayTimingService::begin_relaunch_guard(void* scene) {
+    // Keep the published two-second is_relaunching window independent from
+    // evidence of the incoming chart. Its expiry cannot confirm a restart.
+    relaunching_scene_.store(scene, std::memory_order_release);
     relaunch_guard_until_.store(monotonic_ms() + kRelaunchGuardMs, std::memory_order_release);
     reset_clock_history(true);
+}
+
+uint64_t GameplayTimingService::last_restart_request_id() const {
+    return dispatcher_->is_main_thread() ? dispatcher_->find_request(restart_.id()).id() : 0;
+}
+
+void GameplayTimingService::handle_relaunch_pre(void* scene, int32_t /*restart*/) {
+    if (!scene || !dispatcher_->is_main_thread() || scene != active_scene_.load()) return;
+    // This is an observation of an independent native action. The detour must
+    // always forward it, even when no request capacity remains.
+    auto origin = timing_scene_ ? timing_scene_->entered_chart(scene) : RestartScene{};
+    const bool ambiguous = restart_pending() || origin.launch_busy;
+    if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "native_restart");
+    if (timing_scene_) timing_scene_->interrupt_launch();
+    core::OwnerScope host({});
+    origin_ = std::move(origin);
+    restart_ = dispatcher_->accept_request({}, "native_restart");
+    if (restart_ && restart_.commit()) {
+        restart_.await_confirmation();
+        if (ambiguous || !origin_.generation || origin_.song_id.empty() || origin_.difficulty < 0) {
+            restart_.finish(RequestPhase::Unconfirmed, ambiguous ? "ambiguous_source" : "missing_origin");
+        }
+    }
+    begin_relaunch_guard(scene);
+}
+
+void GameplayTimingService::observe_restart_clock(void* scene, bool valid) {
+    if (!valid || !dispatcher_->is_main_thread() || !timing_scene_ || !scene ||
+        restart_.phase() != RequestPhase::AwaitingConfirmation || active_scene_.load() != scene) return;
+    auto current = timing_scene_->entered_chart(scene);
+    if (current.generation <= origin_.generation) return;
+    if (current.generation != origin_.generation + 1 || current.launch_busy) {
+        restart_.finish(RequestPhase::Unconfirmed, "generation_mismatch");
+    } else if (!current.song_id.empty() && current.difficulty >= 0) {
+        if (current.song_id == origin_.song_id && current.difficulty == origin_.difficulty) {
+            restart_.finish(RequestPhase::Succeeded, {}, std::move(current));
+        } else {
+            restart_.finish(RequestPhase::Unconfirmed, "chart_mismatch");
+        }
+    }
 }
 
 float GameplayTimingService::adjust_chart_scroll_speed(float speed) const {
@@ -406,7 +454,7 @@ int32_t GameplayTimingService::compute_seek_delta(int32_t current_time_ms,
 }
 
 bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
-    if (!registry_) return false;
+    if (!dispatcher_->is_main_thread() || !registry_) return false;
     if (!require_offline_and_latch("timeline_seek")) return false;
     void* gm = active_game_model();
     void* clk = active_chart_clock();
@@ -415,6 +463,7 @@ bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
     const int32_t cur_seek = bindings::GameTimelineView(clk, bindings_.get()).clock_seek();
     const int32_t delta = compute_seek_delta(current, cur_seek, target_ms);
     native_seek_(gm, delta, with_audio ? 1 : 0);
+    if (timing_scene_) timing_scene_->timeline_changed();
     if (with_audio && audio_ && target_ms < current) audio_->clear_gameplay_hit_sfx_history();
     note_timeline_seeked(read_chart_time_ms(clk));
     if (logger_) {
@@ -455,30 +504,40 @@ bool GameplayTimingService::initialize_music_origin() {
 }
 
 bool GameplayTimingService::restart_at(int32_t start_ms) {
-    if (!registry_) return false;
+    if (!dispatcher_->is_main_thread() || !registry_ || restart_pending()) return false;
     void* scene = active_scene_.load(std::memory_order_acquire);
-    if (!scene || !relaunch_ || !require_offline_and_latch("timeline_restart")) return false;
-    const int64_t now = monotonic_ms();
-    if (relaunching_scene_.load(std::memory_order_acquire) == scene &&
-        now < relaunch_guard_until_.load(std::memory_order_acquire)) {
-        if (logger_) {
-            logger_->log(ARK_LOG_DEBUG, "GameplayTiming",
-                         "Skipped relaunch(" + std::to_string(start_ms) + "): previous relaunch still settling");
-        }
-        return false;
-    }
+    if (!scene || !relaunch_ || is_relaunching() || sandbox_mode_.load() != ARK_SANDBOX_OFFLINE) return false;
+    auto origin = timing_scene_ ? timing_scene_->entered_chart(scene) : RestartScene{};
+    if (origin.launch_busy || !origin.generation || origin.song_id.empty() || origin.difficulty < 0) return false;
 
     auto orig_relaunch = slots_ ? slots_->relaunch.load_next() : nullptr;
     if (!orig_relaunch) orig_relaunch = relaunch_;
 
     const bool mid_start = (start_ms > -3000);
+    if (mid_start && (!native_seek_ || !active_chart_clock())) return false;
+    auto ticket = dispatcher_->accept_request({}, "timeline_restart");
+    if (!ticket) return false;
+    restart_ = ticket;
+    origin_ = std::move(origin);
+    // A native seek is already observable. No cancellation after this point
+    // can promise that the original scene remained untouched.
+    if (!reserve_control("timeline_restart") || !ticket.commit()) {
+        ticket.finish(RequestPhase::Failed, "restart_unavailable");
+        return false;
+    }
     if (mid_start) {
         // The new scene copies the model's current time as its native start time.
         if (!seek_to(start_ms, /*with_audio=*/true)) {
+            ticket.finish(RequestPhase::Failed, "seek_failed");
             if (logger_) {
                 logger_->log(ARK_LOG_WARN, "GameplayTiming",
                              "restart_at(" + std::to_string(start_ms) + "): native seek unavailable");
             }
+            return false;
+        }
+        if (!ticket.live() || scene != active_scene_.load() || !timing_scene_ ||
+            timing_scene_->entered_chart(scene).generation != origin_.generation) {
+            ticket.finish(RequestPhase::Unconfirmed, "interrupted_after_seek");
             return false;
         }
         // Native seek can leave the cached steady time at the paused frame until the next tick.
@@ -487,13 +546,12 @@ bool GameplayTimingService::restart_at(int32_t start_ms) {
             const int64_t start_clock = static_cast<int64_t>(start_ms) + clock.audio_offset_ms();
             if (start_clock >= INT32_MIN && start_clock <= INT32_MAX) {
                 clock.set_override_ms(static_cast<int32_t>(start_clock));
+                timing_scene_->timeline_changed();
             }
         }
     }
 
-    relaunching_scene_.store(scene, std::memory_order_release);
-    relaunch_guard_until_.store(now + kRelaunchGuardMs, std::memory_order_release);
-    reset_clock_history(true);
+    begin_relaunch_guard(scene);
     if (audio_) {
         audio_->set_desired_song_rate(clock_rate());
     }
@@ -501,6 +559,12 @@ bool GameplayTimingService::restart_at(int32_t start_ms) {
         logger_->log(ARK_LOG_INFO, "GameplayTiming",
                      "relaunch(" + std::to_string(start_ms) + ", mid_start=" +
                          (mid_start ? "1" : "0") + ", rate=" + std::to_string(clock_rate()) + ")");
+    }
+    if (!ticket.live() || scene != active_scene_.load() || !timing_scene_ ||
+        timing_scene_->entered_chart(scene).generation != origin_.generation ||
+        !ticket.await_confirmation()) {
+        ticket.finish(RequestPhase::Unconfirmed, "restart_interrupted");
+        return false;
     }
     orig_relaunch(scene, mid_start ? 1 : 0);
     return true;
@@ -543,7 +607,7 @@ std::optional<ClockSample> GameplayTimingService::clock_sample() const {
 }
 
 void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
-    if (!clock_obj) return;
+    if (!clock_obj || !dispatcher_->is_main_thread()) return;
     void* gm_raw = active_game_model();
     if (!gm_raw) return;
     const auto& b = bindings_.get();
@@ -603,6 +667,7 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
 
     const int32_t chart_time = read_chart_time_ms(chart_clk);
     chart_time_ms_.store(chart_time, std::memory_order_release);
+    if (restart_pending()) observe_restart_clock(active_scene_.load(), arrived && clock_obj == chart_clk);
 }
 
 void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) const {

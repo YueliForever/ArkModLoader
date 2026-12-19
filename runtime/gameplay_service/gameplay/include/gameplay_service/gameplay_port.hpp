@@ -211,6 +211,8 @@ public:
                                           const GameplayLaunchRequest& request,
                                           std::string* out_error = nullptr) = 0;
     [[nodiscard]] virtual int32_t selected_partner() const = 0;
+    [[nodiscard]] virtual bool launch_in_progress() const = 0;
+    virtual void interrupt_for_restart() = 0;
 };
 
 // SongSelect registers during initialization and withdraws before it uninstalls.

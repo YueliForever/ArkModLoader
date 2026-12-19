@@ -26,12 +26,23 @@ struct SongLaunchCandidate {
 
 namespace {
 
-using Phase = LaunchAttempt::Phase;
+LaunchEntry target_of(const LaunchRecord& record) {
+    return {record.target_generation, record.catalog_revision, record.request.song_id, record.request.difficulty};
+}
+
+void remember_unconfirmed(SongSelectRuntimeState& state, const LaunchRecord& record) {
+    auto& old = state.uncertain;
+    if (!old || old->scene_generation != record.target_generation) {
+        old = target_of(record);
+    } else if (old->song_id != record.request.song_id || old->difficulty != record.request.difficulty) {
+        old->song_id.clear();
+    }
+}
 
 // Keep diagnostics bounded. Extension messages, paths and AFF text never reach the log.
 void trace_launch(core::ILogger* logger, const LaunchRecord& record, const char* phase, const char* reason) {
     if (!logger) return;
-    logger->log(ARK_LOG_DEBUG, "SongSelect", "launch request=" + std::to_string(record.id) +
+    logger->log(ARK_LOG_DEBUG, "SongSelect", "launch request=" + std::to_string(record.ticket.id()) +
         " generation=" + std::to_string(record.target_generation) +
         " revision=" + std::to_string(record.catalog_revision) +
         " phase=" + phase + " reason=" + reason);
@@ -77,17 +88,20 @@ struct LaunchGuard {
 
     ~LaunchGuard() {
         if (record.options_token) gameplay->cancel_launch_options(record.options_token);
-        std::lock_guard lock(state.mutex);
-        auto& attempt = state.attempt;
-        if (attempt.id == record.id && (attempt.phase == Phase::Preparing || attempt.phase == Phase::Submitting)) {
-            attempt.phase = Phase::Rejected;
+        if (record.ticket && !record.ticket.terminal()) {
+            // A throw across the native submission boundary cannot prove refusal.
+            record.ticket.finish(record.ticket.phase() == RequestPhase::Preparing
+                                     ? RequestPhase::Failed : RequestPhase::Unconfirmed, "interrupted");
         }
+        std::lock_guard lock(state.mutex);
+        if (state.attempt && state.attempt->ticket.id() == record.ticket.id()) state.attempt.reset();
     }
 };
 
 } // namespace
 
 bool SongSelectService::launch_still_current(const SongLaunchCandidate& c, std::string& error) const {
+    if (!c.preview && !c.record.ticket.live()) return fail(error, "Launch no longer active");
     if (catalog_ && catalog_->catalog_revision() != c.record.catalog_revision) {
         return fail(error, "Catalog changed during launch");
     }
@@ -97,7 +111,8 @@ bool SongSelectService::launch_still_current(const SongLaunchCandidate& c, std::
         return fail(error, "GameScene changed during launch");
     }
     std::lock_guard lock(state_->mutex);
-    if (state_->attempt.id != c.record.id || state_->scene_seq != c.scene_seq) {
+    if (!state_->attempt || state_->attempt->ticket.id() != c.record.ticket.id() ||
+        state_->attempt->interrupted || state_->scene_seq != c.scene_seq) {
         return fail(error, "Scene changed during launch");
     }
     if (state_->selection_seq != c.selection_seq) return fail(error, "Selection changed during launch");
@@ -160,18 +175,19 @@ bool SongSelectService::prepare_launch(SongLaunchCandidate& c, std::string& erro
 }
 
 bool SongSelectService::launch_sandbox(const SandboxLaunchOptions& sandbox, std::string* out_error) {
+    if (!dispatcher_->is_main_thread()) return false;
     if (sandbox.blank) {
         // A blank carrier may use the same chart as an ordinary launch. Do not
         // allow two sources to claim the same next GameScene.
         {
             std::lock_guard lock(state_->mutex);
-            if (state_->pending || state_->attempt.phase == Phase::Preparing ||
-                state_->attempt.phase == Phase::Submitting) {
+            if (state_->pending || state_->attempt) {
                 if (out_error) *out_error = "A song launch is already in progress";
                 return false;
             }
         }
         void* song = resolve_native_song(sandbox.song_id);
+        if (const auto& owner = core::current_owner(); owner && !owner->active()) return false;
         return gameplay_ && gameplay_->launch_native_game_scene(song, sandbox.difficulty, out_error, true);
     }
     PlayLaunchOptions opts;
@@ -205,11 +221,22 @@ bool SongSelectService::execute_launch(std::string_view song_id, int32_t difficu
                                        const NativeLaunch* native, std::string* out_error) {
     std::string local_error;
     auto& error = out_error ? *out_error : local_error;
+    if (!dispatcher_->is_main_thread()) return fail(error, "Launch requires Main/GL thread");
     auto& st = *state_;
     SongLaunchCandidate c;
     auto& record = c.record;
     auto& req = record.request;
     c.preview = native && !native->confirm_play;
+    cancel_pending_launch(LaunchInterruption::Expired);
+    {
+        std::lock_guard lock(st.mutex);
+        if (st.attempt) return fail(error, "Another launch is in progress");
+    }
+    if (!c.preview) {
+        record.ticket = dispatcher_->accept_request({}, "song_launch");
+        if (!record.ticket) return fail(error, "Launch request unavailable");
+    }
+    LaunchGuard guard{st, gameplay_, record};
     c.partner = partner_selection();
     req.song_id = std::string(song_id);
     req.difficulty = difficulty;
@@ -221,23 +248,23 @@ bool SongSelectService::execute_launch(std::string_view song_id, int32_t difficu
     c.effective = std::move(options);
     {
         std::lock_guard lock(st.mutex);
-        if (st.attempt.phase == Phase::Preparing || st.attempt.phase == Phase::Submitting) {
-            return fail(error, "Another launch is in progress");
-        }
-        record.id = st.attempt.id + 1;
-        st.attempt = {record.id, req, Phase::Preparing};
+        st.attempt.emplace(LaunchAttempt{record.ticket, req});
+        if (!c.preview) st.last_request_id = record.ticket.id();
         c.scene = st.active_scene;
         c.scene_seq = st.scene_seq;
         c.selection_seq = st.selection_seq;
         c.cache_seq = st.cache_seq;
         c.fallback = st.retry_launcher;
     }
-    LaunchGuard guard{st, gameplay_, record};
     if (!submit_launch(c, native, error)) {
+        if (record.ticket) record.ticket.finish(RequestPhase::Failed, c.step);
         trace_launch(logger_, record, "rejected", c.step);
         return false;
     }
-    if (!c.preview) publish_accepted_launch(c);
+    if (!c.preview) {
+        trace_launch(logger_, record, "accepted", native ? "native" : "programmatic");
+        publish_accepted_launch(c);
+    }
     return true;
 }
 
@@ -289,8 +316,6 @@ bool SongSelectService::submit_launch(SongLaunchCandidate& c, const NativeLaunch
     if (use_scene && !orig) return fail(error, "SongSelectScene launcher unavailable");
     if (c.preview) {
         orig(native->scene, song, difficulty, req.game_mode, native->map_step, false, native->arg6);
-        std::lock_guard lock(st.mutex);
-        if (st.attempt.id == record.id) st.attempt.phase = Phase::Idle;
         return true;
     }
     if (c.effective.has_offline_gameplay_overrides()) {
@@ -303,12 +328,13 @@ bool SongSelectService::submit_launch(SongLaunchCandidate& c, const NativeLaunch
         return fail(error, "Another launch has reserved the next GameScene");
     }
     c.step = "launcher";
+    if (!launch_still_current(c, error)) return false;
     {
         std::lock_guard lock(st.mutex);
         if (native && !req.song_id.empty()) st.song_ptr_cache[req.song_id] = song;
-        st.attempt.request = req;
-        st.attempt.phase = Phase::Submitting;
+        st.attempt->request = req;
     }
+    if (!record.ticket.commit()) return fail(error, "Launch cancelled before submission");
     if (orig) {
         orig(native ? native->scene : c.scene, song, difficulty, req.game_mode,
              native ? native->map_step : nullptr, true, native && native->arg6);
@@ -335,14 +361,16 @@ void SongSelectService::publish_accepted_launch(SongLaunchCandidate& c) {
     bool pending = false;
     bool publish_partner = false;
     const auto partner_id = req.partner_id;
+    const bool waiting = record.ticket.await_confirmation();
     {
         std::lock_guard lock(st.mutex);
-        if (st.attempt.id != record.id) return;
-        st.attempt.phase = Phase::Accepted;
+        if (!st.attempt || st.attempt->ticket.id() != record.ticket.id()) return;
         st.last_accepted = req;
         superseded = std::exchange(st.pending, std::nullopt);
-        pending = !st.attempt.interrupted && revision_current && owns_options &&
+        if (superseded) remember_unconfirmed(st, *superseded);
+        pending = waiting && !st.attempt->interrupted && revision_current && owns_options &&
                   st.cache_seq == c.cache_seq && !req.song_id.empty();
+        st.attempt.reset();
         if (pending && st.selection_seq == c.selection_seq && st.scene_seq == c.scene_seq) {
             st.cur_song_id = req.song_id;
             st.cur_difficulty = req.difficulty;
@@ -350,7 +378,7 @@ void SongSelectService::publish_accepted_launch(SongLaunchCandidate& c) {
         }
         // Transitioning out of SongSelect does not change the profile. The
         // partner writer has its own version, including direct profile calls.
-        publish_partner = pending && !native && record.input.partner_id.has_value();
+        publish_partner = pending && !native && record.ticket.live() && record.input.partner_id.has_value();
         if (publish_partner && !history_) {
             publish_partner = st.fallback_partner.version == c.partner.version;
             if (publish_partner) st.fallback_partner = {partner_id, c.partner.version + 1};
@@ -358,17 +386,33 @@ void SongSelectService::publish_accepted_launch(SongLaunchCandidate& c) {
         if (pending) {
             st.pending = std::move(record);
             record.options_token = 0; // The guard no longer owns the reservation.
+        } else {
+            remember_unconfirmed(st, record);
         }
     }
     if (superseded) {
         if (superseded->options_token) gameplay_->cancel_launch_options(superseded->options_token);
-        trace_launch(logger_, *superseded, "cancelled", "superseded");
+        superseded->ticket.finish(RequestPhase::Unconfirmed, "superseded");
+        trace_launch(logger_, *superseded, "unconfirmed", "superseded");
     }
-    trace_launch(logger_, record, "accepted", pending ? (native ? "native" : "programmatic") : "interrupted");
+    if (!pending) {
+        record.ticket.finish(RequestPhase::Unconfirmed, "interrupted");
+        trace_launch(logger_, record, "unconfirmed", "interrupted");
+    }
     if (gameplay_) observe_gameplay_entry(gameplay_->active_scene());
     if (publish_partner && (!history_ || history_->try_set_selected_partner(partner_id, c.partner.version))) {
         fire_selection_listeners();
     }
+}
+
+uint64_t SongSelectService::last_launch_request_id() const {
+    std::lock_guard lock(state_->mutex);
+    return dispatcher_->find_request(state_->last_request_id).id();
+}
+
+bool SongSelectService::launch_in_progress() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->attempt || (state_->pending && !state_->pending->ticket.terminal());
 }
 
 PlayLaunchRequest SongSelectService::last_launched_session() const {
@@ -399,10 +443,11 @@ void SongSelectService::cancel_pending_launch(LaunchInterruption reason) {
         std::lock_guard lock(state_->mutex);
         auto& attempt = state_->attempt;
         if (reason == LaunchInterruption::Navigation) ++state_->scene_seq;
-        if (attempt.phase == Phase::Submitting &&
-            (reason == LaunchInterruption::Navigation || reason == LaunchInterruption::Selection ||
-             reason == LaunchInterruption::Catalog)) {
-            attempt.interrupted = true;
+        if (attempt && (reason == LaunchInterruption::Restart ||
+            (attempt->submitting() && (reason == LaunchInterruption::Navigation ||
+                                       reason == LaunchInterruption::Selection ||
+                                       reason == LaunchInterruption::Catalog)))) {
+            attempt->interrupted = true;
         }
         const auto& pending = state_->pending;
         if (!pending) return;
@@ -423,19 +468,28 @@ void SongSelectService::cancel_pending_launch(LaunchInterruption reason) {
             break;
         case LaunchInterruption::Navigation: cause = "navigation"; break;
         case LaunchInterruption::Catalog: cause = "catalog"; break;
+        case LaunchInterruption::Restart: cause = "restart"; break;
+        case LaunchInterruption::Expired:
+            if (!pending->ticket.terminal()) return;
+            cause = "expired";
+            break;
         case LaunchInterruption::Shutdown: break;
         }
+        remember_unconfirmed(*state_, *pending);
         cancelled = std::exchange(state_->pending, std::nullopt);
     }
     if (cancelled->options_token) gameplay_->cancel_launch_options(cancelled->options_token);
-    trace_launch(logger_, *cancelled, "cancelled", cause);
+    cancelled->ticket.finish(RequestPhase::Unconfirmed, cause);
+    trace_launch(logger_, *cancelled, "unconfirmed", cause);
 }
 
 void SongSelectService::observe_gameplay_entry(void* scene) {
+    if (!dispatcher_->is_main_thread()) return;
+    cancel_pending_launch(LaunchInterruption::Expired);
     if (!gameplay_ || !scene) return;
     {
         std::lock_guard lock(state_->mutex);
-        if (!state_->pending || state_->attempt.phase == Phase::Submitting) return;
+        if (!state_->pending || (state_->attempt && state_->attempt->submitting())) return;
     }
     if (scene != gameplay_->active_scene() || !gameplay_->is_gameplay_thread()) return;
     const auto chart = gameplay_->chart_identity();
@@ -450,29 +504,43 @@ void SongSelectService::confirm_pending_launch(std::string_view song_id, int32_t
     const auto generation = gameplay_ ? gameplay_->scene_generation() : 0;
     const auto revision = catalog_ ? catalog_->catalog_revision() : 0;
     std::optional<LaunchRecord> pending;
+    bool ambiguous = false;
     {
         std::lock_guard lock(state_->mutex);
         if (!state_->pending || generation < state_->pending->target_generation ||
-            state_->attempt.phase == Phase::Submitting) return;
+            (state_->attempt && state_->attempt->submitting())) return;
+        const auto& old = state_->uncertain;
+        ambiguous = old && generation == old->scene_generation &&
+                    (old->song_id.empty() || (song_id == old->song_id && difficulty == old->difficulty));
         pending = std::exchange(state_->pending, std::nullopt);
     }
 
     const auto token = std::exchange(pending->options_token, 0);
-    const bool matches = generation == pending->target_generation && revision == pending->catalog_revision &&
+    const bool matches = !ambiguous && !pending->ticket.terminal() &&
+                         generation == pending->target_generation && revision == pending->catalog_revision &&
                          song_id == pending->request.song_id && difficulty == pending->request.difficulty &&
                          (!gameplay_ || gameplay_->matches_launch_reservation(token, generation));
     if (token && (settled || !matches || !gameplay_->confirm_launch_options(token, generation))) {
         gameplay_->cancel_launch_options(token);
         if (!settled && matches) {
-            trace_launch(logger_, *pending, "cancelled", "reservation_lost");
+            pending->ticket.finish(RequestPhase::Unconfirmed, "reservation_lost");
+            trace_launch(logger_, *pending, "unconfirmed", "reservation_lost");
             return;
         }
     }
     if (!matches) {
-        trace_launch(logger_, *pending, "cancelled", "entry_mismatch");
+        const char* cause = ambiguous ? "ambiguous_source" : "entry_mismatch";
+        pending->ticket.finish(RequestPhase::Unconfirmed, cause);
+        trace_launch(logger_, *pending, "unconfirmed", cause);
+        return;
+    }
+    if (!pending->ticket.finish(RequestPhase::Succeeded, {}, target_of(*pending)) ||
+        pending->ticket.phase() != RequestPhase::Succeeded) {
+        if (token) gameplay_->cancel_launch_options(token);
         return;
     }
     trace_launch(logger_, *pending, "confirmed", settled ? "settlement" : "entry");
+    pending->ticket = {}; // History owns retry inputs only.
     std::lock_guard lock(state_->mutex);
     state_->confirmed = std::move(pending);
 }

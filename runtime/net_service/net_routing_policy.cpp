@@ -548,6 +548,7 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
         error = "Missing network routing capability";
         return false;
     }
+    PendingMap retired;
     NetworkModeChangedCallback cb;
     ServerEnvironmentChangedCallback env_cb;
     std::optional<CommunityServerProfile> snapshot;
@@ -566,11 +567,7 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
         network_mode_.store(mode, std::memory_order_release);
         auto_detected_community_ = false;
         if (mode == ARK_NET_MODE_OFFLINE) {
-            for (auto& [_, pend] : pending_) {
-                if (pend.routed) (void)cancel_pending_locked(pend);
-            }
-            jobs_.clear();
-            std::erase_if(pending_, [](const auto& entry) { return entry.second.routed; });
+            detach_routes_locked(true, retired);
             server_is_official_.store(true, std::memory_order_release);
         } else if (mode == ARK_NET_MODE_COMMUNITY) {
             server_is_official_.store(false, std::memory_order_release);
@@ -587,6 +584,7 @@ bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
         cb = network_mode_cb_;
         env_cb = server_env_cb_;
     }
+    retire(retired);
     if (cb) cb(mode, snapshot);
     if (env_cb) env_cb(next_official, mode, next_url);
     return true;

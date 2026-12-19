@@ -213,45 +213,38 @@ private:
         error = "Invalid network resource owner";
         return false;
     }
-    struct CompletedDispatch {
-        ResponseCallback callback;
-        NetResponse response;
-    };
-
     struct Pending {
         std::string owner;
-        bool routed = false;
-        std::optional<NetResponse> response;
+        bool routed;
+        AsyncRequest request;
+        uint64_t subscription;
         ResponseCallback on_complete;
+        ProgressCallback on_progress;
+        // Transport data is retained through the callback or the first poll.
+        // The longer-lived host receipt contains only the diagnostic summary.
+        std::optional<NetResponse> response;
+        // Cooperative interrupt for the transport only. The receipt decides the outcome.
         std::shared_ptr<std::atomic<bool>> cancel_flag;
-        MainThreadDispatcher::CompletionSlot completion_slot;
-        std::weak_ptr<CompletedDispatch> delivery;
-        uint64_t completion_task = 0;
-        core::OwnerToken token = core::current_owner();
     };
+    using PendingMap = std::unordered_map<uint64_t, Pending>;
 
     struct Job {
-        uint64_t id = 0;
-        std::string owner;
+        AsyncRequest ticket;
         std::string target_url;
         NetRequest request;
-        ProgressCallback on_progress;
-        core::OwnerToken token = core::current_owner();
     };
 
     void worker_loop();
     void ensure_worker_started_locked();
     void sync_community_routes_locked();
     bool validate_download_path_locked(std::string_view path, std::string& error) const;
-    void complete_locked(uint64_t id, const NetRequest& request, NetResponse response,
+    void complete_locked(const AsyncRequest& ticket, const NetRequest& request, NetResponse response,
                          double elapsed_ms, bool mocked);
-    bool cancel_pending_locked(Pending& pending);
-    void dispatch_progress_to_main_thread(uint64_t id,
-                                          std::string owner,
-                                          ProgressCallback cb,
-                                          std::shared_ptr<std::atomic<bool>> cancel_flag,
-                                          uint64_t bytes_received,
-                                          int64_t total_bytes);
+    static void retire(PendingMap& retired);
+    void detach_routes_locked(bool routed, PendingMap& retired);
+    void deliver_response(const RequestReceipt& receipt);
+    void enqueue_progress(const AsyncRequest& ticket, uint64_t received, int64_t total);
+    NetResponse execute_job(Job& job);
     void record_native_response(void* response, double elapsed_ms);
     void rewrite_native_request_url(void* request);
     void init_exported_api_table();
@@ -280,7 +273,8 @@ private:
     std::vector<std::string> allowed_download_roots_;
     NetworkModeChangedCallback network_mode_cb_;
     ServerEnvironmentChangedCallback server_env_cb_;
-    std::unordered_map<uint64_t, Pending> pending_;
+    std::unique_ptr<MainThreadDispatcher> polling_dispatcher_;
+    PendingMap pending_;
     std::unordered_map<std::string, std::deque<NetDiagnostic>> diagnostics_;
     std::deque<NativeHttpDiagnostic> native_diagnostics_;
     uint64_t next_native_id_ = 1;
@@ -289,7 +283,6 @@ private:
     std::condition_variable wake_;
     std::thread worker_;
     bool stopping_ = false;
-    uint64_t next_id_ = 1;
     ArkSandboxMode mode_ = ARK_SANDBOX_STANDARD;
 
     core::ServiceInstanceSlot<NetService>::Guard active_slot_guard_;

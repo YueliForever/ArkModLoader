@@ -466,16 +466,24 @@ void RuntimeHost::export_shadow_vtable_api() {
 }
 
 void RuntimeHost::handle_director_frame(float dt) {
-    if (!is_started()) return;
+    if (!is_started() || !main_thread_) return;
+    auto dispatcher = main_thread_;
+    dispatcher->bind_current_thread_as_main();
+    if (!dispatcher->is_main_thread() || dispatching_frame_) return;
+    dispatching_frame_ = true;
+    struct Reset { bool& active; ~Reset() { active = false; } } reset{dispatching_frame_};
     core::ScopedTraceSection trace_frame("ark.frame");
-    if (main_thread_) main_thread_->bind_current_thread_as_main();
-    pre_frame_ch_.publish(PreFrameEvent{dt});
-    if (main_thread_) {
+    const auto frame = detail::Publication::sequence.fetch_add(1, std::memory_order_relaxed);
+    pre_frame_ch_.publish(PreFrameEvent{dt, frame});
+    if (main_thread_ != dispatcher) return;
+    {
         core::ScopedTraceSection trace_drain("ark.frame.drain");
-        main_thread_->drain();
+        dispatcher->drain();
     }
-    frame_tick_ch_.publish(FrameTickEvent{dt});
-    post_frame_ch_.publish(PostFrameEvent{dt});
+    if (main_thread_ != dispatcher) return;
+    frame_tick_ch_.publish(FrameTickEvent{dt, frame});
+    if (main_thread_ != dispatcher) return;
+    post_frame_ch_.publish(PostFrameEvent{dt, frame});
     core::ShadowVTableManager::advance_frame();
 }
 
