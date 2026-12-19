@@ -10,7 +10,7 @@
   "sandbox": false,
   "priority": 80,
   "entry_script": "main.lua",
-  "permissions": ["hud_overlay"],
+  "permissions": ["hud_overlay", "timeline_control"],
   "settings": {
     "show_ur": {
       "type": "enum",

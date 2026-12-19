@@ -259,6 +259,43 @@ int lua_game_get_not_saved_state(lua_State* L) {
     const auto st = iso->runtime_status();
     const std::string sid = iso->active_song_id();
     encode_isolation_status(L, st);
+    const auto requested = lua_isinteger(L, 1) ? static_cast<uint64_t>(lua_tointeger(L, 1)) : 0;
+    if (const auto r = iso->result_receipt(requested)) {
+        lua_newtable(L);
+        const auto number = [&](const char* name, uint64_t n) {
+            lua_pushinteger(L, static_cast<lua_Integer>(n));
+            lua_setfield(L, -2, name);
+        };
+        number("run_id", r->run_id);
+        number("profile_scope", r->profile_scope);
+        number("scene_generation", r->scene_generation);
+        number("progress_saved", r->progress_saved);
+        number("progress_failed", r->progress_failed);
+        lua_pushboolean(L, r->ended); lua_setfield(L, -2, "ended");
+        lua_pushboolean(L, r->modified); lua_setfield(L, -2, "modified");
+        lua_pushboolean(L, r->isolation_ready); lua_setfield(L, -2, "isolation_ready");
+        lua_pushboolean(L, r->custom); lua_setfield(L, -2, "custom");
+        lua_bind::set_string_field(L, "policy", r->policy == CustomSongScorePolicy::IsolatedNative ?
+            "isolated_native" : r->policy == CustomSongScorePolicy::LocalOnly ? "local_only" : "not_saved");
+        lua_bind::set_string_field(L, "aggregate", destination_name(r->aggregate));
+        number("difficulty", r->difficulty);
+        number("chart_revision", r->chart_revision);
+        number("first_protection_us", r->first_protection_us);
+        if (r->request_id) number("request_id", r->request_id);
+        if (r->catalog_revision) number("catalog_revision", r->catalog_revision);
+        if (r->asset_revision) number("asset_revision", r->asset_revision);
+        lua_bind::set_string_field(L, "song_id", r->song_id);
+        lua_bind::set_string_field(L, "reason", r->reason);
+        lua_pushboolean(L, r->generated); lua_setfield(L, -2, "generated");
+        lua_pushboolean(L, r->not_saved); lua_setfield(L, -2, "not_saved");
+        lua_bind::set_string_field(L, "native", destination_name(r->native));
+        lua_bind::set_string_field(L, "history", destination_name(r->history));
+        lua_bind::set_string_field(L, "best", destination_name(r->best));
+        lua_bind::set_string_field(L, "progress", destination_name(r->progress));
+        lua_bind::set_string_field(L, "official_sync", destination_name(r->official_sync));
+        lua_bind::set_string_field(L, "submitted", destination_name(r->submitted));
+        lua_setfield(L, -2, "receipt");
+    }
     lua_pushboolean(L, iso->should_force_result_not_saved(sid) ? 1 : 0); lua_setfield(L, -2, "not_saved");
     lua_pushboolean(L, iso->is_session_modified() ? 1 : 0);              lua_setfield(L, -2, "session_modified");
     lua_pushstring(L, sid.c_str());                                      lua_setfield(L, -2, "active_song_id");

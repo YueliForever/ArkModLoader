@@ -458,7 +458,7 @@ void GameplayContext::intercept_gameplay_touches(ArkTrackTouchPhase phase, int c
             continue;
         }
 
-        if (isolator_) isolator_->mark_session_modified("custom_note_judgement");
+        if (!isolator_ || !isolator_->protect_write(scene, run_snapshot().run_id, "custom_note_judgement")) return;
 
         if (best_custom->kind == StockNoteKind::Tap || best_custom->kind == StockNoteKind::ArcTap) {
             const auto decision = note_pipeline_->evaluate_custom_judgement(
@@ -506,7 +506,8 @@ void GameplayContext::pre_forward_gameplay_touch(ArkTrackTouchPhase phase) {
 
     const auto& b = bindings_.get();
     const auto custom_notes = note_pipeline_->custom_controlled_notes();
-    if (custom_notes.empty()) return;
+    if (custom_notes.empty() || !isolator_ || isolator_->is_playfield_controlled() ||
+        !isolator_->protect_write(active_scene(), run_snapshot().run_id, "custom_note_mask")) return;
 
     std::lock_guard lock(mutex_);
     masked_custom_notes_.clear();
@@ -568,6 +569,8 @@ void GameplayContext::handle_custom_long_note_continuation(StockNoteKind kind, v
         Vec3f wh{};
         uint64_t lh = 0;
         if (match_custom_note_input(*meta, f.ray ? &(*f.ray) : nullptr, f.lane_hit, wh, lh)) {
+            if (!isolator_ || isolator_->is_playfield_controlled() ||
+                !isolator_->protect_write(active_scene(), run_snapshot().run_id, "custom_hold")) return;
             if (kind == StockNoteKind::Hold) {
                 lnv.set_hold_touched_flag(1);
             }
@@ -604,6 +607,7 @@ void GameplayContext::tick_custom_note_deadlines() {
         if (win->late_ms < 100) {
             const int32_t start_ms = nv.start_time_ms();
             if (cur_ms > start_ms + win->late_ms) {
+                if (!isolator_ || !isolator_->protect_write(scene, run_snapshot().run_id, "custom_deadline")) return;
                 (void)settle_native_note_judgement(gm.raw(), note, GC::kJudgeLost, GC::kEarlyLateNone, cur_ms, -1);
             }
         }

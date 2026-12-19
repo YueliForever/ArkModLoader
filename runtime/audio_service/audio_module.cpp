@@ -16,6 +16,7 @@ public:
     bool on_init(RuntimeContext& ctx) override {
         const auto* vfs = deps().vfs_facet ? &deps().vfs_facet->vfs() : nullptr;
         fmod_audio_ = std::make_unique<FmodAudioService>(ctx.logger, ctx.main_thread, vfs);
+        fmod_audio_->bind_isolation(deps().sandbox_isolation);
         if (ctx.effective_sandbox_mode) fmod_audio_->set_sandbox_mode(ctx.effective_sandbox_mode());
         fmod_ok_ = fmod_audio_->bind_game_image(*ctx.image);
         if (const auto* binder = ctx.platform_adapters.get<AudioLibraryBinder>(kAudioLibraryBinderKey);
@@ -39,11 +40,6 @@ public:
                     fmod_audio_->release_all_bgm_control();
                 }
             }, event_priority::kSceneEnterModule);
-            subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
-                if (ev.scene.active_game && fmod_audio_->bgm_override_active() && deps().sandbox_isolation) {
-                    deps().sandbox_isolation->latch_chart_not_saved("bgm_source_override");
-                }
-            });
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
                 if (fmod_audio_) fmod_audio_->tick_mixer_resume_retry();
             });

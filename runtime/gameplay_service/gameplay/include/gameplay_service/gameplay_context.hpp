@@ -55,6 +55,10 @@ class ITouchRouterPort;
  */
 class GameplayContext : public IGameplayActiveProbe, public IGameplayPort,
                         public ILiveChartPort, public IGameplaySandboxPort {
+    bool protect_write(std::string_view reason, bool joint = false, bool replay = false);
+    void release_controls();
+    core::ResourceDomain control_resources_;
+    core::OwnerToken no_fail_owner_, pause_owner_, finish_owner_, gates_owner_, preview_owner_, blank_owner_;
     core::ResourceDomain ownership_;
     bool track_owner(std::string_view owner) {
         return ownership_.track(owner, [this](std::string_view id) { remove_track_lanes_for_mod(id); }, 770);
@@ -105,6 +109,7 @@ public:
     void clear_gauge_override() override;
     void on_before_game_scene_init(void* game_scene);
     void on_after_game_scene_init(void* game_scene);
+    void on_game_scene_init_failed(void* game_scene);
     void mark_game_scene_initialized(void* game_scene);
     void set_mock_gauge_context_for_test(std::optional<ArkGameplayGaugeContext> ctx);
     [[nodiscard]] std::optional<ArkGameplayGaugeContext> active_gauge_override_for_test() const;
@@ -396,6 +401,7 @@ private:
         uint64_t target_generation;
         bool confirmed = false;
         AsyncRequest blank_request;
+        core::OwnerToken owner;
 
         bool matches(const GameplayChartIdentity& chart) const {
             return !chart.song_id.empty() && chart.song_id == options.song_id && chart.difficulty == options.difficulty;
@@ -527,7 +533,10 @@ private:
     std::optional<ArkGameplayGaugeContext> active_gauge_override_;
     std::optional<ArkGameplayGaugeContext> mock_gauge_ctx_;
     bool has_saved_native_gauge_state_ = false;
-    void* saved_native_selected_char_ = nullptr;
+    core::OwnerToken gauge_owner_;
+    int32_t saved_native_partner_ = -1, written_native_partner_ = -1;
+    bool written_native_skill_sealed_ = false;
+    const void* gauge_user_ = nullptr;
     bool saved_native_skill_sealed_ = false;
 
     bool apply_native_partner_and_skill_locked(const ArkGameplayGaugeContext& ov) noexcept;

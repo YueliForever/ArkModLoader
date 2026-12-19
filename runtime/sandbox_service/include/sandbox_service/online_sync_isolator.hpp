@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <cstdint>
 #include <mutex>
 #include <set>
@@ -142,6 +143,17 @@ public:
     void log_isolation_event(std::string_view stage, std::string_view detail) const;
 
     /* Session modification flags (sticky latch until next clean begin_gameplay_session) */
+    void bind_result_run(const void* scene, uint64_t id, uint64_t generation,
+                         int32_t difficulty, uint64_t revision) override;
+    void bind_result_profile(uint64_t id, uint64_t scope) override;
+    std::optional<ResultReceipt> claim_result(uint64_t id, std::string_view song,
+                                              int32_t difficulty, uint64_t revision) override;
+    void complete_result(const ResultReceipt& evidence) override;
+    [[nodiscard]] std::optional<ResultReceipt> result_receipt(uint64_t id = 0) const override;
+    [[nodiscard]] bool has_result_session() const override;
+    [[nodiscard]] bool block_native_write(std::string_view song_id) const;
+    bool protect_write(const void* scene, uint64_t run, std::string_view reason) override;
+    bool protect_build(std::string_view reason) override;
     void mark_session_modified(std::string_view reason) override;
     void latch_chart_not_saved(std::string_view reason) override;
     void set_force_not_saved(bool force) override;
@@ -304,7 +316,18 @@ private:
     std::string local_score_ids_path_;
     std::string active_song_id_;
     std::set<std::string> session_reasons_;
-    bool force_not_saved_ = false;
+    // A second scene can prepare during the outgoing run. Only entered runs
+    // receive an ID. Completed snapshots contain no game pointers or Mod leases.
+    void reset_session_locked(void* scene);
+    void latch_build_locked(std::string_view reason);
+    void protect_locked(std::string_view reason, bool modified);
+    bool custom_locked(std::string_view song) const;
+    static constexpr size_t kReceiptLimit = 100;
+    ResultReceipt current_;
+    std::deque<ResultReceipt> previous_;
+    void* preparing_scene_ = nullptr;
+    std::set<std::string> preparing_reasons_;
+    int64_t preparing_since_ = 0;
     bool reflect_isolation_latched_ = false;
     std::string purge_queue_path_;
     std::string st3_backup_dir_;

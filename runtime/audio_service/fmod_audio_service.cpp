@@ -1,4 +1,5 @@
 #include "audio_service/fmod_audio_service.hpp"
+#include "sandbox_service/isolation_port.hpp"
 
 #include <algorithm>
 #include <array>
@@ -315,7 +316,8 @@ struct FmodAudioService::DetourSlots {
                     float matched_rate = 0.0f;
                     overridden = svc->resolve_bgm_override_for_path(path, &matched_rate);
                     std::error_code ec;
-                    if (!overridden.empty() && std::filesystem::is_regular_file(overridden, ec)) {
+                    if (!overridden.empty() && std::filesystem::is_regular_file(overridden, ec) &&
+                        svc->isolation_ && svc->isolation_->protect_build("bgm_source_override")) {
                         effective = overridden.c_str();
                         rendered_rate = matched_rate;
                     }
@@ -1208,8 +1210,15 @@ int FmodAudioService::compute_pitch_dsp_stages(float rate,
 void FmodAudioService::set_desired_song_rate(float rate) {
     if (!std::isfinite(rate) || rate <= 0.0f) return;
     const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
-    requested_rate_.store(clamped, std::memory_order_release);
-    const auto previous = desired_song_rate_.exchange(clamped, std::memory_order_acq_rel);
+    float previous;
+    {
+        std::lock_guard lock(bgm_control_mutex_);
+        const auto version = ++rate_version_;
+        if (song_controller_ && song_controller_ == core::current_owner() &&
+            song_generation_ == source_generation()) song_write_ = version;
+        requested_rate_.store(clamped, std::memory_order_release);
+        previous = desired_song_rate_.exchange(clamped, std::memory_order_acq_rel);
+    }
     if (sync_active_song_rate() && previous != clamped && schedule_sfx_hook_) {
         if (auto* provider = resolve_audio_provider()) {
             auto* channel = bindings::AudioProviderView(provider, bindings_.get()).bgm_channel_at(0);
@@ -1374,7 +1383,15 @@ bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, fl
     ensure_symbols_resolved();
     if (interrupted() || !ready() || !channel_or_group || !std::isfinite(rate) || rate <= 0.0f) return false;
     const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
-    requested_rate_.store(clamped, std::memory_order_release);
+    {
+        std::lock_guard lock(bgm_control_mutex_);
+        // Re-applying the same request to FMOD does not transfer ownership.
+        if (requested_rate_.exchange(clamped) != clamped) {
+            const auto version = ++rate_version_;
+            if (song_controller_ && song_controller_ == core::current_owner() &&
+                song_generation_ == source_generation()) song_write_ = version;
+        }
+    }
 
     for (int attempt = 0; attempt < 2; ++attempt) {
         void* ch = resolve_channel(channel_or_group);
@@ -1573,27 +1590,64 @@ bool FmodAudioService::is_playing(void* channel_or_group) {
     return native_playing || playing != 0;
 }
 
+bool FmodAudioService::song_busy(const core::OwnerToken& caller) const {
+    std::lock_guard lock(bgm_control_mutex_);
+    return (bgm_control_active_ && bgm_controller_ != caller) || (song_controller_ && song_controller_ != caller);
+}
+
+bool FmodAudioService::reserve_song(const core::OwnerToken& caller) {
+    std::lock_guard lock(bgm_control_mutex_);
+    if (!caller || !caller->permits(ARK_CAP_TIMELINE_CONTROL) ||
+        (bgm_control_active_ && bgm_controller_ != caller)) return false;
+    if (song_controller_) return song_controller_ == caller && song_generation_ == source_generation();
+    song_controller_ = caller;
+    song_generation_ = source_generation();
+    original_rate_ = requested_rate_.load();
+    song_write_ = 0;
+    return true;
+}
+
+void FmodAudioService::release_song(const core::OwnerToken& caller) {
+    uint64_t restored = 0, generation = 0;
+    {
+        std::lock_guard lock(bgm_control_mutex_);
+        if (!caller || song_controller_ != caller) return;
+        if (song_generation_ == source_generation() && song_write_ && song_write_ == rate_version_) {
+            requested_rate_.store(original_rate_);
+            desired_song_rate_.store(original_rate_);
+            generation = song_generation_;
+            restored = ++rate_version_;
+        }
+        song_controller_.reset();
+        song_write_ = 0;
+    }
+    if (restored && restored == rate_version_ && generation == source_generation()) {
+        core::OwnerScope cleanup(nullptr);
+        (void)sync_active_song_rate();
+    }
+}
+
 bool FmodAudioService::may_control_bgm() const {
     const auto& caller = core::current_owner();
-    if (!caller) return true;
-    if (!caller->active()) return false;
-    std::lock_guard lock(bgm_control_mutex_);
-    return !bgm_control_active_.load(std::memory_order_acquire) || bgm_controller_ == caller;
+    return !caller || (caller->active() && !song_busy(caller));
 }
 
 bool FmodAudioService::acquire_bgm_control(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return false;
+    const auto& caller = core::current_owner();
     {
         std::lock_guard lock(bgm_control_mutex_);
+        if (caller && (!caller->permits(ARK_CAP_AUDIO_CONTROL) || caller->mod_id != owner_mod_id)) return false;
+        if (song_controller_ && song_controller_ != caller) return false;
+        if (bgm_control_active_) return bgm_control_owner_ == owner_mod_id && bgm_controller_ == caller;
         if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return false;
-        if (bgm_control_active_.load(std::memory_order_acquire) &&
-            (bgm_control_owner_ != owner_mod_id || bgm_controller_ != core::current_owner())) return false;
-        bgm_controller_ = core::current_owner();
+        bgm_controller_ = caller;
         bgm_control_owner_.assign(owner_mod_id);
         bgm_control_active_.store(true, std::memory_order_release);
     }
-    (void)stop_all_bgm();
-    return true;
+    if (stop_all_bgm()) return true;
+    (void)release_bgm_control(owner_mod_id);
+    return false;
 }
 
 bool FmodAudioService::release_bgm_control(std::string_view owner_mod_id) {
@@ -1816,7 +1870,7 @@ bool FmodAudioService::set_bgm_position(int32_t pos_ms, int channel) {
 
 bool FmodAudioService::seek_gameplay_bgm(int32_t pos_ms) {
     using Api = FmodApiTable;
-    if (pos_ms < 0 || !gameplay_bgm_layout_verified_ || !provider_api_.set_bgm_position ||
+    if (!may_control_bgm() || pos_ms < 0 || !gameplay_bgm_layout_verified_ || !provider_api_.set_bgm_position ||
         !api_.channel_get_position || !api_.channel_get_current_sound || !api_.sound_get_length) return false;
     void* provider = resolve_audio_provider();
     if (!provider) return false;
@@ -2441,6 +2495,9 @@ bool FmodAudioService::set_bgm_source_override(std::string_view owner_mod_id,
                                                std::string_view host_audio_path) {
     const bool valid_id = !song_id.empty() && song_id.size() <= 128 &&
         song_id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string_view::npos;
+    if (const auto& owner = core::current_owner(); owner &&
+        (owner->mod_id != owner_mod_id || (!host_audio_path.empty() && !owner->permits(ARK_CAP_AUDIO_CONTROL))))
+        return false;
     if (owner_mod_id.empty() || !valid_id || difficulty < -1 || difficulty > 4 ||
         !std::isfinite(rate) || rate < kMinPlaybackRate || rate > kMaxPlaybackRate) {
         return false;
@@ -2478,7 +2535,7 @@ std::optional<std::string> FmodAudioService::find_bgm_source_override(std::strin
     // Prefer exact difficulty match over wildcard (-1) match.
     const BgmSourceOverride* fallback = nullptr;
     for (auto it = bgm_overrides_.rbegin(); it != bgm_overrides_.rend(); ++it) {
-        if (it->owner && !it->owner->active()) continue;
+        if (it->owner && !it->owner->permits(ARK_CAP_AUDIO_CONTROL)) continue;
         if (it->song_id != song_id) continue;
         if (std::abs(it->rate_millis - rate_millis) > 5) continue;
         if (it->difficulty == difficulty) {

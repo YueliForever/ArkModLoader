@@ -16,6 +16,12 @@ namespace ark::runtime {
 
 namespace {
 
+ChartCompilationService* chart_writer() {
+    const auto& caller = core::current_owner();
+    return caller && caller->permits(ARK_CAP_CUSTOM_CHART)
+        ? chart_pipeline_detail::active_chart_pipeline_instance() : nullptr;
+}
+
 int parse_hex_nibble(char c) noexcept {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -123,76 +129,78 @@ void ChartCompilationService::init_exported_api_table() {
     };
     const auto chart_pipeline_set_extended_ast_mode = [](const char* mod, bool enabled) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && mod && svc->set_extended_ast_mode(mod, enabled);
     };
     const auto chart_pipeline_register_note_parser = [](const char* mod, const char* kw,
                                             ArkNativeNoteParserFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod && kw) ? svc->register_native_note_parser(mod, kw, fn, ud) : 0;
     };
     const auto chart_pipeline_register_directive = [](const char* mod, const char* kw,
                                           ArkNativeDirectiveFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod && kw) ? svc->register_native_directive(mod, kw, fn, ud) : 0;
     };
     const auto chart_pipeline_register_timinggroup_hook = [](const char* mod,
                                                  ArkTimingGroupAttrFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_timinggroup_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_logic_pre_build = [](const char* mod, int32_t prio,
                                                 ArkLogicPreBuildFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_logic_pre_build(mod, prio, fn, ud) : 0;
     };
     const auto chart_pipeline_register_logic_post_build = [](const char* mod, int32_t prio,
                                                  ArkLogicPostBuildFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_logic_post_build(mod, prio, fn, ud) : 0;
     };
     const auto chart_pipeline_register_ast_destroy = [](const char* mod,
                                             ArkChartLifetimeFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_ast_destroy(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_chart_destroy = [](const char* mod,
                                               ArkChartLifetimeFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_chart_destroy(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_render_arctap_hook = [](const char* mod,
                                                    ArkRenderArcTapBuiltFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_render_arctap_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_note_opacity_hook = [](const char* mod,
                                                   ArkNoteOpacityFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_note_opacity_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_unregister_callback = [](const char* mod, uint64_t h) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
-        return svc && mod && svc->unregister_callback(mod, h);
+        return svc && mod && core::current_owner() && core::current_owner()->mod_id == mod &&
+               svc->unregister_callback(mod, h);
     };
     const auto chart_pipeline_unregister_mod = [](const char* mod) {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        if (auto* svc = chart_pipeline_detail::active_chart_pipeline_instance(); svc && mod) {
+        if (auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+            svc && mod && core::current_owner() && core::current_owner()->mod_id == mod) {
             svc->unregister_mod(mod);
         }
     };
     const auto chart_pipeline_set_ast_flag = [](void* ast, const char* key, bool v) -> bool {
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && key && svc->set_ast_flag(ast, key, v);
     };
     const auto chart_pipeline_get_chart_flag = [](void* chart, const char* key) -> bool {
@@ -200,19 +208,19 @@ void ChartCompilationService::init_exported_api_table() {
         return svc && key && svc->get_chart_flag(chart, key);
     };
     const auto chart_pipeline_set_note_props = [](void* chart, void* note, const ArkTimingGroupProps* props) -> bool {
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && props && svc->set_note_props(chart, note, *props);
     };
     const auto chart_pipeline_set_note_maya_hidden = [](void* chart, void* note, bool hidden) -> bool {
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && svc->set_note_maya_hidden(chart, note, hidden);
     };
     const auto chart_pipeline_set_note_arctap_scale_x = [](void* chart, void* note, float scale_x) -> bool {
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && svc->set_note_arctap_scale_x(chart, note, scale_x);
     };
     const auto chart_pipeline_inject_timing_events = [](void* chart, const ArkTimingInjectionEvent* ev, size_t n) -> bool {
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return svc && svc->inject_timing_events(chart, ev, n);
     };
     const auto chart_pipeline_resolve_note_position = [](void* num, bool mirror, float* x, float* y, float* lane) -> bool {
@@ -231,13 +239,13 @@ void ChartCompilationService::init_exported_api_table() {
     const auto chart_pipeline_register_aff_preprocessor = [](const char* mod, int32_t priority,
                                                              ArkAffPreprocessFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_aff_preprocessor(mod, priority, fn, ud) : 0;
     };
     const auto chart_pipeline_register_sky_ranges = [](const char* mod,
                                                        ArkSkyRangesFn fn, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
-        auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
+        auto* svc = chart_writer();
         return (svc && mod) ? svc->register_native_sky_ranges(mod, fn, ud) : 0;
     };
 
@@ -597,9 +605,9 @@ std::vector<ChartTimeRange> ChartCompilationService::sky_ranges(const ChartPrepa
     }
     std::vector<ChartTimeRange> ranges;
     for (const auto& entry : snapshot) {
-        if (entry.activation && !entry.activation->active()) continue;
         core::OwnerScope scope(entry.activation);
-        if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
+        if (!scope.entered() || (entry.activation && !entry.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
+            (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id))) continue;
         auto spec = entry.fn(chart);
         ranges.insert(ranges.end(), spec.begin(), spec.end());
     }
@@ -627,6 +635,15 @@ uint64_t ChartCompilationService::register_aff_preprocess(std::string_view mod_i
     return handle;
 }
 
+bool ChartCompilationService::protect_chart_build(std::string_view reason) const {
+    if (sandbox_mode() != ARK_SANDBOX_OFFLINE) return false;
+    if (host_base_ || (isolator_ && isolator_->has_result_session()))
+        return isolator_ && isolator_->protect_build(reason);
+    // Detached compilation produces only the caller's in-memory document.
+    if (isolator_) isolator_->latch_chart_not_saved(reason);
+    return true;
+}
+
 bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
                                                     std::string& out_transformed,
                                                     AffPreprocessContext context) const {
@@ -645,11 +662,13 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
     bool modified = false;
     for (const auto& entry : snapshot) {
         if (!entry.fn) continue;
-        if (entry.activation && !entry.activation->active()) continue;
         core::OwnerScope scope(entry.activation);
-        if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
+        if (!scope.entered() || (entry.activation && !entry.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
+            (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id))) continue;
         const std::string_view view = modified ? std::string_view(current) : input;
         auto res = entry.fn(view, context);
+        if ((entry.activation && !entry.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
+            (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id))) continue;
         if (res && !res->empty() && *res != view) {
             current = std::move(*res);
             modified = true;
@@ -673,7 +692,7 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
         }
     }
     if (modified) {
-        if (isolator_) isolator_->latch_chart_not_saved("chart_pipeline_aff_preprocess");
+        if (!protect_chart_build("chart_pipeline_aff_preprocess")) return false;
         out_transformed = std::move(current);
     }
     return modified;

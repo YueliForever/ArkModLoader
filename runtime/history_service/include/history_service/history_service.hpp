@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -35,6 +36,8 @@ public:
     static const char* clear_lamp_name(ClearLamp lamp) noexcept;
     static ClearLamp parse_clear_lamp(std::string_view name) noexcept;
 
+    [[nodiscard]] uint64_t profile_scope() const noexcept override { return scope_.load(); }
+    void set_result_guard(std::function<bool()> guard) { std::lock_guard lock(mutex_); result_guard_ = std::move(guard); }
     CompletedRunRecord record_run(CompletedRunRecord run, int32_t gauge_type = 0) override;
 
     [[nodiscard]] std::optional<HistoryBestRecord> get_best(std::string_view song_id,
@@ -62,11 +65,16 @@ public:
     bool load();
 
 private:
+    bool save_profile(uint64_t expected) const;
     static std::string make_key(std::string_view song_id, int32_t difficulty);
     static std::string unescape_field(std::string_view s);
     bool update_partner(int32_t partner_id, std::optional<uint64_t> expected_version);
     void assign_partner_locked(int32_t partner_id);
 
+    static inline std::atomic<uint64_t> next_scope_{1};
+    std::atomic<uint64_t> scope_{next_scope_.fetch_add(1)};
+    std::function<bool()> result_guard_;
+    mutable std::mutex file_mutex_;
     std::string storage_path_;
     mutable std::mutex mutex_;
     std::string display_name_ = "Offline Player";

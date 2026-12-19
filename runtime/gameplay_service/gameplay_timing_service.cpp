@@ -221,6 +221,7 @@ bool GameplayTimingService::install(const core::IBinaryImage& image, core::Nativ
 }
 
 void GameplayTimingService::uninstall() {
+    if (controller_) reset_controls();
     if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "shutdown");
     restart_ = {};
     timing_scene_ = nullptr;
@@ -244,7 +245,6 @@ void GameplayTimingService::set_sandbox_mode(ArkSandboxMode mode) {
     sandbox_mode_.store(mode, std::memory_order_release);
     if (mode != ARK_SANDBOX_OFFLINE) {
         if (restart_pending()) restart_.finish(RequestPhase::Unconfirmed, "offline_revoked");
-        std::lock_guard lock(mutex_);
         reset_controls();
     }
 }
@@ -252,34 +252,36 @@ void GameplayTimingService::set_sandbox_mode(ArkSandboxMode mode) {
 void GameplayTimingService::bind_run(void* scene, uint64_t run) {
     if (!scene || !run) return;
     if (active_scene_.load() != scene) attach_scene(scene);
-    if (run_id_.exchange(run) != run) sync_.reset();
+    const auto prior = run_id_.exchange(run);
+    if (prior && prior != run) reset_controls();
+    if (prior != run) sync_.reset();
 }
 
 void GameplayTimingService::attach_scene(void* scene) {
-    if (active_scene_.exchange(scene) == scene) return;
+    const auto previous = active_scene_.exchange(scene);
+    if (previous == scene) return;
+    if (previous && controller_) reset_controls();
     run_id_ = 0;
     set_previewing_notes(false);
     if (scene && scene != relaunching_scene_.load(std::memory_order_acquire)) {
         relaunching_scene_.store(nullptr, std::memory_order_release);
     }
     reset_clock_history(true);
-    if (audio_) {
-        audio_->set_desired_song_rate(
-            sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE ? clock_rate() : 1.0f);
-    }
     if (scene && (clock_rate() != 1.0f || note_hide_before_ms() != INT32_MIN ||
-                  note_hide_after_ms() != INT32_MAX || preserve_scroll_speed())) {
-        (void)require_offline_and_latch("timeline_control");
-    }
+                  note_hide_after_ms() != INT32_MAX || preserve_scroll_speed()) &&
+        !require_offline_and_latch("timeline_control")) reset_controls();
+    if (audio_ && clock_rate() != 1.0f) audio_->set_desired_song_rate(clock_rate());
 }
 
 void GameplayTimingService::detach_scene(void* scene) {
     if (!scene || !active_scene_.compare_exchange_strong(scene, nullptr)) return;
+    const bool owned = static_cast<bool>(controller_);
+    if (owned) reset_controls();
     run_id_ = 0;
     set_previewing_notes(false);
     reset_clock_history(true);
     chart_time_ms_.store(-3000, std::memory_order_release);
-    if (audio_ && !is_relaunching()) {
+    if (audio_ && !owned && !is_relaunching()) {
         audio_->set_desired_song_rate(1.0f);
     }
 }
@@ -352,24 +354,56 @@ float GameplayTimingService::adjust_chart_scroll_speed(float speed) const {
     return adjusted;
 }
 
-bool GameplayTimingService::reserve_control(std::string_view offline_reason) {
-    // Isolation can be unavailable even while the sandbox remains offline.
-    if (!offline_reason.empty() && !offline_control_available(offline_reason)) return false;
-    // Refuse conflicting or revoked controllers before modifying the isolation latch.
-    if (const auto& owner = core::current_owner()) {
+bool GameplayTimingService::control_busy(bool with_audio) const {
+    const auto& owner = core::current_owner();
+    std::lock_guard lock(mutex_);
+    return (controller_ && controller_ != owner) || (with_audio && audio_ && audio_->song_busy(owner));
+}
+
+bool GameplayTimingService::reserve_control(std::string_view reason, bool with_audio) {
+    if (!dispatcher_->is_main_thread()) return false;
+    if (!reason.empty() && !offline_control_available(reason)) return false;
+    const auto owner = core::current_owner();
+    if (owner && !owner->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
+    if (isolator_ && isolator_->is_playfield_controlled()) return false;
+    if (owner && controller_ == owner && owns_song_ && audio_ &&
+        controlled_source_ != audio_->source_generation()) reset_controls();
+    // Main-thread writers always visit timeline then audio. No callbacks, stop,
+    // device operations or latch until both checks and registration succeed.
+    {
         std::lock_guard lock(mutex_);
-        if ((controller_ && controller_ != owner) || !owner->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
-        if (!offline_reason.empty() && sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return false;
-        if (!ownership_.track(owner->mod_id, [this](std::string_view id) { unregister_mod(id); }, 550)) return false;
-        controller_ = owner;
+        if (controller_ && controller_ != owner) return false;
+        if (owner) {
+            if (with_audio && audio_ && audio_->song_busy(owner)) return false;
+            if (!controller_ && !ownership_.track(owner->mod_id,
+                [this](std::string_view id) { unregister_mod(id); }, 550)) return false;
+        }
+        const bool add_song = owner && with_audio && audio_ && !owns_song_;
+        if (add_song && !audio_->reserve_song(owner)) return false;
+        const bool live = clock_hooked() || run_id_.load() || (isolator_ && isolator_->has_result_session());
+        if ((owner && !owner->permits(ARK_CAP_TIMELINE_CONTROL)) ||
+            (!reason.empty() && live && (!isolator_ ||
+                !isolator_->protect_write(active_scene_.load(), run_id_.load(), reason)))) {
+            if (add_song) audio_->release_song(owner);
+            return false;
+        }
+        if (!reason.empty() && !live && isolator_) isolator_->mark_session_modified(reason);
+        if (owner) {
+            if (add_song) {
+                controlled_source_ = audio_->source_generation();
+                owns_song_ = true;
+            }
+            controller_ = owner;
+        }
     }
-    if (!offline_reason.empty() && isolator_) isolator_->latch_chart_not_saved(offline_reason);
     return true;
 }
 
 void GameplayTimingService::unregister_mod(std::string_view mod_id) {
-    std::lock_guard lock(mutex_);
-    if (!controller_ || controller_ != core::current_owner() || controller_->mod_id != mod_id) return;
+    {
+        std::lock_guard lock(mutex_);
+        if (!controller_ || controller_ != core::current_owner() || controller_->mod_id != mod_id) return;
+    }
     reset_controls();
 }
 
@@ -386,19 +420,23 @@ void GameplayTimingService::reset_clock_history(bool reset_offsets) {
 }
 
 void GameplayTimingService::reset_controls() {
-    sync_.reset(TimingPolicy{});
-    last_real_ms_.store(0, std::memory_order_relaxed);
-    seek_remainder_ = 0.0;
-    clock_rate_.store(1.0f, std::memory_order_release);
-    preserve_scroll_speed_.store(false, std::memory_order_release);
-    if (audio_) {
-        audio_->set_desired_song_rate(1.0f);
+    core::OwnerToken release;
+    {
+        std::lock_guard lock(mutex_);
+        if (owns_song_) release = controller_;
+        owns_song_ = false;
+        sync_.reset(TimingPolicy{});
+        last_real_ms_.store(0, std::memory_order_relaxed);
+        seek_remainder_ = 0.0;
+        clock_rate_.store(1.0f, std::memory_order_release);
+        preserve_scroll_speed_.store(false, std::memory_order_release);
+        note_hide_before_ms_.store(INT32_MIN, std::memory_order_release);
+        note_hide_after_ms_.store(INT32_MAX, std::memory_order_release);
+        set_previewing_notes(false);
+        relaunching_scene_.store(nullptr, std::memory_order_release);
+        controller_.reset();
     }
-    note_hide_before_ms_.store(INT32_MIN, std::memory_order_release);
-    note_hide_after_ms_.store(INT32_MAX, std::memory_order_release);
-    set_previewing_notes(false);
-    relaunching_scene_.store(nullptr, std::memory_order_release);
-    controller_.reset();
+    if (release && audio_) audio_->release_song(release);
 }
 
 bool GameplayTimingService::offline_control_available(std::string_view reason) const {
@@ -414,7 +452,8 @@ bool GameplayTimingService::offline_control_available(std::string_view reason) c
 
 bool GameplayTimingService::require_offline_and_latch(std::string_view reason) {
     if (!offline_control_available(reason)) return false;
-    if (isolator_) isolator_->latch_chart_not_saved(reason);
+    if (run_id_ || clock_hooked()) return isolator_ && isolator_->protect_write(active_scene_, run_id_, reason);
+    if (isolator_) isolator_->mark_session_modified(reason);
     return true;
 }
 
@@ -471,10 +510,9 @@ int32_t GameplayTimingService::compute_seek_delta(int32_t current_time_ms,
 
 bool GameplayTimingService::seek_to(int32_t target_ms, bool with_audio) {
     if (!dispatcher_->is_main_thread() || !registry_) return false;
-    if (!require_offline_and_latch("timeline_seek")) return false;
     void* gm = active_game_model();
     void* clk = active_chart_clock();
-    if (!gm || !clk || !native_seek_) return false;
+    if (!gm || !clk || !native_seek_ || !reserve_control("timeline_seek", with_audio)) return false;
     const int32_t current = read_chart_time_ms(clk);
     const int32_t cur_seek = bindings::GameTimelineView(clk, bindings_.get()).clock_seek();
     const int32_t delta = compute_seek_delta(current, cur_seek, target_ms);
@@ -537,7 +575,7 @@ bool GameplayTimingService::restart_at(int32_t start_ms) {
     origin_ = std::move(origin);
     // A native seek is already observable. No cancellation after this point
     // can promise that the original scene remained untouched.
-    if (!reserve_control("timeline_restart") || !ticket.commit()) {
+    if (!reserve_control("timeline_restart", true) || !ticket.commit()) {
         ticket.finish(RequestPhase::Failed, "restart_unavailable");
         return false;
     }
@@ -635,6 +673,8 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
 
     const bindings::GameTimelineView tl(chart_clk, b);
     const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
+    if (controller_ && (!controller_->permits(ARK_CAP_TIMELINE_CONTROL) ||
+        (owns_song_ && audio_ && controlled_source_ != audio_->source_generation()))) reset_controls();
     const float rate = offline ? clock_rate() : 1.0f;
     const bool arrived = tl.clock_arrived() != 0;
     const bool frozen = tl.clock_frozen() != 0;
@@ -681,9 +721,7 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
         reset_clock_history(false);
     }
 
-    if (audio_) {
-        audio_->set_desired_song_rate(rate);
-    }
+    if (audio_ && !owns_song_ && rate != 1.0f) audio_->set_desired_song_rate(rate);
 
     if (scene != active_scene_ || run != run_id_) return;
     const int32_t chart_time = read_chart_time_ms(chart_clk);
@@ -820,7 +858,7 @@ bool GameplayTimingService::set_clock_rate(float rate) {
     if (!std::isfinite(rate)) return false;
     const float clamped = std::clamp(rate, kMinClockRate, kMaxClockRate);
     if (clamped != 1.0f && isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (!reserve_control(clamped != 1.0f ? "timeline_rate" : "")) return false;
+    if (!reserve_control(clamped != 1.0f ? "timeline_rate" : "", true)) return false;
     if (clock_rate_.exchange(clamped, std::memory_order_acq_rel) != clamped) reset_clock_history(false);
     if (audio_) {
         audio_->set_desired_song_rate(clamped);

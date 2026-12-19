@@ -51,6 +51,8 @@ public:
     static constexpr float kMinClockRate = 0.25f;
     static constexpr float kMaxClockRate = 2.50f;
 
+    [[nodiscard]] bool control_busy(bool with_audio) const override;
+    bool reserve_control(std::string_view offline_reason, bool with_audio = false) override;
     bool set_clock_rate(float rate) override;
     [[nodiscard]] float clock_rate() const noexcept override { return clock_rate_.load(); }
     bool set_preserve_scroll_speed(bool enabled) override;
@@ -142,7 +144,8 @@ private:
 
     mutable std::mutex mutex_;
     core::ResourceDomain ownership_;
-    bool reserve_control(std::string_view offline_reason);
+    uint64_t controlled_source_ = 0;
+    bool owns_song_ = false;
     core::OwnerToken controller_;
 };
 

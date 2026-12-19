@@ -32,8 +32,7 @@ bool ShadowVTableRegistration::can_modify_virtual_calls() const {
     const auto* isolation = isolation_;
     if (!isolation) return false;
     const auto status = isolation->runtime_status();
-    return status.sandbox_mode == ARK_SANDBOX_OFFLINE && status.http_send_guard_hooked &&
-           status.normal_submit_hooked && status.result_builders_hooked != 0;
+    return status.sandbox_mode == ARK_SANDBOX_OFFLINE && isolation->result_isolation_ready(status);
 }
 
 uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint64_t node, const char* class_name,
@@ -69,8 +68,9 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
     auto& shadow = loader_.hook_registry().shadow_vtables();
     auto handler = [this, owner, callback, user_data](ArkVCallFrame& frame) {
         core::OwnerScope scope(owner);
-        if (!scope.entered() || !can_modify_virtual_calls()) return ARK_EVENT_PROPAGATE;
-        isolation_->mark_session_modified("shadow_vtable");
+        if (!scope.entered() || !owner->permits(ARK_CAP_NATIVE_HOOK) || !can_modify_virtual_calls() ||
+            (isolation_->has_result_session() && !isolation_->protect_write(nullptr, 0, "shadow_vtable")))
+            return ARK_EVENT_PROPAGATE;
         return callback(&frame, user_data);
     };
     const core::ShadowVTableManager::Target target{
@@ -80,8 +80,8 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
         auto wrapper = [this, owner, around, user_data](ArkVCallFrame& frame, ArkVCallProceedFn proceed, void* context) {
             {
                 core::OwnerScope scope(owner);
-                if (scope.entered() && can_modify_virtual_calls()) {
-                    isolation_->mark_session_modified("shadow_vtable");
+                if (scope.entered() && owner->permits(ARK_CAP_NATIVE_HOOK) && can_modify_virtual_calls() &&
+                    (!isolation_->has_result_session() || isolation_->protect_write(nullptr, 0, "shadow_vtable"))) {
                     around(&frame, proceed, context, user_data);
                     return;
                 }

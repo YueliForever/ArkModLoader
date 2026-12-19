@@ -1,3 +1,4 @@
+#include "support/result_isolation.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_elf.hpp"
 #include "support/test_host_fixtures.hpp"
@@ -100,6 +101,7 @@ void test_legacy_mods_can_load_independently_and_compose() {
     constexpr std::string_view ids[]{"ark.ext_notes", "ark.special_challenge", "ark.practice",
                                     "ark.custom_importer", "ark.specialscene_runtime",
                                     "ark.arctap_sfx_patch"};
+    lua.set_mod_capabilities("ark.ext_notes", ARK_CAP_CUSTOM_CHART);
     lua.set_mod_experimental_apis("ark.ext_notes", true);
     lua.set_mod_experimental_apis("ark.special_challenge", true);
     for (const auto id : ids) {
@@ -198,7 +200,9 @@ void test_legacy_mods_can_load_independently_and_compose() {
     ARK_CHECK(isolation.register_protected_song("fixture_local", true));
     ARK_CHECK(isolation.register_protected_song("fixture_other"));
     isolation.begin_gameplay_session("fixture_local");
-    ARK_CHECK(!isolation.should_force_result_not_saved("fixture_local"));
+    ARK_CHECK(isolation.should_force_result_not_saved("fixture_local"));
+    ARK_CHECK(isolation.block_native_write("fixture_local"));
+    ARK_CHECK(!isolation.is_gameplay_modified_not_saved());
     ARK_CHECK(isolation.should_block_online_submit("fixture_local"));
     isolation.mark_session_modified("practice");
     ARK_CHECK(isolation.should_force_result_not_saved("fixture_local"));
@@ -1271,7 +1275,7 @@ void test_live_catalog_normalization_batch_scale_and_cocos_fallback() {
 
 void test_initial_custom_aff_carrier_lowering_and_chart_attachment() {
     using G = ark::bindings::GameplaySeams;
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     NotePipelineService notes;
     ChartCompilationService chart_pipeline(&isolator);
@@ -1388,7 +1392,7 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
     using AI = ark::bindings::AdvancedInputSignatures;
     using N = ark::bindings::CocosNodeOffsets;
     using C = ark::bindings::CocosCameraOffsets;
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     NotePipelineService notes;
     ChartCompilationService chart_pipeline(&isolator);
@@ -1547,6 +1551,7 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
     //    At t=5500ms (u=0.25): seg1 is at (-318.75, 194.5), seg2 is at (+318.75, 359.5);
     //    merged pair_a dynamic SkyXY area spans x in [-508.75, +508.75], y in [-55.5, +609.5].
     write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{5500});
+    lua.set_mod_capabilities("test.archold_area_reg", ARK_CAP_CUSTOM_CHART);
     lua.set_mod_experimental_apis("test.archold_area_reg", true);
     ARK_CHECK(lua.execute_script("test.archold_area_reg", 10, R"LUA(
         local list = ark.game.get_active_notes(200, 1200, true, false)
@@ -1684,9 +1689,11 @@ void test_archold_simultaneous_lowering_and_sky_coords_e2e() {
 
         input_pipe.reset_session_state();
         ARK_CHECK(input_pipe.set_autoplay("ark.modes", true, 0));
-        // Simulate a fresh gameplay session started AFTER set_autoplay was toggled on:
+        // A name-only hint cannot replace or unlock the actual attached run.
+        const auto attached = isolator.active_song_id();
         isolator.begin_gameplay_session("autoplay_chain_song");
-        ARK_CHECK(!isolator.should_force_result_not_saved("autoplay_chain_song"));
+        ARK_CHECK(isolator.active_song_id() == attached);
+        ARK_CHECK(isolator.should_force_result_not_saved());
 
         // Before arc1 (t = 500): session latched NOT SAVED, chain unlit
         write_field(fake_tl.data(), G::kTimelineOverrideMsOffset, int32_t{500});
@@ -2113,6 +2120,7 @@ struct LegacyExtNotesHarness {
         bindings.sandbox_mode = ARK_SANDBOX_OFFLINE;
         bindings.isolator = &isolation;
         lua = std::make_unique<ark::tests::TestLuaHost>(std::move(bindings));
+        lua->set_mod_capabilities("ark.ext_notes", ARK_CAP_CUSTOM_CHART | ARK_CAP_TIMELINE_CONTROL | ARK_CAP_HUD_OVERLAY);
         lua->set_mod_experimental_apis("ark.ext_notes", true);
     }
 };
@@ -2176,6 +2184,9 @@ void test_legacy_mulimuli_aff_preprocess_and_lowering() {
         "longhold(3,4,3231,3923);\nflick(6462,-0.50,1.50,1.00,left);\n(6462,4);\n";
 
     std::string preprocessed;
+    h.lua->set_mod_capabilities("ark.ext_notes", ARK_CAP_TIMELINE_CONTROL | ARK_CAP_HUD_OVERLAY);
+    ARK_CHECK(!h.chart.run_aff_preprocessors(kMulimuliAff, preprocessed) && preprocessed.empty());
+    h.lua->set_mod_capabilities("ark.ext_notes", ARK_CAP_CUSTOM_CHART | ARK_CAP_TIMELINE_CONTROL | ARK_CAP_HUD_OVERLAY);
     ARK_CHECK(h.chart.run_aff_preprocessors(kMulimuliAff, preprocessed));
     ARK_CHECK(preprocessed.find("arc(") == std::string::npos);
     ARK_CHECK(preprocessed.find("archold(0,692,") != std::string::npos);

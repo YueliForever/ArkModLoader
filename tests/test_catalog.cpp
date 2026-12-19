@@ -5,6 +5,9 @@
 #include "support/test_nodes.hpp"
 #include "support/test_game_scene_fixtures.hpp"
 
+#if defined(_WIN32)
+#include <winsqlite/winsqlite3.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -36,6 +39,7 @@
 #include "gameplay_service/gameplay_context.hpp"
 #include "gameplay_service/gameplay_events.hpp"
 #include "history_service/history_service.hpp"
+#include "data/atomic_document_store.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "registry_service/registry_service.hpp"
 #include "sandbox_service/online_sync_isolator.hpp"
@@ -535,6 +539,7 @@ void test_song_select_service_takeover_and_play_launch_lua() {
     ark::tests::TestLuaHost lua(std::move(sb));
 
     std::string err;
+    lua.set_mod_capabilities("demo.movie_wall", ARK_CAP_SONG_SELECT);
     ARK_CHECK(lua.execute_script("demo.movie_wall", 40, R"(
         assert(ark.song_select.is_active() == true)
         assert(ark.song_select.get_layer("pack_list") ~= 0)
@@ -622,6 +627,7 @@ void test_song_select_service_takeover_and_play_launch_lua() {
         assert(RESULT_SCORE == 9920000)
     )", &err));
 
+    lua.set_mod_capabilities("demo.movie_wall_verify", ARK_CAP_SONG_SELECT);
     ARK_CHECK(lua.execute_script("demo.movie_wall_verify", 40, R"(
         assert(RESULT_SCORE == nil) -- isolated per-mod _ENV
         assert(ark.unlocks.evaluate("custom_boss", 2) == true)
@@ -804,6 +810,7 @@ struct SongSelectResultsFixture {
         sb.song_select = &ss_svc;
         sb.gameplay = &gctx;
         sb.history = &hist;
+        sb.isolator = &isolator;
         sb.registry = &registry;
         sb.hooks = &hook_arb;
         sb.sandbox_mode = ARK_SANDBOX_STANDARD;
@@ -817,6 +824,240 @@ struct SongSelectResultsFixture {
 };
 
 } // namespace
+
+void test_result_destinations_and_retry() {
+    using namespace ark::runtime;
+    SongSelectResultsFixture fx("ark_run_destinations");
+    fx.ss_svc.bind_isolation(&fx.isolator);
+    CustomUnlockRule rule;
+    rule.id = "progress";
+    rule.target_song_id = "fairytale";
+    rule.song_id = "custom_locked";
+    rule.condition_type = "play_count";
+    rule.required_plays = 1;
+    ARK_CHECK(fx.catalog.register_unlock_rule(rule));
+    alignas(16) std::array<uint8_t, bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
+    PlayResultInfo result{};
+    result.song_id = "fairytale";
+    result.difficulty = 2;
+    result.score = 9980000;
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    const auto id = fx.gctx.run_snapshot().run_id;
+    fx.isolator.bind_result_profile(id, fx.hist.profile_scope());
+    ARK_CHECK(!fx.catalog.evaluate_chart_unlocked("custom_locked", 2));
+    int calls = 0;
+    ARK_CHECK(fx.ss_svc.add_result_listener("consumer", [&](const PlayResultInfo&) { ++calls; }));
+    fx.isolator.mark_session_modified("timeline_rate");
+    fx.isolator.set_force_not_saved(false);
+    ARK_CHECK(fx.gctx.mark_settled(id));
+    fx.ss_svc.notify_play_result(result);
+    ARK_CHECK(fx.hist.get_best(result.song_id, 2)->play_count == 1);
+    ARK_CHECK(!fx.catalog.evaluate_chart_unlocked("custom_locked", 2));
+    fx.isolator.set_network_mode(ARK_NET_MODE_COMMUNITY, {true, "dev", "https://dev.example.org", true, true, true});
+    ARK_CHECK(fx.isolator.should_force_result_not_saved(result.song_id));
+    fx.ss_svc.notify_play_result(result);
+    const auto first = fx.isolator.result_receipt(id);
+    ARK_CHECK(calls == 1 && first && first->generated && first->modified && first->first_protection_us);
+    ARK_CHECK(first->native == Destination::Blocked && first->history == Destination::Memory &&
+              first->best == Destination::Blocked && first->progress == Destination::Blocked &&
+              first->official_sync == Destination::Blocked && first->submitted == Destination::Unknown);
+    ARK_CHECK(fx.hist.recent_runs().size() == 1);
+    fx.gctx.detach_game_scene(scene.data());
+    fx.isolator.set_network_mode(ARK_NET_MODE_OFFICIAL);
+
+    // Same scene address and same chart, fresh run. Old confirmation cannot grant a retry.
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    const auto retry = fx.gctx.run_snapshot().run_id;
+    ARK_CHECK(retry != id && fx.gctx.mark_settled(retry));
+    fx.isolator.bind_result_profile(retry, fx.hist.profile_scope());
+    auto wrong = result;
+    wrong.difficulty = 1;
+    fx.ss_svc.notify_play_result(wrong);
+    ARK_CHECK(calls == 1 && !fx.isolator.result_receipt(retry)->generated);
+    fx.ss_svc.notify_play_result(result);
+    fx.ss_svc.notify_play_result(result);
+    const auto clean = fx.isolator.result_receipt(retry);
+    ARK_CHECK(calls == 2 && clean && !clean->modified && clean->generated);
+    ARK_CHECK(clean->best == Destination::Written && clean->aggregate == Destination::Written &&
+              clean->native == Destination::Unknown && clean->submitted == Destination::Unknown);
+    ARK_CHECK(clean->progress == Destination::Written && clean->progress_saved == 1);
+    ARK_CHECK(fx.catalog.evaluate_chart_unlocked("custom_locked", 2));
+    ARK_CHECK(fx.hist.get_best(result.song_id, 2)->play_count == 2);
+    const auto file = fx.tmp / "offline_history.dat";
+    HistoryService reopen(file.string());
+    ARK_CHECK(reopen.get_best(result.song_id, 2)->best_score == result.score && reopen.recent_runs().empty());
+    fx.lua->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    fx.lua->set_mod_capabilities("receipt.reader", ARK_CAP_TIMELINE_CONTROL);
+    std::string err;
+    const auto query = "local prior = assert(ark.game.get_not_saved_state(" + std::to_string(id) +
+        R"LUA().receipt)
+        assert(prior.modified and prior.ended and prior.history == "memory_only" and prior.best == "blocked")
+        local current = assert(ark.game.get_not_saved_state().receipt)
+        assert(current.run_id ~= prior.run_id and current.best == "written" and current.submitted == "unknown")
+        assert(not ark.game.get_not_saved_state(-1).receipt)
+    )LUA";
+    const auto snapshot = files::read_text_file(file);
+    ARK_CHECK(fx.lua->execute_script("receipt.reader", 0, query, &err));
+    ARK_CHECK(calls == 2 && snapshot == files::read_text_file(file) && fx.hist.recent_runs().size() == 2);
+    fx.isolator.latch_chart_not_saved("stale_callback");
+    ARK_CHECK(!fx.isolator.result_receipt(retry)->modified);
+    auto late = *first;
+    late.best = Destination::Written;
+    fx.isolator.complete_result(late);
+    ARK_CHECK(fx.isolator.result_receipt(id)->best == Destination::Blocked &&
+              fx.isolator.result_receipt(id)->ended && !fx.isolator.result_receipt(retry)->ended);
+    fx.gctx.detach_game_scene(scene.data());
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    const auto switched = fx.gctx.run_snapshot().run_id;
+    const auto scope = fx.hist.profile_scope();
+    fx.isolator.bind_result_profile(switched, scope);
+    const auto bytes = files::read_text_file(file);
+    ARK_CHECK(fx.hist.load() && fx.hist.profile_scope() != scope && fx.gctx.mark_settled(switched));
+    fx.ss_svc.notify_play_result(result);
+    const auto blocked = fx.isolator.result_receipt(switched);
+    ARK_CHECK(blocked && blocked->profile_scope == scope && blocked->reason == "profile_changed" &&
+              blocked->history == Destination::Blocked && blocked->progress == Destination::Blocked);
+    ARK_CHECK(fx.hist.recent_runs().empty() && files::read_text_file(file) == bytes);
+    fx.gctx.detach_game_scene(scene.data());
+
+    // Do not infer profile ownership from the file loaded at settlement.
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    const auto unbound = fx.gctx.run_snapshot().run_id;
+    ARK_CHECK(fx.gctx.mark_settled(unbound));
+    fx.ss_svc.notify_play_result(result);
+    const auto unknown = fx.isolator.result_receipt(unbound);
+    ARK_CHECK(unknown && unknown->generated && !unknown->profile_scope &&
+              unknown->reason == "profile_unknown" && unknown->progress == Destination::Blocked &&
+              unknown->history == Destination::Blocked && unknown->best == Destination::Blocked);
+    ARK_CHECK(fx.hist.recent_runs().empty() && files::read_text_file(file) == bytes);
+    fx.gctx.detach_game_scene(scene.data());
+
+    // Valid progress and a failed aggregate must have independent receipts.
+    rule.id = "another";
+    rule.song_id = "custom_another_locked";
+    ARK_CHECK(fx.catalog.register_unlock_rule(rule));
+    ARK_CHECK(data::save_versioned_document(file, "offline_history", 77, core::json::JsonVal{core::json::JsonObject{}}));
+    const auto foreign = files::read_text_file(file);
+    fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    const auto partial = fx.gctx.run_snapshot().run_id;
+    fx.isolator.bind_result_profile(partial, fx.hist.profile_scope());
+    ARK_CHECK(fx.gctx.mark_settled(partial));
+    fx.ss_svc.notify_play_result(result);
+    fx.ss_svc.notify_play_result(result);
+    const auto split = fx.isolator.result_receipt(partial);
+    ARK_CHECK(split && split->progress == Destination::Written && split->progress_saved == 1 &&
+              split->aggregate == Destination::Failed && split->best == Destination::Failed &&
+              split->history == Destination::Memory && fx.hist.recent_runs().size() == 1);
+    ARK_CHECK(foreign == files::read_text_file(file) && !HistoryService(file.string()).get_best(result.song_id, 2));
+    fx.gctx.detach_game_scene(scene.data());
+}
+
+#if defined(_WIN32)
+// Only the decision comes from Ark. The native database and writer are synthetic.
+static void check_score_store_wal() {
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_score_wal");
+    const auto path = tmp / "synthetic.db";
+    const auto open = [&] {
+        sqlite3* db = nullptr;
+        if (sqlite3_open16(path.c_str(), &db) != SQLITE_OK) {
+            sqlite3_close(db);
+            db = nullptr;
+        }
+        return std::unique_ptr<sqlite3, decltype(&sqlite3_close)>(db, &sqlite3_close);
+    };
+    auto db = open();
+    ARK_CHECK(db);
+    const auto sql = [&](const char* stmt) {
+        ARK_CHECK(sqlite3_exec(db.get(), stmt, nullptr, nullptr, nullptr) == SQLITE_OK);
+    };
+    const auto score = [&] {
+        sqlite3_stmt* q = nullptr;
+        if (sqlite3_prepare_v2(db.get(), "SELECT score + lamp FROM official", -1, &q, nullptr) != SQLITE_OK) return -1;
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> query(q, &sqlite3_finalize);
+        if (sqlite3_step(q) != SQLITE_ROW) return -1;
+        const auto value = sqlite3_column_int(q, 0);
+        if (sqlite3_step(q) != SQLITE_DONE) return -1;
+        return value;
+    };
+    sql("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;"
+        "CREATE TABLE official(score INTEGER, lamp INTEGER); INSERT INTO official VALUES(10,1);");
+    const auto main = files::read_text_file(path);
+    const auto log = files::read_text_file(tmp / "synthetic.db-wal");
+    ARK_CHECK(!main.empty() && !log.empty() && score() == 11);
+    OnlineSyncIsolator iso;
+    iso.set_official_song_ids({"official"});
+    ARK_CHECK(iso.register_protected_song("custom", true));
+    iso.set_native_isolated_scores_hooked_for_test(true);
+    const auto attempt = [&](const char* id) {
+        ARK_CHECK(iso.block_native_write(id) == iso.intercept_native_save_score(id, 2, 20, 0, 1, 0, 0, 0, 100, 1));
+        if (!iso.block_native_write(id))
+            sql("UPDATE official SET score=20");
+        ARK_CHECK(iso.block_native_write(id) == iso.intercept_native_save_clear_type(id, 2, 2));
+        if (!iso.block_native_write(id))
+            sql("UPDATE official SET lamp=2");
+    };
+    for (auto policy : {CustomSongScorePolicy::NotSaved, CustomSongScorePolicy::LocalOnly,
+                        CustomSongScorePolicy::IsolatedNative}) {
+        iso.set_custom_song_score_policy(policy);
+        iso.begin_gameplay_session("custom");
+        attempt("custom");
+    }
+    iso.begin_gameplay_session("official");
+    iso.mark_session_modified("replay");
+    iso.set_force_not_saved(false);
+    attempt("official");
+    ARK_CHECK(score() == 11 && sqlite3_total_changes(db.get()) == 1);
+    ARK_CHECK(files::read_text_file(path) == main && files::read_text_file(tmp / "synthetic.db-wal") == log);
+    db.reset();
+    db = open();
+    ARK_CHECK(db);
+    ARK_CHECK(score() == 11);
+    // Positive control proves both statements reach the temporary writer.
+    iso.begin_gameplay_session("official");
+    attempt("official");
+    ARK_CHECK(score() == 22 && sqlite3_total_changes(db.get()) == 2);
+}
+#endif
+
+void test_history_commit_failures() {
+#if defined(_WIN32)
+    check_score_store_wal();
+#endif
+    using namespace ark::runtime;
+    files::ScopedTempDir tmp("ark_failed_results");
+    const auto target = tmp / "profile.dat";
+    ARK_CHECK(data::save_versioned_document(target, "offline_history", 77, core::json::JsonVal{core::json::JsonObject{}}));
+    const auto before = files::read_text_file(target);
+    HistoryService hist(target.string());
+    CompletedRunRecord rec;
+    rec.song_id = "score";
+    rec.difficulty = 2;
+    rec.score = 9800000;
+    int changes = 0;
+    hist.set_change_callback([&](const HistoryBestRecord* value, std::string_view, int32_t) {
+        if (value && hist.get_best(value->song_id, value->difficulty)) ++changes;
+    });
+    const auto failed = hist.record_run(rec);
+    ARK_CHECK(changes == 1 && failed.best_commit == BestCommit::Failed && failed.is_new_best);
+    ARK_CHECK(hist.get_best(rec.song_id, 2)->best_score == rec.score && hist.recent_runs().size() == 1);
+    ARK_CHECK(before == files::read_text_file(target));
+    ARK_CHECK(!HistoryService(target.string()).get_best(rec.song_id, 2));
+    HistoryService memory;
+    ARK_CHECK(memory.record_run(rec).best_commit == BestCommit::MemoryOnly);
+    const auto dir = tmp / "blocked";
+    std::filesystem::create_directories(dir / "profile.dat");
+    HistoryService disk((dir / "profile.dat").string());
+    ARK_CHECK(disk.record_run(rec).best_commit == BestCommit::Failed);
+    ARK_CHECK(std::filesystem::is_directory(dir / "profile.dat"));
+    ARK_CHECK(std::filesystem::remove(dir / "profile.dat"));
+    ARK_CHECK(disk.save() && HistoryService((dir / "profile.dat").string()).get_best(rec.song_id, 2)->play_count == 1);
+}
 
 void test_offline_history_grades_and_persistence() {
     using namespace ark::runtime;
@@ -844,6 +1085,7 @@ void test_pack_song_select_view_model_and_overrides() {
     ARK_CHECK(fx.hook_arb.describe_point("ark:results.before_show").has_value());
 
     std::string err;
+    fx.lua->set_mod_capabilities("mod_m25_ui", ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     const bool ui_ok = fx.lua->execute_script("mod_m25_ui", 20, R"LUA(
         assert(ark.song_select.is_pack_list_visible() == true)
         local function check_pack_counts()
@@ -1188,6 +1430,7 @@ void test_launch_request_attribution_and_reentry() {
 
     core::ModManifest manifest;
     manifest.id = "test.launch";
+    manifest.capabilities = ARK_CAP_SONG_SELECT;
     auto old = core::issue_owner(manifest, core::Backend::Lua);
     auto fresh = core::issue_owner(manifest, core::Backend::Lua);
     AsyncRequest first;
@@ -1364,6 +1607,7 @@ void test_offline_play_launch_cutscene_and_independent_results() {
     fx.lua->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
 
     std::string err;
+    fx.lua->set_mod_capabilities("mod_m25_play", ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(fx.lua->execute_script("mod_m25_play", 25, R"LUA(
         _G.cutscene_seen = nil
         _G.results_hook_seen = nil
@@ -1432,6 +1676,7 @@ void test_offline_play_launch_cutscene_and_independent_results() {
         assert(_G.results_hook_seen == "grievouslady:EX:full_recall")
     )LUA", &err));
 
+    fx.lua->set_mod_capabilities("mod_m25_results", ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     fx.lua->set_mod_experimental_apis("mod_m25_results", true);
     ARK_CHECK(fx.lua->execute_script("mod_m25_results", 30, R"LUA(
         assert(_G.cutscene_seen == nil)
@@ -1810,6 +2055,7 @@ void test_live_song_hot_update_song_select_launch_and_failure_rollback() {
     g_m14_launch_calls = 0;
     g_m14_last_launched_song = nullptr;
     std::string err;
+    lua.set_mod_capabilities("mod.editor", ARK_CAP_SONG_SELECT | ARK_CAP_CUSTOM_CHART);
     ARK_CHECK(lua.execute_script("mod.editor", 10,
         "local dir1 = " + std::string("'") + song_dir_v1.generic_string() + "'\n" + R"LUA(
         local c = ark.catalog
@@ -2225,6 +2471,8 @@ ARK_REGISTER_TEST(audio_catalog, test_aff_document_parse_and_roundtrip_serialize
 ARK_REGISTER_TEST(audio_catalog, test_catalog_service_unlocks_and_lua_sdk);
 ARK_REGISTER_TEST(audio_catalog, test_song_select_service_takeover_and_play_launch_lua);
 ARK_REGISTER_TEST(audio_catalog, test_offline_history_grades_and_persistence);
+ARK_REGISTER_TEST(audio_catalog, test_result_destinations_and_retry);
+ARK_REGISTER_TEST(audio_catalog, test_history_commit_failures);
 ARK_REGISTER_TEST(audio_catalog, test_pack_song_select_view_model_and_overrides);
 ARK_REGISTER_TEST(audio_catalog, test_rejected_launch_preserves_selection_and_history);
 ARK_REGISTER_TEST(audio_catalog, test_launch_revalidates_after_callbacks);

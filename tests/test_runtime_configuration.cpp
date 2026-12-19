@@ -430,7 +430,7 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         reversed.push_back(parse_v3(R"({
             "manifest_version": 3, "id": "ark.modes", "name": "Modes", "version": "1.0.0",
             "loader_api": "^1.2.0", "abi_min": "2.0", "entry_script": "libark_modes_ext.so",
-            "permissions": ["hud_overlay", "custom_chart", "song_select"],
+            "permissions": ["hud_overlay", "custom_chart", "song_select", "timeline_control"],
             "depends": [], "provided_capabilities": ["custom_courses"]
         })"));
         // Invalid extras that must degrade cleanly BEFORE dlopen:

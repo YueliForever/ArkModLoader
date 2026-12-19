@@ -30,6 +30,8 @@ class VirtualFileSystem;
 
 namespace ark::runtime {
 
+class ISandboxIsolationPort;
+
 class FmodAudioService;
 
 /* Platform adapter contract passed via `RuntimeContext::platform_adapters`. */
@@ -240,6 +242,7 @@ public:
     [[nodiscard]] AudioRateStatus rate_status() const override;
     bool sync_active_song_rate();
     void on_load_bgm_post(void* provider, const char* path, int slot);
+    void bind_isolation(ISandboxIsolationPort* isolation) noexcept { isolation_ = isolation; }
     void set_sandbox_mode(ArkSandboxMode mode) noexcept { sandbox_mode_.store(mode, std::memory_order_release); }
     [[nodiscard]] bool bgm_override_active() const noexcept {
         return bgm_override_rate_.load(std::memory_order_acquire) > 0.0f;
@@ -293,6 +296,9 @@ public:
     bool set_bgm_position(int32_t pos_ms, int channel = 0) override;
     bool seek_gameplay_bgm(int32_t pos_ms) override;
     void clear_gameplay_hit_sfx_history() override;
+    bool song_busy(const core::OwnerToken& owner) const override;
+    bool reserve_song(const core::OwnerToken& owner) override;
+    void release_song(const core::OwnerToken& owner) override;
     bool acquire_bgm_control(std::string_view owner_mod_id) override;
     bool release_bgm_control(std::string_view owner_mod_id) override;
     void release_all_bgm_control() override;
@@ -396,6 +402,7 @@ private:
     std::string last_rate_diag_code_;
     std::atomic<int> sandbox_mode_{ARK_SANDBOX_STANDARD};
     // Zero means no replacement. A 1x replacement is still an active override.
+    ISandboxIsolationPort* isolation_ = nullptr;
     std::atomic<float> bgm_override_rate_{0.0f};
 
     std::atomic<void*> cached_group_{nullptr};
@@ -425,6 +432,11 @@ private:
     [[nodiscard]] bool may_control_bgm() const;
     mutable std::mutex bgm_control_mutex_;
     core::OwnerToken bgm_controller_;
+    core::OwnerToken song_controller_;
+    uint64_t song_generation_ = 0;
+    float original_rate_ = 1.0f;
+    std::atomic<uint64_t> rate_version_{0};
+    uint64_t song_write_ = 0;
     std::string bgm_control_owner_;
     std::atomic<bool> bgm_control_active_{false};
     std::atomic<bool> native_bgm_suppressed_{false};

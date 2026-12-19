@@ -112,6 +112,8 @@
 #include "ui_service/ui_bridge_port.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 
+#include "support/result_isolation.hpp"
+
 namespace ark::tests {
 
 namespace {
@@ -766,7 +768,8 @@ void test_typed_native_views_and_profile_driven_layout() {
     std::memcpy(score_buf + 40, &init_hp, sizeof(init_hp));
     std::memcpy(score_buf + 104, &init_combo, sizeof(init_combo));
 
-    GameplayContext gp(nullptr, nullptr, nullptr);
+    ProtectedRunIsolation isolation;
+    GameplayContext gp(nullptr, &isolation, nullptr);
     gp.set_bindings(rb);
     gp.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     gp.attach_game_scene(scene_buf);

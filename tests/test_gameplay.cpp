@@ -55,6 +55,8 @@ namespace ark::runtime {
 #include "host/kernel_modules.generated.inc"
 }
 
+#include "support/result_isolation.hpp"
+
 namespace ark::tests {
 
 void test_partial_kernel_ports_and_c_abi_withdrawal() {
@@ -303,7 +305,7 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
     hp_bar->pos = {1100.0f, 360.0f};
 
     CocosBridge bridge(std::move(ops));
-    OnlineSyncIsolator iso;
+    ProtectedRunIsolation iso;
     GameplayContext ctx(&bridge, &iso);
 
     // Construct memory-accurate replicas of GameScene, GameBackground, Game, GameTimeline, GameState
@@ -407,6 +409,10 @@ void test_gameplay_context_live_offsets_hp_and_end_game() {
     // 4. OFFLINE sandbox allows set_hp / add_hp / end_game, clamps values, prevents double-finish,
     //    and automatically marks OnlineSyncIsolator!
     ctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    iso.available = false;
+    const auto before_hp = ctx.current_hp();
+    ARK_CHECK(!ctx.set_hp(145.0f) && ctx.current_hp() == before_hp && !iso.is_session_modified());
+    iso.available = true;
     ARK_CHECK(ctx.set_hp(145.0f));
     ARK_CHECK(ctx.current_hp() == 100.0f);
     ARK_CHECK(ctx.add_hp(-65.0f));
@@ -669,7 +675,7 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
 
     CocosBridge bridge(std::move(ops));
     (void)bridge.register_scene_root(scene_buf.data(), "GameScene");
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     MockFmodChannel channel{};
     channel.pos_ms = 5020;
     std::vector<uint8_t> provider(0x100, 0);
@@ -713,7 +719,9 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     ARK_CHECK(!gctx.read_state().paused && !gctx.is_time_frozen());
     ARK_CHECK(gctx.current_time_ms() == 5000 && gctx.read_state().score == 4200000);
     ARK_CHECK(get_u8(n2, GameplaySeams::kLogicNoteJudgedFlagOffset) == 1);
-    ARK_CHECK(!isolator.is_session_modified());
+    // The provider was called and could have moved the device before rejecting.
+    // Failure must restore state but cannot safely revoke score protection.
+    ARK_CHECK(isolator.is_session_modified() && isolator.should_force_result_not_saved());
     channel.reject_seek = false;
 
     ConsoleLogger logger;
@@ -724,6 +732,7 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
     ark::tests::TestLuaHost lua(std::move(sb));
 
+    lua.set_mod_capabilities("demo.editor_preview", ARK_CAP_TIMELINE_CONTROL);
     g_m22_finish_calls = 0;
     std::string err;
     ARK_CHECK(lua.execute_script("demo.editor_preview", 50, R"LUA(
@@ -782,6 +791,7 @@ void test_seek_rewind_freeze_blank_sandbox_and_side_meta_switch() {
     ARK_CHECK(g_m22_finish_calls == 1);
 
     // Blank preview holds the current chart time and preserves prior visibility and finish state.
+    lua.set_mod_capabilities("demo.editor_blank", ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(lua.execute_script("demo.editor_blank", 50, R"(
         assert(ark.game.set_blank_sandbox(true) == true)
         assert(ark.game.is_blank_sandbox() == true)
@@ -994,7 +1004,7 @@ struct FullRewindFixture {
     runtime::FmodAudioService audio;
     runtime::CocosBridge bridge;
     runtime::ArkNodeHandle gs_root = runtime::kInvalidNodeHandle;
-    runtime::OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     runtime::GameplayContext gctx;
     int cam_reset_calls = 0;
     std::vector<void*> replayed_cams;
@@ -1383,6 +1393,7 @@ void test_blank_sandbox_spawn_drag_calibration_and_rewind_sigs() {
     ark::tests::TestLuaHost lua(std::move(sb));
 
     std::string err;
+    lua.set_mod_capabilities("demo.judgement_bar", ARK_CAP_HUD_OVERLAY | ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(lua.execute_file("demo.judgement_bar", 80, "examples/judgement_bar_mod/main.lua", &err));
     ARK_CHECK(settings.has_mod_config("demo.judgement_bar"));
     ARK_CHECK(settings.mod_categories("demo.judgement_bar").size() == 2);
@@ -1465,7 +1476,7 @@ void test_live_chart_invalid_edits_preserve_document() {
     const ArkNodeHandle gs_root = bridge.register_scene_root(scene_buf.data(), "GameScene");
     const ArkNodeHandle other_root = bridge.register_scene_root(other_scene_buf.data(), "SongSelectScene");
 
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     GameplayContext gctx(&bridge, &isolator);
     gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     gctx.attach_game_scene(scene_buf.data(), "regression_song", 2);
@@ -1489,6 +1500,7 @@ void test_live_chart_invalid_edits_preserve_document() {
     ARK_CHECK(lua.service<ILiveChartPort>() == &gctx);
     ARK_CHECK(lua.service<IGameplaySandboxPort>() == &gctx);
 
+    lua.set_mod_capabilities("mod.chart_reg", ARK_CAP_TIMELINE_CONTROL);
     std::string err;
     ARK_CHECK(lua.execute_script("mod.chart_reg", ARK_CAP_TIMELINE_CONTROL, R"LUA(
         local ok, rev = ark.game.apply_chart_aff(
@@ -1593,7 +1605,8 @@ void test_live_chart_invalid_edits_preserve_document() {
 void test_live_chart_rejects_reentrant_edit_and_recycled_scene() {
     using namespace ark::runtime;
     alignas(16) std::array<uint8_t, ark::bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
-    GameplayContext gctx;
+    ProtectedRunIsolation isolation;
+    GameplayContext gctx(nullptr, &isolation);
     gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     gctx.attach_game_scene(scene.data(), "original", 2);
     int rejected = 0;
@@ -1618,7 +1631,8 @@ void test_live_chart_rejects_reentrant_edit_and_recycled_scene() {
 void test_live_chart_snapshot_matches_revision_during_edits() {
     using namespace ark::runtime;
     alignas(16) std::array<uint8_t, ark::bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
-    GameplayContext gctx;
+    ProtectedRunIsolation isolation;
+    GameplayContext gctx(nullptr, &isolation);
     gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     gctx.attach_game_scene(scene.data(), "concurrent", 2);
     gctx.set_hot_swap_callback([](void*, std::string_view, float, std::string*) { return true; });
@@ -1672,7 +1686,7 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
         status.capability = key;
         status.active = true;
     }
-    OnlineSyncIsolator isolation;
+    ProtectedRunIsolation isolation;
     FmodAudioService audio;
     GameplayContext game(nullptr, &isolation, nullptr, &published);
     auto layout = std::make_shared<bindings::ResolvedBindings>(bindings::ResolvedBindings::baseline());
@@ -1737,7 +1751,13 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
         assert(not q.practice.supported and not q.practice.ready)
         assert(ark.game.set_no_fail(true))
     )LUA", &error));
-    ARK_CHECK(game.is_no_fail() && api.set_no_fail(false));
+    ARK_CHECK(game.is_no_fail() && !api.set_no_fail(false));
+    ARK_CHECK(lua.execute_script("test.writer", 10, "assert(ark.game.set_no_fail(false))", &error));
+    ARK_CHECK(!api.set_no_fail(true) && !game.is_no_fail());
+    core::ModManifest manifest;
+    manifest.id = "native.writer";
+    manifest.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    const auto native_owner = core::issue_owner(manifest, core::Backend::Native);
     const char* denied = R"LUA(
         local q = ark.game.get_eligibility()
         assert(q.preview_eligible and q.preview.eligible and q.preview.ready and not q.preview.permitted)
@@ -1752,6 +1772,7 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
     ARK_CHECK(lua.execute_script("test.writer", 10, denied, &error));
     ARK_CHECK(!game.is_no_fail() && published.load() == entered);
 
+    core::OwnerScope native_call(native_owner);
     // Session restrictions apply to the relevant operations only. The public
     // C fields report the same reason without depending on a Lua caller.
     game.set_session_mode_override_for_test(GameplaySessionMode::World);

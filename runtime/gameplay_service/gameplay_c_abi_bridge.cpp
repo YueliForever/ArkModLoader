@@ -135,6 +135,8 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_launch_song = [](const char* song_id, int32_t diff, int32_t game_mode) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_SONG_SELECT)) return false;
         auto* self = active_instance();
         if (!self || !song_id) return false;
         if (self->cfg_.custom_launch_song) {
@@ -145,12 +147,16 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_apply_chart_aff = [](const char* aff_text) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         if (!self || !self->cfg_.gameplay || !aff_text) return false;
         return self->cfg_.gameplay->apply_chart_aff(aff_text).ok;
     };
 
     const auto gameplay_seek_to_ms = [](int32_t target_ms, bool pause_after, bool keep_combo) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         if (!self) return false;
         if (self->cfg_.custom_seek_to_ms) {
@@ -161,18 +167,28 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_latch_chart_not_saved = [](const char* reason) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        const auto& owner = core::current_owner();
         auto* self = active_instance();
-        if (!self || !self->cfg_.isolator) return false;
-        self->cfg_.isolator->latch_chart_not_saved(reason ? reason : "c_abi");
+        if (!owner || !owner->active() || !self || !self->cfg_.isolator ||
+            self->cfg_.isolator->sandbox_mode() != ARK_SANDBOX_OFFLINE) return false;
+        const auto action = reason ? reason : "c_abi";
+        if (self->cfg_.gameplay && self->cfg_.gameplay->is_active())
+            return self->cfg_.isolator->protect_write(nullptr, self->cfg_.gameplay->run_snapshot().run_id, action);
+        self->cfg_.isolator->latch_chart_not_saved(action);
         return true;
     };
 
     const auto gameplay_set_hp = [](float new_hp) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->set_hp(new_hp);
     };
 
     const auto gameplay_end_game = [](bool track_lost) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->end_game(track_lost);
     };
@@ -206,6 +222,11 @@ void GameplayCAbiBridge::init_tables() {
     const auto gameplay_launch_song_ex = [](const char* song_id, int32_t difficulty,
                                             const ArkPlayLaunchOptions* options,
                                             char* out_err, size_t out_err_cap) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_SONG_SELECT)) {
+            copy_cstr_out(out_err, out_err_cap, "denied");
+            return false;
+        }
         auto* self = active_instance();
         if (!self || !song_id) {
             copy_cstr_out(out_err, out_err_cap, "SongSelectService unavailable");
@@ -290,6 +311,8 @@ void GameplayCAbiBridge::init_tables() {
     const auto gameplay_prepare_segment = [](int32_t start_ms, int32_t lead_real_ms,
                                              bool freeze_enwiden, bool suppress_until_start,
                                              bool pause_after, bool keep_combo) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         if (!self || !self->cfg_.gameplay || !self->cfg_.gameplay->is_active()) return false;
         PrepareSegmentOptions opts{};
@@ -302,6 +325,8 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_set_timing_policy = [](bool scale_device_offset, bool smooth_audio_sync) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         if (!self || !self->cfg_.timing) return false;
         TimingPolicyPatch patch{};
@@ -311,6 +336,8 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_set_no_fail = [](bool enabled) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->set_no_fail(enabled);
     };
@@ -319,10 +346,14 @@ void GameplayCAbiBridge::init_tables() {
         return self && self->cfg_.gameplay && self->cfg_.gameplay->is_no_fail();
     };
     const auto gameplay_quit_to_song_select = []() -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->quit_to_song_select();
     };
     const auto gameplay_set_judgement_suppressed = [](bool judge, bool burst, bool hit_sfx) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && self->cfg_.gameplay && self->cfg_.gameplay->set_judgement_suppressed(judge, burst, hit_sfx);
     };
@@ -337,11 +368,15 @@ void GameplayCAbiBridge::init_tables() {
         return out_ctx->valid != 0 || out_ctx->partner_id >= 0;
     };
     const auto gameplay_set_next_launch_gauge_override = [](const ArkGameplayGaugeContext* override_ctx) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         return self && override_ctx && self->cfg_.gameplay &&
                self->cfg_.gameplay->set_next_launch_gauge_override(*override_ctx);
     };
     const auto gameplay_clear_gauge_override = []() {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner()) return;
         auto* self = active_instance();
         if (self && self->cfg_.gameplay) {
             self->cfg_.gameplay->clear_gauge_override();
@@ -368,6 +403,13 @@ void GameplayCAbiBridge::init_tables() {
     };
     const auto gameplay_execute_preview_transaction = [](const ArkGameplayPreviewRequest* req,
                                                          ArkGameplayPreviewResult* out_result) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) {
+            PreviewSeekResult denied{};
+            denied.error_code = "denied";
+            fill_preview_result(denied, out_result);
+            return false;
+        }
         auto* self = active_instance();
         if (!self || !req || !self->cfg_.gameplay) return false;
         PreviewSeekRequest r{};
@@ -384,6 +426,13 @@ void GameplayCAbiBridge::init_tables() {
     const auto gameplay_cancel_preview = [](bool has_restore_ms,
                                             int32_t restore_ms,
                                             ArkGameplayPreviewResult* out_result) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) {
+            PreviewSeekResult denied{};
+            denied.error_code = "denied";
+            fill_preview_result(denied, out_result);
+            return false;
+        }
         auto* self = active_instance();
         if (!self || !self->cfg_.gameplay) return false;
         const auto res = self->cfg_.gameplay->cancel_preview(
@@ -399,6 +448,8 @@ void GameplayCAbiBridge::init_tables() {
                                                     bool suppress_until_start,
                                                     bool pause_after,
                                                     bool keep_combo) -> bool {
+        core::OwnerScope caller(native_callback_owner());
+        if (!core::current_owner() || !core::current_owner()->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
         auto* self = active_instance();
         if (!self || !self->cfg_.gameplay || !self->cfg_.gameplay->is_active()) return false;
         PrepareSegmentOptions opts{};

@@ -19,10 +19,11 @@ std::string unlock_key(const CustomUnlockRule& rule) {
     return "owned:" + core::crypto::sha256_hex(name.data(), name.size());
 }
 
-void persist_unlock(IModStoragePort* storage, const CustomUnlockState& st) {
+bool persist_unlock(IModStoragePort* storage, const CustomUnlockState& st) {
     if (storage && storage->set_bool("__ark_unlocks", unlock_key(st.rule), st.unlocked)) {
-        storage->save_mod("__ark_unlocks");
+        return storage->save_mod("__ark_unlocks");
     }
+    return false;
 }
 
 void read_localized_map(const JsonVal* obj_val, std::unordered_map<std::string, std::string>& dst) {
@@ -843,45 +844,65 @@ bool CatalogService::remove_unlock_rule(std::string_view owner, std::string_view
 }
 
 bool CatalogService::set_rule_unlocked(std::string_view rule_id, bool unlocked, std::string_view owner) {
-    std::lock_guard lock(mutex_);
-    for (auto& st : unlock_rules_) {
-        if ((!core::current_owner() || core::same_owner(st.rule.activation)) && st.rule.id == rule_id && (owner.empty() || owner == st.rule.owner_mod_id)) {
+    if (result_guard_ && result_guard_()) return false;
+    std::optional<CustomUnlockState> changed;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& st : unlock_rules_) {
+            if (core::current_owner() && !core::same_owner(st.rule.activation)) continue;
+            if (st.rule.id != rule_id || (!owner.empty() && owner != st.rule.owner_mod_id)) continue;
             st.unlocked = unlocked;
-            persist_unlock(storage_, st);
-            return true;
+            changed = st;
+            break;
         }
     }
-    return false;
+    return changed && (!storage_ || persist_unlock(storage_, *changed));
 }
 
 bool CatalogService::record_play_progress(std::string_view played_song_id, int32_t score, bool cleared,
-                                          int32_t difficulty, std::string_view owner) {
-    bool any_unlocked = false;
-    std::lock_guard lock(mutex_);
-    for (auto& st : unlock_rules_) {
-        if (st.unlocked || (!owner.empty() && owner != st.rule.owner_mod_id)) continue;
-        if (st.rule.target_rating_class >= 0 && st.rule.target_rating_class != difficulty) continue;
-        if (!st.rule.target_song_id.empty() && st.rule.target_song_id != played_song_id) continue;
+                                          int32_t difficulty, std::string_view owner,
+                                          ProgressCommit* commit) {
+    const auto caller = core::current_owner();
+    if (!commit && ((caller && (!caller->active() || owner != caller->mod_id)) ||
+                    (result_guard_ && result_guard_()))) return false;
+    ProgressCommit result;
+    std::vector<CustomUnlockState> changed;
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& st : unlock_rules_) {
+            if (!commit && caller && st.rule.activation != caller) continue;
+            if (st.unlocked || (!owner.empty() && owner != st.rule.owner_mod_id)) continue;
+            if (st.rule.target_rating_class >= 0 && st.rule.target_rating_class != difficulty) continue;
+            if (!st.rule.target_song_id.empty() && st.rule.target_song_id != played_song_id) continue;
 
-        ++st.progress_plays;
-        st.best_score = std::max(st.best_score, score);
+            ++result.advanced;
+            ++st.progress_plays;
+            st.best_score = std::max(st.best_score, score);
 
-        bool satisfied = false;
-        if (st.rule.condition_type == "play_count") {
-            satisfied = (st.progress_plays >= std::max(1, st.rule.required_plays));
-        } else if (st.rule.condition_type == "min_score") {
-            satisfied = (st.best_score >= st.rule.min_score);
-        } else if (st.rule.condition_type == "clear_song") {
-            satisfied = cleared && (st.best_score >= st.rule.min_score);
-        }
+            bool satisfied = false;
+            if (st.rule.condition_type == "play_count") {
+                satisfied = (st.progress_plays >= std::max(1, st.rule.required_plays));
+            } else if (st.rule.condition_type == "min_score") {
+                satisfied = (st.best_score >= st.rule.min_score);
+            } else if (st.rule.condition_type == "clear_song") {
+                satisfied = cleared && (st.best_score >= st.rule.min_score);
+            }
 
-        if (satisfied) {
-            st.unlocked = true;
-            any_unlocked = true;
-            persist_unlock(storage_, st);
+            if (satisfied) {
+                st.unlocked = true;
+                changed.push_back(st);
+            }
         }
     }
-    return any_unlocked;
+    result.unlocked = changed.size();
+    if (storage_) {
+        for (const auto& st : changed) {
+            if (persist_unlock(storage_, st)) ++result.saved;
+            else ++result.failed;
+        }
+    }
+    if (commit) *commit = result;
+    return !changed.empty();
 }
 
 bool CatalogService::evaluate_chart_unlocked(std::string_view song_id, int32_t difficulty,

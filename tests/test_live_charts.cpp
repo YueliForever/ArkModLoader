@@ -36,6 +36,9 @@
 #include "storage_service/settings_registry.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 
+#include "support/result_isolation.hpp"
+#include "support/test_files.hpp"
+
 namespace ark::tests {
 
 // -----------------------------------------------------------------------------
@@ -451,11 +454,11 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     auto mock_ops = std::make_unique<MockNodeOps>();
     auto* ops_raw = mock_ops.get();
     CocosBridge bridge(std::move(mock_ops));
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
 
     // Prepare mock VFS providing songs/sayonarahatsukoi/2.aff
-    const auto tmp_dir = std::filesystem::temp_directory_path() / "ark_m23_chart_test";
-    std::filesystem::remove_all(tmp_dir);
+    files::ScopedTempDir workspace("ark_m23_chart_test");
+    const auto& tmp_dir = workspace.path();
     std::filesystem::create_directories(tmp_dir / "songs" / "sayonarahatsukoi");
     {
         std::ofstream ofs(tmp_dir / "songs" / "sayonarahatsukoi" / "2.aff");
@@ -539,6 +542,7 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     GameplayContext gctx(&bridge, &isolator);
     gctx.bind_chart_pipeline(&pipeline);
     gctx.bind_vfs(&vfs_svc);
+    isolator.set_sandbox_mode(ARK_SANDBOX_STANDARD);
     gctx.set_sandbox_mode(ARK_SANDBOX_STANDARD);
     gctx.attach_game_scene(scene_buf.data(), "sayonarahatsukoi", 2);
 
@@ -548,6 +552,7 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     ARK_CHECK(!gctx.set_bpm_base_override(90.0f).ok);
     ARK_CHECK(!isolator.should_block_online_submit());
 
+    isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     gctx.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     auto sr1 = gctx.set_scroll_speed(6.0f, 1, scene_buf.data());
     ARK_CHECK(sr1.ok && sr1.revision == 2);
@@ -718,7 +723,6 @@ void test_live_chart_mutation_hot_rebuild_and_scroll_speed_decoupling() {
     }
 
     bridge.cleanup_scene(scene_buf.data(), false);
-    std::filesystem::remove_all(tmp_dir);
 }
 
 

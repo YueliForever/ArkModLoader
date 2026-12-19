@@ -34,6 +34,8 @@ public:
         }
         catalog_service_ = std::make_unique<CatalogService>(
             chart_service_.get(), deps().mod_storage, ctx.logger);
+        if (auto* iso = deps().sandbox_isolation)
+            catalog_service_->set_result_guard([iso] { return iso->has_result_session(); });
         parser_ext_ = std::make_unique<ParserExtensionService>(ctx.logger);
         if (vfs_hooks_) {
             catalog_service_->set_asset_reader([this](std::string_view vpath) -> std::optional<std::string> {
@@ -130,6 +132,7 @@ public:
         }
         effective_sandbox_mode_ = {};
         if (catalog_service_) {
+            catalog_service_->set_result_guard({});
             catalog_service_->set_asset_reader({});
             catalog_service_->set_original_asset_reader({});
         }

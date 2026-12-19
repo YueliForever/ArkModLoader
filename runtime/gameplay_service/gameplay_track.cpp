@@ -13,6 +13,7 @@
 
 #include "ark/core/shadow_vtable_manager.hpp"
 #include "host/registry_port.hpp"
+#include "sandbox_service/isolation_port.hpp"
 
 namespace ark::runtime {
 /* ========================================================================= */
@@ -147,6 +148,10 @@ void GameplayContext::mark_gameplay_entered(void* scene) {
         gameplay_thread_ = std::this_thread::get_id();
         id = run_.run_id = next_run.fetch_add(1, std::memory_order_relaxed);
         run_.phase = RunPhase::Entered;
+    }
+    if (isolator_) {
+        const auto run = run_snapshot();
+        isolator_->bind_result_run(scene, id, run.scene_generation, run.chart.difficulty, run.chart_revision);
     }
     if (telemetry_) telemetry_->begin_run(scene, id);
     refresh_run_facts();

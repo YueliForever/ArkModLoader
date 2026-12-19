@@ -41,6 +41,8 @@
 #include "ui_service/cocos_bridge.hpp"
 #include "ui_service/ui_tree_service.hpp"
 
+#include "support/result_isolation.hpp"
+
 namespace ark::tests {
 namespace {
 
@@ -331,7 +333,7 @@ struct SyntheticGameplayRig {
 void test_wp230a_eligibility_and_preview_transactions() {
     auto ops = std::make_unique<MockNodeOps>();
     CocosBridge bridge(std::move(ops));
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     SyntheticAudioState audio_st;
     FmodAudioService audio;
     audio_st.bgm_pos_ms = 10000;
@@ -487,6 +489,11 @@ void test_wp230a_eligibility_and_preview_transactions() {
     TestLuaHost lua(sb);
     std::string err;
 
+    ModManifest manifest;
+    manifest.id = "mod.practice_v23";
+    manifest.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    const auto owner = issue_owner(manifest, Backend::Lua);
+    OwnerScope caller(owner);
     lua.set_mod_capabilities("mod.practice_v23", ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(lua.execute_script("mod.practice_v23", 10, R"LUA(
         local el = ark.game.get_eligibility()
@@ -557,7 +564,7 @@ void test_wp230a_eligibility_and_preview_transactions() {
 // -----------------------------------------------------------------------------
 struct Wp230aSegmentRig {
     CocosBridge bridge{std::make_unique<MockNodeOps>()};
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     SyntheticAudioState audio_st;
     FmodAudioService audio;
     GameplayTimingService timing{&audio, &isolator};
@@ -944,7 +951,7 @@ void test_wp230a_rate_250x_dual_pitch_dsp_and_stage2_rollback() {
     ARK_CHECK(std::fabs(2.50f * s1 * s2 - 1.0f) < 1e-4f); // Exact pitch preservation at 2.50x!
 
     // 2. Unified clock/scroll/offset/lead-in/BGM-override 2.50x pipeline
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     isolator.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     SyntheticAudioState audio_st;
     FmodAudioService audio;
@@ -1015,7 +1022,7 @@ void test_clock_sampling_and_policy_lifecycle() {
     FmodAudioService audio;
     bind_synthetic_audio(audio, state);
     audio.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-    OnlineSyncIsolator isolation;
+    ProtectedRunIsolation isolation;
     isolation.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     GameplayTimingService timing(&audio, &isolation);
     timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);

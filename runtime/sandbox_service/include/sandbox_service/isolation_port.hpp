@@ -21,9 +21,8 @@ namespace ark::runtime {
  * Three-Tier Score Isolation Policy for Custom Songs:
  *  - NotSaved       : All runs on protected custom songs latch NOT SAVED (no local SQLite save)
  *                     and block online submission & cloud sync.
- *  - LocalOnly      : Clean (unmodified) runs on custom songs retain local SQLite best scores & clear
- *                     lamps on Song Select while strictly blocking online submission and stripping
- *                     custom IDs from cloud sync exports.
+ *  - LocalOnly      : Legacy selection, now limited to Ark history. Existing SQLite rows remain
+ *                     readable. A per-song legacy flag never grants a native write.
  *  - IsolatedNative : Zero-pollution st3 mode (Route A2). Clean runs on custom songs NEVER write
  *                     to native SQLite `st3` and NEVER insert into `ScoreManager::scores_vec` /
  *                     `clears_vec`. Native Song Select & Result Scene read/compare scores from the
@@ -34,6 +33,37 @@ enum class CustomSongScorePolicy : uint8_t {
     NotSaved       = 0,
     LocalOnly      = 1,
     IsolatedNative = 2
+};
+
+enum class Destination : uint8_t { Unknown, Planned, Blocked, Memory, Written, Failed, Unchanged };
+inline const char* destination_name(Destination state) noexcept {
+    switch (state) {
+        case Destination::Planned: return "planned";
+        case Destination::Blocked: return "blocked";
+        case Destination::Memory: return "memory_only";
+        case Destination::Written: return "written";
+        case Destination::Failed: return "failed";
+        case Destination::Unchanged: return "unchanged";
+        default: return "unknown";
+    }
+}
+
+// Value-only evidence. Identifiers are valid within one host process.
+struct ResultReceipt {
+    uint64_t run_id = 0, scene_generation = 0, chart_revision = 0;
+    uint64_t profile_scope = 0, request_id = 0, catalog_revision = 0, asset_revision = 0;
+    std::string song_id;
+    int32_t difficulty = -1;
+    CustomSongScorePolicy policy = CustomSongScorePolicy::NotSaved;
+    bool custom = false, modified = false, not_saved = false, isolation_ready = false;
+    bool generated = false, ended = false;
+    int64_t first_protection_us = 0;
+    std::string reason;
+    Destination native = Destination::Unknown, history = Destination::Unknown;
+    Destination aggregate = Destination::Unknown;
+    Destination best = Destination::Unknown, progress = Destination::Unknown;
+    Destination official_sync = Destination::Unknown, submitted = Destination::Unknown;
+    size_t progress_saved = 0, progress_failed = 0;
 };
 
 struct IsolatedScoreEntry {
@@ -102,7 +132,10 @@ public:
     [[nodiscard]] virtual bool inline_hooks_installed() const noexcept = 0;
     [[nodiscard]] virtual IsolationRuntimeStatus runtime_status() const = 0;
     [[nodiscard]] bool result_isolation_ready(const IsolationRuntimeStatus& status) const noexcept {
-        return status.result_builders_hooked >= 5 && status.online_eligible_hooked && status.normal_submit_hooked;
+        return status.result_builders_hooked >= 5 && status.online_eligible_hooked && status.normal_submit_hooked &&
+               status.result_submits_hooked >= 7 && status.http_send_guard_hooked &&
+               status.cloud_scores_hooked && status.cloud_clears_hooked &&
+               status.score_manager_save_score_hooked && status.score_manager_save_clear_hooked;
     }
     [[nodiscard]] virtual ArkSandboxMode sandbox_mode() const noexcept = 0;
     [[nodiscard]] virtual ArkNetworkMode network_mode() const noexcept = 0;
@@ -125,6 +158,18 @@ public:
     virtual void end_gameplay_session(const void* expected_scene = nullptr) = 0;
     [[nodiscard]] virtual std::string active_song_id() const = 0;
 
+    virtual void bind_result_run(const void* scene, uint64_t id, uint64_t generation,
+                                 int32_t difficulty, uint64_t revision) = 0;
+    virtual void bind_result_profile(uint64_t id, uint64_t scope) = 0;
+    virtual std::optional<ResultReceipt> claim_result(uint64_t id, std::string_view song,
+                                                      int32_t difficulty, uint64_t revision) = 0;
+    virtual void complete_result(const ResultReceipt& evidence) = 0;
+    [[nodiscard]] virtual std::optional<ResultReceipt> result_receipt(uint64_t id = 0) const = 0;
+    [[nodiscard]] virtual bool has_result_session() const = 0;
+    // Each write checks the active scene and run again under the latch lock.
+    virtual bool protect_write(const void* scene, uint64_t run, std::string_view reason) = 0;
+    // Native build callbacks can precede entry while a previous run is still active.
+    virtual bool protect_build(std::string_view reason) = 0;
     virtual void mark_session_modified(std::string_view reason) = 0;
     virtual void latch_chart_not_saved(std::string_view reason) = 0;
     virtual void set_force_not_saved(bool force) = 0;

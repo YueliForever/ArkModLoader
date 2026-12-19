@@ -1,3 +1,4 @@
+#include "support/result_isolation.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_files.hpp"
 #include "support/test_nodes.hpp"
@@ -72,7 +73,7 @@ void test_local_ipc_loopback_tcp_websocket_and_editor_sync_e2e() {
     // 2. Setup live GameplayContext + hot-swap + IpcBridgeService + LuaScriptHost
     auto mock_ops = std::make_unique<MockNodeOps>();
     CocosBridge bridge(std::move(mock_ops));
-    OnlineSyncIsolator isolator;
+    ProtectedRunIsolation isolator;
     alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> scene_buf{};
     alignas(16) std::array<uint8_t, 0x160> game_buf{};
     alignas(16) std::array<uint8_t, 0x120> chart_buf{};

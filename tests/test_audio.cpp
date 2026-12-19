@@ -25,6 +25,8 @@
 #include "support/test_lua_host.hpp"
 #include "ui_service/cocos_bridge.hpp"
 
+#include "support/result_isolation.hpp"
+
 namespace ark::tests {
 
 // -----------------------------------------------------------------------------
@@ -164,17 +166,20 @@ void test_audio_provider_and_lua_audio_sdk() {
     auto ops = std::make_unique<MockNodeOps>();
     MockNodeOps* ops_raw = ops.get();
     CocosBridge bridge(std::move(ops));
-    GameplayContext gameplay(&bridge, nullptr);
+    ProtectedRunIsolation isolation;
+    GameplayContext gameplay(&bridge, &isolation);
 
     ConsoleLogger logger;
     ark::tests::TestLuaBindings sb;
     sb.ui = &bridge;
     sb.audio = &audio;
     sb.gameplay = &gameplay;
+    sb.isolator = &isolation;
     sb.logger = &logger;
     sb.sandbox_mode = ARK_SANDBOX_STANDARD;
     ark::tests::TestLuaHost lua(std::move(sb));
 
+    lua.set_mod_capabilities("demo.audio_mod", ARK_CAP_AUDIO_CONTROL);
     // 1. In menus (GameScene inactive): preview BGM & custom SFX work even in STANDARD mode!
     std::string err;
     ARK_CHECK(lua.execute_script("demo.audio_mod", 50, R"(
@@ -721,6 +726,17 @@ void test_static_ios_audio_bindings_and_hooks() {
     // The mock provider never decodes bytes. Use a known existing file to exercise
     // the actual override resolution and media/source conversion through its hooks.
     const auto fixture = std::filesystem::absolute(__FILE__).generic_string();
+    ProtectedRunIsolation protection;
+    int current = 0, incoming = 0;
+    audio.bind_isolation(&protection);
+    protection.begin_gameplay_session("previous", &current);
+    protection.bind_result_run(&current, 1, 1, 2, 1);
+    protection.begin_gameplay_session_for_scene(&incoming);
+    protection.available = false;
+    ARK_CHECK(audio.register_bgm_source_override("mod.audio", "demo", -1, 1.25f, fixture));
+    load_detour(state.provider_buf.data(), "songs/demo/base.ogg", 0);
+    ARK_CHECK(!audio.bgm_override_active() && !protection.is_session_modified());
+    protection.available = true;
     for (const float rate : {0.5f, 1.0f, 2.0f}) {
         ARK_CHECK(audio.register_bgm_source_override("mod.audio", "demo", -1, rate, fixture));
         audio.set_desired_song_rate(rate);
@@ -738,6 +754,12 @@ void test_static_ios_audio_bindings_and_hooks() {
         ARK_CHECK(state.bgm_ch.pos_ms == static_cast<uint32_t>(110000 / rate));
         ARK_CHECK(!audio.seek_gameplay_bgm(120000));
     }
+    ARK_CHECK(!protection.result_receipt(1)->modified);
+    protection.end_gameplay_session(&current);
+    protection.begin_gameplay_session("demo", &incoming);
+    protection.bind_result_run(&incoming, 2, 2, 2, 1);
+    ARK_CHECK(protection.result_receipt(2)->modified && !protection.result_receipt(1)->modified);
+    audio.bind_isolation(nullptr);
     ARK_CHECK(audio.set_bgm_position(1000, 0));
     const int before_schedule = state.set_delay_calls;
     sched_detour(state.provider_buf.data(), &event_vec);
@@ -804,7 +826,7 @@ void test_activation_audio_control_and_timing() {
     using namespace ark::runtime;
     core::ModManifest manifest;
     manifest.id = "demo.practice";
-    manifest.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    manifest.capabilities = ARK_CAP_TIMELINE_CONTROL | ARK_CAP_AUDIO_CONTROL;
     const auto first = core::issue_owner(manifest, core::Backend::Lua);
     const auto second = core::issue_owner(manifest, core::Backend::Lua);
     FmodAudioService audio(nullptr, nullptr, nullptr);
@@ -825,6 +847,22 @@ void test_activation_audio_control_and_timing() {
     {
         core::OwnerScope caller(second);
         ARK_CHECK(incomplete.set_clock_rate(1.0f));
+    }
+    GameplayTimingService joint(&audio, nullptr);
+    joint.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    {
+        core::OwnerScope listener(first);
+        ARK_CHECK(audio.acquire_bgm_control(manifest.id));
+    }
+    {
+        core::OwnerScope other(second);
+        ARK_CHECK(!joint.set_clock_rate(0.75f));
+        ARK_CHECK(joint.clock_rate() == 1.0f && audio.bgm_control_owner() == manifest.id);
+    }
+    {
+        core::OwnerScope listener(first);
+        ARK_CHECK(joint.set_clock_rate(0.75f));
+        ARK_CHECK(audio.release_bgm_control(manifest.id));
     }
     GameplayTimingService timing(nullptr, nullptr);
     timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
@@ -853,7 +891,9 @@ void test_activation_audio_control_and_timing() {
         timing.unregister_mod(manifest.id);
         ARK_CHECK(timing.clock_rate() == 0.5f && timing.note_hide_before_ms() == 1200);
     }
+    audio.set_desired_song_rate(1.25f);
     first->revoke();
+    ARK_CHECK(audio.rate_status().requested_rate == 1.25f);
     ARK_CHECK(audio.resolve_sfx_path("test.ogg") == "test.ogg");
     ARK_CHECK(audio.bgm_control_owner().empty() && timing.clock_rate() == 1.0f);
     ARK_CHECK(timing.note_hide_before_ms() == INT32_MIN);
@@ -867,7 +907,18 @@ void test_activation_audio_control_and_timing() {
         timing.unregister_mod(manifest.id);
     }
     ARK_CHECK(audio.bgm_control_owner() == manifest.id && timing.clock_rate() == 1.5f);
+    {
+        core::OwnerScope caller(second);
+        ARK_CHECK(joint.set_clock_rate(0.8f));
+        audio.forget_song();
+        second->capabilities.store(ARK_CAP_NONE);
+        ARK_CHECK(!joint.set_clock_rate(1.5f));
+    }
     second->revoke();
+    ARK_CHECK(audio.rate_status().requested_rate == 0.8f);
+    ARK_CHECK(!audio.song_busy(first));
+    FmodAudioService absent;
+    ARK_CHECK(!absent.acquire_bgm_control("missing.provider") && absent.bgm_control_owner().empty());
     ARK_CHECK(audio.bgm_control_owner().empty() && timing.clock_rate() == 1.0f);
 }
 

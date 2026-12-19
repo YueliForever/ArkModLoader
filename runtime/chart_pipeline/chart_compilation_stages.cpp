@@ -43,9 +43,7 @@ bool ChartCompilationService::inject_timing_events(void* logic_chart,
     size_t group_count = 0;
     if (!safe_ptr_vec_count(groups, group_count) || group_count == 0) return false;
 
-    if (isolator_) {
-        isolator_->latch_chart_not_saved("chart_pipeline_timing_inject");
-    }
+    if (!protect_chart_build("chart_pipeline_timing_inject")) return false;
 
     // Preserve each group's native tail boundary (`max_note_ms + 1,000,000`, set at LogicChart::build 0xECB084).
     // Writing 0x7FFFFFFF here causes LogicChart::buildBeatLines (0x11E65C8) to generate ~1.43M beatlines and OOM.
@@ -202,9 +200,10 @@ bool ChartCompilationService::dispatch_directive(void* ast_chart,
 
     bool consumed = false;
     for (const auto& d : snap) {
-        if (d.activation && !d.activation->active()) continue;
         core::OwnerScope scope(d.activation);
+        if (!scope.entered() || (d.activation && !d.activation->permits(ARK_CAP_CUSTOM_CHART))) continue;
         if (d.native_fn) {
+            if (!protect_chart_build("chart_pipeline_directive")) continue;
             if (d.native_fn(ast_chart, kw_str.c_str(),
                             c_args.empty() ? nullptr : c_args.data(),
                             c_args.size(), d.user_data)) {
@@ -213,6 +212,7 @@ bool ChartCompilationService::dispatch_directive(void* ast_chart,
         } else if (d.lua_fn) {
             std::unordered_map<std::string, bool> out_flags;
             d.lua_fn(reinterpret_cast<uintptr_t>(ast_chart), keyword, args, out_flags);
+            if (d.activation && !d.activation->permits(ARK_CAP_CUSTOM_CHART)) continue;
             if (ast_chart && !out_flags.empty()) {
                 std::lock_guard lock(mutex_);
                 for (const auto& [fk, fv] : out_flags) {
@@ -238,9 +238,9 @@ void* ChartCompilationService::dispatch_note_parser(void* token_stream,
     if (snap.empty()) return nullptr;
     std::string kw_str(keyword);
     for (const auto& p : snap) {
-        if (p.activation && !p.activation->active()) continue;
         core::OwnerScope scope(p.activation);
-        if (p.fn) {
+        if (p.fn && scope.entered() && (!p.activation || p.activation->permits(ARK_CAP_CUSTOM_CHART)) &&
+            protect_chart_build("chart_pipeline_note_parser")) {
             if (void* ast_note = p.fn(token_stream, kw_str.c_str(), ops, p.user_data)) {
                 return ast_note;
             }
@@ -306,13 +306,11 @@ void ChartCompilationService::dispatch_logic_pre_build(void* logic_chart,
         snap = logic_pre_hooks_;
     }
     if (isolator_ && isolator_->is_playfield_controlled()) snap.clear();
-    if (!snap.empty() && isolator_) {
-        isolator_->latch_chart_not_saved("chart_pipeline_pre_build");
-    }
     for (const auto& h : snap) {
-        if (h.activation && !h.activation->active()) continue;
+        if (!h.fn || (h.activation && !h.activation->permits(ARK_CAP_CUSTOM_CHART))) continue;
         core::OwnerScope scope(h.activation);
-        if (h.fn) h.fn(logic_chart, ast_chart, parse_mode, h.user_data);
+        if (scope.entered() && protect_chart_build("chart_pipeline_pre_build"))
+            h.fn(logic_chart, ast_chart, parse_mode, h.user_data);
     }
 }
 
@@ -462,14 +460,17 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
     };
 
     for (const auto& h : snap) {
-        if (h.activation && !h.activation->active()) continue;
         core::OwnerScope scope(h.activation);
+        if (!scope.entered() || (h.activation && !h.activation->permits(ARK_CAP_CUSTOM_CHART))) continue;
         if (h.native_fn) {
+            if (!protect_chart_build("chart_pipeline_post_build")) continue;
             h.native_fn(logic_chart, ast_chart, parse_mode, h.user_data);
         } else if (h.lua_fn) {
             ensure_summary();
             LuaChartBuildMutations mut{};
             h.lua_fn(summary, mut);
+            if ((h.activation && !h.activation->permits(ARK_CAP_CUSTOM_CHART)) ||
+                sandbox_mode() != ARK_SANDBOX_OFFLINE || (isolator_ && isolator_->is_playfield_controlled())) continue;
             if (mut.mark_not_saved || !mut.timing_events.empty() || mut.enable_lower_hidden) {
                 log(ARK_LOG_INFO,
                     "Lua post-build applied: song='" + summary.song_id +
@@ -485,7 +486,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
             }
             if (mut.enable_lower_hidden && have_notes &&
                 sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-                if (isolator_) isolator_->latch_chart_not_saved("chart_pipeline_lower_hidden");
+                if (!protect_chart_build("chart_pipeline_lower_hidden")) continue;
                 ChartLowerHiddenRule rule{true, mut.lower_hidden_start_z, mut.lower_hidden_end_z, mut.lower_hidden_arc_floor};
                 std::lock_guard lock(mutex_);
                 auto& owned = chart_owned_notes_[logic_chart];
@@ -539,6 +540,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                         for (size_t j = 0; j < tap_count; ++j) {
                             void* tap = taps.begin[j];
                             if (!tap) continue;
+                            if (!changed && !protect_chart_build("chart_pipeline_ext_notes")) continue;
                             chart_owned_notes_[logic_chart].push_back(tap);
                             if (is_maya_grp) note_maya_hidden_[tap] = true;
                             if (is_c3) note_arctap_scale_x_[tap] = c3_sx;
@@ -548,12 +550,10 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
                     has_maya_hidden_.store(!note_maya_hidden_.empty(), std::memory_order_release);
                     has_arctap_scale_x_.store(!note_arctap_scale_x_.empty(), std::memory_order_release);
                 }
-                if (changed && isolator_) isolator_->latch_chart_not_saved("chart_pipeline_ext_notes");
             }
             if (mut.enable_extended_arc_rules &&
                 sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-                chart_view.set_sky_input_flip(1);
-                if (isolator_) isolator_->latch_chart_not_saved("chart_pipeline_extended_arc_rules");
+                if (protect_chart_build("chart_pipeline_extended_arc_rules")) chart_view.set_sky_input_flip(1);
             }
         }
     }
@@ -561,8 +561,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
     if (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
         active_extended_chart_rules().extended_arc_rules) {
         if (chart_view.sky_input_flip() == 0) {
-            chart_view.set_sky_input_flip(1);
-            if (isolator_) isolator_->latch_chart_not_saved("chart_pipeline_extended_arc_rules");
+            if (protect_chart_build("chart_pipeline_extended_arc_rules")) chart_view.set_sky_input_flip(1);
         }
     }
 
@@ -586,8 +585,7 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
             }
             if (cs.enable_extended_arc_rules &&
                 sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-                chart_view.set_sky_input_flip(1);
-                if (isolator_) isolator_->latch_chart_not_saved("parser_ext_extended_arc_rules");
+                if (protect_chart_build("parser_ext_extended_arc_rules")) chart_view.set_sky_input_flip(1);
             }
         }
     }

@@ -62,22 +62,63 @@ namespace {
 // values belong to the service, even before installation and after teardown.
 core::CallbackRoute<AnomalyRuntimeState> active_route;
 
-AnomalyPolicy resolve_policy_locked(const AnomalyRuntimeState& st, std::string_view class_name) {
-    AnomalyPolicy fallback = AnomalyPolicy::Passthrough;
-    bool has_substr = false;
-    AnomalyPolicy substr_policy = AnomalyPolicy::Passthrough;
-
+const AnomalyRuntimeState::PolicyEntry* resolve_policy_locked(const AnomalyRuntimeState& st,
+                                                               std::string_view class_name) {
+    const AnomalyRuntimeState::PolicyEntry* fallback = nullptr;
+    const AnomalyRuntimeState::PolicyEntry* partial = nullptr;
     for (const auto& entry : st.policies) {
-        if (entry.pattern == class_name) return entry.policy; // Exact match wins
-        if (entry.pattern == "*") {
-            fallback = entry.policy;
-        } else if (!entry.pattern.empty() && class_name.find(entry.pattern) != std::string_view::npos) {
-            has_substr = true;
-            substr_policy = entry.policy;
+        if (entry.activation && !entry.activation->permits(ARK_CAP_ANOMALY_VISUAL)) continue;
+        if (entry.pattern == class_name) return &entry;
+        if (entry.pattern == "*") fallback = &entry;
+        else if (!entry.pattern.empty() && class_name.find(entry.pattern) != std::string_view::npos)
+            partial = &entry;
+    }
+    return partial ? partial : fallback;
+}
+
+struct AnomalyDecision {
+    AnomalyPolicy policy = AnomalyPolicy::Passthrough;
+    core::OwnerToken owner;
+    std::string name;
+    AnomalyCallback callback;
+
+    void capture_locked(const AnomalyRuntimeState& st, const std::string& class_name) {
+        if (auto* entry = resolve_policy_locked(st, class_name)) {
+            policy = entry->policy;
+            owner = entry->activation;
+            if (policy == AnomalyPolicy::CustomHook) {
+                name = class_name;
+                callback = st.custom_cb;
+            }
         }
     }
-    return has_substr ? substr_policy : fallback;
-}
+
+    bool suppress(AnomalyRuntimeState& st, size_t slot, void* modifier, void* scene,
+                  std::string_view reason, std::string_view custom_reason) const {
+        if (!scene || policy == AnomalyPolicy::Passthrough) return false;
+        auto* iso = st.isolator.load(std::memory_order_acquire);
+        if (!iso) return false;
+        uint64_t run = 0;
+        if (policy == AnomalyPolicy::CustomHook) {
+            // Observing a slot does not change score eligibility. A veto can reenter,
+            // switch scenes or retire the policy before the decision is committed.
+            auto before = iso->result_receipt();
+            if (!callback || callback(name, slot, modifier, 0.0f)) return false;
+            if (!before || before->ended || before->generated) return false;
+            run = before->run_id;
+            reason = custom_reason;
+            std::lock_guard lock(st.mutex);
+            auto* entry = resolve_policy_locked(st, name);
+            if (!entry || entry->activation != owner || entry->policy != policy) return false;
+        }
+        if (st.isolator.load(std::memory_order_acquire) != iso ||
+            st.sandbox_mode.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE ||
+            (owner && !owner->permits(ARK_CAP_ANOMALY_VISUAL)) || !iso->protect_write(scene, run, reason))
+            return false;
+        st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+};
 
 void refresh_active_policies_flag_locked(AnomalyRuntimeState& st) noexcept {
     const bool any_non_passthrough = std::any_of(
@@ -95,9 +136,7 @@ void hooked_anomaly_tick(void* modifier, void* game_scene) {
 
     void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTickFn orig = nullptr;
-    std::string cname;
-    AnomalyPolicy pol = AnomalyPolicy::Passthrough;
-    AnomalyCallback cb;
+    AnomalyDecision decision;
     const bool check_policy =
         st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
         st.has_active_policies.load(std::memory_order_acquire);
@@ -108,31 +147,11 @@ void hooked_anomaly_tick(void* modifier, void* game_scene) {
         if (it == st.vptr_map.end()) return;
         orig = core::load_chained_next_slot<AnomalyTickFn>(it->second.next_tick);
         if (!orig) orig = it->second.fallback_tick;
-        if (check_policy) {
-            pol = resolve_policy_locked(st, it->second.class_name);
-            if (pol == AnomalyPolicy::CustomHook) {
-                cname = it->second.class_name;
-                cb = st.custom_cb;
-            }
-        }
+        if (check_policy) decision.capture_locked(st, it->second.class_name);
     }
 
-    if (pol == AnomalyPolicy::Suppress) {
-        st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
-        if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
-            iso->latch_chart_not_saved("anomaly_suppressed");
-        }
-        return;
-    }
-    if (pol == AnomalyPolicy::CustomHook && cb) {
-        if (!cb(cname, st.tick_slot.load(std::memory_order_acquire), modifier, 0.0f)) {
-            st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
-            if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
-                iso->latch_chart_not_saved("anomaly_custom_suppressed");
-            }
-            return;
-        }
-    }
+    if (check_policy && decision.suppress(st, st.tick_slot.load(std::memory_order_acquire), modifier, game_scene,
+                                          "anomaly_suppressed", "anomaly_custom_suppressed")) return;
     if (orig) orig(modifier, game_scene);
 }
 
@@ -145,9 +164,7 @@ bool hooked_anomaly_trigger(void* modifier, void* game_scene, bool is_lost) {
 
     void** vptr = core::ShadowVTableManager::canonical_vtable(modifier);
     AnomalyTriggerFn orig = nullptr;
-    std::string cname;
-    AnomalyPolicy pol = AnomalyPolicy::Passthrough;
-    AnomalyCallback cb;
+    AnomalyDecision decision;
     const bool check_policy =
         st.sandbox_mode.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE &&
         st.has_active_policies.load(std::memory_order_acquire);
@@ -158,32 +175,12 @@ bool hooked_anomaly_trigger(void* modifier, void* game_scene, bool is_lost) {
         if (it == st.vptr_map.end()) return false;
         orig = core::load_chained_next_slot<AnomalyTriggerFn>(it->second.next_trigger);
         if (!orig) orig = it->second.fallback_trigger;
-        if (check_policy) {
-            pol = resolve_policy_locked(st, it->second.class_name);
-            if (pol == AnomalyPolicy::CustomHook) {
-                cname = it->second.class_name;
-                cb = st.custom_cb;
-            }
-        }
+        if (check_policy) decision.capture_locked(st, it->second.class_name);
     }
 
-    if (pol == AnomalyPolicy::Suppress) {
-        st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
-        if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
-            iso->latch_chart_not_saved("anomaly_trigger_suppressed");
-        }
-        // Return false so GameScene::finish proceeds normally to proceedToResults().
+    if (check_policy && decision.suppress(st, st.trigger_slot.load(std::memory_order_acquire), modifier, game_scene,
+                                          "anomaly_trigger_suppressed", "anomaly_trigger_custom_suppressed"))
         return false;
-    }
-    if (pol == AnomalyPolicy::CustomHook && cb) {
-        if (!cb(cname, st.trigger_slot.load(std::memory_order_acquire), modifier, 0.0f)) {
-            st.suppressed_calls.fetch_add(1, std::memory_order_relaxed);
-            if (auto* iso = st.isolator.load(std::memory_order_acquire)) {
-                iso->latch_chart_not_saved("anomaly_trigger_custom_suppressed");
-            }
-            return false;
-        }
-    }
     return orig ? orig(modifier, game_scene, is_lost) : false;
 }
 

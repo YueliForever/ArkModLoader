@@ -426,6 +426,7 @@ private:
     bindings::BindingsHolder bindings_{};
     std::vector<uint64_t> hook_handles_;
 
+    bool protect_chart_build(std::string_view reason) const;
     uintptr_t host_base_ = 0;
     uintptr_t aff_parse_addr_ = 0;
     uintptr_t ast_destroy_addr_ = 0;

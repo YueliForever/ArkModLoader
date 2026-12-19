@@ -21,6 +21,7 @@ struct SongLaunchCandidate {
     void* scene = nullptr;
     void* game_scene = nullptr;
     SongSelectService::RetryLauncherFn fallback;
+    core::OwnerToken owner;
     bool preview = false;
     const char* step = "validate";
 };
@@ -103,6 +104,8 @@ struct LaunchGuard {
 } // namespace
 
 bool SongSelectService::launch_still_current(const SongLaunchCandidate& c, std::string& error) const {
+    if (c.owner && (c.owner != core::current_owner() || !c.owner->permits(ARK_CAP_SONG_SELECT)))
+        return fail(error, "Launch permission revoked");
     if (!c.preview && !c.record.ticket.live()) return fail(error, "Launch no longer active");
     if (catalog_ && catalog_->catalog_revision() != c.record.catalog_revision) {
         return fail(error, "Catalog changed during launch");
@@ -228,6 +231,10 @@ bool SongSelectService::execute_launch(std::string_view song_id, int32_t difficu
     SongLaunchCandidate c;
     auto& record = c.record;
     auto& req = record.request;
+    if (!native) {
+        c.owner = core::current_owner();
+        if (c.owner && !c.owner->permits(ARK_CAP_SONG_SELECT)) return fail(error, "Launch permission denied");
+    }
     c.preview = native && !native->confirm_play;
     cancel_pending_launch(LaunchInterruption::Expired);
     {

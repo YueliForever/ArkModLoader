@@ -48,6 +48,8 @@ void GameplayContext::set_sandbox_mode(ArkSandboxMode mode) {
     // Publish revocation together with releasing the reservation under the stage lock.
     std::lock_guard lock(mutex_);
     if (leaving_offline) {
+        gates_owner_.reset();
+        preview_owner_.reset();
         if (pending_sandbox_) cancel_launch_options_locked(pending_sandbox_->token);
         preview_active_ = false;
         preview_latest_id_ = 0;
@@ -132,6 +134,12 @@ void GameplayContext::detach_game_scene(void* game_scene) {
             }
             scene_init_completed_ = false;
             original_no_fail_.reset();
+            no_fail_owner_.reset();
+            gates_owner_.reset();
+            pause_owner_.reset();
+            finish_owner_.reset();
+            preview_owner_.reset();
+            blank_owner_.reset();
             judgement_gates_.store(0, std::memory_order_release);
             arc_mesh_starts_.clear();
             gameplay_thread_ = {};
@@ -285,6 +293,11 @@ void GameplayContext::refresh_run_facts() {
     }
     if (!isolator_) return;
     if (!discovered.empty()) isolator_->begin_gameplay_session(discovered, scene);
+    if (!discovered.empty()) {
+        const auto run = run_snapshot();
+        if (run.entered()) isolator_->bind_result_run(scene, run.run_id, run.scene_generation,
+                                                       run.chart.difficulty, run.chart_revision);
+    }
     const bool ready = isolator_->result_isolation_ready(isolator_->runtime_status());
     const bool latched = isolator_->should_force_result_not_saved({}, scene);
     std::lock_guard lock(mutex_);
@@ -396,6 +409,50 @@ ArkNodeHandle GameplayContext::track_layer_handle() const {
     return cocos_->wrap_borrowed_node(track_layer, scene);
 }
 
+bool GameplayContext::protect_write(std::string_view reason, bool joint, bool replay) {
+    const auto owner = core::current_owner();
+    if (!isolator_ || sandbox_mode() != ARK_SANDBOX_OFFLINE ||
+        (owner && !owner->permits(ARK_CAP_TIMELINE_CONTROL)) ||
+        (!replay && isolator_->is_playfield_controlled())) return false;
+    const auto run = run_snapshot();
+    if (run.settled || run.phase == RunPhase::Exited || !active_scene()) return false;
+    if (joint && audio_ && audio_->song_busy(owner)) return false;
+    if (owner && !control_resources_.track(owner->mod_id,
+            [this](std::string_view) { release_controls(); }, 570)) return false;
+    if (joint && !replay && timing_) return timing_->reserve_control(reason, true);
+    return isolator_->protect_write(active_scene(), run.run_id, reason);
+}
+
+void GameplayContext::release_controls() {
+    const auto& owner = core::current_owner();
+    if (!owner || !on_scene_thread()) return;
+    {
+        std::lock_guard lock(mutex_);
+        if (pending_sandbox_ && pending_sandbox_->owner == owner) cancel_launch_options_locked(pending_sandbox_->token);
+    }
+    if (gauge_owner_ == owner) clear_gauge_override();
+    if (gates_owner_ == owner) {
+        judgement_gates_.store(0, std::memory_order_release);
+        gates_owner_.reset();
+    }
+    if (no_fail_owner_ == owner) {
+        const bindings::GameSceneView scene(active_scene(), bindings_.get());
+        if (original_no_fail_ && scene.no_fail().value_or(false))
+            scene.set_no_fail_flag(*original_no_fail_);
+        original_no_fail_.reset();
+        no_fail_owner_.reset();
+    }
+    if (preview_owner_ == owner) {
+        preview_active_ = false;
+        preview_latest_id_ = 0;
+        preview_owner_.reset();
+        if (timing_) timing_->set_previewing_notes(false);
+    }
+    if (blank_owner_ == owner) (void)set_blank_sandbox_mode(false);
+    if (pause_owner_ == owner) (void)set_time_frozen(false);
+    if (finish_owner_ == owner) (void)set_finish_suppressed(false);
+}
+
 bool GameplayContext::set_hp(float new_hp) {
     if (!on_scene_thread()) return false;
     if (isolator_ && isolator_->is_playfield_controlled()) return false;
@@ -414,12 +471,10 @@ bool GameplayContext::set_hp(float new_hp) {
     const auto gs = game.score_state();
     if (!gs) return false;
 
+    if (!std::isfinite(new_hp) || !protect_write("custom_hp")) return false;
     const float clamped = std::clamp(new_hp, 0.0f, 100.0f);
     gs.set_hp(clamped);
     invalidate_frame_sample();
-    if (isolator_) {
-        isolator_->mark_session_modified("custom_hp");
-    }
     return true;
 }
 
@@ -451,9 +506,7 @@ bool GameplayContext::end_game(bool track_lost) {
         return false;
     }
 
-    if (isolator_) {
-        isolator_->mark_session_modified(track_lost ? "custom_end_game_lost" : "custom_end_game_clear");
-    }
+    if (!protect_write(track_lost ? "custom_end_game_lost" : "custom_end_game_clear")) return false;
 
     invalidate_frame_sample();
     sv.finish_vcall(track_lost);
@@ -471,13 +524,17 @@ bool GameplayContext::set_no_fail(bool enabled) {
     const bindings::GameSceneView scene(active_scene(), bindings_.get());
     const auto native_flag = scene.no_fail();
     if (!native_flag || eligibility.scene_generation != scene_generation()) return false;
+    const auto owner = core::current_owner();
+    if (no_fail_owner_ && owner && no_fail_owner_ != owner) return false;
     if (enabled) {
+        if (!protect_write("no_fail")) return false;
+        no_fail_owner_ = owner;
         if (!original_no_fail_) original_no_fail_ = native_flag;
-        isolator_->mark_session_modified("no_fail");
         scene.set_no_fail_flag(true);
     } else if (original_no_fail_) {
-        scene.set_no_fail_flag(*original_no_fail_);
+        if (*native_flag) scene.set_no_fail_flag(*original_no_fail_);
         original_no_fail_.reset();
+        no_fail_owner_.reset();
     }
     return true;
 }
@@ -491,7 +548,7 @@ bool GameplayContext::quit_to_song_select() {
     if (sandbox_mode() != ARK_SANDBOX_OFFLINE || !is_gameplay_thread() || !isolator_) return false;
     const bindings::GameSceneView scene(active_scene(), bindings_.get());
     if (!scene || scene.is_finished() || !bindings_.get().verified_layout) return false;
-    isolator_->mark_session_modified("quit_to_song_select");
+    if (!protect_write("quit_to_song_select")) return false;
     return scene.try_quit_requested_vcall(false);
 }
 
@@ -509,7 +566,10 @@ bool GameplayContext::set_judgement_suppressed(bool judge, bool burst, bool hit_
         (burst ? static_cast<uint8_t>(JudgementGate::Burst) : 0) |
         (hit_sfx ? static_cast<uint8_t>(JudgementGate::HitSfx) : 0));
     if ((mask & supported_judgement_gates_) != mask) return false;
-    if (mask) isolator_->mark_session_modified("judgement_suppression");
+    const auto owner = core::current_owner();
+    if (gates_owner_ && owner && gates_owner_ != owner) return false;
+    if (mask && !protect_write("judgement_suppression")) return false;
+    gates_owner_ = mask ? owner : nullptr;
     judgement_gates_.store(mask, std::memory_order_release);
     return true;
 }
@@ -586,7 +646,11 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
         return it != facts.end() ? &*it : nullptr;
     };
     const auto* timeline_status = status(timing, "gameplay_timeline");
+    const auto owner = core::current_owner();
+    timeline_permitted &= !owner || owner->permits(ARK_CAP_TIMELINE_CONTROL);
     const bool busy = isolator_ && isolator_->is_playfield_controlled();
+    const bool joint_busy = (timing_ && timing_->control_busy(true)) ||
+                            (!timing_ && audio_ && audio_->song_busy(owner));
     snap.active = (scene != nullptr);
     snap.offline_sandbox = (sandbox_mode() == ARK_SANDBOX_OFFLINE);
     snap.timeline_ready = capabilities_
@@ -663,7 +727,7 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
     }
     static const Denial controlled{"playfield_controlled", "A scene controller owns this chart and timeline", true};
     const auto assess = [&](const ModuleCapabilityStatus* module, const CapabilityStatus* fact,
-                            bool local_binding, bool resources, const Denial& denial) {
+                            bool local_binding, bool resources, const Denial& denial, bool conflict) {
         GameplayAvailability op{};
         // A standalone context has no module registry. A configured publisher
         // without a revision (startup or shutdown) always fails closed.
@@ -671,7 +735,7 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
         op.ready = op.supported && resources && (!capabilities_ || (module && module->is_active() && fact->active));
         op.permitted = timeline_permitted;
         op.eligible = denial.code.empty();
-        op.busy = busy;
+        op.busy = busy || conflict;
         if (capabilities_ && !graph) op.reason = "unavailable";
         else if (!op.supported) op.reason = "unsupported";
         else if (!op.permitted) op.reason = "denied";
@@ -679,6 +743,9 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
             op.reason = fact && !fact->active && !fact->reason.empty() ? fact->reason : "not_ready";
             op.retryable = module && (module->stage == ModuleStage::WaitingForGl ||
                                       module->stage == ModuleStage::Deferred);
+        } else if (conflict && !busy) {
+            op.reason = "busy";
+            op.retryable = true;
         } else if (!op.eligible || op.busy) {
             const auto& cause = op.eligible ? controlled : denial;
             op.reason = cause.code;
@@ -689,11 +756,12 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
     const bool model_binding = b.gameplay.game_scene_game_model_offset != 0;
     const bool no_fail_binding = b.gameplay.game_scene_no_fail_offset != 0;
     snap.preview = assess(gameplay, status(gameplay, "gameplay_preview"), model_binding,
-                          audio_ != nullptr, seek_denial);
+                          audio_ && snap.isolation_ready, seek_denial, joint_busy);
     snap.practice = assess(timing, timeline_status, model_binding,
-                           audio_ && timing_ && (!capabilities_ || snap.isolation_ready), seek_denial);
+                           audio_ && timing_ && snap.isolation_ready, seek_denial, joint_busy);
     snap.no_fail = assess(gameplay, status(gameplay, "gameplay_no_fail"), no_fail_binding,
-                          no_fail_binding && isolator_, scene_denial);
+                          no_fail_binding && snap.isolation_ready, scene_denial,
+                          on_gameplay_thread && no_fail_owner_ && no_fail_owner_ != owner);
 
     // Legacy fields are caller-neutral. A controller takes precedence over
     // session restrictions, and practice registration can precede GameModel init.
@@ -813,7 +881,9 @@ bool GameplayContext::apply_native_partner_and_skill_locked(const ArkGameplayGau
 
     if (!has_saved_native_gauge_state_) {
         saved_native_skill_sealed_ = ud.is_skill_sealed();
-        saved_native_selected_char_ = cm ? cm.selected_character().raw() : nullptr;
+        gauge_user_ = ud.raw();
+        const auto selected = cm ? cm.selected_character() : decltype(cm.selected_character())(nullptr, b);
+        saved_native_partner_ = selected ? selected.character_id() : -1;
         has_saved_native_gauge_state_ = true;
     }
 
@@ -834,6 +904,8 @@ bool GameplayContext::apply_native_partner_and_skill_locked(const ArkGameplayGau
     } else if (ov.skill_active >= 0) {
         ud.set_skill_sealed(ov.skill_active == 0);
     }
+    if (cm && cm.selected_character()) written_native_partner_ = cm.selected_character().character_id();
+    written_native_skill_sealed_ = ud.is_skill_sealed();
     return partner_matched;
 }
 
@@ -842,16 +914,19 @@ void GameplayContext::restore_native_partner_and_skill_locked() noexcept {
     if (image_base_ != 0) {
         const auto& b = bindings_.get();
         if (const auto gm = bindings::GameManagerView::from_isolation_global(image_base_, b)) {
-            if (const auto ud = gm.user_data()) {
-                ud.set_skill_sealed(saved_native_skill_sealed_);
-                if (const auto cm = ud.character_manager(); cm && saved_native_selected_char_) {
-                    cm.set_selected_character(saved_native_selected_char_);
+            if (const auto ud = gm.user_data(); ud && ud.raw() == gauge_user_) {
+                if (ud.is_skill_sealed() == written_native_skill_sealed_)
+                    ud.set_skill_sealed(saved_native_skill_sealed_);
+                if (const auto cm = ud.character_manager(); cm && saved_native_partner_ >= 0 &&
+                    cm.selected_character() && cm.selected_character().character_id() == written_native_partner_) {
+                    if (auto original = cm.find_by_id(saved_native_partner_)) cm.set_selected_character(original.raw());
                 }
             }
         }
     }
     has_saved_native_gauge_state_ = false;
-    saved_native_selected_char_ = nullptr;
+    gauge_user_ = nullptr;
+    saved_native_partner_ = written_native_partner_ = -1;
     saved_native_skill_sealed_ = false;
 }
 
@@ -860,17 +935,23 @@ bool GameplayContext::set_next_launch_gauge_override(const ArkGameplayGaugeConte
     const bool has_any = override_ctx.partner_id >= 0 || override_ctx.skill_sealed >= 0 ||
                          override_ctx.skill_active >= 0 || override_ctx.scene_gauge_type >= 0 ||
                          override_ctx.effective_gauge_type >= 0;
-    if (!has_any) return false;
+    const auto owner = core::current_owner();
+    if (!has_any || !on_scene_thread() || !isolator_ ||
+        (owner && (!owner->permits(ARK_CAP_TIMELINE_CONTROL) ||
+         !control_resources_.track(owner->mod_id, [this](std::string_view) { release_controls(); }, 570)))) return false;
 
     std::lock_guard lock(mutex_);
+    if (gauge_owner_ && gauge_owner_ != owner) return false;
+    gauge_owner_ = owner;
     pending_gauge_override_ = override_ctx;
-    active_gauge_override_ = override_ctx;
-    (void)apply_native_partner_and_skill_locked(override_ctx);
+    // Staging never mutates a profile. Only the protected scene may consume this request.
     return true;
 }
 
 void GameplayContext::clear_gauge_override() {
     std::lock_guard lock(mutex_);
+    if (core::current_owner() && gauge_owner_ != core::current_owner()) return;
+    gauge_owner_.reset();
     pending_gauge_override_.reset();
     active_gauge_override_.reset();
     restore_native_partner_and_skill_locked();
@@ -879,8 +960,15 @@ void GameplayContext::clear_gauge_override() {
 void GameplayContext::on_before_game_scene_init(void* game_scene) {
     if (!game_scene || sandbox_mode() != ARK_SANDBOX_OFFLINE) return;
     std::lock_guard lock(mutex_);
-    if (!pending_gauge_override_ && !active_gauge_override_) return;
-    const ArkGameplayGaugeContext ov = pending_gauge_override_ ? *pending_gauge_override_ : *active_gauge_override_;
+    if (!pending_gauge_override_) return;
+    if (isolator_) isolator_->begin_gameplay_session_for_scene(game_scene);
+    if ((gauge_owner_ && !gauge_owner_->permits(ARK_CAP_TIMELINE_CONTROL)) ||
+        !isolator_ || !isolator_->protect_build("gauge_override")) {
+        pending_gauge_override_.reset();
+        gauge_owner_.reset();
+        return;
+    }
+    const ArkGameplayGaugeContext ov = *pending_gauge_override_;
     pending_gauge_override_.reset();
     active_gauge_override_ = ov;
 
@@ -907,6 +995,12 @@ void GameplayContext::mark_game_scene_initialized(void* game_scene) {
     if (reapply_no_fail && get_eligibility().no_fail.allows() && active_scene() == game_scene) {
         bindings::GameSceneView(game_scene, bindings_.get()).set_no_fail_flag(true);
     }
+}
+
+void GameplayContext::on_game_scene_init_failed(void* game_scene) {
+    if (!game_scene) return;
+    if (isolator_) isolator_->end_gameplay_session(game_scene);
+    clear_gauge_override();
 }
 
 void GameplayContext::on_after_game_scene_init(void* game_scene) {

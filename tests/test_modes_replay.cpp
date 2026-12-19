@@ -39,6 +39,8 @@
 #include "ui_service/cocos_bridge.hpp"
 #include "storage_service/settings_registry.hpp"
 
+#include "support/result_isolation.hpp"
+
 namespace ark::tests {
 
 namespace fs = std::filesystem;
@@ -1101,9 +1103,10 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
         } mock_gp;
         mock_gp.hold_ptr = fake_hold.data();
 
-        AdvancedInputService local_input(&mock_gp, nullptr, nullptr);
+        ProtectedRunIsolation isolation;
+        AdvancedInputService local_input(&mock_gp, &isolation, nullptr);
         local_input.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-        // Enable Autoplay at the same time — replay playback MUST take exclusive precedence!
+        // The existing driver must release input before another instance can take over.
         ARK_CHECK(local_input.set_autoplay("ark.modes", true, 0));
 
         w_f32(fake_pos.data(), gl.note_pos_lane_offset, 2.0f);
@@ -1132,7 +1135,10 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
         ArkReplayJudgeEvent evs[2]{};
         evs[0].time_ms = 1060; evs[0].note_time_ms = 1000; evs[0].judge_type = 0; evs[0].note_kind = 2; evs[0].lane = 2;
         evs[1].time_ms = 1320; evs[1].note_time_ms = 1000; evs[1].judge_type = 3; evs[1].note_kind = 2; evs[1].lane = 2;
+        ARK_CHECK(!local_input.start_replay_playback("ark.replay", evs, 2, 0));
+        ARK_CHECK(local_input.set_autoplay("ark.modes", false, 0));
         ARK_CHECK(local_input.start_replay_playback("ark.replay", evs, 2, 0));
+        ARK_CHECK(!local_input.set_autoplay("ark.modes", true, 0));
         ARK_CHECK(local_input.should_suppress_player_gameplay_input());
 
         // At t=1050ms (tick 0 = Pure): Hold MUST be held!
@@ -1141,7 +1147,7 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
         ARK_CHECK(fake_hold[gl.logic_long_note_held_flag0_offset] == 1);
         ARK_CHECK(fake_hold[gl.logic_hold_touched_flag_offset] == 1);
 
-        // Mark tick 0 judged -> advance to t=1300ms (tick 1 = Lost): Hold MUST be RELEASED (even though Autoplay is on!)
+        // Mark tick 0 judged -> advance to t=1300ms (tick 1 = Lost): Hold MUST be RELEASED
         w_u8(jp_buf.data() + 0 * stride, gl.logic_long_note_judge_pt_judged_offset, 1);
         tl_view.set_override_ms(1300);
         local_input.on_continuous_update(fake_gm.data());

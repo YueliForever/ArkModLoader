@@ -218,21 +218,25 @@ void AdvancedInputService::init_exported_api_table() {
     const auto input_pipeline_register_dynamic_area = [](const char* mod, void* note,
                                              ArkDynamicAreaEvalFn eval, void* ud) -> uint64_t {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return uint64_t{0};
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return (svc && mod) ? svc->register_native_dynamic_area(mod, note, eval, ud) : 0;
     };
     const auto input_pipeline_set_arctap_horizontal_span = [](const char* mod, void* note, float cx, float hw) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->set_arctap_horizontal_span(mod, note, cx, hw);
     };
     const auto input_pipeline_set_autoplay = [](const char* mod, bool enabled, int32_t delta) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->set_autoplay(mod, enabled, delta);
     };
     const auto input_pipeline_set_timing_window_override = [](const char* mod, const ArkTimingWindowOverride* win) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && win && svc->set_timing_window_override(mod, *win);
     };
@@ -242,10 +246,14 @@ void AdvancedInputService::init_exported_api_table() {
         return svc && mod && svc->clear_timing_window_override(mod);
     };
     const auto input_pipeline_settle_note_judge = [](void* gm, void* note, int32_t jt, int32_t el, int32_t t) -> bool {
+        const auto& owner = core::current_owner();
+        if (!owner || !owner->permits(ARK_CAP_CUSTOM_CHART)) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && svc->settle_note_judge(gm, note, jt, el, t);
     };
     const auto input_pipeline_settle_note_miss = [](void* gm, void* note) -> bool {
+        const auto& owner = core::current_owner();
+        if (!owner || !owner->permits(ARK_CAP_CUSTOM_CHART)) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && svc->settle_note_miss(gm, note);
     };
@@ -262,6 +270,7 @@ void AdvancedInputService::init_exported_api_table() {
     };
     const auto input_pipeline_set_game_input_blocked = [](const char* mod, bool blocked, bool allow_ui_overlays) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         if (!svc || !mod || !mod[0]) return false;
         GameInputBlockOptions opts{};
@@ -271,6 +280,7 @@ void AdvancedInputService::init_exported_api_table() {
     const auto input_pipeline_start_replay_playback = [](const char* mod, const ArkReplayJudgeEvent* events,
                                                          size_t count, int32_t start_ms) -> bool {
         core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
+        if (!executor.entered() || !core::current_owner()) return false;
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->start_replay_playback(mod, events, count, start_ms);
     };
@@ -431,6 +441,11 @@ void AdvancedInputService::uninstall() {
 void AdvancedInputService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     std::lock_guard lock(mutex_);
     sandbox_mode_ = mode;
+    if (mode != ARK_SANDBOX_OFFLINE) {
+        if (replay_playback_active_) stop_replay_locked();
+        autoplay_mods_.clear();
+        timing_overrides_.clear();
+    }
     if (isolator_) isolator_->set_playfield_controlled(mode == ARK_SANDBOX_OFFLINE && replay_playback_active_);
     refresh_gameplay_input_suppression_locked();
 }
@@ -498,6 +513,15 @@ uint64_t AdvancedInputService::register_native_gesture_rule(std::string_view mod
     return h;
 }
 
+bool AdvancedInputService::protect_input(std::string_view reason) const {
+    const auto& owner = core::current_owner();
+    if (owner && !owner->permits(ARK_CAP_CUSTOM_CHART)) return false;
+    if (gameplay_ && gameplay_->is_active())
+        return isolator_ && isolator_->protect_write(nullptr, gameplay_->run_snapshot().run_id, reason);
+    if (isolator_) isolator_->latch_chart_not_saved(reason);
+    return true;
+}
+
 uint64_t AdvancedInputService::register_native_dynamic_area(std::string_view mod_id,
                                                             void* logic_note,
                                                             ArkDynamicAreaEvalFn evaluator,
@@ -506,7 +530,7 @@ uint64_t AdvancedInputService::register_native_dynamic_area(std::string_view mod
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
+    if (!protect_input("input_pipeline_dynamic_area")) return 0;
     const uint64_t h = next_handle_++;
     dynamic_areas_.push_back({h, std::string(mod_id), logic_note, evaluator, user_data, {}, {}});
     has_dynamic_areas_.store(true, std::memory_order_release);
@@ -554,7 +578,7 @@ uint64_t AdvancedInputService::register_lua_dynamic_area(std::string_view mod_id
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
+    if (!protect_input("input_pipeline_dynamic_area")) return 0;
     const uint64_t h = next_handle_++;
     dynamic_areas_.push_back({h, std::string(mod_id), logic_note, nullptr, nullptr,
                               std::move(evaluator), std::move(resolve_note)});
@@ -582,7 +606,7 @@ bool AdvancedInputService::set_arctap_horizontal_span(std::string_view mod_id,
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
     if (const auto it = arctap_spans_.find(logic_arctap);
         it != arctap_spans_.end() && !core::same_owner(it->second.owner)) return false;
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_arctap_span");
+    if (!protect_input("input_pipeline_arctap_span")) return false;
     arctap_spans_[logic_arctap] = ArcTapSpanEntry{std::string(mod_id), center_x, half_width_px};
     has_arctap_spans_.store(true, std::memory_order_release);
     return true;
@@ -667,9 +691,14 @@ bool AdvancedInputService::set_autoplay(std::string_view mod_id, bool enabled, i
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (enabled) {
-        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
-        autoplay_mods_[core::resource_key(mod_id)] = std::clamp(target_delta_ms, -100, 100);
-        if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_autoplay");
+        const auto& owner = core::current_owner();
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || replay_playback_active_ ||
+            (owner && !owner->permits(ARK_CAP_CUSTOM_CHART)) ||
+            (!autoplay_mods_.empty() && !autoplay_mods_.contains(core::resource_key(mod_id)))) return false;
+        if (gameplay_ && gameplay_->is_active() && (!isolator_ ||
+            !isolator_->protect_write(nullptr, gameplay_->run_snapshot().run_id, "input_pipeline_autoplay"))) return false;
+        autoplay_mods_[core::resource_key(mod_id)] = {owner, std::clamp(target_delta_ms, -100, 100)};
+        autoplay_session_latched_ = false;
     } else {
         autoplay_mods_.erase(core::resource_key(mod_id));
     }
@@ -696,10 +725,15 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
     if (mod_id.empty() || (count > 0 && !events) || count > 200000u) return false;
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
-    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || replay_playback_active_) return false;
+    const auto& owner = core::current_owner();
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || replay_playback_active_ || !autoplay_mods_.empty() ||
+        (owner && (!owner->permits(ARK_CAP_TIMELINE_CONTROL) || owner->mod_id != mod_id))) return false;
+    const bool live = gameplay_ && gameplay_->is_active();
+    if (live && (gameplay_->get_eligibility().preview.busy || !isolator_ ||
+        !isolator_->protect_write(nullptr, gameplay_->run_snapshot().run_id, "input_pipeline_controller"))) return false;
     if (isolator_) {
+        if (!live) isolator_->latch_chart_not_saved("input_pipeline_controller");
         isolator_->set_playfield_participants({{std::string(mod_id), core::current_owner()}});
-        isolator_->latch_chart_not_saved("input_pipeline_controller");
     }
 
     replay_point_events_.clear();
@@ -728,7 +762,8 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
 
     replay_playback_active_ = true;
     if (isolator_) isolator_->set_playfield_controlled(true);
-    replay_session_latched_ = true;
+    replay_session_latched_ = live;
+    replay_owner_ = owner;
     replay_owner_mod_ = core::resource_key(mod_id);
     replay_start_ms_ = start_ms;
     resync_replay_cursors_locked(start_ms);
@@ -804,6 +839,7 @@ void AdvancedInputService::stop_replay_locked() {
     have_replay_clock_ = false;
     last_replay_clock_ms_ = 0;
     replay_start_ms_ = 0;
+    replay_owner_.reset();
     replay_owner_mod_.clear();
     replay_point_events_.clear();
     replay_point_consumed_.clear();
@@ -827,8 +863,9 @@ bool AdvancedInputService::set_timing_window_override(std::string_view mod_id,
     std::lock_guard lock(mutex_);
     if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    if (!timing_overrides_.empty() && !timing_overrides_.contains(core::resource_key(mod_id))) return false;
+    if (!protect_input("input_pipeline_timing_windows")) return false;
     timing_overrides_[core::resource_key(mod_id)] = {std::string(mod_id), core::current_owner(), win};
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_timing_windows");
     return true;
 }
 
@@ -842,7 +879,7 @@ bool AdvancedInputService::clear_timing_window_override(std::string_view mod_id)
 std::optional<ArkTimingWindowOverride> AdvancedInputService::active_timing_window_override() const {
     std::lock_guard lock(mutex_);
     for (const auto& [_, timing] : timing_overrides_) {
-        if (timing.owner && !timing.owner->active()) continue;
+        if (timing.owner && !timing.owner->permits(ARK_CAP_CUSTOM_CHART)) continue;
         if (replay_playback_active_) {
             core::OwnerScope scope(timing.owner);
             if (!isolator_ || !isolator_->allows_playfield_mutation(timing.mod_id)) continue;
@@ -882,7 +919,7 @@ bool AdvancedInputService::settle_note_judge_internal(void* game_model,
         ? is_note_unjudged_unhidden(logic_note, b)
         : is_note_live_and_unjudged(logic_note, b);
     if (is_input_bypassed(game_model) || !eligible) return false;
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_judge");
+    if (!protect_input("input_pipeline_settle_judge")) return false;
 
     const bindings::GameModelView gm(game_model, b);
     void* score_state = gm.score_state().raw();
@@ -931,7 +968,7 @@ bool AdvancedInputService::settle_note_miss_internal(void* game_model,
         ? is_note_unjudged_unhidden(logic_note, b)
         : is_note_live_and_unjudged(logic_note, b);
     if (is_input_bypassed(game_model) || !eligible) return false;
-    if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_settle_miss");
+    if (!protect_input("input_pipeline_settle_miss")) return false;
 
     const bindings::GameModelView gm(game_model, b);
     void* score_state = gm.score_state().raw();
@@ -967,9 +1004,7 @@ void AdvancedInputService::reset_session_state() {
     last_autoplay_clock_ms_ = 0;
     autoplay_session_latched_ = false;
     replay_session_latched_ = false;
-    if (replay_playback_active_) {
-        resync_replay_cursors_locked(replay_start_ms_);
-    }
+    if (replay_playback_active_) stop_replay_locked();
     last_fingers_.clear();
     for (auto& g : gesture_rules_) g.state.reset();
     dynamic_areas_.clear();
@@ -1361,21 +1396,27 @@ void AdvancedInputService::tick_autoplay(void* game_model, int32_t now_ms) {
         std::lock_guard lock(mutex_);
         if (sandbox_mode_ == ARK_SANDBOX_OFFLINE && !autoplay_mods_.empty()) {
             active = true;
-            target_delta = autoplay_mods_.begin()->second;
+            const auto& config = autoplay_mods_.begin()->second;
+            if (config.owner && !config.owner->permits(ARK_CAP_CUSTOM_CHART)) {
+                autoplay_mods_.clear();
+                return;
+            }
+            target_delta = config.delta_ms;
             if (have_autoplay_clock_ && now_ms >= last_autoplay_clock_ms_) {
                 tick_dt_ms = std::clamp(now_ms - last_autoplay_clock_ms_, 8, 120);
             }
             last_autoplay_clock_ms_ = now_ms;
             have_autoplay_clock_ = true;
-            if (!autoplay_session_latched_) {
-                autoplay_session_latched_ = true;
-                need_latch = true;
-            }
+            need_latch = !autoplay_session_latched_;
         }
     }
     if (!active || !game_model || is_input_bypassed(game_model)) return;
-    if (need_latch && isolator_) {
-        isolator_->latch_chart_not_saved("input_pipeline_autoplay");
+    if (need_latch) {
+        if (!isolator_ || !isolator_->protect_write(nullptr, gameplay_ ? gameplay_->run_snapshot().run_id : 0,
+                                                   "input_pipeline_autoplay")) return;
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || autoplay_mods_.empty()) return;
+        autoplay_session_latched_ = true;
     }
 
     // now_ms advance already reflects playback rate; widen tolerance dynamically on high rates or frame drops.
@@ -1504,6 +1545,10 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
     std::vector<ArkReplayJudgeEvent> long_events;
     {
         std::lock_guard lock(mutex_);
+        if (replay_owner_ && !replay_owner_->permits(ARK_CAP_TIMELINE_CONTROL)) {
+            stop_replay_locked();
+            return;
+        }
         if (sandbox_mode_ == ARK_SANDBOX_OFFLINE && replay_playback_active_) {
             active = true;
             if (have_replay_clock_) {
@@ -1515,18 +1560,19 @@ void AdvancedInputService::tick_replay_playback(void* game_model, int32_t now_ms
             }
             last_replay_clock_ms_ = now_ms;
             have_replay_clock_ = true;
-            if (!replay_session_latched_) {
-                replay_session_latched_ = true;
-                need_latch = true;
-            }
+            need_latch = !replay_session_latched_;
             point_events = replay_point_events_;
             point_consumed = replay_point_consumed_;
             long_events = replay_long_events_;
         }
     }
     if (!active || !game_model || is_input_bypassed(game_model) || !gameplay_) return;
-    if (need_latch && isolator_) {
-        isolator_->latch_chart_not_saved("input_pipeline_controller");
+    if (need_latch) {
+        if (!isolator_ || !isolator_->protect_write(nullptr, gameplay_ ? gameplay_->run_snapshot().run_id : 0,
+                                                   "input_pipeline_controller")) return;
+        std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || !replay_playback_active_) return;
+        replay_session_latched_ = true;
     }
 
     const int32_t tail_grace_ms = std::max<int32_t>(24, compute_autoplay_window_ms(tick_dt_ms, 1.0f));

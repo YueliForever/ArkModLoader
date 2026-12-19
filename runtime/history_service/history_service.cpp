@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "ark/core/fs_utf8.hpp"
+#include "ark/core/activation.hpp"
 #include "data/atomic_document_store.hpp"
 
 namespace ark::runtime {
@@ -203,15 +204,16 @@ bool HistoryService::merge_best_records_batch(const std::vector<HistoryBestRecor
         }
     }
     if (out_merged) *out_merged = changed.size();
+    bool saved = true;
     if (!changed.empty()) {
-        if (!storage_path_.empty()) (void)save();
+        if (!storage_path_.empty()) saved = save();
         if (cb) {
             for (const auto& item : changed) {
                 cb(&item, {}, 0);
             }
         }
     }
-    return true;
+    return saved;
 }
 
 CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t gauge_type) {
@@ -225,11 +227,27 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
         run.timestamp = current_epoch_seconds();
     }
 
+    // Direct SDK records are not an alternate settlement path. Keep their
+    // existing return shape, but never mint a second best during a native run.
+    if (!run.run_id) {
+        std::function<bool()> guard;
+        {
+            std::lock_guard lock(mutex_);
+            guard = result_guard_;
+        }
+        if (guard && guard()) run.skip_best_update = true;
+    }
+    run.best_commit = BestCommit::None;
     std::optional<HistoryBestRecord> updated_best;
     ChangeCallback cb;
     {
         std::lock_guard lock(mutex_);
         cb = change_cb_;
+        if (run.profile_scope && run.profile_scope != scope_) {
+            run.best_commit = BestCommit::ProfileChanged;
+            return run;
+        }
+        run.profile_scope = scope_;
         if (!run.song_id.empty() && !run.skip_best_update) {
             const std::string key = make_key(run.song_id, run.difficulty);
             auto& best = bests_[key];
@@ -266,8 +284,20 @@ CompletedRunRecord HistoryService::record_run(CompletedRunRecord run, int32_t ga
         }
     }
 
-    if (!storage_path_.empty() && updated_best.has_value()) {
-        (void)save();
+    if (updated_best) {
+        run.best_commit = storage_path_.empty() ? BestCommit::MemoryOnly :
+            save_profile(run.profile_scope) ? BestCommit::Saved : BestCommit::Failed;
+    }
+    if (updated_best) {
+        std::lock_guard lock(mutex_);
+        if (scope_ != run.profile_scope) return run;
+        if (last_run_ && last_run_->run_id == run.run_id && last_run_->song_id == run.song_id &&
+            last_run_->difficulty == run.difficulty && last_run_->score == run.score) {
+            last_run_->best_commit = run.best_commit;
+            if (!recent_.empty()) recent_.back().best_commit = run.best_commit;
+        }
+        const auto it = bests_.find(make_key(run.song_id, run.difficulty));
+        if (it == bests_.end() || it->second.play_count != updated_best->play_count) cb = {};
     }
     if (cb && updated_best.has_value()) {
         cb(&*updated_best, {}, 0);
@@ -316,20 +346,17 @@ std::optional<CompletedRunRecord> HistoryService::last_completed_run() const {
 }
 
 bool HistoryService::clear_chart_record(std::string_view song_id, int32_t difficulty) {
-    bool erased = false;
     ChangeCallback cb;
+    uint64_t scope;
     {
         std::lock_guard lock(mutex_);
+        if (!bests_.erase(make_key(song_id, difficulty))) return false;
+        scope = scope_;
         cb = change_cb_;
-        erased = bests_.erase(make_key(song_id, difficulty)) > 0;
     }
-    if (erased && !storage_path_.empty()) {
-        (void)save();
-    }
-    if (erased && cb) {
-        cb(nullptr, song_id, difficulty);
-    }
-    return erased;
+    const bool saved = storage_path_.empty() || save_profile(scope);
+    if (cb && scope == profile_scope()) cb(nullptr, song_id, difficulty);
+    return saved;
 }
 
 OfflineProfileSummary HistoryService::profile() const {
@@ -388,8 +415,20 @@ PartnerSelection HistoryService::partner_selection() const {
     return partner_;
 }
 
-bool HistoryService::save() const {
+bool HistoryService::save() const { return save_profile(profile_scope()); }
+
+bool HistoryService::save_profile(uint64_t expected) const {
     if (storage_path_.empty()) return false;
+    // Serialize snapshots through replacement. The state mutex never spans I/O.
+    std::lock_guard file(file_mutex_);
+    if (scope_ != expected) return false;
+    const auto path = core::path_from_utf8(storage_path_);
+    const auto existing = data::load_versioned_document(path, "offline_history", 1);
+    if (existing.status == data::DocumentLoadStatus::LegacyFormat) {
+        if (!existing.legacy_bytes.starts_with("ARK_OFFLINE_HISTORY_V1") ||
+            !data::prepare_document_update(path, "offline_history", 1)) return false;
+    } else if (existing.status != data::DocumentLoadStatus::NotFound &&
+               (!existing.ok() || !existing.payload.is_obj())) return false;
     core::json::JsonObject root;
     {
         std::lock_guard lock(mutex_);
@@ -431,12 +470,16 @@ bool HistoryService::save() const {
 }
 
 bool HistoryService::load() {
+    std::lock_guard file(file_mutex_);
     if (storage_path_.empty()) return false;
     const auto doc = data::load_versioned_document(
         core::path_from_utf8(storage_path_), "offline_history", /*current_schema_version=*/1);
     if (doc.ok() && doc.payload.is_obj()) {
         std::lock_guard lock(mutex_);
         bests_.clear();
+        recent_.clear();
+        last_run_.reset();
+        scope_.store(next_scope_.fetch_add(1));
         if (const auto* p = doc.payload.find("profile"); p && p->is_obj()) {
             if (const auto* dn = p->find("display_name"); dn && dn->is_str() && !dn->as_str().empty()) {
                 display_name_ = dn->as_str();
@@ -481,6 +524,9 @@ bool HistoryService::load() {
 
     std::lock_guard lock(mutex_);
     bests_.clear();
+    recent_.clear();
+    last_run_.reset();
+    scope_.store(next_scope_.fetch_add(1));
     while (std::getline(ifs, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;

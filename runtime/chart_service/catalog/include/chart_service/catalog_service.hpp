@@ -50,6 +50,7 @@ struct CustomUnlockState {
  * tooling (Example 7), and manages sandbox-only custom unlock rules.
  */
 class CatalogService : public ICatalogPort {
+    std::function<bool()> result_guard_;
     core::ResourceDomain ownership_;
     bool track_owner(std::string_view owner) {
         return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 400);
@@ -66,6 +67,7 @@ public:
     void set_asset_reader(AssetReaderFn reader);
     void set_original_asset_reader(AssetReaderFn reader);
     void set_sandbox_mode(ArkSandboxMode mode) noexcept;
+    void set_result_guard(std::function<bool()> guard) { result_guard_ = std::move(guard); }
 
     /* Reloads and indexes packs & songs from asset reader + CustomChartService entries. */
     bool reload() override;
@@ -121,7 +123,8 @@ public:
     bool remove_unlock_rule(std::string_view owner, std::string_view rule_id);
     bool set_rule_unlocked(std::string_view rule_id, bool unlocked, std::string_view owner = {});
     bool record_play_progress(std::string_view played_song_id, int32_t score, bool cleared,
-                              int32_t difficulty = -1, std::string_view owner = {}) override;
+                              int32_t difficulty = -1, std::string_view owner = {},
+                                          ProgressCommit* commit = nullptr) override;
     [[nodiscard]] bool evaluate_chart_unlocked(std::string_view song_id, int32_t difficulty,
                                                std::string* out_hint = nullptr) const override;
     [[nodiscard]] std::vector<CustomUnlockState> list_unlock_rules() const;

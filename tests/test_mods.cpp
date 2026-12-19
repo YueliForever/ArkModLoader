@@ -1,3 +1,4 @@
+#include "support/result_isolation.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_files.hpp"
 #include "ark/core/json.hpp"
@@ -114,7 +115,11 @@ void test_anomaly_hook_service_live_vtable() {
     RttiResolver resolver(img);
     WritableVTableHookBackend hooks;
     ark::core::NativeHookRegistry hook_reg(&img, &hooks);
+    ProtectedRunIsolation isolation;
+    isolation.begin_gameplay_session("test", fake_game_scene.data());
+    isolation.bind_result_run(fake_game_scene.data(), 71, 1, 2, 1);
     AnomalyHookService svc(resolver, hook_reg);
+    svc.set_isolator(&isolation);
 
     ARK_CHECK(svc.install_class_vtable("SpecialSceneGrievousLadyTrigger", gl_vt,
                                        GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_STANDARD));
@@ -161,11 +166,17 @@ void test_anomaly_hook_service_live_vtable() {
         ARK_CHECK(!competitor.install_class_vtable("SpecialSceneGrievousLadyTrigger", gl_vt,
             GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_OFFLINE));
     }
+    isolation.available = false;
     call_gl_tick(&gl_mod, fake_game_scene.data());
+    ARK_CHECK(call_gl_trig(&gl_mod, fake_game_scene.data(), false));
+    ARK_CHECK(g_gl_ticks == 2 && g_gl_trigs == 1 && !isolation.is_session_modified());
+    isolation.available = true;
+    call_gl_tick(&gl_mod, fake_game_scene.data());
+    ARK_CHECK(isolation.is_session_modified());
     ARK_CHECK(call_gl_trig(&gl_mod, fake_game_scene.data(), false) == false);
     call_tf_tick(&tf_mod, fake_game_scene.data());
-    ARK_CHECK(g_gl_ticks == 1);
-    ARK_CHECK(g_gl_trigs == 0);
+    ARK_CHECK(g_gl_ticks == 2);
+    ARK_CHECK(g_gl_trigs == 1);
     ARK_CHECK(g_testify_ticks == 1);
 
     // 3. CustomHook policy delegates selectively to callback
@@ -176,6 +187,30 @@ void test_anomaly_hook_service_live_vtable() {
     call_tf_tick(&tf_mod, fake_game_scene.data());
     ARK_CHECK(g_testify_ticks == 1); // Suppressed by custom callback
 
+    // A veto returned by a retired instance cannot suppress the next scene.
+    isolation.end_gameplay_session(fake_game_scene.data());
+    isolation.begin_gameplay_session("retry", fake_game_scene.data());
+    isolation.bind_result_run(fake_game_scene.data(), 72, 2, 2, 1);
+    ModManifest mod;
+    mod.id = "test.anomaly";
+    mod.capabilities = ARK_CAP_ANOMALY_VISUAL;
+    auto policy = issue_owner(mod, Backend::Lua);
+    {
+        OwnerScope scope(policy);
+        svc.set_policy("SpecialSceneTestifyChallenge", AnomalyPolicy::CustomHook, mod.id);
+    }
+    int vetoes = 0;
+    svc.set_custom_callback([&](std::string_view, size_t, void*, float) {
+        ++vetoes;
+        policy->revoke();
+        return false;
+    });
+    call_tf_tick(&tf_mod, fake_game_scene.data());
+    ARK_CHECK(vetoes == 1 && g_testify_ticks == 2 && !isolation.is_session_modified());
+    svc.set_custom_callback([](std::string_view, size_t, void*, float) { return true; });
+    call_tf_tick(&tf_mod, fake_game_scene.data());
+    ARK_CHECK(g_testify_ticks == 3 && !isolation.is_session_modified());
+
     svc.uninstall();
     ARK_CHECK(gl_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot] == reinterpret_cast<void*>(&mock_gl_tick));
     ARK_CHECK(deino_vt[GameplaySeams::kSpecialSceneAnomalyTriggerSlot] == reinterpret_cast<void*>(&mock_gl_trig));
@@ -184,7 +219,7 @@ void test_anomaly_hook_service_live_vtable() {
     ARK_CHECK(next.install_class_vtable("SpecialSceneGrievousLadyTrigger", gl_vt,
         GameplaySeams::kSpecialSceneModifierBaseSlots, ARK_SANDBOX_OFFLINE));
     reinterpret_cast<TickFn>(gl_vt[GameplaySeams::kSpecialSceneAnomalyTickSlot])(&gl_mod, fake_game_scene.data());
-    ARK_CHECK(g_gl_ticks == 2); // New owner starts without the previous Suppress policy.
+    ARK_CHECK(g_gl_ticks == 3); // New owner starts without the previous Suppress policy.
 }
 
 // -----------------------------------------------------------------------------
@@ -477,7 +512,7 @@ void test_lua54_special_challenge_mod_end_to_end() {
     TweenEngine fx(bridge);
     VirtualFileSystem vfs(nullptr);
     CustomChartService charts(vfs, (tmp_dir / "cache").generic_string());
-    OnlineSyncIsolator iso;
+    ProtectedRunIsolation iso;
     ModStorageService storage((tmp_dir / "mod_data").generic_string());
     GameplayContext gameplay(&bridge, &iso);
     gameplay.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
@@ -499,6 +534,7 @@ void test_lua54_special_challenge_mod_end_to_end() {
 
     ark::tests::TestLuaHost lua(std::move(sb));
     std::string err;
+    lua.set_mod_capabilities("demo.special_challenge_resonance", ARK_CAP_TIMELINE_CONTROL | ARK_CAP_CUSTOM_CHART);
     const bool loaded =
         lua.execute_file("demo.special_challenge_resonance", 120,
                          "tests/fixtures/mods/special_challenge_mod/main.lua", &err) ||

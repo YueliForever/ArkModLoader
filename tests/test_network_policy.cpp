@@ -161,8 +161,9 @@ void test_community_net_transport_and_isolator() {
         ARK_CHECK(net.set_network_mode(ARK_NET_MODE_COMMUNITY, err));
         ARK_CHECK(iso.network_mode() == ARK_NET_MODE_COMMUNITY && iso.runtime_status().community_mode_active);
         iso.begin_gameplay_session("custom_song_1");
-        // Clean custom song allowed on community server!
-        ARK_CHECK(!iso.should_force_result_not_saved("custom_song_1"));
+        // An allowed community destination does not grant a native SQLite write.
+        ARK_CHECK(iso.should_force_result_not_saved("custom_song_1"));
+        ARK_CHECK(iso.block_native_write("custom_song_1"));
         ARK_CHECK(!iso.should_block_online_submit("custom_song_1", 0));
         ARK_CHECK(!iso.should_block_http_score_upload(
             "https://community.example.org/api/score/song", "custom_song_1"));

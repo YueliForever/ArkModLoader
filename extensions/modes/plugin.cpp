@@ -177,7 +177,7 @@ constexpr ArkModMetadata kMetadata{
     "ark.modes",
     "Ark Custom Courses & Composable Modifiers Extension",
     "1.0.0",
-    ARK_CAP_HUD_OVERLAY | ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT,
+    ARK_CAP_HUD_OVERLAY | ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL,
     0,
 };
 

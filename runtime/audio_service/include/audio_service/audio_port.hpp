@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -62,6 +63,10 @@ public:
     virtual void clear_gameplay_hit_sfx_history() {}
 
     /* Exclusive mod BGM takeover & native BGM suppression (prevents native menu/songselect/sandbox BGM leaks) */
+    // This reservation shares the BGM writer but never stops/suppresses music.
+    [[nodiscard]] virtual bool song_busy(const core::OwnerToken&) const { return false; }
+    virtual bool reserve_song(const core::OwnerToken&) { return false; }
+    virtual void release_song(const core::OwnerToken&) {}
     virtual bool acquire_bgm_control(std::string_view /*owner_mod_id*/) { return false; }
     virtual bool release_bgm_control(std::string_view /*owner_mod_id*/) { return false; }
     virtual void release_all_bgm_control() {}

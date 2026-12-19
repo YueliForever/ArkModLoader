@@ -447,8 +447,13 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
         if (!still_current()) return false;
     }
 
+    const auto protect = [&] {
+        if (protect_write("live_chart_edit")) return true;
+        if (out_error) *out_error = "Chart write denied or result isolation unavailable";
+        return false;
+    };
     if (cb) {
-        if (!cb(scene, aff_text, effective_scroll_speed, out_error)) return false;
+        if (!protect() || !cb(scene, aff_text, effective_scroll_speed, out_error)) return false;
         if (!still_current()) return false;
         clear_track_lanes(scene);
         if (note_pipeline_) note_pipeline_->forget_scene_notes(scene);
@@ -491,6 +496,7 @@ bool GameplayContext::perform_chart_hot_swap(const ChartEdit& edit,
     const uint8_t is_beyond = (diff >= 3) ? 1u : 0u;
     const uint8_t is_mirror = (old_chart && old_chart.is_mirror()) ? 1u : 0u;
 
+    if (!protect()) return false;
     bindings::GameStdString aff_gs{};
     bindings::GameStdStringBridge::init_from_view(&aff_gs, aff_text);
     void* tokens = tokenize(&aff_gs, is_beyond);
@@ -730,9 +736,6 @@ ChartEditResult GameplayContext::apply_chart_batch(std::span<const ChartMutation
         new_rev = chart_revision_;
     }
 
-    if (isolator_) {
-        isolator_->mark_session_modified("live_chart_edit");
-    }
     if (preserve_time_ms.has_value()) {
         (void)seek_to_ms(*preserve_time_ms, true, false);
     }
@@ -771,6 +774,8 @@ ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
         }
     }
 
+    if (aff_text.empty() && !protect_write("scroll_speed_override"))
+        return {false, edit.revision, "Chart write denied or result isolation unavailable"};
     if (!aff_text.empty()) {
         std::string err;
         if (!perform_chart_hot_swap(edit, aff_text, eff_speed, &err)) {
@@ -792,9 +797,6 @@ ChartEditResult GameplayContext::set_scroll_speed(float scroll_speed,
         scroll_speed_override_ = scroll_speed;
         chart_revision_ += 1;
         new_rev = chart_revision_;
-    }
-    if (isolator_) {
-        isolator_->mark_session_modified("scroll_speed_override");
     }
     return {true, new_rev, {}};
 }
@@ -840,6 +842,8 @@ ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_
         }
     }
 
+    if (aff_text.empty() && !protect_write("bpm_base_override"))
+        return {false, edit.revision, "Chart write denied or result isolation unavailable"};
     if (!aff_text.empty()) {
         std::string err;
         if (!perform_chart_hot_swap(edit, aff_text, eff_speed, &err)) {
@@ -861,9 +865,6 @@ ChartEditResult GameplayContext::set_bpm_base_override(std::optional<float> bpm_
         bpm_base_override_ = bpm_base;
         chart_revision_ += 1;
         new_rev = chart_revision_;
-    }
-    if (isolator_) {
-        isolator_->mark_session_modified("bpm_base_override");
     }
     return {true, new_rev, {}};
 }

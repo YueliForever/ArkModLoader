@@ -1316,11 +1316,20 @@ bool SongSelectService::set_difficulty(int32_t difficulty) {
 void SongSelectService::notify_play_result(const PlayResultInfo& result, int32_t gauge_type) {
     if (!dispatcher_->is_main_thread()) return;
     const auto game = gameplay_ ? gameplay_->run_snapshot() : GameRun{};
-    if (catalog_ && !result.song_id.empty()) {
-        catalog_->record_play_progress(result.song_id, result.score, result.cleared, result.difficulty);
+    std::optional<ResultReceipt> receipt;
+    if (isolation_) {
+        if (!game.entered() || !game.settled) return;
+        receipt = isolation_->claim_result(game.run_id, result.song_id, result.difficulty, game.chart_revision);
+        if (!receipt) return;
     }
-
+    const auto scope = history_ ? history_->profile_scope() : 0;
+    const bool profile_unknown = receipt && !receipt->profile_scope;
+    const bool profile_changed = receipt && (profile_unknown || receipt->profile_scope != scope);
+    const bool modified = receipt && receipt->modified;
     CompletedRunRecord rec;
+    rec.run_id = game.run_id;
+    rec.profile_scope = scope;
+    rec.skip_best_update = modified || profile_changed;
     rec.song_id = result.song_id;
     rec.difficulty = result.difficulty;
     rec.score = result.score;
@@ -1332,15 +1341,17 @@ void SongSelectService::notify_play_result(const PlayResultInfo& result, int32_t
     rec.hp = result.hp;
     rec.partner_id = result.partner_id;
     if (result.game_mode >= 0) rec.game_mode = result.game_mode;
-    rec.not_saved = true;
-    if (isolation_ && isolation_->is_gameplay_modified_not_saved(rec.song_id)) {
-        rec.skip_best_update = true;
-    }
+    rec.not_saved = !receipt || receipt->not_saved;
     {
         std::lock_guard lock(state_->mutex);
         const auto& run = state_->confirmed;
         if (game.entered() && run && run->run_id == game.run_id && run->request.song_id == rec.song_id &&
             run->request.difficulty == rec.difficulty) {
+            if (receipt) {
+                receipt->request_id = run->request_id;
+                receipt->catalog_revision = run->catalog_revision;
+                receipt->asset_revision = run->asset_revision;
+            }
             if (result.game_mode < 0) rec.game_mode = run->request.game_mode;
             if (rec.partner_id < 0) rec.partner_id = run->request.partner_id;
         }
@@ -1356,7 +1367,10 @@ void SongSelectService::notify_play_result(const PlayResultInfo& result, int32_t
         rec.clear_lamp = ClearLamp::TrackLost;
     }
 
-    if (history_) {
+    ProgressCommit progress;
+    if (!rec.skip_best_update && catalog_ && !rec.song_id.empty())
+        catalog_->record_play_progress(result.song_id, result.score, result.cleared, result.difficulty, {}, &progress);
+    if (history_ && !profile_changed) {
         rec = history_->record_run(std::move(rec), gauge_type);
     } else {
         rec.grade = compute_history_grade(rec.score);
@@ -1364,8 +1378,36 @@ void SongSelectService::notify_play_result(const PlayResultInfo& result, int32_t
             rec.clear_lamp = compute_history_clear_lamp(
                 rec.max_pure, rec.pure, rec.far, rec.lost, rec.hp, gauge_type);
         }
-        std::lock_guard lock(state_->mutex);
-        state_->fallback_last_run = rec;
+        if (!profile_changed) {
+            std::lock_guard lock(state_->mutex);
+            state_->fallback_last_run = rec;
+        }
+    }
+
+    if (receipt) {
+        auto& r = *receipt;
+        // The v1 file stores aggregates only. The individual run stays in recent_.
+        r.history = Destination::Memory;
+        if (profile_changed || rec.best_commit == BestCommit::ProfileChanged) {
+            r.reason = profile_unknown ? "profile_unknown" : "profile_changed";
+            r.aggregate = r.best = r.history = r.progress = Destination::Blocked;
+        } else if (!modified) {
+            r.progress_saved = progress.saved;
+            r.progress_failed = progress.failed;
+            r.progress = progress.failed ? Destination::Failed : progress.saved ? Destination::Written :
+                progress.advanced ? Destination::Memory : catalog_ ? Destination::Unchanged : Destination::Unknown;
+            const bool improved = rec.is_new_best || rec.is_new_lamp;
+            r.aggregate = rec.best_commit == BestCommit::Saved ? Destination::Written :
+                rec.best_commit == BestCommit::Failed ? Destination::Failed :
+                rec.best_commit == BestCommit::MemoryOnly ? Destination::Memory : Destination::Unknown;
+            switch (rec.best_commit) {
+                case BestCommit::Saved: r.best = improved ? Destination::Written : Destination::Unchanged; break;
+                case BestCommit::Failed: r.best = Destination::Failed; break;
+                case BestCommit::MemoryOnly: r.best = Destination::Memory; break;
+                default: r.best = Destination::Unknown; break;
+            }
+        }
+        isolation_->complete_result(r);
     }
 
     std::vector<PlayResultListener> cbs;

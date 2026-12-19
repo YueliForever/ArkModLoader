@@ -127,6 +127,12 @@ public:
             });
             subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
                 if (song_select_service_ && ev.scene.active_game) {
+                    if (gameplay_ctx_ && ev.scene.scene == gameplay_ctx_->active_scene() &&
+                        deps().sandbox_isolation && deps().history) {
+                        const auto run = gameplay_ctx_->run_snapshot();
+                        if (run.entered())
+                            deps().sandbox_isolation->bind_result_profile(run.run_id, deps().history->profile_scope());
+                    }
                     song_select_service_->observe_gameplay_entry(ev.scene.scene);
                 }
             });
@@ -134,10 +140,9 @@ public:
                 if (!ev.exit || !ev.exit->result || !song_select_service_ || !gameplay_ctx_) return;
                 const auto run = gameplay_ctx_->run_snapshot();
                 if (!run.entered() || !run.settled || run.run_id != ev.exit->run_id ||
-                    last_result_ == run.run_id || run.root != ev.exit->scene.root ||
+                    run.root != ev.exit->scene.root ||
                     run.chart.song_id != ev.exit->result->song_id ||
                     run.chart.difficulty != ev.exit->result->difficulty) return;
-                last_result_ = run.run_id;
                 song_select_service_->notify_play_result(*ev.exit->result, ev.exit->result->gauge_type);
             });
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
@@ -206,7 +211,6 @@ public:
 
 private:
     EventSubscriptionScope subs_;
-    uint64_t last_result_ = 0;
     IGameplayPort* gameplay_ctx_ = nullptr;
     std::unique_ptr<SongSelectService> song_select_service_;
     bool sandbox_bound_ = false;

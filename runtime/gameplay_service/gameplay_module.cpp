@@ -69,6 +69,7 @@ struct GameSceneInitHook {
         if (game) game->on_before_game_scene_init(scene);
         const bool ok = next ? next(scene) : false;
         if (game && ok) game->on_after_game_scene_init(scene);
+        if (game && !ok) game->on_game_scene_init_failed(scene);
         return ok;
     }
 };

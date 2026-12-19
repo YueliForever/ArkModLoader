@@ -626,7 +626,7 @@ void test_unified_ir_dual_formats_object_lifecycle_and_publish() {
 void test_custom_field_end_to_end_migration_consumers_fallback_and_unload() {
     ParserTestFixture fx;
     TestLuaHost lua(fx.make_bindings());
-    lua.set_mod_capabilities("mod.field_e2e", ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT);
+    lua.set_mod_capabilities("mod.field_e2e", ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     lua.set_mod_capabilities("mod.field_clash", ARK_CAP_CUSTOM_CHART);
 
     ARK_CHECK(fx.run_lua(lua, "mod.field_e2e", R"LUA(

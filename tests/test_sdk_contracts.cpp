@@ -731,7 +731,7 @@ runtime::RuntimeHostConfig make_modes_only_dogfood_config(const fs::path& tmp, M
     modes_mf.abi_min = "2.0";
     modes_mf.abi_min_packed = ARK_API_MAKE_VERSION(2u, 0u);
     modes_mf.entry_script = "libark_modes_ext.so";
-    modes_mf.capabilities = static_cast<uint32_t>(ARK_CAP_HUD_OVERLAY | ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT);
+    modes_mf.capabilities = static_cast<uint32_t>(ARK_CAP_HUD_OVERLAY | ARK_CAP_CUSTOM_CHART | ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL);
     modes_mf.provided_capabilities = {"composable_modifiers", "custom_courses"};
     cfg.first_party_extensions.push_back(std::move(modes_mf));
     cfg.open_first_party_extension = make_test_first_party_dso_opener();

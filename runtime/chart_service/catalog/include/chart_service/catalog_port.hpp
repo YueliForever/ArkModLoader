@@ -118,6 +118,13 @@ struct CatalogPublication {
     std::string pack_id;
 };
 
+struct ProgressCommit {
+    size_t advanced = 0;
+    size_t unlocked = 0;
+    size_t saved = 0;
+    size_t failed = 0;
+};
+
 class ICatalogPort {
 public:
     static constexpr std::string_view kPortName = "ICatalogPort";
@@ -175,7 +182,8 @@ public:
     }
 
     virtual bool record_play_progress(std::string_view played_song_id, int32_t score, bool cleared,
-                                      int32_t difficulty = -1, std::string_view owner = {}) = 0;
+                                      int32_t difficulty = -1, std::string_view owner = {},
+                                          ProgressCommit* commit = nullptr) = 0;
     [[nodiscard]] virtual bool evaluate_chart_unlocked(std::string_view song_id, int32_t difficulty,
                                                        std::string* out_hint = nullptr) const = 0;
     [[nodiscard]] bool evaluate_song_unlocked(std::string_view song_id, std::string* out_hint = nullptr) const {

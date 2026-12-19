@@ -708,6 +708,9 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
         tests/test_catalog.cpp
         tests/test_parser_extensions.cpp
     )
+    if(WIN32)
+        target_link_libraries(ark_test_audio_catalog PRIVATE winsqlite3)
+    endif()
     ark_add_test_suite(ark_test_gameplay_charts
         tests/test_gameplay.cpp
         tests/test_live_charts.cpp

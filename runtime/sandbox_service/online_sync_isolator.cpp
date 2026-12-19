@@ -395,7 +395,7 @@ bool hooked_score_manager_save_score(void* manager, void* game_result, bool flag
     if (auto* iso = st.instance.load(std::memory_order_acquire); iso && game_result) {
         const bindings::ResultDataView rv(game_result, st.bindings.get());
         const std::string sid = extract_result_song_id(rv);
-        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+        if (iso->block_native_write(sid)) {
             const int64_t date = *reinterpret_cast<const int64_t*>(
                 static_cast<const uint8_t*>(game_result) + 0x30);
             (void)iso->intercept_native_save_score(
@@ -416,7 +416,7 @@ bool hooked_score_manager_save_clear_type(void* manager, const bindings::GameStd
     auto& st = isolator_hook_state();
     if (auto* iso = st.instance.load(std::memory_order_acquire)) {
         const std::string sid = read_game_string_safe(song_id);
-        if (!sid.empty() && iso->should_isolate_native_scores(sid)) {
+        if (iso->block_native_write(sid)) {
             (void)iso->intercept_native_save_clear_type(sid, difficulty, clear_type);
             iso->log_isolation_event("score_manager_save_clear_isolated", sid);
             return true;
@@ -777,21 +777,9 @@ bool url_matches_origin_prefix(std::string_view url, std::string_view prefix) no
     return next_ch == '/' || next_ch == '?';
 }
 
-bool is_automated_play_reason(std::string_view reason) noexcept {
-    return reason == "input_pipeline_autoplay" ||
-           reason == "input_pipeline_controller" ||
-           reason == "replay:playback" ||
-           reason == "modes:autoplay" ||
-           reason.find("autoplay") != std::string_view::npos ||
-           reason.find("replay:playback") != std::string_view::npos ||
-           reason.find("replay_playback") != std::string_view::npos;
-}
-
-bool has_automated_play_reason(const std::set<std::string>& reasons) noexcept {
-    for (const auto& r : reasons) {
-        if (is_automated_play_reason(r)) return true;
-    }
-    return false;
+int64_t protection_time_us() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 } // namespace
@@ -840,8 +828,10 @@ void OnlineSyncIsolator::set_network_mode(ArkNetworkMode mode,
     {
         std::lock_guard lock(mutex_);
         community_policy_ = std::move(sanitized);
+        network_mode_.store(effective_mode, std::memory_order_release);
+        if (current_.run_id && !current_.ended && !current_.generated && effective_mode != ARK_NET_MODE_OFFICIAL)
+            current_.official_sync = Destination::Blocked;
     }
-    network_mode_.store(effective_mode, std::memory_order_release);
     if (logger_) {
         const char* label = (effective_mode == ARK_NET_MODE_COMMUNITY) ? "COMMUNITY"
                             : (effective_mode == ARK_NET_MODE_OFFLINE) ? "OFFLINE"
@@ -867,7 +857,13 @@ CommunityIsolationPolicy OnlineSyncIsolator::community_policy() const {
 }
 
 void OnlineSyncIsolator::set_sandbox_mode(ArkSandboxMode mode) {
-    const auto prev = sandbox_mode_.exchange(mode, std::memory_order_acq_rel);
+    ArkSandboxMode prev;
+    {
+        std::lock_guard lock(mutex_);
+        prev = sandbox_mode_.exchange(mode, std::memory_order_acq_rel);
+        if (current_.run_id && !current_.ended && !current_.generated && mode == ARK_SANDBOX_OFFLINE)
+            current_.official_sync = Destination::Blocked;
+    }
     if (logger_ && prev != mode) {
         logger_->log(ARK_LOG_INFO, "OnlineIsolator",
                      std::string("Sandbox mode updated: ") +
@@ -1010,67 +1006,164 @@ size_t OnlineSyncIsolator::protected_song_count() const {
     return protected_songs_.size();
 }
 
-void OnlineSyncIsolator::begin_gameplay_session_for_scene(void* scene_ptr) {
-    std::lock_guard lock(mutex_);
-    if (scene_ptr && session_scene_ == scene_ptr) return;
-    session_scene_ = scene_ptr;
+void OnlineSyncIsolator::protect_locked(std::string_view reason, bool modified) {
+    if (current_.run_id && (current_.generated || current_.ended)) return;
+    if (reason.empty()) reason = "mod_gameplay_mutation";
+    reason = reason.substr(0, 160);
+    if (session_reasons_.size() < 32) session_reasons_.emplace(reason);
+    if (!current_.first_protection_us) current_.first_protection_us = protection_time_us();
+    if (current_.reason.empty() || (modified && !current_.modified)) current_.reason = reason;
+    current_.modified |= modified;
+    current_.not_saved = true;
+    current_.native = current_.official_sync = Destination::Blocked;
+    if (modified) current_.aggregate = current_.best = current_.progress = Destination::Blocked;
+}
+
+void OnlineSyncIsolator::reset_session_locked(void* scene) {
+    if (current_.run_id) {
+        current_.ended = true;
+        if (previous_.size() >= kReceiptLimit) previous_.pop_front();
+        previous_.push_back(std::move(current_));
+    }
+    current_ = {};
+    session_scene_ = scene;
     active_song_id_.clear();
     t_result_song_id.clear();
     session_reasons_.clear();
-    force_not_saved_ = reflect_isolation_latched_;
-    if (reflect_isolation_latched_) {
-        session_reasons_.insert("engine_reflect:latched");
-    }
-}
-
-void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* scene_ptr) {
-    std::lock_guard lock(mutex_);
-    const bool continuing_pre_init = (scene_ptr != nullptr && scene_ptr == session_scene_);
-    if (!continuing_pre_init) {
-        session_scene_ = scene_ptr;
-        session_reasons_.clear();
-        force_not_saved_ = reflect_isolation_latched_;
-        if (reflect_isolation_latched_) {
-            session_reasons_.insert("engine_reflect:latched");
-        }
-    }
-    if (!song_id.empty() || !continuing_pre_init) {
-        active_song_id_ = std::string(song_id);
-        t_result_song_id = active_song_id_;
-    }
     pre_run_score_snapshot_.clear();
     pre_run_snapshot_song_id_.clear();
     pre_run_snapshot_active_ = false;
-    if (!active_song_id_.empty() && protected_songs_.count(active_song_id_) > 0) {
-        if (custom_song_policy_ == CustomSongScorePolicy::NotSaved &&
-            !local_score_songs_.contains(active_song_id_)) {
-            session_reasons_.insert("protected_custom_song");
-            force_not_saved_ = true;
-        } else if (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative) {
-            if (!native_isolated_scores_hooked_.load(std::memory_order_acquire)) {
-                // Fail-safe: never leak writes into st3 when ScoreManager hooks are absent.
-                session_reasons_.insert("protected_custom_song");
-                force_not_saved_ = true;
-            } else {
-                pre_run_snapshot_song_id_ = active_song_id_;
-                pre_run_snapshot_active_ = true;
-                for (int32_t d = 0; d <= 4; ++d) {
-                    auto it = isolated_scores_.find(make_isolated_score_key(active_song_id_, d));
-                    if (it != isolated_scores_.end()) {
-                        pre_run_score_snapshot_[d] = it->second;
-                    }
-                }
-            }
-        }
+    if (reflect_isolation_latched_) protect_locked("engine_reflect:latched", true);
+    if (scene && preparing_scene_ == scene && !preparing_reasons_.empty()) {
+        current_.first_protection_us = preparing_since_;
+        for (const auto& reason : preparing_reasons_) protect_locked(reason, true);
     }
+    preparing_scene_ = nullptr;
+    preparing_reasons_.clear();
+    preparing_since_ = 0;
+}
+
+void OnlineSyncIsolator::begin_gameplay_session_for_scene(void* scene) {
+    std::lock_guard lock(mutex_);
+    if (scene && scene == session_scene_) return;
+    if (session_scene_ && current_.run_id && !current_.ended) {
+        if (!scene) return;
+        if (preparing_scene_ != scene) {
+            preparing_scene_ = scene;
+            preparing_reasons_.clear();
+            preparing_since_ = 0;
+        }
+        return;
+    }
+    reset_session_locked(scene);
+}
+
+void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* scene) {
+    std::lock_guard lock(mutex_);
+    if (current_.run_id && !current_.ended && (!scene || scene != session_scene_)) return;
+    if (!scene || scene != session_scene_) reset_session_locked(scene);
+    if (song_id.empty() || !active_song_id_.empty()) return;
+    active_song_id_ = song_id;
+    t_result_song_id = active_song_id_;
+    current_.song_id = active_song_id_;
+    current_.policy = custom_song_policy_;
+    current_.custom = protected_songs_.contains(active_song_id_);
+    if (!current_.custom) return;
+    current_.native = current_.official_sync = Destination::Blocked;
+    current_.first_protection_us = current_.first_protection_us ? current_.first_protection_us : protection_time_us();
+    if (current_.policy != CustomSongScorePolicy::IsolatedNative || !native_isolated_scores_hooked_) {
+        protect_locked("protected_custom_song", false);
+        return;
+    }
+    if (current_.reason.empty()) current_.reason = "isolated_native";
+    pre_run_snapshot_song_id_ = active_song_id_;
+    pre_run_snapshot_active_ = true;
+    for (int32_t d = 0; d <= 4; ++d) {
+        const auto it = isolated_scores_.find(make_isolated_score_key(active_song_id_, d));
+        if (it != isolated_scores_.end()) pre_run_score_snapshot_[d] = it->second;
+    }
+}
+
+void OnlineSyncIsolator::bind_result_run(const void* scene, uint64_t id, uint64_t generation,
+                                          int32_t difficulty, uint64_t revision) {
+    const bool ready = result_isolation_ready(runtime_status());
+    std::lock_guard lock(mutex_);
+    if (!scene || scene != session_scene_ || !id || (current_.run_id && current_.run_id != id)) return;
+    if (current_.generated || current_.ended) return;
+    current_.run_id = id;
+    current_.scene_generation = generation;
+    current_.chart_revision = revision;
+    current_.difficulty = difficulty;
+    current_.isolation_ready = ready;
+    if (sandbox_mode_ == ARK_SANDBOX_OFFLINE || network_mode_ != ARK_NET_MODE_OFFICIAL)
+        current_.official_sync = Destination::Blocked;
+}
+
+void OnlineSyncIsolator::bind_result_profile(uint64_t id, uint64_t scope) {
+    std::lock_guard lock(mutex_);
+    if (id && current_.run_id == id && !current_.profile_scope && !current_.generated)
+        current_.profile_scope = scope;
+}
+
+std::optional<ResultReceipt> OnlineSyncIsolator::claim_result(
+    uint64_t id, std::string_view song, int32_t difficulty, uint64_t revision) {
+    std::lock_guard lock(mutex_);
+    if (!id || current_.run_id != id || current_.generated || current_.ended ||
+        current_.song_id != song || current_.difficulty != difficulty) return {};
+    if (revision && revision < current_.chart_revision) return {};
+    current_.generated = true;
+    if (revision) current_.chart_revision = revision;
+    if (current_.reason.empty()) current_.reason = "unmodified";
+    if (current_.official_sync == Destination::Unknown) current_.official_sync = Destination::Planned;
+    current_.history = Destination::Planned;
+    if (!current_.modified) current_.best = current_.progress = Destination::Planned;
+    return current_;
+}
+
+void OnlineSyncIsolator::complete_result(const ResultReceipt& evidence) {
+    std::lock_guard lock(mutex_);
+    const auto finish = [&](ResultReceipt& r) {
+        if (r.run_id != evidence.run_id || !r.generated || r.history != Destination::Planned) return false;
+        r.history = evidence.history;
+        r.aggregate = evidence.aggregate;
+        r.best = evidence.best;
+        r.progress = evidence.progress;
+        r.progress_saved = evidence.progress_saved;
+        r.progress_failed = evidence.progress_failed;
+        r.request_id = evidence.request_id;
+        r.catalog_revision = evidence.catalog_revision;
+        r.asset_revision = evidence.asset_revision;
+        if (evidence.reason == "profile_changed" || evidence.reason == "profile_unknown")
+            r.reason = evidence.reason;
+        return true;
+    };
+    if (!finish(current_)) for (auto& r : previous_) if (finish(r)) break;
+}
+
+std::optional<ResultReceipt> OnlineSyncIsolator::result_receipt(uint64_t id) const {
+    std::lock_guard lock(mutex_);
+    if (current_.run_id && (!id || current_.run_id == id)) return current_;
+    for (auto it = previous_.rbegin(); it != previous_.rend(); ++it)
+        if (it->run_id == id) return *it;
+    return {};
+}
+
+bool OnlineSyncIsolator::has_result_session() const {
+    std::lock_guard lock(mutex_);
+    return session_scene_ || (current_.run_id && current_.modified);
 }
 
 void OnlineSyncIsolator::end_gameplay_session(const void* expected_scene) {
     std::lock_guard lock(mutex_);
-    if (expected_scene && session_scene_ != expected_scene) return;
-    session_scene_ = nullptr; // The result latch survives, the native identity does not.
-    // Intentionally keep session_reasons_ and force_not_saved_ latched through
-    // all Result scenes until the next begin_gameplay_session() starts!
+    if (expected_scene && session_scene_ != expected_scene) {
+        if (preparing_scene_ == expected_scene) {
+            preparing_scene_ = nullptr;
+            preparing_reasons_.clear();
+        }
+        return;
+    }
+    session_scene_ = nullptr;
+    current_.ended = true;
 }
 
 std::string OnlineSyncIsolator::active_song_id() const {
@@ -1078,47 +1171,56 @@ std::string OnlineSyncIsolator::active_song_id() const {
     return active_song_id_;
 }
 
+bool OnlineSyncIsolator::protect_write(const void* scene, uint64_t run, std::string_view reason) {
+    const bool ready = result_isolation_ready(runtime_status());
+    std::lock_guard lock(mutex_);
+    if (!ready || sandbox_mode_ != ARK_SANDBOX_OFFLINE ||
+        (scene && session_scene_ != scene) || (run && run != current_.run_id) ||
+        current_.generated || current_.ended) return false;
+    current_.isolation_ready = true;
+    protect_locked(reason, true);
+    return true;
+}
+
 void OnlineSyncIsolator::mark_session_modified(std::string_view reason) {
-    {
-        std::lock_guard lock(mutex_);
-        session_reasons_.emplace(reason.empty() ? "mod_gameplay_mutation" : reason);
-        force_not_saved_ = true;
-    }
-    if (logger_) {
-        logger_->log(ARK_LOG_INFO, "OnlineIsolator",
-                     "Session isolated (NOT SAVED / offline): " + std::string(reason));
-    }
+    std::lock_guard lock(mutex_);
+    protect_locked(reason, true);
+}
+
+bool OnlineSyncIsolator::protect_build(std::string_view reason) {
+    if (!result_isolation_ready(runtime_status())) return false;
+    std::lock_guard lock(mutex_);
+    if (sandbox_mode_ != ARK_SANDBOX_OFFLINE ||
+        (!preparing_scene_ && (!session_scene_ || current_.generated || current_.ended))) return false;
+    latch_build_locked(reason);
+    return true;
 }
 
 void OnlineSyncIsolator::latch_chart_not_saved(std::string_view reason) {
-    mark_session_modified(reason.empty() ? "chart_build_not_saved" : reason);
+    std::lock_guard lock(mutex_);
+    latch_build_locked(reason);
+}
+
+void OnlineSyncIsolator::latch_build_locked(std::string_view reason) {
+    if (preparing_scene_) {
+        if (!preparing_since_) preparing_since_ = protection_time_us();
+        if (preparing_reasons_.size() < 32) preparing_reasons_.emplace(reason.substr(0, 160));
+    } else {
+        protect_locked(reason, true);
+    }
 }
 
 void OnlineSyncIsolator::set_force_not_saved(bool force) {
-    std::lock_guard lock(mutex_);
-    if (force) {
-        force_not_saved_ = true;
-        session_reasons_.insert("explicit_not_saved");
-    } else if (!reflect_isolation_latched_ && session_reasons_.empty() &&
-               (active_song_id_.empty() || protected_songs_.count(active_song_id_) == 0 ||
-                custom_song_policy_ == CustomSongScorePolicy::LocalOnly ||
-                (custom_song_policy_ == CustomSongScorePolicy::NotSaved &&
-                 local_score_songs_.contains(active_song_id_)) ||
-                (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative &&
-                 native_isolated_scores_hooked_.load(std::memory_order_acquire)))) {
-        // Only allow clearing if no gameplay or reflection mutation occurred
-        force_not_saved_ = false;
-    }
+    if (force) mark_session_modified("explicit_not_saved");
 }
 
 bool OnlineSyncIsolator::is_session_modified() const {
     std::lock_guard lock(mutex_);
-    return !session_reasons_.empty();
+    return current_.modified;
 }
 
 bool OnlineSyncIsolator::is_force_not_saved() const {
-    std::lock_guard lock(mutex_);
-    return force_not_saved_ || !session_reasons_.empty();
+    return should_force_result_not_saved();
 }
 
 std::vector<std::string> OnlineSyncIsolator::modification_reasons() const {
@@ -1126,77 +1228,36 @@ std::vector<std::string> OnlineSyncIsolator::modification_reasons() const {
     return {session_reasons_.begin(), session_reasons_.end()};
 }
 
-bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id, const void* expected_scene) const {
-    const auto net_mode = network_mode_.load(std::memory_order_acquire);
-    std::lock_guard lock(mutex_);
-    if (expected_scene && session_scene_ != expected_scene) return false;
-    // Controlled engine reflection mutations and automated play ALWAYS force NOT SAVED!
-    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
-        return true;
-    }
-    const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
-    const bool is_custom_song =
-        (!song_id.empty() && protected_songs_.contains(std::string(song_id))) ||
-        (!active_song_id_.empty() && protected_songs_.contains(active_song_id_));
-    const bool has_gameplay_mutation = [&]() {
-        for (const auto& r : session_reasons_) {
-            if (r != "protected_custom_song") return true;
-        }
-        return force_not_saved_ && session_reasons_.empty();
-    }();
-
-    if (community_active) {
-        if (has_gameplay_mutation) {
-            if (!community_policy_.allow_modified_gameplay_scores) return true;
-            if (is_custom_song && !community_policy_.allow_custom_song_scores) return true;
-            return false;
-        }
-        if (is_custom_song && community_policy_.allow_custom_song_scores) {
-            return false;
-        }
-    }
-
-    // Tier A: any explicit NOT SAVED latch or gameplay/chart/practice/challenge mutation ALWAYS forces NOT SAVED.
-    if (force_not_saved_ || !session_reasons_.empty()) {
-        return true;
-    }
-    // Tier B: for clean runs on protected custom songs, respect custom_song_policy_
-    // (NotSaved / LocalOnly / IsolatedNative). Under NotSaved, per-song local_score_songs_
-    // opt-in (register_protected_song(id, true)) remains respected for legacy compatibility;
-    // under IsolatedNative, local_score_songs_ NEVER overrides zero-pollution isolation.
-    if (custom_song_policy_ == CustomSongScorePolicy::NotSaved) {
-        const std::string id(song_id);
-        if (!id.empty() && protected_songs_.contains(id) && !local_score_songs_.contains(id)) {
-            return true;
-        }
-        if (!active_song_id_.empty() && protected_songs_.contains(active_song_id_) &&
-            !local_score_songs_.contains(active_song_id_)) {
-            return true;
-        }
-    } else if (custom_song_policy_ == CustomSongScorePolicy::IsolatedNative) {
-        if (is_custom_song && !native_isolated_scores_hooked_.load(std::memory_order_acquire)) {
-            return true;
-        }
-    }
-    return false;
+bool OnlineSyncIsolator::custom_locked(std::string_view song) const {
+    return (current_.custom && (song.empty() || song == active_song_id_)) || (!song.empty() && protected_songs_.contains(std::string(song)));
 }
 
-bool OnlineSyncIsolator::is_gameplay_modified_not_saved(std::string_view /*song_id*/) const {
+bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song, const void* scene) const {
     std::lock_guard lock(mutex_);
-    if (reflect_isolation_latched_) return true;
-    for (const auto& r : session_reasons_) {
-        if (r != "protected_custom_song") return true;
-    }
-    return force_not_saved_ && session_reasons_.empty();
+    if (scene && session_scene_ != scene) return false;
+    if (current_.not_saved || reflect_isolation_latched_) return true;
+    const auto policy = current_.custom ? current_.policy : custom_song_policy_;
+    return custom_locked(song) && (policy != CustomSongScorePolicy::IsolatedNative || !native_isolated_scores_hooked_);
+}
+
+bool OnlineSyncIsolator::is_gameplay_modified_not_saved(std::string_view) const {
+    std::lock_guard lock(mutex_);
+    return current_.modified || reflect_isolation_latched_;
 }
 
 bool OnlineSyncIsolator::should_isolate_native_scores(std::string_view song_id) const {
-    if (song_id.empty()) return false;
     std::lock_guard lock(mutex_);
-    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative) return false;
-    const std::string id(song_id);
-    if (official_songs_.contains(id)) return false;
-    return protected_songs_.contains(id);
+    if (song_id.empty() || official_songs_.contains(std::string(song_id))) return false;
+    if (song_id == active_song_id_ && current_.custom)
+        return current_.policy == CustomSongScorePolicy::IsolatedNative;
+    return custom_song_policy_ == CustomSongScorePolicy::IsolatedNative &&
+           protected_songs_.contains(std::string(song_id));
+}
+
+bool OnlineSyncIsolator::block_native_write(std::string_view song_id) const {
+    std::lock_guard lock(mutex_);
+    return (current_.modified && (song_id.empty() || active_song_id_.empty() || song_id == active_song_id_)) ||
+           custom_locked(song_id) || reflect_isolation_latched_;
 }
 
 int32_t OnlineSyncIsolator::lamp_to_native_clear_type(int32_t clear_lamp) noexcept {
@@ -1228,112 +1289,34 @@ bool OnlineSyncIsolator::should_block_online_submit(std::string_view song_id,
     if (return_rva != 0 && !is_result_upload_check_rva(return_rva, bindings_.get())) {
         return false;
     }
-    const auto net_mode = network_mode_.load(std::memory_order_acquire);
-    if (net_mode == ARK_NET_MODE_OFFLINE) {
-        return true;
-    }
-
     std::lock_guard lock(mutex_);
-    // Controlled engine reflection mutations and automated play ALWAYS block online score submission!
-    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
-        return true;
-    }
-    const bool community_active = (net_mode == ARK_NET_MODE_COMMUNITY) && community_policy_.active;
-    const bool is_custom_song =
-        (!song_id.empty() && protected_songs_.find(std::string(song_id)) != protected_songs_.end()) ||
-        (!active_song_id_.empty() && protected_songs_.count(active_song_id_) > 0);
-    const bool has_gameplay_mutation = [&]() {
-        for (const auto& r : session_reasons_) {
-            if (r != "protected_custom_song") return true;
-        }
-        return force_not_saved_ && session_reasons_.empty();
-    }();
-
-    if (community_active) {
-        if (has_gameplay_mutation && !community_policy_.allow_modified_gameplay_scores) {
-            return true;
-        }
-        if (is_custom_song && !community_policy_.allow_custom_song_scores) {
-            return true;
-        }
-        return false;
-    }
-
-    // Official mode: strict zero-contamination isolation wall
-    if (sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE) {
-        return true;
-    }
-    if (force_not_saved_ || !session_reasons_.empty()) {
-        return true;
-    }
-    if (is_custom_song) {
-        return true;
-    }
-    return false;
+    if (current_.modified || reflect_isolation_latched_ || network_mode_ == ARK_NET_MODE_OFFLINE) return true;
+    if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active)
+        return custom_locked(song_id) && !community_policy_.allow_custom_song_scores;
+    return current_.official_sync == Destination::Blocked ||
+           sandbox_mode_ == ARK_SANDBOX_OFFLINE || custom_locked(song_id);
 }
 
 bool OnlineSyncIsolator::should_block_http_score_upload(std::string_view target_url,
                                                         std::string_view song_id) const {
-    const auto net_mode = network_mode_.load(std::memory_order_acquire);
-    const auto sb_mode = sandbox_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
-    // Controlled engine reflection mutations and automated play ALWAYS block score upload HTTP traffic!
-    if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
-        return true;
-    }
-
-    const bool is_custom_song =
-        (!song_id.empty() && protected_songs_.find(std::string(song_id)) != protected_songs_.end()) ||
-        (!active_song_id_.empty() && protected_songs_.count(active_song_id_) > 0);
-    const bool has_gameplay_mutation = [&]() {
-        for (const auto& r : session_reasons_) {
-            if (r != "protected_custom_song") return true;
-        }
-        return force_not_saved_ && session_reasons_.empty();
-    }();
-
-    // IRONCLAD OFFICIAL WALL: Any score upload still targeting *.lowiro.com (or empty URL)
-    // ALWAYS enforces strict official isolation regardless of Community Mode settings!
-    if (target_url.empty() || is_official_server_url(target_url)) {
-        if (net_mode == ARK_NET_MODE_OFFLINE || sb_mode == ARK_SANDBOX_OFFLINE) return true;
-        if (force_not_saved_ || !session_reasons_.empty()) return true;
-        if (is_custom_song) return true;
-        return false;
-    }
-
-    if (net_mode == ARK_NET_MODE_OFFLINE) {
-        return true;
-    }
-
-    // Verified community server destination: apply explicit community policy.
-    if (net_mode == ARK_NET_MODE_COMMUNITY && community_policy_.active &&
-        url_matches_origin_prefix(target_url, community_policy_.api_origin)) {
-        if (has_gameplay_mutation && !community_policy_.allow_modified_gameplay_scores) {
-            return true;
-        }
-        if (is_custom_song && !community_policy_.allow_custom_song_scores) {
-            return true;
-        }
-        return false;
-    }
-
-    // Any other non-configured host: fail-closed in offline sandbox or modified/custom sessions.
-    if (sb_mode == ARK_SANDBOX_OFFLINE) return true;
-    if (force_not_saved_ || !session_reasons_.empty()) return true;
-    if (is_custom_song) return true;
-    return false;
+    if (current_.modified || reflect_isolation_latched_ || network_mode_ == ARK_NET_MODE_OFFLINE) return true;
+    const bool custom = custom_locked(song_id);
+    if (network_mode_ == ARK_NET_MODE_COMMUNITY && community_policy_.active &&
+        !target_url.empty() && !is_official_server_url(target_url) &&
+        url_matches_origin_prefix(target_url, community_policy_.api_origin))
+        return custom && !community_policy_.allow_custom_song_scores;
+    return custom || current_.official_sync == Destination::Blocked || sandbox_mode_ == ARK_SANDBOX_OFFLINE;
 }
 
 bool OnlineSyncIsolator::should_exclude_from_cloud_sync(std::string_view song_id) const {
     if (song_id.empty()) return false;
-    const auto net_mode = network_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
-    if (reflect_isolation_latched_) {
+    const auto net_mode = network_mode_.load(std::memory_order_acquire);
+    if (reflect_isolation_latched_ || (current_.modified && song_id == active_song_id_)) {
         return true;
     }
-    if (protected_songs_.find(std::string(song_id)) == protected_songs_.end()) {
-        return false;
-    }
+    if (!custom_locked(song_id)) return false;
     if (net_mode == ARK_NET_MODE_COMMUNITY && community_policy_.active &&
         community_policy_.allow_cloud_sync_custom_songs) {
         return false;
@@ -1376,6 +1359,7 @@ bool OnlineSyncIsolator::enforce_offline_reflect_guard(std::string_view mod_id,
     }
     {
         std::lock_guard lock(mutex_);
+        if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
         if (require_native_hooks &&
             !(http_send_guard_hooked_ && normal_submit_hooked_ && result_builders_hooked_ != 0)) {
             if (out_error) {
@@ -1384,8 +1368,7 @@ bool OnlineSyncIsolator::enforce_offline_reflect_guard(std::string_view mod_id,
             return false;
         }
         reflect_isolation_latched_ = true;
-        force_not_saved_ = true;
-        session_reasons_.insert(reason);
+        protect_locked(reason, true);
     }
     log_isolation_event("engine_reflect_offline_lock", reason);
     return true;
@@ -1744,14 +1727,13 @@ bool OnlineSyncIsolator::intercept_native_save_score(std::string_view song_id, i
     if (song_id.empty() || difficulty < 0 || difficulty > 4) return false;
     std::lock_guard lock(mutex_);
     const std::string id(song_id);
-    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative ||
-        official_songs_.contains(id) || !protected_songs_.contains(id)) {
-        return false;
-    }
-    const bool gameplay_mod = reflect_isolation_latched_ ||
-                              std::any_of(session_reasons_.begin(), session_reasons_.end(),
-                                          [](const std::string& r) { return r != "protected_custom_song"; }) ||
-                              (force_not_saved_ && session_reasons_.empty());
+    if (!custom_locked(id) && !reflect_isolation_latched_ &&
+        (!current_.modified || (!active_song_id_.empty() && id != active_song_id_))) return false;
+    // A native save carries no authenticated Ark run ID. With a real run,
+    // only the history commit callback is allowed to update the display cache.
+    const bool gameplay_mod = current_.run_id || current_.modified || reflect_isolation_latched_ ||
+                              current_.policy != CustomSongScorePolicy::IsolatedNative ||
+                              !current_.custom || id != active_song_id_ || official_songs_.contains(id);
     if (gameplay_mod) {
         return true; // Intercepted (do not write st3), and do not overwrite best cache.
     }
@@ -1790,14 +1772,13 @@ bool OnlineSyncIsolator::intercept_native_save_clear_type(std::string_view song_
     if (song_id.empty() || difficulty < 0 || difficulty > 4) return false;
     std::lock_guard lock(mutex_);
     const std::string id(song_id);
-    if (custom_song_policy_ != CustomSongScorePolicy::IsolatedNative ||
-        official_songs_.contains(id) || !protected_songs_.contains(id)) {
-        return false;
-    }
-    const bool gameplay_mod = reflect_isolation_latched_ ||
-                              std::any_of(session_reasons_.begin(), session_reasons_.end(),
-                                          [](const std::string& r) { return r != "protected_custom_song"; }) ||
-                              (force_not_saved_ && session_reasons_.empty());
+    if (!custom_locked(id) && !reflect_isolation_latched_ &&
+        (!current_.modified || (!active_song_id_.empty() && id != active_song_id_))) return false;
+    // A native save carries no authenticated Ark run ID. With a real run,
+    // only the history commit callback is allowed to update the display cache.
+    const bool gameplay_mod = current_.run_id || current_.modified || reflect_isolation_latched_ ||
+                              current_.policy != CustomSongScorePolicy::IsolatedNative ||
+                              !current_.custom || id != active_song_id_ || official_songs_.contains(id);
     if (gameplay_mod) return true;
     const int32_t lamp = native_clear_type_to_lamp(native_clear_type);
     const std::string key = make_isolated_score_key(song_id, difficulty);

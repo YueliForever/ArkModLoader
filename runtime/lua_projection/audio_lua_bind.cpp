@@ -29,12 +29,13 @@ static bool allow_live_gameplay_audio_mutation(const LuaScriptHost* host) noexce
     return host->sandbox_mode() == ARK_SANDBOX_OFFLINE;
 }
 
-static void latch_gameplay_audio_mutation(ISandboxIsolationPort* isolator,
-                                          const IGameplayActiveProbe* gameplay,
-                                          std::string_view reason) {
-    if (isolator && gameplay && gameplay->is_gameplay_active()) {
-        isolator->latch_chart_not_saved(reason);
-    }
+static bool reserve_live_audio(const IAudioPort& audio, const LuaScriptHost* host, std::string_view reason) {
+    const auto& owner = core::current_owner();
+    if (!owner || !owner->permits(ARK_CAP_AUDIO_CONTROL) || audio.song_busy(owner)) return false;
+    const auto& ports = audio_ports(host);
+    if (!ports.gameplay_active_probe || !ports.gameplay_active_probe->is_gameplay_active()) return true;
+    return ports.sandbox_isolation && !ports.sandbox_isolation->is_playfield_controlled() &&
+           ports.sandbox_isolation->protect_write(nullptr, 0, reason);
 }
 
 static int32_t audio_get_length_ms_lua(FmodAudioService& audio, lua_State* L) {
@@ -46,12 +47,7 @@ static int32_t audio_get_length_ms_lua(FmodAudioService& audio, lua_State* L) {
 template <typename Audio, typename Method, typename... Args>
 static bool change_gameplay_audio(Audio& audio, Method method, LuaScriptHost* host,
                                   std::string_view reason, Args... args) {
-    const bool changed = (audio.*method)(args...);
-    if (changed) {
-        latch_gameplay_audio_mutation(audio_ports(host).sandbox_isolation,
-                                      audio_ports(host).gameplay_active_probe, reason);
-    }
-    return changed;
+    return reserve_live_audio(audio, host, reason) && (audio.*method)(args...);
 }
 
 static bool any_audio_backend_ready(const IAudioPort& audio) {
@@ -119,7 +115,7 @@ int lua_audio_acquire_bgm_control(lua_State* L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    const bool ok = audio->acquire_bgm_control(caller_mod_id(L));
+    const bool ok = reserve_live_audio(*audio, host, "bgm_control") && audio->acquire_bgm_control(caller_mod_id(L));
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
 }
@@ -143,7 +139,7 @@ int lua_audio_stop_all_bgm(lua_State* L) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    lua_pushboolean(L, audio->stop_all_bgm() ? 1 : 0);
+    lua_pushboolean(L, reserve_live_audio(*audio, host, "stop_all_bgm") && audio->stop_all_bgm());
     return 1;
 }
 

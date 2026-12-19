@@ -811,6 +811,12 @@ void test_online_sync_isolator_and_real_binary_signatures() {
     partial.online_eligible_hooked = true;
     ARK_CHECK(!iso.result_isolation_ready(partial));
     partial.normal_submit_hooked = true;
+    ARK_CHECK(!iso.result_isolation_ready(partial));
+    partial.result_submits_hooked = 7;
+    partial.http_send_guard_hooked = partial.cloud_scores_hooked = partial.cloud_clears_hooked = true;
+    partial.score_manager_save_score_hooked = true;
+    ARK_CHECK(!iso.result_isolation_ready(partial));
+    partial.score_manager_save_clear_hooked = true;
     ARK_CHECK(iso.result_isolation_ready(partial));
 
     // Transport-level POST /score/song guard classifier (blocks POST score uploads, allows GET leaderboards)
@@ -1213,7 +1219,17 @@ void test_native_host_api_and_callback_revocation() {
     ARK_CHECK(gp->get_gameplay_snapshot(&snap));
     ARK_CHECK(snap.active == 1 && snap.time_ms == 12345 && snap.score == 9850000 && snap.combo == 412);
     ARK_CHECK(gp->play_sfx(13) && sfx_called == 13);
-    ARK_CHECK(gp->launch_song("sayonarahatsukoi", 2, 0) && launched_song == "sayonarahatsukoi");
+    ARK_CHECK(!gp->launch_song("sayonarahatsukoi", 2, 0) && launched_song.empty());
+    {
+        ModManifest launch;
+        launch.id = "test.launch_consumer";
+        launch.capabilities = ARK_CAP_SONG_SELECT;
+        const auto owner = issue_owner(launch, Backend::Native);
+        OwnerScope scope(owner);
+        ARK_CHECK(gp->launch_song("sayonarahatsukoi", 2, 0) && launched_song == "sayonarahatsukoi");
+        owner->capabilities.store(ARK_CAP_NONE);
+        ARK_CHECK(!gp->launch_song("other", 2, 0) && launched_song == "sayonarahatsukoi");
+    }
 
     int note_cb_delta = 0;
     float frame_dt_sum = 0.0f;

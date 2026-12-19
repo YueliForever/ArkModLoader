@@ -81,6 +81,10 @@ void test_launch_confirmation_through_runtime_events() {
     auto& binding = gameplay.launch_binding();
     ARK_CHECK(binding.source() == &source && !binding.bind(source));
     ARK_CHECK(binding.unbind(source) && !binding.unbind(source));
+    core::ModManifest client;
+    client.id = "test.events";
+    client.capabilities = ARK_CAP_SONG_SELECT | ARK_CAP_TIMELINE_CONTROL;
+    core::OwnerScope caller(core::issue_owner(client, core::Backend::Native));
     char unavailable[96]{};
     ARK_CHECK(!api.launch_song("withdrawn", 2, 0));
     ARK_CHECK(!api.launch_song_ex("withdrawn", 2, nullptr, unavailable, sizeof(unavailable)));

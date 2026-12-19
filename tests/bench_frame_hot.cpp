@@ -24,6 +24,10 @@
 #include "support/test_nodes.hpp"
 #include "audio_service/fmod_audio_service.hpp"
 #include "gameplay_service/audio_clock_sync.hpp"
+#include "gameplay_service/gameplay_timing_service.hpp"
+#include "sandbox_service/online_sync_isolator.hpp"
+#include "history_service/history_service.hpp"
+#include "support/test_files.hpp"
 #include "game/targets.hpp"
 #include "cocos312/node_abi.hpp"
 #include "gameplay_service/gameplay_context.hpp"
@@ -409,6 +413,9 @@ int main(int argc, char** argv) {
         results.push_back(run_bench("Retry + enter + exit", 25, 1000, [&] { run(true); }));
         game.attach_game_scene(scene.data(), "bench", 2);
         enter(scene.data());
+        results.push_back(run_bench("Gameplay eligibility", 200, 100000, [&] {
+            if (!game.get_eligibility().active) std::abort();
+        }));
         results.push_back(run_bench("Chart identity + generation", 200, 100000, [&] {
             if (game.chart_identity().difficulty != 2 || !game.scene_generation()) std::abort();
         }));
@@ -441,6 +448,65 @@ int main(int argc, char** argv) {
         fs::remove_all(tmp, ec);
     }
 
+    {
+        using namespace ark::runtime;
+        using namespace ark::core;
+        ark::tests::files::ScopedTempDir tmp("ark_bench_result");
+        const auto path = (tmp / "history.dat").string();
+        HistoryService mem, disk(path);
+        CompletedRunRecord record;
+        record.song_id = "bench";
+        record.score = 9800000;
+        OnlineSyncIsolator iso;
+        iso.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        iso.begin_gameplay_session("bench");
+        FmodAudioService audio;
+        GameplayTimingService timing(&audio, &iso);
+        timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+        ModManifest mod;
+        mod.id = "bench.writer";
+        mod.capabilities = ARK_CAP_TIMELINE_CONTROL;
+        auto one = issue_owner(mod, Backend::Lua), other = issue_owner(mod, Backend::Lua);
+        {
+            OwnerScope writer(one);
+            results.push_back(run_bench("Timeline single", 100, 10000, [&] {
+                if (!timing.set_preserve_scroll_speed(true)) std::abort();
+            }));
+            results.push_back(run_bench("Timeline and audio", 100, 10000, [&] {
+                if (!timing.set_clock_rate(0.75f)) std::abort();
+            }));
+        }
+        {
+            OwnerScope competitor(other);
+            results.push_back(run_bench("Timeline conflict", 100, 10000, [&] {
+                if (timing.set_clock_rate(0.5f)) std::abort();
+            }));
+        }
+        one->revoke();
+        other->revoke();
+        results.push_back(run_bench("Acquire rate + release", 100, 10000, [&] {
+            auto owner = issue_owner(mod, Backend::Lua);
+            OwnerScope writer(owner);
+            if (!timing.set_clock_rate(0.75f)) std::abort();
+            owner->revoke();
+        }));
+        results.push_back(run_bench("Latch", 100, 10000, [&] { iso.mark_session_modified("bench"); }));
+        int scene = 0;
+        iso.begin_gameplay_session("bench", &scene);
+        iso.bind_result_run(&scene, 1, 1, 2, 1);
+        if (!iso.claim_result(1, "bench", 2, 1)) std::abort();
+        results.push_back(run_bench("Settlement duplicate", 100, 10000, [&] {
+            if (iso.claim_result(1, "bench", 2, 1)) std::abort();
+        }));
+        results.push_back(run_bench("Receipt snapshot", 100, 10000, [&] {
+            if (!iso.result_receipt(1)) std::abort();
+        }));
+        results.push_back(run_bench("History memory", 100, 10000, [&] { (void)mem.record_run(record); }));
+        results.push_back(run_bench("History disk", 5, 60, [&] { (void)disk.record_run(record); }));
+        results.push_back(run_bench("History reopen", 5, 60, [&] {
+            if (HistoryService(path).profile().total_plays != 65) std::abort();
+        }));
+    }
     print_table(results);
 
     std::cout << "=== Lua memory and callback counts (per-mod VMs) ===\n";

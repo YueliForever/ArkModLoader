@@ -90,6 +90,8 @@ public:
     virtual void bind_timing_scene(ITimingScenePort* source) = 0;
     virtual bool restart_pending() const = 0;
 
+    [[nodiscard]] virtual bool control_busy(bool) const { return false; }
+    virtual bool reserve_control(std::string_view, bool = false) { return false; }
     virtual bool set_clock_rate(float rate) = 0;
     [[nodiscard]] virtual float clock_rate() const noexcept = 0;
     virtual bool set_preserve_scroll_speed(bool enabled) = 0;

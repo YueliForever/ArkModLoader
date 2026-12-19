@@ -327,8 +327,13 @@ private:
         core::OwnerToken owner;
         ArkTimingWindowOverride window;
     };
-    std::unordered_map<std::string, int32_t> autoplay_mods_;
+    struct Autoplay {
+        core::OwnerToken owner;
+        int32_t delta_ms;
+    };
+    std::unordered_map<std::string, Autoplay> autoplay_mods_;
     std::unordered_map<std::string, TimingOverride> timing_overrides_;
+    bool protect_input(std::string_view reason) const;
     void stop_replay_locked();
 
     /* Faithful recorded replay playback state (exclusively supersedes autoplay while active) */
@@ -337,6 +342,7 @@ private:
     bool have_replay_clock_ = false;
     int32_t last_replay_clock_ms_ = 0;
     int32_t replay_start_ms_ = 0;
+    core::OwnerToken replay_owner_;
     std::string replay_owner_mod_;
     std::vector<ArkReplayJudgeEvent> replay_point_events_;
     std::vector<uint8_t> replay_point_consumed_;

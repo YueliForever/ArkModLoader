@@ -63,6 +63,7 @@ public:
             register_c_abi_ops(*rs);
         }
         if (auto* iso = deps().sandbox_isolation; iso && history_service_) {
+            history_service_->set_result_guard([iso] { return iso->has_result_session(); });
             auto to_entry = [](const HistoryBestRecord& b) {
                 IsolatedScoreEntry e{};
                 e.song_id = b.song_id;
@@ -99,7 +100,10 @@ public:
             rs->withdraw(settings_registry_.get());
             rs->withdraw(mod_storage_.get());
         }
-        if (history_service_) history_service_->set_change_callback({});
+        if (history_service_) {
+            history_service_->set_result_guard({});
+            history_service_->set_change_callback({});
+        }
         if (settings_registry_) settings_registry_->uninstall_inline_hooks();
     }
 

@@ -691,6 +691,7 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
     const int64_t chart_clock = static_cast<int64_t>(target_ms) + offset_ms;
     if (steady_clock && (chart_clock < std::numeric_limits<int32_t>::min() ||
                          chart_clock > std::numeric_limits<int32_t>::max())) return false;
+    if (!protect_write("seek_rewind", true, replay_seek)) return false;
     const bool needs_origin = !timeline.audio_started();
     if (needs_origin && (!timing_ || !timing_->initialize_music_origin())) return false;
     const int32_t start_chart_ms = timeline.audio_start_chart_ms();
@@ -846,9 +847,6 @@ bool GameplayContext::seek_to_ms_impl(int32_t target_ms, bool reset_notes, bool 
         if (telemetry_) telemetry_->reset_telemetry(gm.is_paused());
     }
 
-    if (isolator_) {
-        isolator_->mark_session_modified("seek_rewind");
-    }
     return true;
 }
 
@@ -897,6 +895,7 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
         : origin;
     const int32_t seek_target = compute_segment_lead_start_ms(start_ms, opts.lead_real_ms, rate, min_allowed);
 
+    if (!protect_write("prepare_segment", true)) return false;
     const int32_t old_a = timing_->note_hide_before_ms();
     const int32_t old_b = timing_->note_hide_after_ms();
     if (!timing_->set_note_hide_before_ms(opts.suppress_until_start ? start_ms : std::numeric_limits<int32_t>::min())) {
@@ -977,9 +976,6 @@ bool GameplayContext::prepare_segment(int32_t start_ms, PrepareSegmentOptions op
     if (opts.pause_after) {
         (void)set_time_frozen(true, seek_target);
     }
-    if (isolator_) {
-        isolator_->mark_session_modified("prepare_segment");
-    }
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "GameplayContext",
                      "Prepared segment: A=" + std::to_string(start_ms) +
@@ -1044,6 +1040,16 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
             res.not_saved_latched = isolator_ && isolator_->should_force_result_not_saved();
             return res;
         }
+    }
+    if (!protect_write("preview_seek", true)) {
+        res.error_code = timing_ && timing_->control_busy(true) ? "busy" : "not_ready";
+        res.error = "Preview cannot reserve the timeline and song or protect this run";
+        return res;
+    }
+    {
+        std::lock_guard lock(mutex_);
+        if (!preview_is_current(res, active_scene_ != nullptr, scene_generation_, chart_revision_, &req)) return res;
+        preview_owner_ = core::current_owner();
         if (!preview_active_) {
             preview_active_ = true;
             preview_return_ms_ = prior_settled_ms;
@@ -1096,10 +1102,6 @@ PreviewSeekResult GameplayContext::execute_preview_transaction(const PreviewSeek
         (void)set_time_frozen(true, req.target_ms);
         if (audio_) (void)audio_->set_bgm_paused(true, 0);
     }
-    if (isolator_) {
-        isolator_->latch_chart_not_saved("preview_seek");
-        isolator_->mark_session_modified("preview_seek");
-    }
 
     const int32_t settled = current_time_ms();
     {
@@ -1123,6 +1125,11 @@ PreviewSeekResult GameplayContext::cancel_preview(std::optional<int32_t> restore
     {
         std::lock_guard lock(mutex_);
         if (!preview_is_current(res, active_scene_ != nullptr, scene_generation_, chart_revision_)) return res;
+        if (preview_owner_ && preview_owner_ != core::current_owner()) {
+            res.error_code = "busy";
+            return res;
+        }
+        preview_owner_.reset();
         previewing = preview_active_;
         if (previewing && !target_restore) target_restore = preview_return_ms_;
         was_frozen = preview_was_frozen_;
@@ -1191,6 +1198,9 @@ bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
     if (!sv || !telemetry_ || is_blank_sandbox_mode() || sv.is_finished()) return false;
     const auto gm = sv.game_model();
     if (!gm || !gm.timeline()) return false;
+    const auto owner = core::current_owner();
+    if (pause_owner_ && owner && pause_owner_ != owner) return false;
+    if (frozen && !protect_write("time_freeze", true)) return false;
     const bool was_frozen = is_time_frozen();
     const bool was_paused = sv.is_paused();
     if (frozen && !was_paused) {
@@ -1213,9 +1223,7 @@ bool GameplayContext::set_time_frozen(bool frozen, int32_t frozen_ms) {
     }
     invalidate_frame_sample();
     time_frozen_.store(frozen, std::memory_order_release);
-    if (frozen && !was_frozen && isolator_) {
-        isolator_->mark_session_modified("time_freeze");
-    }
+    pause_owner_ = frozen ? owner : nullptr;
     return true;
 }
 
@@ -1226,11 +1234,12 @@ bool GameplayContext::set_finish_suppressed(bool suppressed) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayContext", "Blocked set_finish_suppressed(): requires ARK_SANDBOX_OFFLINE");
         return false;
     }
+    const auto owner = core::current_owner();
+    if (finish_owner_ && owner && finish_owner_ != owner) return false;
     if (!telemetry_ || (!suppressed && is_blank_sandbox_mode()) ||
+        (suppressed && !protect_write("finish_suppressed")) ||
         !telemetry_->set_finish_suppressed(active_scene(), suppressed)) return false;
-    if (suppressed && isolator_) {
-        isolator_->mark_session_modified("finish_suppressed");
-    }
+    finish_owner_ = suppressed ? owner : nullptr;
     return true;
 }
 
@@ -1409,6 +1418,8 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
     const auto& b = bindings_.get();
     void* scene = active_scene();
     if (!scene || !telemetry_) return false;
+    const auto owner = core::current_owner();
+    if (blank_owner_ && owner && blank_owner_ != owner) return false;
     if (enabled == is_blank_sandbox_mode()) return true;
     const auto gm = bindings::GameSceneView(scene, b).game_model();
     const auto timeline = gm ? gm.timeline() : bindings::GameTimelineView(nullptr, b);
@@ -1444,6 +1455,7 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
                 visible_notes.push_back(render_note.raw());
             }
         }
+        if (!protect_write("blank_sandbox", true)) return false;
         blank_was_frozen_ = is_time_frozen();
         blank_was_suppressed_ = is_finish_suppressed();
         if (!telemetry_->set_finish_suppressed(scene, true)) {
@@ -1455,7 +1467,6 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
         // and suppress all native BGM playback so the carrier track (e.g. sayonarahatsukoi) stays silent.
         if (audio_) {
             audio_->set_native_bgm_suppressed(true);
-            (void)audio_->stop_all_bgm();
         }
         set_silent_timeline_freeze(true);
         time_frozen_.store(true, std::memory_order_release);
@@ -1464,11 +1475,12 @@ bool GameplayContext::set_blank_sandbox_mode(bool enabled) {
         for (void* render_note : blank_hidden_render_notes_) {
             bindings::CocosNodeView(render_note, b).set_visible_field(false);
         }
+        blank_owner_ = owner;
         blank_sandbox_.store(true, std::memory_order_release);
         install_blank_sandbox_exit_ui(scene);
         notify_blank_sandbox_state(true);
-        if (isolator_) isolator_->mark_session_modified("blank_sandbox");
     } else {
+        blank_owner_.reset();
         remove_blank_sandbox_exit_ui(scene, true);
         std::sort(blank_hidden_render_notes_.begin(), blank_hidden_render_notes_.end(), std::less<void*>{});
         blank_sandbox_.store(false, std::memory_order_release);
@@ -1561,9 +1573,11 @@ bool GameplayContext::launch_native_game_scene(void* song_ptr,
     if (blank) {
         if (audio_) {
             // Silence any active preview BGM and block carrier song (sayonarahatsukoi) before GameLoadingScene enters.
-            audio_->release_all_bgm_control();
+            if (audio_->song_busy(core::current_owner())) {
+                if (out_error) *out_error = "busy";
+                return false;
+            }
             audio_->set_native_bgm_suppressed(true);
-            (void)audio_->stop_all_bgm();
         }
         {
             std::lock_guard lock(mutex_);
@@ -1583,7 +1597,7 @@ bool GameplayContext::apply_sandbox_options_on_active_scene(const SandboxLaunchO
         return active_scene_ && generation == scene_generation_ && sandbox_mode() == ARK_SANDBOX_OFFLINE;
     };
     if (!current()) return false;
-    if (isolator_) isolator_->mark_session_modified("spawn_sandbox");
+    if (!protect_write("spawn_sandbox", opts.blank)) return false;
     if (!opts.aff_override.empty()) {
         const auto result = apply_chart_aff(opts.aff_override);
         if (!result.ok && logger_) {
@@ -1632,7 +1646,13 @@ uint64_t GameplayContext::stage_launch_options(SandboxLaunchOptions opts, std::s
         return 0;
     }
     const auto token = next_launch_token_++;
-    pending_sandbox_ = PendingSandbox{std::move(opts), token, scene_generation_ + 1, false, {}};
+    const auto& owner = core::current_owner();
+    if (owner && (!owner->permits(ARK_CAP_TIMELINE_CONTROL) ||
+        !control_resources_.track(owner->mod_id, [this](std::string_view) { release_controls(); }, 570))) {
+        if (out_error) *out_error = "denied";
+        return 0;
+    }
+    pending_sandbox_ = PendingSandbox{std::move(opts), token, scene_generation_ + 1, false, {}, owner};
     return token;
 }
 
@@ -1808,7 +1828,9 @@ bool GameplayContext::tick_pending_sandbox() {
         try_auto_compile_custom_aff();
         return false;
     }
-    const bool applied = apply_sandbox_options_on_active_scene(ready->options, ready->target_generation);
+    core::OwnerScope caller(ready->owner);
+    const bool applied = caller.entered() && (!ready->owner || ready->owner->permits(ARK_CAP_TIMELINE_CONTROL)) &&
+                         apply_sandbox_options_on_active_scene(ready->options, ready->target_generation);
     if (const auto& request = ready->blank_request) {
         if (applied && scene_generation() == ready->target_generation && active_scene() == scene) {
             request.finish(RequestPhase::Succeeded, {}, ready->target_generation);

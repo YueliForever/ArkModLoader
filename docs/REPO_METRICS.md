@@ -41,7 +41,7 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **328** across **24** suites
+- **Per-test CTest registrations**: **330** across **24** suites
 - **Python tooling tests (`tools/test_tools_suite.py`)**: **39**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
@@ -49,7 +49,7 @@
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 30 |
+| `audio_catalog` | 32 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
