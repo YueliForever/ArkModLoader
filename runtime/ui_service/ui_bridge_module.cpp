@@ -43,6 +43,9 @@ public:
         cocos_bridge_->set_children_changed_callback([this](ArkNodeHandle parent) {
             if (layout_engine_) layout_engine_->on_children_changed(parent);
         });
+        cocos_bridge_->set_root_destroyed_callback([events = ctx.events](ArkNodeHandle h, void* raw) {
+            if (events) events->publish(SceneRootLostEvent{h, raw});
+        });
         cocos_bridge_->set_node_invalidated_callback([this](ArkNodeHandle h, void* raw) {
             if (layout_engine_) layout_engine_->on_node_invalidated(h);
             if (ui_tree_) ui_tree_->on_node_invalidated(h, raw);
@@ -63,15 +66,19 @@ public:
                 },
                 this,
                 event_priority::kFrameModule);
-            subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
+            const bool track_roots = shadow_ && rtti && !ctx.create_node_ops;
+            subs_.subscribe<SceneInitEvent>(*ctx.events, [this, track_roots](const SceneInitEvent& ev) {
+                if (track_roots && cocos_bridge_->is_valid(ev.scene.root)) (void)ui_tree_->track_node_lifetime(ev.scene.scene);
                 if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);
             }, event_priority::kSceneInitModule);
             subs_.subscribe<SceneExitPreEvent>(*ctx.events, [this](const SceneExitPreEvent& ev) {
                 if (layout_engine_) layout_engine_->on_scene_will_exit(ev.scene.scene);
                 if (ui_tree_) ui_tree_->on_scene_will_exit(ev.scene.scene);
-                if (cocos_bridge_) cocos_bridge_->on_scene_will_exit(ev.scene.scene);
+                if (cocos_bridge_ && !ev.scene.destroyed) cocos_bridge_->on_scene_will_exit(ev.scene.scene);
             }, event_priority::kSceneExitPreModule);
-            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
+            subs_.subscribe<SceneEnterEvent>(*ctx.events, [this, track_roots](const SceneEnterEvent& ev) {
+                if (track_roots && !ev.scene.initialized && cocos_bridge_->is_valid(ev.scene.root))
+                    (void)ui_tree_->track_node_lifetime(ev.scene.scene);
                 if (cocos_bridge_) cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
                 if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);
             }, event_priority::kSceneEnterModule);
@@ -92,6 +99,7 @@ public:
         if (ui_tree_) ui_tree_->unexport_from_mod_bus();
         if (cocos_bridge_) {
             cocos_bridge_->set_children_changed_callback({});
+            cocos_bridge_->set_root_destroyed_callback({});
             cocos_bridge_->set_node_invalidated_callback({});
             cocos_bridge_->set_node_wrapped_callback({});
         }

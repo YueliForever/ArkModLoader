@@ -195,7 +195,6 @@ local function sync_dynamic_settings()
         state.runtime.studio_open = false
         state.runtime.studio_host_mode = nil
         state.runtime.launching_gameplay = false
-        state.runtime.launching_since_ms = 0
         main_menu.sync()
     end
     if ark and ark.scenes and ark.scenes.current then
@@ -312,13 +311,6 @@ if events and events.on_scene_init then
             state.runtime.current_scene_root = root
             state.runtime.native_passthrough = false
             main_menu.apply(root)
-        elseif scene_name == "GameScene" then
-            if state.runtime.launching_gameplay and web_shell.is_open() then
-                local elapsed = utils.now_ms() - (tonumber(state.runtime.launching_since_ms) or 0)
-                if elapsed >= 420 then
-                    web_shell.close("gameplay_entered")
-                end
-            end
         end
     end)
 end
@@ -331,7 +323,6 @@ if events and events.on_scene_enter then
 
         if scene_name == "MainMenuScene" then
             state.runtime.launching_gameplay = false
-            state.runtime.launching_since_ms = 0
             state.runtime.switching_to_native = false
             state.runtime.switching_to_native_since = 0
             state.runtime.returning_to_main_menu = false
@@ -375,7 +366,6 @@ if events and events.on_scene_enter then
             end
         elseif scene_name == "SongSelectScene" then
             state.runtime.launching_gameplay = false
-            state.runtime.launching_since_ms = 0
             reopen_retry_count = 0
             main_menu.teardown()
 
@@ -397,20 +387,15 @@ if events and events.on_scene_enter then
                 state.runtime.pending_open_studio_at = 0
                 local target_song = pl.song_id
                 local target_diff = pl.diff
-                -- Let SongSelectScene finish 2 frames of onEnter before invoking native songSelected
-                state.runtime.frame_queue:push(function()
-                    state.runtime.frame_queue:push(function()
-                        if ark and ark.song_select and ark.song_select.select_song then
-                            pcall(ark.song_select.select_song, target_song, target_diff, false)
-                        end
-                        if ark and ark.play and ark.play.launch then
-                            local ok, res, err = pcall(ark.play.launch, target_song, target_diff)
-                            if not ok or res == false then
-                                state.notify("启动游玩失败: " .. tostring(err or res), 3.0)
-                            end
-                        end
-                    end, "deferred_play_launch_exec")
-                end, "deferred_play_launch_settle")
+                if ark and ark.song_select and ark.song_select.select_song then
+                    pcall(ark.song_select.select_song, target_song, target_diff, false)
+                end
+                if ark and ark.play and ark.play.launch then
+                    local ok, res, err = pcall(ark.play.launch, target_song, target_diff)
+                    if not ok or res == false then
+                        state.notify("启动游玩失败: " .. tostring(err or res), 3.0)
+                    end
+                end
                 return
             end
 
@@ -454,11 +439,9 @@ if events and events.on_scene_enter then
             -- sandbox NEVER mixes preview music with gameplay audio!
             audio_preview.stop()
             audio_preview.release_control()
-            -- Keep launching_gameplay active while WebView holds cover over MainMenuScene during
-            -- vanilla's ~0.5s shutter close; web_shell.on_frame() clears it when dismissing at 480ms.
+            -- The WebView service releases the curtain on the matching run.
             if not web_shell.is_open() then
                 state.runtime.launching_gameplay = false
-                state.runtime.launching_since_ms = 0
             end
             state.runtime.switching_to_native = false
             state.runtime.switching_to_native_since = 0
@@ -469,7 +452,6 @@ if events and events.on_scene_enter then
             audio_preview.stop()
             audio_preview.release_control()
             state.runtime.launching_gameplay = false
-            state.runtime.launching_since_ms = 0
             state.runtime.pending_open_studio_at = 0
             reopen_retry_count = 0
             query.invalidate()
@@ -489,10 +471,6 @@ if events and events.on_scene_exit then
                 main_menu.teardown()
             end
             if state.runtime.launching_gameplay and web_shell.is_open() then
-                local elapsed = utils.now_ms() - (tonumber(state.runtime.launching_since_ms) or 0)
-                if elapsed >= 450 then
-                    web_shell.close("gameplay_entered")
-                end
                 return
             end
             if state.runtime.switching_to_native then

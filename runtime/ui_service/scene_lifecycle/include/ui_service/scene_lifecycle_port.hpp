@@ -34,6 +34,7 @@ public:
     static constexpr std::string_view kPortName = "ISceneLifecyclePort";
 
     virtual ~ISceneLifecyclePort() = default;
+    [[nodiscard]] virtual SceneSnapshot scene_snapshot() const { return {}; }
 
     virtual ArkNodeHandle create_and_present_custom_scene(std::string_view scene_id,
                                                           bool push_mode = true,

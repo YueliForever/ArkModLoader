@@ -111,6 +111,13 @@ struct CatalogSongFilter {
 /**
  * Narrow Pure-Virtual Service Port for Song/Pack Catalog & Custom Unlocks (`catalog`).
  */
+struct CatalogPublication {
+    bool loaded = false;
+    uint64_t revision = 0;
+    size_t count = 0;
+    std::string pack_id;
+};
+
 class ICatalogPort {
 public:
     static constexpr std::string_view kPortName = "ICatalogPort";
@@ -131,6 +138,9 @@ public:
     virtual void set_live_bg_override(std::string_view /*song_id*/,
                                       std::string_view /*base_bg_key*/,
                                       std::unordered_map<int32_t, std::string> /*diff_bg_keys*/ = {}) {}
+    [[nodiscard]] virtual CatalogPublication publication(std::string_view = {}) const {
+        return {is_loaded(), catalog_revision(), 0, {}};
+    }
     [[nodiscard]] virtual uint64_t catalog_revision() const { return 0; }
     [[nodiscard]] virtual std::vector<CatalogPack> list_packs() const = 0;
     [[nodiscard]] virtual std::optional<CatalogPack> get_pack(std::string_view pack_id) const = 0;

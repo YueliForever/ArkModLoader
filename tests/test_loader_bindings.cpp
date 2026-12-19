@@ -123,6 +123,23 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
         ARK_CHECK(!table.is_handle_valid(first));
         ARK_CHECK(table.is_handle_valid(reused));
 
+        // The old exit can arrive after a new root has reused the native address.
+        bus.publish(ark::runtime::SceneEnterEvent{
+            ark::runtime::RuntimeSceneEvent{"MainMenuScene", &dummy_scene_b, 201, false}});
+        const auto replacement = proj.last_entered_scene_handle();
+        ARK_CHECK(replacement != reused && !table.is_handle_valid(reused));
+        bus.publish(ark::runtime::SceneExitEvent{
+            ark::runtime::RuntimeSceneEvent{"MainMenuScene", &dummy_scene_b, 200, false}});
+        ARK_CHECK(table.is_handle_valid(replacement));
+        const auto nested = table.allocate_handle("MainMenuScene", &dummy_scene_b, 201, 88);
+        table.retire_slot(replacement);
+        ARK_CHECK(!table.is_handle_valid(replacement) && table.is_handle_valid(nested));
+        ARK_CHECK(!table.lookup_handle("MainMenuScene", &dummy_scene_b, 201, 87).handle);
+        ARK_CHECK(table.lookup_handle("MainMenuScene", &dummy_scene_b, 201, 88).handle == nested);
+        table.clear();
+        ARK_CHECK(table.allocate_handle("Menu", &dummy_scene_a, 100) != first);
+        ARK_CHECK(!table.is_handle_valid(first) && !table.is_handle_valid(replacement));
+
         proj.remove_subscriptions_for_owner(1);
         ARK_CHECK(proj.frame_subscriber_count() == 0u);
         bus.publish(ark::runtime::FrameTickEvent{1.0f});

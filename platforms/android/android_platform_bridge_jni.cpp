@@ -339,6 +339,11 @@ void try_bind_platform_bridge_jni(JavaVM* vm,
         env->ExceptionClear();
         return false;
     };
+    (void)register_optional({"nativeOnWindowFocus", "(Z)V",
+        reinterpret_cast<void*>(+[](JNIEnv*, jclass, jboolean focused) {
+            if (auto target = runtime::PlatformBridgeService::acquire_callback_target())
+                target->report_window_focus(focused == JNI_TRUE);
+        })});
     const bool image_callback = register_optional({"nativeOnImageResult", "(JIIIJLjava/lang/String;)V",
                                                      reinterpret_cast<void*>(&ark_jni_on_image_result)});
     const bool posted_keys = register_optional({"nativePostKeyEvent", "(JILjava/lang/String;II)Z",

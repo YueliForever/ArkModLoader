@@ -22,8 +22,31 @@ public:
         ctx.publish->provide_service(touch_router_.get());
         ctx.publish->provide_port<ITouchRouterPort>(touch_router_.get());
         if (ctx.events) {
+            if (touch_router_ && ctx.has_rtti()) {
+                touch_router_->set_external_focus(false);
+                touch_router_->set_scene_interactive(false);
+            }
+            subs_.subscribe<SceneChangedEvent>(*ctx.events, [this](const SceneChangedEvent& ev) {
+                if (touch_router_) touch_router_->set_scene_interactive(ev.scene.interactive);
+            });
+            subs_.subscribe<WebFocusEvent>(*ctx.events, [this](const WebFocusEvent& ev) {
+                web_focus_ = ev.visible != 0;
+                if (touch_router_) touch_router_->set_external_focus(!web_focus_ && focus_.window == 1 && !focus_.picker);
+            });
+            subs_.subscribe<FrameTickEvent>(*ctx.events, [this, events = ctx.events](const FrameTickEvent&) {
+                if (!touch_router_) return;
+                auto* input = deps().platform_input;
+                const InputFocusEvent focus{input ? input->window_focus() : -1,
+                                            input && input->has_pending_dialog(), touch_router_->has_active_modal()};
+                if (focus_.window == focus.window && focus_.picker == focus.picker && focus_.modal == focus.modal) return;
+                focus_ = focus;
+                touch_router_->set_external_focus(!web_focus_ && focus.window == 1 && !focus.picker);
+                events->publish(focus);
+            });
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
-                if (touch_router_) touch_router_->set_active_scene(ev.scene.name);
+                if (!touch_router_) return;
+                if (ev.scene.active_game) touch_router_->set_scene_interactive(false);
+                touch_router_->set_active_scene(ev.scene.name);
             }, event_priority::kSceneEnterModule);
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
                 if (touch_router_ && ev.scene.scene) touch_router_->cleanup_scene(ev.scene.scene);
@@ -53,6 +76,8 @@ public:
     }
 
 private:
+    InputFocusEvent focus_{-2};
+    bool web_focus_ = false;
     EventSubscriptionScope subs_;
     std::unique_ptr<TouchRouterService> touch_router_;
 };

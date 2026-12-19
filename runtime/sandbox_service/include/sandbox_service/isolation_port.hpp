@@ -101,6 +101,9 @@ public:
 
     [[nodiscard]] virtual bool inline_hooks_installed() const noexcept = 0;
     [[nodiscard]] virtual IsolationRuntimeStatus runtime_status() const = 0;
+    [[nodiscard]] bool result_isolation_ready(const IsolationRuntimeStatus& status) const noexcept {
+        return status.result_builders_hooked >= 5 && status.online_eligible_hooked && status.normal_submit_hooked;
+    }
     [[nodiscard]] virtual ArkSandboxMode sandbox_mode() const noexcept = 0;
     [[nodiscard]] virtual ArkNetworkMode network_mode() const noexcept = 0;
     virtual void set_network_mode(ArkNetworkMode mode, const CommunityIsolationPolicy& policy = {}) = 0;
@@ -119,7 +122,7 @@ public:
 
     virtual void begin_gameplay_session_for_scene(void* scene_ptr) = 0;
     virtual void begin_gameplay_session(std::string_view song_id, void* scene_ptr = nullptr) = 0;
-    virtual void end_gameplay_session() = 0;
+    virtual void end_gameplay_session(const void* expected_scene = nullptr) = 0;
     [[nodiscard]] virtual std::string active_song_id() const = 0;
 
     virtual void mark_session_modified(std::string_view reason) = 0;
@@ -152,7 +155,7 @@ public:
     }
     [[nodiscard]] virtual std::vector<std::string> modification_reasons() const = 0;
 
-    [[nodiscard]] virtual bool should_force_result_not_saved(std::string_view song_id = {}) const = 0;
+    [[nodiscard]] virtual bool should_force_result_not_saved(std::string_view song_id = {}, const void* expected_scene = nullptr) const = 0;
     [[nodiscard]] virtual bool is_gameplay_modified_not_saved(std::string_view song_id = {}) const {
         (void)song_id;
         return is_session_modified() || is_reflect_isolation_latched();

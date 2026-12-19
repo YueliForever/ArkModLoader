@@ -27,6 +27,8 @@ public:
 
     virtual ~IPlatformInputPort() = default;
 
+    [[nodiscard]] virtual int window_focus() const noexcept { return -1; }
+    [[nodiscard]] virtual bool has_pending_dialog() const { return false; }
     virtual bool set_window_input_block(bool block_touch, bool block_back_key, bool block_keyboard) = 0;
     virtual void set_key_event_handler(KeyEventHandler handler) = 0;
 

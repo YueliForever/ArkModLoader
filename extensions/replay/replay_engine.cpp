@@ -218,6 +218,12 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
         !modes->begin_replay_modifiers || !modes->end_replay_modifiers) {
         return fail(out_error, "recorded modifier playback is unavailable");
     }
+    ArkGameplayEligibilitySnapshot eligibility{};
+    if (!gameplay_ || !ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, get_eligibility) ||
+        !gameplay_->get_eligibility || !gameplay_->get_eligibility(&eligibility) ||
+        ((opts.launch_song || eligibility.active) && !eligibility.isolation_ready)) {
+        return fail(out_error, "replay playback requires result isolation");
+    }
     if (!input_pipeline_ || !ARK_API_HAS_FIELD(input_pipeline_, ArkInputPipelineAPI, set_playfield_participants) ||
         !input_pipeline_->start_replay_playback || !input_pipeline_->restore_replay_playback ||
         !input_pipeline_->set_playfield_participants) {
@@ -332,7 +338,12 @@ bool StandaloneReplayExtension::start_playback(std::string_view owner_mod_id,
 
     if (gameplay_ && ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, latch_chart_not_saved) &&
         gameplay_->latch_chart_not_saved) {
-        (void)gameplay_->latch_chart_not_saved("replay:playback");
+        ArkGameplayEligibilitySnapshot check{};
+        if (!gameplay_->get_eligibility(&check) || (check.active && !check.isolation_ready) ||
+            !gameplay_->latch_chart_not_saved("replay:playback")) {
+            stop_playback();
+            return false;
+        }
     }
     // Reconstruct the exact partner, skill seal state, and gauge mode recorded in this replay
     // (applied temporarily in-memory for the replay GameScene; restored on stop_playback / scene exit).
@@ -534,7 +545,12 @@ void StandaloneReplayExtension::on_chart_ready(const ArkGameplayChartReadyEvent&
     if (is_pb_playback && gameplay_ &&
         ARK_API_HAS_FIELD(gameplay_, ArkGameplayAPI, latch_chart_not_saved) &&
         gameplay_->latch_chart_not_saved) {
-        (void)gameplay_->latch_chart_not_saved("replay:playback");
+        ArkGameplayEligibilitySnapshot check{};
+        if (!gameplay_->get_eligibility(&check) || (check.active && !check.isolation_ready) ||
+            !gameplay_->latch_chart_not_saved("replay:playback")) {
+            stop_playback();
+            return;
+        }
     }
     if (start_rec) {
         (void)start_recording(song_id, ev.difficulty, ev.chart_revision, snapshot_active_modifiers());

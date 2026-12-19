@@ -272,6 +272,16 @@ void CatalogService::set_live_bg_override(std::string_view song_id,
     };
 }
 
+CatalogPublication CatalogService::publication(std::string_view song) const {
+    std::lock_guard lock(mutex_);
+    CatalogPublication out{loaded_, catalog_revision_, songs_.size(), {}};
+    if (loaded_ && !song.empty()) {
+        const auto it = song_index_.find(std::string(song));
+        if (it != song_index_.end()) out.pack_id = songs_[it->second.position].pack_id;
+    }
+    return out;
+}
+
 uint64_t CatalogService::catalog_revision() const {
     std::lock_guard lock(mutex_);
     return catalog_revision_;

@@ -89,6 +89,11 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
                                                ArkNodeHandle parent_handle,
                                                bool persistent) {
     if (!native_ptr) return kInvalidNodeHandle;
+    // A replacement bridge starts with an empty slot array. Do not revive
+    // old SDK handles merely because that array starts at index zero again.
+    static std::atomic<uint64_t> next_generation{1};
+    const auto generation = next_generation.fetch_add(1, std::memory_order_relaxed);
+    if (generation > UINT32_MAX) return kInvalidNodeHandle;
     if (owned_by_mod && core::current_owner() && !core::current_owner()->active()) return kInvalidNodeHandle;
     if (owned_by_mod && parent_handle && !resolve_slot_locked(parent_handle)) return kInvalidNodeHandle;
     if (!persistent && parent_handle != kInvalidNodeHandle) {
@@ -103,6 +108,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     const bool retained = owned_by_mod && ops_ && ops_->retain_ref(native_ptr);
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         if (!slots_[i].alive) {
+            slots_[i].generation = static_cast<uint32_t>(generation);
             slots_[i].alive = true;
             slots_[i].owned_by_mod = owned_by_mod;
             slots_[i].layout_anchor = false;
@@ -122,7 +128,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
         }
     }
     Slot s;
-    s.generation = 1;
+    s.generation = static_cast<uint32_t>(generation);
     s.alive = true;
     s.owned_by_mod = owned_by_mod;
     s.retained = retained;
@@ -137,7 +143,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     const uint32_t idx = static_cast<uint32_t>(slots_.size());
     slots_.push_back(std::move(s));
     if (on_node_wrapped_) on_node_wrapped_(native_ptr);
-    return make_handle(1, idx);
+    return make_handle(static_cast<uint32_t>(generation), idx);
 }
 
 CocosBridge::Slot* CocosBridge::resolve_slot_locked(ArkNodeHandle h) {
@@ -179,6 +185,17 @@ bool CocosBridge::publish_layout_anchor(ArkNodeHandle h) {
     if (!slot || slot->owner || !slot->owned_by_mod) return false;
     slot->layout_anchor = true;
     return true;
+}
+
+ArkNodeHandle CocosBridge::registered_scene_root(void* scene) const {
+    if (!scene) return kInvalidNodeHandle;
+    std::lock_guard lock(mutex_);
+    for (uint32_t i = 0; i < slots_.size(); ++i) {
+        const auto& slot = slots_[i];
+        if (slot.alive && slot.native_ptr == scene && slot.owner_scene == scene && !slot.owned_by_mod)
+            return make_handle(slot.generation, i);
+    }
+    return kInvalidNodeHandle;
 }
 
 ArkNodeHandle CocosBridge::register_scene_root(void* scene_ptr, std::string_view /*scene_name*/) {
@@ -648,6 +665,8 @@ void CocosBridge::invalidate_raw_node(void* raw_node) {
 }
 
 void CocosBridge::on_native_node_destroyed(void* raw_node) {
+    ArkNodeHandle root_destroyed = 0;
+    NodeInvalidatedCallback root_callback;
     std::vector<ArkNodeHandle> handles;
     std::vector<uint64_t> click_ids;
     NodeInvalidatedCallback callback;
@@ -659,6 +678,7 @@ void CocosBridge::on_native_node_destroyed(void* raw_node) {
             if (!slot.alive || slot.native_ptr != raw_node) continue;
             const auto handle = make_handle(slot.generation, i);
             handles.push_back(handle);
+            if (slot.owner_scene == raw_node) { root_destroyed = handle; root_callback = on_root_destroyed_; }
             if (slot.native_click_id) click_ids.push_back(slot.native_click_id);
             bars_.erase(handle);
             sliders_.erase(handle);
@@ -670,6 +690,10 @@ void CocosBridge::on_native_node_destroyed(void* raw_node) {
         }
     }
     for (const auto id : click_ids) NativeClickRegistry::instance().remove(id);
+    if (root_destroyed) {
+        cleanup_scene(raw_node, false);
+        if (root_callback) root_callback(root_destroyed, raw_node);
+    }
     if (callback) {
         for (auto handle : handles) callback(handle, raw_node);
     }
@@ -710,6 +734,11 @@ std::vector<void*> CocosBridge::live_nodes() const {
 void CocosBridge::set_node_wrapped_callback(std::function<void(void*)> cb) {
     std::lock_guard lock(mutex_);
     on_node_wrapped_ = std::move(cb);
+}
+
+void CocosBridge::set_root_destroyed_callback(NodeInvalidatedCallback cb) {
+    std::lock_guard lock(mutex_);
+    on_root_destroyed_ = std::move(cb);
 }
 
 void CocosBridge::set_node_invalidated_callback(NodeInvalidatedCallback cb) {

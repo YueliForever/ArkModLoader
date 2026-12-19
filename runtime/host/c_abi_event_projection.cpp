@@ -259,8 +259,9 @@ void CAbiEventProjection::on_frame_tick_raw(void* ctx, const FrameTickEvent& ev)
 
 void CAbiEventProjection::handle_scene_enter(const RuntimeSceneEvent& ev) {
     ArkSceneHandle handle = ARK_INVALID_SCENE_HANDLE;
-    if (auto* table = scene_handles_.load(std::memory_order_acquire)) {
-        handle = table->allocate_handle(ev.name, ev.scene, ev.root);
+    auto* table = scene_handles_.load(std::memory_order_acquire);
+    if (table) {
+        handle = table->allocate_handle(ev.name, ev.scene, ev.root, ev.generation);
     }
     last_entered_scene_handle_.store(handle, std::memory_order_release);
 
@@ -278,6 +279,7 @@ void CAbiEventProjection::handle_scene_enter(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
+        if (info.scene_handle && table && !table->is_handle_valid(info.scene_handle)) break;
         core::OwnerScope scope(s.owner);
         if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_enter");
@@ -288,7 +290,7 @@ void CAbiEventProjection::handle_scene_enter(const RuntimeSceneEvent& ev) {
 
 void CAbiEventProjection::handle_scene_init(const RuntimeSceneEvent& ev) {
     const auto* table = scene_handles_.load(std::memory_order_acquire);
-    const auto handle = table ? table->lookup_handle(ev.name, ev.scene, ev.root).handle : ARK_INVALID_SCENE_HANDLE;
+    const auto handle = table ? table->lookup_handle(ev.name, ev.scene, ev.root, ev.generation).handle : ARK_INVALID_SCENE_HANDLE;
     if (scene_init_sub_count_.load(std::memory_order_acquire) == 0u) return;
     std::shared_ptr<const std::vector<SceneSubscription>> snap;
     {
@@ -303,6 +305,7 @@ void CAbiEventProjection::handle_scene_init(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
+        if (info.scene_handle && table && !table->is_handle_valid(info.scene_handle)) break;
         core::OwnerScope scope(s.owner);
         if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_init");
@@ -316,7 +319,7 @@ void CAbiEventProjection::handle_scene_exit(const RuntimeSceneEvent& ev) {
     lookup.root_node_handle = ev.root;
     auto* table = scene_handles_.load(std::memory_order_acquire);
     if (table) {
-        lookup = table->lookup_handle(ev.name, ev.scene, ev.root);
+        lookup = table->lookup_handle(ev.name, ev.scene, ev.root, ev.generation);
     }
 
     if (scene_exit_sub_count_.load(std::memory_order_acquire) != 0u) {
@@ -332,6 +335,7 @@ void CAbiEventProjection::handle_scene_exit(const RuntimeSceneEvent& ev) {
             info.root_node_handle = lookup.root_node_handle;
             info.scene_name = owned.c_str();
             for (const auto& s : *snap) {
+                if (info.scene_handle && table && !table->is_handle_valid(info.scene_handle)) break;
                 core::OwnerScope scope(s.owner);
                 if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
                     core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_exit");
@@ -342,7 +346,7 @@ void CAbiEventProjection::handle_scene_exit(const RuntimeSceneEvent& ev) {
     }
 
     if (table && lookup.slot_index != core::SceneHandleTable::kInvalidSlot) {
-        table->retire_slot(lookup.slot_index);
+        table->retire_slot(lookup.handle);
     }
 }
 

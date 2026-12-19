@@ -75,6 +75,15 @@ static void push_live_game_state(lua_State* L, const LiveGameplayState& st);
 
 static void push_telemetry_table(lua_State* L, const GameplayTelemetry& stats) {
     encode_telemetry(L, stats);
+    lua_pushboolean(L, stats.available);
+    lua_setfield(L, -2, "available");
+    lua_pushinteger(L, static_cast<lua_Integer>(stats.run_id));
+    lua_setfield(L, -2, "run_id");
+    lua_pushinteger(L, static_cast<lua_Integer>(stats.sequence));
+    lua_setfield(L, -2, "sequence");
+    lua_pushstring(L, !stats.available ? "unavailable" :
+                      stats.source == JudgementSource::Delegate ? "delegate" : "scene");
+    lua_setfield(L, -2, "source");
 }
 
 static void push_live_game_state(lua_State* L, const LiveGameplayState& st) {

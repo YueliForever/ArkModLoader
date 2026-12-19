@@ -22,6 +22,14 @@
 #include "script_host/lua_script_host.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
+#include "audio_service/fmod_audio_service.hpp"
+#include "gameplay_service/audio_clock_sync.hpp"
+#include "game/targets.hpp"
+#include "cocos312/node_abi.hpp"
+#include "gameplay_service/gameplay_context.hpp"
+#include "gameplay_service/gameplay_events.hpp"
+#include "song_select_service/song_select_service.hpp"
+#include "ui_service/scene_lifecycle_service.hpp"
 
 namespace {
 
@@ -373,6 +381,62 @@ int main(int argc, char** argv) {
         }));
         host.c_abi_event_projection().unsubscribe_frame_tick(1, h1);
         host.c_abi_event_projection().unsubscribe_frame_tick(2, h2);
+        auto& modules = host.module_registry();
+        auto& game = modules.services().require<GameplayContext>();
+        auto& songs = modules.services().require<SongSelectService>();
+        auto& lifecycle = modules.services().require<SceneLifecycleService>();
+        host.main_thread()->bind_current_thread_as_main();
+        using G = ark::bindings::GameplaySeams;
+        using Slots = ark::bindings::CocosNodeSlots;
+        alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> scene{};
+        void* slots[G::kGameSceneExpectedSlots]{};
+        slots[Slots::kOnEnter] = slots[Slots::kOnExit] = reinterpret_cast<void*>(+[](void*) {});
+        void** vtable = slots;
+        std::memcpy(scene.data(), &vtable, sizeof(vtable));
+        if (!lifecycle.install_scene_vtable("GameScene", slots, G::kGameSceneExpectedSlots)) return 1;
+        const auto enter = reinterpret_cast<void (*)(void*)>(slots[Slots::kOnEnter]);
+        const auto leave = reinterpret_cast<void (*)(void*)>(slots[Slots::kOnExit]);
+        songs.set_retry_launcher([](std::string_view, int32_t, int32_t, std::string*) { return true; });
+        auto run = [&](bool retry) {
+            if (!(retry ? songs.retry_last_song() : songs.launch_song("bench", 2))) std::abort();
+            game.attach_game_scene(scene.data(), "bench", 2);
+            enter(scene.data());
+            if (songs.confirmed_song_for_current_scene().first != "bench") std::abort();
+            leave(scene.data());
+            host.main_thread()->drain();
+        };
+        results.push_back(run_bench("Launch + enter + exit", 25, 1000, [&] { run(false); }));
+        results.push_back(run_bench("Retry + enter + exit", 25, 1000, [&] { run(true); }));
+        game.attach_game_scene(scene.data(), "bench", 2);
+        enter(scene.data());
+        results.push_back(run_bench("Chart identity + generation", 200, 100000, [&] {
+            if (game.chart_identity().difficulty != 2 || !game.scene_generation()) std::abort();
+        }));
+        results.push_back(run_bench("Scene snapshot", 200, 100000, [&] {
+            if (!lifecycle.scene_snapshot().main) std::abort();
+        }));
+        results.push_back(run_bench("Run snapshot", 200, 100000, [&] {
+            if (!game.run_snapshot().entered()) std::abort();
+        }));
+        NoteJudgedEvent note{};
+        GameplayTelemetry stats{};
+        results.push_back(run_bench("Judgement bus + projections", 200, 10000, [&] {
+            modules.events().publish(NoteJudgedBusEvent{&note, &stats});
+        }));
+        leave(scene.data());
+        FmodAudioService audio;
+        AudioProviderApiTable ap{};
+        ap.get_bgm_position = [](void*, int) { return 1000; };
+        ap.set_bgm_position = [](void*, int, int) {};
+        ap.set_bgm_paused = [](void*, bool, int) {};
+        audio.bind_provider_table(ap, true);
+        audio.set_provider_override(&ap);
+        AudioClockSync sync;
+        int64_t now = 0;
+        results.push_back(run_bench("Clock + ap + snapshot", 200, 100000, [&] {
+            (void)sync.poll(audio, now += 40, 1000, 0, true);
+            if (!sync.snapshot()) std::abort();
+        }));
         host.shutdown();
         fs::remove_all(tmp, ec);
     }

@@ -51,7 +51,7 @@ void* UiTreeService::get_running_scene_raw() const {
 ArkNodeHandle UiTreeService::get_running_scene_handle() const {
     if (!ui_) return kInvalidNodeHandle;
     void* scene = get_running_scene_raw();
-    return scene ? ui_->wrap_borrowed_node(scene, scene) : kInvalidNodeHandle;
+    return ui_->registered_scene_root(scene);
 }
 
 uintptr_t UiTreeService::canonical_vptr(const void* node) const {

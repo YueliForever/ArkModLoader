@@ -22,6 +22,10 @@ struct AudioRateStatus {
     std::string diagnostic_code;
     float source_rate = 1.0f;
     bool source_override = false;
+    uint64_t source_generation = 0;
+    bool channel_resolved = false;
+    bool interrupted = false;
+    std::optional<float> measured_rate;
 };
 
 /**
@@ -38,6 +42,8 @@ public:
     [[nodiscard]] virtual bool ready() const noexcept = 0;
     [[nodiscard]] virtual bool provider_ready() const noexcept = 0;
 
+    [[nodiscard]] virtual uint64_t source_generation() const noexcept { return 0; }
+    [[nodiscard]] virtual bool interrupted() const noexcept { return false; }
     virtual void forget_song() = 0;
     virtual void set_pitch_preserve(bool enabled) noexcept = 0;
     [[nodiscard]] virtual bool is_pitch_preserve() const noexcept { return false; }

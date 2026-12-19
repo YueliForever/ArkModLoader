@@ -80,6 +80,9 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
             generation = ++scene_generation_;
             chart_identity_ = {std::string(song_id), difficulty};
             chart_revision_ = 1;
+            run_ = {};
+            run_.phase = RunPhase::Preparing;
+            run_.game_generation = generation;
             preview_active_ = false;
             preview_return_ms_ = 0;
             preview_last_settled_ms_ = 0;
@@ -97,14 +100,7 @@ void GameplayContext::attach_game_scene(void* game_scene, std::string_view song_
         }
     }
     if (capabilities_ && game_scene) capabilities_->scene_changed(generation, true);
-    if (isolator_ && game_scene) {
-        std::string resolved_song_id(song_id);
-        if (resolved_song_id.empty()) {
-            resolved_song_id = chart_identity().song_id;
-        }
-        isolator_->begin_gameplay_session(resolved_song_id, game_scene);
-    }
-    if (telemetry_) telemetry_->reset_telemetry();
+    if (isolator_ && game_scene) isolator_->begin_gameplay_session(song_id, game_scene);
     if (audio_) audio_->forget_song();
     if (game_scene) track_chart_notes(game_scene);
 }
@@ -117,6 +113,13 @@ void GameplayContext::detach_game_scene(void* game_scene) {
     {
         std::lock_guard lock(mutex_);
         if (!game_scene || active_scene_ == game_scene) {
+            if (active_scene_) {
+                run_.chart = chart_identity_;
+                run_.chart_revision = chart_revision_;
+                run_.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
+                if (isolator_) run_.not_saved_latched |= isolator_->should_force_result_not_saved({}, active_scene_);
+                run_.phase = RunPhase::Exited;
+            }
             detached = active_scene_;
             generation = scene_generation_;
             active_scene_ = nullptr;
@@ -164,6 +167,9 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         }
     }
     if (detached) {
+        invalidate_frame_sample();
+        if (telemetry_) telemetry_->clear_active_scene(detached);
+        if (audio_) audio_->forget_song();
         remove_blank_sandbox_exit_ui(detached, false);
         time_frozen_.store(false, std::memory_order_release);
         const bool was_blank = blank_sandbox_.exchange(false, std::memory_order_acq_rel);
@@ -179,7 +185,7 @@ void GameplayContext::detach_game_scene(void* game_scene) {
         if (note_pipeline_) note_pipeline_->forget_scene_notes(detached);
         if (telemetry_) telemetry_->set_finish_suppressed(detached, false);
         clear_gauge_override();
-        if (isolator_) isolator_->end_gameplay_session();
+        if (isolator_) isolator_->end_gameplay_session(detached);
     }
 }
 
@@ -194,6 +200,7 @@ void* GameplayContext::active_scene() const noexcept {
 }
 
 bool GameplayContext::chart_is_mirrored() const {
+    if (!on_scene_thread()) return false;
     const auto chart = bindings::GameSceneView(active_scene(), bindings_.get()).logic_chart();
     return chart && chart.is_mirror();
 }
@@ -225,8 +232,65 @@ GameplayChartIdentity GameplayContext::resolve_chart_identity_locked() const {
 }
 
 GameplayChartIdentity GameplayContext::chart_identity() const {
+    const bool native = on_scene_thread();
     std::lock_guard lock(mutex_);
-    return resolve_chart_identity_locked();
+    return native ? resolve_chart_identity_locked() : chart_identity_;
+}
+
+void GameplayContext::bind_scene_root(void* scene, ArkNodeHandle root, uint64_t generation) {
+    std::lock_guard lock(mutex_);
+    if (!scene || scene != active_scene_) return;
+    if (root) run_.root = root;
+    if (generation) run_.scene_generation = generation;
+}
+
+GameRun GameplayContext::run_snapshot() const {
+    std::lock_guard lock(mutex_);
+    auto copy = run_;
+    if (active_scene_) {
+        copy.chart = chart_identity_;
+        copy.chart_revision = chart_revision_;
+        copy.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
+        if (isolator_ && !copy.not_saved_latched)
+            copy.not_saved_latched = isolator_->should_force_result_not_saved({}, active_scene_);
+    }
+    return copy;
+}
+
+bool GameplayContext::mark_settled(uint64_t run) {
+    std::lock_guard lock(mutex_);
+    if (!run_.entered() || run_.run_id != run || run_.settled) return false;
+    run_.settled = true;
+    run_.phase = RunPhase::Settled;
+    return true;
+}
+
+void GameplayContext::refresh_run_facts() {
+    if (!on_scene_thread()) return;
+    std::string discovered;
+    void* scene;
+    uint64_t generation;
+    {
+        std::lock_guard lock(mutex_);
+        scene = active_scene_;
+        if (!scene) return;
+        generation = scene_generation_;
+        if (chart_identity_.song_id.empty()) {
+            chart_identity_ = resolve_chart_identity_locked();
+            discovered = chart_identity_.song_id;
+        }
+        if (run_.phase == RunPhase::Entered && !chart_identity_.song_id.empty() && chart_identity_.difficulty >= 0)
+            run_.phase = RunPhase::Playing;
+        run_.offline = sandbox_mode() == ARK_SANDBOX_OFFLINE;
+    }
+    if (!isolator_) return;
+    if (!discovered.empty()) isolator_->begin_gameplay_session(discovered, scene);
+    const bool ready = isolator_->result_isolation_ready(isolator_->runtime_status());
+    const bool latched = isolator_->should_force_result_not_saved({}, scene);
+    std::lock_guard lock(mutex_);
+    if (!active_scene_ || generation != scene_generation_) return;
+    run_.isolation_ready = ready;
+    run_.not_saved_latched |= latched;
 }
 
 LiveGameplayState GameplayContext::read_state() const {
@@ -287,11 +351,16 @@ float GameplayContext::current_hp() const {
 }
 
 ArkNodeHandle GameplayContext::scene_handle() const {
+    if (!cocos_ || !on_scene_thread()) return kInvalidNodeHandle;
+    auto run = run_snapshot();
+    if (run.phase == RunPhase::Exited) return kInvalidNodeHandle;
+    if (run.root) return cocos_->is_valid(run.root) ? run.root : kInvalidNodeHandle;
     void* scene = active_scene();
-    return cocos_ ? cocos_->wrap_borrowed_node(scene, scene) : kInvalidNodeHandle;
+    return cocos_->wrap_borrowed_node(scene, scene);
 }
 
 ArkNodeHandle GameplayContext::background_layer_handle() const {
+    if (!on_scene_thread()) return kInvalidNodeHandle;
     void* scene = active_scene();
     if (!cocos_ || !scene) return kInvalidNodeHandle;
     void* background = bindings::GameSceneView(scene, bindings_.get()).background_layer().raw();
@@ -299,6 +368,7 @@ ArkNodeHandle GameplayContext::background_layer_handle() const {
 }
 
 ArkNodeHandle GameplayContext::ui_layer_handle() const {
+    if (!on_scene_thread()) return kInvalidNodeHandle;
     if (!cocos_) return kInvalidNodeHandle;
     void* scene = active_scene();
     if (!scene) return kInvalidNodeHandle;
@@ -307,6 +377,7 @@ ArkNodeHandle GameplayContext::ui_layer_handle() const {
 }
 
 ArkNodeHandle GameplayContext::hp_bar_handle() const {
+    if (!on_scene_thread()) return kInvalidNodeHandle;
     if (!cocos_) return kInvalidNodeHandle;
     void* scene = active_scene();
     if (!scene) return kInvalidNodeHandle;
@@ -317,6 +388,7 @@ ArkNodeHandle GameplayContext::hp_bar_handle() const {
 }
 
 ArkNodeHandle GameplayContext::track_layer_handle() const {
+    if (!on_scene_thread()) return kInvalidNodeHandle;
     if (!cocos_) return kInvalidNodeHandle;
     void* scene = active_scene();
     if (!scene) return kInvalidNodeHandle;
@@ -522,10 +594,7 @@ GameplayEligibilitySnapshot GameplayContext::get_eligibility(bool timeline_permi
         : timing_ && timing_->clock_hooked();
     if (isolator_) {
         const auto iso = isolator_->runtime_status();
-        snap.isolation_ready = (iso.result_builders_hooked >= 5 &&
-                                iso.online_eligible_hooked &&
-                                iso.normal_submit_hooked) ||
-                               isolator_->inline_hooks_installed();
+        snap.isolation_ready = isolator_->result_isolation_ready(iso);
     }
 
     const auto& b = bindings_.get();

@@ -504,6 +504,7 @@ bool FmodAudioService::is_transient_mixer_resume_error(int fmod_result) noexcept
 
 int FmodAudioService::handle_mixer_resume_call(void* fmod_system, int (*orig_fn)(void*)) {
     if (!orig_fn) return 0;
+    invalidate_channel();
     const int rc = orig_fn(fmod_system);
     if (rc == 0) {
         if (has_pending_mixer_resume_.load(std::memory_order_acquire)) {
@@ -637,6 +638,7 @@ void FmodAudioService::bind_api_table(const FmodApiTable& table) {
 }
 
 void FmodAudioService::bind_provider_table(const AudioProviderApiTable& table, bool gameplay_bgm_layout_verified) {
+    forget_song();
     provider_api_ = table;
     gameplay_bgm_layout_verified_ = gameplay_bgm_layout_verified;
 }
@@ -731,7 +733,7 @@ bool FmodAudioService::bind_game_image(const core::IBinaryImage& image) {
 }
 
 void FmodAudioService::set_provider_override(void* audio_provider_ptr) noexcept {
-    provider_override_.store(audio_provider_ptr, std::memory_order_release);
+    if (provider_override_.exchange(audio_provider_ptr) != audio_provider_ptr) forget_song();
 }
 
 bool FmodAudioService::install_provider_hooks(core::NativeHookRegistry& registry) {
@@ -1108,21 +1110,21 @@ void* FmodAudioService::resolve_active_channel_group() const noexcept {
     return bindings::AudioProviderView(provider, bindings_.get()).channel_group();
 }
 
+void FmodAudioService::set_interrupted(bool value) {
+    if (interrupted_.exchange(value) != value) invalidate_channel();
+}
+
 void FmodAudioService::forget_song() {
     cached_group_.store(nullptr, std::memory_order_release);
-    cached_channel_.store(nullptr, std::memory_order_release);
-    base_frequency_.store(0.0f, std::memory_order_release);
-    applied_rate_.store(-1.0f, std::memory_order_release);
-    pitch_dsp_channel_.store(nullptr, std::memory_order_release);
-    pitch_dsp_.store(nullptr, std::memory_order_release);
-    pitch_dsp_stage2_.store(nullptr, std::memory_order_release);
-    last_pitch_dsp_stages_.store(0, std::memory_order_release);
-    rate_fallback_active_.store(false, std::memory_order_release);
+    invalidate_channel();
     std::lock_guard lock(rate_diag_mutex_);
     last_rate_diag_code_.clear();
 }
 
 void FmodAudioService::invalidate_channel() {
+    ++source_generation_;
+    last_pitch_dsp_stages_ = 0;
+    rate_fallback_active_ = false;
     cached_channel_.store(nullptr, std::memory_order_release);
     base_frequency_.store(0.0f, std::memory_order_release);
     applied_rate_.store(-1.0f, std::memory_order_release);
@@ -1171,6 +1173,11 @@ AudioRateStatus FmodAudioService::rate_status() const {
     st.pitch_preserve = pitch_preserve_.load(std::memory_order_acquire);
     st.fallback_active = rate_fallback_active_.load(std::memory_order_acquire);
     std::lock_guard lock(rate_diag_mutex_);
+    st.source_generation = source_generation();
+    st.channel_resolved = cached_channel_.load() != nullptr;
+    st.interrupted = interrupted();
+    if (st.channel_resolved && !st.interrupted && measured_generation_ == st.source_generation)
+        st.measured_rate = measured_rate_;
     st.diagnostic_code = last_rate_diag_code_;
     return st;
 }
@@ -1253,9 +1260,10 @@ void FmodAudioService::on_play_bgm_post(void* provider, bool /*loop*/, int start
     // Native FMOD AudioProvider::playBGM takes (self, loop, channel, delay_ms),
     // so the BGM slot index arrives in arg2 (`start_ms`) when baseline/static bindings are active.
     const int effective_slot = (static_bgm_ || baseline_provider_layout_) ? start_ms : slot;
-    if (effective_slot == 0 && song_audio_active_.load(std::memory_order_acquire)) {
+    if (effective_slot == 0) {
         // playBGM creates/resumes a fresh channel inside slot 0's ChannelGroup; force rate re-application.
         invalidate_channel();
+        if (!song_audio_active_.load() || interrupted()) return;
         const float rate = desired_song_rate_.load(std::memory_order_acquire);
         (void)set_active_bgm_rate(rate);
     }
@@ -1337,6 +1345,7 @@ void* FmodAudioService::resolve_channel(void* channel_or_group) {
         const int rc_num = api_.group_get_num_channels(channel_or_group, &count);
         if (rc_num == 0) {
             if (count <= 0) {
+                if (prev_cached) invalidate_channel();
                 // Valid ChannelGroup with no active channel yet (e.g. between loadBGM and playBGM).
                 // Never pass the ChannelGroup* itself to FMOD_Channel_* (produces rc=30 INVALID_HANDLE).
                 return nullptr;
@@ -1345,18 +1354,13 @@ void* FmodAudioService::resolve_channel(void* channel_or_group) {
             if (api_.group_get_channel(channel_or_group, 0, &ch) == 0 && ch != nullptr) {
                 resolved = ch;
             } else {
+                if (prev_cached) invalidate_channel();
                 return nullptr;
             }
         }
     }
 
-    if (prev_cached != resolved) {
-        applied_rate_.store(-1.0f, std::memory_order_release);
-        base_frequency_.store(0.0f, std::memory_order_release);
-        pitch_dsp_.store(nullptr, std::memory_order_release);
-        pitch_dsp_stage2_.store(nullptr, std::memory_order_release);
-        pitch_dsp_channel_.store(nullptr, std::memory_order_release);
-    }
+    if (prev_cached != resolved) invalidate_channel();
     cached_group_.store(channel_or_group, std::memory_order_release);
     cached_channel_.store(resolved, std::memory_order_release);
     return resolved;
@@ -1368,7 +1372,7 @@ bool FmodAudioService::set_rate(void* channel_or_group, float rate) {
 
 bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, float rendered_rate) {
     ensure_symbols_resolved();
-    if (!ready() || !channel_or_group || !std::isfinite(rate) || rate <= 0.0f) return false;
+    if (interrupted() || !ready() || !channel_or_group || !std::isfinite(rate) || rate <= 0.0f) return false;
     const float clamped = std::clamp(rate, kMinPlaybackRate, kMaxPlaybackRate);
     requested_rate_.store(clamped, std::memory_order_release);
 
@@ -1383,6 +1387,7 @@ bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, fl
 
         // Prefer the Sound's immutable authored PCM sample rate via FMOD_Sound_GetDefaults
         // so repeated set_rate / forget_song / playBGM / relaunch cycles NEVER compound frequency!
+        const auto generation = source_generation();
         float base_hz = 0.0f;
         if (api_.channel_get_current_sound && api_.sound_get_defaults) {
             void* sound = nullptr;
@@ -1425,9 +1430,21 @@ bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, fl
             base_frequency_.store(base_hz, std::memory_order_release);
         }
 
+        if (generation != source_generation()) return false;
+        const auto read_back = [&] {
+            float hz = 0;
+            if (generation != source_generation()) return false;
+            const bool valid = api_.channel_get_frequency(ch, &hz) == 0 && std::isfinite(hz) && hz > 0;
+            std::lock_guard lock(rate_diag_mutex_);
+            if (generation != source_generation()) return false;
+            measured_generation_ = generation;
+            measured_rate_ = valid ? std::optional<float>(hz / base_hz * rendered_rate) : std::nullopt;
+            return true;
+        };
         const float dsp_rate = clamped / rendered_rate;
         const float target_hz = base_hz * dsp_rate;
         const int rc_set = api_.channel_set_frequency(ch, target_hz);
+        if (generation != source_generation()) return false;
         if (rc_set != 0) {
             if (attempt == 1 && logger_ && diag_rate_logs_.fetch_add(1, std::memory_order_relaxed) < 32) {
                 char buf[160];
@@ -1448,8 +1465,13 @@ bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, fl
             // Dual-stage PitchShift DSP failed for 2.01x-2.50x: safely roll back to 2.00x (1-stage 0.5x pitch).
             detach_pitch_dsp_slot(ch, pitch_dsp_stage2_);
             const float fallback_rate = std::clamp(2.0f * rendered_rate, kMinPlaybackRate, 2.0f);
-            (void)api_.channel_set_frequency(ch, base_hz * (fallback_rate / rendered_rate));
+            if (generation != source_generation()) return false;
+            if (api_.channel_set_frequency(ch, base_hz * (fallback_rate / rendered_rate)) != 0) {
+                invalidate_channel();
+                return false;
+            }
             const bool fb_dsp_ok = apply_pitch_dsp_if_enabled(ch, fallback_rate / rendered_rate);
+            if (!read_back()) return false;
             applied_rate_.store(fallback_rate, std::memory_order_release);
             desired_song_rate_.store(fallback_rate, std::memory_order_release);
             last_pitch_dsp_stages_.store(fb_dsp_ok ? 1 : 0, std::memory_order_release);
@@ -1468,6 +1490,7 @@ bool FmodAudioService::apply_channel_rate(void* channel_or_group, float rate, fl
             return false;
         }
 
+        if (!read_back()) return false;
         last_pitch_dsp_stages_.store(dsp_ok ? needed_stages : 0, std::memory_order_release);
         rate_fallback_active_.store(false, std::memory_order_release);
         {
@@ -1660,6 +1683,7 @@ bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
         prov = resolve_audio_provider();
     }
     if (!prov || !provider_api_.play_bgm) return false;
+    if (!channel) invalidate_channel();
     SdkBgmCallGuard guard;
     try {
         if (static_bgm_ || baseline_provider_layout_) {
@@ -1766,10 +1790,13 @@ bool FmodAudioService::set_bgm_volume(float volume, int channel) {
 }
 
 int32_t FmodAudioService::get_bgm_position(int channel) {
+    if (interrupted()) return 0;
+    const auto source = source_generation();
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.get_bgm_position) return 0;
     try {
-        return scale_ms(static_cast<int32_t>(provider_api_.get_bgm_position(prov, channel)), source_rate(channel));
+        const auto position = static_cast<int32_t>(provider_api_.get_bgm_position(prov, channel));
+        return source == source_generation() && !interrupted() ? scale_ms(position, source_rate(channel)) : 0;
     } catch (...) {
         return 0;
     }

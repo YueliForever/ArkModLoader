@@ -44,6 +44,7 @@ public:
 
     void set_sandbox_mode(ArkSandboxMode mode) noexcept;
 
+    void begin_run(void* scene, uint64_t run) override;
     void reset_telemetry(bool paused = false) override;
     void clear_active_scene(void* scene = nullptr) noexcept override;
     [[nodiscard]] GameplayTelemetry telemetry() const override;

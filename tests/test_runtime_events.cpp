@@ -38,6 +38,7 @@
 #include "support/test_host_fixtures.hpp"
 #include "support/test_runtime_config.hpp"
 #include "ui_service/scene_lifecycle_service.hpp"
+#include "ui_service/cocos_bridge.hpp"
 #include "ui_service/settings_ui_injector.hpp"
 #include "vfs_service/vfs_hook_service.hpp"
 #include "game/resolved_bindings.hpp"
@@ -211,12 +212,52 @@ void test_launch_confirmation_through_runtime_events() {
     ARK_CHECK(init(incoming.data()));
     ARK_CHECK(ready_count == 1 && source.last_launched_song().first == "overlap");
     ARK_CHECK(gameplay.scene_generation() == generation && gameplay.chart_identity().difficulty == 3);
+    const auto old_run = gameplay.run_snapshot();
     next.set_is_finished(true);
+    leave(incoming.data());
+    const auto previous = songs.last_completed_run();
+    ARK_CHECK(previous && previous->song_id == "overlap");
+    probe.clear();
+    next.set_is_finished(false);
+    enter(incoming.data());
+    ARK_CHECK(gameplay.run_snapshot().run_id != old_run.run_id);
+    const RuntimeSceneEvent old{"GameScene", incoming.data(), old_run.root, true, true, old_run.scene_generation};
+    PlayResultInfo stale;
+    stale.song_id = "overlap";
+    stale.difficulty = 3;
+    stale.score = 123456;
+    const RuntimeGameExitEvent old_exit{old, nullptr, nullptr, &stale, "overlap", 3, old_run.run_id};
+    bus.publish(SettleGameplayEvent{&old_exit});
+    ARK_CHECK(songs.last_completed_run()->score == previous->score);
+    next.set_is_finished(false);
     leave(incoming.data());
     probe.clear();
     const auto run = songs.last_completed_run();
     ARK_CHECK(run && run->song_id == "overlap" && run->game_mode == 0 && run->partner_id == partner);
     ARK_CHECK(songs.last_launched_session().game_mode == 1 && songs.get_partner() == 19);
+
+    auto& bridge = modules.services().require<CocosBridge>();
+    enter(incoming.data());
+    const auto dying = gameplay.run_snapshot();
+    const auto old_handle = host.c_abi_event_projection().last_entered_scene_handle();
+    ARK_CHECK(dying.entered() && dying.root && bridge.is_valid(dying.root) && old_handle);
+    int lost = 0;
+    probe.subscribe<GameplayExitEvent>(bus, [&](const GameplayExitEvent& ev) {
+        if (ev.exit && ev.exit->scene.destroyed) {
+            ++lost;
+            ARK_EXPECT(!ev.exit->state && !gameplay.is_active() && !gameplay.ui_layer_handle());
+        }
+    });
+    bridge.on_native_node_destroyed(incoming.data());
+    ARK_CHECK(lost == 1 && !bridge.is_valid(dying.root) && !lifecycle.scene_snapshot().main);
+    ARK_CHECK(!gameplay.is_active() && !gameplay.scene_handle());
+    enter(incoming.data());
+    ARK_CHECK(gameplay.run_snapshot().run_id != dying.run_id && gameplay.scene_handle() != dying.root);
+    ARK_CHECK(old_handle != host.c_abi_event_projection().last_entered_scene_handle());
+    bus.publish(SceneRootLostEvent{dying.root, incoming.data()});
+    ARK_CHECK(gameplay.is_active() && lost == 1);
+    leave(incoming.data());
+    probe.clear();
     host.shutdown();
 }
 

@@ -500,6 +500,23 @@ void bind_ios_platform_bridge(runtime::PlatformBridgeService& bridge,
     };
 
     bridge.bind_jni_dispatch(std::move(dispatch));
+    // Process notifications use the revocable route. Never capture a service or an Activity.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
+            [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+                            usingBlock:^(NSNotification*) {
+                if (auto target = PlatformBridgeService::acquire_callback_target()) target->report_window_focus(true);
+            }];
+            [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
+                            usingBlock:^(NSNotification*) {
+                if (auto target = PlatformBridgeService::acquire_callback_target()) target->report_window_focus(false);
+            }];
+        });
+        if (auto target = PlatformBridgeService::acquire_callback_target())
+            target->report_window_focus([UIApplication sharedApplication].applicationState == UIApplicationStateActive);
+    });
     if (logger) {
         logger->log(ARK_LOG_INFO, "PlatformBridge",
                     "Bound iOS UIKit/CoreGraphics/MetricKit PlatformBridge (alerts, forms, toast, picker, image, diagnostics, IPA updater, safe-area)");

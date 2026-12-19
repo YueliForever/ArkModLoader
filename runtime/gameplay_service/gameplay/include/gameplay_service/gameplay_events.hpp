@@ -36,6 +36,7 @@ struct RuntimeChartEvent {
     std::string_view song_id;
     int32_t difficulty = 2;
     uint64_t revision = 0;
+    uint64_t game_generation = 0;
 };
 
 struct RuntimeGameExitEvent {
@@ -45,6 +46,8 @@ struct RuntimeGameExitEvent {
     const PlayResultInfo* result = nullptr;
     std::string_view chart_song_id;
     int32_t chart_difficulty = 2;
+    uint64_t run_id = 0;
+    bool not_saved = false;
 };
 
 /* Distinct typed bus events for gameplay lifecycle stages */

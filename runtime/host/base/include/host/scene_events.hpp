@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <string>
 
 #include "host/node_handle.hpp"
 
@@ -19,6 +20,44 @@ struct RuntimeSceneEvent {
     ArkNodeHandle root = kInvalidNodeHandle;
     bool active_game = false;
     bool initialized = false;
+    uint64_t generation = 0;  // Lifecycle identity, distinct from the GameScene sequence.
+    bool destroyed = false;   // No native reads during destructor notification.
+};
+
+// Value-only edge. Subscribers can compare run_id after reading the current snapshot.
+enum class ScenePhase : uint8_t { Absent, Entered, Posted, Visible, Ready, Exited };
+enum class TransitionState : uint8_t { None, Pending, Completed, Cancelled, Superseded };
+enum class FocusBlock : uint8_t { None, Unknown, Background, Picker, WebView, Modal, Layer, NotReady };
+struct SceneTransition {
+    uint64_t id = 0;
+    ArkNodeHandle from = 0, to = 0;
+    TransitionState state = TransitionState::None;
+};
+struct SceneSnapshot {
+    uint64_t sequence = 0, scene_generation = 0;
+    ArkNodeHandle main = 0, top = 0;
+    ScenePhase phase = ScenePhase::Absent;
+    SceneTransition transition, previous;
+    bool initialized = false, mounted = false, visible = false, paused = false;
+    bool interactive = false;
+    FocusBlock blocked = FocusBlock::Unknown;
+};
+struct SceneReadyEvent { SceneSnapshot scene; };
+struct SceneChangedEvent { SceneSnapshot scene; };
+struct SceneRootLostEvent { ArkNodeHandle handle; void* identity; };
+struct InputFocusEvent {
+    // Reports the window as unknown until an adapter has actually observed it.
+    int window = -1;
+    bool picker = false, modal = false;
+};
+struct WebFocusEvent { uint32_t visible; };
+
+struct RunChangedEvent {
+    uint64_t run_id;
+    ArkNodeHandle root;
+    bool entered;
+    bool chart_ready;
+    uint64_t generation = 0;
 };
 
 struct ScenePreInitEvent {

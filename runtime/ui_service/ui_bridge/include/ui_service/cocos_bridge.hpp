@@ -177,6 +177,7 @@ public:
         return ops_ && ops_->is_native_cocos_node_ops();
     }
 
+    [[nodiscard]] ArkNodeHandle registered_scene_root(void* scene) const;
     ArkNodeHandle register_scene_root(void* scene_ptr, std::string_view scene_name) override;
 
     ArkNodeHandle wrap_borrowed_node(void* native_ptr, void* owner_scene) override;
@@ -394,6 +395,7 @@ public:
     using ChildrenChangedCallback = std::function<void(ArkNodeHandle parent)>;
     using NodeInvalidatedCallback = std::function<void(ArkNodeHandle handle, void* raw_node)>;
     void set_children_changed_callback(ChildrenChangedCallback cb);
+    void set_root_destroyed_callback(NodeInvalidatedCallback cb);
     void set_node_invalidated_callback(NodeInvalidatedCallback cb);
     void set_node_wrapped_callback(std::function<void(void*)> cb);
     [[nodiscard]] std::vector<void*> live_nodes() const;
@@ -493,6 +495,7 @@ private:
     std::function<bool()> texture_purge_cb_;
     ChildrenChangedCallback on_children_changed_;
     NodeInvalidatedCallback on_node_invalidated_;
+    NodeInvalidatedCallback on_root_destroyed_;
     std::function<void(void*)> on_node_wrapped_;
 
     static std::string make_texture_key(std::string_view mod_id, std::string_view path);

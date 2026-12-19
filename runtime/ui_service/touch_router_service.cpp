@@ -35,6 +35,7 @@ bool handle_native_touch(ArkTrackTouchPhase phase, void* glview, int num, const 
     if (out_consumed_mask) *out_consumed_mask = 0;
     auto* router = touch_state().router.load(std::memory_order_acquire);
     if (!router) return false;
+    if (!router->external_focus()) return false;
     if (num > 0 && xs && ys) {
         float dx = xs[0];
         float dy = ys[0];
@@ -52,6 +53,7 @@ bool handle_native_touch(ArkTrackTouchPhase phase, void* glview, int num, const 
         }
     }
     if (router->has_active_modal() || router->is_touch_input_blocked()) return true;
+    if (!router->gameplay_input_ready()) return false;
     const auto* id_arr = static_cast<const int64_t*>(ids);
     router->observe_forwarded_touches(phase, glview, num, id_arr, xs, ys);
 
@@ -98,7 +100,7 @@ void forward_touches_filtered(ArkTrackTouchPhase phase, TouchesFn orig,
                               void* zs, float* forces, void* extra, uint64_t consumed_mask) {
     if (!orig) return;
     auto* router = touch_state().router.load(std::memory_order_acquire);
-    const auto filter = router ? router->gameplay_touch_filter() : GameplayTouchFilter{};
+    const auto filter = router && router->gameplay_input_ready() ? router->gameplay_touch_filter() : GameplayTouchFilter{};
 
     if (phase == ARK_TRACK_TOUCH_BEGIN && consumed_mask != 0 && num > 0 && ids && xs && ys && num <= 16) {
         int64_t f_ids[16]{};
@@ -710,6 +712,10 @@ bool TouchRouterService::unregister_key_listener(uint64_t listener_id) {
     return key_listeners_.size() != before;
 }
 
+void TouchRouterService::set_external_focus(bool available) {
+    if (external_focus_.exchange(available) && !available) dispatch_design_touch(3, 0, 0);
+}
+
 void TouchRouterService::set_active_scene(std::string_view scene_name) {
     std::lock_guard lock(mutex_);
     active_scene_name_ = std::string(scene_name);
@@ -774,6 +780,7 @@ bool TouchRouterService::simulate_native_tap_node(ArkNodeHandle node_handle) {
 }
 
 bool TouchRouterService::dispatch_key_event(const PlatformKeyEvent& ev) {
+    if (!external_focus()) return false;
     // Hard safety guard: hardware volume / power / camera / headset keys ALWAYS pass through untouched.
     if (IPlatformInputPort::is_protected_system_key(ev.key_code)) {
         return false;
@@ -932,6 +939,7 @@ void* TouchRouterService::running_scene_raw() const noexcept {
 }
 
 bool TouchRouterService::dispatch_design_touch(int phase, float design_x, float design_y) {
+    if (phase != 3 && !external_focus()) return false;
     ButtonPressCallback press_cb;
     bool press_arg = false;
     ButtonClickCallback click_cb;

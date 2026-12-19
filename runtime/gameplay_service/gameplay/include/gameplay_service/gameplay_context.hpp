@@ -81,6 +81,10 @@ public:
     /* Lifecycle attachment (called on GameScene enter/exit) */
     void attach_game_scene(void* game_scene, std::string_view song_id = {}, int32_t difficulty = -1);
     void detach_game_scene(void* game_scene = nullptr);
+    void bind_scene_root(void* scene, ArkNodeHandle root, uint64_t generation);
+    [[nodiscard]] GameRun run_snapshot() const override;
+    bool mark_settled(uint64_t run);
+    void refresh_run_facts();
     [[nodiscard]] bool is_active() const noexcept override;
     [[nodiscard]] bool is_gameplay_active() const noexcept override { return is_active(); }
     [[nodiscard]] void* active_scene() const noexcept override;
@@ -384,6 +388,7 @@ private:
     void (*native_refresh_active_notes_)(void*) = nullptr;
     ArcColorReleaseTouchFn native_arc_color_release_touch_ = nullptr;
     GameplayChartIdentity chart_identity_;
+    GameRun run_;  // Identity and terminal facts. Live chart fields come from the chart owner above.
     std::string hud_jacket_override_;
     struct PendingSandbox {
         SandboxLaunchOptions options;

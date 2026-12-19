@@ -1012,6 +1012,7 @@ size_t OnlineSyncIsolator::protected_song_count() const {
 
 void OnlineSyncIsolator::begin_gameplay_session_for_scene(void* scene_ptr) {
     std::lock_guard lock(mutex_);
+    if (scene_ptr && session_scene_ == scene_ptr) return;
     session_scene_ = scene_ptr;
     active_song_id_.clear();
     t_result_song_id.clear();
@@ -1064,8 +1065,10 @@ void OnlineSyncIsolator::begin_gameplay_session(std::string_view song_id, void* 
     }
 }
 
-void OnlineSyncIsolator::end_gameplay_session() {
+void OnlineSyncIsolator::end_gameplay_session(const void* expected_scene) {
     std::lock_guard lock(mutex_);
+    if (expected_scene && session_scene_ != expected_scene) return;
+    session_scene_ = nullptr; // The result latch survives, the native identity does not.
     // Intentionally keep session_reasons_ and force_not_saved_ latched through
     // all Result scenes until the next begin_gameplay_session() starts!
 }
@@ -1076,13 +1079,11 @@ std::string OnlineSyncIsolator::active_song_id() const {
 }
 
 void OnlineSyncIsolator::mark_session_modified(std::string_view reason) {
-    std::lock_guard lock(mutex_);
-    if (!reason.empty()) {
-        session_reasons_.emplace(reason);
-    } else {
-        session_reasons_.insert("mod_gameplay_mutation");
+    {
+        std::lock_guard lock(mutex_);
+        session_reasons_.emplace(reason.empty() ? "mod_gameplay_mutation" : reason);
+        force_not_saved_ = true;
     }
-    force_not_saved_ = true;
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "OnlineIsolator",
                      "Session isolated (NOT SAVED / offline): " + std::string(reason));
@@ -1125,9 +1126,10 @@ std::vector<std::string> OnlineSyncIsolator::modification_reasons() const {
     return {session_reasons_.begin(), session_reasons_.end()};
 }
 
-bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id) const {
+bool OnlineSyncIsolator::should_force_result_not_saved(std::string_view song_id, const void* expected_scene) const {
     const auto net_mode = network_mode_.load(std::memory_order_acquire);
     std::lock_guard lock(mutex_);
+    if (expected_scene && session_scene_ != expected_scene) return false;
     // Controlled engine reflection mutations and automated play ALWAYS force NOT SAVED!
     if (reflect_isolation_latched_ || has_automated_play_reason(session_reasons_)) {
         return true;

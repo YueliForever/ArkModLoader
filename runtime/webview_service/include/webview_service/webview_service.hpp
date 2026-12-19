@@ -101,10 +101,10 @@ public:
     void on_scene_enter(std::string_view scene_name,
                         bool active_game,
                         ArkNodeHandle root,
-                        bool scene_initialized = true);
-    void on_gameplay_ready(uint32_t settle_frames = 0);
+                        bool chart_ready = false, uint64_t generation = 0);
+    void on_gameplay_ready(ArkNodeHandle root, uint64_t generation = 0);
     void on_scene_exit(std::string_view scene_name, bool active_game, ArkNodeHandle root);
-    void on_frame();
+    uint32_t on_frame();
     void unregister_mod(std::string_view owner_mod_id);
 
     /* Thread-safe platform callbacks (invoked from Android UI/JavaBridge or iOS WebKit main queue) */
@@ -152,7 +152,6 @@ private:
         uint32_t gameplay_exit_grace_ms = 0;
         bool gameplay_grace_armed = false;
         bool waiting_gameplay_ready = false;
-        uint32_t gameplay_ready_settle_frames = 0;
         int64_t gameplay_grace_deadline_ms = 0;
         bool allow_vfs_assets = false;
         bool caller_has_vfs_cap = false;
@@ -203,6 +202,8 @@ private:
     core::IVfsFacet* vfs_ = nullptr;
 
     std::atomic<bool> safe_mode_{false};
+    ArkNodeHandle gameplay_root_ = 0;
+    uint64_t gameplay_generation_ = 0;
     std::atomic<bool> in_gameplay_{false};
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
     std::atomic<uint32_t> max_concurrent_{kDefaultMaxConcurrent};

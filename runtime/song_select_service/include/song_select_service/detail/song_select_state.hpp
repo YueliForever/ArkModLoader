@@ -27,6 +27,11 @@ struct LaunchRecord {
     uint64_t catalog_revision = 0;
     uint64_t target_generation = 0;
     uint64_t options_token = 0;
+    uint64_t run_id = 0;
+    uint64_t request_id = 0;
+    uint64_t partner_version = 0;
+    uint64_t selection_seq = 0;
+    uint64_t asset_revision = 0;
 };
 
 struct DisplayOverrideRecord {
@@ -65,6 +70,7 @@ struct SongSelectRuntimeState {
     PartnerSelection fallback_partner;
     uint64_t selection_seq = 0;
     uint64_t scene_seq = 0;
+    uint64_t scene_generation = 0;
     uint64_t cache_seq = 0;
 
     SongSelectFilter filter{};

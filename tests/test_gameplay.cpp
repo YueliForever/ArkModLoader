@@ -173,6 +173,7 @@ void test_telemetry_listener_restart() {
             auto& svc = modules.services().require<GameplayTelemetryService>();
             ARK_CHECK(svc.install_on_vtable(vtable, GameplaySeams::kGameSceneExpectedSlots,
                                             ARK_SANDBOX_STANDARD));
+            svc.begin_run(scene.data(), pass);
             const auto subscription = modules.events().subscribe<NoteJudgedBusEvent>(
                 [&](const NoteJudgedBusEvent&) { ++published; });
             using Judge = void (*)(void*, void*, int, int);
@@ -211,7 +212,7 @@ void test_gameplay_telemetry_live_vtable() {
     GameplayTelemetryService svc(resolver, hook_reg);
 
     ARK_CHECK(svc.install_on_vtable(gs_vtable, GameplaySeams::kGameSceneExpectedSlots,
-                                   ARK_SANDBOX_STANDARD, delegate_vtable));
+                                   ARK_SANDBOX_STANDARD));
     svc.reset_telemetry();
 
     using UpdateFn = void (*)(void*, float);
@@ -224,6 +225,7 @@ void test_gameplay_telemetry_live_vtable() {
     std::array<uint8_t, 0x500> fake_scene{};
 
     // Forward the original frame delta in standard mode.
+    svc.begin_run(fake_scene.data(), 1);
     g_last_received_dt = 0.0f;
     call_update(fake_scene.data(), 0.1f);
     ARK_CHECK(g_last_received_dt > 0.099f && g_last_received_dt < 0.101f); // Unmodified dt in standard mode!
@@ -238,8 +240,26 @@ void test_gameplay_telemetry_live_vtable() {
     ARK_CHECK(st.max_pure_count == 1 && st.pure_count == 2 && st.far_count == 1 && st.lost_count == 1);
     ARK_CHECK(st.early_count == 1 && st.late_count == 1 && st.max_combo == 3 && st.current_combo == 0);
     ARK_CHECK(listener_hits == 4);
+    svc.clear_active_scene(fake_scene.data());
+    call_judge(&fake_scene, nullptr, GameplaySeams::kJudgeMaxPure, GameplaySeams::kEarlyLateNone);
+    ARK_CHECK(listener_hits == 4 && svc.telemetry().pure_count == 2);
+    call_update(fake_scene.data(), 0.1f);
     svc.remove_note_judged_listener(sub);
 
+    ARK_CHECK(!svc.telemetry().available && st.sequence == 4 && st.source == JudgementSource::Scene);
+    svc.uninstall();
+    ARK_CHECK(svc.install_on_vtable(gs_vtable, GameplaySeams::kGameSceneExpectedSlots,
+                                    ARK_SANDBOX_STANDARD, delegate_vtable));
+    svc.begin_run(fake_scene.data(), 2);
+    uint64_t withdrawn = 0;
+    auto first = svc.add_note_judged_listener([&](int, int, const GameplayTelemetry& current) {
+        ARK_EXPECT(current.run_id == 2 && current.source == JudgementSource::Delegate);
+        ++listener_hits;
+        svc.remove_note_judged_listener(withdrawn);
+    });
+    withdrawn = svc.add_note_judged_listener([&](int, int, const GameplayTelemetry&) { listener_hits += 100; });
+    call_judge(&fake_scene, nullptr, GameplaySeams::kJudgeMaxPure, GameplaySeams::kEarlyLateNone);
+    ARK_CHECK(svc.telemetry().sequence == 0);
     auto* delegate = fake_scene.data() + GameplaySeams::kGameModelDelegateOffset;
     const auto delegate_judge = reinterpret_cast<JudgeFn>(delegate_vtable[GameplaySeams::kModelDelegateNoteJudgedSlot]);
     using MissFn = void (*)(void*, void*);
@@ -247,7 +267,9 @@ void test_gameplay_telemetry_live_vtable() {
     const int original_calls = g_orig_judge_calls;
     delegate_judge(delegate, nullptr, GameplaySeams::kJudgeMaxPure, GameplaySeams::kEarlyLateNone);
     delegate_miss(delegate, nullptr);
-    ARK_CHECK(svc.telemetry().max_pure_count == 2 && svc.telemetry().lost_count == 2);
+    ARK_CHECK(svc.telemetry().max_pure_count == 1 && svc.telemetry().lost_count == 1);
+    ARK_CHECK(svc.telemetry().sequence == 2 && listener_hits == 6);
+    svc.remove_note_judged_listener(first);
     ARK_CHECK(g_orig_judge_calls == original_calls + 2);
 
     // Telemetry uses the same native frame delta in offline mode.
@@ -469,6 +491,7 @@ void test_precision_telemetry_and_logic_note_delta_ms() {
     put_f32(fake_pos, GameplaySeams::kNotePosYOffset, 0.0f);
     put_f32(fake_pos, GameplaySeams::kNotePosLaneOffset, 3.0f);
     put_i32(fake_tl, GameplaySeams::kTimelineRawAudioMsOffset, 990);
+    svc.begin_run(fake_scene.data(), 3);
     call_judge(fake_scene.data(), fake_note.data(), GameplaySeams::kJudgePure, GameplaySeams::kEarlyLateEarly);
 
     // 2. ArcTap note at 2000ms, hit at 2040ms (raw 2050 - 10) -> delta = +40ms (LATE PURE)
@@ -1769,6 +1792,7 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
     ARK_CHECK(game.execute_preview_transaction({}).error_code == "unsupported");
     ARK_CHECK(api.get_eligibility(&native) && !native.preview_eligible);
     ARK_CHECK(api.set_no_fail(true));
+    ARK_CHECK(game.run_snapshot().not_saved_latched && !game.run_snapshot().native_saved.has_value());
     gameplay.stage = ModuleStage::WaitingForGl;
     published.submit_modules(graph);
     const auto deferred = game.get_eligibility();
@@ -1780,12 +1804,14 @@ void test_gameplay_availability_rechecks_caller_scene_and_provider() {
     ARK_CHECK(game.get_eligibility().preview.allows());
 
     game.detach_game_scene(scene.data());
+    ARK_CHECK(game.run_snapshot().phase == RunPhase::Exited && game.run_snapshot().not_saved_latched);
     const auto exited = published.load();
     ARK_CHECK(!exited->scene_active && !game.get_eligibility().preview.eligible && !api.set_no_fail(true));
     game.detach_game_scene(scene.data());
     ARK_CHECK(published.load() == exited);
     game.attach_game_scene(scene.data(), "other", 3);
     game.mark_gameplay_entered(scene.data());
+    ARK_CHECK(!game.run_snapshot().not_saved_latched);
     PreviewSeekRequest stale{};
     stale.expected_scene_generation = allowed.scene_generation;
     ARK_CHECK(game.execute_preview_transaction(stale).stale_rejected);

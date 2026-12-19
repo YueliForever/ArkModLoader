@@ -103,6 +103,12 @@ public:
                          DesignRect fallback_rect,
                          bool modal_only,
                          SliderChangeCallback on_change) override;
+    void set_external_focus(bool available);
+    void set_scene_interactive(bool interactive) noexcept { scene_interactive_.store(interactive); }
+    [[nodiscard]] bool gameplay_input_ready() const noexcept {
+        return external_focus() && scene_interactive_.load();
+    }
+    [[nodiscard]] bool external_focus() const noexcept { return external_focus_.load(); }
     void set_active_scene(std::string_view scene_name) override;
     bool simulate_native_tap_node(ArkNodeHandle node_handle) override;
 
@@ -201,6 +207,8 @@ private:
     std::array<NativeTouch, 16> native_touches_{};
     size_t native_touch_count_ = 0;
 
+    std::atomic_bool external_focus_{true};
+    std::atomic_bool scene_interactive_{true};
     mutable std::mutex mutex_;
     std::vector<ButtonEntry> buttons_;
     std::vector<ScrollAreaEntry> scroll_areas_;

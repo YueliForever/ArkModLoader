@@ -1192,49 +1192,10 @@ bool WebViewService::mount_virtual_file(uint64_t handle,
     return true;
 }
 
-static bool is_in_game_overlay_scene(std::string_view scene_name) noexcept {
-    return scene_name == "PauseLayer" ||
-           scene_name == "SettingsLayerV2" ||
-           scene_name == "PartnerSelectDialog" ||
-           scene_name == "TopBar" ||
-           scene_name == "HiddenSongIntroLayer" ||
-           scene_name == "FinaleSongIntroLayer" ||
-           scene_name == "KonzetsuSongIntroLayer";
-}
-
-void WebViewService::on_scene_enter(std::string_view scene_name,
-                                    bool active_game,
-                                    ArkNodeHandle /*root*/,
-                                    bool scene_initialized) {
-    if (!active_game) {
-        // When any top-level non-gameplay scene enters (MainMenuScene, SongSelectScene, *ResultScene, etc.),
-        // guarantee `in_gameplay_` is cleared even if GameScene::onExit() ran out of order during a
-        // Cocos2d-x TransitionScene swap (prevents stuck "WebView is disabled during active gameplay").
-        if (!is_in_game_overlay_scene(scene_name) && in_gameplay_.exchange(false, std::memory_order_acq_rel)) {
-            std::vector<std::pair<uint64_t, bool>> to_resume;
-            WebViewBackend backend_copy;
-            {
-                std::lock_guard lock(mutex_);
-                backend_copy = backend_;
-                for (auto& [h, inst] : views_) {
-                    inst->gameplay_grace_armed = false;
-                    inst->waiting_gameplay_ready = false;
-                    inst->gameplay_ready_settle_frames = 0;
-                    if (inst->paused_for_gameplay) {
-                        inst->paused_for_gameplay = false;
-                        to_resume.emplace_back(h, inst->visible);
-                    }
-                }
-            }
-            for (const auto& [h, was_visible] : to_resume) {
-                if (backend_copy.set_paused) backend_copy.set_paused(h, false);
-                if (was_visible && backend_copy.set_visible) backend_copy.set_visible(h, true);
-            }
-        }
-        return;
-    }
+void WebViewService::on_scene_enter(std::string_view, bool active_game, ArkNodeHandle root,
+                                    bool chart_ready, uint64_t generation) {
+    if (!active_game) return;
     in_gameplay_.store(true, std::memory_order_release);
-
     std::vector<uint64_t> to_close;
     std::vector<std::pair<uint64_t, uint32_t>> to_grace;
     std::vector<uint64_t> to_pause;
@@ -1242,25 +1203,18 @@ void WebViewService::on_scene_enter(std::string_view scene_name,
     const int64_t now_ms = steady_now_ms();
     {
         std::lock_guard lock(mutex_);
+        const bool changed = gameplay_root_ != root || gameplay_generation_ != generation;
+        gameplay_root_ = root;
+        gameplay_generation_ = generation;
         backend_copy = backend_;
         for (auto& [h, inst] : views_) {
             if (inst->close_on_gameplay) {
                 if (inst->gameplay_exit_grace_ms > 0) {
-                    if (!inst->gameplay_grace_armed) {
+                    if (changed || !inst->gameplay_grace_armed) {
                         inst->gameplay_grace_armed = true;
-                        if (!scene_initialized) {
-                            // Arcaea's GameLoadingScene invokes GameScene::onEnter() BEFORE GameScene::init()
-                            // finishes loading charts/audio and before vanilla Shutter swaps out.
-                            // Hold the opaque mod curtain sealed until on_gameplay_ready() fires (7.5s ceiling).
-                            inst->waiting_gameplay_ready = true;
-                            inst->gameplay_ready_settle_frames = 0;
-                            inst->gameplay_grace_deadline_ms = now_ms + 7500;
-                        } else {
-                            inst->waiting_gameplay_ready = false;
-                            inst->gameplay_ready_settle_frames = 0;
-                            inst->gameplay_grace_deadline_ms = now_ms + static_cast<int64_t>(inst->gameplay_exit_grace_ms);
-                            to_grace.emplace_back(h, inst->gameplay_exit_grace_ms);
-                        }
+                        inst->waiting_gameplay_ready = !chart_ready;
+                        inst->gameplay_grace_deadline_ms = now_ms + (chart_ready ? inst->gameplay_exit_grace_ms : 7500);
+                        if (chart_ready) to_grace.emplace_back(h, inst->gameplay_exit_grace_ms);
                     }
                 } else {
                     to_close.push_back(h);
@@ -1284,23 +1238,16 @@ void WebViewService::on_scene_enter(std::string_view scene_name,
     }
 }
 
-void WebViewService::on_gameplay_ready(uint32_t settle_frames) {
+void WebViewService::on_gameplay_ready(ArkNodeHandle root, uint64_t generation) {
     std::vector<std::pair<uint64_t, uint32_t>> to_emit;
     const int64_t now_ms = steady_now_ms();
     {
         std::lock_guard lock(mutex_);
+        if (!root || root != gameplay_root_ || generation != gameplay_generation_) return;
         for (auto& [h, inst] : views_) {
-            if (!inst->waiting_gameplay_ready) continue;
-            if (settle_frames > 0) {
-                if (inst->gameplay_ready_settle_frames == 0) {
-                    inst->gameplay_ready_settle_frames = settle_frames;
-                }
-            } else {
-                inst->waiting_gameplay_ready = false;
-                inst->gameplay_ready_settle_frames = 0;
-                inst->gameplay_grace_deadline_ms = now_ms + static_cast<int64_t>(inst->gameplay_exit_grace_ms);
-                to_emit.emplace_back(h, inst->gameplay_exit_grace_ms);
-            }
+            if (!std::exchange(inst->waiting_gameplay_ready, false)) continue;
+            inst->gameplay_grace_deadline_ms = now_ms + inst->gameplay_exit_grace_ms;
+            to_emit.emplace_back(h, inst->gameplay_exit_grace_ms);
         }
     }
     for (const auto& [h, grace_ms] : to_emit) {
@@ -1309,46 +1256,37 @@ void WebViewService::on_gameplay_ready(uint32_t settle_frames) {
     }
 }
 
-void WebViewService::on_frame() {
-    std::vector<std::pair<uint64_t, uint32_t>> ready_emit;
-    std::vector<uint64_t> expired;
+uint32_t WebViewService::on_frame() {
+    std::vector<std::pair<uint64_t, bool>> expired;
+    uint32_t visible = 0;
     const int64_t now_ms = steady_now_ms();
     {
         std::lock_guard lock(mutex_);
         for (auto& [h, inst] : views_) {
             std::erase_if(inst->invocations, [](const auto& entry) { return entry.second.request.terminal(); });
-            if (inst->waiting_gameplay_ready && inst->gameplay_ready_settle_frames > 0) {
-                --inst->gameplay_ready_settle_frames;
-                if (inst->gameplay_ready_settle_frames == 0) {
-                    inst->waiting_gameplay_ready = false;
-                    inst->gameplay_grace_deadline_ms = now_ms + static_cast<int64_t>(inst->gameplay_exit_grace_ms);
-                    ready_emit.emplace_back(h, inst->gameplay_exit_grace_ms);
-                    continue;
-                }
-            }
-            if (inst->gameplay_grace_armed && now_ms >= inst->gameplay_grace_deadline_ms) {
-                expired.push_back(h);
-            }
+            if (inst->visible && !inst->paused_for_gameplay) ++visible;
+            if (inst->gameplay_grace_armed && now_ms >= inst->gameplay_grace_deadline_ms)
+                expired.emplace_back(h, inst->waiting_gameplay_ready);
         }
     }
-    for (const auto& [h, grace_ms] : ready_emit) {
-        const std::string payload = "{\"grace_ms\":" + std::to_string(grace_ms) + "}";
-        (void)post_message(h, "ark:gameplay_enter", payload);
-    }
-    for (uint64_t h : expired) {
-        (void)close_internal(h, "gameplay_entered", true, true);
-    }
+    for (auto [h, waiting] : expired)
+        (void)close_internal(h, waiting ? "gameplay_unconfirmed" : "gameplay_entered", true, true);
+    return visible;
 }
 
 void WebViewService::on_scene_exit(std::string_view /*scene_name*/, bool active_game, ArkNodeHandle root) {
     if (active_game) {
-        in_gameplay_.store(false, std::memory_order_release);
         std::vector<std::pair<uint64_t, bool>> to_resume;
         WebViewBackend backend_copy;
         {
             std::lock_guard lock(mutex_);
+            if (gameplay_root_ != root) return;
+            gameplay_root_ = 0;
+            gameplay_generation_ = 0;
+            in_gameplay_.store(false, std::memory_order_release);
             backend_copy = backend_;
             for (auto& [h, inst] : views_) {
+                inst->gameplay_grace_armed = inst->waiting_gameplay_ready = false;
                 if (inst->paused_for_gameplay) {
                     inst->paused_for_gameplay = false;
                     to_resume.emplace_back(h, inst->visible);

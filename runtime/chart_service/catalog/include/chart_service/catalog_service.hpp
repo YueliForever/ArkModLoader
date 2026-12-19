@@ -80,6 +80,7 @@ public:
     void set_live_bg_override(std::string_view song_id,
                               std::string_view base_bg_key,
                               std::unordered_map<int32_t, std::string> diff_bg_keys = {}) override;
+    [[nodiscard]] CatalogPublication publication(std::string_view song = {}) const override;
     [[nodiscard]] uint64_t catalog_revision() const override;
 
     /* Pack & Song queries */

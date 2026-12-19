@@ -798,6 +798,7 @@ void PlatformBridgeService::shutdown() {
         retired = std::exchange(jni_, JniDispatch{});
         queued.swap(work_);
         retired_requests.swap(pending_);
+        window_focus_ = -1;
         watches.swap(store_watches_);
         store_watch_count_.store(0, std::memory_order_release);
     }
@@ -1622,6 +1623,15 @@ AsyncRequest PlatformBridgeService::pending_request(uint64_t id) {
     return it->second.request;
 }
 
+bool PlatformBridgeService::has_pending_dialog() const {
+    std::lock_guard lock(mutex_);
+    // A terminal picker may be retained for collection after its owner retires.
+    // An outstanding OS dialog still blocks input even if its listener detached.
+    return std::any_of(pending_.begin(), pending_.end(), [](const auto& entry) {
+        return entry.second.takes_focus() && !entry.second.request.terminal();
+    });
+}
+
 void PlatformBridgeService::collect_released_requests() {
     std::vector<decltype(Pending::callback)> released;
     std::lock_guard lock(mutex_);
@@ -1639,7 +1649,9 @@ void PlatformBridgeService::collect_released_requests() {
             } else if (!callback) return;
             released.emplace_back(std::exchange(callback, {}));
         }, pending.callback);
-        if (pending.request.terminal()) it = pending_.erase(it);
+        if (pending.request.terminal()) {
+            it = pending_.erase(it);
+        }
         else ++it;
     }
 }

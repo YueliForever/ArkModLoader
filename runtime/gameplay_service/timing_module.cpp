@@ -20,7 +20,7 @@ public:
         ctx.publish->provide_port<IGameplayTimingPort>(timing_.get());
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
-                if (ev.scene.name == "GameScene" && ev.scene.scene && timing_) {
+                if (ev.scene.active_game && ev.scene.scene && timing_ && !timing_->has_scene()) {
                     timing_->attach_scene(ev.scene.scene);
                 }
             });

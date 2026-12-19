@@ -698,7 +698,6 @@ local function launch_song_from_web(song_id, diff)
 
     if ark and ark.play and ark.play.launch then
         state.runtime.launching_gameplay = true
-        state.runtime.launching_since_ms = utils.now_ms()
         state.runtime.return_to_studio_scene = true
         state.runtime.open_initial_view = "songs"
         state.runtime.auto_preview_on_open = true
@@ -710,7 +709,6 @@ local function launch_song_from_web(song_id, diff)
             return { ok = true, mode = "direct" }
         end
         state.runtime.launching_gameplay = false
-        state.runtime.launching_since_ms = 0
         state.runtime.return_to_studio_scene = false
         state.runtime.auto_preview_on_open = false
         return nil, "启动游玩失败: " .. tostring(err or res)
@@ -744,14 +742,12 @@ local function launch_replay_from_web(song_id, diff, replay_id)
         audio_preview.stop()
         audio_preview.release_control()
         state.runtime.launching_gameplay = true
-        state.runtime.launching_since_ms = utils.now_ms()
         state.runtime.return_to_studio_scene = true
         state.runtime.open_initial_view = "songs"
         state.runtime.auto_preview_on_open = true
         local ok, err = pcall(ark.replay.start_playback, replay_id)
         if not ok then
             state.runtime.launching_gameplay = false
-            state.runtime.launching_since_ms = 0
             state.runtime.return_to_studio_scene = false
             state.runtime.auto_preview_on_open = false
             return nil, "播放回放失败: " .. tostring(err)
@@ -1657,7 +1653,6 @@ function M.mount(scene_root, host_mode, opts)
             web.handle = 0
             web.jobs = {}
             state.runtime.launching_gameplay = false
-            state.runtime.launching_since_ms = 0
             if was_handle == 0 then
                 if state.runtime.studio_open and not M.is_open() then
                     state.runtime.studio_open = false
@@ -1729,7 +1724,6 @@ function M.close(reason)
         web.handle = 0
     end
     state.runtime.launching_gameplay = false
-    state.runtime.launching_since_ms = 0
     if r ~= "remount" then
         if r == "gameplay_entered" then
             audio_preview.is_playing = false
@@ -1773,15 +1767,6 @@ function M.on_frame(dt, skip_job)
         audio_preview.restore_main_menu_bgm()
         state.notify("已切回原版选曲模式，再次点击开始游戏即可进入原版选曲", 3.2)
         return
-    end
-    if state.runtime.launching_gameplay and (tonumber(state.runtime.launching_since_ms) or 0) > 0 then
-        local elapsed = now - tonumber(state.runtime.launching_since_ms)
-        if elapsed >= 480 then
-            -- Vanilla Arcaea's ~0.5s shutter has now closed completely over MainMenuScene:
-            -- dismiss Chart Studio cleanly right into the closed shutter -> GameScene load!
-            M.close("gameplay_entered")
-            return
-        end
     end
     if audio_preview.is_playing then
         if now - (web.last_audio_push_ms or 0) >= 160 then

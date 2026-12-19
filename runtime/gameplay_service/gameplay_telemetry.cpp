@@ -1,3 +1,4 @@
+#include <memory>
 #include "gameplay_service/gameplay_telemetry.hpp"
 
 #include <algorithm>
@@ -50,6 +51,7 @@ struct TelemetryHookState {
         uint64_t id = 0;
         NoteJudgedListener cb;
         NoteJudgedDetailListener detail_cb;
+        std::shared_ptr<std::atomic_bool> live = std::make_shared<std::atomic_bool>(true);
     };
     std::vector<Sub> judge_subs;
     FrameTickListener tick_cb;
@@ -175,13 +177,12 @@ void populate_note_event(const void* game_scene,
 
 void hooked_game_scene_update(void* game_scene, float dt) {
     auto& st = state();
-    st.active_scene.store(game_scene, std::memory_order_release);
 
     FrameTickListener tick_to_fire;
     {
         std::lock_guard lock(st.mutex);
-        tick_to_fire = st.tick_cb;
-        if (!st.stats.paused && dt > 0.0f) {
+        if (st.active_scene == game_scene) tick_to_fire = st.tick_cb;
+        if (st.active_scene == game_scene && !st.stats.paused && dt > 0.0f) {
             ++st.stats.ticks;
             st.stats.elapsed_ms += static_cast<double>(dt) * 1000.0;
         }
@@ -195,28 +196,27 @@ void hooked_game_scene_update(void* game_scene, float dt) {
 
 void hooked_game_scene_set_paused(void* game_scene, bool paused, bool show_overlay) {
     auto& st = state();
-    st.active_scene.store(game_scene, std::memory_order_release);
     {
         std::lock_guard lock(st.mutex);
-        st.stats.paused = paused;
+        if (st.active_scene == game_scene) st.stats.paused = paused;
     }
     if (auto orig = core::load_chained_next<GameSetPausedFn>(st.next_set_paused)) {
         orig(game_scene, paused, show_overlay);
     }
 }
 
-void record_note_judged(void* game_scene, void* logic_note, int judge_type, int early_late) {
+void record_note_judged(JudgementSource source, void* game_scene, void* logic_note, int judge_type, int early_late) {
     using C = bindings::GameplayConstants;
     auto& st = state();
-    st.active_scene.store(game_scene, std::memory_order_release);
     const auto& b = active_bindings();
 
     NoteJudgedEvent ev{};
     GameplayTelemetry snapshot{};
-    std::vector<NoteJudgedListener> legacy_callbacks;
-    std::vector<NoteJudgedDetailListener> detail_callbacks;
+    decltype(st.judge_subs) callbacks;
     {
         std::lock_guard lock(st.mutex);
+        if (st.active_scene != game_scene || !st.stats.available || st.stats.source != source) return;
+        ++st.stats.sequence;
         populate_note_event(game_scene, logic_note, judge_type, early_late, st.note_vtables, b, ev);
 
         // Binary-verified enum (UILayer::showJudge 0x7c5ee8..0x7c6180):
@@ -261,25 +261,17 @@ void record_note_judged(void* game_scene, void* logic_note, int judge_type, int 
         }
 
         snapshot = st.stats;
-        legacy_callbacks.reserve(st.judge_subs.size());
-        detail_callbacks.reserve(st.judge_subs.size());
-        for (const auto& sub : st.judge_subs) {
-            if (sub.cb) legacy_callbacks.push_back(sub.cb);
-            if (sub.detail_cb) detail_callbacks.push_back(sub.detail_cb);
-        }
+        callbacks = st.judge_subs;
     }
-
-    for (const auto& cb : legacy_callbacks) {
-        cb(judge_type, early_late, snapshot);
+    for (const auto& sub : callbacks) {
+        if (!*sub.live) continue;
+        if (sub.cb) sub.cb(judge_type, early_late, snapshot);
+        if (sub.detail_cb) sub.detail_cb(ev, snapshot);
     }
-    for (const auto& cb : detail_callbacks) {
-        cb(ev, snapshot);
-    }
-
 }
 
 void hooked_game_scene_note_judged(void* game_scene, void* logic_note, int judge_type, int early_late) {
-    record_note_judged(game_scene, logic_note, judge_type, early_late);
+    record_note_judged(JudgementSource::Scene, game_scene, logic_note, judge_type, early_late);
     if (auto orig = core::load_chained_next<GameNoteJudgedFn>(state().next_note_judged)) {
         orig(game_scene, logic_note, judge_type, early_late);
     }
@@ -287,7 +279,7 @@ void hooked_game_scene_note_judged(void* game_scene, void* logic_note, int judge
 
 void hooked_model_delegate_note_judged(void* delegate, void* logic_note, int judge_type, int early_late) {
     auto* scene = static_cast<uint8_t*>(delegate) - active_bindings().gameplay.game_model_delegate_offset;
-    record_note_judged(scene, logic_note, judge_type, early_late);
+    record_note_judged(JudgementSource::Delegate, scene, logic_note, judge_type, early_late);
     if (auto orig = core::load_chained_next<GameNoteJudgedFn>(state().next_delegate_judge)) {
         orig(delegate, logic_note, judge_type, early_late);
     }
@@ -296,7 +288,7 @@ void hooked_model_delegate_note_judged(void* delegate, void* logic_note, int jud
 void hooked_model_delegate_note_missed(void* delegate, void* logic_note) {
     using C = bindings::GameplayConstants;
     auto* scene = static_cast<uint8_t*>(delegate) - active_bindings().gameplay.game_model_delegate_offset;
-    record_note_judged(scene, logic_note, C::kJudgeLost, C::kEarlyLateNone);
+    record_note_judged(JudgementSource::Delegate, scene, logic_note, C::kJudgeLost, C::kEarlyLateNone);
     if (auto orig = core::load_chained_next<GameNoteMissedFn>(state().next_delegate_miss)) {
         orig(delegate, logic_note);
     }
@@ -308,13 +300,18 @@ void hooked_game_scene_finish(void* game_scene, bool is_early_or_lost) {
         st.finish_suppressed_scene.load(std::memory_order_acquire) == game_scene) {
         return;
     }
+    uint64_t run = 0;
+    {
+        std::lock_guard lock(st.mutex);
+        if (st.active_scene == game_scene) run = st.stats.run_id;
+    }
     if (auto orig = core::load_chained_next<GameFinishFn>(st.next_finish)) {
         orig(game_scene, is_early_or_lost);
     }
     GameFinishListener cb;
     {
         std::lock_guard lock(st.mutex);
-        cb = st.finish_cb;
+        if (run && st.stats.run_id == run && st.active_scene == game_scene) cb = st.finish_cb;
     }
     if (cb) cb(game_scene, is_early_or_lost);
 }
@@ -490,7 +487,7 @@ void GameplayTelemetryService::uninstall() {
     st.next_finish.store(nullptr, std::memory_order_release);
     st.hooked_scene_vtable.store(nullptr, std::memory_order_release);
     st.finish_suppressed_scene.store(nullptr, std::memory_order_release);
-    st.active_scene.store(nullptr, std::memory_order_release);
+    clear_active_scene();
     installed_ = false;
 }
 
@@ -498,21 +495,41 @@ void GameplayTelemetryService::set_sandbox_mode(ArkSandboxMode mode) noexcept {
     state().sandbox_mode.store(mode, std::memory_order_release);
 }
 
+void GameplayTelemetryService::begin_run(void* scene, uint64_t run) {
+    auto& st = state();
+    std::lock_guard lock(st.mutex);
+    if (!scene || !run || (st.active_scene == scene && st.stats.run_id == run)) return;
+    st.active_scene = scene;
+    st.stats = {};
+    st.stats.run_id = run;
+    st.stats.source = delegate_judge_handle_ && delegate_miss_handle_ ? JudgementSource::Delegate :
+                      judge_handle_ ? JudgementSource::Scene : JudgementSource::Unavailable;
+    st.stats.available = st.stats.source != JudgementSource::Unavailable;
+    st.welford_m2 = 0;
+}
+
 void GameplayTelemetryService::reset_telemetry(bool paused) {
-    std::lock_guard lock(state().mutex);
-    state().stats = GameplayTelemetry{};
-    state().stats.paused = paused;
-    state().welford_m2 = 0.0;
+    auto& st = state();
+    std::lock_guard lock(st.mutex);
+    const auto old = st.stats;
+    st.stats = {};
+    if (st.active_scene) {
+        st.stats.source = old.source;
+        st.stats.available = old.available;
+        st.stats.run_id = old.run_id;
+        st.stats.sequence = old.sequence;
+    }
+    st.stats.paused = paused;
+    st.welford_m2 = 0;
 }
 
 void GameplayTelemetryService::clear_active_scene(void* scene) noexcept {
     auto& st = state();
-    if (!scene) {
-        st.active_scene.store(nullptr, std::memory_order_release);
-        return;
-    }
-    void* expected = scene;
-    st.active_scene.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel);
+    std::lock_guard lock(st.mutex);
+    if (scene && st.active_scene != scene) return;
+    st.active_scene = nullptr;
+    st.stats.available = false;
+    st.stats.run_id = 0;
 }
 
 GameplayTelemetry GameplayTelemetryService::telemetry() const {
@@ -542,8 +559,10 @@ bool GameplayTelemetryService::request_pause_for_scene(void* scene, bool paused,
                         reinterpret_cast<void*>(&hooked_game_scene_set_paused))) {
         return false;
     }
-    st.active_scene.store(scene, std::memory_order_release);
+    const auto run = telemetry().run_id;
+    if (run && st.active_scene != scene) return false;
     orig(scene, paused, show_overlay);
+    if (run && (st.active_scene != scene || telemetry().run_id != run)) return false;
     const bool now_paused = bindings::GameSceneView(scene, b).is_paused();
     std::lock_guard lock(st.mutex);
     st.stats.paused = now_paused;
@@ -593,7 +612,11 @@ void GameplayTelemetryService::remove_note_judged_listener(uint64_t id) {
     std::lock_guard lock(state().mutex);
     auto& subs = state().judge_subs;
     subs.erase(std::remove_if(subs.begin(), subs.end(),
-                              [&](const auto& s) { return s.id == id; }),
+                              [&](const auto& s) {
+                                 if (s.id != id) return false;
+                                 *s.live = false;
+                                 return true;
+                             }),
                subs.end());
 }
 

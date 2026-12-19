@@ -11,7 +11,8 @@ void AudioClockSync::reset(std::optional<TimingPolicy> policy) {
     if (policy) policy_ = *policy;
     ++epoch_;
     last_poll_ms_.reset();
-    sample_.reset();
+    sample_ = {};
+    sample_.status = ClockStatus::Reset;
 }
 
 TimingPolicy AudioClockSync::policy() const noexcept {
@@ -19,9 +20,23 @@ TimingPolicy AudioClockSync::policy() const noexcept {
     return policy_;
 }
 
-std::optional<ClockSample> AudioClockSync::snapshot() const {
-    std::lock_guard lock(mutex_);
-    return sample_;
+ClockSample AudioClockSync::observation(const IAudioPort* audio) const {
+    ClockSample copy;
+    {
+        std::lock_guard lock(mutex_);
+        copy = sample_;
+    }
+    if (audio && copy.sequence) {
+        if (audio->interrupted()) copy.status = ClockStatus::Interrupted;
+        else if (copy.source_generation != audio->source_generation()) copy.status = ClockStatus::SourceChanged;
+    }
+    return copy;
+}
+
+std::optional<ClockSample> AudioClockSync::snapshot(const IAudioPort* audio) const {
+    const auto sample = observation(audio);
+    if (sample.status != ClockStatus::Valid && sample.status != ClockStatus::Rejected) return {};
+    return sample;
 }
 
 int32_t AudioClockSync::correction(int32_t drift, int64_t elapsed_ms, const TimingPolicy& policy) noexcept {
@@ -36,12 +51,13 @@ int32_t AudioClockSync::correction(int32_t drift, int64_t elapsed_ms, const Timi
 }
 
 int32_t AudioClockSync::poll(IAudioPort& audio, int64_t now_ms, int32_t chart_ms,
-                             int32_t origin_ms, bool adjust) {
+                             int32_t origin_ms, bool adjust, uint64_t run) {
+    const auto source = audio.source_generation();
     uint64_t epoch;
     int64_t elapsed = INT64_MAX;
     {
         std::lock_guard lock(mutex_);
-        if (last_poll_ms_ && now_ms >= *last_poll_ms_) {
+        if (sample_.source_generation == source && sample_.run_id == run && last_poll_ms_ && now_ms >= *last_poll_ms_) {
             elapsed = now_ms - *last_poll_ms_;
             if (elapsed < policy_.poll_interval_ms()) return 0;
         }
@@ -50,11 +66,14 @@ int32_t AudioClockSync::poll(IAudioPort& audio, int64_t now_ms, int32_t chart_ms
     }
 
     // A provider callback may reset the timeline or start a more recent poll.
-    const auto position = audio.provider_ready() ? audio.get_bgm_position(0) : 0;
+    const auto position = !audio.interrupted() && audio.provider_ready() ? audio.get_bgm_position(0) : 0;
+    const bool interrupted = audio.interrupted();
+    const auto after = audio.source_generation();
     std::lock_guard lock(mutex_);
     if (epoch != epoch_) return 0;
-    if (position <= 0) {
-        sample_.reset();
+    if (position <= 0 || after != source || interrupted) {
+        sample_ = {++sequence_, now_ms, chart_ms, 0, origin_ms, 0, 0, false, source, run,
+                   interrupted ? ClockStatus::Interrupted : after != source ? ClockStatus::SourceChanged : ClockStatus::Missing};
         return 0;
     }
 
@@ -63,7 +82,8 @@ int32_t AudioClockSync::poll(IAudioPort& audio, int64_t now_ms, int32_t chart_ms
         (policy_.reject_drift_ms > 0 && std::abs(drift) > policy_.reject_drift_ms);
     const int32_t step = adjust && !rejected
         ? correction(static_cast<int32_t>(drift), elapsed, policy_) : 0;
-    sample_ = ClockSample{++sequence_, now_ms, chart_ms, position, origin_ms, drift, step, rejected};
+    sample_ = ClockSample{++sequence_, now_ms, chart_ms, position, origin_ms, drift, step, rejected,
+                          source, run, rejected ? ClockStatus::Rejected : ClockStatus::Valid};
     return step;
 }
 

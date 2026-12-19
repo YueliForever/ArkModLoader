@@ -15,6 +15,7 @@
 #include "ark_geometry_api.h"
 #include "ark_input_pipeline_api.h"
 #include "gameplay_service/telemetry_port.hpp"
+#include "host/game_run.hpp"
 #include "host/node_handle.hpp"
 #include "ui_service/ui_bridge_port.hpp"
 
@@ -58,11 +59,6 @@ struct LiveGameplayState {
 };
 
 enum class HudText { Title, Artist, Difficulty };
-
-struct GameplayChartIdentity {
-    std::string song_id;
-    int32_t difficulty = -1;
-};
 
 struct ChartEditResult {
     bool ok = false;
@@ -269,6 +265,7 @@ public:
     [[nodiscard]] virtual bool is_active() const noexcept = 0;
     [[nodiscard]] virtual void* active_scene() const noexcept = 0;
     [[nodiscard]] virtual bool is_gameplay_thread() const noexcept = 0;
+    [[nodiscard]] virtual GameRun run_snapshot() const { return {}; }
     [[nodiscard]] virtual GameplayChartIdentity chart_identity() const = 0;
     [[nodiscard]] virtual bool chart_is_mirrored() const = 0;
     [[nodiscard]] virtual NoteKind classify_note(const void* note_ptr) const noexcept = 0;

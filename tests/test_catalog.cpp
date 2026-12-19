@@ -42,6 +42,7 @@
 #include "script_host/lua_script_host.hpp"
 #include "support/test_lua_host.hpp"
 #include "song_select_service/song_select_service.hpp"
+#include "song_select_service/run_snapshot.hpp"
 #include "storage_service/mod_storage_service.hpp"
 #include "ui_service/cocos_bridge.hpp"
 
@@ -1068,6 +1069,7 @@ void test_launch_cancellation_and_synchronous_entry() {
     ARK_CHECK(request() && !request() && game.has_pending_sandbox());
     ARK_CHECK(SongSelectResultsFixture::g_launched == 1 && !songs.retry_last_song());
     ARK_CHECK(songs.set_difficulty(0) && !game.has_pending_sandbox());
+    ARK_CHECK(fx.hist.selected_partner() == 42 && !songs.retry_last_song());
     ARK_CHECK(request());
     songs.invalidate_song_cache({"fairytale"});
     ARK_CHECK(!game.has_pending_sandbox());
@@ -1227,6 +1229,8 @@ void test_launch_request_attribution_and_reentry() {
     ARK_CHECK(deliveries == 1 && SongSelectResultsFixture::g_launched == 2);
     ARK_CHECK(songs.launch_song("fairytale", 2));
     auto accepted = request();
+    const auto waiting = songs.session_snapshot();
+    ARK_CHECK(waiting.pending && waiting.pending->request_id == accepted.id() && !waiting.attributed());
     fx.gctx.attach_game_scene(scene.data(), "fairytale", 2);
     fx.gctx.mark_gameplay_entered(scene.data());
     songs.observe_gameplay_entry(scene.data());
@@ -1234,9 +1238,40 @@ void test_launch_request_attribution_and_reentry() {
     const auto* entry = std::any_cast<LaunchEntry>(&accepted.receipt()->result);
     ARK_CHECK(entry && entry->scene_generation == fx.gctx.scene_generation() &&
               entry->song_id == "fairytale" && entry->difficulty == 2);
+    const auto confirmed = songs.session_snapshot();
+    ARK_CHECK(confirmed.attributed() && !confirmed.pending && confirmed.game.run_id == entry->run_id);
     ARK_CHECK(accepted.release() && !request());
     fx.gctx.detach_game_scene(scene.data());
+    const auto exited = songs.session_snapshot();
+    ARK_CHECK(!exited.attributed() && exited.confirmed && exited.game.phase == RunPhase::Exited);
     ARK_CHECK(songs.retry_last_song() && request().id() != accepted.id());
+    songs.cancel_pending_launch(SongSelectService::LaunchInterruption::Navigation);
+    const auto prior = songs.current_selection();
+    songs.invalidate_song_cache({"fairytale"});
+    const auto fresh_selection = songs.current_selection();
+    ARK_CHECK(fresh_selection.asset_revision > prior.asset_revision &&
+              fresh_selection.selection_seq > prior.selection_seq);
+    std::atomic<bool> stop{false}, consistent{true};
+    std::atomic<unsigned> samples{0};
+    std::thread reader([&] {
+        uint64_t generation = 0;
+        while (!stop.load()) {
+            const auto view = songs.session_snapshot();
+            if (view.game.game_generation < generation || view.attributed() ||
+                (view.game.entered() && view.game.chart.song_id != "fairytale")) consistent = false;
+            generation = view.game.game_generation;
+            ++samples;
+        }
+    });
+    for (int i = 0; i < 256; ++i) {
+        fx.gctx.attach_game_scene(scene.data(), "fairytale", 2);
+        fx.gctx.mark_gameplay_entered(scene.data());
+        if (!i) while (!samples.load()) std::this_thread::yield();
+        fx.gctx.detach_game_scene(scene.data());
+    }
+    stop = true;
+    reader.join();
+    ARK_CHECK(consistent && samples > 0);
 }
 
 void test_launch_and_blank_carrier_do_not_share_entry() {
@@ -1300,6 +1335,8 @@ void test_native_launch_preview_and_confirmed_retry() {
     result.partner_id = 0;  // The native partner can differ from the selected profile.
     alignas(16) std::array<uint8_t, bindings::GameplaySeams::kGameSceneSizeBytes> scene{};
     fx.gctx.attach_game_scene(scene.data(), result.song_id, result.difficulty);
+    fx.gctx.mark_gameplay_entered(scene.data());
+    songs.observe_gameplay_entry(scene.data());
     songs.notify_play_result(result);
     const auto run = songs.last_completed_run();
     ARK_CHECK(run && run->partner_id == 0 && accepted.partner_id == 42 && songs.get_partner() == 42);
@@ -1351,7 +1388,7 @@ void test_offline_play_launch_cutscene_and_independent_results() {
         assert(math.abs(sess.scroll_speed - 5.5) < 0.01)
     )LUA", &err));
     ARK_CHECK(SongSelectResultsFixture::g_launched == 1);
-    ARK_CHECK(fx.gctx.has_pending_sandbox() && fx.hist.selected_partner() == 7);
+    ARK_CHECK(fx.gctx.has_pending_sandbox() && fx.hist.selected_partner() == 42);
 
     MockNode* intro_node = fx.ops_raw->alloc_node("HiddenSongIntroLayer");
     const ArkNodeHandle intro_root = fx.bridge.register_scene_root(intro_node, "HiddenSongIntroLayer");
@@ -1364,6 +1401,9 @@ void test_offline_play_launch_cutscene_and_independent_results() {
     alignas(16) std::array<uint8_t, G::kGameSceneSizeBytes> gs_buf{};
     const ArkNodeHandle gs_root = fx.bridge.register_scene_root(gs_buf.data(), "GameScene");
     fx.gctx.attach_game_scene(gs_buf.data(), "grievouslady", 2);
+    fx.gctx.mark_gameplay_entered(gs_buf.data());
+    fx.ss_svc.observe_gameplay_entry(gs_buf.data());
+    ARK_CHECK(fx.hist.selected_partner() == 7);
     fx.lua->dispatch_scene_enter("GameScene", gs_root);
 
     PlayResultInfo res{};

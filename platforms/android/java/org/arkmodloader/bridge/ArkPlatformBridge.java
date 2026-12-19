@@ -196,6 +196,14 @@ public final class ArkPlatformBridge {
         return false;
     }
 
+    private static native void nativeOnWindowFocus(boolean focused);
+    private static WeakReference<android.view.View> focusView = new WeakReference<>(null);
+
+    private static void reportWindowFocus(android.view.View view, boolean focused) {
+        if (focusView.get() != view) return;
+        try { nativeOnWindowFocus(focused); } catch (UnsatisfiedLinkError ignored) {}
+    }
+
     public static void initialize(Activity owner, String stagingDirPath) {
         sActivity = new WeakReference<>(owner);
         if (stagingDirPath != null && !stagingDirPath.isEmpty()) {
@@ -211,6 +219,16 @@ public final class ArkPlatformBridge {
             sBaseFilesDir = new File(owner.getFilesDir(), "ArkModLoader");
         }
         if (owner != null) {
+            owner.runOnUiThread(() -> {
+                if (owner != sActivity.get() || owner.getWindow() == null) return;
+                android.view.View view = owner.getWindow().getDecorView();
+                if (focusView.get() != view) {
+                    focusView = new WeakReference<>(view);
+                    view.getViewTreeObserver().addOnWindowFocusChangeListener(
+                        focused -> reportWindowFocus(view, focused));
+                }
+                reportWindowFocus(view, view.hasWindowFocus());
+            });
             consumeIncomingIntent(owner);
             maybePromptExternalStoragePermission(owner);
         }

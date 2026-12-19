@@ -84,6 +84,12 @@ struct SongSelectionState {
     std::string pack_id;
     int32_t difficulty = 2; /* 0=PST, 1=PRS, 2=FTR, 3=BYD, 4=ETR */
     bool native_ui_hidden = false;
+    uint64_t scene_generation = 0;
+    uint64_t selection_seq = 0;
+    uint64_t catalog_revision = 0;
+    uint64_t asset_revision = 0; // Host invalidation epoch, not a native file version.
+    bool catalog_loaded = false;
+    size_t catalog_size = 0;
     int32_t partner_id = 0;
 };
 
@@ -97,11 +103,17 @@ struct PlayLaunchRequest {
     float scroll_speed = 0.0f;
 };
 
+struct RunSnapshot;
+
 struct LaunchEntry {
     uint64_t scene_generation;
     uint64_t catalog_revision;
     std::string song_id;
     int32_t difficulty;
+    uint64_t run_id = 0;
+    uint64_t request_id = 0;
+    uint64_t selection_seq = 0;
+    uint64_t asset_revision = 0;
 };
 
 struct PlayLaunchHookPayload {
@@ -171,7 +183,7 @@ public:
     void set_retry_launcher(RetryLauncherFn launcher);
 
     /* Lifecycle hooks invoked from SceneLifecycleService */
-    void attach_scene(void* scene_ptr, ArkNodeHandle root_handle, bool initialized = false);
+    void attach_scene(void* scene_ptr, ArkNodeHandle root_handle, bool initialized = false, uint64_t generation = 0);
     void detach_scene(void* scene_ptr);
     [[nodiscard]] bool is_scene_active() const override;
 
@@ -234,6 +246,7 @@ public:
                                   std::string* out_error = nullptr) override;
     bool retry_last_song(std::string* out_error = nullptr);
     bool launch_sandbox(const SandboxLaunchOptions& sandbox, std::string* out_error);
+    [[nodiscard]] RunSnapshot session_snapshot() const;
     [[nodiscard]] uint64_t last_launch_request_id() const;
     [[nodiscard]] bool launch_in_progress() const;
 
@@ -287,7 +300,6 @@ private:
     bool submit_launch(SongLaunchCandidate& candidate, const NativeLaunch* native, std::string& error);
     void publish_accepted_launch(SongLaunchCandidate& candidate);
     bool launch_still_current(const SongLaunchCandidate& candidate, std::string& error) const;
-    void confirm_pending_launch(std::string_view song_id, int32_t difficulty, bool settled);
     void fire_selection_listeners();
     [[nodiscard]] PartnerSelection partner_selection() const;
 

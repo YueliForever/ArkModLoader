@@ -275,6 +275,9 @@ public:
                                       ImageCallback cb);
 
     /* Window-level input block & hardware/keyboard key forwarding (always preserves volume & power keys) */
+    void report_window_focus(bool focused) noexcept { window_focus_.store(focused ? 1 : 0); }
+    [[nodiscard]] int window_focus() const noexcept override { return window_focus_.load(); }
+    [[nodiscard]] bool has_pending_dialog() const override;
     bool set_window_input_block(bool block_touch, bool block_back_key, bool block_keyboard) override;
     void set_key_event_handler(KeyEventHandler handler) override;
     static bool dispatch_native_key_event(const PlatformKeyEvent& ev);
@@ -399,6 +402,11 @@ private:
         std::string owner_mod_id;
         AsyncRequest request;
         std::variant<DialogCallback, PickerCallback, ImageCallback, UpdateCallbacks, ImportCallback> callback;
+        bool takes_focus() const {
+            return std::holds_alternative<DialogCallback>(callback) ||
+                   std::holds_alternative<PickerCallback>(callback) ||
+                   std::holds_alternative<ImportCallback>(callback);
+        }
     };
 
     template<class Callback>
@@ -460,6 +468,7 @@ private:
         core::OwnerToken token = core::current_owner();
     };
 
+    std::atomic<int> window_focus_{-1};
     std::unordered_map<uint64_t, Pending> pending_;
     std::unordered_map<uint64_t, StoreWatchEntry> store_watches_;
     std::atomic<uint32_t> store_watch_count_{0};

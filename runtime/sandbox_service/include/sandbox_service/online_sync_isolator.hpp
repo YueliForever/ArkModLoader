@@ -135,7 +135,7 @@ public:
     /* Gameplay session tracking */
     void begin_gameplay_session_for_scene(void* scene_ptr) override;
     void begin_gameplay_session(std::string_view song_id, void* scene_ptr = nullptr) override;
-    void end_gameplay_session() override;
+    void end_gameplay_session(const void* expected_scene = nullptr) override;
     [[nodiscard]] std::string active_song_id() const override;
 
     /* Internal logging helper for blocked uploads & NOT SAVED latches */
@@ -153,7 +153,7 @@ public:
      * Tier A predicate: returns true if `ResultData + 172` MUST be set to 1 (displaying NOT SAVED
      * and blocking native local SQLite persistence).
      */
-    [[nodiscard]] bool should_force_result_not_saved(std::string_view song_id = {}) const override;
+    [[nodiscard]] bool should_force_result_not_saved(std::string_view song_id = {}, const void* expected_scene = nullptr) const override;
     [[nodiscard]] bool is_gameplay_modified_not_saved(std::string_view song_id = {}) const override;
     [[nodiscard]] bool should_isolate_native_scores(std::string_view song_id) const;
     [[nodiscard]] static int32_t lamp_to_native_clear_type(int32_t clear_lamp) noexcept;

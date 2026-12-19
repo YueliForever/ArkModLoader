@@ -796,6 +796,23 @@ void test_online_sync_isolator_and_real_binary_signatures() {
     ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi"));
     ARK_CHECK(iso.should_block_online_submit("sayonarahatsukoi", upload_checks[0]));
 
+    iso.begin_gameplay_session_for_scene(&fake_scene);
+    ARK_CHECK(iso.is_session_modified());
+    int old_scene{};
+    iso.end_gameplay_session(&old_scene);
+    ARK_CHECK(!iso.should_force_result_not_saved({}, &old_scene));
+    ARK_CHECK(iso.should_force_result_not_saved({}, &fake_scene));
+    iso.end_gameplay_session();
+    ARK_CHECK(iso.should_force_result_not_saved("sayonarahatsukoi"));
+    iso.begin_gameplay_session_for_scene(&fake_scene);
+    ARK_CHECK(!iso.is_session_modified());
+    ark::runtime::IsolationRuntimeStatus partial{};
+    partial.result_builders_hooked = 5;
+    partial.online_eligible_hooked = true;
+    ARK_CHECK(!iso.result_isolation_ready(partial));
+    partial.normal_submit_hooked = true;
+    ARK_CHECK(iso.result_isolation_ready(partial));
+
     // Transport-level POST /score/song guard classifier (blocks POST score uploads, allows GET leaderboards)
     ARK_CHECK(OnlineSyncIsolator::is_score_upload_http_request(1, "https://arcapi.lowiro.com/coffee/30/score/song"));
     ARK_CHECK(OnlineSyncIsolator::is_score_upload_http_request(1, "https://example.invalid/v1/score/song?nell_toggle=true"));

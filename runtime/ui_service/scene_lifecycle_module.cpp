@@ -93,7 +93,7 @@ public:
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
             const auto delegate = lookup_delegate(name);
             const RuntimeSceneEvent ev{name, scene_ptr, root,
-                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn), true};
+                                       scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn), true, scene_lifecycle_->init_root(root)};
             if (events_) events_->publish(SceneInitEvent{ev});
         });
 
@@ -101,28 +101,61 @@ public:
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
             const auto delegate = lookup_delegate(name);
             const bool active_game = scene_ptr != nullptr && static_cast<bool>(delegate.on_exit_fn);
-            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game,
-                                       scene_lifecycle_->is_scene_initialized(scene_ptr)};
+            const bool initialized = scene_lifecycle_->is_scene_initialized(scene_ptr);
+            const auto generation = scene_lifecycle_->enter_root(name, root, initialized);
+            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, initialized, generation};
             if (events_) {
                 events_->publish(SceneEnterEvent{ev});
+                if (!cocos_bridge_->is_valid(root)) return;
                 events_->publish(PostSceneEnterEvent{ev});
+                scene_lifecycle_->post_enter(generation);
             }
         });
 
         scene_lifecycle_->add_exit_listener([this](std::string_view name, ArkNodeHandle root) {
             void* scene_ptr = cocos_bridge_ ? cocos_bridge_->owner_scene_of(root) : nullptr;
-            const auto delegate = lookup_delegate(name);
-            const bool active_game = delegate.is_active_fn && delegate.is_active_fn(scene_ptr);
-            const RuntimeSceneEvent ev{name, scene_ptr, root, active_game};
-            if (events_) events_->publish(SceneExitPreEvent{ev});
-            if (delegate.on_exit_fn) {
-                delegate.on_exit_fn(ev);
+            exit_root(name, root, scene_ptr, false);
+        });
+        if (!events_) return;
+        subs_.subscribe<SceneRootLostEvent>(*events_, [this](const SceneRootLostEvent& ev) {
+            const auto name = scene_lifecycle_->forget_root(ev.identity, ev.handle);
+            if (!name.empty()) exit_root(name, ev.handle, ev.identity, true);
+        });
+        subs_.subscribe<InputFocusEvent>(*events_, [this](const InputFocusEvent& ev) {
+            scene_lifecycle_->set_focus(ev);
+        });
+        subs_.subscribe<WebFocusEvent>(*events_, [this](const WebFocusEvent& ev) {
+            scene_lifecycle_->set_web_focus(ev.visible);
+        });
+        subs_.subscribe<PostFrameEvent>(*events_, [this](const PostFrameEvent&) {
+            const bool ready = scene_lifecycle_->sample_running();
+            const auto view = scene_lifecycle_->scene_snapshot();
+            if (view.sequence == last_sequence_) return;
+            last_sequence_ = view.sequence;
+            events_->publish(SceneChangedEvent{view});
+            if (ready) {
+                const auto current = scene_lifecycle_->scene_snapshot();
+                if (current.scene_generation == view.scene_generation && current.mounted &&
+                    cocos_bridge_->is_valid(view.main)) events_->publish(SceneReadyEvent{current});
             }
-            if (events_) events_->publish(SceneExitEvent{ev});
         });
     }
 
+    void exit_root(std::string_view name, ArkNodeHandle root, void* scene_ptr, bool lost) {
+        const auto generation = scene_lifecycle_->leave_root(root);
+        const auto delegate = lookup_delegate(name);
+        const bool active_game = delegate.is_active_fn && delegate.is_active_fn(scene_ptr);
+        const RuntimeSceneEvent ev{name, scene_ptr, root, active_game, false, generation, lost};
+        // On destructor notification the address is an identity only. Disarm
+        // readers before any script or overlay can query the old model.
+        if (lost && delegate.on_exit_fn) delegate.on_exit_fn(ev);
+        if (events_) events_->publish(SceneExitPreEvent{ev});
+        if (!lost && delegate.on_exit_fn) delegate.on_exit_fn(ev);
+        if (events_) events_->publish(SceneExitEvent{ev});
+    }
+
     void shutdown() override {
+        subs_.clear();
         if (auto* rs = deps().runtime_services_registry) rs->withdraw(scene_lifecycle_.get());
         if (cocos_bridge_) cocos_bridge_->set_texture_purge_callback({});
         events_ = nullptr;
@@ -154,6 +187,8 @@ private:
         return it->second;
     }
 
+    uint64_t last_sequence_ = 0;
+    EventSubscriptionScope subs_;
     TypedEventBus* events_ = nullptr;
     IUiBridgePort* cocos_bridge_ = nullptr;
     mutable std::mutex delegate_mutex_;

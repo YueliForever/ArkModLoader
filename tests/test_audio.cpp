@@ -42,6 +42,13 @@ void test_fmod_audio_service_channelgroup_unwrap() {
     ARK_CHECK(audio.song_length_ms(&grp) == 142845);
 
     ARK_CHECK(audio.set_rate(&grp, 0.75f));
+    const auto measured = audio.rate_status();
+    ARK_CHECK(measured.channel_resolved && measured.measured_rate == 0.75f);
+    audio.set_interrupted(true);
+    ARK_CHECK(!audio.rate_status().measured_rate && audio.rate_status().interrupted);
+    ARK_CHECK(!audio.set_rate(&grp, 1.5f));
+    audio.set_interrupted(false);
+    ARK_CHECK(audio.source_generation() != measured.source_generation);
     ARK_CHECK(ch.freq > 35999.0f && ch.freq < 36001.0f); // 48000 * 0.75
 
     // Repeated forget_song() + set_rate() MUST NOT compound frequency (uses FMOD_Sound_GetDefaults)!
@@ -806,6 +813,19 @@ void test_activation_audio_control_and_timing() {
     audio.bind_provider_table(provider);
     std::array<uint8_t, 0x40> fake_provider{};
     audio.set_provider_override(fake_provider.data());
+    struct NativeClock final : GameplayTimingService {
+        NativeClock() : GameplayTimingService(nullptr, nullptr) {}
+        bool clock_hooked() const noexcept override { return true; }
+    } incomplete;
+    incomplete.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    {
+        core::OwnerScope caller(first);
+        ARK_CHECK(!incomplete.set_clock_rate(0.75f) && incomplete.clock_rate() == 1.0f);
+    }
+    {
+        core::OwnerScope caller(second);
+        ARK_CHECK(incomplete.set_clock_rate(1.0f));
+    }
     GameplayTimingService timing(nullptr, nullptr);
     timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
     uint64_t resolver = 0;

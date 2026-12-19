@@ -38,7 +38,10 @@ public:
     [[nodiscard]] bool scroll_speed_hooked() const noexcept override { return logic_chart_create_hook_ != 0; }
 
     void set_sandbox_mode(ArkSandboxMode mode);
+    [[nodiscard]] bool has_scene() const noexcept { return active_scene_.load() != nullptr; }
     void attach_scene(void* scene) override;
+    void bind_run(void* scene, uint64_t run) override;
+    [[nodiscard]] ClockSample observation() const { return sync_.observation(audio_); }
     void detach_scene(void* scene) override;
     void bind_timing_scene(ITimingScenePort* source) override { timing_scene_ = source; }
     bool restart_pending() const override { return !restart_.terminal(); }
@@ -92,6 +95,7 @@ private:
     void reset_controls();
     void begin_relaunch_guard(void* scene);
     void reset_clock_history(bool reset_offsets);
+    bool offline_control_available(std::string_view reason) const;
     bool require_offline_and_latch(std::string_view reason);
     void* active_game_model() const;
     void* active_chart_clock() const;
@@ -112,6 +116,7 @@ private:
     void (*native_seek_)(void*, int32_t, int32_t) = nullptr;
 
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
+    std::atomic<uint64_t> run_id_{0};
     std::atomic<void*> active_scene_{nullptr};
     std::atomic<float> clock_rate_{1.0f};
     std::atomic<bool> preserve_scroll_speed_{false};

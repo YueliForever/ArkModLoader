@@ -249,8 +249,15 @@ void GameplayTimingService::set_sandbox_mode(ArkSandboxMode mode) {
     }
 }
 
+void GameplayTimingService::bind_run(void* scene, uint64_t run) {
+    if (!scene || !run) return;
+    if (active_scene_.load() != scene) attach_scene(scene);
+    if (run_id_.exchange(run) != run) sync_.reset();
+}
+
 void GameplayTimingService::attach_scene(void* scene) {
-    active_scene_.store(scene, std::memory_order_release);
+    if (active_scene_.exchange(scene) == scene) return;
+    run_id_ = 0;
     set_previewing_notes(false);
     if (scene && scene != relaunching_scene_.load(std::memory_order_acquire)) {
         relaunching_scene_.store(nullptr, std::memory_order_release);
@@ -268,6 +275,7 @@ void GameplayTimingService::attach_scene(void* scene) {
 
 void GameplayTimingService::detach_scene(void* scene) {
     if (!scene || !active_scene_.compare_exchange_strong(scene, nullptr)) return;
+    run_id_ = 0;
     set_previewing_notes(false);
     reset_clock_history(true);
     chart_time_ms_.store(-3000, std::memory_order_release);
@@ -317,7 +325,7 @@ void GameplayTimingService::observe_restart_clock(void* scene, bool valid) {
     if (!valid || !dispatcher_->is_main_thread() || !timing_scene_ || !scene ||
         restart_.phase() != RequestPhase::AwaitingConfirmation || active_scene_.load() != scene) return;
     auto current = timing_scene_->entered_chart(scene);
-    if (current.generation <= origin_.generation) return;
+    if (current.generation <= origin_.generation || (origin_.run_id && (!current.run_id || current.run_id == origin_.run_id))) return;
     if (current.generation != origin_.generation + 1 || current.launch_busy) {
         restart_.finish(RequestPhase::Unconfirmed, "generation_mismatch");
     } else if (!current.song_id.empty() && current.difficulty >= 0) {
@@ -345,6 +353,8 @@ float GameplayTimingService::adjust_chart_scroll_speed(float speed) const {
 }
 
 bool GameplayTimingService::reserve_control(std::string_view offline_reason) {
+    // Isolation can be unavailable even while the sandbox remains offline.
+    if (!offline_reason.empty() && !offline_control_available(offline_reason)) return false;
     // Refuse conflicting or revoked controllers before modifying the isolation latch.
     if (const auto& owner = core::current_owner()) {
         std::lock_guard lock(mutex_);
@@ -353,7 +363,8 @@ bool GameplayTimingService::reserve_control(std::string_view offline_reason) {
         if (!ownership_.track(owner->mod_id, [this](std::string_view id) { unregister_mod(id); }, 550)) return false;
         controller_ = owner;
     }
-    return offline_reason.empty() || require_offline_and_latch(offline_reason);
+    if (!offline_reason.empty() && isolator_) isolator_->latch_chart_not_saved(offline_reason);
+    return true;
 }
 
 void GameplayTimingService::unregister_mod(std::string_view mod_id) {
@@ -390,15 +401,20 @@ void GameplayTimingService::reset_controls() {
     controller_.reset();
 }
 
-bool GameplayTimingService::require_offline_and_latch(std::string_view reason) {
+bool GameplayTimingService::offline_control_available(std::string_view reason) const {
     if (sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) {
         if (logger_) logger_->log(ARK_LOG_WARN, "GameplayTiming",
                                   "Refused timeline mutation outside ARK_SANDBOX_OFFLINE: " + std::string(reason));
         return false;
     }
-    if (isolator_) {
-        isolator_->latch_chart_not_saved(reason);
-    }
+    if (clock_hooked() && (!isolator_ || !isolator_->result_isolation_ready(isolator_->runtime_status())))
+        return false;
+    return true;
+}
+
+bool GameplayTimingService::require_offline_and_latch(std::string_view reason) {
+    if (!offline_control_available(reason)) return false;
+    if (isolator_) isolator_->latch_chart_not_saved(reason);
     return true;
 }
 
@@ -603,7 +619,7 @@ TimingPolicy GameplayTimingService::timing_policy() const noexcept {
 }
 
 std::optional<ClockSample> GameplayTimingService::clock_sample() const {
-    return sync_.snapshot();
+    return sync_.snapshot(audio_);
 }
 
 void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
@@ -613,7 +629,9 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
     const auto& b = bindings_.get();
     const bindings::GameModelView gm(gm_raw, b);
     void* chart_clk = gm.timeline().raw();
-    if (!chart_clk) return;
+    if (!chart_clk || chart_clk != clock_obj) return;
+    const auto run = run_id_.load();
+    const auto scene = active_scene_.load();
 
     const bindings::GameTimelineView tl(chart_clk, b);
     const bool offline = sandbox_mode_.load(std::memory_order_acquire) == ARK_SANDBOX_OFFLINE;
@@ -639,7 +657,8 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
         }
     }
 
-    if (offline && arrived && !frozen && (rate != 1.0f || policy.sample_at_unity)) {
+    const bool polling = offline && arrived && !frozen && (rate != 1.0f || policy.sample_at_unity);
+    if (polling) {
         const int64_t now_ms = monotonic_ms();
         const int64_t prev_ms = last_real_ms_.exchange(now_ms, std::memory_order_relaxed);
         const int64_t elapsed = prev_ms > 0 ? std::min<int64_t>(now_ms - prev_ms, 100) : 0;
@@ -652,7 +671,8 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
             }
         }
         const auto correction = audio_ ? sync_.poll(*audio_, now_ms, read_chart_time_ms(chart_clk),
-                                                     tl.audio_start_chart_ms(), rate != 1.0f) : 0;
+                                                     tl.audio_start_chart_ms(), rate != 1.0f, run) : 0;
+        if (scene != active_scene_ || run != run_id_) return;
         if (correction) {
             const auto origin = static_cast<uint32_t>(tl.clock_origin()) - static_cast<uint32_t>(correction);
             tl.set_clock_origin(static_cast<int32_t>(origin));
@@ -665,9 +685,19 @@ void GameplayTimingService::handle_clock_update_post(void* clock_obj) {
         audio_->set_desired_song_rate(rate);
     }
 
+    if (scene != active_scene_ || run != run_id_) return;
     const int32_t chart_time = read_chart_time_ms(chart_clk);
     chart_time_ms_.store(chart_time, std::memory_order_release);
-    if (restart_pending()) observe_restart_clock(active_scene_.load(), arrived && clock_obj == chart_clk);
+    if (restart_pending() && arrived && run && !frozen) {
+        // A fresh chart tick is valid during pre-roll, even before BGM starts.
+        const bool audio_required = chart_time >= 0 && audio_ && audio_->provider_ready();
+        if (audio_required) {
+            if (!polling) (void)sync_.poll(*audio_, monotonic_ms(), chart_time, tl.audio_start_chart_ms(), false, run);
+            const auto sample = observation();
+            if (sample.run_id != run || sample.status != ClockStatus::Valid) return;
+        }
+        if (scene == active_scene_ && run == run_id_) observe_restart_clock(scene, true);
+    }
 }
 
 void GameplayTimingService::apply_note_cutoff_to_logic_chart(void* logic_chart) const {

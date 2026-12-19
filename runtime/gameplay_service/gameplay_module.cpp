@@ -104,10 +104,10 @@ class GameplayModule final : public GameplayModuleBase, private ITimingScenePort
     RestartScene entered_chart(void* scene) const override {
         if (!gameplay_ctx_ || !gameplay_ctx_->is_gameplay_thread() ||
             gameplay_ctx_->active_scene() != scene) return {};
-        auto chart = gameplay_ctx_->chart_identity();
+        auto current = gameplay_ctx_->run_snapshot();
         const auto* launches = gameplay_ctx_->launch_binding().source();
-        return {gameplay_ctx_->scene_generation(), std::move(chart.song_id), chart.difficulty,
-                gameplay_ctx_->has_pending_sandbox() || (launches && launches->launch_in_progress())};
+        return {current.game_generation, std::move(current.chart.song_id), current.chart.difficulty,
+                gameplay_ctx_->has_pending_sandbox() || (launches && launches->launch_in_progress()), current.run_id};
     }
 
     void timeline_changed() override {
@@ -195,8 +195,11 @@ public:
             });
         if (ctx.events) {
             subs_.subscribe<SceneInitEvent>(*ctx.events, [this](const SceneInitEvent& ev) {
-                if (ev.scene.name == "GameScene" && gameplay_ctx_ && ev.scene.scene) {
+                if (ev.scene.active_game && gameplay_ctx_ && ev.scene.scene) {
+                    // A different scene may finish init while the current run is still playing.
+                    if (gameplay_ctx_->is_gameplay_thread() && gameplay_ctx_->active_scene() != ev.scene.scene) return;
                     gameplay_ctx_->attach_game_scene(ev.scene.scene);
+                    gameplay_ctx_->bind_scene_root(ev.scene.scene, ev.scene.root, ev.scene.generation);
                     gameplay_ctx_->mark_game_scene_initialized(ev.scene.scene);
                     notify_chart_ready_if_needed(ev.scene.scene, ev.scene.root);
                 }
@@ -204,8 +207,11 @@ public:
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (ev.scene.active_game && gameplay_ctx_ && ev.scene.scene) {
                     gameplay_ctx_->attach_game_scene(ev.scene.scene);
+                    gameplay_ctx_->bind_scene_root(ev.scene.scene, ev.scene.root, ev.scene.generation);
                     if (ev.scene.initialized) gameplay_ctx_->mark_game_scene_initialized(ev.scene.scene);
                     gameplay_ctx_->mark_gameplay_entered(ev.scene.scene);
+                    if (auto* timing = deps().gameplay_timing)
+                        timing->bind_run(ev.scene.scene, gameplay_ctx_->run_snapshot().run_id);
                 }
             });
             subs_.subscribe<PostSceneEnterEvent>(*ctx.events, [this](const PostSceneEnterEvent& ev) {
@@ -221,6 +227,10 @@ public:
                 [](void* raw, const FrameTickEvent&) {
                     auto* self = static_cast<GameplayModule*>(raw);
                     if (!self || !self->gameplay_ctx_) return;
+                    if (self->gameplay_ctx_->is_active() && self->awaiting_chart_) {
+                        self->notify_chart_ready_if_needed(self->gameplay_ctx_->active_scene(),
+                                                          self->gameplay_ctx_->scene_handle());
+                    }
                     self->gameplay_ctx_->tick_pending_sandbox();
                     self->gameplay_ctx_->tick_custom_note_deadlines();
                     if (self->gameplay_ctx_->is_active() && self->gameplay_frame_ch_.bound()) {
@@ -365,7 +375,10 @@ public:
                 if (ev.exit) publish_gameplay_exit(*ev.exit);
             });
             c_abi_subs_.subscribe<SettleGameplayEvent>(*ctx.events, [this](const SettleGameplayEvent& ev) {
-                if (ev.exit) publish_settle_gameplay(*ev.exit);
+                if (!ev.exit) return;
+                if (ev.exit->run_id && (!gameplay_ctx_ || gameplay_ctx_->run_snapshot().run_id != ev.exit->run_id))
+                    return;
+                publish_settle_gameplay(*ev.exit);
             });
         }
     }
@@ -415,8 +428,9 @@ public:
             touch_router_ = nullptr;
         }
         note_pipeline_ = nullptr;
-        chart_services_notified_scene_ = nullptr;
-        settled_game_scene_ = nullptr;
+        chart_notified_ = 0;
+        announced_run_ = 0;
+        awaiting_chart_ = false;
     }
 
     std::vector<CapabilityRuntimeEvaluation> capability_diagnostics() const override {
@@ -571,13 +585,24 @@ private:
     }
 
     void notify_chart_ready_if_needed(void* scene_ptr, ArkNodeHandle root) {
-        if (!scene_ptr || !gameplay_ctx_ || chart_services_notified_scene_ == scene_ptr) return;
-        const auto chart = gameplay_ctx_->chart_identity();
-        if (chart.song_id.empty()) return;
-        chart_services_notified_scene_ = scene_ptr;
-        const RuntimeChartEvent event{scene_ptr, root, chart.song_id, chart.difficulty,
-                                      gameplay_ctx_->chart_revision()};
-        if (events_) events_->publish(ChartReadyEvent{event});
+        if (!scene_ptr || !gameplay_ctx_ || gameplay_ctx_->active_scene() != scene_ptr) return;
+        gameplay_ctx_->refresh_run_facts();
+        const auto run = gameplay_ctx_->run_snapshot();
+        if (root && run.root && run.root != root) return;
+        const bool ready = !run.chart.song_id.empty() && run.chart.difficulty >= 0;
+        awaiting_chart_ = !ready;
+        if (ready && chart_notified_ != run.game_generation) {
+            chart_notified_ = run.game_generation;
+            const RuntimeChartEvent event{scene_ptr, root, run.chart.song_id, run.chart.difficulty,
+                                          run.chart_revision, run.game_generation};
+            if (events_) events_->publish(ChartReadyEvent{event});
+        }
+        // init may precede enter. Publish once only when both the run and its chart exist.
+        if (ready && run.entered() && announced_run_ != run.run_id && events_ &&
+            gameplay_ctx_->run_snapshot().run_id == run.run_id && gameplay_ctx_->is_active()) {
+            announced_run_ = run.run_id;
+            events_->publish(RunChangedEvent{run.run_id, run.root, true, true, run.scene_generation});
+        }
     }
 
     static bool is_native_survival_gauge(int32_t gauge_type) noexcept {
@@ -588,14 +613,6 @@ private:
                                                     GameplayChartIdentity chart,
                                                     bool forced_lost) const {
         // A request for the next song is never evidence about this score.
-        if (auto* source = gameplay_ctx_ ? gameplay_ctx_->launch_binding().source() : nullptr;
-            (chart.song_id.empty() || chart.difficulty < 0) && source) {
-            const auto [song, difficulty] = source->last_launched_song();
-            if ((chart.song_id.empty() || chart.song_id == song) &&
-                (chart.difficulty < 0 || chart.difficulty == difficulty)) {
-                chart = {song, difficulty};
-            }
-        }
         if (chart.song_id.empty() || chart.difficulty < 0 || chart.difficulty > 4) return std::nullopt;
         PlayResultInfo res{};
         if (gameplay_ctx_) {
@@ -628,72 +645,54 @@ private:
     }
 
     void handle_game_scene_finish(void* scene_ptr, bool is_early_or_lost) {
-        if (!gameplay_ctx_ || !scene_ptr || scene_ptr == settled_game_scene_) return;
-        if (gameplay_ctx_->active_scene() != scene_ptr) return;
+        if (!gameplay_ctx_ || !scene_ptr || gameplay_ctx_->active_scene() != scene_ptr ||
+            !gameplay_ctx_->is_gameplay_thread()) return;
+        gameplay_ctx_->refresh_run_facts();
+        const auto run = gameplay_ctx_->run_snapshot();
+        if (!run.entered() || run.settled) return;
+        gameplay_ctx_->invalidate_frame_sample();
         const auto state = gameplay_ctx_->read_state();
-        const auto chart = gameplay_ctx_->chart_identity();
-
-        auto* telemetry = deps().telemetry;
-        const auto telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
-        const auto result = build_play_result(state, chart, is_early_or_lost);
-        if (!result) return;
-        settled_game_scene_ = scene_ptr;
-
-        const RuntimeSceneEvent scene_ev{"GameScene", scene_ptr, gameplay_ctx_->scene_handle(), true, true};
-        const RuntimeGameExitEvent exit_ev{
-            scene_ev,
-            &state,
-            &telem_snap,
-            &*result,
-            chart.song_id,
-            chart.difficulty};
-        if (events_) {
-            events_->publish(SettleGameplayEvent{&exit_ev});
-        }
+        const auto result = build_play_result(state, run.chart, is_early_or_lost);
+        if (!result || !gameplay_ctx_->mark_settled(run.run_id)) return;
+        const RuntimeSceneEvent scene_ev{"GameScene", scene_ptr, run.root, true, true, run.scene_generation};
+        const auto stats = deps().telemetry ? deps().telemetry->telemetry() : GameplayTelemetry{};
+        const RuntimeGameExitEvent exit_ev{scene_ev, &state, stats.available && stats.run_id == run.run_id ? &stats : nullptr, &*result,
+            run.chart.song_id, run.chart.difficulty, run.run_id, run.not_saved_latched};
+        if (events_) events_->publish(SettleGameplayEvent{&exit_ev});
     }
 
     void handle_game_scene_exit(const RuntimeSceneEvent& ev) {
-        if (!gameplay_ctx_) return;
-        if (ev.scene && ev.scene == chart_services_notified_scene_) {
-            chart_services_notified_scene_ = nullptr;
-        }
-        const bool already_settled = (ev.scene && ev.scene == settled_game_scene_);
-        if (already_settled) {
-            settled_game_scene_ = nullptr;
-        }
-        auto* telemetry = deps().telemetry;
-        auto* timing = deps().gameplay_timing;
-
-        std::optional<LiveGameplayState> state;
-        std::optional<GameplayTelemetry> telem_snap;
-        std::optional<PlayResultInfo> result;
-        GameplayChartIdentity chart;
-        if (ev.active_game) {
-            state = gameplay_ctx_->read_state();
-            telem_snap = telemetry ? telemetry->telemetry() : GameplayTelemetry{};
-            chart = gameplay_ctx_->chart_identity();
-            if (!already_settled && state->finished && ev.scene) {
-                result = build_play_result(*state, chart, false);
-            }
-        }
-        const RuntimeGameExitEvent exit_ev{
-            ev,
-            state ? &*state : nullptr,
-            telem_snap ? &*telem_snap : nullptr,
-            result ? &*result : nullptr,
-            chart.song_id,
-            chart.difficulty};
-        if (events_) {
-            events_->publish(GameplayExitEvent{&exit_ev});
-            if (!already_settled || result.has_value()) {
-                events_->publish(SettleGameplayEvent{&exit_ev});
-            }
-        }
-        if (ev.scene) {
-            if (telemetry) telemetry->clear_active_scene(ev.scene);
+        if (!gameplay_ctx_ || !ev.active_game || !ev.scene || gameplay_ctx_->active_scene() != ev.scene) return;
+        const auto run = gameplay_ctx_->run_snapshot();
+        if ((ev.generation && run.scene_generation != ev.generation) ||
+            (ev.root && run.root && ev.root != run.root)) return;
+        awaiting_chart_ = false;
+        if (ev.destroyed) {
+            if (auto* timing = deps().gameplay_timing) timing->detach_scene(ev.scene);
             gameplay_ctx_->detach_game_scene(ev.scene);
         }
-        if (timing) timing->detach_scene(ev.scene);
+        if (run.entered() && events_) {
+            gameplay_ctx_->invalidate_frame_sample();
+            const auto state = ev.destroyed ? LiveGameplayState{} : gameplay_ctx_->read_state();
+            const auto stats = deps().telemetry ? deps().telemetry->telemetry() : GameplayTelemetry{};
+            std::optional<PlayResultInfo> result;
+            if (!run.settled && state.finished) {
+                result = build_play_result(state, run.chart, false);
+                if (result && !gameplay_ctx_->mark_settled(run.run_id)) result.reset();
+            }
+            const RuntimeGameExitEvent exit_ev{ev, ev.destroyed ? nullptr : &state,
+                stats.available && stats.run_id == run.run_id ? &stats : nullptr,
+                result ? &*result : nullptr, run.chart.song_id, run.chart.difficulty, run.run_id, run.not_saved_latched};
+            events_->publish(GameplayExitEvent{&exit_ev});
+            if (!run.settled && !ev.destroyed && gameplay_ctx_->scene_generation() == run.game_generation)
+                events_->publish(SettleGameplayEvent{&exit_ev});
+        }
+        // An observer can synchronously replace the scene, even at the same address.
+        if (!ev.destroyed && gameplay_ctx_->scene_generation() == run.game_generation) {
+            if (auto* timing = deps().gameplay_timing) timing->detach_scene(ev.scene);
+            gameplay_ctx_->detach_game_scene(ev.scene);
+        }
+        if (events_ && run.entered()) events_->publish(RunChangedEvent{run.run_id, run.root, false, false, run.scene_generation});
     }
 
     void publish_chart_ready(const RuntimeChartEvent& ev) {
@@ -731,15 +730,15 @@ private:
         info.y = ev.y;
         info.mean_delta_ms = stats.mean_delta_ms;
         info.unstable_rate = stats.unstable_rate;
+        if (stats.run_id && (!gameplay_ctx_ || gameplay_ctx_->run_snapshot().run_id != stats.run_id)) return;
+        const auto snapshot = gameplay_ctx_ ? to_c_snapshot(gameplay_ctx_->read_state()) : ArkGameplaySnapshot{};
         if (c_abi_bridge_) {
             c_abi_bridge_->dispatch_note_judged(info);
         }
         if (bus_) {
             ArkGameplayNoteJudgedEvent nev{};
             nev.note = info;
-            if (gameplay_ctx_) {
-                nev.snapshot = to_c_snapshot(gameplay_ctx_->read_state());
-            }
+            nev.snapshot = snapshot;
             (void)idl::publish_note_judged(*bus_, nev);
         }
     }
@@ -759,8 +758,8 @@ private:
         if (!bus_) return;
         ArkGameplayExitEvent eev{};
         eev.root_node_handle = ev.scene.root;
-        if (auto* isolation = deps().sandbox_isolation;
-            isolation && isolation->should_force_result_not_saved(ev.chart_song_id)) {
+        if (ev.not_saved || (!ev.run_id && deps().sandbox_isolation &&
+                             deps().sandbox_isolation->should_force_result_not_saved(ev.chart_song_id))) {
             eev._pad0 |= ARK_GAMEPLAY_EXIT_FLAG_NOT_SAVED;
         }
         if (ev.state) {
@@ -846,8 +845,9 @@ private:
     bool track_touch_ok_ = false;
     bool touch_filter_bound_ = false;
     bool long_note_bound_ = false;
-    void* chart_services_notified_scene_ = nullptr;
-    void* settled_game_scene_ = nullptr;
+    uint64_t chart_notified_ = 0;
+    uint64_t announced_run_ = 0;
+    bool awaiting_chart_ = false;
     std::unique_ptr<GameplayContext> gameplay_ctx_;
     std::unique_ptr<GameplayCAbiBridge> c_abi_bridge_;
 };

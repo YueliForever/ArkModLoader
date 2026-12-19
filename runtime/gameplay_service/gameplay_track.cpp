@@ -138,11 +138,18 @@ std::optional<ProjectedPoint> GameplayContext::project_world_to_screen(float wx,
 }
 
 void GameplayContext::mark_gameplay_entered(void* scene) {
+    static std::atomic<uint64_t> next_run{1};
+    if (dispatcher_->has_main_thread() && !dispatcher_->is_main_thread()) return;
+    uint64_t id;
     {
         std::lock_guard lock(mutex_);
-        if (!scene || active_scene_ != scene || gameplay_thread_ == std::this_thread::get_id()) return;
+        if (!scene || active_scene_ != scene || run_.run_id) return;
         gameplay_thread_ = std::this_thread::get_id();
+        id = run_.run_id = next_run.fetch_add(1, std::memory_order_relaxed);
+        run_.phase = RunPhase::Entered;
     }
+    if (telemetry_) telemetry_->begin_run(scene, id);
+    refresh_run_facts();
     track_chart_notes(scene);
 }
 

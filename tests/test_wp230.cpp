@@ -1046,7 +1046,9 @@ void test_clock_sampling_and_policy_lifecycle() {
     )", &err));
 
     AudioClockSync sync;
+    ARK_CHECK(sync.observation().status == ClockStatus::Never);
     sync.reset(timing.timing_policy());
+    ARK_CHECK(sync.observation().status == ClockStatus::Reset);
     state.bgm_pos_ms = 1100;
     ARK_CHECK(sync.poll(audio, 0, 1000, -60, true) == 5);
     for (int ms = 1; ms < 32; ++ms) {
@@ -1066,6 +1068,18 @@ void test_clock_sampling_and_policy_lifecycle() {
     ARK_CHECK(sync.poll(audio, 129, 1000, -60, true) == 5);
     state.bgm_pos_ms = 0;
     ARK_CHECK(sync.poll(audio, 161, 1000, 0, true) == 0 && !sync.snapshot());
+    ARK_CHECK(sync.observation().status == ClockStatus::Missing);
+    state.bgm_pos_ms = 25;
+    audio.forget_song();
+    ARK_CHECK(sync.poll(audio, 162, -50, -75, false, 8) == 0);
+    const auto pre = sync.observation(&audio);
+    ARK_CHECK(pre.run_id == 8 && pre.chart_ms == -50 && pre.status == ClockStatus::Valid);
+    audio.set_interrupted(true);
+    ARK_CHECK(!sync.snapshot(&audio) && sync.observation(&audio).status == ClockStatus::Interrupted);
+    audio.set_interrupted(false);
+    ARK_CHECK(!sync.snapshot(&audio) && sync.observation(&audio).status == ClockStatus::SourceChanged);
+    ARK_CHECK(sync.poll(audio, 163, -50, -75, false, 9) == 0);
+    ARK_CHECK(sync.snapshot(&audio)->run_id == 9 && sync.snapshot(&audio)->sequence > pre.sequence);
     {
         std::lock_guard lock(lua.vm_mutex());
         ark::runtime::LuaScriptHost::ScopedVm selected(lua, "clock.observer");

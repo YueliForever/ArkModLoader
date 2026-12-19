@@ -90,6 +90,13 @@ void test_cocos_bridge_handles_bar_and_scene_cleanup() {
     ARK_CHECK(!bridge.is_valid(root) && !bridge.is_valid(found_hp) && !bridge.is_valid(bar));
     ARK_CHECK(!bridge.set_position(bar, 10.0f, 20.0f)); // Stale handle safely rejected!
     ARK_CHECK(bridge.live_handle_count() == 0);
+    CocosBridge replacement(std::make_unique<MockNodeOps>());
+    const auto same_address = replacement.register_scene_root(scene_node, "GameScene");
+    ARK_CHECK(same_address != root && !replacement.is_valid(root));
+    const auto borrowed = replacement.wrap_borrowed_node(hp_bar, scene_node);
+    replacement.on_native_node_destroyed(scene_node);
+    ARK_CHECK(!replacement.is_valid(same_address) && !replacement.is_valid(borrowed));
+    ARK_CHECK(!replacement.registered_scene_root(scene_node));
 }
 
 // -----------------------------------------------------------------------------
@@ -176,6 +183,44 @@ void test_scene_lifecycle_and_settings_registry() {
         SceneLifecycleService competitor(resolver, hook_reg, bridge, fx);
         ARK_CHECK(!competitor.install_scene_vtable("GameScene", gs_vt, GameplaySeams::kGameSceneExpectedSlots));
     }
+
+    const auto first = lifecycle.enter_root("SongSelectScene", 10, true);
+    ARK_CHECK(!lifecycle.observe_running(10, true, true));
+    lifecycle.post_enter(first);
+    ARK_CHECK(!lifecycle.observe_running(11, true, true));
+    const auto current = lifecycle.enter_root("GameScene", 12, false);
+    ARK_CHECK(lifecycle.scene_snapshot().previous.state == TransitionState::Superseded);
+    ARK_CHECK(lifecycle.leave_root(10) == first && lifecycle.scene_snapshot().main == 12);
+    lifecycle.post_enter(current);
+    ARK_CHECK(!lifecycle.observe_running(12, true, true));
+    ARK_CHECK(lifecycle.init_root(12) == current && !lifecycle.observe_running(12, true, false));
+    ARK_CHECK(lifecycle.observe_running(12, true, true) && !lifecycle.scene_snapshot().interactive);
+    ARK_CHECK(!lifecycle.observe_running(12, true, true));
+    lifecycle.set_focus({1, false, false});
+    ARK_CHECK(lifecycle.scene_snapshot().interactive);
+    lifecycle.enter_root("PauseLayer", 13, true);
+    lifecycle.enter_root("PartnerSelectDialog", 14, true);
+    ARK_CHECK(lifecycle.scene_snapshot().top == 14 && lifecycle.scene_snapshot().paused);
+    lifecycle.leave_root(13);
+    ARK_CHECK(!lifecycle.scene_snapshot().paused && !lifecycle.scene_snapshot().interactive);
+    lifecycle.set_web_focus(2);
+    lifecycle.leave_root(14);
+    lifecycle.set_web_focus(1);
+    ARK_CHECK(lifecycle.scene_snapshot().blocked == FocusBlock::WebView);
+    lifecycle.set_web_focus(0);
+    lifecycle.set_focus({1, true, false});
+    ARK_CHECK(lifecycle.scene_snapshot().blocked == FocusBlock::Picker);
+    lifecycle.set_focus({0, false, false});
+    ARK_CHECK(lifecycle.scene_snapshot().blocked == FocusBlock::Background);
+    lifecycle.set_focus({1, false, true});
+    ARK_CHECK(lifecycle.scene_snapshot().blocked == FocusBlock::Modal);
+    lifecycle.set_focus({1, false, false});
+    ARK_CHECK(lifecycle.scene_snapshot().interactive && !lifecycle.observe_running(12, true, true));
+    lifecycle.leave_root(12);
+    ARK_CHECK(!lifecycle.observe_running(12, true, true) && !lifecycle.scene_snapshot().mounted);
+    lifecycle.enter_root("SongSelectScene", 15, true);
+    lifecycle.leave_root(15);
+    ARK_CHECK(lifecycle.scene_snapshot().transition.state == TransitionState::Cancelled);
 
     ArkNodeHandle init_root = kInvalidNodeHandle;
     ArkNodeHandle enter_root = kInvalidNodeHandle;
@@ -546,6 +591,16 @@ void test_touch_router_glview_transform_and_modal_swallow() {
     ARK_CHECK(router.dispatch_design_touch(2, 735.0f, 360.0f));
     ARK_CHECK(modal_clicks == 0);
 
+    // Loss of window focus cancels an in-flight button press.
+    ARK_CHECK(router.dispatch_design_touch(0, 710.0f, 360.0f));
+    router.set_external_focus(false);
+    ARK_CHECK(!router.gameplay_input_ready());
+    ARK_CHECK(!router.dispatch_design_touch(2, 710.0f, 360.0f) && modal_clicks == 0);
+    router.set_scene_interactive(false);
+    router.set_external_focus(true);
+    ARK_CHECK(!router.gameplay_input_ready());
+    router.set_scene_interactive(true);
+    ARK_CHECK(router.gameplay_input_ready());
     // Hit inside visually scaled width (640 + 70 = 710)
     ARK_CHECK(router.dispatch_design_touch(0, 710.0f, 360.0f));
     ARK_CHECK(router.dispatch_design_touch(2, 710.0f, 360.0f));

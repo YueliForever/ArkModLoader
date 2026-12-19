@@ -42,6 +42,8 @@ struct NoteJudgedEvent {
     float y = 0.0f;
 };
 
+enum class JudgementSource : uint8_t { Unavailable, Scene, Delegate };
+
 struct GameplayTelemetry {
     uint64_t ticks = 0;
     double elapsed_ms = 0.0;
@@ -58,6 +60,10 @@ struct GameplayTelemetry {
     double mean_delta_ms = 0.0;
     double unstable_rate = 0.0;
     bool paused = false;
+    bool available = false;
+    JudgementSource source = JudgementSource::Unavailable;
+    uint64_t run_id = 0;
+    uint64_t sequence = 0;
 };
 
 /* TypedEventBus payload dispatched by TelemetryModule on each settled judgement. */
@@ -83,6 +89,7 @@ public:
 
     virtual ~ITelemetryPort() = default;
 
+    virtual void begin_run(void*, uint64_t) { reset_telemetry(); }
     virtual void reset_telemetry(bool paused = false) = 0;
     virtual void clear_active_scene(void* scene = nullptr) noexcept = 0;
     [[nodiscard]] virtual GameplayTelemetry telemetry() const = 0;

@@ -39,6 +39,8 @@ struct TimingPolicyPatch {
     std::optional<bool> sample_at_unity;
 };
 
+enum class ClockStatus : uint8_t { Never, Reset, Missing, Interrupted, SourceChanged, Rejected, Valid };
+
 struct ClockSample {
     uint64_t sequence = 0;
     int64_t monotonic_ms = 0;
@@ -48,6 +50,9 @@ struct ClockSample {
     int64_t drift_ms = 0;
     int32_t correction_ms = 0;
     bool rejected = false;
+    uint64_t source_generation = 0;
+    uint64_t run_id = 0;
+    ClockStatus status = ClockStatus::Never;
 };
 
 // Timing can identify an entered chart and invalidate its sample after
@@ -57,6 +62,7 @@ struct RestartScene {
     std::string song_id;
     int32_t difficulty = -1;
     bool launch_busy = false;
+    uint64_t run_id = 0;
 };
 
 struct ITimingScenePort {
@@ -79,6 +85,7 @@ public:
     [[nodiscard]] virtual bool scroll_speed_hooked() const noexcept = 0;
 
     virtual void attach_scene(void* scene) = 0;
+    virtual void bind_run(void*, uint64_t) {}
     virtual void detach_scene(void* scene) = 0;
     virtual void bind_timing_scene(ITimingScenePort* source) = 0;
     virtual bool restart_pending() const = 0;

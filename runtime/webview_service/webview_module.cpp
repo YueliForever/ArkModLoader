@@ -31,23 +31,15 @@ public:
         ctx.publish->provide_port<IWebViewPort>(service_.get());
 
         if (ctx.events) {
-            subs_.subscribe<SceneInitEvent>(
-                *ctx.events,
-                [this](const SceneInitEvent& ev) {
-                    if (service_ && ev.scene.name == "GameScene") {
-                        // GameScene::init() finished loading charts/audio inside GameLoadingScene.
-                        // Settle ~22 frames (~360ms) so GameLoadingScene completes its native shutter
-                        // swap completely hidden behind our sealed mod curtain before revealing gameplay!
-                        service_->on_gameplay_ready(22);
-                    }
-                });
-
+            subs_.subscribe<RunChangedEvent>(*ctx.events, [this](const RunChangedEvent& ev) {
+                if (service_ && ev.entered && ev.chart_ready) service_->on_gameplay_ready(ev.root, ev.generation);
+            });
             subs_.subscribe<SceneEnterEvent>(
                 *ctx.events,
                 [this](const SceneEnterEvent& ev) {
                     if (service_) {
                         service_->on_scene_enter(ev.scene.name, ev.scene.active_game, ev.scene.root,
-                                                 ev.scene.initialized);
+                                                 false, ev.scene.generation);
                     }
                 },
                 event_priority::kSceneEnterModule);
@@ -63,9 +55,10 @@ public:
 
             subs_.subscribe<FrameTickEvent>(
                 *ctx.events,
-                [this](const FrameTickEvent&) {
+                [this, events = ctx.events](const FrameTickEvent&) {
                     if (service_) {
-                        service_->on_frame();
+                        const auto visible = service_->on_frame();
+                        if (std::exchange(visible_, visible) != visible) events->publish(WebFocusEvent{visible});
                     }
                 });
 
@@ -88,6 +81,7 @@ public:
     }
 
 private:
+    uint32_t visible_ = 0;
     EventSubscriptionScope subs_;
     std::unique_ptr<WebViewService> service_;
 };

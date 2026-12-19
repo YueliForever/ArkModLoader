@@ -920,6 +920,7 @@ void test_webview_limits_error_reply_and_settings_close() {
         ARK_CHECK(gr.handle != 0);
         rec.evals.clear();
         svc.on_scene_enter("GameScene", true, 200);
+        svc.on_gameplay_ready(200);
         ARK_CHECK(svc.is_open(gr.handle));
         bool saw_gameplay_enter_ev = false;
         for (const auto& [eh, js] : rec.evals) {
@@ -968,7 +969,14 @@ void test_webview_limits_error_reply_and_settings_close() {
         for (const auto& [eh, js] : rec.evals) {
             ARK_CHECK(!(eh == gr.handle && js.find("ark:gameplay_enter") != std::string::npos));
         }
-        svc.on_gameplay_ready(2);
+        svc.on_gameplay_ready(200);
+        svc.on_gameplay_ready(201, 88);
+        for (int i = 0; i != 30; ++i) svc.on_frame();
+        ARK_CHECK(rec.evals.empty());
+        svc.on_gameplay_ready(201);
+        const auto count = rec.evals.size();
+        svc.on_gameplay_ready(201);
+        ARK_CHECK(count == 1 && rec.evals.size() == count);
         svc.on_frame();
         ARK_CHECK(svc.is_open(gr.handle));
         svc.on_frame();
@@ -982,7 +990,10 @@ void test_webview_limits_error_reply_and_settings_close() {
         ARK_CHECK(!svc.is_open(gr.handle));
         ARK_CHECK(svc.status().in_gameplay);
 
-        // Even without GameScene::onExit, entering SongSelectScene clears in_gameplay_ so Chart Studio reopens cleanly!
+        svc.on_scene_exit("GameScene", true, 200);
+        svc.on_scene_enter("SongSelectScene", false, 202, true);
+        ARK_CHECK(svc.status().in_gameplay);
+        svc.on_scene_exit("GameScene", true, 201);
         svc.on_scene_enter("SongSelectScene", false, 202, true);
         ARK_CHECK(!svc.status().in_gameplay);
         const auto reopen = svc.open(gs, {});
@@ -1046,8 +1057,11 @@ void test_activation_platform_network_and_webview_delivery() {
         ARK_CHECK(!net.submit(manifest.id, request, error));
         ARK_CHECK(denied->resource_count() == 0);
     }
+    ARK_CHECK(bridge.window_focus() < 0 && !bridge.has_pending_dialog());
+    bridge.report_window_focus(true);
     start(old, a);
     start(next, b);
+    ARK_CHECK(bridge.window_focus() == 1 && bridge.has_pending_dialog() && views.on_frame() == 2);
     {
         core::OwnerScope caller(next);
         ARK_CHECK(!views.close(a.view) && !views.reload(a.view));
@@ -1058,13 +1072,14 @@ void test_activation_platform_network_and_webview_delivery() {
     bridge.post_picker_result(a.picker, true, "a", "");
     old->revoke();
     ARK_CHECK(!views.is_open(a.view) && views.is_open(b.view));
-    ARK_CHECK(bridge.status().pending_requests == 1);
+    ARK_CHECK(bridge.status().pending_requests == 1 && bridge.has_pending_dialog());
+    ARK_CHECK(views.on_frame() == 1);
     bridge.post_picker_result(a.picker, true, "late", "");
     views.post_closed(a.view, "late");
     views.post_js_message(b.view, R"({"type":"ready"})");
     bridge.post_picker_result(b.picker, true, "b", "");
     dispatcher.drain();
-    ARK_CHECK(delivered == 3 && bridge.status().pending_requests == 0);
+    ARK_CHECK(delivered == 3 && bridge.status().pending_requests == 0 && !bridge.has_pending_dialog());
     next->revoke();
     ARK_CHECK(!views.is_open(b.view) && recorder.closed.size() == 2);
 

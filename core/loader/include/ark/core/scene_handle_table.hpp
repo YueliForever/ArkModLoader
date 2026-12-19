@@ -36,13 +36,13 @@ public:
 
     ArkSceneHandle allocate_handle(std::string_view scene_name,
                                    void* scene_ptr,
-                                   uint64_t root_node_handle = 0);
+                                   uint64_t root_node_handle = 0, uint64_t lifetime = 0);
 
     [[nodiscard]] LookupResult lookup_handle(std::string_view scene_name,
                                              void* scene_ptr,
-                                             uint64_t root_node_handle = 0) const;
+                                             uint64_t root_node_handle = 0, uint64_t lifetime = 0) const;
 
-    void retire_slot(uint32_t slot_index);
+    void retire_slot(ArkSceneHandle expected);
 
     ArkSceneHandle retire_handle(std::string_view scene_name,
                                  void* scene_ptr,
@@ -54,9 +54,10 @@ public:
 
 private:
     struct ActiveSceneSlot {
-        uint32_t generation = 1;
+        uint32_t generation = 0;
         bool alive = false;
-        void* raw_ptr = nullptr;
+        uint64_t lifetime = 0;
+        uintptr_t address = 0;  // Opaque identity, never dereferenced.
         uint64_t root_node_handle = 0;
         std::string name;
     };

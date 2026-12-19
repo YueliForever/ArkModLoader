@@ -39,6 +39,17 @@ public:
     SceneLifecycleService(const SceneLifecycleService&) = delete;
     SceneLifecycleService& operator=(const SceneLifecycleService&) = delete;
 
+    [[nodiscard]] SceneSnapshot scene_snapshot() const override;
+    uint64_t init_root(ArkNodeHandle root);
+    uint64_t enter_root(std::string_view name, ArkNodeHandle root, bool initialized);
+    void post_enter(uint64_t generation);
+    uint64_t leave_root(ArkNodeHandle root);
+    void set_focus(InputFocusEvent focus);
+    void set_web_focus(uint32_t count);
+    bool observe_running(ArkNodeHandle root, bool visible, bool layout_valid);
+    bool sample_running();
+    std::string forget_root(void* identity, ArkNodeHandle handle);
+
     size_t install_default_scenes();
     bool install_scene_vtable(std::string scene_name, void** vtable_base, size_t slot_count);
     void uninstall();

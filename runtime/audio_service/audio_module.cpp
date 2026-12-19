@@ -26,6 +26,9 @@ public:
         ctx.publish->provide_service(fmod_audio_.get());
         ctx.publish->provide_port<IAudioPort>(fmod_audio_.get());
         if (ctx.events) {
+            subs_.subscribe<InputFocusEvent>(*ctx.events, [this](const InputFocusEvent& ev) {
+                if (ev.window >= 0) fmod_audio_->set_interrupted(ev.window == 0);
+            });
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 fmod_audio_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);

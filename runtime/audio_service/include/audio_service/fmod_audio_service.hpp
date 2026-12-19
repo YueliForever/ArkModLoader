@@ -218,6 +218,9 @@ public:
      * Resets cached base sample frequency & resolved channel handle when loading a new track.
      */
     void forget_song() override;
+    uint64_t source_generation() const noexcept override { return source_generation_.load(); }
+    bool interrupted() const noexcept override { return interrupted_.load() || has_pending_mixer_resume_.load(); }
+    void set_interrupted(bool value);
     void set_pitch_preserve(bool enabled) noexcept override;
     bool set_pitch_preserve_and_sync(bool enabled) {
         set_pitch_preserve(enabled);
@@ -398,6 +401,10 @@ private:
     std::atomic<void*> cached_group_{nullptr};
     std::atomic<void*> cached_channel_{nullptr};
     std::atomic<float> base_frequency_{0.0f};
+    std::atomic<uint64_t> source_generation_{1};
+    std::atomic_bool interrupted_{false};
+    uint64_t measured_generation_ = 0;
+    std::optional<float> measured_rate_;
     std::atomic<float> applied_rate_{-1.0f};
     std::atomic<void*> pitch_dsp_channel_{nullptr};
     std::atomic<void*> pitch_dsp_{nullptr};

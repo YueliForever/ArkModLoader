@@ -44,7 +44,42 @@ struct SceneLifecycleState {
     struct SceneRoot {
         ArkNodeHandle handle;
         bool initialized;
+        bool entered = false;
+        std::string name{};
+        uint64_t generation = 0;
     };
+    struct Layer {
+        ArkNodeHandle root;
+        uint64_t generation;
+        bool pause;
+    };
+    struct Presentation {
+        SceneSnapshot view;
+        InputFocusEvent focus;
+        uint32_t web_views = 0;
+        uint64_t next = 0;
+        bool ready_sent = false;
+        std::vector<Layer> layers;
+
+        void changed() {
+            view.top = layers.empty() ? view.main : layers.back().root;
+            view.paused = std::any_of(layers.begin(), layers.end(), [](const auto& layer) { return layer.pause; });
+            view.blocked = focus.window < 0 ? FocusBlock::Unknown :
+                           !focus.window ? FocusBlock::Background :
+                           focus.picker ? FocusBlock::Picker :
+                           web_views ? FocusBlock::WebView :
+                           focus.modal ? FocusBlock::Modal :
+                           !layers.empty() ? FocusBlock::Layer :
+                           view.phase != ScenePhase::Ready ? FocusBlock::NotReady : FocusBlock::None;
+            view.interactive = view.blocked == FocusBlock::None;
+            ++view.sequence;
+        }
+    };
+    Presentation presentation;
+    SceneRoot* find_root(ArkNodeHandle root) {
+        for (auto& [_, active] : active_roots) if (active.handle == root) return &active;
+        return nullptr;
+    }
     struct CustomSceneRecord {
         ArkNodeHandle root = kInvalidNodeHandle;
         std::string scene_id;
@@ -87,7 +122,7 @@ ArkNodeHandle get_or_register_root(SceneLifecycleState& st, void* self, std::str
 
     const ArkNodeHandle root = br->register_scene_root(self, scene_name);
     std::lock_guard lock(st.mutex);
-    st.active_roots.insert_or_assign(self, SceneLifecycleState::SceneRoot{root, initialized});
+    st.active_roots.insert_or_assign(self, SceneLifecycleState::SceneRoot{root, initialized, false, std::string(scene_name)});
     return root;
 }
 
@@ -226,6 +261,12 @@ void hooked_scene_on_enter(void* self) {
     if (orig) orig(self);
 
     const ArkNodeHandle root = get_or_register_root(st, self, scene_name);
+    {
+        std::lock_guard lock(st.mutex);
+        auto it = st.active_roots.find(self);
+        if (!root || it == st.active_roots.end() || std::exchange(it->second.entered, true)) return;
+        it->second.name = scene_name;
+    }
     for (const auto& cb : listeners) {
         cb(scene_name, root);
     }
@@ -254,6 +295,8 @@ void hooked_scene_on_exit(void* self) {
         scene_name = it->second.scene_name;
         if (auto rit = st.active_roots.find(self); rit != st.active_roots.end()) {
             root = rit->second.handle;
+            rit->second.entered = false;
+            rit->second.name.clear();
             if (!has_cleanup_hook) {
                 st.active_roots.erase(rit);
             }
@@ -264,16 +307,21 @@ void hooked_scene_on_exit(void* self) {
         }
     }
 
-    for (const auto& cb : listeners) {
-        cb(scene_name, root);
+    if (root) {
+        for (const auto& cb : listeners) cb(scene_name, root);
     }
-
-    if (auto* tw = st.tweens.load(std::memory_order_acquire)) {
-        tw->cancel_for_scene(self);
+    bool reentered = false;
+    {
+        std::lock_guard lock(st.mutex);
+        auto it = st.active_roots.find(self);
+        reentered = it != st.active_roots.end() && it->second.entered;
     }
-    if (!has_cleanup_hook) {
-        if (auto* br = st.bridge.load(std::memory_order_acquire)) {
-            br->cleanup_scene(self, true);
+    if (!reentered) {
+        if (auto* tw = st.tweens.load(std::memory_order_acquire)) {
+            tw->cancel_for_scene(self);
+        }
+        if (!has_cleanup_hook && root) {
+            if (auto* br = st.bridge.load(std::memory_order_acquire)) br->cleanup_scene(self, true);
         }
     }
 
@@ -288,15 +336,25 @@ void hooked_scene_cleanup(void* self) {
 
     void** vptr = core::ShadowVTableManager::canonical_vtable(self);
     LifecycleFn orig = nullptr;
-
+    ArkNodeHandle root = kInvalidNodeHandle;
+    std::string name;
+    std::vector<SceneExitListener> listeners;
     {
         std::lock_guard lock(st.mutex);
         auto it = st.vptr_map.find(vptr);
         if (it == st.vptr_map.end()) return;
         orig = core::load_chained_next_slot<LifecycleFn>(it->second.next_cleanup);
         if (!orig) orig = it->second.fallback_cleanup;
-        st.active_roots.erase(self);
+        if (auto rit = st.active_roots.find(self); rit != st.active_roots.end()) {
+            if (!rit->second.name.empty()) {
+                name = it->second.scene_name;
+                root = rit->second.handle;
+                for (const auto& sub : st.exit_subs) if (sub.cb) listeners.push_back(sub.cb);
+            }
+            st.active_roots.erase(rit);
+        }
     }
+    for (const auto& cb : listeners) cb(name, root);
 
     // Invalidate all managed handles & native click callbacks BEFORE Cocos ~Node() frees children!
     // Do NOT detach from parent here; Cocos's own destructor releases children safely.
@@ -324,6 +382,152 @@ SceneLifecycleService::SceneLifecycleService(const core::RttiResolver& resolver,
 
 SceneLifecycleService::~SceneLifecycleService() {
     uninstall();
+}
+
+SceneSnapshot SceneLifecycleService::scene_snapshot() const {
+    std::lock_guard lock(state_->mutex);
+    return state_->presentation.view;
+}
+
+uint64_t SceneLifecycleService::init_root(ArkNodeHandle root) {
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (!root) return 0;
+    if (p.view.main != root) {
+        auto* active = state_->find_root(root);
+        if (!active) return 0;
+        if (!active->generation) active->generation = ++p.next;
+        return active->generation;
+    }
+    if (!p.view.initialized) {
+        p.view.initialized = true;
+        p.changed();
+    }
+    return p.view.scene_generation;
+}
+
+uint64_t SceneLifecycleService::enter_root(std::string_view name, ArkNodeHandle root, bool initialized) {
+    if (!root) return 0;
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    auto& v = p.view;
+    auto* active = state_->find_root(root);
+    const auto id = active && active->generation ? active->generation : ++p.next;
+    if (active) active->generation = id;
+    if (name == bindings::CoreTargetNames::kTopBar) return id;
+    using Names = bindings::CoreTargetNames;
+    if (name == Names::kPauseLayer || name == Names::kSettingsLayerV2 ||
+        name == Names::kPartnerSelectDialog || name == Names::kHiddenSongIntroLayer ||
+        name == Names::kFinaleSongIntroLayer || name == "KonzetsuChallengeHubLayer" ||
+        name == "KonzetsuSongIntroLayer" || name == "KonzetsuChallengeDialog") {
+        for (const auto& layer : p.layers) if (layer.root == root) return layer.generation;
+        p.layers.push_back({root, id, name == bindings::CoreTargetNames::kPauseLayer});
+        p.changed();
+        return id;
+    }
+    if (root == v.main) return v.scene_generation;
+    p.layers.clear();
+    v.previous = v.transition;
+    if (v.previous.state == TransitionState::Pending) v.previous.state = TransitionState::Superseded;
+    const auto from = v.main ? v.main : v.previous.to;
+    v.scene_generation = id;
+    v.transition = {v.scene_generation, from, root, TransitionState::Pending};
+    v.main = root;
+    v.initialized = initialized;
+    v.visible = v.mounted = p.ready_sent = false;
+    v.phase = ScenePhase::Entered;
+    p.changed();
+    return v.scene_generation;
+}
+
+void SceneLifecycleService::post_enter(uint64_t generation) {
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (p.view.scene_generation != generation || p.view.phase != ScenePhase::Entered) return;
+    p.view.phase = ScenePhase::Posted;
+    p.changed();
+}
+
+uint64_t SceneLifecycleService::leave_root(ArkNodeHandle root) {
+    if (!root) return 0;
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    auto& v = p.view;
+    auto* active = state_->find_root(root);
+    const auto known = active ? std::exchange(active->generation, 0) : 0;
+    if (v.main == root) {
+        if (v.transition.state == TransitionState::Pending) v.transition.state = TransitionState::Cancelled;
+        v.main = 0;
+        v.phase = ScenePhase::Exited;
+        v.visible = v.mounted = false;
+        p.layers.clear();
+        p.changed();
+        return v.scene_generation;
+    }
+    for (auto it = p.layers.begin(); it != p.layers.end(); ++it) {
+        if (it->root != root) continue;
+        const auto id = it->generation;
+        p.layers.erase(it);
+        p.changed();
+        return id;
+    }
+    return v.previous.to == root ? v.previous.id : known;
+}
+
+void SceneLifecycleService::set_focus(InputFocusEvent focus) {
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (p.focus.window == focus.window && p.focus.picker == focus.picker && p.focus.modal == focus.modal) return;
+    p.focus = focus;
+    p.changed();
+}
+
+void SceneLifecycleService::set_web_focus(uint32_t count) {
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    if (p.web_views == count) return;
+    p.web_views = count;
+    p.changed();
+}
+
+bool SceneLifecycleService::observe_running(ArkNodeHandle root, bool visible, bool layout_valid) {
+    std::lock_guard lock(state_->mutex);
+    auto& p = state_->presentation;
+    auto& v = p.view;
+    if (!v.main || v.phase == ScenePhase::Entered) return false;
+    const bool shown = v.main == root && visible;
+    const bool mounted = shown && layout_valid && v.initialized;
+    const auto phase = mounted ? ScenePhase::Ready : shown ? ScenePhase::Visible : ScenePhase::Posted;
+    if (v.phase == phase) return false;
+    v.visible = shown;
+    v.mounted = mounted;
+    v.phase = phase;
+    if (shown) v.transition.state = TransitionState::Completed;
+    p.changed();
+    return mounted && !std::exchange(p.ready_sent, true);
+}
+
+bool SceneLifecycleService::sample_running() {
+    const auto root = scene_snapshot().main;
+    if (!root || !native_director_get_instance_) return false;
+    auto* director = native_director_get_instance_();
+    const auto* owner = bridge_.owner_scene_of(root);
+    if (!director || !owner || !bridge_.is_valid(root) ||
+        bindings::DirectorView(director, bindings_.get()).running_scene() != owner)
+        return observe_running(0, false, false);
+    const auto size = bridge_.get_content_size(root);
+    return observe_running(root, bridge_.is_visible(root).value_or(false),
+                           size && size->x > 0 && size->y > 0 && bridge_.is_valid(root));
+}
+
+std::string SceneLifecycleService::forget_root(void* identity, ArkNodeHandle handle) {
+    std::lock_guard lock(state_->mutex);
+    const auto it = state_->active_roots.find(identity);
+    if (it == state_->active_roots.end() || it->second.handle != handle) return {};
+    auto name = std::move(it->second.name);
+    state_->active_roots.erase(it);
+    state_->custom_scenes.erase(identity);
+    return name;
 }
 
 size_t SceneLifecycleService::install_default_scenes() {
@@ -504,6 +708,7 @@ void SceneLifecycleService::uninstall() {
     std::lock_guard lock(st.mutex);
     st.vptr_map.clear();
     st.active_roots.clear();
+    st.presentation = {};
     st.custom_scenes.clear();
     st.director_get_instance = nullptr;
     st.pre_init_subs.clear();
@@ -607,6 +812,7 @@ bool SceneLifecycleService::bind_scene_factory(const core::IBinaryImage& image) 
         native_texture_cache_remove_unused_ =
             reinterpret_cast<decltype(native_texture_cache_remove_unused_)>(*tex_remove_unused);
     }
+    if (dir_inst) native_director_get_instance_ = reinterpret_cast<decltype(native_director_get_instance_)>(*dir_inst);
     if (!op_new || !ctor || !autorelease || !release || !dir_inst || !dir_push || !dir_replace) {
         if (logger_) {
             logger_->log(ARK_LOG_WARN, "SceneLifecycle",
@@ -619,7 +825,6 @@ bool SceneLifecycleService::bind_scene_factory(const core::IBinaryImage& image) 
     native_scene_ctor_ = reinterpret_cast<decltype(native_scene_ctor_)>(*ctor);
     native_ref_autorelease_ = reinterpret_cast<decltype(native_ref_autorelease_)>(*autorelease);
     native_ref_release_ = reinterpret_cast<decltype(native_ref_release_)>(*release);
-    native_director_get_instance_ = reinterpret_cast<decltype(native_director_get_instance_)>(*dir_inst);
     native_director_push_scene_ = reinterpret_cast<decltype(native_director_push_scene_)>(*dir_push);
     native_director_replace_scene_ = reinterpret_cast<decltype(native_director_replace_scene_)>(*dir_replace);
     {
