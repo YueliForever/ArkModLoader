@@ -85,7 +85,12 @@ public:
 
     bool shutdown_native_mod(std::string_view mod_id);
     [[nodiscard]] bool is_native_mod_active(std::string_view mod_id) const;
-    void shutdown_native_mods();
+    [[nodiscard]] bool has_native_instance(const OwnerToken& owner) const;
+    [[nodiscard]] bool native_restart_required() const;
+    void stop_native_admission();
+    // Retry at a later lifecycle boundary on false. Keep all bridges and
+    // library handles alive until this succeeds.
+    bool shutdown_native_mods();
 
     /**
      * Mint a host-owned ArkModContext* for unit tests or trusted internal callers without
@@ -151,7 +156,7 @@ public:
     [[nodiscard]] INativeLuaBridge* native_lua_bridge() const noexcept {
         return native_lua_bridge_.load(std::memory_order_acquire);
     }
-    bool track_native_hooks(const OwnerToken& owner);
+    bool track_native_hooks(const OwnerToken& owner, bool raw_detour = false);
     void set_native_event_bridge(INativeEventBridge* bridge) noexcept {
         native_event_bridge_.store(bridge, std::memory_order_release);
     }
@@ -188,10 +193,11 @@ private:
     VirtualFileSystem vfs_;
     NativeHookRegistry hook_registry_;
     ModBus mod_bus_;
-    NativeModContextRegistry contexts_;
     CodePatchService code_patches_;
     SceneHandleTable scene_handles_;
     HostApiExporter host_apis_;
+    // Context cleanup can restore patches and release borrowed services.
+    NativeModContextRegistry contexts_;
 
     LoaderDiagnostics diag_;
     std::atomic<ArkSandboxMode> sandbox_mode_{ARK_SANDBOX_STANDARD};
@@ -210,8 +216,12 @@ private:
         OwnerToken owner;
         const ArkModContext* context_token = nullptr;
         ArkModShutdownFn shutdown = nullptr;
+        // Reserve the slot through init, shutdown and cleanup. No callback
+        // runs while native_mods_mutex_ is held.
+        bool busy = true;
+        bool raw_detour = false;
     };
-    void stop_native_mod(const NativeMod& mod);
+    bool stop_native_mod(const OwnerToken& owner);
     mutable std::mutex native_mods_mutex_;
     std::vector<NativeMod> native_mods_;
     ServiceInstanceSlot<ArkLoader>::Guard active_slot_guard_;

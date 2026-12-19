@@ -139,9 +139,8 @@ bool open_first_party_extension_ios(const core::ModManifest& manifest,
     return true;
 }
 
-IosNativePlugins::~IosNativePlugins() {
-    loader_.shutdown_native_mods();
-}
+// RuntimeHost owns shutdown. User libraries stay mapped for the process lifetime.
+IosNativePlugins::~IosNativePlugins() = default;
 
 bool IosNativePlugins::load(const core::ModManifest& manifest, std::string& error) {
     const std::string raw_entry = manifest.effective_native_entry();

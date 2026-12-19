@@ -104,6 +104,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+struct BreadcrumbFixture {
+    BreadcrumbFixture() { core::CrashBreadcrumb::reset_for_testing(); }
+    ~BreadcrumbFixture() { core::CrashBreadcrumb::reset_for_testing(); }
+};
+
 } // namespace
 
 void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
@@ -111,10 +116,8 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_m76_lua_sandbox";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    files::ScopedTempDir workspace("ark_m76_lua_sandbox");
+    const auto& tmp = workspace.path();
 
     MainThreadDispatcher dispatcher;
     dispatcher.bind_current_thread_as_main();
@@ -274,7 +277,6 @@ void test_lua_per_mod_env_readonly_ark_and_upvalue_identity() {
     ARK_CHECK(!storage.get_string("mod.priv", "post_unload").has_value());
 
     ipc.stop_server();
-    fs::remove_all(tmp, ec);
 }
 
 void test_single_mod_hot_reload_and_vm_memory_guard() {
@@ -282,14 +284,13 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_m77_single_reload";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
+    files::ScopedTempDir workspace("ark_m77_single_reload");
+    const auto& tmp = workspace.path();
     const fs::path mods_dir = tmp / "mods";
-    fs::create_directories(tmp / "system" / "ark.mod_manager", ec);
-    fs::create_directories(mods_dir / "lib.core", ec);
-    fs::create_directories(mods_dir / "app.hud", ec);
-    fs::create_directories(mods_dir / "demo.unrelated" / "assets" / "img", ec);
+    fs::create_directories(tmp / "system" / "ark.mod_manager");
+    fs::create_directories(mods_dir / "lib.core");
+    fs::create_directories(mods_dir / "app.hud");
+    fs::create_directories(mods_dir / "demo.unrelated" / "assets" / "img");
 
     auto write_text = [](const fs::path& p, std::string_view text) {
         std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
@@ -494,8 +495,6 @@ void test_single_mod_hot_reload_and_vm_memory_guard() {
         ARK_CHECK((mem_with_20 - after_1_env) / 20u < 80u * 1024u); // Lua state plus lazy bindings.
         ARK_CHECK(mem_after_unload <= after_1_env + 4096u);
     }
-
-    fs::remove_all(tmp, ec);
 }
 
 void test_semver_range_and_manifest_v2_v3_parsing() {
@@ -625,15 +624,14 @@ void test_permission_consent_escalation_and_persistence() {
     namespace fs = std::filesystem;
 
     // End-to-end HotReloadManager + LuaScriptHost + NetService consent & escalation workflow
-    const fs::path tmp = fs::temp_directory_path() / "ark_m79_manifest_v2_test";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
+    files::ScopedTempDir workspace("ark_m79_manifest_v2_test");
+    const auto& tmp = workspace.path();
     const fs::path mods_dir = tmp / "mods";
     const fs::path state_file = tmp / "mod_state.cfg";
-    fs::create_directories(tmp / "system" / "ark.mod_manager", ec);
-    fs::create_directories(mods_dir / "demo.safe_v2", ec);
-    fs::create_directories(mods_dir / "demo.future_api", ec);
-    fs::create_directories(mods_dir / "demo.community_v2", ec);
+    fs::create_directories(tmp / "system" / "ark.mod_manager");
+    fs::create_directories(mods_dir / "demo.safe_v2");
+    fs::create_directories(mods_dir / "demo.future_api");
+    fs::create_directories(mods_dir / "demo.community_v2");
 
     auto write_text = [](const fs::path& p, std::string_view content) {
         std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
@@ -823,8 +821,6 @@ void test_permission_consent_escalation_and_persistence() {
         ARK_CHECK(mgr2.revoke_mod_permissions("demo.community_v2"));
         ARK_CHECK(mgr2.granted_mod_permissions("demo.community_v2") == ARK_CAP_NONE);
     }
-
-    fs::remove_all(tmp, ec);
 }
 
 void test_unified_versioned_atomic_persistence() {
@@ -833,10 +829,8 @@ void test_unified_versioned_atomic_persistence() {
     using namespace ark::runtime::data;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_m8_8_atomic_persistence_test";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    files::ScopedTempDir workspace("ark_m8_8_atomic_persistence_test");
+    const auto& tmp = workspace.path();
 
     // 1. AtomicDocumentStore: namespaced CRUD, path-traversal guard, CRC-32 & schema migration
     {
@@ -988,8 +982,6 @@ void test_unified_versioned_atomic_persistence() {
         NetService net(net_cfg.generic_string());
         ARK_CHECK(net.network_mode() == ARK_NET_MODE_OFFLINE);
     }
-
-    fs::remove_all(tmp, ec);
 }
 
 void test_mod_storage_preserves_unreadable_documents() {
@@ -997,9 +989,8 @@ void test_mod_storage_preserves_unreadable_documents() {
     using namespace ark::runtime::data;
     namespace fs = std::filesystem;
 
-    const auto root = fs::temp_directory_path() / "ark_storage_preserves_documents";
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    files::ScopedTempDir workspace("ark_storage_preserves_documents");
+    const auto& root = workspace.path();
     ModStorageService storage(root.generic_string());
     const auto payload = ark::core::json::parse(R"({"key":"original"})");
     ARK_CHECK(payload.has_value());
@@ -1053,16 +1044,14 @@ void test_mod_storage_preserves_unreadable_documents() {
     ARK_CHECK(storage.clear_mod("future"));
     ARK_CHECK(storage.load_mod("future"));
     ARK_CHECK(storage.list_entries("future").empty());
-    fs::remove_all(root, ec);
 }
 
 void test_mod_storage_private_file_commit() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const auto root = fs::temp_directory_path() / "ark_storage_private_file_commit";
-    std::error_code ec;
-    fs::remove_all(root, ec);
+    files::ScopedTempDir workspace("ark_storage_private_file_commit");
+    const auto& root = workspace.path();
     ModStorageService storage(root.generic_string());
     constexpr auto owner = "demo.storage";
     constexpr auto filename = "state.bin";
@@ -1087,14 +1076,13 @@ void test_mod_storage_private_file_commit() {
     ARK_CHECK(first_written && second_written);
     const auto saved = storage.read_file(owner, filename);
     ARK_CHECK(saved == first || saved == second);
-    fs::remove_all(root, ec);
 }
 
 void test_crash_breadcrumb_nesting_sanitization_and_slot_reclamation() {
     using namespace ark::core;
 
     // 1. Async-signal-safe CrashBreadcrumb stack, nesting, sanitization, overflow & thread isolation
-    CrashBreadcrumb::reset_for_testing();
+    BreadcrumbFixture breadcrumbs;
     ARK_CHECK(!CrashBreadcrumb::current_thread_snapshot().valid);
     {
         CrashBreadcrumb::Scope outer("mod.outer", "lua.load");
@@ -1221,8 +1209,6 @@ void test_crash_breadcrumb_nesting_sanitization_and_slot_reclamation() {
         for (auto& w : exact_workers) w.join();
         ARK_CHECK(exact_ok.load() == static_cast<int>(CrashBreadcrumb::kMaxThreads));
     }
-
-    CrashBreadcrumb::reset_for_testing();
 }
 
 void test_crash_guard_targeted_quarantine_and_safe_mode_escalation() {
@@ -1230,13 +1216,11 @@ void test_crash_guard_targeted_quarantine_and_safe_mode_escalation() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    CrashBreadcrumb::reset_for_testing();
+    BreadcrumbFixture breadcrumbs;
 
     // CrashGuard targeted single-mod quarantine via ARKCRASH1 (without needlessly triggering Safe Mode)
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_m8_9_attribution";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    files::ScopedTempDir workspace("ark_test_m8_9_attribution");
+    const auto& tmp = workspace.path();
 
     // 2a. Post-boot gameplay crash attributed via CrashBreadcrumb::format_crash_report
     {
@@ -1310,9 +1294,6 @@ void test_crash_guard_targeted_quarantine_and_safe_mode_escalation() {
         cg.exit_safe_mode();
         cg.mark_boot_stable();
     }
-
-    CrashBreadcrumb::reset_for_testing();
-    fs::remove_all(tmp, ec);
 }
 
 void test_lua_per_mod_resource_accounting_and_manager_metrics() {
@@ -1320,10 +1301,9 @@ void test_lua_per_mod_resource_accounting_and_manager_metrics() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp = fs::temp_directory_path() / "ark_test_lua_mod_metrics";
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    BreadcrumbFixture breadcrumbs;
+    files::ScopedTempDir workspace("ark_test_lua_mod_metrics");
+    const auto& tmp = workspace.path();
 
     // LuaScriptHost per-mod resource accounting (timing, alloc delta, nested callbacks, errors & Lua API)
     {
@@ -1423,9 +1403,6 @@ void test_lua_per_mod_resource_accounting_and_manager_metrics() {
             &err));
         ARK_CHECK(!host.mod_metrics("mod.faulty").has_value());
     }
-
-    CrashBreadcrumb::reset_for_testing();
-    fs::remove_all(tmp, ec);
 }
 
 void test_lua_script_host_component_decomposition() {
@@ -1699,13 +1676,10 @@ void test_fine_grained_sandbox_policy_and_server_detection() {
     }
 
     // 4. End-to-end RuntimeHost: live server URL switching + runtime EDIT escalation via HookArbitration & AdvancedInput
-    const fs::path tmp = fs::temp_directory_path() /
-                         ("ark_sandbox_policy_test_" +
-                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
+    files::ScopedTempDir workspace("ark_sandbox_policy_test");
+    const auto& tmp = workspace.path();
     const fs::path mods_dir = tmp / "mods";
-    fs::create_directories(mods_dir, ec);
+    fs::create_directories(mods_dir);
 
     auto write_file = [](const fs::path& p, const std::string& content) {
         std::error_code wec;
@@ -1816,8 +1790,57 @@ void test_fine_grained_sandbox_policy_and_server_detection() {
 
         host.shutdown();
     }
+}
 
-    fs::remove_all(tmp, ec);
+void test_lua_nested_self_removal() {
+    using namespace ark::runtime;
+    static constexpr LuaFunctionSpec functions[] = {
+        {"stop", [](lua_State* state) -> int {
+            auto* host = lua_bind::get_host(state);
+            host->remove_callbacks_for_mod("nested");
+            host->remove_callbacks_for_mod("nested");
+            return 0;
+        }, ARK_CAP_NONE, LuaAccessTier::Standard, LuaThreadAffinity::Any,
+        "() -> nil", "0.7", "Request removal from the running script", false},
+    };
+    int cleanups = 0;
+    bool premature_drain = false;
+    LuaScriptHost host;
+    lua_bind::register_scenes(host);
+    host.register_namespace({"ext.lifecycle", functions, std::size(functions), "0.7", "Lifecycle probe"});
+    std::string error;
+    ARK_CHECK(host.execute_script("nested", 0, "value = 7", &error));
+    core::OwnerToken retired;
+    std::weak_ptr<LuaVmToken> registry;
+    {
+        std::lock_guard lock(host.vm_mutex());
+        LuaScriptHost::ScopedVm outer(host, "nested");
+        ARK_CHECK(outer.state() && !host.calls_drained());
+        registry = host.vm_token();
+        retired = core::current_owner();
+        ARK_CHECK(retired && retired->track(&cleanups, 800, core::ResourceThread::Any, [&] {
+            ++cleanups;
+            premature_drain = host.calls_drained();
+        }));
+        ARK_CHECK(!host.execute_script("nested", 0, "ark.ext.lifecycle.stop()", &error));
+        ARK_CHECK(!retired->active() && !retired->drained() && !host.calls_drained());
+        ARK_CHECK(cleanups == 0 && !registry.expired() && outer.state() == host.vm_state());
+        LuaScriptHost::ScopedVm stale(host, registry.lock());
+        ARK_CHECK(!stale.state());
+    }
+    ARK_CHECK(retired->drained() && host.calls_drained() && registry.expired() && cleanups == 1);
+    ARK_CHECK(!premature_drain);
+    ARK_CHECK(host.execute_script("nested", 0, R"lua(
+        assert(value == nil)
+        assert(ark.scenes.register_type("overlay", {on_create = ark.ext.lifecycle.stop}))
+    )lua", &error));
+    ARK_CHECK(host.execute_script("visitor", 0, R"lua(
+        local proxy, reason = ark.scenes.open("nested:overlay")
+        assert(proxy == nil and type(reason) == "string")
+    )lua", &error));
+    ARK_CHECK(!host.scenes().has_custom_type("nested:overlay") && host.scenes().active_custom_roots().empty());
+    const auto result = host.eval_repl("nested", "ark.ext.lifecycle.stop(); return 42", false);
+    ARK_CHECK(!result.ok && !result.error.empty() && result.result.empty());
 }
 
 void test_lua_vm_budget_and_retirement() {
@@ -1909,14 +1932,14 @@ void test_lua_vm_budget_and_retirement() {
 
 namespace {
 struct ReloadFixture {
-    fs::path root = files::make_temp_dir("ark_reload");
+    files::ScopedTempDir root{"ark_reload"};
     TestLuaHost lua;
     runtime::SettingsRegistry settings;
     std::vector<std::string> stopped;
 
     runtime::HotReloadConfig config() {
         runtime::HotReloadConfig cfg;
-        cfg.base_files_dir = root.string();
+        cfg.base_files_dir = root.path().string();
         cfg.mods_root_dir = (root / "mods").string();
         cfg.state_file_path = (root / "mods_state.dat").string();
         cfg.script_engine = &lua;
@@ -1933,11 +1956,6 @@ struct ReloadFixture {
         files::write_text_file(dir / "mod.json", "{\"id\":\"" + id + "\",\"version\":\"" +
             std::to_string(version) + ".0.0\",\"entry_script\":\"main.lua\"" + extra + "}");
         files::write_text_file(dir / "main.lua", body);
-    }
-
-    ~ReloadFixture() {
-        std::error_code ec;
-        fs::remove_all(root, ec);
     }
 };
 } // namespace
@@ -2335,6 +2353,7 @@ void test_lua_callback_recovers_after_allocation_failure() {
 
 ARK_REGISTER_TEST(mod_isolation, test_lua_callback_recovers_after_allocation_failure);
 ARK_REGISTER_TEST(mod_isolation, test_lua_vm_budget_and_retirement);
+ARK_REGISTER_TEST(mod_isolation, test_lua_nested_self_removal);
 ARK_REGISTER_TEST(mod_isolation, test_lua_per_mod_env_readonly_ark_and_upvalue_identity);
 ARK_REGISTER_TEST(mod_isolation, test_single_mod_hot_reload_and_vm_memory_guard);
 ARK_REGISTER_TEST(mod_isolation, test_semver_range_and_manifest_v2_v3_parsing);

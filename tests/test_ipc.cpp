@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_nodes.hpp"
 
 #include <algorithm>
@@ -577,11 +578,8 @@ void test_ipc_session_pairing_auth_and_dev_scope() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path tmp = fs::temp_directory_path() / ("ark_m9_10_ipc_pairing_" + std::to_string(now_ns));
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    const files::ScopedTempDir workspace("ark_ipc_pairing");
+    const auto& tmp = workspace.path();
 
     RuntimeHostConfig cfg;
     cfg.platform = "host-test";
@@ -938,7 +936,6 @@ void test_ipc_session_pairing_auth_and_dev_scope() {
     ARK_CHECK(!fs::exists(expected_tok_file));
 
     host.shutdown();
-    fs::remove_all(tmp, ec);
 }
 
 

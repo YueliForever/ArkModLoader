@@ -25,7 +25,7 @@ RunningMods snapshot_running(const std::vector<std::string>& mounted, const Mani
 
 namespace {
 
-ReloadPlan affected_mods(const std::string& target, const RunningMods& running, const ReloadCandidates* next) {
+ReloadPlan affected_mods(const std::vector<std::string>& targets, const RunningMods& running, const ReloadCandidates* next) {
     std::unordered_map<std::string, std::vector<std::string>> dependents;
     auto add = [&](const std::string& id, const auto& dependencies, const auto& conflicts) {
         for (const auto& dep : dependencies) dependents[dep.id].push_back(id);
@@ -51,8 +51,8 @@ ReloadPlan affected_mods(const std::string& target, const RunningMods& running, 
     }
 
     ReloadPlan plan;
-    plan.affected.insert(target);
-    std::vector<std::string> queue{target};
+    plan.affected.insert(targets.begin(), targets.end());
+    auto queue = targets;
     for (size_t i = 0; i < queue.size(); ++i) {
         auto it = dependents.find(queue[i]);
         if (it == dependents.end()) continue;
@@ -75,12 +75,16 @@ ReloadPlan affected_mods(const std::string& target, const RunningMods& running, 
 
 } // namespace
 
-ReloadPlan plan_quarantine(const std::string& target, const RunningMods& running) {
-    return affected_mods(target, running, nullptr);
+std::vector<std::string> plan_stop_all(const std::vector<std::string>& mounted) {
+    return {mounted.rbegin(), mounted.rend()};
+}
+
+ReloadPlan plan_retirement(const std::vector<std::string>& targets, const RunningMods& running) {
+    return affected_mods(targets, running, nullptr);
 }
 
 ReloadPlan plan_reload(const std::string& target, const RunningMods& running, const ReloadCandidates& next) {
-    auto plan = affected_mods(target, running, &next);
+    auto plan = affected_mods({target}, running, &next);
     std::vector<core::ModManifest> candidates;
     std::unordered_set<std::string> ids;
     for (const auto& id : plan.affected) {

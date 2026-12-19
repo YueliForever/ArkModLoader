@@ -149,6 +149,42 @@ class ToolsSelfTestSuite(unittest.TestCase):
         self.assertTrue(check(projection, teardown + "ui->remove_nodes_for_mod(id);", guard))
         self.assertTrue(check(projection, teardown, 'if (caller_mod_id(L) == "ark.mod_manager") {}'))
 
+    def test_lifecycle_boundary_contract(self) -> None:
+        check = audit_sdk_static.lifecycle_boundary_errors
+        shutdown = """
+            main_thread_->stop_accepting(); loader_->stop_native_admission(); scripts_->stop_dispatch();
+            manager->release_activations(); main_thread_->workers_drained(); loader_->shutdown_native_mods();
+            manager_.reset(); wasm_.reset(); scripts_->detach_native_bridge(); platform_ui_.reset();
+            modules_.shutdown(); main_thread_->clear(); scripts_.reset(); loader_->shutdown();
+            loader_->set_profile_source(nullptr); modules_.clear(); main_thread_.reset();
+        """
+        plans = """
+            void HotReloadManager::reload_internal() { execute_activation_plan(all); }
+            void HotReloadManager::reload_mod_impl() { execute_activation_plan(affected); }
+        """
+        executor = """
+            bool HotReloadManager::stop_instances() {
+                owner->invalidate(); owner->disconnect(); return drain_stops();
+            }
+            bool HotReloadManager::drain_stops() {
+                if (!token->drained()) return false;
+                b_.shutdown_native_mod(id);
+                { core::OwnerScope scope(a.lua); vm->remove_callbacks_for_mod(id); }
+                { core::OwnerScope scope(a.wasm); wasm->unload(id); }
+                registry->notify_mod_unload(id);
+                return true;
+            }
+        """
+        self.assertEqual(check(shutdown, plans, executor), [])
+        self.assertTrue(check(shutdown.replace("modules_.shutdown(); main_thread_->clear();",
+                                              "main_thread_->clear(); modules_.shutdown();"), plans, executor))
+        self.assertTrue(check(shutdown + " loader_.reset();", plans, executor))
+        self.assertTrue(check(shutdown, plans.replace("execute_activation_plan(all)", "load_script_provider(m)"), executor))
+        self.assertTrue(check(shutdown, plans + "vm->remove_callbacks_for_mod(id);", executor))
+        self.assertTrue(check(shutdown, plans, executor.replace("token->drained()", '"token->drained()"')))
+        self.assertTrue(check(shutdown, plans, executor.replace("owner->disconnect();", "/* owner->disconnect(); */")))
+        self.assertTrue(check(shutdown, plans, executor.replace("scope(a.lua)", "scope(a.wasm)")))
+
     def test_audit_runtime_ast_self_test_and_contracts(self) -> None:
         self._assert_tool_ok("tools/audit_runtime_ast.py", "--self-test")
 

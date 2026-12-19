@@ -78,13 +78,13 @@ HostApiExporter::HostApiExporter() {
 
     host_api_.get_mod_id = [](const ArkModContext* ctx) -> const char* {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         return rec ? rec->owner->mod_id.c_str() : nullptr;
     };
 
     host_api_.get_mod_data_dir = [](const ArkModContext* ctx) -> const char* {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         return rec ? rec->data_dir.c_str() : nullptr;
     };
 
@@ -124,7 +124,7 @@ HostApiExporter::HostApiExporter() {
                                   const void* api_table,
                                   uint32_t struct_size) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !api_name) return false;
         return self->mod_bus().export_native_api(
@@ -142,7 +142,7 @@ HostApiExporter::HostApiExporter() {
 
     host_api_.unexport_mod_api = [](const ArkModContext* ctx, const char* api_name) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !api_name) return false;
         return self->mod_bus().unexport_native_api(rec->api_namespace, api_name, rec->owner->mod_id);
@@ -152,7 +152,7 @@ HostApiExporter::HostApiExporter() {
                                      const char* topic,
                                      const char* payload_json) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !topic) return false;
         self->mod_bus().publish(rec->owner->mod_id, topic, payload_json ? payload_json : "");
@@ -164,7 +164,7 @@ HostApiExporter::HostApiExporter() {
                                        ArkModBusCallback cb,
                                        void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !topic || !cb) return 0;
         return self->mod_bus().subscribe_c(rec->owner->mod_id, topic, cb, user_data);
@@ -172,7 +172,7 @@ HostApiExporter::HostApiExporter() {
 
     host_api_.unsubscribe_mod_event = [](const ArkModContext* ctx, uint64_t sub_handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (rec && sub_handle != 0) {
             self->mod_bus().unsubscribe(sub_handle, rec->owner->mod_id);
@@ -185,7 +185,7 @@ HostApiExporter::HostApiExporter() {
                                         const void* payload_data,
                                         uint32_t struct_size) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !topic) return false;
         if (struct_size > 0 && !payload_data) return false;
@@ -198,7 +198,7 @@ HostApiExporter::HostApiExporter() {
                                           ArkModBinaryEventCallback cb,
                                           void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !topic || !cb) return 0;
         return self->mod_bus().subscribe_binary_c(rec->owner->mod_id, topic, cb, user_data);
@@ -206,7 +206,7 @@ HostApiExporter::HostApiExporter() {
 
     host_api_.unsubscribe_binary_event = [](const ArkModContext* ctx, uint64_t sub_handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (rec && sub_handle != 0) {
             self->mod_bus().unsubscribe_binary(sub_handle, rec->owner->mod_id);
@@ -221,7 +221,7 @@ HostApiExporter::HostApiExporter() {
     host_vfs_api_.mount_file = [](const ArkModContext* ctx, int32_t priority,
                                   const char* virtual_path, const char* host_file_path) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !virtual_path || !host_file_path ||
             !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
@@ -233,7 +233,7 @@ HostApiExporter::HostApiExporter() {
     host_vfs_api_.mount_directory = [](const ArkModContext* ctx, int32_t priority,
                                        const char* virtual_prefix, const char* host_dir_path) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !host_dir_path || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
             return false;
@@ -245,7 +245,7 @@ HostApiExporter::HostApiExporter() {
 
     host_vfs_api_.unmount_mod = [](const ArkModContext* ctx) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (rec) {
             self->vfs().unmount_mod(rec->owner->mod_id);
@@ -261,7 +261,7 @@ HostApiExporter::HostApiExporter() {
         if (!self || !ctx || !sub_owner || !sub_owner[0] || !virtual_path || !host_file_path) {
             return false;
         }
-        auto rec = self->contexts().resolve(ctx);
+        auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return false;
         const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
@@ -271,7 +271,7 @@ HostApiExporter::HostApiExporter() {
     host_vfs_api_.unmount_scoped = [](const ArkModContext* ctx, const char* sub_owner) {
         auto* self = ArkLoader::active_instance();
         if (!self || !ctx || !sub_owner || !sub_owner[0]) return;
-        auto rec = self->contexts().resolve(ctx);
+        auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return;
         const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
@@ -287,7 +287,7 @@ HostApiExporter::HostApiExporter() {
         if (!self || !ctx || !sub_owner || !sub_owner[0] || !host_dir_path) {
             return false;
         }
-        auto rec = self->contexts().resolve(ctx);
+        auto rec = self->contexts().borrow(ctx);
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) return false;
         const auto scoped_owner = rec->owner->mod_id + ":" + sub_owner;
@@ -298,7 +298,7 @@ HostApiExporter::HostApiExporter() {
 
     host_vfs_api_.unmount_directory = [](const ArkModContext* ctx, const char* virtual_prefix) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
             return false;
@@ -317,7 +317,7 @@ HostApiExporter::HostApiExporter() {
             out_err[n] = '\0';
         };
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
             copy_err("Missing vfs_overlay capability");
@@ -364,7 +364,7 @@ HostApiExporter::HostApiExporter() {
 
     host_vfs_api_.remove_rewrite_rule = [](const ArkModContext* ctx, uint64_t rule_id) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
             return false;
@@ -374,7 +374,7 @@ HostApiExporter::HostApiExporter() {
 
     host_vfs_api_.clear_rewrite_scope = [](const ArkModContext* ctx, const char* sub_owner) -> size_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         if (!rec || !rec->owner->permits(ARK_CAP_VFS_OVERLAY)) {
             return 0;
@@ -417,7 +417,7 @@ HostApiExporter::HostApiExporter() {
                                                    ArkSceneCallback cb,
                                                    void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || !cb) return 0;
@@ -426,7 +426,7 @@ HostApiExporter::HostApiExporter() {
 
     host_lifecycle_api_.unsubscribe_scene_enter = [](const ArkModContext* ctx, uint64_t handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || handle == 0) return;
@@ -437,7 +437,7 @@ HostApiExporter::HostApiExporter() {
                                                    ArkSceneCallback cb,
                                                    void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || !cb) return 0;
@@ -446,7 +446,7 @@ HostApiExporter::HostApiExporter() {
 
     host_lifecycle_api_.unsubscribe_scene_init = [](const ArkModContext* ctx, uint64_t handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || handle == 0) return;
@@ -457,7 +457,7 @@ HostApiExporter::HostApiExporter() {
                                                   ArkSceneCallback cb,
                                                   void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || !cb) return 0;
@@ -466,7 +466,7 @@ HostApiExporter::HostApiExporter() {
 
     host_lifecycle_api_.unsubscribe_scene_exit = [](const ArkModContext* ctx, uint64_t handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || handle == 0) return;
@@ -482,7 +482,7 @@ HostApiExporter::HostApiExporter() {
                                                   ArkFrameTickCallback cb,
                                                   void* user_data) -> uint64_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || !cb) return 0;
@@ -491,7 +491,7 @@ HostApiExporter::HostApiExporter() {
 
     host_lifecycle_api_.unsubscribe_frame_tick = [](const ArkModContext* ctx, uint64_t handle) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         OwnerScope scope(rec ? rec->owner : nullptr);
         auto* bridge = self ? self->native_event_bridge() : nullptr;
         if (!rec || !bridge || handle == 0) return;
@@ -505,7 +505,7 @@ HostApiExporter::HostApiExporter() {
 
     host_hook_api_.get_host_image_base = [](const ArkModContext* ctx) -> uintptr_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !self->image() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return 0;
         }
@@ -514,7 +514,7 @@ HostApiExporter::HostApiExporter() {
 
     host_hook_api_.get_module_base = [](const ArkModContext* ctx, const char* module_name) -> uintptr_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !self->image() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return 0;
         }
@@ -525,7 +525,7 @@ HostApiExporter::HostApiExporter() {
                                            const char* module_name,
                                            const char* symbol_name) -> void* {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !symbol_name || !self->image() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return nullptr;
         }
@@ -538,7 +538,7 @@ HostApiExporter::HostApiExporter() {
                                            const char* rtti_name,
                                            ArkRttiClassInfo* out_info) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !rtti_name || !out_info || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return false;
         }
@@ -552,7 +552,7 @@ HostApiExporter::HostApiExporter() {
 
     host_hook_api_.get_rtti_class_count = [](const ArkModContext* ctx) -> size_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec) return 0;
         return self->diagnostics().total_rtti_classes;
     };
@@ -562,7 +562,7 @@ HostApiExporter::HostApiExporter() {
                                                       ArkRttiClassVisitor visitor,
                                                       void* user_data) -> size_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !prefix || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return 0;
         }
@@ -587,7 +587,7 @@ HostApiExporter::HostApiExporter() {
                                              const char* derived_name,
                                              const char* base_name) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !derived_name || !base_name || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return false;
         }
@@ -599,7 +599,7 @@ HostApiExporter::HostApiExporter() {
                                             uint8_t* out_buf,
                                             size_t len) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !out_buf || len == 0 || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return false;
         }
@@ -612,13 +612,13 @@ HostApiExporter::HostApiExporter() {
                                          int32_t priority,
                                          ArkHookResult* out_result) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return false;
         }
         return self->hook_registry().hook_vtable_slot(rec->owner->resource_key, vtable_slot_addr,
                                                         detour_fn, priority, out_result) &&
-               self->track_native_hooks(rec->owner);
+               self->track_native_hooks(rec->owner, true);
     };
 
     host_hook_api_.hook_inline_verified = [](const ArkModContext* ctx,
@@ -629,25 +629,25 @@ HostApiExporter::HostApiExporter() {
                                              int32_t priority,
                                              ArkHookResult* out_result) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
             return false;
         }
         return self->hook_registry().hook_inline_verified(
             rec->owner->resource_key, rva_or_addr, is_rva, expected_16_bytes, detour_fn, priority, out_result) &&
-               self->track_native_hooks(rec->owner);
+               self->track_native_hooks(rec->owner, true);
     };
 
     host_hook_api_.unhook_native = [](const ArkModContext* ctx, uint64_t hook_handle) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec || hook_handle == 0) return false;
         return self->hook_registry().unhook(hook_handle, rec->owner->resource_key);
     };
 
     host_hook_api_.unhook_mod_all = [](const ArkModContext* ctx) -> size_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec) return 0;
         return self->hook_registry().unregister_mod(rec->owner->resource_key);
     };
@@ -692,7 +692,8 @@ HostApiExporter::HostApiExporter() {
         if (!out) return false;
         *out = {};
         auto* self = ArkLoader::active_instance();
-        if (!self || !rtti || !rtti[0] || !self->contexts().resolve(ctx)) return false;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
+        if (!rec || !rtti || !rtti[0]) return false;
         const auto* source = self->profile_source();
         const auto* image = self->image();
         if (!source || !image) return false;
@@ -720,7 +721,7 @@ HostApiExporter::HostApiExporter() {
                                         const char* key,
                                         ArkVerifiedSymbolInfo* out_info) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         const IBinaryImage* img = self ? self->image() : nullptr;
         if (!rec || !key || !key[0] || !out_info || !img ||
             !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
@@ -751,7 +752,7 @@ HostApiExporter::HostApiExporter() {
                                              const char* key,
                                              size_t* out_slot) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         const IBinaryImage* img = self ? self->image() : nullptr;
         if (!rec || !key || !key[0] || !out_slot || !img) return false;
         const auto prof = img->binding_profile();
@@ -776,7 +777,7 @@ HostApiExporter::HostApiExporter() {
                                                const char* key,
                                                size_t* out_offset) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         const IBinaryImage* img = self ? self->image() : nullptr;
         if (!rec || !key || !key[0] || !out_offset || !img) return false;
         const auto prof = img->binding_profile();
@@ -820,7 +821,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.register_lua_namespace = [](const ArkModContext* ctx,
                                                      const ArkNativeLuaNamespaceSpec* spec) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !spec) return false;
         const bool first_party = (rec->api_namespace == "ark");
@@ -830,7 +831,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.unregister_lua_namespace = [](const ArkModContext* ctx,
                                                        const char* namespace_path) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !namespace_path) return false;
         return bridge->unregister_native_lua_namespace(rec->owner, namespace_path);
@@ -912,7 +913,7 @@ HostApiExporter::HostApiExporter() {
                                                   ArkLuaCallContext* call,
                                                   ArkLuaCallbackRef transient_ref) -> ArkLuaCallbackRef {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge) return ARK_INVALID_LUA_CALLBACK_REF;
         return bridge->lua_retain_callback(rec->owner, call, transient_ref);
@@ -923,7 +924,7 @@ HostApiExporter::HostApiExporter() {
                                                   ArkLuaInvokeSetupFn setup_args,
                                                   void* setup_user_data) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge) return false;
         return bridge->lua_invoke_callback(rec->owner, cb_ref, setup_args, setup_user_data);
@@ -936,7 +937,7 @@ HostApiExporter::HostApiExporter() {
                                                      ArkLuaInvokeResultFn handle_results,
                                                      void* result_user_data) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge) return false;
         return bridge->lua_invoke_callback_ex(
@@ -945,7 +946,7 @@ HostApiExporter::HostApiExporter() {
 
     host_lua_bridge_api_.lua_release_callback = [](const ArkModContext* ctx, ArkLuaCallbackRef cb_ref) {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (rec && bridge && cb_ref != ARK_INVALID_LUA_CALLBACK_REF) {
             bridge->lua_release_callback(rec->owner, cb_ref);
@@ -955,7 +956,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.register_lua_scene_role = [](const ArkModContext* ctx,
                                                       const ArkNativeLuaSceneRoleSpec* spec) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !spec) return false;
         const bool first_party = (rec->api_namespace == "ark");
@@ -965,7 +966,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.unregister_lua_scene_role = [](const ArkModContext* ctx,
                                                         const char* role_name) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !role_name) return false;
         return bridge->unregister_native_lua_scene_role(rec->owner, role_name);
@@ -974,7 +975,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.register_lua_hook_payload = [](const ArkModContext* ctx,
                                                         const ArkNativeLuaHookPayloadSpec* spec) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !spec) return false;
         const bool first_party = (rec->api_namespace == "ark");
@@ -984,7 +985,7 @@ HostApiExporter::HostApiExporter() {
     host_lua_bridge_api_.unregister_lua_hook_payload = [](const ArkModContext* ctx,
                                                           const char* type_tag) -> bool {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         auto* bridge = self ? self->native_lua_bridge() : nullptr;
         if (!rec || !bridge || !type_tag) return false;
         return bridge->unregister_native_lua_hook_payload(rec->owner, type_tag);
@@ -996,7 +997,7 @@ HostApiExporter::HostApiExporter() {
         .register_handler = [](const ArkModContext* ctx, const char* channel, uint32_t signature_hash,
                                ArkDispatchHandler handler, void* user_data) -> uint64_t {
             auto* self = ArkLoader::active_instance();
-            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            auto rec = self ? self->contexts().borrow(ctx) : nullptr;
             OwnerScope scope(rec ? rec->owner : nullptr);
             if (!rec || !channel || !handler) return 0;
             return self->mod_bus().register_dispatch(rec->owner->mod_id, channel, signature_hash,
@@ -1012,7 +1013,7 @@ HostApiExporter::HostApiExporter() {
         },
         .unregister_handler = [](const ArkModContext* ctx, uint64_t handle) {
             auto* self = ArkLoader::active_instance();
-            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            auto rec = self ? self->contexts().borrow(ctx) : nullptr;
             OwnerScope scope(rec ? rec->owner : nullptr);
             return rec && self->mod_bus().unregister_dispatch(handle, rec->owner->mod_id);
         },
@@ -1038,6 +1039,7 @@ HostApiExporter::HostApiExporter() {
                 required_target = context;
             }
             OwnerScope scope(caller);
+            if (!scope.entered()) return ARK_DISPATCH_INVALID_ARGUMENT;
             std::string response;
             const auto status = self->mod_bus().call_dispatch(
                 channel, signature_hash, {json, size}, response, required_target);
@@ -1054,7 +1056,7 @@ HostApiExporter::HostApiExporter() {
         .subscribe = [](const ArkModContext* ctx, const char* topic, int32_t priority,
                         const char* prefix, ArkModEventV2Callback callback, void* user_data) -> uint64_t {
             auto* self = ArkLoader::active_instance();
-            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            auto rec = self ? self->contexts().borrow(ctx) : nullptr;
             OwnerScope scope(rec ? rec->owner : nullptr);
             if (!rec || !topic || !callback) return 0;
             return self->mod_bus().subscribe_v2(rec->owner->mod_id, topic, priority, {.topic_prefix = prefix ? prefix : ""},
@@ -1065,13 +1067,13 @@ HostApiExporter::HostApiExporter() {
         },
         .unsubscribe = [](const ArkModContext* ctx, uint64_t handle) {
             auto* self = ArkLoader::active_instance();
-            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            auto rec = self ? self->contexts().borrow(ctx) : nullptr;
             OwnerScope scope(rec ? rec->owner : nullptr);
             return rec && self->mod_bus().unsubscribe(handle, rec->owner->mod_id);
         },
         .publish = [](const ArkModContext* ctx, const char* topic, const char* json) {
             auto* self = ArkLoader::active_instance();
-            auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+            auto rec = self ? self->contexts().borrow(ctx) : nullptr;
             OwnerScope scope(rec ? rec->owner : nullptr);
             return rec && topic && json
                 ? self->mod_bus().publish_v2(rec->owner->mod_id, topic, json).result : ARK_EVENT_PROPAGATE;
@@ -1092,7 +1094,7 @@ HostApiExporter::HostApiExporter() {
                                                    ArkCapabilityIdVisitor visitor,
                                                    void* user_data) -> size_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         if (!rec) return 0u;
         size_t visited = 0;
         OwnerScope scope(rec->owner);
@@ -1106,7 +1108,7 @@ HostApiExporter::HostApiExporter() {
 
     capabilities_api_.get_legacy_capability_mask = [](const ArkModContext* ctx) -> uint32_t {
         auto* self = ArkLoader::active_instance();
-        auto rec = self ? self->contexts().resolve(ctx) : nullptr;
+        auto rec = self ? self->contexts().borrow(ctx) : nullptr;
         return rec ? rec->owner->capabilities.load() : static_cast<uint32_t>(ARK_CAP_NONE);
     };
 

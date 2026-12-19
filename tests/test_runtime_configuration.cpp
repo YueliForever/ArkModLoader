@@ -25,6 +25,7 @@
 #include "registry_service/registry_service.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_dso.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_runtime_config.hpp"
@@ -193,21 +194,14 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
 } // namespace
 
 void test_runtime_selected_configuration() {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("ark-runtime-selected-" + std::to_string(stamp));
+    const files::ScopedTempDir temp_root("ark-runtime-selected");
+    const auto& root = temp_root.path();
     check_configuration(root, true);
-    std::error_code ec;
-    fs::remove_all(root, ec);
 }
 
 void test_runtime_kernel_only_configuration() {
-    if constexpr (ARK_EXT_PRESENTATION || ARK_EXT_PLAY || ARK_EXT_OPS) {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto root = fs::temp_directory_path() / ("ark-runtime-kernel-" + std::to_string(stamp));
-        check_configuration(root, false);
-        std::error_code ec;
-        fs::remove_all(root, ec);
-    }
+    const files::ScopedTempDir temp_root("ark-runtime-kernel");
+    check_configuration(temp_root.path(), false);
 }
 
 void test_module_manifest_single_source_invariants() {
@@ -300,8 +294,8 @@ void test_module_manifest_single_source_invariants() {
 
     // 2. Live RuntimeHost registration: every built-in IRuntimeModule is backed by its manifest
     //    and every runtime capability it reports is declared in its manifest.
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("ark-module-manifests-" + std::to_string(stamp));
+    const files::ScopedTempDir temp_root("ark-module-manifests");
+    const auto& root = temp_root.path();
     RuntimeHostConfig config;
     configure_first_party_extensions(config);
     config.platform = "host-test";
@@ -346,19 +340,15 @@ void test_module_manifest_single_source_invariants() {
     }
 
     host.shutdown();
-    std::error_code ec;
-    fs::remove_all(root, ec);
 }
 
 void test_extension_manifest_v3_and_unified_topo_loader() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path root = fs::temp_directory_path() / ("ark-m103-ext-v3-" + std::to_string(stamp));
+    const files::ScopedTempDir temp_root("ark-m103-ext-v3");
+    const auto& root = temp_root.path();
     std::error_code ec;
-    fs::remove_all(root, ec);
-    fs::create_directories(root, ec);
 
     // 1. configure_first_party_extensions() sources directly from extensions/*/mod.json (Manifest v3)
     {
@@ -617,8 +607,6 @@ void test_extension_manifest_v3_and_unified_topo_loader() {
         ARK_CHECK(!host.registry_service()->has_host_capability("tp_degraded_cap"));
         host.shutdown();
     }
-
-    fs::remove_all(root, ec);
 }
 
 void test_native_extension_pre_init_abi_rejection() {
@@ -626,10 +614,8 @@ void test_native_extension_pre_init_abi_rejection() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path root = fs::temp_directory_path() / "ark_test_pre_init_abi_rejection";
-    std::error_code ec;
-    fs::remove_all(root, ec);
-    fs::create_directories(root, ec);
+    const files::ScopedTempDir temp_root("ark_test_pre_init_abi_rejection");
+    const auto& root = temp_root.path();
 
     auto make_manifest = [](std::string id, std::string abi_min, std::string cap) {
         ModManifest m{};
@@ -766,7 +752,6 @@ void test_native_extension_pre_init_abi_rejection() {
     host.shutdown();
     ARK_CHECK(valid_shutdown_called);
     ARK_CHECK(closed_count == 6);
-    fs::remove_all(root, ec);
 }
 
 void test_module_stage_rollback_and_restart() {
@@ -1021,8 +1006,8 @@ void test_host_gl_rollback_and_restart() {
         EventSubscriptionScope subs;
     };
 
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("ark-host-gl-" + std::to_string(stamp));
+    const files::ScopedTempDir temp_root("ark-host-gl");
+    const auto& root = temp_root.path();
     {
         RuntimeHost host;
         int pass = 0;
@@ -1094,8 +1079,6 @@ void test_host_gl_rollback_and_restart() {
     seen.gl();
     seen.frame(0.01f);
     ARK_CHECK(seen.calls == "PHG" && seen.ticks == 1 && seen.stopped == 1);
-    std::error_code ec;
-    fs::remove_all(root, ec);
 }
 
 ARK_REGISTER_TEST(configuration, test_host_gl_rollback_and_restart);

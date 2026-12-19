@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <deque>
+#include <unordered_set>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -27,6 +29,8 @@ namespace ark::runtime {
 
 class IWasmHostPort;
 
+enum class InstanceStage : uint8_t { Preparing, Activating, Ready, Stopping, Releasing, Stopped };
+
 struct ModRuntimeState {
     std::string id;
     std::string name;
@@ -41,6 +45,7 @@ struct ModRuntimeState {
     bool is_native_binary = false;
     bool native_active = false;   /* Native binary instance is currently active in the running process */
     bool requires_restart = false;
+    size_t cleanup_failures = 0;
     bool incompatible_api = false;  /* Manifest v2 loader_api constraint not satisfied */
     bool awaiting_consent = false;  /* Manifest v2 high-risk permissions pending user confirmation */
     std::string last_error;
@@ -149,6 +154,8 @@ struct HotReloadConfig {
     std::function<bool(const core::ModManifest&, std::string_view staged_dcl_path,
                        std::string_view sha256_hex, std::string&)> load_private_dcl_native_mod;
     std::function<bool(std::string_view mod_id)> shutdown_native_mod;
+    std::function<bool(const core::OwnerToken&)> has_native_instance;
+    std::function<bool()> scripts_drained;
     std::function<PlatformSecurityStatus()> query_platform_security;
     /* Supplies host-provided dependencies (e.g. bundled first-party extensions & kernel modules)
      * with their exact SemVer and live activation state/reason for user mod dependency resolution. */
@@ -228,7 +235,9 @@ public:
 
     explicit HotReloadManager(HotReloadConfig config);
     ~HotReloadManager();
-    void release_activations();
+    bool release_activations();
+    void poll_retirements();
+    [[nodiscard]] InstanceStage activation_stage(std::string_view id) const;
     // Lifecycle thread only, for checking the origin of deferred host operations.
     [[nodiscard]] core::OwnerToken activation_owner(std::string_view id, core::Backend backend) const;
 
@@ -247,6 +256,7 @@ public:
     SingleReloadResult sync_dev_files(std::string_view mod_id, const core::json::JsonArray& changes);
 
     bool set_mod_enabled(std::string_view mod_id, bool enabled, std::string* out_error = nullptr);
+    bool disable_mods(const std::vector<std::string>& ids, std::string* out_error = nullptr);
     bool grant_mod_permissions(std::string_view mod_id,
                                uint32_t mask = 0xFFFFFFFFu,
                                bool auto_reload = true,
@@ -314,6 +324,7 @@ private:
         Export,
         Toggle,
         Quarantine,
+        Drain,
     };
 
     class LifecycleGate {
@@ -354,14 +365,35 @@ private:
     bool install_mod_batch(const std::vector<InstallSource>& sources,
                            std::string_view group, std::string& error);
     struct Activation {
+        InstanceStage stage = InstanceStage::Preparing;
+        bool native_started = false;
+        bool scripts_only = false;
+        bool notify = true;
         core::OwnerToken package;
         core::OwnerToken native;
         core::OwnerToken lua;
         core::OwnerToken wasm;
     };
     Activation& begin_activation(const core::ModManifest& mod, core::Authority role = core::Authority::User);
-    void teardown_mod_resources(std::string_view mod_id, bool keep_native = false, bool notify = true);
-    void retire_user_tree(const std::string& id, std::string_view reason);
+    bool stop_instances(const std::vector<std::string>& ids, bool refresh = false, bool notify = true);
+    bool drain_stops();
+    std::deque<std::string> stops_;
+    std::optional<std::string> resume_reload_;
+    std::atomic<bool> stopping_{false};
+    std::atomic<bool> pending_{false};
+    struct ActivationResult {
+        std::vector<std::string> started;
+        std::unordered_map<std::string, std::string> failures;
+        std::unordered_set<std::string> quarantined;
+        std::unordered_set<std::string> restart;
+    };
+    ActivationResult execute_activation_plan(const std::vector<core::ModManifest>& ordered,
+        const std::vector<core::ProvidedDependency>& provided, bool system = false);
+    bool start_native(const core::ModManifest& mod, Activation& activation,
+                      std::string& error, bool& needs_opt_in, CapabilitySnapshot::Registration& registration);
+    void retire_user_tree(const std::vector<std::string>& ids, std::string_view reason);
+    bool change_enabled(const std::vector<std::string>& ids, bool enabled, std::string* error);
+    std::unordered_map<std::string, size_t> cleanup_failures_;
     std::unordered_map<std::string, Activation> activations_;
     void record_provider(ModuleCapabilityStatus node);
     void withdraw_provider(std::string_view id);

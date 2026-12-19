@@ -1,5 +1,6 @@
 #include "ark/core/loader.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <sstream>
 #include <utility>
@@ -64,8 +65,13 @@ const ArkModContext* ArkLoader::issue_test_mod_context(std::string_view mod_id,
     return rec ? rec->token : nullptr;
 }
 
-bool ArkLoader::track_native_hooks(const OwnerToken& owner) {
-    if (owner->track(&hook_registry_, 850, ResourceThread::MainGl, [this] {
+bool ArkLoader::track_native_hooks(const OwnerToken& owner, bool raw_detour) {
+    if (raw_detour) {
+        std::lock_guard lock(native_mods_mutex_);
+        auto it = std::ranges::find(native_mods_, owner, &NativeMod::owner);
+        if (it != native_mods_.end()) it->raw_detour = true;
+    }
+    if (owner->track(&hook_registry_, 1000, ResourceThread::MainGl, [this] {
             hook_registry_.unregister_mod(current_owner()->resource_key);
         })) return true;
     hook_registry_.unregister_mod(owner->resource_key);
@@ -74,15 +80,6 @@ bool ArkLoader::track_native_hooks(const OwnerToken& owner) {
 
 void ArkLoader::revoke_mod_context(const ArkModContext* ctx) {
     (void)contexts_.revoke(ctx);
-}
-
-void ArkLoader::stop_native_mod(const NativeMod& mod) {
-    revoke_mod_context(mod.context_token);
-    // Keep the retired identity for cleanup-only calls through legacy tables.
-    // Context-taking APIs are already closed, including during failed init.
-    OwnerScope scope(mod.owner);
-    CrashBreadcrumb::Scope bc(mod.owner->mod_id, "native.shutdown");
-    try { mod.shutdown(); } catch (...) { /* Continue stopping other backends. */ }
 }
 
 bool ArkLoader::initialize_native_mod(const ModManifest& manifest, ArkModInitFn init,
@@ -115,70 +112,126 @@ bool ArkLoader::initialize_native_mod_impl(const ModManifest& manifest, ArkModIn
         return false;
     }
 
-    if (is_native_mod_active(manifest.id)) {
-        error = "Native backend already resident";
-        return false;
-    }
     // Embedders may initialize directly. Production loads already have a
     // backend token issued at package activation, before platform loading.
     auto owner = current_owner();
     if (!owner) owner = issue_owner(manifest, Backend::Native);
-    auto rec = contexts_.issue_context(manifest, first_party_ark_namespace, owner);
-    if (!rec) {
-        error = "Failed to issue native mod context";
-        return false;
+    const ArkModContext* ctx_token;
+    {
+        std::lock_guard lock(native_mods_mutex_);
+        if (std::ranges::any_of(native_mods_, [&](const auto& mod) {
+            return mod.owner->mod_id == manifest.id;
+        })) {
+            error = "Native backend already resident";
+            return false;
+        }
+        native_mods_.reserve(native_mods_.size() + 1);
+        auto rec = contexts_.issue_context(manifest, first_party_ark_namespace, owner);
+        if (!rec) {
+            error = "Failed to issue native mod context";
+            return false;
+        }
+        ctx_token = rec->token;
+        native_mods_.push_back({owner, ctx_token, shutdown});
     }
 
-    const ArkModContext* ctx_token = rec->token;
-    NativeMod mod{owner, ctx_token, shutdown};
-    OwnerScope scope(owner);
     const ArkModMetadata* metadata = nullptr;
     bool started = false;
+    bool matches_manifest = false;
     {
+        OwnerScope scope(owner);
         CrashBreadcrumb::Scope bc(manifest.id, "native.init");
         try {
-            started = init(ctx_token, &host_apis_.host_api(), &metadata);
+            started = scope.entered() && init(ctx_token, &host_apis_.host_api(), &metadata);
+            matches_manifest = started && metadata && metadata->id && metadata->version &&
+                manifest.id == metadata->id &&
+                SemVer::parse(metadata->version) == std::optional{manifest.version} &&
+                manifest.capabilities == metadata->capabilities;
         } catch (...) {
             // A broken plugin must still follow the ordinary context revocation path.
             started = false;
         }
     }
-    const bool matches_manifest = started && owner->active() && metadata && metadata->id && metadata->version &&
-        manifest.id == metadata->id &&
-        SemVer::parse(metadata->version) == std::optional{manifest.version} &&
-        manifest.capabilities == metadata->capabilities;
-    if (!matches_manifest) {
-        stop_native_mod(mod);
-        error = started ? "Native plugin metadata disagrees with mod.json"
-                        : "ark_mod_init rejected startup";
-        return false;
+    {
+        std::lock_guard lock(native_mods_mutex_);
+        auto it = std::ranges::find(native_mods_, owner, &NativeMod::owner);
+        it->busy = false;
+        if (matches_manifest && owner->active()) return true;
+        owner->invalidate();
     }
-
-    std::lock_guard lock(native_mods_mutex_);
-    native_mods_.push_back(std::move(mod));
-    return true;
+    // An outer package scope can still be borrowing this instance. Its
+    // executor resumes the same retirement after releasing that scope.
+    (void)stop_native_mod(owner);
+    error = matches_manifest ? "Native startup interrupted by stop" :
+        started ? "Native plugin metadata disagrees with mod.json" : "ark_mod_init rejected startup";
+    return false;
 }
 
 bool ArkLoader::shutdown_native_mod(std::string_view mod_id) {
     if (mod_id.empty()) return false;
-    NativeMod target{};
-    bool found = false;
+    OwnerToken target;
     {
         std::lock_guard lock(native_mods_mutex_);
-        for (auto it = native_mods_.begin(); it != native_mods_.end(); ++it) {
-            if (it->owner->mod_id == mod_id) {
+        for (const auto& mod : native_mods_) {
+            if (mod.owner->mod_id == mod_id) {
                 const auto& caller = current_owner();
-                if (caller && caller->instance_id != it->owner->instance_id) return false;
-                target = std::move(*it);
-                native_mods_.erase(it);
-                found = true;
+                if (caller && caller->instance_id != mod.owner->instance_id) return false;
+                target = mod.owner;
                 break;
             }
         }
     }
-    if (!found) return false;
+    return target && stop_native_mod(target);
+}
 
-    stop_native_mod(target);
+bool ArkLoader::stop_native_mod(const OwnerToken& owner) {
+    NativeMod target;
+    {
+        std::lock_guard lock(native_mods_mutex_);
+        auto it = std::ranges::find(native_mods_, owner, &NativeMod::owner);
+        if (it == native_mods_.end()) return false;
+        owner->invalidate();
+        if (it->busy) return false;
+        it->busy = true;
+        target = *it;
+    }
+    owner->disconnect();
+    {
+        std::lock_guard lock(native_mods_mutex_);
+        auto it = std::ranges::find(native_mods_, owner, &NativeMod::owner);
+        if (!owner->drained()) {
+            it->busy = false;
+            return false;
+        }
+        target.raw_detour = it->raw_detour;
+    }
+    // A raw detour bypasses OwnerScope. Removing the source cannot recall
+    // an address already fetched by the engine. Never free that instance.
+    const char* reason = nullptr;
+    if (target.raw_detour && (!hook_backend_ || !hook_backend_->detached_calls_drained())) {
+        reason = "untracked native detour";
+    } else {
+        OwnerScope cleanup(owner);
+        CrashBreadcrumb::Scope bc(owner->mod_id, "native.shutdown");
+        try { target.shutdown(); } catch (...) { reason = "shutdown threw"; }
+        if (!reason) {
+            owner->revoke();
+            if (owner->cleanup_failures()) reason = "resource cleanup failed";
+        }
+    }
+    if (reason) {
+        // Retain the reservation, including the one-shot shutdown claim.
+        {
+            std::lock_guard lock(native_mods_mutex_);
+            std::ranges::find(native_mods_, owner, &NativeMod::owner)->shutdown = nullptr;
+        }
+        log_message(ARK_LOG_ERROR, "ArkLoader", owner->mod_id + ": " + reason +
+                    ", native backend retained; restart required");
+        return false;
+    }
+    revoke_mod_context(target.context_token);
+    std::lock_guard lock(native_mods_mutex_);
+    native_mods_.erase(std::ranges::find(native_mods_, owner, &NativeMod::owner));
     return true;
 }
 
@@ -191,15 +244,36 @@ bool ArkLoader::is_native_mod_active(std::string_view mod_id) const {
     return false;
 }
 
-void ArkLoader::shutdown_native_mods() {
-    std::vector<NativeMod> mods;
+bool ArkLoader::has_native_instance(const OwnerToken& owner) const {
+    std::lock_guard lock(native_mods_mutex_);
+    return std::ranges::find(native_mods_, owner, &NativeMod::owner) != native_mods_.end();
+}
+
+bool ArkLoader::native_restart_required() const {
+    std::lock_guard lock(native_mods_mutex_);
+    return std::ranges::any_of(native_mods_, [](const auto& mod) { return !mod.shutdown; });
+}
+
+void ArkLoader::stop_native_admission() {
+    std::lock_guard lock(native_mods_mutex_);
+    contexts_.stop_admission();
+}
+
+bool ArkLoader::shutdown_native_mods() {
+    std::vector<OwnerToken> owners;
     {
         std::lock_guard lock(native_mods_mutex_);
-        mods.swap(native_mods_);
+        owners.reserve(native_mods_.size());
+        for (const auto& mod : native_mods_) {
+            mod.owner->invalidate();
+            owners.push_back(mod.owner);
+        }
     }
-    for (auto mod = mods.rbegin(); mod != mods.rend(); ++mod) {
-        stop_native_mod(*mod);
+    for (auto it = owners.rbegin(); it != owners.rend(); ++it) {
+        if (!stop_native_mod(*it)) return false;
     }
+    std::lock_guard lock(native_mods_mutex_);
+    return native_mods_.empty() && contexts_.drained();
 }
 
 void ArkLoader::set_sandbox_mode(ArkSandboxMode mode) {
@@ -214,7 +288,7 @@ bool ArkLoader::is_scene_handle_valid(ArkSceneHandle handle) const {
 }
 
 bool ArkLoader::has_binding_code_patch(const ArkModContext* ctx, std::string_view patch_key) const {
-    auto rec = contexts_.resolve(ctx);
+    auto rec = contexts_.borrow(ctx);
     if (!rec || patch_key.empty() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
         return false;
     }
@@ -222,7 +296,7 @@ bool ArkLoader::has_binding_code_patch(const ArkModContext* ctx, std::string_vie
 }
 
 bool ArkLoader::apply_binding_code_patch(const ArkModContext* ctx, std::string_view patch_key) {
-    auto rec = contexts_.resolve(ctx);
+    auto rec = contexts_.borrow(ctx);
     if (!rec || patch_key.empty() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
         return false;
     }
@@ -236,7 +310,7 @@ bool ArkLoader::apply_binding_code_patch(const ArkModContext* ctx, std::string_v
 }
 
 bool ArkLoader::restore_binding_code_patch(const ArkModContext* ctx, std::string_view patch_key) {
-    auto rec = contexts_.resolve(ctx);
+    auto rec = contexts_.borrow(ctx);
     if (!rec || patch_key.empty() || !rec->owner->permits(ARK_CAP_NATIVE_HOOK)) {
         return false;
     }
@@ -250,6 +324,7 @@ bool ArkLoader::early_init(const std::vector<ModManifest>& discovered_mods,
         return diag_.healthy;
     }
 
+    contexts_.resume_admission();
     active_slot_guard_.bind(this);
     ArkModApiExport existing_dispatch{};
     if (!mod_bus_.import_native_api("ark", "dispatch", 1u, &existing_dispatch)) {
@@ -319,12 +394,10 @@ void ArkLoader::on_gl_ready() {
 }
 
 void ArkLoader::shutdown() {
-    if (!initialized_.exchange(false)) {
-        contexts_.clear();
-        return;
-    }
-    shutdown_native_mods();
+    stop_native_admission();
+    if (!shutdown_native_mods()) return;
     contexts_.clear();
+    if (!initialized_.exchange(false)) return;
     code_patches_.restore_all();
     hook_registry_.shutdown_all();
     mod_bus_.clear();

@@ -27,7 +27,7 @@ std::string resolve_ios_documents_dir() {
 }
 
 std::once_flag g_ios_init_once;
-std::unique_ptr<runtime::RuntimeHost> g_ios_host;
+runtime::ProcessHost g_ios_host;
 
 } // namespace
 } // namespace ark::ios
@@ -51,7 +51,7 @@ static void ark_ios_dylib_init(void) {
         // Arm native UIKit 3s startup escape hatch & Open-In file handoff BEFORE RuntimeHost::start()
         // so users can recover even if a faulty mod stalls Cocos2d-x or Lua during boot.
         ark::ios::install_ios_startup_escape_hatch_and_handoff(base_dir);
-        ark::ios::g_ios_host = std::make_unique<ark::runtime::RuntimeHost>();
+        ark::ios::g_ios_host.reset(new ark::runtime::RuntimeHost());
         const auto s = ark::ios::g_ios_host->start(ark::ios::make_ios_runtime_config(base_dir));
         const auto sec = ark::ios::g_ios_host->hot_reload()
                              ? ark::ios::g_ios_host->hot_reload()->platform_security_status()

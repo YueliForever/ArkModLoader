@@ -1,7 +1,4 @@
 #include <array>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
 #include <memory>
 #include <utility>
 #include <string>
@@ -18,11 +15,13 @@
 #include "script_host/bindings/lua_bindings.hpp"
 #include "script_host/lua_script_host.hpp"
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "wasm_host/wasm_host_service.hpp"
 
 namespace {
 
 using ark::runtime::IWasmHostPort;
+using ark::tests::files::ScopedTempDir;
 using ark::runtime::ModScanner;
 using ark::runtime::WasmHostService;
 
@@ -83,6 +82,48 @@ std::vector<uint8_t> import_module(std::string_view import_name, bool out_of_bou
     }
     bytes.insert(bytes.end(), {11, 9, 1, 0, 0x41, 0, 0x0b, 3, 'a', 0, 'b'});
     return bytes;
+}
+
+void test_wasm_reentrant_retirement() {
+    using namespace ark::core;
+    ark::runtime::WasmImportBindings imports;
+    WasmHostService* service = nullptr;
+    OwnerToken retired;
+    bool nested_rejected = false, deferred = false, live_buffer = false;
+    int cleanups = 0, traps = 0;
+    imports.handle = [&](auto, std::string_view id, const auto& args) -> uint64_t {
+        if (retired) return 0;
+        retired = current_owner();
+        if (!retired || !retired->track(&cleanups, 800, ResourceThread::Any, [&] { ++cleanups; })) return 0;
+        {
+            // An embedding callback can call the host again on this thread.
+            OwnerScope host_scope({});
+            uint32_t result = 0;
+            bool trapped = false;
+            std::string error;
+            nested_rejected = !service->call_i32(id, "run", {}, result, trapped, error) && !trapped &&
+                              error.find("busy") != std::string::npos;
+        }
+        service->unload(id);
+        deferred = !retired->active() && !retired->drained() && !service->calls_drained() && cleanups == 0;
+        const auto data = args.buffer[0];
+        live_buffer = data.size() == 3 && data[0] == 'a' && data[1] == 0 && data[2] == 'b';
+        return 1;
+    };
+    imports.on_trap = [&](auto, auto) { ++traps; };
+    WasmHostService host(IWasmHostPort::kDefaultFuel, std::move(imports));
+    service = &host;
+    std::string error;
+    ARK_CHECK(host.load_bytes("guest", import_module("vfs_exists"), 1, error, ARK_CAP_VFS_OVERLAY));
+    uint32_t result = 77;
+    bool trapped = false;
+    ARK_CHECK(!host.call_i32("guest", "run", {}, result, trapped, error));
+    ARK_CHECK(nested_rejected && deferred && live_buffer);
+    ARK_CHECK(!trapped && traps == 0 && result == 77);
+    ARK_CHECK(retired && retired->drained() && cleanups == 1 && host.calls_drained());
+    ARK_CHECK(host.load_bytes("guest", export_function(false, {0x41, 42, 0x0b}),
+                              IWasmHostPort::kMaxMemoryMiB, error));
+    ARK_CHECK(host.call_i32("guest", "run", {}, result, trapped, error) && result == 42);
 }
 
 void test_generated_wasm_imports() {
@@ -236,9 +277,8 @@ void test_wasm_capability_publication() {
     auto snapshot = std::make_shared<CapabilitySnapshot>();
     RegistryService registry;
     registry.bind_capability_snapshot(snapshot);
-    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = std::filesystem::temp_directory_path() / ("ark_wasm_caps_" + std::to_string(nonce));
-    ModStorageService storage(root.string());
+    ScopedTempDir root("ark_wasm_caps");
+    ModStorageService storage(root.path().string());
     bool main_thread = true;
     WasmImportBindings imports;
     imports.handle = make_wasm_domain_handler({.storage = &storage, .capabilities = snapshot.get()});
@@ -328,30 +368,19 @@ void test_wasm_memory_budget_and_manifest() {
 
 
 void test_wasm_dev_transaction() {
-    namespace fs = std::filesystem;
     using ark::runtime::HotReloadConfig;
     using ark::runtime::HotReloadManager;
     using namespace ark::core;
 
-    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("ark_wasm_sync_" + std::to_string(nonce));
-    struct Cleanup {
-        fs::path path;
-        ~Cleanup() {
-            std::error_code error;
-            fs::remove_all(path, error);
-        }
-    } cleanup{root};
+    ScopedTempDir root("ark_wasm_sync");
     const auto dir = root / "mods" / "sync.wasm";
-    fs::create_directories(dir);
-    std::ofstream(dir / "mod.json") << R"({"id":"sync.wasm","version":"0.1.0","wasm_entry":"mod.wasm"})";
+    ark::tests::files::write_text_file(dir / "mod.json", R"({"id":"sync.wasm","version":"0.1.0","wasm_entry":"mod.wasm"})");
     const auto original = export_function(false, {0x41, 42, 0x0b});
-    std::ofstream(dir / "mod.wasm", std::ios::binary)
-        .write(reinterpret_cast<const char*>(original.data()), static_cast<std::streamsize>(original.size()));
+    ark::tests::files::write_bytes_file(dir / "mod.wasm", original.data(), original.size());
 
     WasmHostService wasm;
     HotReloadConfig config;
-    config.base_files_dir = root.string();
+    config.base_files_dir = root.path().string();
     config.mods_root_dir = (root / "mods").string();
     config.wasm_host = &wasm;
     HotReloadManager manager(std::move(config));
@@ -380,6 +409,7 @@ void test_wasm_dev_transaction() {
 } // namespace
 
 ARK_REGISTER_TEST(wasm_host, test_wasm_fuel_and_traps);
+ARK_REGISTER_TEST(wasm_host, test_wasm_reentrant_retirement);
 ARK_REGISTER_TEST(wasm_host, test_generated_wasm_imports);
 ARK_REGISTER_TEST(wasm_host, test_wasm_package_mount_and_live_grant);
 ARK_REGISTER_TEST(wasm_host, test_wasm_capability_publication);

@@ -227,8 +227,9 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
         if (!protected_invoke(L, [&](lua_State* vm) {
                 lua_rawgeti(vm, LUA_REGISTRYINDEX, fn_guard->ref);
                 push_args(vm);
+                if (!tok->owner->active()) return;
                 lua_call(vm, nargs, nresults);
-                handle_results(vm);
+                if (tok->owner->active()) handle_results(vm);
             }, &err_msg)) {
             if (notify_error_cb) {
                 host->log(ARK_LOG_ERROR, std::string(error_prefix) + " (" + mod_id + "): " + err_msg);
@@ -240,7 +241,7 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
     }
     if (err_cb && !err_msg.empty() && tok->owner->active()) {
         core::OwnerScope scope(tok->owner);
-        err_cb(tok->owner->mod_id, err_msg, false);
+        if (scope.entered()) err_cb(tok->owner->mod_id, err_msg, false);
     }
 }
 

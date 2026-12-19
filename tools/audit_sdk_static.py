@@ -419,7 +419,7 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
             fail(errors, f"First-party Manifest v3 validation failed: {'; '.join((ext_proc.stderr or ext_proc.stdout).strip().splitlines()[:4])}")
 
     fp_loader_cpp = (ROOT / "runtime" / "host" / "first_party_extension_loader.cpp").read_text(encoding="utf-8")
-    hrm_cpp = (ROOT / "runtime" / "mod_discovery" / "hot_reload_manager.cpp").read_text(encoding="utf-8")
+    hrm_cpp = (ROOT / "runtime" / "mod_discovery" / "mod_activation.cpp").read_text(encoding="utf-8")
     if "evaluate_native_extension_preflight" not in fp_loader_cpp or "evaluate_native_extension_preflight" not in hrm_cpp:
         fail(errors, "First-party and third-party native extension loaders must share evaluate_native_extension_preflight")
     if len(errors) == before:
@@ -540,6 +540,57 @@ def activation_boundary_errors(modules: str, teardown: str, manager: str) -> lis
     if "core::is_manager()" not in manager or re.search(
             r"caller_mod_id\s*\([^)]*\)\s*(?:==|!=)\s*(?:\w+::kBuiltinModManagerId|\"ark.mod_manager\")", manager):
         errors.append("Privileged manager calls must verify the active authority")
+    return errors
+
+
+def lifecycle_boundary_errors(shutdown: str, reload_sources: str, lifecycle: str) -> list[str]:
+    """Guard ownership and dispatch sites. Runtime tests check the dynamic order and reentry."""
+    shutdown, reload_sources, lifecycle = map(strip_cpp_comments_and_strings, (shutdown, reload_sources, lifecycle))
+    errors = []
+    compact = re.sub(r"\s+", "", shutdown)
+    # Off-thread shutdown can close admission first. Only the event-thread
+    # path can release objects. Repeated polls reuse the same release sites.
+    teardown = ["main_thread_->stop_accepting()", "loader_->stop_native_admission()", "scripts_->stop_dispatch()",
+                "->release_activations()", "main_thread_->workers_drained()", "loader_->shutdown_native_mods()",
+                "manager_.reset()", "wasm_.reset()", "scripts_->detach_native_bridge()", "platform_ui_.reset()",
+                "modules_.shutdown()", "main_thread_->clear()", "scripts_.reset()", "loader_->shutdown()",
+                "loader_->set_profile_source(nullptr)", "modules_.clear()", "main_thread_.reset()"]
+    positions = [compact.rfind(step) for step in teardown]
+    if -1 in positions or positions != sorted(positions) or any(compact.count(step) != 1 for step in teardown[1:]):
+        errors.append("Host must close admission, drain, and release each dependent before its provider")
+    if re.search(r"\bloader_\s*(?:\.\s*(?:reset|release)\s*\(|=(?!=))", shutdown):
+        errors.append("Host shutdown must retain the stopped loader for borrowed ModBus references")
+
+    def method(source: str, name: str) -> str:
+        start = re.search(rf"\bHotReloadManager::{name}\s*\(", source)
+        if not start:
+            return ""
+        depth = 0
+        for brace in re.finditer(r"[{}]", source[start.end():]):
+            depth += 1 if brace[0] == "{" else -1
+            if not depth:
+                return source[start.end():start.end() + brace.end()]
+        return ""
+
+    for name in ("reload_internal", "reload_mod_impl"):
+        body = method(reload_sources, name)
+        if (not re.search(r"\bexecute_activation_plan\s*\(", body) or
+                re.search(r"\b(?:load_script_provider|load_script_entries|begin_activation|start_native)\s*\(", body)):
+            errors.append(f"{name} must use the shared activation executor")
+    if re.search(r"\bteardown_mod_resources\s*\(", reload_sources + lifecycle):
+        errors.append("Retired teardown path must not return")
+    stop = method(lifecycle, "stop_instances")
+    drain = method(lifecycle, "drain_stops")
+    if not re.search(r"->invalidate\s*\(.*?->disconnect\s*\(.*?\bdrain_stops\s*\(", stop, re.S):
+        errors.append("Retirement must invalidate owners and disconnect sources before draining")
+    for op in ("shutdown_native_mod", "remove_callbacks_for_mod", "unload", "notify_mod_unload"):
+        pattern = rf"(?:\.|->)\s*{op}\s*\("
+        if (len(re.findall(pattern, reload_sources + lifecycle)) != 1 or
+                not re.search(r"->drained\s*\(.*?" + pattern, drain, re.S)):
+            errors.append(f"{op} must have one retirement site after the in-flight check")
+    for backend, release in (("lua", "remove_callbacks_for_mod"), ("wasm", "unload")):
+        if not re.search(rf"\bOwnerScope\s+\w+\(\s*\w+\.{backend}\s*\);[^}}]*?->{release}\s*\(", drain):
+            errors.append(f"Missing owner-scoped {backend} retirement")
     return errors
 
 
@@ -973,20 +1024,12 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     before = len(errors)
     host_hpp = (ROOT / "runtime/host/include/host/host_registrations.hpp").read_text(encoding="utf-8")
     host_cpp = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "runtime/host").glob("*.cpp"))
-    host_entry = strip_cpp_comments((ROOT / "runtime/host/runtime_host.cpp").read_text(encoding="utf-8"))
+    host_entry = strip_cpp_comments_and_strings((ROOT / "runtime/host/runtime_host.cpp").read_text(encoding="utf-8"))
     wiring = host_entry.partition("void RuntimeHost::wire_script_and_hot_reload(")[2].partition("\n}")[0]
     shutdown = host_entry.partition("void RuntimeHost::shutdown(")[2].partition("\n}")[0]
     for owner in ("scripts_", "wasm_", "manager_", "developer_tools_", "platform_ui_", "shadow_"):
         if wiring.count(owner + ".emplace(") != 1 or shutdown.count(owner + ".reset()") != 1:
             fail(errors, f"Host registration {owner} must have a single assembly and release site")
-    teardown = ["scripts_->stop_dispatch()", "manager_.reset()", "wasm_.reset()", "loader_->shutdown_native_mods()",
-                "scripts_->detach_native_bridge()", "platform_ui_.reset()", "modules_.shutdown()", "scripts_.reset()",
-                "loader_->shutdown()", "loader_->set_profile_source(nullptr)", "modules_.clear()", "main_thread_.reset()"]
-    positions = [shutdown.find(step) for step in teardown]
-    if -1 in positions or positions != sorted(positions):
-        fail(errors, "Host teardown must detach dependent callbacks before releasing their providers")
-    if re.search(r"\bloader_\s*(?:\.\s*(?:reset|release)\s*\(|=(?!=))", shutdown):
-        fail(errors, "Host shutdown must retain the stopped loader for borrowed ModBus references")
     bus_hpp = (ROOT / "runtime/host/base/include/host/typed_event_bus.hpp").read_text(encoding="utf-8")
 
     # IRuntimeModule's exact virtual surface (zero removed broadcast hooks) is enforced via Clang AST
@@ -1037,6 +1080,10 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     runtime = ROOT / "runtime"
     sources = [p.read_text(encoding="utf-8") for p in runtime.rglob("*.cpp")]
     lifecycle = (runtime / "mod_discovery/mod_activation.cpp").read_text(encoding="utf-8")
+    reload_sources = "\n".join(p.read_text(encoding="utf-8") for p in (runtime / "mod_discovery").rglob("*.cpp")
+                               if p.name != "mod_activation.cpp")
+    for problem in lifecycle_boundary_errors(shutdown, reload_sources, lifecycle):
+        fail(errors, problem)
     guards = (runtime / "lua_projection/generated/idl_manager_lua_bind.generated.hpp").read_text(encoding="utf-8")
     for problem in activation_boundary_errors(all_module_cpp, lifecycle, guards):
         fail(errors, problem)
@@ -1049,9 +1096,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
     for cls in sorted(teardown_classes - TEARDOWN_EXEMPT):
         body, cleanup = teardown_contracts[cls]
         if cleanup == "remove_callbacks_for_mod":
-            # The VM itself is an activation child, released after its domain registrations.
-            if not re.search(r"OwnerScope\s+\w+\(retiring\.lua\);\s*b_\.script_engine->remove_callbacks_for_mod\(id\)", lifecycle):
-                fail(errors, f"Missing owner-scoped VM retirement for {cls}")
+            # VM retirement is checked, including its owning scope, above.
             continue
         methods = "\n".join(part.split("\n}", 1)[0] for src in sources
                             for part in src.split(cls + "::")[1:])
@@ -1549,7 +1594,7 @@ def audit_domain_generated_artifacts_and_hygiene(so_path: pathlib.Path, errors: 
         )
 
     # 4. Boot/frame ATrace observability & microbenchmarks
-    #    (RuntimeHost ark.boot/ark.frame sections are verified behaviorally in test_runtime_contracts.cpp)
+    #    (RuntimeHost ark.boot/ark.frame sections are verified behaviorally in test_boot_observability.cpp)
     before = len(errors)
     cmake_txt = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     ah_cpp = (ROOT / "platforms/android/android_hal.cpp").read_text(encoding="utf-8")

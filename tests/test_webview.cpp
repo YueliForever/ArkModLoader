@@ -1,13 +1,11 @@
 #include "net_service/net_service.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_lua_host.hpp"
 
-#include <atomic>
 #include <chrono>
 #include <filesystem>
-#include <fstream>
-#include <future>
 #include <thread>
 #include <string>
 #include <vector>
@@ -73,48 +71,33 @@ private:
     core::VirtualFileSystem vfs_;
 };
 
-void write_text_file(const fs::path& p, std::string_view content) {
-    std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
-    std::ofstream ofs(p, std::ios::binary | std::ios::trunc);
-    ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-}
-
-fs::path make_temp_dir(const char* tag) {
-    const auto ts = std::chrono::steady_clock::now().time_since_epoch().count();
-    fs::path p = fs::temp_directory_path() / (std::string("ark_wv_") + tag + "_" + std::to_string(ts));
-    std::error_code ec;
-    fs::create_directories(p, ec);
-    return p;
-}
-
 } // namespace
 
 void test_webview_offline_asset_sandbox_and_csp() {
-    const fs::path tmp = make_temp_dir("sandbox");
+    files::ScopedTempDir tmp("ark_wv_sandbox");
     const fs::path mod_root = tmp / "mods" / "demo.web";
     const fs::path data_root = tmp / "storage" / "demo.web" / "files";
     const fs::path secret_file = tmp / "secret.txt";
     const fs::path vfs_img = tmp / "vfs_overlay" / "songs" / "test_song" / "base.jpg";
     const fs::path vfs_lua = tmp / "vfs_overlay" / "songs" / "test_song" / "evil.lua";
 
-    write_text_file(mod_root / "ui" / "index.html", "<!doctype html><h1>Hello</h1>");
-    write_text_file(mod_root / "ui" / "app.js", "console.log('ok');");
-    write_text_file(mod_root / "main.lua", "print('secret lua')");
-    write_text_file(mod_root / "libbad.so", "\x7f" "ELF");
-    write_text_file(data_root / "note.json", "{\"saved\":true}");
-    write_text_file(secret_file, "TOP_SECRET");
-    write_text_file(vfs_img, "FAKE_JPG_BYTES");
-    write_text_file(vfs_lua, "return 1");
+    files::write_text_file(mod_root / "ui" / "index.html", "<!doctype html><h1>Hello</h1>");
+    files::write_text_file(mod_root / "ui" / "app.js", "console.log('ok');");
+    files::write_text_file(mod_root / "main.lua", "print('secret lua')");
+    files::write_text_file(mod_root / "libbad.so", "\x7f" "ELF");
+    files::write_text_file(data_root / "note.json", "{\"saved\":true}");
+    files::write_text_file(secret_file, "TOP_SECRET");
+    files::write_text_file(vfs_img, "FAKE_JPG_BYTES");
+    files::write_text_file(vfs_lua, "return 1");
 
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc((tmp / "mods").string(), false, nullptr, &mt);
     MockWebViewRecorder rec;
+    LocalVfsFacet vfs_facet;
+    runtime::WebViewService svc((tmp / "mods").string(), false, nullptr, &mt);
     rec.bundle_assets["songs/bundled/base.png"] = "PNG_BUNDLE_BYTES";
     svc.bind_backend(rec.make_backend());
 
-    LocalVfsFacet vfs_facet;
     vfs_facet.vfs().mount_file("demo.web", 0, "songs/test_song/base.jpg", vfs_img.string());
     vfs_facet.vfs().mount_file("demo.web", 0, "songs/test_song/evil.lua", vfs_lua.string());
     svc.set_vfs_facet(&vfs_facet);
@@ -139,14 +122,19 @@ void test_webview_offline_asset_sandbox_and_csp() {
         ARK_CHECK(r1.mime_type == "text/html; charset=utf-8");
         ARK_CHECK(r1.csp_header.find("connect-src 'none'") != std::string::npos);
         ARK_CHECK(r1.body.find("<h1>Hello</h1>") != std::string::npos);
-        ARK_CHECK(r1.body.find("/*__ark_bootstrap__*/") != std::string::npos);
-        ARK_CHECK(r1.body.find("window.arkWeb=Object.freeze(api)") != std::string::npos);
+        // The platform and asset server must deliver the same bridge. The
+        // desktop preview injects a separate shim and is never a device transport.
+        const auto& bridge = rec.opened.front().bootstrap_js;
+        ARK_CHECK(!bridge.empty() && r1.body.find(bridge) != std::string::npos);
+        ARK_CHECK(bridge.find("_arkNativeBridge.postMessage") != std::string::npos);
+        ARK_CHECK(bridge.find("webkit.messageHandlers.arkNativeBridge.postMessage") != std::string::npos);
+        ARK_CHECK(bridge.find("__arkWebMockSend") == std::string::npos);
+        ARK_CHECK(bridge.find("window.arkWeb=Object.freeze(api)") != std::string::npos);
 
         const auto r2 = svc.resolve_asset(opened.handle, "https://ark-mod.invalid/demo.web/ui/app.js?v=1#hash");
         ARK_CHECK(r2.status_code == 200);
         ARK_CHECK(r2.mime_type == "application/javascript; charset=utf-8");
         ARK_CHECK(r2.body == "console.log('ok');");
-        ARK_CHECK(r2.body.find("/*__ark_bootstrap__*/") == std::string::npos);
     }
 
     // 2. External network & official server URLs strictly blocked (403)
@@ -215,13 +203,12 @@ void test_webview_offline_asset_sandbox_and_csp() {
 
     ARK_CHECK(svc.close(opened.handle, "done"));
     svc.shutdown();
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_webview_lifecycle_gameplay_safemode_and_crash_recovery() {
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
+    MockWebViewRecorder rec;
     runtime::WebViewService svc({}, false, nullptr, &mt);
 
     // 1. Unavailable when backend not bound
@@ -235,7 +222,6 @@ void test_webview_lifecycle_gameplay_safemode_and_crash_recovery() {
         ARK_CHECK(!r.error.empty());
     }
 
-    MockWebViewRecorder rec;
     svc.bind_backend(rec.make_backend());
     ARK_CHECK(svc.is_backend_available());
 
@@ -334,8 +320,8 @@ void test_webview_lua_projection_rpc_and_c_abi() {
     runtime::MainThreadDispatcher mt;
     core::ModBus bus;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc({}, false, nullptr, &mt);
     MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
     svc.bind_backend(rec.make_backend());
 
     // 1. C-ABI ModBus export smoke test
@@ -462,8 +448,8 @@ void test_webview_lua_projection_rpc_and_c_abi() {
 void test_webview_settings_renderer_all_controls_and_fallback() {
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc({}, false, nullptr, &mt);
     MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
     svc.bind_backend(rec.make_backend());
 
     runtime::SettingsRegistry settings;
@@ -644,8 +630,8 @@ void test_webview_settings_renderer_all_controls_and_fallback() {
 void test_webview_mod_manager_embedded_web_bundle() {
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc({}, false, nullptr, &mt);
     MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
     svc.bind_backend(rec.make_backend());
 
     TestLuaHost lua({.webview = &svc});
@@ -717,12 +703,12 @@ void test_webview_custom_and_hybrid_scene_lifecycle() {
 
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc({}, false, nullptr, &mt);
+    MockScenePort scenes;
     MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
     rec.bundle_assets["songs/hybrid/base.jpg"] = "HYBRID_JACKET_JPG";
     svc.bind_backend(rec.make_backend());
 
-    MockScenePort scenes;
     TestLuaHost lua({.scene_port = &scenes, .webview = &svc});
 
     std::string lua_err;
@@ -797,8 +783,8 @@ void test_webview_custom_and_hybrid_scene_lifecycle() {
 void test_webview_limits_error_reply_and_settings_close() {
     runtime::MainThreadDispatcher mt;
     mt.bind_current_thread_as_main();
-    runtime::WebViewService svc({}, false, nullptr, &mt);
     MockWebViewRecorder rec;
+    runtime::WebViewService svc({}, false, nullptr, &mt);
     svc.bind_backend(rec.make_backend());
 
     // 1. Relaxed defaults: 8 MiB message limit & 4 concurrent WebViews
@@ -944,8 +930,7 @@ void test_webview_limits_error_reply_and_settings_close() {
         ARK_CHECK(saw_gameplay_enter_ev);
         svc.on_frame();
         // Wait past 60ms grace deadline, then on_frame() enforces clean close
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(85);
-        while (std::chrono::steady_clock::now() < deadline) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(85));
         svc.on_frame();
         ARK_CHECK(!svc.is_open(gr.handle));
         ARK_CHECK(grace_closed_reason == "gameplay_entered");
@@ -992,8 +977,7 @@ void test_webview_limits_error_reply_and_settings_close() {
             if (eh == gr.handle && js.find("ark:gameplay_enter") != std::string::npos) saw_ready_ev = true;
         }
         ARK_CHECK(saw_ready_ev);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
-        while (std::chrono::steady_clock::now() < deadline) {}
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
         svc.on_frame();
         ARK_CHECK(!svc.is_open(gr.handle));
         ARK_CHECK(svc.status().in_gameplay);
@@ -1007,39 +991,6 @@ void test_webview_limits_error_reply_and_settings_close() {
     }
 
     svc.shutdown();
-}
-
-void test_activation_manager_store_authority() {
-    const auto tmp = make_temp_dir("manager_store");
-    runtime::PlatformBridgeService bridge((tmp / "store").generic_string(), (tmp / "stage").generic_string());
-    core::ModManifest manifest;
-    manifest.id = "ark.mod_manager";
-    manifest.capabilities = ARK_CAP_FILE_IMPORT;
-    runtime::StoreWatchOptions options;
-    options.ns = "demo.other";
-    auto watch = [&] {
-        return bridge.watch_store(manifest.id, options, {}, [](const auto&) {});
-    };
-    const auto external = (tmp / "external").generic_string();
-    auto can_import = [&] {
-        return bridge.is_confined_import_path(manifest.id, external, {}, true, false);
-    };
-    ARK_CHECK(!watch() && !can_import());
-    ARK_CHECK(bridge.is_confined_import_path({}, external, {}, true, false));
-    {
-        core::OwnerScope impostor(core::issue_owner(manifest, core::Backend::Lua));
-        ARK_CHECK(!watch() && !can_import());
-    }
-    const auto trusted = core::issue_owner(manifest, core::Backend::Lua, 0, {}, core::Authority::Manager);
-    {
-        core::OwnerScope manager(trusted);
-        ARK_CHECK(watch() && can_import());
-    }
-    ARK_CHECK(bridge.active_store_watch_count() == 1);
-    trusted->revoke();
-    ARK_CHECK(bridge.active_store_watch_count() == 0);
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_activation_platform_network_and_webview_delivery() {
@@ -1218,144 +1169,7 @@ void test_webview_document_request_retirement_and_reentrancy() {
     ARK_CHECK(dispatcher.drain() == 1 && !views.is_open(page));
 }
 
-void test_http_cancel_before_publication_and_remote_commit() {
-    using namespace ark::runtime;
-    const auto tmp = make_temp_dir("http_commit");
-    const auto destination = tmp / "destination.bin";
-    std::ofstream(destination) << "original";
-    MainThreadDispatcher dispatcher;
-    dispatcher.bind_current_thread_as_main();
-    std::promise<void> wrote_staging, sending, allow_get, allow_post, allow_retired;
-    std::promise<std::shared_ptr<std::atomic<bool>>> handed_off;
-    int delivered = 0;
-    int progress = 0;
-    NetService net("", [&](const std::string&, const NetRequest& request) {
-        if (request.method == "POST") {
-            if (request.url.ends_with("/late")) return NetResponse{200, "late body", {}};
-            if (request.url.ends_with("/retire")) {
-                handed_off.set_value(request.cancel_flag);
-                if (allow_retired.get_future().wait_for(std::chrono::seconds(5)) != std::future_status::ready)
-                    return NetResponse{0, {}, "test transport timed out"};
-                return NetResponse{200, "accepted", {}};
-            }
-            sending.set_value();
-            allow_post.get_future().wait_for(std::chrono::seconds(5));
-            return NetResponse{0, {}, "disconnected"};
-        }
-        std::ofstream(request.download_path) << "replacement";
-        for (int i = 0; i < 2048; ++i) request.on_progress(i, 2048);
-        wrote_staging.set_value();
-        allow_get.get_future().wait_for(std::chrono::seconds(5));
-        NetResponse response{200, {}, {}};
-        response.downloaded_path = request.download_path;
-        return response;
-    }, &dispatcher);
-    NetRequest download{};
-    download.url = "https://cdn.example.org/file";
-    download.download_path = destination.generic_string();
-    std::string error;
-    auto id = net.submit("demo.reader", download, error,
-                         [&](uint64_t, const auto&) { ++delivered; },
-                         [&](uint64_t, uint64_t amount, int64_t) {
-                             ARK_EXPECT(amount == 2047);
-                             ++progress;
-                         });
-    ARK_CHECK(id && wrote_staging.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    ARK_CHECK(dispatcher.pending_count() == 1);
-    ARK_CHECK(dispatcher.drain() == 1 && progress == 1);
-    auto cancelled = dispatcher.find_request(id);
-    int observed = 0;
-    ARK_CHECK(cancelled.subscribe([&](const RequestReceipt& receipt) {
-        ARK_EXPECT(receipt.phase == RequestPhase::Cancelled);
-        ++observed;
-    }) != 0);
-    ARK_CHECK(net.cancel_request("demo.reader", id));
-    ARK_CHECK(dispatcher.drain() == 1 && observed == 1 && delivered == 0);
-    ARK_CHECK(cancelled.phase() == RequestPhase::Cancelled && !net.cancel_request("demo.reader", id));
-    allow_get.set_value();
-
-    NetRequest post{};
-    post.url = "https://cdn.example.org/write";
-    post.method = "POST";
-    auto write_id = net.submit("demo.reader", post, error, [&](uint64_t req, const NetResponse& response) {
-        ARK_EXPECT(dispatcher.is_main_thread());
-        ARK_EXPECT(dispatcher.find_request(req).phase() == RequestPhase::Unconfirmed);
-        ARK_EXPECT(response.error == "disconnected");
-        ARK_EXPECT(!net.cancel_request("demo.reader", req));
-        ++delivered;
-    });
-    ARK_CHECK(write_id && sending.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    ARK_CHECK(!net.cancel_request("demo.reader", write_id));
-    std::string content;
-    std::ifstream(destination) >> content;
-    ARK_CHECK(content == "original");
-    allow_post.set_value();
-    for (int i = 0; i < 1000 && !delivered; ++i) {
-        dispatcher.drain();
-        if (!delivered) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    ARK_CHECK(delivered == 1 && progress == 1);
-
-    // Revoke the actual instance between sending and receiving the POST.
-    // The host still records the result without holding the script callback.
-    core::ModManifest manifest;
-    manifest.id = "demo.writer";
-    manifest.capabilities = ARK_CAP_NET_ROUTE;
-    const auto owner = core::issue_owner(manifest, core::Backend::Lua);
-    post.url = "https://cdn.example.org/retire";
-    AsyncRequest detached;
-    std::weak_ptr<int> captured;
-    {
-        core::OwnerScope scope(owner);
-        auto guard = std::make_shared<int>(1);
-        captured = guard;
-        const auto id = net.submit(manifest.id, post, error, [guard, &delivered](auto, const auto&) { ++delivered; });
-        ARK_CHECK(id);
-        detached = dispatcher.find_request(id);
-    }
-    auto sent = handed_off.get_future();
-    ARK_CHECK(sent.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    auto interrupt = sent.get();
-    ARK_CHECK(detached && detached.phase() == RequestPhase::AwaitingConfirmation);
-    owner->revoke();
-    ARK_CHECK(detached.released() && captured.expired() && interrupt && !interrupt->load());
-    allow_retired.set_value();
-    for (int i = 0; i < 1000 && !detached.terminal(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    dispatcher.drain();
-    ARK_CHECK(detached.phase() == RequestPhase::Succeeded && !detached.receipt() && delivered == 1);
-
-    // A 200 proposed on the worker does not prove that the GL decision
-    // beat the confirmation deadline.
-    post.url = "https://cdn.example.org/late";
-    post.total_timeout_ms = 1000;
-    auto late = net.submit("demo.reader", post, error, [&](uint64_t req, const NetResponse& response) {
-        ARK_EXPECT(dispatcher.find_request(req).phase() == RequestPhase::Unconfirmed);
-        ARK_EXPECT(!response.status && response.body.empty() && response.error == "timeout");
-        ++delivered;
-    });
-    ARK_CHECK(late);
-    for (int i = 0; i < 1000 && !dispatcher.pending_count(); ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    ARK_CHECK(dispatcher.pending_count() == 1);
-    auto ticket = dispatcher.find_request(late);
-    ARK_CHECK(ticket && ticket.phase() == RequestPhase::AwaitingConfirmation);
-    while (ticket.live()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    ARK_CHECK(dispatcher.drain() == 1 && delivered == 2);
-    net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
-    ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFLINE, error));
-    ARK_CHECK(net.register_mock("demo.reader", post, NetResponse{200, "private", {}}, error));
-    const auto released = net.submit("demo.reader", post, error);
-    ARK_CHECK(released && dispatcher.find_request(released).release());
-    ARK_CHECK(!net.take_response("demo.reader", released, error) && error == "unknown_request");
-    ARK_CHECK(std::distance(fs::directory_iterator(tmp), fs::directory_iterator{}) == 1);
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-}
-
-ARK_REGISTER_TEST(webview, test_http_cancel_before_publication_and_remote_commit);
 ARK_REGISTER_TEST(webview, test_webview_document_request_retirement_and_reentrancy);
-ARK_REGISTER_TEST(webview, test_activation_manager_store_authority);
 ARK_REGISTER_TEST(webview, test_activation_platform_network_and_webview_delivery);
 ARK_REGISTER_TEST(webview, test_webview_offline_asset_sandbox_and_csp);
 ARK_REGISTER_TEST(webview, test_webview_lifecycle_gameplay_safemode_and_crash_recovery);

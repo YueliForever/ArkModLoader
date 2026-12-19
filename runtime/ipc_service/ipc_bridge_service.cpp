@@ -522,6 +522,10 @@ std::string IpcBridgeService::encode_ws_frame(uint8_t opcode, std::string_view p
 bool IpcBridgeService::start_server(uint16_t port,
                                     std::string_view owner_mod_id,
                                     std::string* out_error) {
+    if (!active_dispatcher()->accepting()) {
+        if (out_error) *out_error = "Host is stopping";
+        return false;
+    }
     if (!track_owner(owner_mod_id)) return false;
     if (!ensure_sockets_initialized()) {
         if (out_error) *out_error = "Socket subsystem initialization failed";
@@ -634,6 +638,12 @@ bool IpcBridgeService::stop_server(std::string_view requester_mod_id) {
         io_thread_.join();
     }
 
+    // The IO thread cannot enqueue more messages now. Old socket events
+    // must never be consumed by the next server or a reloaded subscriber.
+    {
+        core::OwnerScope host({});
+        active_dispatcher()->cancel_for_owner(dispatcher_owner_);
+    }
     rpc_router_.set_session_token({});
     rpc_router_.set_developer_mode(false);
     rpc_router_.set_allowed_dev_mod_scopes({});
@@ -900,16 +910,25 @@ size_t IpcBridgeService::drain_on_main_thread(size_t max_per_tick) {
 }
 
 void IpcBridgeService::io_thread_main() {
+    MainThreadDispatcher::Activity activity(active_dispatcher());
     NativeSocket listen_fd = kInvalidNativeSocket;
+    core::OwnerToken owner;
     {
         std::lock_guard lock(state_mutex_);
         listen_fd = static_cast<NativeSocket>(listen_fd_);
+        owner = server_owner_;
     }
+    // The socket loop must exit on retirement before the owner releases its
+    // server. Inbound messages keep their original host dispatch authority.
+    core::OwnerScope lease(owner);
+    if (!lease.entered()) return;
+    core::OwnerScope host({});
 
     std::vector<ClientState> clients;
     std::array<char, 8192> buf{};
 
-    while (!stop_requested_.load(std::memory_order_acquire)) {
+    while (activity.accepting() && (!owner || owner->active()) &&
+           !stop_requested_.load(std::memory_order_acquire)) {
         // Pull queued outbound payloads from main thread into client tx buffers
         {
             std::lock_guard lock(state_mutex_);
@@ -961,6 +980,7 @@ void IpcBridgeService::io_thread_main() {
         tv.tv_usec = 15000; // 15ms wakeup cadence for fast stop & low latency
 
         const int ready = ::select(max_fd + 1, &readfds, &writefds, nullptr, &tv);
+        if (!activity.accepting() || (owner && !owner->active())) break;
         if (ready < 0) {
             if (is_would_block()) continue;
             break;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -118,7 +119,10 @@ public:
     RuntimeHost& operator=(const RuntimeHost&) = delete;
 
     RuntimeHostSummary start(RuntimeHostConfig config);
+    // If a callback is still on the stack, a later frame or shutdown()
+    // advances retirement. Embedders retain the host until stopped.
     void shutdown();
+    [[nodiscard]] bool stopped() const noexcept { return state_ == State::Stopped; }
     void handle_director_frame(float dt);
     void notify_gl_ready();
 
@@ -190,7 +194,12 @@ private:
     RuntimeContext runtime_ctx_{};
     RuntimeHostSummary summary_{};
     enum class State { Stopped, Starting, Running, NotifyingGl, GlReady, Stopping };
-    State state_ = State::Stopped;
+    std::thread::id assembly_thread_{};
+    std::atomic<State> state_{State::Stopped};
+    std::atomic_flag advancing_stop_ = ATOMIC_FLAG_INIT;
+    std::atomic<bool> stop_requested_{false};
+    bool assembling_ = false;
+    std::atomic<size_t> platform_calls_{0};
     // Platform recovery commands may arrive before the full manager is available.
     std::mutex platform_commands_mutex_;
 
@@ -210,5 +219,14 @@ private:
     TypedEventBus::FastChannel<FrameTickEvent> frame_tick_ch_;
     TypedEventBus::FastChannel<PostFrameEvent> post_frame_ch_;
 };
+
+// The platform installers run once. Global destruction is not a GL callback.
+// A host with unconfirmed shutdown must keep its code and services to process exit.
+struct ProcessHostDeleter {
+    void operator()(RuntimeHost* host) const noexcept {
+        if (host->stopped()) delete host;
+    }
+};
+using ProcessHost = std::unique_ptr<RuntimeHost, ProcessHostDeleter>;
 
 } // namespace ark::runtime

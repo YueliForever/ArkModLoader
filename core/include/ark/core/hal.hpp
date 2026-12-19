@@ -209,6 +209,10 @@ public:
      * Reverts a previously installed hook.
      */
     virtual bool unhook(const HookHandle& handle) = 0;
+
+    // After all entry points have been disconnected, can the execution
+    // environment rule out callers that fetched an old address before removal?
+    [[nodiscard]] virtual bool detached_calls_drained() const noexcept { return false; }
 };
 
 class ILogger {

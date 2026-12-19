@@ -195,6 +195,7 @@ void RuntimeHost::load_first_party_extensions() {
     first_party_extension_closers_.reserve(topo.ordered.size());
     std::unordered_set<std::string> active_ext_ids;
     for (const auto& manifest : topo.ordered) {
+        if (stop_requested_) break;
         if (!manifest.safe_mode_required && crash_guard_ && crash_guard_->is_quarantined(manifest.id)) {
             const auto q = crash_guard_->quarantine_info(manifest.id);
             std::string q_reason = "Quarantined by CrashGuard";
@@ -252,6 +253,7 @@ void RuntimeHost::load_first_party_extensions() {
             }
             continue;
         }
+        if (stop_requested_) break;
         if (!loaded.min_api_version) {
             const std::string fail_reason =
                 "Native extension '" + manifest.id +
@@ -289,7 +291,20 @@ void RuntimeHost::load_first_party_extensions() {
         }();
         if (!initialized) {
             if (main_thread_ && owner) (void)main_thread_->end_mod_generation(manifest.id, owner->generation);
-            if (owner && owner->active()) owner->revoke();
+            if (loader_->has_native_instance(owner)) {
+                if (!loader_->shutdown_native_mod(manifest.id)) {
+                    // The failed init may have published a callback which is
+                    // still executing. Close only after the loader drains.
+                    if (loaded.close_library) {
+                        first_party_extension_closers_.push_back(std::exchange(loaded.close_library, {}));
+                    }
+                    err += loader_->native_restart_required()
+                        ? " (native backend still resident, restart required)"
+                        : " (native callbacks draining, library retained)";
+                }
+            } else if (owner && owner->active()) {
+                owner->revoke();
+            }
             modules_.notify_mod_unload(manifest.id);
             const std::string fail_reason = err.empty() ? "Extension init failed" : err;
             unavailable_reasons[manifest.id] = fail_reason;

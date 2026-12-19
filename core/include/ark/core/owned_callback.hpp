@@ -14,11 +14,11 @@ template <typename R, typename... Args>
 std::function<R(Args...)> owned_callback(std::function<R(Args...)> callback) {
     if (!callback) return callback;
     return [owner = current_owner(), callback = std::move(callback)](Args... args) -> R {
-        if (owner && !owner->active()) {
+        OwnerScope scope(owner);
+        if (!scope.entered()) {
             if constexpr (std::is_void_v<R>) return;
             else return R{};
         }
-        OwnerScope scope(owner);
         return callback(std::forward<Args>(args)...);
     };
 }

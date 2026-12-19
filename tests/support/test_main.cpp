@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include "ark/core/binding_profile.hpp"
 #include "game/embedded_profile_source.hpp"
@@ -88,6 +89,7 @@ int main(int argc, char** argv) {
         &ark::bindings::arcaea_embedded_profile_source());
 
     bool list_only = false;
+    bool reversed = false;
     std::optional<uint32_t> stress_seed;
     std::string exact_case;
     std::string filter_substr;
@@ -96,6 +98,8 @@ int main(int argc, char** argv) {
         const std::string_view arg(argv[i]);
         if (arg == "--list-tests" || arg == "-ltc") {
             list_only = true;
+        } else if (arg == "--reverse") {
+            reversed = true;
         } else if (arg == "--stress") {
             stress_seed = std::random_device{}();
         } else if (arg.starts_with("--stress=")) {
@@ -107,16 +111,18 @@ int main(int argc, char** argv) {
                 return 2;
             }
             stress_seed = seed;
-        } else if (arg.starts_with("--test-case=")) {
-            exact_case = std::string(arg.substr(12));
-        } else if (arg.starts_with("-tc=")) {
-            exact_case = std::string(arg.substr(4));
-        } else if ((arg == "--test-case" || arg == "-tc") && i + 1 < argc) {
-            exact_case = argv[++i];
-        } else if (arg.starts_with("--filter=")) {
-            filter_substr = std::string(arg.substr(9));
+        } else if (arg.starts_with("--test-case=") || arg.starts_with("-tc=") ||
+                   arg == "--test-case" || arg == "-tc" || arg.starts_with("--filter=")) {
+            const auto pos = arg.find('=');
+            const auto value = pos != arg.npos ? arg.substr(pos + 1)
+                              : i + 1 < argc ? std::string_view(argv[++i]) : std::string_view{};
+            if (value.empty() || !exact_case.empty() || !filter_substr.empty()) {
+                std::cerr << "Specify one nonempty test selector\n";
+                return 2;
+            }
+            (arg.starts_with("--filter=") ? filter_substr : exact_case) = value;
         } else if (arg == "--help" || arg == "-h") {
-            std::cout << "Usage: <test_binary> [--list-tests] [--test-case=<name>] [--filter=<substr>] [--stress[=<seed>]]\n";
+            std::cout << "Usage: <test_binary> [--list-tests] [--test-case=<suite.name> | --filter=<substr>] [--reverse | --stress[=<seed>]]\n";
             return 0;
         } else {
             std::cerr << "Unknown test runner argument: " << arg << "\n";
@@ -124,9 +130,33 @@ int main(int argc, char** argv) {
         }
     }
 
-    const auto& tests = test_registry();
+    if (reversed && stress_seed) {
+        std::cerr << "Cannot combine --reverse with --stress\n";
+        return 2;
+    }
+    std::unordered_set<std::string> names;
+    std::vector<TestCaseRecord> ordered;
+    for (const auto& tc : test_registry()) {
+        const auto name = std::string(tc.suite) + "." + std::string(tc.name);
+        if (!names.insert(name).second) {
+            std::cerr << "Duplicate test registration: " << name << "\n";
+            return 2;
+        }
+        if (!exact_case.empty() && exact_case != tc.name && exact_case != name) continue;
+        if (!filter_substr.empty() && name.find(filter_substr) == std::string::npos) continue;
+        ordered.push_back(tc);
+    }
+    if (ordered.empty()) {
+        std::cerr << "[FAIL] No test cases matched " << exact_case << filter_substr << "\n";
+        return 1;
+    }
+    if (!exact_case.empty() && ordered.size() != 1) {
+        std::cerr << "Ambiguous test name, specify suite.name: " << exact_case << "\n";
+        return 2;
+    }
+    if (reversed) std::reverse(ordered.begin(), ordered.end());
     if (list_only) {
-        for (const auto& tc : tests) {
+        for (const auto& tc : ordered) {
             std::cout << tc.suite << "." << tc.name << "\n";
         }
         return 0;
@@ -136,19 +166,12 @@ int main(int argc, char** argv) {
     int cases_failed = 0;
     int cases_skipped = 0;
 
-    auto ordered = tests;
     if (stress_seed) std::cout << "Stress seed " << *stress_seed << std::endl;
     std::mt19937 random(stress_seed.value_or(0));
     for (int round = 0; round < (stress_seed ? 3 : 1); ++round) {
         if (stress_seed) std::shuffle(ordered.begin(), ordered.end(), random);
         for (const auto& tc : ordered) {
             const std::string full_name = std::string(tc.suite) + "." + std::string(tc.name);
-            if (!exact_case.empty() && exact_case != tc.name && exact_case != full_name) {
-                continue;
-            }
-            if (!filter_substr.empty() && full_name.find(filter_substr) == std::string::npos) {
-                continue;
-            }
 
             ++cases_run;
             g_current_test_skipped = false;
@@ -177,14 +200,6 @@ int main(int argc, char** argv) {
                 std::cout << "[PASS] " << full_name << " (" << std::fixed << std::setprecision(2) << ms << " ms)\n";
             }
         }
-    }
-
-    if (cases_run == 0) {
-        std::cerr << "[FAIL] No test cases matched";
-        if (!exact_case.empty()) std::cerr << " --test-case=" << exact_case;
-        if (!filter_substr.empty()) std::cerr << " --filter=" << filter_substr;
-        std::cerr << "\n";
-        return 1;
     }
 
     const int cases_passed = cases_run - cases_failed - cases_skipped;

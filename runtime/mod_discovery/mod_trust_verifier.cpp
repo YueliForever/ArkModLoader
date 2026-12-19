@@ -354,27 +354,12 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
     // A failed write never reinstates permissions already withdrawn in this process.
     // Existing subscriptions and queued work may rely on the withdrawn grant.
     // Even when auto-reload is off, freeze every backend and retire its resources.
-    if (retire) retire_user_tree(id, "Dependency permissions withdrawn: ");
-    if (stop_native) {
-        const bool stopped = b_.shutdown_native_mod && b_.shutdown_native_mod(id);
-        if (stopped) {
-            SandboxUpdate update{};
-            {
-                std::lock_guard lock(mutex_);
-                active_native_mods_.erase(id);
-                for (auto& mod : mods_) {
-                    if (mod.id == id) mod.native_active = false;
-                }
-                update = recompute_all_sandbox_policies_locked();
-            }
-            publish_sandbox(update);
-            if (auto_reload) (void)reload_after_mutation();
-        } else {
-            if (!error.empty()) error += ". ";
-            error += "Restart required to stop the native Mod";
-        }
+    if (retire) retire_user_tree({id}, "Dependency permissions withdrawn: ");
+    if (stop_native && active_native_mods_.contains(id)) {
+        if (!error.empty()) error += ". ";
+        error += "Restart required to stop the native Mod";
     }
-    if (reload_lua) (void)reload_mod_impl(id, nullptr);
+    if (reload_lua && !retire && !pending_) (void)reload_mod_impl(id, nullptr);
     if (error.empty()) return true;
 
     std::lock_guard lock(mutex_);

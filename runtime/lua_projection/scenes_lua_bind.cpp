@@ -509,6 +509,13 @@ int lua_scenes_open(lua_State* L) {
     }
     if (root == kInvalidNodeHandle) return fail_nil(L, "failed to create custom scene instance");
 
+    // Creation and event delivery may close the scene or retire either
+    // participant. Never deliver another stage to a previous generation.
+    const auto still_open = [&] {
+        const auto* current = host->scenes().find_active_custom(root);
+        return current && current->alive && !current->closing && current->vm == owner_vm &&
+               current->opener == opener && owner_vm->owner->active() && opener->owner->active();
+    };
     bool registered = false;
     auto initialize = [&](lua_State* L, const core::json::JsonVal* serialized_params) {
         lua_newtable(L);
@@ -546,7 +553,7 @@ int lua_scenes_open(lua_State* L) {
         host->scenes().push_primary_scene(type_id, root);
 
         auto invoke_lifecycle = [&](int fn_ref, const char* stage) {
-            if (fn_ref == LUA_NOREF || !host->scenes().is_active_custom(root)) return;
+            if (fn_ref == LUA_NOREF || !still_open()) return;
             lua_rawgeti(L, LUA_REGISTRYINDEX, fn_ref);
             host->push_custom_scene_proxy(L, type_id, root);
             if (has_params) {
@@ -561,9 +568,9 @@ int lua_scenes_open(lua_State* L) {
             }
         };
         invoke_lifecycle(on_create_ref, "on_create");
-        if (host->scenes().is_active_custom(root)) host->dispatch_scene_init(type_id, root);
+        if (still_open()) host->dispatch_scene_init(type_id, root);
         invoke_lifecycle(on_enter_ref, "on_enter");
-        if (host->scenes().is_active_custom(root)) host->dispatch_scene_enter(type_id, root);
+        if (still_open()) host->dispatch_scene_enter(type_id, root);
 
     };
     bool initialized = false;
@@ -591,6 +598,7 @@ int lua_scenes_open(lua_State* L) {
             if (!initialized) exec.mark_error();
         }
     }
+    if (registered && !still_open()) return fail_nil(L, "scene closed during initialization");
     if (!registered || !initialized) {
         if (registered) (void)host->close_custom_scene(root);
         else if (auto* scenes = scenes_ports(host).scene_lifecycle) (void)scenes->dismiss_custom_scene(root, push_mode);

@@ -17,11 +17,15 @@ namespace fs = std::filesystem;
 inline fs::path make_temp_dir(const char* prefix) {
     static std::atomic<uint64_t> counter{0};
     const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto seq = counter.fetch_add(1, std::memory_order_relaxed);
-    const auto dir = fs::temp_directory_path() /
-                     (std::string(prefix) + "_" + std::to_string(now) + "_" + std::to_string(seq));
-    if (!fs::create_directories(dir)) throw std::runtime_error("Failed to create test directory");
-    return dir;
+    const auto root = fs::temp_directory_path();
+    // CTest processes can share both a clock tick and a process-local sequence.
+    // Only the process that created the directory is allowed to clean it up.
+    for (unsigned attempt = 0; attempt < 64; ++attempt) {
+        const auto seq = counter.fetch_add(1, std::memory_order_relaxed);
+        const auto dir = root / (std::string(prefix) + "_" + std::to_string(now) + "_" + std::to_string(seq));
+        if (fs::create_directory(dir)) return dir;
+    }
+    throw std::runtime_error(std::string("Failed to reserve test directory for ") + prefix);
 }
 
 class ScopedTempDir final {

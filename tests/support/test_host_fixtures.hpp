@@ -67,6 +67,9 @@ public:
 
 class WritableVTableHookBackend final : public ark::core::IHookBackend {
 public:
+    // This table has one synchronous driver. It stops invoking the table
+    // before teardown and never dispatches a saved address after removal.
+    bool detached_calls_drained() const noexcept override { return true; }
     bool supports_strategy(ark::core::HookStrategy s) const noexcept override {
         return s == ark::core::HookStrategy::VTableSlot || s == ark::core::HookStrategy::ShadowVTable;
     }

@@ -192,6 +192,11 @@ HotReloadManager::LifecycleGate::LifecycleGate(const HotReloadManager& owner, Li
         if (busy_error) *busy_error = busy_message(owner.active_op_);
         return;
     }
+    if (op != LifecycleOp::Drain && (owner.stopping_ || owner.pending_ ||
+        (owner.b_.main_thread && !owner.b_.main_thread->is_event_thread() && op != LifecycleOp::Export))) {
+        if (busy_error) *busy_error = owner.stopping_ ? "Host stopping" : "Lifecycle pending on main thread";
+        return;
+    }
     owner.active_op_ = op;
     owner_ = &owner;
 }
@@ -300,7 +305,7 @@ ReloadSummary HotReloadManager::reload_all_mods() {
 }
 
 HotReloadManager::~HotReloadManager() {
-    release_activations();
+    if (!activations_.empty()) release_activations();
     for (const auto& [id, token] : providers_) b_.published_capabilities->withdraw(id, token);
 }
 
@@ -350,15 +355,13 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     std::vector<ModRuntimeState> retained_system_states;
     bool server_is_official = true;
 
-    bool allow_unbundled_native = false;
-    std::vector<AmodTrustedPublisher> trusted_pubs_copy;
     {
         std::lock_guard lock(mutex_);
         prev_user_mounted = mounted_user_mod_ids_;
-        mounted_user_mod_ids_.clear();
+
         if (include_protected_system_mods) {
             prev_sys_mounted = mounted_system_mod_ids_;
-            mounted_system_mod_ids_.clear();
+
         } else {
             retained_system = mounted_system_mod_ids_;
             for (const auto& state : mods_) {
@@ -369,8 +372,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         consents_copy = granted_consents_;
         active_native = active_native_mods_;
         server_is_official = server_is_official_;
-        allow_unbundled_native = allow_unbundled_native_extensions_;
-        trusted_pubs_copy = trusted_publishers_;
         if (native_startup) {
             const bool has_native_loader =
                 static_cast<bool>(b_.load_native_mod) ||
@@ -391,23 +392,26 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
 
     // 1. Clean teardown of previous user mods (and system mods only on cold initial load)
     std::unordered_set<std::string> notified_scripts;
-    for (auto it = prev_user_mounted.rbegin(); it != prev_user_mounted.rend(); ++it) {
-        const bool resident = active_native.contains(*it);
-        if (resident && (activation_owner(*it, core::Backend::Lua) ||
-                         activation_owner(*it, core::Backend::Wasm))) {
-            notified_scripts.insert(*it);
-        }
-        teardown_mod_resources(*it, resident);
+    for (const auto& id : prev_user_mounted) {
+        if (active_native.contains(id) && (activation_owner(id, core::Backend::Lua) ||
+                                         activation_owner(id, core::Backend::Wasm))) notified_scripts.insert(id);
     }
+    const auto stop = plan_stop_all(prev_user_mounted);
+    if (!stop_instances(stop, true) || !stop_instances(plan_stop_all(prev_sys_mounted))) {
+        resume_reload_ = std::string{};
+        summary.busy = true;
+        summary.effective_sandbox = effective_sandbox_mode();
+        return summary;
+    }
+    // A native dependent stopped with its provider is no longer a candidate
+    // for script-only refresh. Native entry points can only start on boot.
+    active_native = active_native_mods_;
     // A package rejected before its next script entry has no new SDK consumer
     // to notify. The previous children were already announced above.
     const auto retire_resident = [&](const std::string& id) {
-        teardown_mod_resources(id, false, !notified_scripts.contains(id));
+        stop_instances({id}, false, !notified_scripts.contains(id));
     };
     if (include_protected_system_mods) {
-        for (auto it = prev_sys_mounted.rbegin(); it != prev_sys_mounted.rend(); ++it) {
-            teardown_mod_resources(*it);
-        }
         if (b_.script_engine) {
             b_.script_engine->reset_vm();
         }
@@ -454,7 +458,12 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
     std::vector<std::string> newly_sys_mounted;
     std::vector<std::string> newly_user_mounted;
 
-    // 3. Process protected built-in system mods (ALWAYS enabled & active, even in Safe Mode!)
+    // Trusted packages have their own dependency graph, also in safe mode.
+    const auto system_plan = core::ModResolver::resolve_partial(scanned_sys, scanned_sys.empty() ? std::vector<core::ProvidedDependency>{} : host_dependencies(b_),
+        b_.loader_api_version, core::ModManifest::current_c_abi_version(), server_is_official);
+    auto system_result = execute_activation_plan(system_plan.ordered_mods, {}, true);
+    newly_sys_mounted = std::move(system_result.started);
+    for (const auto& rejected : system_plan.rejected_mods) system_result.failures[rejected.id] = rejected.reason;
     for (const auto& m : scanned_sys) {
         ModRuntimeState st;
         st.id = m.id;
@@ -471,18 +480,15 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         st.capabilities = m.capabilities;
         evaluate_manifest_gate(m, 0xFFFFFFFFu, true, st);
 
-        std::string err;
-        begin_activation(m, m.id == kBuiltinModManagerId ? core::Authority::Manager : core::Authority::User);
-        st.loaded = load_script_provider(m, err);
+        st.loaded = std::ranges::find(newly_sys_mounted, m.id) != newly_sys_mounted.end();
+        const auto& err = system_result.failures[m.id];
         if (!st.loaded) {
-            teardown_mod_resources(m.id);
             st.last_error = err;
             if (b_.logger) {
                 b_.logger->log(ARK_LOG_ERROR, "HotReload",
                                "Built-in system mod failed (" + m.id + "): " + err);
             }
         } else {
-            newly_sys_mounted.push_back(m.id);
             ++summary.loaded;
         }
         next_states.push_back(std::move(st));
@@ -503,7 +509,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         }
     }
     std::vector<core::ModManifest> user_candidates;
-    std::unordered_set<std::string> native_candidates;
     std::unordered_map<std::string, core::ModManifest> scanned_manifest_map;
     for (const auto& m : scanned_user) {
         const bool collides_existing = std::any_of(
@@ -567,7 +572,6 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
                                 (!st.is_native_binary || native_startup);
         if (!safe_mode && (st.loaded || will_start)) {
             user_candidates.push_back(m);
-            if (st.is_native_binary) native_candidates.insert(m.id);
         }
         next_states.push_back(std::move(st));
     }
@@ -668,178 +672,21 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         }
         publish_sandbox(before_start);
 
-        const uint32_t provided_abi = core::ModManifest::current_c_abi_version();
-        std::unordered_map<std::string, std::string> failed_in_pass;
-
-        for (const auto& mod : plan.ordered_mods) {
-            const bool native_already_active = active_native.contains(mod.id);
-            if (native_already_active) {
-                const auto state = std::ranges::find(next_states, mod.id, &ModRuntimeState::id);
-                if (state == next_states.end() || !state->enabled || state->requires_restart) continue;
-            }
-
-            if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
-            const bool native_mod = native_candidates.contains(mod.id) && !native_already_active;
-            core::CrashBreadcrumb::Scope load_bc(mod.id, native_mod ? "boot.load_native" : "boot.load_script");
-
-            std::string failed_dep_id;
-            std::string failed_dep_reason;
-            for (const auto& dep : mod.dependencies) {
-                if (const auto fit = failed_in_pass.find(dep.id); fit != failed_in_pass.end()) {
-                    failed_dep_id = dep.id;
-                    failed_dep_reason = fit->second;
-                    break;
-                }
-            }
-            bool mod_ok = failed_dep_id.empty();
-            const bool dependency_failed = !failed_dep_id.empty();
-            bool degraded_missing_bindings = false;
-            std::string mod_err;
-            NativeExtensionPreflightResult native_pre{};
-            const bool track_native_cap = native_mod && b_.published_capabilities;
-            CapabilitySnapshot::Registration registration(native_mod ? b_.published_capabilities.get() : nullptr);
-
-            if (mod_ok && native_mod) {
-                std::unordered_set<std::string> active_ext_ids;
-                active_ext_ids.reserve(newly_user_mounted.size() + provided_deps.size());
-                for (const auto& uid : newly_user_mounted) active_ext_ids.insert(uid);
-                for (const auto& pd : provided_deps) {
-                    if (pd.active) active_ext_ids.insert(pd.id);
-                }
-
-                native_pre = evaluate_native_extension_preflight(
-                    mod, provided_abi, b_.loader_api_version, b_.module_registry, active_ext_ids);
-                if (!native_pre.ok) {
-                    mod_ok = false;
-                    mod_err = native_pre.error;
-                    degraded_missing_bindings =
-                        (native_pre.state == ModuleActivationState::DegradedMissingBindings);
-                }
-            }
-
-            bool native_started_this_pass = false;
-            bool dcl_awaiting_opt_in = false;
-            if (mod_ok) {
-                auto& activation = begin_activation(mod);
-                if (native_mod) {
-                    activation.native = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
-                    core::OwnerScope scope(activation.native);
-                    if (activation.native && b_.load_native_mod) {
-                        mod_ok = b_.load_native_mod(mod, mod_err);
-                    } else {
-                        mod_ok = false;
-                    }
-                    if (!mod_ok && b_.supports_private_native_dcl && b_.load_private_dcl_native_mod) {
-                        const fs::path priv_dir = b_.private_files_dir.empty()
-                                                      ? core::path_from_utf8(effective_base_files_dir())
-                                                      : core::path_from_utf8(b_.private_files_dir);
-                        const bool has_att =
-                            !priv_dir.empty() && data::PrivateNativeDclStore::has_attestation(priv_dir, mod.id);
-                        if (!allow_unbundled_native) {
-                            if (has_att) {
-                                dcl_awaiting_opt_in = true;
-                                mod_err = "Unbundled signed native extension requires enabling "
-                                          "'Allow unbundled signed native extensions (High Risk)' and restarting";
-                            } else if (mod_err.empty()) {
-                                mod_err = "Unbundled native extension is disabled (opt-in required)";
-                            }
-                        } else {
-                            std::string dcl_err;
-                            const auto store = build_trust_store(
-                                trusted_pubs_copy, effective_base_files_dir(), dcl_err);
-                            if (!store) {
-                                mod_err = dcl_err;
-                            } else {
-                                const auto staged = data::PrivateNativeDclStore::verify_and_stage(
-                                    priv_dir, mod, *store, b_.native_abi, b_.loader_api_version, &dcl_err);
-                                if (!staged) {
-                                    mod_err = dcl_err;
-                                } else {
-                                    mod_err.clear();
-                                    registration.reset();
-                                    if (activation.native) activation.native->revoke();
-                                    activation.native = core::issue_owner(mod, core::Backend::Native, 0, activation.package);
-                                    core::OwnerScope staged_owner(activation.native);
-                                    mod_ok = activation.native && b_.load_private_dcl_native_mod(
-                                        mod, staged->staged_path, staged->sha256, mod_err);
-                                }
-                            }
-                        }
-                    }
-                    native_started_this_pass = mod_ok;
-                }
-                // A resident native registration already includes dynamic
-                // extension tags. Refresh only its script children.
-                if (mod_ok) mod_ok = (native_mod || native_already_active)
-                    ? load_script_entries(mod, mod_err) : load_script_provider(mod, mod_err);
-            } else if (mod_err.empty()) {
-                mod_err = failed_dep_reason.empty()
-                    ? ("Required dependency '" + failed_dep_id + "' did not start")
-                    : ("Required dependency '" + failed_dep_id + "' did not start (" + failed_dep_reason + ")");
-            }
-
-            if (b_.crash_guard) b_.crash_guard->clear_active_loading_mod();
-
-            if (!mod_ok) {
-                failed_in_pass[mod.id] = mod_err;
-                if (dependency_failed && native_already_active) retire_resident(mod.id);
-                else teardown_mod_resources(mod.id);
-                bool native_still_active = false;
-                if (native_started_this_pass) {
-                    const bool revoked = b_.shutdown_native_mod && b_.shutdown_native_mod(mod.id);
-                    if (!revoked) {
-                        active_native.emplace(mod.id, mod);
-                        native_still_active = true;
-                        mod_err = "Lua entry failed while native plugin remains active (restart required): " +
-                                  mod_err;
-                    }
-                } else if (native_already_active) {
-                    native_still_active = true;
-                    mod_err = "Native plugin remains resident (restart required): " + mod_err;
-                }
-                if (track_native_cap) {
-                    record_provider(make_native_extension_capability_node(mod, native_pre, degraded_missing_bindings
-                        ? ModuleActivationState::DegradedMissingBindings : ModuleActivationState::DegradedHookFailed, mod_err));
-                }
-                const bool should_quarantine =
-                    !degraded_missing_bindings && !dependency_failed && !dcl_awaiting_opt_in;
-                if (should_quarantine && b_.crash_guard) {
-                    b_.crash_guard->record_mod_error(mod.id, mod_err, true);
-                }
-                for (auto& st : next_states) {
-                    if (st.id == mod.id) {
-                        if (st.loaded && summary.loaded > 0) --summary.loaded;
-                        st.loaded = false;
-                        st.native_active = native_still_active;
-                        st.requires_restart = native_still_active || dcl_awaiting_opt_in;
-                        st.quarantined = should_quarantine;
-                        st.last_error = mod_err;
-                        if (should_quarantine) ++summary.quarantined;
-                        break;
-                    }
-                }
-            } else {
-                if (native_mod) {
-                    active_native.emplace(mod.id, mod);
-                }
-                if (track_native_cap) {
-                    auto node = make_native_extension_capability_node(mod, native_pre, native_pre.state);
-                    registration.attach(node);
-                    if (!node.active_capabilities.empty() || mod.manifest_version >= 3 ||
-                        !mod.required_binding_keys.empty()) record_provider(std::move(node));
-                }
-                newly_user_mounted.push_back(mod.id);
-                if (!native_already_active) {
-                    ++summary.loaded;
-                }
-                for (auto& st : next_states) {
-                    if (st.id == mod.id) {
-                        st.loaded = true;
-                        st.native_active = (native_mod || native_already_active);
-                        st.last_error.clear();
-                        break;
-                    }
-                }
+        auto outcome = execute_activation_plan(plan.ordered_mods, provided_deps);
+        newly_user_mounted = std::move(outcome.started);
+        summary.loaded = retained_system.size() + newly_sys_mounted.size() + newly_user_mounted.size();
+        summary.quarantined += outcome.quarantined.size();
+        for (auto& st : next_states) {
+            if (st.protected_mod) continue;
+            st.native_active = active_native_mods_.contains(st.id);
+            if (auto fail = outcome.failures.find(st.id); fail != outcome.failures.end()) {
+                st.loaded = false;
+                st.last_error = fail->second;
+                st.quarantined = outcome.quarantined.contains(st.id);
+                st.requires_restart = st.native_active || outcome.restart.contains(st.id);
+            } else if (activation_stage(st.id) == InstanceStage::Ready) {
+                st.loaded = true;
+                st.last_error.clear();
             }
         }
     }
@@ -855,7 +702,10 @@ ReloadSummary HotReloadManager::reload_internal(bool include_protected_system_mo
         mods_ = std::move(next_states);
         known_manifests_ = std::move(scanned_manifest_map);
         mounted_user_mod_ids_ = std::move(newly_user_mounted);
-        active_native_mods_ = std::move(active_native);
+        for (auto& state : mods_) {
+            state.native_active = active_native_mods_.contains(state.id);
+            if (state.native_active && !state.loaded) state.requires_restart = true;
+        }
         if (include_protected_system_mods) {
             mounted_system_mod_ids_ = std::move(newly_sys_mounted);
         }
@@ -1037,7 +887,12 @@ SingleReloadResult HotReloadManager::reload_mod_impl(std::string_view mod_id,
     result.unaffected_ids = reload.keep;
     const auto& plan = reload.activation;
     std::unordered_set<std::string> newly_quarantined;
-    for (const auto& id : reload.stop) teardown_mod_resources(id);
+    if (!stop_instances(reload.stop)) {
+        resume_reload_ = target_id;
+        result.error = "Stopping: callbacks in flight";
+        result.effective_sandbox = prev_sandbox;
+        return result;
+    }
     if (b_.purge_vfs_cache) b_.purge_vfs_cache();
 
     for (const auto& id : reload.affected) {
@@ -1069,50 +924,14 @@ SingleReloadResult HotReloadManager::reload_mod_impl(std::string_view mod_id,
             publish_sandbox(before_start);
         }
 
-        for (const auto& mod : plan.ordered_mods) {
-            std::string failed_dep;
-            std::string failed_dep_reason;
-            for (const auto& dep : mod.dependencies) {
-                if (const auto fit = error_by_id.find(dep.id); fit != error_by_id.end()) {
-                    failed_dep = dep.id;
-                    failed_dep_reason = fit->second;
-                    break;
-                }
-            }
-            if (!failed_dep.empty()) {
-                const std::string err_msg = failed_dep_reason.empty()
-                    ? ("Required dependency '" + failed_dep + "' did not start")
-                    : ("Required dependency '" + failed_dep + "' did not start (" + failed_dep_reason + ")");
-                error_by_id[mod.id] = err_msg;
-                if (mod.id == target_id) {
-                    result.ok = false;
-                    result.error = err_msg;
-                }
-                continue;
-            }
-
-            if (b_.crash_guard) b_.crash_guard->set_active_loading_mod(mod.id);
-            core::CrashBreadcrumb::Scope reload_bc(mod.id, "reload.load_script");
-            bool mod_ok = true;
-            std::string mod_err;
-            begin_activation(mod);
-            mod_ok = load_script_provider(mod, mod_err);
-            if (b_.crash_guard) b_.crash_guard->clear_active_loading_mod();
-
-            if (!mod_ok) {
-                teardown_mod_resources(mod.id);
-                if (b_.crash_guard) {
-                    b_.crash_guard->record_mod_error(mod.id, mod_err, true);
-                }
-                newly_quarantined.insert(mod.id);
-                error_by_id[mod.id] = mod_err;
-                if (mod.id == target_id) {
-                    result.ok = false;
-                    result.error = mod_err;
-                }
-            } else {
-                result.reloaded_ids.push_back(mod.id);
-            }
+        auto outcome = execute_activation_plan(plan.ordered_mods, candidates.host);
+        result.requires_restart = !outcome.restart.empty();
+        result.reloaded_ids = std::move(outcome.started);
+        newly_quarantined = std::move(outcome.quarantined);
+        error_by_id.merge(outcome.failures);
+        if (auto error = error_by_id.find(target_id); error != error_by_id.end()) {
+            result.ok = false;
+            result.error = error->second;
         }
     }
 
@@ -1183,9 +1002,9 @@ bool HotReloadManager::apply_saved_change_gated(const std::string& id, bool enab
     if (result.ok && (!enabling || activated)) return true;
     // A resident dependent or a malformed manifest can block a normal reload.
     // Once disabled, the previous activation must still lose its authority.
-    if (!enabling && activations_.contains(id)) {
-        retire_user_tree(id, "Dependency disabled: ");
-        return true;
+    if (!enabling && !pending_ && activations_.contains(id)) {
+        retire_user_tree({id}, "Dependency disabled: ");
+        if (!pending_) return true;
     }
     if (error) {
         *error = "Change saved, but not applied: " +
@@ -1195,48 +1014,52 @@ bool HotReloadManager::apply_saved_change_gated(const std::string& id, bool enab
 }
 
 bool HotReloadManager::set_mod_enabled(std::string_view mod_id, bool enabled, std::string* out_error) {
-    LifecycleGate gate(*this, LifecycleOp::Toggle, out_error);
-    if (!gate) return false;
-    const std::string id(mod_id);
-    bool is_native = false;
-    if (pending_committed_install_) (void)recover_interrupted_installs_gated();
-    {
-        std::lock_guard lock(mutex_);
-        const auto mod = std::find_if(mods_.begin(), mods_.end(),
-                                      [&](const auto& m) { return m.id == id; });
-        if (mod == mods_.end() || mod->protected_mod) {
-            if (out_error) *out_error = "Mod not found or protected";
-            return false;
-        }
-        if (pending_committed_install_) {
-            return report_state_write_error_locked(id, "An installation is waiting for mod state to be saved", out_error);
-        }
-
-        const auto before = toggle_overrides_.find(id);
-        const auto previous = before == toggle_overrides_.end() ? std::nullopt
-                                                                : std::optional<bool>(before->second);
-        toggle_overrides_[id] = enabled;
-        const auto saved = save_toggle_overrides_locked();
-        if (!saved.ok()) {
-            if (previous) toggle_overrides_[id] = *previous;
-            else toggle_overrides_.erase(id);
-            return report_state_write_error_locked(id, saved.error().context, out_error);
-        }
-
-        state_write_errors_.erase(id);
-        mod->enabled = enabled;
-        is_native = mod->is_native_binary;
-        if (is_native) mod->requires_restart = true;
-    }
-    if (enabled && b_.crash_guard) (void)b_.crash_guard->clear_quarantine(id);
-    if (!is_native) {
-        return apply_saved_change_gated(id, enabled, out_error);
-    } else if (!enabled) {
-        retire_user_tree(id, "Dependency disabled: ");
-    }
-    return true;
+    return change_enabled({std::string(mod_id)}, enabled, out_error);
 }
 
+bool HotReloadManager::disable_mods(const std::vector<std::string>& ids, std::string* error) {
+    return change_enabled(ids, false, error);
+}
+
+bool HotReloadManager::change_enabled(const std::vector<std::string>& ids, bool enabled, std::string* error) {
+    LifecycleGate gate(*this, LifecycleOp::Toggle, error);
+    if (!gate || ids.empty()) return false;
+    if (pending_committed_install_) (void)recover_interrupted_installs_gated();
+    const auto& first = ids.front();
+    bool native = false;
+    {
+        std::lock_guard lock(mutex_);
+        std::vector<ModRuntimeState*> targets;
+        for (const auto& id : ids) {
+            const auto mod = std::ranges::find(mods_, id, &ModRuntimeState::id);
+            if (mod == mods_.end() || mod->protected_mod || is_reserved_system_mod_id(id)) {
+                if (error) *error = "Mod not found or protected: " + id;
+                return false;
+            }
+            targets.push_back(&*mod);
+        }
+        if (pending_committed_install_) {
+            return report_state_write_error_locked(first, "An installation is waiting for mod state to be saved", error);
+        }
+        auto previous = toggle_overrides_;
+        for (const auto& id : ids) toggle_overrides_[id] = enabled;
+        const auto saved = save_toggle_overrides_locked();
+        if (!saved.ok()) {
+            toggle_overrides_.swap(previous);
+            return report_state_write_error_locked(first, saved.error().context, error);
+        }
+        for (auto* mod : targets) {
+            state_write_errors_.erase(mod->id);
+            mod->enabled = enabled;
+            if (mod->is_native_binary) mod->requires_restart = native = true;
+        }
+    }
+    if (enabled && b_.crash_guard) (void)b_.crash_guard->clear_quarantine(first);
+    if (!native && ids.size() == 1) return apply_saved_change_gated(first, enabled, error);
+    if (!enabled) retire_user_tree(ids, "Dependency disabled: ");
+    if (pending_ && error) *error = "Change saved, instance stop pending";
+    return !pending_;
+}
 
 bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::string_view reason) {
     if (mod_id.empty()) return false;
@@ -1251,26 +1074,18 @@ bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::str
     core::OwnerScope host({});
     const std::string id(mod_id);
     std::string effective_reason(reason);
-    bool had_active_native = false;
+
     {
         std::lock_guard lock(mutex_);
         for (const auto& m : mods_) {
             if (m.id != id) continue;
             if (m.protected_mod) return false;
-            had_active_native = m.native_active || active_native_mods_.contains(m.id);
             break;
-        }
-        if (!had_active_native) {
-            had_active_native = active_native_mods_.contains(id);
         }
     }
 
-    retire_user_tree(id, "Dependency quarantined: ");
-    bool native_still_active = false;
-    if (had_active_native) {
-        const bool revoked = b_.shutdown_native_mod && b_.shutdown_native_mod(id);
-        native_still_active = !revoked;
-    }
+    retire_user_tree({id}, "Dependency quarantined: ");
+    const bool native_still_active = active_native_mods_.contains(id);
     if (native_still_active) {
         effective_reason.insert(0, "Quarantined while native plugin remains active (restart required): ");
     }
@@ -1282,9 +1097,6 @@ bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::str
     SandboxUpdate update{};
     {
         std::lock_guard lock(mutex_);
-        if (had_active_native && !native_still_active) {
-            active_native_mods_.erase(id);
-        }
         for (auto& m : mods_) {
             if (m.id == id) {
                 m.loaded = false;
@@ -1303,9 +1115,9 @@ bool HotReloadManager::rollback_and_quarantine(std::string_view mod_id, std::str
                 }
             }
         }
-        update = recompute_all_sandbox_policies_locked();
+        if (!pending_) update = recompute_all_sandbox_policies_locked();
     }
-    publish_sandbox(update);
+    if (!pending_) publish_sandbox(update);
     return true;
 }
 
@@ -1335,6 +1147,11 @@ std::vector<ModRuntimeState> HotReloadManager::list_mods() const {
     std::lock_guard lock(mutex_);
     auto visible = mods_;
     for (auto& mod : visible) {
+        if (auto it = cleanup_failures_.find(mod.id); it != cleanup_failures_.end()) {
+            mod.cleanup_failures = it->second;
+            mod.requires_restart = true;
+            if (mod.last_error.empty()) mod.last_error = "Instance cleanup failed. Restart required";
+        }
         if (const auto error = state_write_errors_.find(mod.id); error != state_write_errors_.end()) {
             mod.last_error = error->second;
         }
@@ -1452,11 +1269,12 @@ bool HotReloadManager::disable_most_recent_mod(std::string* out_disabled_id, std
 
     // Preserve normal script reload semantics where possible. If the running
     // backend or a resident dependent blocks reload, still stop the live tree.
-    if (had_live_mods && !reload_mod_impl(winner.id, &scanned_snapshot).ok) {
-        retire_user_tree(winner.id, "Dependency disabled: ");
+    if (had_live_mods && !reload_mod_impl(winner.id, &scanned_snapshot).ok && !pending_) {
+        retire_user_tree({winner.id}, "Dependency disabled: ");
     }
     if (out_disabled_id) *out_disabled_id = winner.id;
-    return true;
+    if (pending_ && out_error) *out_error = "Disabled on disk, instance stop pending";
+    return !pending_;
 }
 
 

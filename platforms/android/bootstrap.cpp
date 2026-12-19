@@ -19,7 +19,7 @@ namespace ark::android {
 namespace {
 
 std::once_flag g_init_once;
-std::unique_ptr<runtime::RuntimeHost> g_host;
+runtime::ProcessHost g_host;
 
 void stage_hascome_video(const core::VirtualFileSystem& vfs, const std::string& internal_files_dir) {
     if (internal_files_dir.empty()) return;
@@ -70,7 +70,7 @@ void start_android_loader(const AndroidEntrypoint& entrypoint) {
         }
 
         install_android_atrace_sink();
-        g_host = std::make_unique<runtime::RuntimeHost>();
+        g_host.reset(new runtime::RuntimeHost());
         const auto s = g_host->start(make_android_runtime_config(vm, base_files_dir, internal_files_dir));
         if (s.binding_profile_id == "android-arm64-bddf7389" && g_host->loader()) {
             stage_hascome_video(g_host->loader()->vfs(), internal_files_dir);

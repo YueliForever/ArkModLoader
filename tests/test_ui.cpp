@@ -3,6 +3,7 @@
 #include "host/wasm_host_imports.hpp"
 #include "wasm_host/wasm_host_service.hpp"
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_elf.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
@@ -257,15 +258,14 @@ void test_scene_lifecycle_and_settings_registry() {
     ARK_CHECK(reg.set_option("demo.gauge", 1));
     ARK_CHECK(changed_to == 1);
 
-    const fs::path cfg_path = fs::temp_directory_path() / "ark_test_settings.cfg";
+    const files::ScopedTempDir settings_dir("ark_settings");
+    const auto cfg_path = settings_dir / "settings.cfg";
     ARK_CHECK(reg.save_to_file(cfg_path.generic_string()));
 
     SettingsRegistry reg2;
     ARK_CHECK(reg2.register_item(toggle));
     ARK_CHECK(reg2.load_from_file(cfg_path.generic_string()));
     ARK_CHECK(reg2.get_option("demo.gauge") == 1);
-    std::error_code ec;
-    fs::remove(cfg_path, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -614,9 +614,8 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
     ARK_CHECK(native_reload_node->retained_refs == 0 && !bridge.is_valid(reload_node));
 
     // 2. End-to-end Lua 5.4 test of examples/judgement_bar_mod/main.lua
-    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_judge_bar_e2e";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
+    const files::ScopedTempDir temp_root("ark_test_judge_bar_e2e");
+    const auto& tmp_dir = temp_root.path();
     ModStorageService storage((tmp_dir / "mod_data").generic_string());
     GameplayContext gameplay(&bridge, nullptr);
 
@@ -772,7 +771,6 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
 
     bridge.cleanup_scene(scene_root);
     ARK_CHECK(bridge.live_handle_count() == 0);
-    fs::remove_all(tmp_dir, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -783,10 +781,8 @@ void test_settings_ui_injector_and_extended_settings_lua() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_m1_2_settings";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
-    fs::create_directories(tmp_dir, ec);
+    const files::ScopedTempDir temp_root("ark_test_m1_2_settings");
+    const auto& tmp_dir = temp_root.path();
     const std::string cfg_path = (tmp_dir / "settings.cfg").generic_string();
 
     auto ops = std::make_unique<MockNodeOps>();
@@ -983,8 +979,6 @@ void test_settings_ui_injector_and_extended_settings_lua() {
     ARK_CHECK(!touch.has_active_modal());
     bridge.cleanup_scene(settings_layer);
     ARK_CHECK(bridge.live_handle_count() == 0);
-
-    fs::remove_all(tmp_dir, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -1142,10 +1136,8 @@ void test_separate_native_vs_mod_private_settings_ui() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path tmp_dir = fs::temp_directory_path() / "ark_test_sep_settings_ui";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
-    fs::create_directories(tmp_dir, ec);
+    const files::ScopedTempDir temp_root("ark_test_sep_settings_ui");
+    const auto& tmp_dir = temp_root.path();
     const std::string cfg_path = (tmp_dir / "settings.cfg").generic_string();
 
     auto ops = std::make_unique<MockNodeOps>();
@@ -1308,7 +1300,6 @@ void test_separate_native_vs_mod_private_settings_ui() {
 
     bridge.cleanup_scene(settings_layer, false);
     bridge.cleanup_scene(main_menu, false);
-    fs::remove_all(tmp_dir, ec);
 }
 
 void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
@@ -1402,9 +1393,9 @@ void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
     // 2. Built-in ark.mod_manager injects "Mod 管理" into SettingsLayerV2 animated container,
     //    opens Mod Manager hosted on SettingsLayerV2, renders "配置" button, and cleans up on exit!
     {
-        const fs::path tmp = fs::temp_directory_path() / "ark_test_settings_mod_manager";
+        const files::ScopedTempDir temp_root("ark_test_settings_mod_manager");
+        const auto& tmp = temp_root.path();
         std::error_code ec;
-        fs::remove_all(tmp, ec);
         const fs::path mods_dir = tmp / "mods";
         const fs::path demo_dir = mods_dir / "demo.cfg_mod";
         fs::create_directories(demo_dir, ec);
@@ -1521,7 +1512,6 @@ void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
         ARK_CHECK(mod_mgr_entry_btn->detached);
 
         ui.cleanup_scene(settings_layer, false);
-        fs::remove_all(tmp, ec);
     }
 }
 

@@ -14,6 +14,29 @@ inline void mock_purge_cached_entries(void*) { ++g_purge_calls; }
 
 inline std::vector<std::unique_ptr<char[]>> g_mock_heap_allocs;
 
+// The bridge is process-wide. A failed ARK_CHECK returns from the test before
+// any trailing reset, so restore both allocator functions on every exit.
+class ScopedGameStringAllocator final {
+    using Bridge = ark::bindings::GameStdStringBridge;
+    Bridge::AssignFn assign_ = Bridge::bound_assign_fn();
+    Bridge::DeleteFn delete_ = Bridge::bound_delete_fn();
+    size_t heap_size_ = g_mock_heap_allocs.size();
+    int purge_calls_ = g_purge_calls;
+public:
+    explicit ScopedGameStringAllocator(Bridge::AssignFn assign, Bridge::DeleteFn release = nullptr) {
+        Bridge::bind_assign_fn(assign);
+        Bridge::bind_delete_fn(release);
+    }
+    ~ScopedGameStringAllocator() {
+        Bridge::bind_assign_fn(assign_);
+        Bridge::bind_delete_fn(delete_);
+        g_mock_heap_allocs.resize(heap_size_);
+        g_purge_calls = purge_calls_;
+    }
+    ScopedGameStringAllocator(const ScopedGameStringAllocator&) = delete;
+    ScopedGameStringAllocator& operator=(const ScopedGameStringAllocator&) = delete;
+};
+
 inline ark::bindings::GameStdString* mock_game_string_assign(
     ark::bindings::GameStdString* dst, const char* data, size_t len) {
     auto buf = std::make_unique<char[]>(len + 1);

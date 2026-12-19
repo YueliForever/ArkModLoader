@@ -244,7 +244,15 @@ int invoke_native_lua(ArkLuaCallContext& call, Work&& work) {
         ~RestoreCall() { active_call = previous; }
     } restore{std::exchange(active_call, &call)};
     core::NativeLuaScope executor(call.executor);
-    const int status = lua_pcall(L, 4, 0, 0);
+    int status = LUA_ERRRUN;
+    if (executor.entered() && (!core::current_owner() || core::current_owner()->active())) {
+        status = lua_pcall(L, 4, 0, 0);
+    } else {
+        // Mirror pcall's error stack shape without allocating across the
+        // active C++ scopes. Lua can longjmp on allocation failure.
+        lua_pop(L, 5);
+        lua_pushnil(L);
+    }
     call.table_arena_idx = tables;
     call.cb_arena_idx = callbacks;
     call.results_idx = results;
@@ -370,7 +378,7 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
             storage->reset();
             return lua_error(L);
         }
-        ok = ok && frame->call.executor->active();
+        ok = ok && frame->call.executor->active() && core::current_owner() && core::current_owner()->active();
         if (!ok || !frame->call.error_message.empty()) {
             const char* err_ptr = frame->call.error_message.empty()
                                       ? entry->full_name.c_str()
@@ -555,7 +563,7 @@ void NativeLuaBridgeAdapter::remove_namespace_from_template_locked(lua_State* L,
 bool NativeLuaBridgeAdapter::track_owner(LuaScriptHost& host, const core::OwnerToken& owner) {
     if (!owner || owner->backend != core::Backend::Native) return false;
     core::OwnerScope scope(owner);
-    return ownership_.track(owner->mod_id, [this, &host](std::string_view) {
+    return scope.entered() && ownership_.track(owner->mod_id, [this, &host](std::string_view) {
         const auto retiring = core::current_owner();
         unregister_owner(host, retiring);
     }, 900);
@@ -896,6 +904,8 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
                                                 ArkLuaInvokeResultFn handle_results,
                                                 void* result_user_data) {
     if (!owner || cb_ref == ARK_INVALID_LUA_CALLBACK_REF) return false;
+    core::OwnerScope invocation(owner);
+    if (!invocation.entered()) return false;
 
     std::string caller_mod;
     core::OwnerToken caller_owner;
@@ -979,7 +989,7 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
 
     if (err_cb && !err_msg.empty() && caller_owner->active()) {
         core::OwnerScope scope(caller_owner);
-        err_cb(caller_mod, err_msg, false);
+        if (scope.entered()) err_cb(caller_mod, err_msg, false);
     }
     return ok;
 }

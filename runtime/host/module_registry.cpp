@@ -639,7 +639,12 @@ void ModuleRegistry::rollback(const std::function<void()>& on_failure) {
     phase_ = Phase::Failed;
     snapshot_->stop();
     try {
-        if (on_failure) on_failure();
+        if (on_failure) {
+            // A host-owned rollback may have outstanding borrows. The host
+            // finishes shutdown on Main/GL once the last call returns.
+            on_failure();
+            return;
+        }
     } catch (...) {
         // Even a failing host detach must not skip rollback or replace
         // the original lifecycle exception.

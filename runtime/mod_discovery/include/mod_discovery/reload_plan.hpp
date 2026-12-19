@@ -47,7 +47,8 @@ struct ReloadPlan {
 
 // A quarantine only follows live dependents. A reload additionally considers
 // candidate dependencies and versioned incompatibilities.
-ReloadPlan plan_quarantine(const std::string& target, const RunningMods& running);
+std::vector<std::string> plan_stop_all(const std::vector<std::string>& mounted);
+ReloadPlan plan_retirement(const std::vector<std::string>& targets, const RunningMods& running);
 ReloadPlan plan_reload(const std::string& target, const RunningMods& running, const ReloadCandidates& candidates);
 
 } // namespace ark::runtime::hot_reload_detail

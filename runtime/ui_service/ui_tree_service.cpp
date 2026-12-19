@@ -911,8 +911,8 @@ void UiTreeService::on_csb_loaded(std::string_view csb_path, void* root_node, vo
     const std::string path_owned(csb_path);
 
     for (const auto& e : matched) {
-        if (e.owner && !e.owner->active()) continue;
         core::OwnerScope scope(e.owner);
+        if (!scope.entered()) continue;
         if (!e.declarative_ops.empty()) {
             apply_declarative_ops(root_node, scene, e.declarative_ops);
         }

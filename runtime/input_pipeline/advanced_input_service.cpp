@@ -1150,6 +1150,7 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
     present_ids.reserve(fingers.size());
     for (const auto& f : fingers) present_ids.insert(f.touch_id);
 
+    std::vector<GestureRuleEntry> rules;
     {
         std::lock_guard lock(mutex_);
         if (have_clock_ && now_ms < last_clock_ms_) {
@@ -1158,62 +1159,69 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
         last_clock_ms_ = now_ms;
         have_clock_ = true;
 
-        for (auto& g : gesture_rules_) {
-            if (g.owner && !g.owner->active()) continue;
-            core::OwnerScope scope(g.owner);
-            void* target = g.resolve_note ? g.resolve_note() : g.spec.logic_note;
-            if ((g.resolve_note || target) && !is_note_live_and_unjudged(target, bindings_.get())) {
-                g.state.reset();
+        rules = gesture_rules_;
+    }
+    // Resolution may call back into the host and remove a rule.
+    for (const auto& rule : rules) {
+        core::OwnerScope scope(rule.owner);
+        if (!scope.entered()) continue;
+        void* target = rule.resolve_note ? rule.resolve_note() : rule.spec.logic_note;
+        std::lock_guard lock(mutex_);
+        auto live = std::ranges::find(gesture_rules_, rule.handle, &GestureRuleEntry::handle);
+        if (live == gesture_rules_.end() || live->owner != rule.owner ||
+            (rule.owner && !rule.owner->active())) continue;
+        auto& g = *live;
+        if ((g.resolve_note || target) && !is_note_live_and_unjudged(target, bindings_.get())) {
+            g.state.reset();
+            continue;
+        }
+        if (g.state.armed && present_ids.find(g.state.finger_id) == present_ids.end()) {
+            g.state.reset();
+        }
+
+        const int64_t delta = static_cast<int64_t>(now_ms) - g.spec.timing_ms;
+        if (delta < -g.spec.early_ms || delta > g.spec.late_ms) continue;
+
+        for (const auto& f : fingers) {
+            if (!f.has_sky) continue;
+            const bool in_box = (f.sky_x >= g.spec.min_x && f.sky_x <= g.spec.max_x &&
+                                 f.sky_y >= g.spec.min_y && f.sky_y <= g.spec.max_y);
+            if (!g.state.armed) {
+                if (in_box) {
+                    g.state.armed = true;
+                    g.state.finger_id = f.touch_id;
+                    g.state.anchor_x = f.sky_x;
+                    g.state.anchor_y = f.sky_y;
+                }
                 continue;
             }
-            if (g.state.armed && present_ids.find(g.state.finger_id) == present_ids.end()) {
-                g.state.reset();
+            if (g.state.finger_id != f.touch_id) continue;
+
+            const float dx = f.sky_x - g.state.anchor_x;
+            const float dy = f.sky_y - g.state.anchor_y;
+            const float dist = std::hypot(dx, dy);
+            if (g.resolve_note ? dist <= g.spec.min_displacement : dist < g.spec.min_displacement) continue;
+
+            bool dir_ok = true;
+            const float dir_len = std::hypot(g.spec.dir_x, g.spec.dir_y);
+            if (dir_len > 1e-4f && g.spec.max_angle_deg > 0.0f && g.spec.max_angle_deg < 180.0f) {
+                const float cos_a = (dx * g.spec.dir_x + dy * g.spec.dir_y) / (dist * dir_len);
+                const float min_cos = std::cos(g.spec.max_angle_deg * 3.14159265358979323846f / 180.0f);
+                dir_ok = g.resolve_note ? cos_a > min_cos : cos_a >= min_cos;
             }
-
-            const int64_t delta = static_cast<int64_t>(now_ms) - g.spec.timing_ms;
-            if (delta < -g.spec.early_ms || delta > g.spec.late_ms) continue;
-
-            for (const auto& f : fingers) {
-                if (!f.has_sky) continue;
-                const bool in_box = (f.sky_x >= g.spec.min_x && f.sky_x <= g.spec.max_x &&
-                                     f.sky_y >= g.spec.min_y && f.sky_y <= g.spec.max_y);
-                if (!g.state.armed) {
-                    if (in_box) {
-                        g.state.armed = true;
-                        g.state.finger_id = f.touch_id;
-                        g.state.anchor_x = f.sky_x;
-                        g.state.anchor_y = f.sky_y;
-                    }
-                    continue;
-                }
-                if (g.state.finger_id != f.touch_id) continue;
-
-                const float dx = f.sky_x - g.state.anchor_x;
-                const float dy = f.sky_y - g.state.anchor_y;
-                const float dist = std::hypot(dx, dy);
-                if (g.resolve_note ? dist <= g.spec.min_displacement : dist < g.spec.min_displacement) continue;
-
-                bool dir_ok = true;
-                const float dir_len = std::hypot(g.spec.dir_x, g.spec.dir_y);
-                if (dir_len > 1e-4f && g.spec.max_angle_deg > 0.0f && g.spec.max_angle_deg < 180.0f) {
-                    const float cos_a = (dx * g.spec.dir_x + dy * g.spec.dir_y) / (dist * dir_len);
-                    const float min_cos = std::cos(g.spec.max_angle_deg * 3.14159265358979323846f / 180.0f);
-                    dir_ok = g.resolve_note ? cos_a > min_cos : cos_a >= min_cos;
-                }
-                if (dir_ok) {
-                    fired.push_back({target, f.touch_id, static_cast<int32_t>(delta),
-                                     g.spec.auto_settle != 0, g.spec.judge_type,
-                                     g.native_cb, g.user_data, g.lua_cb, g.owner});
-                    g.state.reset();
-                    break;
-                }
+            if (dir_ok) {
+                fired.push_back({target, f.touch_id, static_cast<int32_t>(delta),
+                                 g.spec.auto_settle != 0, g.spec.judge_type,
+                                 g.native_cb, g.user_data, g.lua_cb, g.owner});
+                g.state.reset();
+                break;
             }
         }
     }
 
     for (const auto& f : fired) {
-        if (f.owner && !f.owner->active()) continue;
         core::OwnerScope scope(f.owner);
+        if (!scope.entered()) continue;
         if (f.auto_settle && f.logic_note) {
             const int32_t el = (f.delta_ms < 0) ? 1 : (f.delta_ms > 0 ? 2 : 0);
             (void)settle_note_judge(game_model, f.logic_note, f.judge_type, el, now_ms);
@@ -1231,8 +1239,8 @@ bool AdvancedInputService::has_dynamic_area(const void* logic_note) const {
         snap = dynamic_areas_;
     }
     for (const auto& area : snap) {
-        if (area.owner && !area.owner->active()) continue;
         core::OwnerScope scope(area.owner);
+        if (!scope.entered()) continue;
         void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (resolved == logic_note) return true;
     }
@@ -1251,8 +1259,8 @@ bool AdvancedInputService::evaluate_dynamic_area_for_note(const void* logic_note
     }
     bool found_active = false;
     for (const auto& area : snap) {
-        if (area.owner && !area.owner->active()) continue;
         core::OwnerScope scope(area.owner);
+        if (!scope.entered()) continue;
         void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (resolved != logic_note) continue;
         ArkDynamicAreaBounds b{};
@@ -1287,8 +1295,8 @@ void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_
     const auto& b = bindings_.get();
     std::unordered_map<void*, bool> note_held;
     for (const auto& area : snap) {
-        if (area.owner && !area.owner->active()) continue;
         core::OwnerScope scope(area.owner);
+        if (!scope.entered()) continue;
         void* note = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (!note) continue;
         ArkDynamicAreaBounds bounds{};
@@ -1789,8 +1797,8 @@ void AdvancedInputService::on_touch_move_active(void* game_model) {
 
     evaluate_gestures(game_model, now_ms, fingers);
     for (const auto& h : hooks_snap) {
-        if (h.owner && !h.owner->active()) continue;
         core::OwnerScope scope(h.owner);
+        if (!scope.entered()) continue;
         if (h.native_fn) {
             h.native_fn(game_model, now_ms,
                         fingers.empty() ? nullptr : fingers.data(),
@@ -1847,8 +1855,8 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
         tick_autoplay(game_model, now_ms);
     }
     for (const auto& h : hooks_snap) {
-        if (h.owner && !h.owner->active()) continue;
         core::OwnerScope scope(h.owner);
+        if (!scope.entered()) continue;
         if (h.native_fn) h.native_fn(game_model, now_ms, h.user_data);
         else if (h.lua_fn) h.lua_fn(now_ms);
     }

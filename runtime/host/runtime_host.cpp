@@ -69,13 +69,20 @@ RuntimeHost* RuntimeHost::active_instance() noexcept {
 RuntimeHostSummary RuntimeHost::start(RuntimeHostConfig config) {
     if (state_ != State::Stopped) return summary();
     try {
+        assembly_thread_ = std::this_thread::get_id();
+        stop_requested_ = false;
+        assembling_ = true;
         state_ = State::Starting;
-        return start_impl(std::move(config));
+        auto result = start_impl(std::move(config));
+        assembling_ = false;
+        if (!stop_requested_) return result;
+        if (summary_.error.empty()) summary_.error = "Host stopped during startup";
     } catch (const std::exception& e) {
         summary_.error = std::string("Host startup failed: ") + e.what();
     } catch (...) {
         summary_.error = "Host startup failed";
     }
+    assembling_ = false;
     summary_.healthy = false;
     shutdown();
     return summary_;
@@ -131,6 +138,7 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
              cache_dir, staging_root, staging_root + "/dropzone",
              base_files_dir + "/ark_asset_store"}) {
         ensure_dir(dir);
+        if (stop_requested_) return summary_;
     }
 
     auto* image = config.image.get();
@@ -185,6 +193,7 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
             bindings::probe_arcaea_core_targets);
         summary_.boot_timings.early_init_us = elapsed_us_since(t_early);
     }
+    if (stop_requested_) return summary_;
     const auto& diag = loader_->diagnostics();
 
     reload.native_abi = config.arch;
@@ -258,10 +267,12 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
     loader_->set_native_event_bridge(&c_abi_events_);
 
     // 2. Register & start all kernel + optional extension modules in topological DAG order.
+    if (stop_requested_) return summary_;
     const bool kernel_ok = config.register_kernel_modules
         ? config.register_kernel_modules(modules_, summary_.error)
         : register_default_kernel_modules(modules_, summary_.error);
-    if (!kernel_ok || (config.register_extensions && !config.register_extensions(modules_, summary_.error))) {
+    if (!kernel_ok || stop_requested_ ||
+        (config.register_extensions && !config.register_extensions(modules_, summary_.error)) || stop_requested_) {
         summary_.healthy = false;
         shutdown();
         return summary_;
@@ -285,7 +296,7 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
     summary_.boot_timings.phase2_hooked = mod_summary.phase2_hooked;
     summary_.boot_timings.phase1_deferred_to_gl_ready = defer_phase1;
     summary_.boot_timings.phase1_hooks_completed = !modules_.has_pending_deferred_hooks();
-    if (!mod_summary.ok) {
+    if (!mod_summary.ok || stop_requested_) {
         summary_.healthy = false;
         summary_.error = mod_summary.error;
         shutdown();
@@ -303,6 +314,7 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
             summary_.boot_timings.script_host_us = elapsed_us_since(t_lua);
         }
 
+        if (stop_requested_) return summary_;
         // 4. Finalize runtime readiness before loading extensions.
         core::ScopedTraceSection trace_ready("ark.boot.runtime_ready");
         const auto t_ready = std::chrono::steady_clock::now();
@@ -320,12 +332,17 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
         return summary_;
     }
 
+    if (stop_requested_) return summary_;
     // 4.5. Publish platform facts before loading bundled standalone C-ABI extensions.
     {
         core::ScopedTraceSection trace_ext("ark.boot.extensions");
         const auto t_ext = std::chrono::steady_clock::now();
         submit_host_capabilities(ports.isolation && ports.isolation->inline_hooks_installed());
         load_first_party_extensions();
+        if (stop_requested_) {
+            shutdown();
+            return summary_;
+        }
         // When a safe-mode-required extension mounts VFS assets in Safe Mode (e.g. --no-assets APK),
         // FMOD still requires loadBGM / preloadSFXInternal VFS redirection to read audio from
         // external storage; disabling those hooks in Safe Mode triggers an FMOD crash boot loop.
@@ -348,6 +365,10 @@ RuntimeHostSummary RuntimeHost::start_impl(RuntimeHostConfig config) {
         core::ScopedTraceSection trace_mods("ark.boot.initial_mods");
         const auto t_mods = std::chrono::steady_clock::now();
         summary_.reload = hot_reload()->load_initial_mods();
+        if (stop_requested_ || state_ != State::Starting) {
+            shutdown();
+            return summary_;
+        }
         summary_.boot_timings.initial_mods_us = elapsed_us_since(t_mods);
     }
     pre_frame_ch_ = modules_.events().bind_channel<PreFrameEvent>();
@@ -371,28 +392,59 @@ RuntimeHostSummary RuntimeHost::summary() const {
 }
 
 void RuntimeHost::shutdown() {
-    if (state_ == State::Stopped || state_ == State::Stopping) return;
-    if (modules_.request_stop_if_transitioning()) return;
-    state_ = State::Stopping;
-    modules_.capability_snapshot()->stop();
-    {
-        std::lock_guard lock(platform_commands_mutex_);
-        active_slot_guard_.reset();
+    if (state_ == State::Stopped) return;
+    stop_requested_ = true;
+    if (advancing_stop_.test_and_set()) return;
+    struct Reset { std::atomic_flag& flag; ~Reset() { flag.clear(); } } reset{advancing_stop_};
+    const auto state = state_.load();
+    if (state == State::Stopped) return;
+    if (state == State::Starting && std::this_thread::get_id() != assembly_thread_) return;
+    if (main_thread_ && !main_thread_->is_event_thread()) {
+        // Platform callers can close admission but must not tear down GL resources.
+        main_thread_->stop_accepting();
+        return;
+    }
+    if (modules_.request_stop_if_transitioning() || assembling_) return;
+    const bool first_stop = state_ != State::Stopping;
+    if (first_stop) {
+        state_ = State::Stopping;
+        summary_.healthy = false;
+        {
+            std::lock_guard lock(platform_commands_mutex_);
+            active_slot_guard_.reset();
+        }
+        modules_.capability_snapshot()->stop();
+    }
+    if (main_thread_) main_thread_->stop_accepting();
+    if (first_stop) {
+        if (loader_) loader_->stop_native_admission();
+        if (scripts_) scripts_->stop_dispatch();
+        developer_tools_.reset();
+    }
+    if (platform_calls_) return;
+    if (hot_reload() && !hot_reload()->release_activations()) {
+        if (loader_ && loader_->native_restart_required())
+            summary_.error = "Native shutdown unconfirmed, dependencies retained until restart";
+        return;
+    }
+    if (dispatching_frame_ || (main_thread_ && !main_thread_->workers_drained()) ||
+        (lua_host() && !lua_host()->calls_drained()) || (wasm_ && !wasm_->get()->calls_drained())) return;
+    if (loader_ && !loader_->shutdown_native_mods()) {
+        if (loader_->native_restart_required()) {
+            summary_.error = "Native backend still resident. Restart required before reactivation";
+        }
+        return;
     }
 
     pre_frame_ch_ = {};
     frame_tick_ch_ = {};
     post_frame_ch_ = {};
-    if (scripts_) scripts_->stop_dispatch();
-    developer_tools_.reset();
-    if (main_thread_) main_thread_->clear();
     runtime_ctx_.effective_sandbox_mode = {};
+    // Embedders may also open VMs outside the package manager.
+    if (auto* lua = lua_host(); lua && lua->mod_env_count()) lua->reset_vm();
     manager_.reset();
     wasm_.reset();
-
-    // Native shutdown still needs the event, VM and UI cleanup bridges.
     if (loader_) {
-        loader_->shutdown_native_mods();
         loader_->set_native_event_bridge(nullptr);
         (void)loader_->mod_bus().unexport_native_api("ark", "shadow_vtable");
     }
@@ -404,6 +456,7 @@ void RuntimeHost::shutdown() {
     if (registry_port_) registry_port_->bind_capability_snapshot({});
     registry_port_ = nullptr;
     modules_.shutdown();
+    if (main_thread_) main_thread_->clear();
 
     scripts_.reset();
     // Keep the stopped loader alive until restart or destruction. Embedders
@@ -424,7 +477,7 @@ void RuntimeHost::shutdown() {
     image_raw_ = nullptr;
     logger_raw_ = nullptr;
     state_ = State::Stopped;
-    summary_.healthy = false;
+    stop_requested_ = false;
 }
 
 void RuntimeHost::export_shadow_vtable_api() {
@@ -444,7 +497,7 @@ void RuntimeHost::export_shadow_vtable_api() {
         .unhook = [](const ArkModContext* ctx, uint64_t id) {
             auto* host = active_instance();
             if (!host || !host->main_thread_ || !host->main_thread_->is_main_thread()) return false;
-            auto record = host->loader_->contexts().resolve(ctx);
+            auto record = host->loader_->contexts().borrow(ctx);
             return record && host->loader_->hook_registry().shadow_vtables().unhook(id, record->owner->resource_key);
         },
         .canonical_vtable_of = [](const void* instance) -> uintptr_t {
@@ -466,23 +519,38 @@ void RuntimeHost::export_shadow_vtable_api() {
 }
 
 void RuntimeHost::handle_director_frame(float dt) {
-    if (!is_started() || !main_thread_) return;
-    auto dispatcher = main_thread_;
-    dispatcher->bind_current_thread_as_main();
-    if (!dispatcher->is_main_thread() || dispatching_frame_) return;
+    // Serialize the first GL handoff with shutdown on the assembly thread.
+    // A worker can outlive boot and leave us in Stopping before the first frame.
+    if (advancing_stop_.test_and_set()) return;
+    auto dispatcher = (is_started() || state_ == State::Stopping) ? main_thread_ : nullptr;
+    if (dispatcher) dispatcher->bind_current_thread_as_main();
+    advancing_stop_.clear();
+    if (!dispatcher || !dispatcher->is_main_thread() || dispatching_frame_) return;
+    if (stop_requested_) {
+        shutdown();
+        return;
+    }
     dispatching_frame_ = true;
-    struct Reset { bool& active; ~Reset() { active = false; } } reset{dispatching_frame_};
+    struct Reset {
+        RuntimeHost& host;
+        ~Reset() {
+            host.dispatching_frame_ = false;
+            if (host.stop_requested_) host.shutdown();
+        }
+    } reset{*this};
+    if (hot_reload()) hot_reload()->poll_retirements();
+    if (stop_requested_) return;
     core::ScopedTraceSection trace_frame("ark.frame");
     const auto frame = detail::Publication::sequence.fetch_add(1, std::memory_order_relaxed);
     pre_frame_ch_.publish(PreFrameEvent{dt, frame});
-    if (main_thread_ != dispatcher) return;
+    if (stop_requested_ || main_thread_ != dispatcher) return;
     {
         core::ScopedTraceSection trace_drain("ark.frame.drain");
         dispatcher->drain();
     }
-    if (main_thread_ != dispatcher) return;
+    if (stop_requested_ || main_thread_ != dispatcher) return;
     frame_tick_ch_.publish(FrameTickEvent{dt, frame});
-    if (main_thread_ != dispatcher) return;
+    if (stop_requested_ || main_thread_ != dispatcher) return;
     post_frame_ch_.publish(PostFrameEvent{dt, frame});
     core::ShadowVTableManager::advance_frame();
 }
@@ -492,16 +560,25 @@ void RuntimeHost::notify_gl_ready() {
 }
 
 void RuntimeHost::handle_gl_ready() {
-    if (state_ != State::Running) return;
+    if (advancing_stop_.test_and_set()) return;
+    auto dispatcher = state_ == State::Running ? main_thread_ : nullptr;
+    if (dispatcher) dispatcher->bind_current_thread_as_main();
+    advancing_stop_.clear();
+    if (!dispatcher || !dispatcher->is_main_thread()) return;
+    if (stop_requested_) { shutdown(); return; }
     state_ = State::NotifyingGl;
     const auto t0 = std::chrono::steady_clock::now();
     try {
         auto platform = std::move(on_gl_ready_platform_cb_);
         if (platform) platform();
+        if (stop_requested_) { shutdown(); return; }
         if (state_ != State::NotifyingGl) return;
         if (loader_) loader_->on_gl_ready();
         modules_.notify_gl_ready(runtime_ctx_, [this] { shutdown(); });
+        if (stop_requested_) { shutdown(); return; }
+        if (state_ != State::NotifyingGl) return;
         if (auto* lua = lua_host()) lua->dispatch_gl_ready();
+        if (stop_requested_) { shutdown(); return; }
         if (state_ != State::NotifyingGl) return;
         state_ = State::GlReady;
         summary_.boot_timings.gl_ready_us = static_cast<uint64_t>(
@@ -545,6 +622,12 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
     hrc.published_capabilities = modules_.capability_snapshot();
     hrc.main_thread = main_thread_.get();
     hrc.script_engine = lua_host();
+    hrc.scripts_drained = [this] {
+        // A manager callback may reload another package. Check cross-thread
+        // VM use here and let each owner account for its own recursive calls.
+        std::unique_lock lock(lua_host()->vm_mutex(), std::try_to_lock);
+        return lock.owns_lock();
+    };
     hrc.wasm_host = wasm_->get();
     hrc.crash_guard = crash_guard_.get();
     hrc.logger = logger_raw_;
@@ -572,16 +655,25 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
 
 EscapeHatchResult RuntimeHost::execute_escape_hatch_action(EscapeHatchAction action,
                                                            std::string_view export_dest_path) {
-    std::lock_guard lock(platform_commands_mutex_);
-    if (!active_slot_guard_.active()) {
-        return execute_manager_recovery(action, export_dest_path, nullptr, nullptr, nullptr);
+    HotReloadManager* manager;
+    {
+        std::lock_guard lock(platform_commands_mutex_);
+        if (!active_slot_guard_.active() || stop_requested_) return {};
+        manager = hot_reload();
+        ++platform_calls_;
     }
-    return execute_manager_recovery(action, export_dest_path, crash_guard_.get(), hot_reload(), logger_raw_);
+    struct Release { std::atomic<size_t>& count; ~Release() { --count; } } release{platform_calls_};
+    return execute_manager_recovery(action, export_dest_path, crash_guard_.get(), manager, logger_raw_);
 }
 
 void RuntimeHost::notify_external_archive_dropped(std::string staged_path) {
-    std::lock_guard lock(platform_commands_mutex_);
-    if (active_slot_guard_.active() && manager_) manager_->archive_dropped(std::move(staged_path));
+    {
+        std::lock_guard lock(platform_commands_mutex_);
+        if (!active_slot_guard_.active() || !manager_ || stop_requested_) return;
+        ++platform_calls_;
+    }
+    struct Release { std::atomic<size_t>& count; ~Release() { --count; } } release{platform_calls_};
+    manager_->archive_dropped(std::move(staged_path));
 }
 
 } // namespace ark::runtime

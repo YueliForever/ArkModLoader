@@ -179,7 +179,8 @@ uint64_t NetService::submit(std::string_view owner,
             if (!track_owner(owner, error)) return {};
             const auto deadline = std::clamp(request.total_timeout_ms ? request.total_timeout_ms : 120000u,
                                              1000u, 600000u);
-            auto ticket = dispatcher->accept_request(owner, "net.http", std::chrono::milliseconds(deadline));
+            auto ticket = dispatcher->accept_request(owner, "net.http", std::chrono::milliseconds(deadline),
+                                                     request.cancel_flag);
             if (!ticket) {
                 error = "Network completion capacity reached";
                 return {};
@@ -194,7 +195,7 @@ uint64_t NetService::submit(std::string_view owner,
                 return {};
             }
             pending_.emplace(ticket.id(), Pending{mod_id, routed, ticket, subscription, std::move(on_complete),
-                                                   std::move(on_progress), std::nullopt, request.cancel_flag});
+                                                   std::move(on_progress), std::nullopt});
             return ticket;
         };
 
@@ -295,7 +296,6 @@ bool NetService::cancel_request(std::string_view owner, uint64_t id) {
     {
         std::lock_guard lock(mutex_);
         entry = pending_.extract(id);
-        if (entry) entry.mapped().cancel_flag->store(true, std::memory_order_release);
         std::erase_if(jobs_, [id](const Job& job) { return job.ticket.id() == id; });
     }
     // The legacy callback is silent on cancellation. Other subscribers
@@ -305,10 +305,7 @@ bool NetService::cancel_request(std::string_view owner, uint64_t id) {
 }
 
 void NetService::retire(PendingMap& retired) {
-    for (auto& [_, pending] : retired) {
-        pending.cancel_flag->store(true, std::memory_order_release);
-        pending.request.retire();
-    }
+    for (auto& [_, pending] : retired) pending.request.retire();
 }
 
 void NetService::detach_routes_locked(bool routed, PendingMap& retired) {
@@ -402,13 +399,7 @@ void NetService::unregister_mod(std::string_view owner) {
         }
         diagnostics_.erase(core::resource_key(owner));
     }
-    // Unloading a caller leaves the host responsible for submitted writes.
-    // Only interrupt a transport whose pre-commit cancellation actually won.
-    for (auto& [_, pending] : retired) {
-        pending.request.retire();
-        if (pending.request.phase() == RequestPhase::Cancelled)
-            pending.cancel_flag->store(true, std::memory_order_release);
-    }
+    retire(retired);
     if (notify_mode) {
         if (cb) cb(next_mode, std::nullopt);
         if (env_cb) env_cb(next_official, next_mode, next_url);
@@ -461,17 +452,13 @@ void NetService::deliver_response(const RequestReceipt& receipt) {
     }
     if (!entry) return;
     auto& pending = entry.mapped();
-    if (receipt.phase == RequestPhase::Cancelled) {
-        pending.cancel_flag->store(true, std::memory_order_release);
-        return;
-    }
+    if (receipt.phase == RequestPhase::Cancelled) return;
     if (!core::same_owner(pending.request.owner())) return;
     // Only the accepted transport proposal carries its diagnostic. A GL
     // deadline can replace a queued 200 with a timeout or unconfirmed write.
     if (pending.response && std::any_cast<NetDiagnostic>(&receipt.result)) {
         pending.on_complete(receipt.id, *pending.response);
     } else {
-        pending.cancel_flag->store(true, std::memory_order_release);
         pending.on_complete(receipt.id, NetResponse{0, {}, receipt.error});
     }
 }
@@ -576,6 +563,8 @@ void NetService::worker_loop() {
             job = std::move(jobs_.front());
             jobs_.pop_front();
         }
+        MainThreadDispatcher::Activity activity(main_thread_.load(std::memory_order_acquire));
+        if (!activity.accepting()) return;
         const auto start = std::chrono::steady_clock::now();
         NetResponse response;
         try {

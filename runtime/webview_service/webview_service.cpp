@@ -714,9 +714,6 @@ std::string WebViewService::build_bootstrap_js(uint64_t handle,
        << "  if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.arkNativeBridge){\n"
        << "    window.webkit.messageHandlers.arkNativeBridge.postMessage(s); return true;\n"
        << "  }\n"
-       << "  if(typeof window.__arkWebMockSend==='function'){\n"
-       << "    window.__arkWebMockSend(s); return true;\n"
-       << "  }\n"
        << "  return false;\n"
        << "}\n"
        << "function _applySafeArea(sa){\n"
@@ -989,7 +986,7 @@ bool WebViewService::close_internal(uint64_t handle,
     if (inst->callbacks.on_close && (!inst->token || inst->token->active())) {
         core::OwnerScope scope(inst->token);
         auto cb = std::move(inst->callbacks.on_close);
-        cb(handle, std::string(reason));
+        if (scope.entered()) cb(handle, std::string(reason));
     }
     return true;
 }
@@ -1575,7 +1572,7 @@ bool WebViewService::run_on_main(uint64_t handle, std::function<void()> fn, bool
             executor = view.token;
         }
         core::OwnerScope executing(std::move(executor));
-        fn();
+        if (executing.entered()) fn();
     };
     if (closing) return mt->post_completion(std::move(slot), std::move(run), owner) != 0;
     return mt->post(std::move(run), owner) != 0;

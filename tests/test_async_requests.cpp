@@ -5,6 +5,7 @@
 
 #include <barrier>
 #include <chrono>
+#include <future>
 #include <thread>
 #include <vector>
 
@@ -219,6 +220,92 @@ void test_request_limits_and_reentrant_retirement() {
     ARK_CHECK(replacement && main.drain() == 1 && replacement.receipt());
 }
 
+void test_dispatcher_shutdown_and_worker_drain() {
+    MainThreadDispatcher main(2);
+    main.bind_current_thread_as_main();
+    auto slot = main.reserve_completion();
+    auto preparing = main.accept_request({}, "read");
+    auto confirmed = main.accept_request({}, "submitted");
+    auto orphan = main.accept_request({}, "awaiting");
+    auto worker = main.accept_request({}, "running");
+    ARK_CHECK(slot && confirmed.commit() && orphan.commit() && orphan.await_confirmation() && worker.commit());
+    int calls = 0;
+    auto listener = [&](const RequestReceipt&) { ++calls; };
+    ARK_CHECK(preparing.subscribe(listener) && confirmed.subscribe(listener) && worker.subscribe(listener));
+    ARK_CHECK(main.post([&] {
+        main.stop_accepting();
+        ARK_EXPECT(!main.workers_drained() && !main.accepting());
+        ARK_EXPECT(!main.post([&] { ++calls; }));
+        ARK_EXPECT(!main.post_and_wait([&](std::string*) { ++calls; return true; }));
+        ARK_EXPECT(!main.reserve_completion() && !main.post_completion(std::move(slot), [&] { ++calls; }));
+        ARK_EXPECT(!main.accept_request({}, "reentered") && !main.begin_mod_generation("replacement"));
+        ARK_EXPECT(!worker.subscribe(listener) && !worker.progress([&] { ++calls; }));
+        main.stop_accepting();
+    }));
+    ARK_CHECK(main.post([&] { ++calls; }));
+    // The queue is saturated. Even a deferred confirmation is evidence.
+    ARK_CHECK(preparing.complete(RequestPhase::Succeeded) && confirmed.complete(RequestPhase::Failed, "rejected"));
+    ARK_CHECK(main.pending_count() == 4);
+    std::promise<void> started, finish;
+    bool settled = false;
+    std::thread transport([&] {
+        MainThreadDispatcher::Activity activity(&main);
+        started.set_value();
+        finish.get_future().wait();
+        settled = worker.complete(RequestPhase::Succeeded);
+    });
+    started.get_future().wait();
+    ARK_EXPECT(main.drain() == 1 && main.pending_count() == 0 && !main.workers_drained());
+    ARK_EXPECT(preparing.phase() == RequestPhase::Cancelled && !preparing.commit());
+    ARK_EXPECT(confirmed.phase() == RequestPhase::Failed && !confirmed.complete(RequestPhase::Succeeded));
+    ARK_EXPECT(orphan.phase() == RequestPhase::AwaitingConfirmation && orphan.cancel() == RequestCancel::TooLate);
+    ARK_EXPECT(worker.phase() == RequestPhase::Committed && worker.released() && calls == 0);
+    finish.set_value();
+    transport.join();
+    ARK_CHECK(main.workers_drained() && settled && worker.phase() == RequestPhase::Succeeded);
+    main.clear();
+    ARK_CHECK(orphan.phase() == RequestPhase::Unconfirmed && !orphan.finish(RequestPhase::Succeeded));
+    ARK_CHECK(!main.accept_request({}, "late") && main.drain() == 0 && calls == 0);
+    ARK_CHECK(confirmed.phase() == RequestPhase::Failed && worker.phase() == RequestPhase::Succeeded);
+
+    MainThreadDispatcher platform;
+    platform.bind_current_thread_as_main();
+    std::thread::id released_on;
+    auto capture = std::shared_ptr<void>(nullptr, [&](void*) { released_on = std::this_thread::get_id(); });
+    auto pending = platform.accept_request({}, "pending");
+    ARK_CHECK(pending.subscribe([guard = std::move(capture)](const auto&) {}));
+    std::thread external([&] { platform.stop_accepting(); });
+    external.join();
+    ARK_CHECK(!platform.accepting() && !pending.commit() && released_on == std::thread::id{});
+    platform.stop_accepting();
+    ARK_CHECK(released_on == std::this_thread::get_id() && pending.phase() == RequestPhase::Cancelled);
+}
+
+void test_request_shutdown_commit_race() {
+    // The transport can only be interrupted if shutdown wins before commit.
+    for (int i = 0; i < 64; ++i) {
+        MainThreadDispatcher main;
+        auto interrupt = std::make_shared<std::atomic<bool>>(false);
+        auto ticket = main.accept_request({}, "write", 10s, interrupt);
+        int calls = 0;
+        ARK_CHECK(ticket.subscribe([&](const auto&) { ++calls; }));
+        std::barrier start(2);
+        bool committed = false, submitted = false;
+        std::thread producer([&] {
+            start.arrive_and_wait();
+            committed = ticket.commit();
+            if (committed) submitted = ticket.complete(RequestPhase::Succeeded);
+        });
+        start.arrive_and_wait();
+        main.stop_accepting();
+        producer.join();
+        main.clear();
+        ARK_CHECK(committed == submitted && interrupt->load() == !committed);
+        ARK_CHECK(ticket.phase() == (committed ? RequestPhase::Succeeded : RequestPhase::Cancelled));
+        ARK_CHECK(ticket.released() && !ticket.finish(RequestPhase::Failed) && calls == 0);
+    }
+}
+
 void test_change_event_scope_and_deferral() {
     MainThreadDispatcher main;
     TypedEventBus events;
@@ -268,6 +355,8 @@ ARK_REGISTER_TEST(runtime_contracts, test_terminal_contenders_and_deadlines);
 ARK_REGISTER_TEST(runtime_contracts, test_request_retirement_and_host_completion);
 ARK_REGISTER_TEST(runtime_contracts, test_change_event_scope_and_deferral);
 ARK_REGISTER_TEST(runtime_contracts, test_request_limits_and_reentrant_retirement);
+ARK_REGISTER_TEST(runtime_contracts, test_dispatcher_shutdown_and_worker_drain);
+ARK_REGISTER_TEST(runtime_contracts, test_request_shutdown_commit_race);
 
 } // namespace
 } // namespace ark::tests

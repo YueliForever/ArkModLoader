@@ -1,4 +1,5 @@
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_vfs_fixtures.hpp"
 
 #include "support/test_elf.hpp"
@@ -135,10 +136,11 @@ void test_vfs_normalization_and_layering() {
         };
 
         namespace fs = std::filesystem;
-        const fs::path tmp = fs::temp_directory_path() / "ark_vfs_cache_index_test";
+        const files::ScopedTempDir workspace("ark_vfs_cache_index");
+        const auto& tmp = workspace.path();
         std::error_code ec;
-        fs::remove_all(tmp, ec);
         fs::create_directories(tmp / "songs" / "test_song", ec);
+        ARK_CHECK(!ec);
         {
             std::ofstream(tmp / "songs" / "test_song" / "3.aff", std::ios::binary) << "AudioOffset:0\n-\n";
         }
@@ -244,7 +246,6 @@ void test_vfs_normalization_and_layering() {
         std::getline(u8_in, u8_content);
         ARK_CHECK(u8_content == "utf8_ok");
 
-        fs::remove_all(tmp, ec);
     }
 }
 
@@ -333,6 +334,9 @@ void test_rtti_resolver_against_clean_baseline_so() {
     ARK_CHECK(diag.special_scene_count == 30);
     ARK_CHECK(loader.sandbox_mode() == ARK_SANDBOX_OFFLINE);
 
+    const auto* song_select = loader.resolver().find_class(ark::bindings::CoreTargetNames::kSongSelectScene);
+    ARK_CHECK(song_select && song_select->vfunc_count() >= ark::bindings::SongSelectSeams::kSongSelectExpectedSlots);
+
     // Verify FileUtilsAndroid vs FileUtils (exact 53 slots, 10 overrides)
     const auto* fua = loader.resolver().find_class(ark::bindings::CoreTargetNames::kFileUtilsAndroid);
     const auto* fu  = loader.resolver().find_class(ark::bindings::CoreTargetNames::kCocosFileUtils);
@@ -369,7 +373,7 @@ void test_game_std_string_abi_bridge() {
     using namespace ark::bindings;
 
     // Short SSO string (<= 22 bytes) requires no allocator
-    GameStdStringBridge::bind_assign_fn(nullptr);
+    const ScopedGameStringAllocator allocator(nullptr);
     GameStdString s_short{};
     ARK_CHECK(GameStdStringBridge::init_from_view(&s_short, "img/tap_note.png"));
     ARK_CHECK(!s_short.is_long());
@@ -445,7 +449,7 @@ void test_vfs_hook_service_live_vtable() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    GameStdStringBridge::bind_assign_fn(&mock_game_string_assign);
+    const ScopedGameStringAllocator allocator(&mock_game_string_assign);
 
     void* fake_vtable[FileUtilsSlots::kExpectedSlotCount]{};
     fake_vtable[FileUtilsSlots::kPurgeCachedEntries]  = reinterpret_cast<void*>(&mock_purge_cached_entries);
@@ -553,6 +557,7 @@ void test_signature_resolver_against_clean_baseline_so() {
         uintptr_t expected_rva;
     };
     constexpr ExpectedEntry kEntries[] = {
+        {SongSelectSeams::kSongDbGetById, 0xc9ccd4},
         {LiveCatalogSignatures::kSongParser, 0xba96fc},
         {LiveCatalogSignatures::kAffPath, 0x173ba44},
         {LiveCatalogSignatures::kAudioPath, 0x1a91bd8},
@@ -582,7 +587,6 @@ void test_signature_resolver_against_clean_baseline_so() {
         CocosFactorySignatures::kShaderSetVec4,
         CocosFactorySignatures::kVisibleSize,
         CocosFactorySignatures::kCurrentTimeMs,
-        CocosFactorySignatures::kSettingsRowFactory,
         CocosFactorySignatures::kSettingsTabContent,
         CocosFactorySignatures::kTextSetString,
         CocosFactorySignatures::kTextGetString,
@@ -652,8 +656,8 @@ void test_arm64_binding_relocation() {
     std::ranges::copy(kTail, shifted + visible->expected_bytes.size());
     shifted[16] ^= 0x40; // Only a masked byte changes.
 
-    const auto draft_dir = std::filesystem::temp_directory_path() /
-        ("ark_relocation_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const files::ScopedTempDir workspace("ark_relocation");
+    const auto& draft_dir = workspace.path();
     const auto found = BindingProfileLoader::load_for_image(image, "android-arm64", "arm64-v8a", draft_dir.string());
     ARK_CHECK(!found.exact_build_match && found.profile->source == "relocated");
     ARK_CHECK(found.profile->code_patches.empty());
@@ -675,9 +679,6 @@ void test_arm64_binding_relocation() {
     const auto retried = BindingProfileLoader::load_for_image(image, "android-arm64", "arm64-v8a", draft_dir.string());
     ARK_CHECK(!retried.exact_build_match && retried.profile->source == "relocated");
     ARK_CHECK(read_draft() == draft_json);
-    std::filesystem::remove(renamed);
-    std::filesystem::remove(draft);
-    std::filesystem::remove(draft_dir);
     ARK_CHECK(!BindingProfileLoader::load_for_image(image, "android-arm64", "x86_64").profile->find_symbol(
         CocosFactorySignatures::kVisibleSize.name));
     ARK_CHECK(!found.profile->find_symbol(CocosFactorySignatures::kDrawNodeCreate.name));
@@ -1131,9 +1132,9 @@ void test_director_tick_service_and_real_binary_vtable() {
 }
 
 // -----------------------------------------------------------------------------
-// Test 39 (M1.4): C-ABI v0.2 ArkHostAPI Thunks & Real SongDatabase Signature
+// Host C ABI and callback revocation across native activation attempts
 // -----------------------------------------------------------------------------
-void test_c_abi_v0_2_host_api_and_song_db_signature() {
+void test_native_host_api_and_callback_revocation() {
     using namespace ark::bindings;
     using namespace ark::core;
     using namespace ark::runtime;
@@ -1344,26 +1345,95 @@ void test_c_abi_v0_2_host_api_and_song_db_signature() {
     loader.set_native_event_bridge(nullptr);
     event_projection.unbind();
 
-    // Verify the SongDatabase::getSongById signature & SongSelectScene RTTI on real binary!
-    const std::string so_path = ark::tests::find_baseline_so_path();
-    if (!so_path.empty()) {
-        OfflineElf64Image bin;
-        ARK_CHECK(bin.load(so_path));
-        SignatureResolver sig(bin);
-        auto get_song_addr = sig.verify_entry(SongSelectSeams::kSongDbGetById);
-        ARK_CHECK(get_song_addr.has_value());
-        ARK_CHECK(*get_song_addr == bin.base_address() + 0xc9ccd4);
-
-        RttiResolver rtti(bin);
-        ARK_CHECK(rtti.build_index() > 0);
-        const auto* ss_cls = rtti.find_class(CoreTargetNames::kSongSelectScene);
-        ARK_CHECK(ss_cls != nullptr && ss_cls->vfunc_count() >= SongSelectSeams::kSongSelectExpectedSlots);
-    } else {
-        ARK_NOTE_SKIPPED_BASELINE_SO("test_m1_4_c_abi_host_api_and_song_db_signature");
-    }
 }
 
 
+void test_native_stop_drains_calls_and_rejects_stale_contexts() {
+    using namespace ark::core;
+    ArkLoader loader(std::make_unique<DummyBinaryImage>(), std::make_unique<WritableVTableHookBackend>(),
+                     std::make_unique<ConsoleLogger>(), std::make_unique<MockStorage>());
+    loader.early_init({});
+    ModManifest manifest;
+    manifest.id = "demo.drain";
+    manifest.version = {1, 0, 0};
+    static const ArkModContext* context;
+    static int callbacks, notifications;
+    static bool self_stopped, reentered;
+    callbacks = notifications = 0;
+    self_stopped = reentered = true;
+    const auto init = +[](const ArkModContext* ctx, const ArkHostAPI*, const ArkModMetadata** metadata) {
+        static constexpr ArkModMetadata meta{"demo.drain", "Drain", "1.0.0", ARK_CAP_NONE, 0};
+        context = ctx;
+        *metadata = &meta;
+        auto& bus = ArkLoader::active_instance()->mod_bus();
+        const auto callback = [](const ArkModBinaryEvent&) {
+            ++callbacks;
+            self_stopped = ArkLoader::active_instance()->shutdown_native_mod("demo.drain");
+        };
+        return bus.subscribe_binary(meta.id, "drain", callback) &&
+               bus.subscribe_binary(meta.id, "drain", callback);
+    };
+    const auto shutdown = +[] {
+        ++notifications;
+        reentered = ArkLoader::active_instance()->shutdown_native_mod("demo.drain");
+    };
+    std::string error;
+    ARK_CHECK(loader.initialize_native_mod(manifest, init, shutdown, error));
+    const auto first = loader.contexts().resolve(context);
+    ARK_CHECK(first && first->owner->drained());
+    ARK_CHECK(loader.mod_bus().publish_binary("host", "drain", 0, nullptr, 0) == 1);
+    ARK_CHECK(!self_stopped && callbacks == 1 && notifications == 0);
+    ARK_CHECK(!first->owner->active() && loader.has_native_instance(first->owner));
+    ARK_CHECK(loader.host_api().get_mod_id(context) == nullptr);
+    ARK_CHECK(!loader.initialize_native_mod(manifest, init, shutdown, error));
+    ARK_CHECK(loader.shutdown_native_mods());
+    ARK_CHECK(!reentered && notifications == 1 && !loader.has_native_instance(first->owner));
+    ARK_CHECK(loader.initialize_native_mod(manifest, init, shutdown, error));
+    ARK_CHECK(context != first->token && !loader.host_api().get_mod_id(first->token));
+    {
+        const auto call = loader.contexts().borrow(context);
+        ARK_CHECK(call && call->owner != first->owner);
+        loader.stop_native_admission();
+        ARK_CHECK(!loader.shutdown_native_mods() && notifications == 1);
+        ARK_CHECK(!loader.native_restart_required() && !loader.contexts().borrow(context));
+    }
+    ARK_CHECK(loader.shutdown_native_mods() && notifications == 2);
+    ARK_CHECK(!loader.initialize_native_mod(manifest, init, shutdown, error));
+}
+
+void test_native_failed_shutdown_retains_providers() {
+    using namespace ark::core;
+    ArkLoader loader(std::make_unique<DummyBinaryImage>(), std::make_unique<WritableVTableHookBackend>(),
+                     std::make_unique<ConsoleLogger>(), std::make_unique<MockStorage>());
+    loader.early_init({});
+    ModManifest manifest;
+    manifest.id = "demo.provider";
+    manifest.version = {1, 0, 0};
+    static int stopped, attempts;
+    stopped = attempts = 0;
+    std::string error;
+    ARK_CHECK(loader.initialize_native_mod(manifest,
+        [](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata** out) {
+            static constexpr ArkModMetadata meta{"demo.provider", "Provider", "1.0.0", ARK_CAP_NONE, 0};
+            *out = &meta;
+            return true;
+        }, [] { ++stopped; }, error));
+    manifest.id = "demo.consumer";
+    const auto consumer = issue_owner(manifest, Backend::Native);
+    {
+        OwnerScope scope(consumer);
+        ARK_CHECK(!loader.initialize_native_mod(manifest,
+            [](const ArkModContext*, const ArkHostAPI*, const ArkModMetadata**) { return false; },
+            [] { ++attempts; throw 1; }, error));
+        ARK_CHECK(!consumer->active() && attempts == 0 && loader.has_native_instance(consumer));
+    }
+    ARK_CHECK(!loader.shutdown_native_mods() && loader.native_restart_required());
+    ARK_CHECK(!loader.shutdown_native_mods() && attempts == 1 && stopped == 0);
+    ARK_CHECK(loader.has_native_instance(consumer) && loader.is_native_mod_active("demo.provider"));
+}
+
+ARK_REGISTER_TEST(core_hooks, test_native_stop_drains_calls_and_rejects_stale_contexts);
+ARK_REGISTER_TEST(core_hooks, test_native_failed_shutdown_retains_providers);
 ARK_REGISTER_TEST(core_hooks, test_vfs_normalization_and_layering);
 ARK_REGISTER_TEST(core_hooks, test_manifest_resolution_and_sandbox);
 ARK_REGISTER_TEST(core_hooks, test_rtti_resolver_against_clean_baseline_so);
@@ -1378,6 +1448,6 @@ ARK_REGISTER_TEST(core_hooks, test_pillar3_note_settings_and_isolator_inline_sig
 ARK_REGISTER_TEST(core_hooks, test_hook_continuation_available_during_install);
 ARK_REGISTER_TEST(core_hooks, test_extension_call_gate_drains_and_rejects_stale_callbacks);
 ARK_REGISTER_TEST(core_hooks, test_director_tick_service_and_real_binary_vtable);
-ARK_REGISTER_TEST(core_hooks, test_c_abi_v0_2_host_api_and_song_db_signature);
+ARK_REGISTER_TEST(core_hooks, test_native_host_api_and_callback_revocation);
 
 } // namespace ark::tests

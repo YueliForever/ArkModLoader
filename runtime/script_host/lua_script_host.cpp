@@ -45,15 +45,23 @@ LuaScriptHost::LuaScriptHost(ScriptHostConfig config)
 
 LuaScriptHost::~LuaScriptHost() {
     std::lock_guard lock(vm_mutex());
-    revoke_projections();
     error_cb_ = {};
     revoke_all_locked();
+    revoke_projections();
     sandbox_.reset_for_vm_close_locked();
     native_bridge_.clear_callbacks_on_vm_reset_locked();
     events_.clear_all_locked();
     debug_.reset_runtime_state_locked();
     user_vms_.clear();
     system_vm_->close_vm_locked();
+}
+
+bool LuaScriptHost::calls_drained() const {
+    // A recursive try_lock also succeeds from inside the current Lua call.
+    std::unique_lock lock(vm_mutex(), std::try_to_lock);
+    return lock.owns_lock() && !selected_vm_ &&
+           std::all_of(activations_.begin(), activations_.end(),
+                       [](const auto& entry) { return entry.second.owner->drained(); });
 }
 
 bool LuaScriptHost::init_vm_locked(LuaVmCore& core) {
@@ -156,15 +164,24 @@ LuaScriptHost::ScopedVm::ScopedVm(LuaScriptHost& host, const std::shared_ptr<Lua
 LuaScriptHost::ScopedVm::ScopedVm(LuaScriptHost& host, std::shared_ptr<LuaVmCore> vm)
     : host_(host), previous_(host.selected_vm_), current_(std::move(vm)),
       scope_(current_ && current_->token() ? current_->token()->owner : core::current_owner()) {
-    if (!current_ || !current_->token() || !current_->token()->owner || !current_->token()->owner->active()) {
+    if (!current_ || !current_->token() || !current_->token()->owner || !scope_.entered()) {
         current_.reset();
         return;
     }
     host_.selected_vm_ = current_.get();
+    ++current_->token()->selections;
     if (auto* L = current_->state()) current_->token()->drain_locked(L);
 }
 
 LuaScriptHost::ScopedVm::~ScopedVm() {
+    if (!current_) return;
+    auto& token = *current_->token();
+    if (--token.selections == 0 && token.remove_on_return) {
+        // The host may already have bound a replacement to this name.
+        // Release only the registry still pinned by this invocation.
+        token.owner->revoke();
+        host_.native_bridge_.prune_callbacks_for_caller_locked(current_->state(), current_->token());
+    }
     host_.selected_vm_ = previous_;
 }
 
@@ -578,14 +595,21 @@ void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
     if (found == activations_.end()) return;
     const auto owner = found->second.owner;
     if (core::current_owner() && core::current_owner() != owner) return;
-    core::OwnerScope scope(owner);
-    activations_.erase(found);
-    owner->revoke();
     const auto vm = find_vm_locked(key, false);
+    // A standalone embedding host can replace a script from inside a
+    // dispatch. Detach the name now. ScopedVm pins the original stack.
+    owner->invalidate();
+    activations_.erase(found);
+    const bool deferred = vm && vm->token() && vm->token()->selections;
+    if (deferred) {
+        vm->token()->remove_on_return = true;
+        owner->disconnect();
+    } else if (owner->resource_count()) {
+        owner->revoke();
+    }
     lua_State* L = vm ? vm->state() : nullptr;
-    if (L) vm->erase_mod_metrics_locked(key);
     sandbox_.remove_mod_locked(L, key);
-    if (vm) native_bridge_.prune_callbacks_for_caller_locked(L, vm->token());
+    if (vm && !deferred) native_bridge_.prune_callbacks_for_caller_locked(L, vm->token());
     sandbox_.forget_vm_locked(L);
     if (key == kManagerId) {
         system_vm_ = std::make_shared<LuaVmCore>(kSystemMemory);
@@ -596,9 +620,9 @@ void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
 }
 
 bool LuaScriptHost::track_custom_scene(std::string_view mod_id) {
-    return ownership_.track(mod_id, [this](std::string_view id) {
+    return ownership_.track(mod_id, [this, weak = std::weak_ptr(find_vm_locked(mod_id, false))](std::string_view) {
         std::lock_guard lock(vm_mutex());
-        const auto vm = find_vm_locked(id, false);
+        const auto vm = weak.lock();
         if (vm && vm->token()->owner == core::current_owner()) {
             scenes_.prune_owner(this, vm->state());
         }
@@ -676,6 +700,7 @@ bool LuaScriptHost::execute_script(std::string_view mod_id,
                                    std::string_view script_source,
                                    std::string* out_error) {
     std::lock_guard lock(vm_mutex());
+    const bool host_call = !core::current_owner();
     ScopedVm selected(*this, mod_id, true);
     lua_State* L = selected.state();
     if (!L) {
@@ -717,6 +742,12 @@ bool LuaScriptHost::execute_script(std::string_view mod_id,
         return false;
     }
 
+    // A completed synchronous host call may itself have replaced the
+    // script. Activations still require the exact grant used at entry.
+    if (!vm_token()->owner->active() && !(host_call && vm_token()->remove_on_return)) {
+        if (out_error) *out_error = "Lua activation stopped during execution";
+        return false;
+    }
     return true;
 }
 
@@ -749,13 +780,13 @@ void LuaScriptHost::subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::st
     std::lock_guard lock(vm_mutex());
     if (!vm_token() || !vm_token()->owner || !core::same_owner(vm_token()->owner) ||
         static_cast<size_t>(slot) >= idl::kLuaEventSlotCount ||
-        !ownership_.track(owner_mod_id, [this](std::string_view id) {
+        !ownership_.track(owner_mod_id, [this, weak = std::weak_ptr(find_vm_locked(owner_mod_id, false))](std::string_view) {
             std::lock_guard cleanup_lock(vm_mutex());
-            const auto vm = find_vm_locked(id, false);
+            const auto vm = weak.lock();
             if (vm && vm->token()->owner == core::current_owner()) {
                 events_.prune_vm_locked(vm->state(), vm->token());
             }
-        }, 1000)) {
+        }, 950)) {
         if (vm_state()) luaL_unref(vm_state(), LUA_REGISTRYINDEX, ref);
         return;
     }
@@ -861,7 +892,7 @@ void LuaScriptHost::dispatch_frame(float dt) {
                     lua_rawgeti(state, LUA_REGISTRYINDEX, target->on_update_ref);
                     push_custom_scene_proxy(state, target->type_id, root);
                     lua_pushnumber(state, static_cast<lua_Number>(dt));
-                    lua_call(state, 2, 0);
+                    if (target->vm->owner->active()) lua_call(state, 2, 0);
                 }, &emsg)) {
                 exec.mark_error();
                 log(ARK_LOG_ERROR, "custom scene on_update error (" + target->type_id + "): " + emsg);
@@ -873,7 +904,7 @@ void LuaScriptHost::dispatch_frame(float dt) {
         for (const auto& [owner, emsg] : errors) {
             if (!owner->active()) continue;
             core::OwnerScope scope(owner);
-            err_cb(owner->mod_id, emsg, false);
+            if (scope.entered()) err_cb(owner->mod_id, emsg, false);
         }
     }
 }

@@ -769,8 +769,9 @@ void GameplayCAbiBridge::dispatch_note_judged(const ArkNoteJudgedInfo& info) {
         snap = note_subs_;
     }
     for (const auto& s : snap) {
-        if (!s.cb || !s.subscribed->load(std::memory_order_acquire) || (s.owner && !s.owner->active())) continue;
+        if (!s.cb || !s.subscribed->load(std::memory_order_acquire)) continue;
         core::OwnerScope scope(s.owner);
+        if (!scope.entered()) continue;
         s.cb(&info, s.user_data);
     }
 }

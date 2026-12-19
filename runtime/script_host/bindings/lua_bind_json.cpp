@@ -476,9 +476,11 @@ int lua_dispatch_register(lua_State* L) {
                 luaL_checkstack(state, kJsonDecodeStackSlots, "dispatch payload nesting");
                 lua_rawgeti(state, LUA_REGISTRYINDEX, guard->ref);
                 push_json(state, payload);
+                if (!core::current_owner()->active()) return;
                 lua_call(state, 1, 1);
-                encoded = encode_json(state, -1, response);
+                if (core::current_owner()->active()) encoded = encode_json(state, -1, response);
             });
+            if (!core::current_owner()->active()) return ARK_DISPATCH_NOT_FOUND;
             if (!called || !encoded) exec.mark_error();
             return called && encoded ? ARK_DISPATCH_OK : ARK_DISPATCH_HANDLER_ERROR;
         });

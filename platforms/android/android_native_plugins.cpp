@@ -94,11 +94,8 @@ bool open_first_party_extension(const core::ModManifest& manifest,
     return true;
 }
 
-AndroidNativePlugins::~AndroidNativePlugins() {
-    loader_.shutdown_native_mods();
-    // The process owns these mappings after init, even if a render snapshot
-    // still holds a callback during teardown.
-}
+// RuntimeHost owns shutdown. User libraries stay mapped for the process lifetime.
+AndroidNativePlugins::~AndroidNativePlugins() = default;
 
 bool AndroidNativePlugins::load(const core::ModManifest& manifest, std::string& error) {
     const std::string raw_entry = manifest.effective_native_entry();

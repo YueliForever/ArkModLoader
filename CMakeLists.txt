@@ -650,20 +650,22 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
         foreach(src IN LISTS ARGN)
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${src}")
             file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/${src}" _reg_lines
-                 REGEX "ARK_REGISTER_TEST\\([A-Za-z0-9_]+,[ ]*[A-Za-z0-9_]+\\)")
+                 REGEX "^[ \t]*ARK_REGISTER_TEST\\(")
             foreach(_line IN LISTS _reg_lines)
-                if (_line MATCHES "ARK_REGISTER_TEST\\(([A-Za-z0-9_]+),[ ]*([A-Za-z0-9_]+)\\)")
+                if (_line MATCHES "ARK_REGISTER_TEST\\(([A-Za-z0-9_]+),[ \t]*([A-Za-z0-9_]+)\\)")
                     set(_case_suite "${CMAKE_MATCH_1}")
                     set(_case_name "${CMAKE_MATCH_2}")
                     add_test(
                         NAME "${_case_suite}.${_case_name}"
-                        COMMAND $<TARGET_FILE:${target}> "--test-case=${_case_name}"
+                        COMMAND $<TARGET_FILE:${target}> "--test-case=${_case_suite}.${_case_name}"
                         WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                     )
                     set_tests_properties("${_case_suite}.${_case_name}" PROPERTIES
                         LABELS "${_case_suite}"
                         SKIP_RETURN_CODE 77
                     )
+                else()
+                    message(FATAL_ERROR "Invalid test registration in ${src}: ${_line}")
                 endif()
             endforeach()
         endforeach()
@@ -677,6 +679,7 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS)
     )
     ark_add_test_suite(ark_test_webview
         tests/test_webview.cpp
+        tests/test_http_store.cpp
     )
 endif()
 
@@ -723,7 +726,19 @@ if (ARK_BUILD_TESTS AND NOT ANDROID AND NOT IOS AND ARK_EXT_PRESENTATION AND ARK
     )
     ark_add_test_suite(ark_test_sdk_audit
         tests/test_sdk_audit.cpp
-        tests/test_runtime_contracts.cpp
+        tests/test_module_registration.cpp
+        tests/test_service_contracts.cpp
+        tests/test_main_thread_dispatch.cpp
+        tests/test_network_policy.cpp
+        tests/test_loader_bindings.cpp
+        tests/test_runtime_events.cpp
+        tests/test_boot_observability.cpp
+        tests/test_scoped_resources.cpp
+        tests/test_extension_boot.cpp
+        tests/test_hybrid_dependencies.cpp
+        tests/test_lua_projection_ports.cpp
+        tests/test_capability_publication.cpp
+        tests/test_instance_lifecycle.cpp
         tests/test_async_requests.cpp
         tests/test_hook_contracts.cpp
         tests/test_sdk_contracts.cpp

@@ -251,8 +251,8 @@ EventDelivery ModBus::publish_v2(std::string_view sender, std::string_view topic
             if (std::none_of(subscriptions_.begin(), subscriptions_.end(),
                             [&](const Subscription& current) { return current.handle == sub.handle; })) continue;
         }
-        if (sub.activation && !sub.activation->active()) continue;
         OwnerScope scope(sub.activation);
+        if (!scope.entered()) continue;
         CrashBreadcrumb::Scope bc(sub.owner, "modbus.event");
         if (!delivery.add(sub.callback(topic, sender, json))) break;
     }
@@ -335,10 +335,13 @@ ArkDispatchStatus ModBus::call_dispatch(std::string_view channel, uint32_t signa
         ~RestoreIdentity() { dispatch_identity = std::move(previous); }
     } restore{std::exchange(dispatch_identity, DispatchIdentity{current_owner(), target->activation})};
     OwnerScope scope(target->activation);
+    if (!scope.entered()) return ARK_DISPATCH_NOT_FOUND;
     CrashBreadcrumb::Scope bc(target->owner, "modbus.dispatch");
     std::string result;
     const auto status = target->handler(payload, result);
     if (status != ARK_DISPATCH_OK) return status;
+    // A synchronous reply belongs to the stack that made the call. It
+    // cannot be routed by name to the caller's next activation.
     if (result.size() > kMaxPayload) return ARK_DISPATCH_HANDLER_ERROR;
     response = std::move(result);
     return ARK_DISPATCH_OK;
@@ -383,7 +386,8 @@ bool ModBus::unsubscribe_binary(uint64_t handle, std::string_view requester_mod_
         return true;
     });
     const bool erased = (binary_subscriptions_.size() != before);
-    if (erased && !removed_mod.empty() && !current_thread_in_binary_mod(removed_mod)) {
+    if (erased && !removed_mod.empty() && (!current_owner() || current_owner()->active()) &&
+        !current_thread_in_binary_mod(removed_mod)) {
         dispatch_cv_.wait(lock, [&]() {
             auto it = in_flight_binary_dispatches_.find(removed_mod);
             return it == in_flight_binary_dispatches_.end() || it->second == 0u;
@@ -440,6 +444,7 @@ size_t ModBus::publish_binary(std::string_view sender_mod_id,
     size_t delivered = 0;
     for (const auto& m : matched) {
         OwnerScope scope(m.activation);
+        if (!scope.entered()) continue;
         const auto key = resource_key(m.subscriber_mod_id);
         {
             std::lock_guard lock(mutex_);
@@ -512,7 +517,9 @@ size_t ModBus::unregister_mod(std::string_view mod_id) {
     removed += (before_bin - binary_subscriptions_.size());
 
     const auto mod_key = resource_key(mod_id);
-    if (!current_thread_in_binary_mod(mod_key)) {
+    // Managed retirement polls the owner count. Only a live explicit
+    // unsubscribe or an unmanaged caller needs the synchronous barrier.
+    if ((!current_owner() || current_owner()->active()) && !current_thread_in_binary_mod(mod_key)) {
         dispatch_cv_.wait(lock, [&]() {
             auto it = in_flight_binary_dispatches_.find(mod_key);
             return it == in_flight_binary_dispatches_.end() || it->second == 0u;

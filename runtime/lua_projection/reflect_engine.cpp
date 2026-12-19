@@ -780,7 +780,7 @@ int lua_reflect_hook_vmethod(lua_State* L) {
         }
         if (!err_msg.empty() && token->active()) {
             core::OwnerScope scope(token);
-            if (auto cb = host->error_callback()) cb(owner, err_msg, false);
+            if (auto cb = host->error_callback(); scope.entered() && cb) cb(owner, err_msg, false);
         }
         return decision;
     };

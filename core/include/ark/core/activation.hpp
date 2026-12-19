@@ -35,12 +35,14 @@ class NativeLuaScope final {
 public:
     explicit NativeLuaScope(OwnerToken executor) noexcept;
     ~NativeLuaScope();
+    [[nodiscard]] bool entered() const noexcept { return entered_; }
     NativeLuaScope(const NativeLuaScope&) = delete;
     NativeLuaScope& operator=(const NativeLuaScope&) = delete;
 private:
     friend const OwnerToken& native_lua_executor() noexcept;
     NativeLuaScope* previous_;
     OwnerToken executor_;
+    bool entered_;
 };
 
 const OwnerToken& native_lua_executor() noexcept;
@@ -50,11 +52,13 @@ class OwnerScope final {
 public:
     explicit OwnerScope(OwnerToken owner) noexcept;
     ~OwnerScope();
+    [[nodiscard]] bool entered() const noexcept { return entered_; }
     OwnerScope(const OwnerScope&) = delete;
     OwnerScope& operator=(const OwnerScope&) = delete;
 private:
     OwnerToken previous_;
     NativeLuaScope* previous_native_;
+    bool entered_;
 };
 
 class ActivationOwner final : public std::enable_shared_from_this<ActivationOwner> {
@@ -73,8 +77,8 @@ public:
     const bool experimental_apis;
 
     bool active() const noexcept {
-        return live_.load(std::memory_order_acquire) &&
-               (!package_ || package_->live_.load(std::memory_order_acquire));
+        return !(calls_.load(std::memory_order_acquire) & closed) &&
+               (!package_ || package_->active());
     }
     bool permits(uint32_t mask) const noexcept {
         return active() && (capabilities.load(std::memory_order_acquire) & mask) == mask;
@@ -86,6 +90,9 @@ public:
     size_t resource_count() const;
     size_t resource_count(ResourceThread thread) const;
     void invalidate() noexcept;
+    // Admission and the outstanding count share one atomic modification order.
+    bool drained() const noexcept { return (calls_.load(std::memory_order_acquire) & ~closed) == 0; }
+    void disconnect() noexcept;
     void revoke() noexcept;
     size_t cleanup_failures() const noexcept { return failures_.load(); }
 
@@ -102,9 +109,17 @@ private:
         ResourceThread thread;
         std::function<void()> cleanup;
     };
-    std::atomic<bool> live_{true};
+    friend class NativeContextLease;
+    friend class OwnerScope;
+    friend class NativeLuaScope;
+    bool enter() noexcept;
+    void leave() noexcept { calls_.fetch_sub(1, std::memory_order_release); }
+    void cleanup(bool sources_only) noexcept;
+    static constexpr uint32_t closed = 1u << 31;
+    std::atomic<uint32_t> calls_{0};
     std::atomic<size_t> failures_{0};
     mutable std::mutex mutex_;
+    bool cleaning_ = false;
     std::vector<Registration> registrations_;
 };
 

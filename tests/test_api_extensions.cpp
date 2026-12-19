@@ -1,10 +1,12 @@
 #include "support/test_assert.hpp"
+#include "support/test_files.hpp"
 #include "support/test_audio_fixtures.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_lua_host.hpp"
 #include "support/test_nodes.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -48,15 +50,6 @@ namespace ark::tests {
 namespace {
 
 namespace fs = std::filesystem;
-
-fs::path make_temp_dir(const char* tag) {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path dir = fs::temp_directory_path() / (std::string("ark_api_ext_") + tag + "_" + std::to_string(stamp));
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
-    return dir;
-}
 
 void write_text_file(const fs::path& p, std::string_view content) {
     std::error_code ec;
@@ -125,7 +118,8 @@ void test_vfs_rewrite_rules_protection_and_list_assets() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("vfs");
+    const files::ScopedTempDir temp_root("vfs");
+    const auto& tmp = temp_root.path();
     const fs::path custom_bg = tmp / "my_bg.jpg";
     const fs::path custom_track = tmp / "my_track.png";
     const fs::path mounted_dir = tmp / "dir_bg";
@@ -233,9 +227,6 @@ void test_vfs_rewrite_rules_protection_and_list_assets() {
         "assert(ark.vfs.remove_rewrite_rule(id) == true)\n"
         "assert(ark.vfs.clear_rewrite_scope('bg') == 0)\n";
     ARK_CHECK(lua.execute_script("demo.vfs", 10, script, &lua_err));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -362,7 +353,8 @@ void test_live_catalog_multi_diff_and_pack_lifecycle() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("live_cat");
+    const files::ScopedTempDir temp_root("live_cat");
+    const auto& tmp = temp_root.path();
     const fs::path song_dir = tmp / "custom_multi";
     const fs::path pack_cover = tmp / "pack_cover.png";
     write_text_file(song_dir / "0.aff", "AudioOffset:0\n-\ntiming(0,120.00,4.00);\n");
@@ -520,9 +512,6 @@ void test_live_catalog_multi_diff_and_pack_lifecycle() {
         assert(not ark.catalog.read_record_json("pack", "custom_pack_b"))
     )", &err));
     ARK_CHECK(live.hot_unregister_pack("mod.mgr", "custom_pack_a", false, &err));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -531,7 +520,8 @@ void test_live_catalog_multi_diff_and_pack_lifecycle() {
 void test_platform_image_processing_toast_and_key_guard() {
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("platform");
+    const files::ScopedTempDir temp_root("platform");
+    const auto& tmp = temp_root.path();
     MainThreadDispatcher dispatcher(1);
     PlatformBridgeService bridge((tmp / "store").generic_string(), (tmp / "stage").generic_string(), nullptr, &dispatcher);
 
@@ -631,9 +621,6 @@ void test_platform_image_processing_toast_and_key_guard() {
     ARK_CHECK(std::async(std::launch::async, window_key).get());
     claimable = false;
     ARK_CHECK(dispatcher.drain() == 1 && !consumed && key_cb_calls == 2);
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -839,7 +826,8 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
     g_dsps.clear();
 
     // Async WAV waveform extraction + LRU cache hit
-    const fs::path tmp = make_temp_dir("audio");
+    const files::ScopedTempDir temp_root("audio");
+    const auto& tmp = temp_root.path();
     const fs::path wav_path = tmp / "tone.wav";
     write_test_wav_16bit(wav_path, 44100u, 2u, 44100u); // 1 second stereo 16-bit PCM
 
@@ -920,9 +908,6 @@ void test_audio_dual_pitch_dsp_waveform_and_bgm_override() {
     ARK_CHECK(audio.register_bgm_source_override("mod.prac", "testify", 3, 0.5f, {}));
     ARK_CHECK(audio.find_bgm_source_override("testify", 3, 0.5f) ==
               std::optional<std::string>("/cache/testify_base_050.ogg"));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 // -----------------------------------------------------------------------------
@@ -961,7 +946,8 @@ void test_gameplay_timing_policy_segment_lead_and_autoplay_window() {
 
 void test_platform_terminal_delivery_and_shutdown() {
     using namespace ark::runtime;
-    const auto tmp = make_temp_dir("platform_shutdown");
+    const files::ScopedTempDir temp_root("platform_shutdown");
+    const auto& tmp = temp_root.path();
     MainThreadDispatcher dispatcher(1);
     int calls = 0;
     {
@@ -992,13 +978,13 @@ void test_platform_terminal_delivery_and_shutdown() {
     }
     dispatcher.drain();
     ARK_CHECK(calls == 1);
-    fs::remove_all(tmp);
 }
 
 void test_platform_late_results_after_rebind() {
     using namespace ark::runtime;
     using Bridge = PlatformBridgeService;
-    const auto tmp = make_temp_dir("platform_rebind");
+    const files::ScopedTempDir temp_root("platform_rebind");
+    const auto& tmp = temp_root.path();
     MainThreadDispatcher dispatcher;
     Bridge::JniDispatch jni{};
     jni.show_alert = [](auto, const auto&, const auto&, const auto&) {};
@@ -1040,13 +1026,13 @@ void test_platform_late_results_after_rebind() {
     ARK_CHECK(delivered == std::vector<std::string>{"current"});
     ARK_CHECK(previous_ticket.phase() == RequestPhase::Succeeded && !previous_ticket.receipt());
     ARK_CHECK(second.status().pending_requests == 0);
-    fs::remove_all(tmp);
 }
 
 void test_platform_shutdown_joins_update_worker() {
     using namespace ark::runtime;
     using Bridge = PlatformBridgeService;
-    const auto tmp = make_temp_dir("platform_worker");
+    const files::ScopedTempDir temp_root("platform_worker");
+    const auto& tmp = temp_root.path();
     MainThreadDispatcher dispatcher;
     std::promise<void> started, callback_released;
     auto running = started.get_future();
@@ -1071,14 +1057,14 @@ void test_platform_shutdown_joins_update_worker() {
     bridge.shutdown();
     ARK_CHECK(finished && bridge.status().pending_requests == 0);
     ARK_CHECK(dispatcher.drain() == 0 && calls == 0);
-    fs::remove_all(tmp);
 }
 
 void test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("e3_resources");
+    const files::ScopedTempDir temp_root("e3_resources");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path data_root = tmp / "mod_data";
@@ -1291,8 +1277,6 @@ void test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore() {
     ), &err));
     ARK_CHECK(err.empty());
     ARK_CHECK(mock_scenes.texture_purges >= purges_before_theme + 2);
-
-    fs::remove_all(tmp, rm_ec);
 }
 
 void test_live_catalog_official_pack_hiding_and_mod_unload_restore() {
@@ -1399,7 +1383,8 @@ void test_platform_copy_import_file_store_patch_and_data_dir_helpers() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("platform_gap_b");
+    const files::ScopedTempDir temp_root("platform_gap_b");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -1504,9 +1489,6 @@ void test_platform_copy_import_file_store_patch_and_data_dir_helpers() {
     ARK_CHECK(lua.execute_script("mod.studio", 10, script, &err));
     if (!err.empty()) std::cerr << err << '\n';
     ARK_CHECK(err.empty());
-
-    std::error_code rm_ec;
-    fs::remove_all(tmp, rm_ec);
 }
 
 // A worker can only deliver after the Lua entry point returns to the host.
@@ -1557,7 +1539,8 @@ void test_chart_studio_mod_end_to_end() {
     ARK_CHECK(fs::is_regular_file(mod_dir / "mod.json"));
     ARK_CHECK(fs::is_regular_file(mod_dir / "main.lua"));
 
-    const fs::path tmp = make_temp_dir("chart_studio_e2e");
+    const files::ScopedTempDir temp_root("chart_studio_e2e");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -1837,9 +1820,6 @@ void test_chart_studio_mod_end_to_end() {
         &err));
     ARK_CHECK(err.empty());
     ARK_CHECK(!touch.has_active_modal());
-
-    std::error_code rm_ec;
-    fs::remove_all(tmp, rm_ec);
 }
 
 void test_chart_studio_webview_frontend_end_to_end() {
@@ -1883,7 +1863,8 @@ void test_chart_studio_webview_frontend_end_to_end() {
     ARK_CHECK(fs::is_regular_file(mod_dir / "web" / "art" / "bg_dark.jpg"));
     ARK_CHECK(fs::is_regular_file(mod_dir / "web" / "art" / "cover_default.jpg"));
 
-    const fs::path tmp = make_temp_dir("chart_studio_webview_e2e");
+    const files::ScopedTempDir temp_root("chart_studio_webview_e2e");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -1974,8 +1955,8 @@ void test_chart_studio_webview_frontend_end_to_end() {
     SettingsRegistry settings;
 
     StudioVfsFacet vfs_facet(vfs);
-    WebViewService wv_svc((repo_root / "examples").generic_string(), false, nullptr, &dispatcher);
     StudioWebViewRecorder rec;
+    WebViewService wv_svc((repo_root / "examples").generic_string(), false, nullptr, &dispatcher);
     wv_svc.bind_backend(rec.make_backend());
     wv_svc.set_vfs_facet(&vfs_facet);
 
@@ -2144,8 +2125,6 @@ void test_chart_studio_webview_frontend_end_to_end() {
     ARK_CHECK(err.empty());
 
     wv_svc.shutdown();
-    std::error_code rm_ec;
-    fs::remove_all(tmp, rm_ec);
 }
 
 void test_security_audit_regressions() {
@@ -2205,48 +2184,50 @@ void test_security_audit_regressions() {
         ARK_CHECK(fallback_calls == 1);
     }
 
-    // 3. P2 #6: ModBus::publish_binary waits for in-flight callback before unregister_mod returns
+    // An explicit, unmanaged unregister must withdraw the endpoint and wait
+    // for the borrowed callback. Managed retirement uses the A06 owner gate.
     {
         ModBus bus;
-        std::atomic<bool> in_cb{false};
-        std::atomic<bool> release_cb{false};
-        std::atomic<bool> cb_finished{false};
-        std::atomic<bool> unreg_finished{false};
-
-        const uint64_t h = bus.subscribe_binary(
-            "mod.bin_sub", "test.topic",
-            [&](const ArkModBinaryEvent&) {
-                in_cb.store(true, std::memory_order_release);
-                while (!release_cb.load(std::memory_order_acquire)) {
-                    std::this_thread::yield();
-                }
-                cb_finished.store(true, std::memory_order_release);
-            });
-        ARK_CHECK(h != 0);
-
         uint32_t payload = 42;
-        std::thread pub_thread([&]() {
-            ARK_CHECK(bus.publish_binary("sender", "test.topic", 1u, &payload, sizeof(payload)) == 1u);
+        std::promise<void> entered, release;
+        auto started = entered.get_future();
+        auto released = release.get_future();
+        std::atomic<bool> finished{false};
+        bool drained = false;
+        size_t delivered = 0;
+        size_t removed = 0;
+        const auto timeout = std::chrono::seconds(10);
+        ARK_CHECK(bus.export_native_api("mod.bin_sub", "status", 1, &payload, sizeof(payload)));
+        ArkModApiExport status{};
+        auto visible = [&] { return bus.import_native_api("mod.bin_sub", "status", 1, &status); };
+        ARK_CHECK(visible());
+        const auto h = bus.subscribe_binary("mod.bin_sub", "test.topic", [&](const ArkModBinaryEvent&) {
+            entered.set_value();
+            if (released.wait_for(timeout) == std::future_status::ready) finished.store(true);
         });
-        while (!in_cb.load(std::memory_order_acquire)) {
-            std::this_thread::yield();
-        }
-        std::thread unreg_thread([&]() {
-            (void)bus.unregister_mod("mod.bin_sub");
-            ARK_CHECK(cb_finished.load(std::memory_order_acquire));
-            unreg_finished.store(true, std::memory_order_release);
+        ARK_CHECK(h != 0);
+        std::jthread publisher([&] {
+            delivered = bus.publish_binary("sender", "test.topic", 1u, &payload, sizeof(payload));
         });
-        std::this_thread::sleep_for(std::chrono::milliseconds(15));
-        ARK_CHECK(!unreg_finished.load(std::memory_order_acquire));
-        release_cb.store(true, std::memory_order_release);
-        pub_thread.join();
-        unreg_thread.join();
-        ARK_CHECK(unreg_finished.load(std::memory_order_acquire));
+        ARK_CHECK(started.wait_for(timeout) == std::future_status::ready);
+        std::jthread unregister([&] {
+            removed = bus.unregister_mod("mod.bin_sub");
+            drained = finished.load();
+        });
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (visible() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        const bool withdrawn = !visible() && !finished.load();
+        release.set_value();
+        publisher.join();
+        unregister.join();
+        ARK_CHECK(withdrawn && drained && finished.load());
+        ARK_CHECK(delivered == 1u && removed == 2u);
     }
 
     // 4. P2 #7: VFS dynamic_host_dir must not serve stale positive cache after file deletion
     {
-        const fs::path tmp = make_temp_dir("vfs_dyn_cache");
+        const files::ScopedTempDir temp_root("vfs_dyn_cache");
+        const auto& tmp = temp_root.path();
         const fs::path f = tmp / "track.ogg";
         write_text_file(f, "OggS");
 
@@ -2270,7 +2251,6 @@ void test_security_audit_regressions() {
         fs::remove(f, ec);
         // Without a mount_generation change, the deleted file MUST NOT remain cached!
         ARK_CHECK(!vfs.resolve("songs/dyn/track.ogg").has_value());
-        fs::remove_all(tmp, ec);
     }
 
     // 5. P2 #9: Custom JSON-RPC methods enforce client mod_scope against method owner
@@ -2308,7 +2288,8 @@ void test_phase1_runtime_vfs_exists_lenient_json_side_and_zip() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("phase1_runtime");
+    const files::ScopedTempDir temp_root("phase1_runtime");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -2473,9 +2454,6 @@ void test_phase1_runtime_vfs_exists_lenient_json_side_and_zip() {
     ARK_CHECK(!bridge.status().pending_requests && !fs::exists(tmp / "outside.txt"));
     ARK_CHECK(lua.execute_script("test.phase1", 0, "assert(async_steps == 3)", &err));
     ARK_CHECK(PlatformBridgeService::sha256_file(target) == PlatformBridgeService::sha256_file((zip_src / "a.txt").generic_string()));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
@@ -2484,7 +2462,8 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
 
     const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
     const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
-    const fs::path tmp = make_temp_dir("chart_studio_phase1");
+    const files::ScopedTempDir temp_root("chart_studio_phase1");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -2766,9 +2745,6 @@ void test_chart_studio_phase1_bg_hash_chain_unknown_and_aggregated() {
     if (!err.empty()) std::cerr << "chart_studio phase1 err: " << err << '\n';
     ARK_CHECK(ok);
     ARK_CHECK(err.empty());
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
@@ -2804,7 +2780,8 @@ void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
 
     const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
     const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
-    const fs::path tmp = make_temp_dir("chart_studio_watchdog_stress");
+    const files::ScopedTempDir temp_root("chart_studio_watchdog_stress");
+    const auto& tmp = temp_root.path();
     const fs::path store_root = tmp / "store";
     const fs::path stage_root = tmp / "stage";
     const fs::path storage_root = tmp / "mod_storage";
@@ -2933,8 +2910,8 @@ void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
     SettingsRegistry settings;
 
     StudioVfsFacet vfs_facet(vfs);
-    WebViewService wv_svc((repo_root / "examples").generic_string(), false, nullptr, &dispatcher);
     StudioWebViewRecorder rec;
+    WebViewService wv_svc((repo_root / "examples").generic_string(), false, nullptr, &dispatcher);
     wv_svc.bind_backend(rec.make_backend());
     wv_svc.set_vfs_facet(&vfs_facet);
 
@@ -3110,16 +3087,14 @@ void test_chart_studio_large_catalog_watchdog_and_pick_file_budget() {
     if (!err.empty()) std::cerr << "watchdog step5 assert err: " << err << '\n';
     ARK_CHECK(ok_s5);
     ARK_CHECK(err.empty());
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_phase2_score_isolation_watchdog_and_cell_wrap() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("phase2_iso_watchdog");
+    const files::ScopedTempDir temp_root("phase2_iso_watchdog");
+    const auto& tmp = temp_root.path();
     const fs::path history_file = tmp / "history.json";
     const fs::path backup_dir = tmp / "st3_backups";
 
@@ -3342,9 +3317,6 @@ void test_phase2_score_isolation_watchdog_and_cell_wrap() {
     std::string runaway_err;
     ARK_CHECK(!lua.execute_script("test.phase2", 0, "while true do end", &runaway_err));
     ARK_CHECK(runaway_err.find("instruction budget") != std::string::npos);
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
@@ -3360,7 +3332,8 @@ void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
 
     const fs::path repo_root = fs::path(__FILE__).parent_path().parent_path();
     const fs::path mod_dir = repo_root / "examples" / "ark.chart_studio";
-    const fs::path tmp = make_temp_dir("chart_studio_dual_ver_gif");
+    const files::ScopedTempDir temp_root("chart_studio_dual_ver_gif");
+    const auto& tmp = temp_root.path();
 
     static constexpr uint8_t kPng1x1[] = {
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -3632,9 +3605,6 @@ void test_chart_studio_dual_version_compat_and_gif_pack_cover_fix() {
 
     run_scenario(/*simulate_320_host=*/true);
     run_scenario(/*simulate_320_host=*/false);
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 ARK_REGISTER_TEST(api_extensions, test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore);

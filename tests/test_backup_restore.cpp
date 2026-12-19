@@ -20,7 +20,6 @@ namespace ark::tests {
 namespace {
 
 namespace fs = std::filesystem;
-using files::make_temp_dir;
 using files::read_text_file;
 using files::write_text_file;
 using runtime::HotReloadConfig;
@@ -47,7 +46,8 @@ void seed_backup_files(const fs::path& root, const std::string& value) {
 } // namespace
 
 void test_restore_commit_failure_keeps_running_mod() {
-    const auto tmp = make_temp_dir("ark_restore_commit");
+    const files::ScopedTempDir temp_root("ark_restore_commit");
+    const auto& tmp = temp_root.path();
     const auto live = tmp / "live";
     seed_backup_files(tmp / "source", "backup");
     write_text_file(tmp / "source/mod_data/score", "123");
@@ -92,11 +92,11 @@ void test_restore_commit_failure_keeps_running_mod() {
     ARK_CHECK(read_text_file(live / "mods/.metadata") == "hidden");
     ARK_CHECK(read_text_file(live / "mods/ark.mod_manager/custom") == "protected");
     ARK_CHECK(read_text_file(live / "profiles/local.json") == "only local");
-    fs::remove_all(tmp);
 }
 
 void test_restore_recovers_before_reading_toggles() {
-    const auto tmp = make_temp_dir("ark_restore_recovery");
+    const files::ScopedTempDir temp_root("ark_restore_recovery");
+    const auto& tmp = temp_root.path();
     const auto live = tmp / "live";
     const auto restart = tmp / "restart";
     seed_backup_files(tmp / "source", "backup");
@@ -138,11 +138,11 @@ void test_restore_recovers_before_reading_toggles() {
     ARK_CHECK(HotReloadManager::recover_interrupted_restore(backup_config(committed), error));
     ARK_CHECK(read_text_file(committed / "settings.cfg") == "theme=backup");
     ARK_CHECK(!fs::exists(committed / ".ark_restore/committed"));
-    fs::remove_all(tmp);
 }
 
 void test_restore_rejects_incomplete_input_before_swap() {
-    const auto tmp = make_temp_dir("ark_restore_preflight");
+    const files::ScopedTempDir temp_root("ark_restore_preflight");
+    const auto& tmp = temp_root.path();
     const auto live = tmp / "live";
     seed_backup_files(tmp / "source", "backup");
     const auto archive = HotReloadManager(backup_config(tmp / "source")).export_full_backup();
@@ -160,13 +160,13 @@ void test_restore_rejects_incomplete_input_before_swap() {
     ARK_CHECK(!mgr.restore_full_backup(invalid).ok);
     ARK_CHECK(read_text_file(live / "mods/live/marker") == "keep");
     ARK_CHECK(!fs::exists(live / "mods/demo.restore"));
-    fs::remove_all(tmp);
 }
 
 void test_full_backup_and_restore_roundtrip() {
     using namespace ark::runtime;
 
-    const fs::path tmp = make_temp_dir("ark_backup_restore");
+    const files::ScopedTempDir temp_root("ark_backup_restore");
+    const auto& tmp = temp_root.path();
     const fs::path cache_dir = tmp / "cache";
     const fs::path mods_dir = tmp / "mods";
     const fs::path import_dir = tmp / "import";
@@ -294,13 +294,12 @@ void test_full_backup_and_restore_roundtrip() {
     ARK_CHECK(restored_gain.has_value() && std::fabs(*restored_gain - 1.75f) < 0.01f);
     const auto restored_theme = storage.get_string("demo.alpha", "theme");
     ARK_CHECK(restored_theme.has_value() && *restored_theme == "aurora");
-
-    fs::remove_all(tmp, ec);
 }
 
 void test_export_failure_preserves_existing_archive_and_classifies_entries() {
     using namespace ark::runtime;
-    const auto tmp = make_temp_dir("ark_backup_export_checked");
+    const files::ScopedTempDir temp_root("ark_backup_export_checked");
+    const auto& tmp = temp_root.path();
     const auto root = tmp / "root";
     write_text_file(root / "mods/demo.ok/mod.json",
                     R"({"id":"demo.ok","version":"1.0.0","entry_script":"main.lua"})");
@@ -345,14 +344,12 @@ void test_export_failure_preserves_existing_archive_and_classifies_entries() {
     for (const auto& entry : fs::directory_iterator(tmp)) {
         ARK_CHECK(entry.path().filename().generic_string().find(".tmp.") == std::string::npos);
     }
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_backup_v2_integrity_and_tamper_rejection() {
     using namespace ark::runtime;
-    const auto tmp = make_temp_dir("ark_backup_v2");
+    const files::ScopedTempDir temp_root("ark_backup_v2");
+    const auto& tmp = temp_root.path();
     const auto source = tmp / "source";
     const auto live = tmp / "live";
     seed_backup_files(source, "v2_good");
@@ -468,14 +465,12 @@ void test_backup_v2_integrity_and_tamper_rejection() {
     const auto ok_v1 = live_mgr.restore_full_backup(v1_compat_zip.generic_string());
     ARK_CHECK(ok_v1.ok);
     ARK_CHECK(lua.execute_script("demo.restore", 0, "assert(VALUE == 'v1_compat')", &err));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_backup_write_pause_flush_and_settings_reset() {
     using namespace ark::runtime;
-    const auto tmp = make_temp_dir("ark_backup_pause");
+    const files::ScopedTempDir temp_root("ark_backup_pause");
+    const auto& tmp = temp_root.path();
     const auto mods_dir = tmp / "mods";
     const auto settings_file = tmp / "settings.cfg";
     const auto mod_data_dir = tmp / "mod_data";
@@ -581,14 +576,12 @@ void test_backup_write_pause_flush_and_settings_reset() {
     ARK_CHECK(storage.get_string("demo.alpha", "boot_probe") == std::optional<std::string>{"written_on_reload"});
     std::string lua_err;
     ARK_CHECK(lua.execute_script("demo.alpha", 0, "assert(BOOT_SAVE_OK == true)", &lua_err));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 void test_backup_upgrade_rollback_future_doc_and_attestation_drill() {
     using namespace ark::runtime;
-    const auto tmp = make_temp_dir("ark_backup_migration_drill");
+    const files::ScopedTempDir temp_root("ark_backup_migration_drill");
+    const auto& tmp = temp_root.path();
     const auto old_dev = tmp / "device_2_9";
     const auto new_dev = tmp / "device_2_12";
     const auto rollback_dev = tmp / "device_rollback";
@@ -724,9 +717,6 @@ void test_backup_upgrade_rollback_future_doc_and_attestation_drill() {
     ARK_CHECK(reboot_mgr.load_initial_mods().loaded == 1);
     ARK_CHECK(!reboot_mgr.allow_unbundled_native_extensions());
     ARK_CHECK(reboot_lua.execute_script("demo.migrate", 0, "assert(MIGRATE_VER == 'from_2_9')", &err));
-
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
 }
 
 ARK_REGISTER_TEST(backup_restore, test_full_backup_and_restore_roundtrip);

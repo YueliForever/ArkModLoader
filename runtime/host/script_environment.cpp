@@ -124,8 +124,9 @@ void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm
         events,
         [](void* ctx, const FrameTickEvent& ev) {
             auto* self = static_cast<ScriptEnvironment*>(ctx);
+            if (!self->main_thread_.accepting()) return;
             self->lua_host_->dispatch_frame(ev.dt);
-            if (self->wasm_ && std::isfinite(ev.dt) && ev.dt >= 0.0f) {
+            if (self->main_thread_.accepting() && self->wasm_ && std::isfinite(ev.dt) && ev.dt >= 0.0f) {
                 const auto delta_us = static_cast<uint32_t>(std::min(ev.dt, 1.0f) * 1'000'000.0f);
                 self->wasm_->dispatch_frame(delta_us);
             }
@@ -144,7 +145,7 @@ void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm
         [this, &guard, stable = false](const PostSceneEnterEvent& ev) mutable {
             lua_host_->dispatch_scene_enter(ev.scene.name, ev.scene.root,
                                             ui_ ? ui_->get_node_id(ev.scene.root) : std::string{});
-            if (!stable && !guard.in_safe_mode() &&
+            if (main_thread_.accepting() && !stable && !guard.in_safe_mode() &&
                 (ev.scene.name == "MainMenuScene" || ev.scene.name == "SongSelectScene")) {
                 stable = true;
                 guard.mark_boot_stable();
@@ -177,7 +178,8 @@ void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm
         [&guard, weak_manager, &main = main_thread_](std::string_view mod_id, std::string_view err, bool fatal) {
             const auto token = core::current_owner();
             if (!token || !token->active() || token->backend != core::Backend::Lua || token->mod_id != mod_id) return;
-            auto report = [weak_manager, &guard, token, error = std::string(err), fatal] {
+            auto report = [weak_manager, &guard, &main, token, error = std::string(err), fatal] {
+                if (!main.accepting()) return;
                 const auto active = weak_manager.lock();
                 if (active && token->active() && active->activation_owner(token->mod_id, core::Backend::Lua) == token &&
                     guard.record_mod_error(token->mod_id, error, fatal)) {
@@ -190,23 +192,25 @@ void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm
 }
 
 void ScriptEnvironment::stop_dispatch() {
+    services_.provide_port<IScriptDebugPort>(nullptr);
+    services_.provide<LuaScriptHost>(nullptr);
     subscriptions_.clear();
     if (manager_) manager_->set_sandbox_changed_callback({});
     manager_ = nullptr;
     wasm_ = nullptr;
-    lua_host_->set_mod_error_callback({});
-    lua_host_->revoke_projections();
 }
 
 void ScriptEnvironment::detach_native_bridge() {
+    // Do not wait for the VM execution lock while closing admission. Keep
+    // scene and UI projections available through the last resource return.
+    lua_host_->set_mod_error_callback({});
+    lua_host_->revoke_projections();
     loader_.set_native_lua_bridge(nullptr);
-    services_.provide_port<IScriptDebugPort>(nullptr);
-    services_.provide<LuaScriptHost>(nullptr);
     services_.provide_port<IReflectHostPort>(nullptr);
 }
 
 ScriptEnvironment::~ScriptEnvironment() {
-    if (manager_) stop_dispatch();
+    if (manager_ || loader_.native_lua_bridge() == lua_host_.get()) stop_dispatch();
     if (loader_.native_lua_bridge() == lua_host_.get()) detach_native_bridge();
 }
 

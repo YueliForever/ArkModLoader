@@ -223,8 +223,6 @@ private:
         // Transport data is retained through the callback or the first poll.
         // The longer-lived host receipt contains only the diagnostic summary.
         std::optional<NetResponse> response;
-        // Cooperative interrupt for the transport only. The receipt decides the outcome.
-        std::shared_ptr<std::atomic<bool>> cancel_flag;
     };
     using PendingMap = std::unordered_map<uint64_t, Pending>;
 

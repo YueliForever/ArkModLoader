@@ -23,6 +23,7 @@ MainThreadDispatcher::CompletionSlot::~CompletionSlot() {
 }
 
 MainThreadDispatcher::CompletionSlot MainThreadDispatcher::reserve_completion() {
+    if (!accepting()) return {};
     auto current = reserved_completions_->load(std::memory_order_relaxed);
     while (current < kMaxReservedCompletions) {
         if (reserved_completions_->compare_exchange_weak(current, current + 1,
@@ -48,6 +49,7 @@ uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void
     if (!fn) return 0;
     const auto& owner = core::current_owner();
     std::lock_guard lock(mutex_);
+    if (!accepting()) return 0;
     if (owner) {
         if (!ownership_.track(owner->mod_id, [this](std::string_view) {
                 TaskList dropped;
@@ -96,6 +98,7 @@ ModGenerationId MainThreadDispatcher::begin_mod_generation(std::string_view owne
     if (owner_mod_id.empty()) return 0;
     TaskList dropped;
     std::lock_guard lock(mutex_);
+    if (!accepting()) return 0;
     auto& generation = mod_generations_[std::string(owner_mod_id)];
     if (!generation) generation = std::make_shared<std::atomic<ModGenerationId>>(0);
     const auto epoch = next_generation_++;
@@ -141,6 +144,11 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
                                          std::chrono::milliseconds timeout,
                                          std::string_view owner_mod_id,
                                          std::string* out_error) {
+    Activity activity(this);
+    if (!activity.accepting()) {
+        if (out_error) *out_error = "Dispatcher is stopping";
+        return false;
+    }
     if (const auto& owner = core::current_owner()) {
         std::lock_guard lock(mutex_);
         const auto it = mod_generations_.find(owner->mod_id);
@@ -155,7 +163,6 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
         return false;
     }
     if (!has_main_thread()) {
-        if (unbound_policy_ == UnboundThreadPolicy::RunInlineForTests) return fn(out_error);
         if (out_error) *out_error = "Main/GL thread has not been bound";
         return false;
     }
@@ -334,6 +341,8 @@ void MainThreadDispatcher::refill_completions_locked() {
 }
 
 size_t MainThreadDispatcher::drain(size_t max_tasks) {
+    Activity activity(this);
+    if (!activity.accepting()) return 0;
     bind_current_thread_as_main();
     if (!is_main_thread()) return 0;
     {
@@ -366,12 +375,12 @@ size_t MainThreadDispatcher::drain(size_t max_tasks) {
         }
         auto& task = running.front();
         auto pending = TaskState::Pending;
-        if ((!task.owner || task.owner->active()) &&
+        core::OwnerScope scope(task.owner);
+        if (activity.accepting() && scope.entered() &&
             (!task.generation || task.generation->load(std::memory_order_acquire) == task.generation_id) &&
             task.state.compare_exchange_strong(pending, TaskState::Running)) {
             ++executed;
             try {
-                core::OwnerScope scope(task.owner);
                 task.fn();
             } catch (const std::exception& ex) {
                 ++caught;

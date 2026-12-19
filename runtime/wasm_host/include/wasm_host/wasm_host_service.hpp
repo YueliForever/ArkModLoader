@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,7 @@ public:
     bool load_bytes(std::string_view mod_id, std::vector<uint8_t> bytes,
                     uint32_t memory_mib, std::string& error, uint32_t capabilities = 0);
     void unload(std::string_view mod_id) override;
+    [[nodiscard]] bool calls_drained() const;
     bool call_i32(std::string_view mod_id, std::string_view name,
                   std::span<const uint32_t> args, uint32_t& result,
                   bool& trapped, std::string& error);
@@ -32,8 +34,9 @@ private:
     struct Instance;
     bool exchange_instance(Instance& instance, std::string_view name, std::string_view input,
                            std::span<const uint32_t> args, uint32_t& result, std::string& output,
-                           bool& trapped, std::string& error);
-    std::mutex mutex_;
+                           bool& trapped, std::string& error, bool frame = false);
+    mutable std::mutex mutex_;
+    std::atomic<size_t> borrows_{0};
     WasmImportBindings bindings_;
     std::map<std::string, std::shared_ptr<Instance>, std::less<>> instances_;
     uint32_t fuel_;

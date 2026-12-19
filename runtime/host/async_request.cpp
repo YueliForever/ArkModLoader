@@ -34,6 +34,7 @@ struct RequestRecord {
     ModGenerationId captured_epoch = 0;
     Clock::time_point deadline;
     std::atomic<Phase> phase{Phase::Preparing};
+    std::shared_ptr<std::atomic<bool>> cancel_before_commit;
 
     // Accessed under RequestBook::mutex. The payload belongs to the domain.
     MainThreadDispatcher::CompletionSlot slot;
@@ -59,10 +60,29 @@ struct RequestRecord {
     // Sole terminal write. A deadline is an observation limit, never evidence
     // that an external write, dialog or game transition was undone.
     void settle(Receipt value) {
+        if (cancel_before_commit && phase == Phase::Preparing &&
+            (value->phase == Phase::Cancelled || value->phase == Phase::TimedOut)) {
+            cancel_before_commit->store(true, std::memory_order_release);
+        }
         expires = Clock::now() + MainThreadDispatcher::kReceiptRetention;
         outcome = std::move(value);
         phase.store(outcome->phase);
         slot = {};
+    }
+
+    // The caller keeps any discarded payload until after releasing the lock.
+    Receipt adjudicate() {
+        if (!candidate) return {};
+        auto result = std::move(candidate);
+        const bool before = phase == Phase::Preparing;
+        if (before && !valid()) {
+            settle(make(Phase::Cancelled, "retired"));
+        } else if (Clock::now() >= deadline) {
+            settle(make(before ? Phase::TimedOut : Phase::Unconfirmed, "timeout", {}, before));
+        } else {
+            settle(std::move(result));
+        }
+        return result;
     }
 };
 
@@ -73,6 +93,7 @@ struct RequestBook {
     explicit RequestBook(MainThreadDispatcher* target) : dispatcher(target) {}
     std::mutex mutex;
     MainThreadDispatcher* dispatcher;
+    bool detached = false;
     std::unordered_map<uint64_t, std::shared_ptr<RequestRecord>> entries;
     core::ResourceDomain ownership;
 
@@ -98,18 +119,8 @@ struct RequestBook {
         {
             std::lock_guard guard(book->mutex);
             r->task = 0;
-            if (!final_phase(r->phase) && r->candidate) {
-                if (r->phase == Phase::Preparing && !r->valid()) {
-                    discarded = std::move(r->candidate);
-                    r->settle(r->make(Phase::Cancelled, "retired"));
-                } else if (Clock::now() >= r->deadline) {
-                    discarded = std::move(r->candidate);
-                    const bool before = r->phase == Phase::Preparing;
-                    r->settle(r->make(before ? Phase::TimedOut : Phase::Unconfirmed, "timeout", {}, before));
-                } else {
-                    r->settle(std::move(r->candidate));
-                }
-            }
+            if (!book->dispatcher || !book->dispatcher->accepting()) return;
+            discarded = r->adjudicate();
             receipt = r->outcome;
             if (r->released) {
                 r->outcome.reset();
@@ -127,11 +138,13 @@ struct RequestBook {
             {
                 std::lock_guard guard(book->mutex);
                 auto it = r->listeners.begin();
-                if (it == r->listeners.end() || it->first >= end || r->released || !r->valid()) break;
+                if (it == r->listeners.end() || it->first >= end || r->released || !r->valid() ||
+                    !book->dispatcher || !book->dispatcher->accepting()) break;
                 fn = std::move(it->second);
                 r->listeners.erase(it);
             }
             core::OwnerScope scope(r->owner);
+            if (!scope.entered()) break;
             try { fn(*receipt); }
             catch (...) { if (!failure) failure = std::current_exception(); }
         }
@@ -147,14 +160,14 @@ struct RequestBook {
     }
 };
 
-MainThreadDispatcher::MainThreadDispatcher(size_t max_queue_size, core::ILogger* logger,
-                                           UnboundThreadPolicy unbound_policy)
+MainThreadDispatcher::MainThreadDispatcher(size_t max_queue_size, core::ILogger* logger)
     : requests_(std::make_shared<RequestBook>(this)),
       max_queue_size_(max_queue_size == 0 ? 1 : max_queue_size),
-      logger_(logger), unbound_policy_(unbound_policy),
+      logger_(logger),
       reserved_completions_(std::make_shared<std::atomic<size_t>>(0)) {}
 
 MainThreadDispatcher::~MainThreadDispatcher() {
+    stop_accepting();
     {
         std::lock_guard lock(requests_->mutex);
         requests_->dispatcher = nullptr;
@@ -162,8 +175,42 @@ MainThreadDispatcher::~MainThreadDispatcher() {
     clear();
 }
 
+void MainThreadDispatcher::stop_accepting() {
+    Activity closing(this);
+    std::vector<AsyncRequest> retiring;
+    std::vector<Receipt> dropped;
+    {
+        // Serializes shutdown with the commit point. A submitted worker may
+        // still report evidence, but no further action may cross commit().
+        std::unique_lock lock(requests_->mutex);
+        admission_->open.store(false);
+        // A platform shutdown only closes admission. Destructors of queued
+        // script references must run when shutdown resumes on Main/GL.
+        if (!is_event_thread()) return;
+        if (requests_->detached) {
+            // A retained native provider can keep shutdown pending indefinitely.
+            // Continue adjudicating deadlines without dispatching callbacks.
+            lock.unlock();
+            sweep_requests(false);
+            return;
+        }
+        requests_->detached = true;
+        for (const auto& [_, r] : requests_->entries) {
+            if (r->phase != Phase::Preparing && r->candidate) dropped.push_back(r->adjudicate());
+            retiring.push_back(AsyncRequest(r));
+        }
+    }
+    TaskList pending;
+    {
+        std::lock_guard lock(mutex_);
+        cancel_owner_locked({}, pending);
+    }
+    for (const auto& request : retiring) request.retire();
+}
+
 AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::string_view domain,
-                                                  std::chrono::milliseconds timeout) {
+                                                  std::chrono::milliseconds timeout,
+                                                  std::shared_ptr<std::atomic<bool>> cancel_before_commit) {
     auto owner = core::current_owner();
     if (mod.empty() && owner) mod = owner->mod_id;
     if (domain.empty() || (owner && (!owner->active() || owner->mod_id != mod))) return {};
@@ -171,6 +218,7 @@ AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::str
     r->book = requests_;
     r->mod = mod;
     r->owner = owner;
+    r->cancel_before_commit = std::move(cancel_before_commit);
     r->domain = domain;
     r->slot = reserve_completion();
     if (!r->slot) return {};
@@ -180,7 +228,7 @@ AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::str
     std::function<void()> progress;
     std::shared_ptr<RequestRecord> expired;
     std::lock_guard lock(requests_->mutex);
-    if (!requests_->dispatcher) return {};
+    if (!requests_->dispatcher || !accepting()) return {};
     if (!mod.empty()) {
         std::lock_guard tasks(mutex_);
         auto& current = mod_generations_[r->mod];
@@ -225,6 +273,7 @@ AsyncRequest MainThreadDispatcher::accept_request(std::string_view mod, std::str
 
 AsyncRequest MainThreadDispatcher::find_request(uint64_t id) const {
     std::lock_guard lock(requests_->mutex);
+    if (!accepting()) return {};
     auto it = requests_->entries.find(id);
     if (it == requests_->entries.end()) return {};
     const auto& r = it->second;
@@ -285,7 +334,8 @@ bool AsyncRequest::commit() const {
     auto book = record_ ? record_->book.lock() : nullptr;
     if (!book) return false;
     std::lock_guard lock(book->mutex);
-    if (!book->dispatcher || !live() || phase() != Phase::Preparing || record_->candidate) return false;
+    if (!book->dispatcher || !book->dispatcher->accepting() || !live() ||
+        phase() != Phase::Preparing || record_->candidate) return false;
     record_->phase = Phase::Committed;
     return true;
 }
@@ -322,8 +372,12 @@ bool AsyncRequest::resolve(bool defer, Phase value, std::string error, std::any 
         const auto limit = phase() == Phase::Preparing ? Phase::TimedOut : Phase::Unconfirmed;
         discarded = std::exchange(receipt, r.make(limit, "timeout", {}, limit == Phase::TimedOut));
     }
-    if ((defer || !r.listeners.empty()) && !book->schedule(record_)) return false;
-    if (defer) r.candidate = std::move(receipt);
+    // After shutdown no future frame is guaranteed. Commit already won
+    // admission, so adjudicate this evidence without reviving observers.
+    const bool stopping = !book->dispatcher->accepting();
+    if (stopping && phase() == Phase::Preparing) return false;
+    if (!stopping && (defer || !r.listeners.empty()) && !book->schedule(record_)) return false;
+    if (defer && !stopping) r.candidate = std::move(receipt);
     else {
         r.settle(std::move(receipt));
         if (r.released) {
@@ -363,7 +417,8 @@ uint64_t AsyncRequest::subscribe(Listener fn) const {
     if (!fn || !book) return 0;
     std::lock_guard lock(book->mutex);
     auto& r = *record_;
-    if (!r.valid() || r.released || r.listeners.size() >= 32 ||
+    if (!book->dispatcher || !book->dispatcher->accepting() ||
+        !r.valid() || r.released || r.listeners.size() >= 32 ||
         (terminal() && (r.expires <= Clock::now() || !book->schedule(record_)))) return 0;
     const auto id = r.next_listener++;
     r.listeners.emplace(id, std::move(fn));
@@ -389,7 +444,7 @@ bool AsyncRequest::progress(std::function<void()> fn) const {
     if (!book || !fn) return false;
     std::lock_guard lock(book->mutex);
     auto& r = *record_;
-    if (!book->dispatcher || r.released || !live() || r.candidate) return false;
+    if (!book->dispatcher || !book->dispatcher->accepting() || r.released || !live() || r.candidate) return false;
     if (!r.progress_task) {
         core::OwnerScope scope(r.owner);
         r.progress_task = book->dispatcher->post([weak = std::weak_ptr(record_)] {
@@ -402,7 +457,8 @@ bool AsyncRequest::progress(std::function<void()> fn) const {
                 std::lock_guard guard(registry->mutex);
                 record->progress_task = 0;
                 callback = std::move(record->progress);
-                if (record->released || !record->valid() || Clock::now() >= record->deadline || final_phase(record->phase)) return;
+                if (!registry->dispatcher || !registry->dispatcher->accepting() || record->released ||
+                    !record->valid() || Clock::now() >= record->deadline || final_phase(record->phase)) return;
             }
             if (callback) callback();
         }, r.mod);

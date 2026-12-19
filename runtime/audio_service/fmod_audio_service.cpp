@@ -2296,6 +2296,8 @@ void FmodAudioService::waveform_worker_loop() {
             waveform_queue_.pop_front();
         }
 
+        MainThreadDispatcher::Activity activity(active_dispatcher());
+        if (!activity.accepting()) return;
         if (!job.request.live()) continue;
         WaveformResult result;
         try {

@@ -40,7 +40,7 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
                                            const char* slot_name, int32_t priority, ArkVCallCallback callback,
                                            void* user_data, bool whole_class, ArkVCallAroundCallback around) {
     if (!class_name || !slot_name || (!callback && !around) || !can_modify_virtual_calls()) return 0;
-    const auto record = loader_.contexts().resolve(ctx);
+    const auto record = loader_.contexts().borrow(ctx);
     if (!record || !record->owner->permits(ARK_CAP_NATIVE_HOOK)) return 0;
     const auto& owner = record->owner;
     const auto profile = image_.binding_profile();
@@ -68,8 +68,8 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
     if (!ui->track_node_lifetime(raw)) return 0;
     auto& shadow = loader_.hook_registry().shadow_vtables();
     auto handler = [this, owner, callback, user_data](ArkVCallFrame& frame) {
-        if (!owner->active() || !can_modify_virtual_calls()) return ARK_EVENT_PROPAGATE;
         core::OwnerScope scope(owner);
+        if (!scope.entered() || !can_modify_virtual_calls()) return ARK_EVENT_PROPAGATE;
         isolation_->mark_session_modified("shadow_vtable");
         return callback(&frame, user_data);
     };
@@ -78,13 +78,15 @@ uint64_t ShadowVTableRegistration::register_hook(const ArkModContext* ctx, uint6
     uint64_t handle;
     if (around) {
         auto wrapper = [this, owner, around, user_data](ArkVCallFrame& frame, ArkVCallProceedFn proceed, void* context) {
-            if (owner->active() && can_modify_virtual_calls()) {
+            {
                 core::OwnerScope scope(owner);
-                isolation_->mark_session_modified("shadow_vtable");
-                around(&frame, proceed, context, user_data);
-            } else {
-                proceed(&frame, context);
+                if (scope.entered() && can_modify_virtual_calls()) {
+                    isolation_->mark_session_modified("shadow_vtable");
+                    around(&frame, proceed, context, user_data);
+                    return;
+                }
             }
+            proceed(&frame, context);
         };
         handle = whole_class
             ? shadow.hook_class_vslot_around(owner->resource_key, target, slot->second, sig, priority, std::move(wrapper))

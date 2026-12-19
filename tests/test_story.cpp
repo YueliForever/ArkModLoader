@@ -1,6 +1,8 @@
 #include "support/test_assert.hpp"
 #include "support/test_dso.hpp"
 #include "support/test_elf.hpp"
+#include "support/test_files.hpp"
+#include "support/test_vfs_fixtures.hpp"
 #include "support/test_game_scene_fixtures.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_nodes.hpp"
@@ -285,10 +287,8 @@ void test_story_mode_routes_vnscript_commands_and_song_transition() {
     using namespace ark::bindings;
     using namespace ark::runtime;
 
-    const auto tmp_dir = fs::temp_directory_path() / "ark_m31_test";
-    std::error_code ec;
-    fs::remove_all(tmp_dir, ec);
-    fs::create_directories(tmp_dir, ec);
+    const files::ScopedTempDir workspace("ark_story_routes");
+    const auto& tmp_dir = workspace.path();
 
     g_m31_story_sel = g_m31_vn_init = g_m31_vn_load = 0;
     g_captured_vn_script_path.clear();
@@ -491,7 +491,7 @@ Tairitsu: Choose your trial.
     bridge->cleanup_scene(vn_node, false);
     bridge->cleanup_scene(sb_node, false);
     host.shutdown();
-    fs::remove_all(tmp_dir, ec);
+    ARK_CHECK(!host.loader()->is_native_mod_active("ark.story"));
 }
 
 void test_story_choices_native_overrides_and_gameplay_return() {
@@ -499,15 +499,9 @@ void test_story_choices_native_overrides_and_gameplay_return() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const auto prev_assign = GameStdStringBridge::bound_assign_fn();
-    const auto prev_delete = GameStdStringBridge::bound_delete_fn();
-    GameStdStringBridge::bind_assign_fn(&heap_game_string_assign);
-    GameStdStringBridge::bind_delete_fn(&heap_game_string_delete);
-
-    const auto dir = fs::temp_directory_path() / "ark_m63_test";
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
+    const ScopedGameStringAllocator allocator(&heap_game_string_assign, &heap_game_string_delete);
+    const files::ScopedTempDir workspace("ark_story_choices");
+    const auto& dir = workspace.path();
 
     // Expose live VNScene + VNScriptElement + VNScriptSay vtables under baseline build_id so
     // ark_story_ext installs both Tier-1 VNScene and Tier-2 VNScriptSay vtable hooks!
@@ -762,9 +756,7 @@ void test_story_choices_native_overrides_and_gameplay_return() {
     }
 
     host.shutdown();
-    GameStdStringBridge::bind_assign_fn(prev_assign);
-    GameStdStringBridge::bind_delete_fn(prev_delete);
-    fs::remove_all(dir, ec);
+    ARK_CHECK(!host.loader()->is_native_mod_active("ark.story"));
 }
 
 void test_native_vn_assets_script_override_and_story_graph() {
@@ -772,15 +764,10 @@ void test_native_vn_assets_script_override_and_story_graph() {
     using namespace ark::core;
     using namespace ark::runtime;
 
-    const auto prev_assign = GameStdStringBridge::bound_assign_fn();
-    const auto prev_delete = GameStdStringBridge::bound_delete_fn();
-    GameStdStringBridge::bind_assign_fn(&heap_game_string_assign);
-    GameStdStringBridge::bind_delete_fn(&heap_game_string_delete);
-
-    const auto dir = fs::temp_directory_path() / "ark_m63_native_ext_test";
-    std::error_code ec;
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir / "assets", ec);
+    const ScopedGameStringAllocator allocator(&heap_game_string_assign, &heap_game_string_delete);
+    const files::ScopedTempDir workspace("ark_story_vn");
+    const auto& dir = workspace.path();
+    ARK_CHECK(fs::create_directories(dir / "assets"));
 
     const auto host_bg = dir / "assets" / "custom_bg.png";
     const auto host_bgm = dir / "assets" / "custom_bgm.ogg";
@@ -964,9 +951,8 @@ void test_native_vn_assets_script_override_and_story_graph() {
     ARK_CHECK(run_lua("assert(#ark.story.list_character_tabs() == 0)", "verify.clean"));
 
     host.shutdown();
-    GameStdStringBridge::bind_assign_fn(prev_assign);
-    GameStdStringBridge::bind_delete_fn(prev_delete);
-    fs::remove_all(dir, ec);
+    ARK_CHECK(!host.loader()->is_native_mod_active("ark.story"));
+    ARK_CHECK(script_vt[StorySeams::kVNScriptLoadSlot] == reinterpret_cast<void*>(&fake_vn_script_load));
 }
 
 ARK_REGISTER_TEST(extensions, test_story_mode_routes_vnscript_commands_and_song_transition);

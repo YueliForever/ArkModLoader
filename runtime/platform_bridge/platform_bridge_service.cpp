@@ -1270,6 +1270,7 @@ uint64_t PlatformBridgeService::submit_import(const std::string& owner, ImportCa
             std::any result;
             {
                 core::OwnerScope scope(request.owner());
+                if (!scope.entered()) return;
                 result = work(request, error);
             }
             work = {}; // Drop any per-item writer before the consumer can reenter.
@@ -1578,6 +1579,8 @@ void PlatformBridgeService::worker_loop() {
             work = std::move(work_.front());
             work_.pop_front();
         }
+        MainThreadDispatcher::Activity activity(active_dispatcher());
+        if (!activity.accepting()) return;
         try {
             work();
         } catch (...) {

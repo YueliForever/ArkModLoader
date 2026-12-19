@@ -47,12 +47,15 @@ struct MainThreadTaskStats {
  *  - Bounded queue capacity to prevent runaway background producers from OOM.
  */
 class MainThreadDispatcher {
+    struct Admission {
+        std::atomic<bool> open{true};
+        std::atomic<size_t> active{0};
+    };
+
 public:
     static constexpr size_t kDefaultMaxQueueSize = 4096;
     static constexpr size_t kDefaultDrainBudget = 256;
     static constexpr size_t kMaxReservedCompletions = 256;
-
-    enum class UnboundThreadPolicy { Reject, RunInlineForTests };
 
     class CompletionSlot {
     public:
@@ -74,10 +77,32 @@ public:
     };
 
     explicit MainThreadDispatcher(size_t max_queue_size = kDefaultMaxQueueSize,
-                                  core::ILogger* logger = nullptr,
-                                  UnboundThreadPolicy unbound_policy = UnboundThreadPolicy::Reject);
+                                  core::ILogger* logger = nullptr);
 
     ~MainThreadDispatcher();
+
+    // Keep the dispatcher state alive across worker rebinding. Increment
+    // before checking admission, so closing and observing zero can never
+    // miss a job that has already entered. A null dispatcher is standalone.
+    class Activity {
+    public:
+        explicit Activity(const MainThreadDispatcher* dispatcher)
+            : state_(dispatcher ? dispatcher->admission_ : nullptr) {
+            if (state_) ++state_->active;
+        }
+        Activity(const Activity&) = delete;
+        Activity& operator=(const Activity&) = delete;
+        ~Activity() { if (state_) --state_->active; }
+        [[nodiscard]] bool accepting() const noexcept { return !state_ || state_->open.load(); }
+    private:
+        std::shared_ptr<Admission> state_;
+    };
+
+    // Shutdown is one-way. Existing submitted work retains its own receipt
+    // until the final clear(), after workers have relinquished their borrows.
+    void stop_accepting();
+    [[nodiscard]] bool accepting() const noexcept { return admission_->open.load(); }
+    [[nodiscard]] bool workers_drained() const noexcept { return !admission_->active.load(); }
 
     // During startup, policy changes must reach the assembling modules before
     // activation. This does not grant access to native scene objects.
@@ -91,7 +116,8 @@ public:
     static constexpr auto kReceiptRetention = std::chrono::seconds(60);
 
     [[nodiscard]] AsyncRequest accept_request(std::string_view owner_mod_id, std::string_view domain,
-        std::chrono::milliseconds timeout = std::chrono::seconds(60));
+        std::chrono::milliseconds timeout = std::chrono::seconds(60),
+        std::shared_ptr<std::atomic<bool>> cancel_before_commit = {});
     [[nodiscard]] AsyncRequest find_request(uint64_t id) const;
     size_t retire_requests(std::string_view domain, std::string_view owner_mod_id = {});
 
@@ -115,8 +141,7 @@ public:
 
     /**
      * Executes `fn` synchronously on the main/GL thread:
-     *  - Executes inline on the bound thread. Before binding, rejects the callback unless
-     *    RunInlineForTests was explicitly selected.
+     *  - Executes inline on the bound thread. Before binding, rejects the callback.
      *  - Otherwise posts the callback and waits up to `timeout` for it to start. Once it
      *    starts, waits for it to finish so referenced caller state remains alive.
      */
@@ -185,6 +210,7 @@ private:
     using TaskList = std::list<PendingTask>;
     uint64_t post_task(CompletionSlot slot, std::function<void()> fn, std::string_view owner_mod_id);
     void sweep_requests(bool shutdown = false);
+    const std::shared_ptr<Admission> admission_ = std::make_shared<Admission>();
     std::shared_ptr<RequestBook> requests_;
     core::ResourceDomain ownership_;
     size_t cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped,
@@ -193,7 +219,6 @@ private:
 
     size_t max_queue_size_ = kDefaultMaxQueueSize;
     core::ILogger* logger_ = nullptr;
-    UnboundThreadPolicy unbound_policy_;
     std::atomic<bool> main_thread_known_{false};
     const std::thread::id assembly_thread_ = std::this_thread::get_id();
     std::thread::id main_thread_id_{};

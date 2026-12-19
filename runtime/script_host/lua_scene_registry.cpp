@@ -230,7 +230,8 @@ std::vector<ArkNodeHandle> LuaSceneRegistry::active_custom_roots_for_type(std::s
 std::optional<LuaSceneRegistry::CustomSceneUpdateTarget> LuaSceneRegistry::resolve_update_target(
     ArkNodeHandle root) const {
     const auto ait = active_custom_scenes_.find(root);
-    if (ait == active_custom_scenes_.end() || !ait->second.alive) return std::nullopt;
+    if (ait == active_custom_scenes_.end() || !ait->second.alive || ait->second.closing ||
+        !ait->second.opener->owner->active()) return std::nullopt;
     const auto tit = custom_scene_types_.find(ait->second.type_id);
     if (tit == custom_scene_types_.end() || tit->second.on_update_ref == LUA_NOREF) return std::nullopt;
     CustomSceneUpdateTarget target;

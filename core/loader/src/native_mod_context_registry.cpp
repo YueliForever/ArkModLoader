@@ -91,7 +91,7 @@ std::shared_ptr<const ModContextRecord> NativeModContextRegistry::issue_context(
     entry->owner = std::move(owner);
 
     std::lock_guard lock(mutex_);
-    if (!entry->owner->active() || std::any_of(active_contexts_.begin(), active_contexts_.end(),
+    if (!accepting_ || !entry->owner->active() || std::any_of(active_contexts_.begin(), active_contexts_.end(),
         [&](const auto& item) { return item.second->owner == entry->owner; })) return nullptr;
     entry->data_dir = compute_mod_data_dir_locked(manifest.id);
     active_contexts_.emplace(entry->token, entry);
@@ -137,7 +137,7 @@ std::shared_ptr<const ModContextRecord> NativeModContextRegistry::revoke(const A
 
 bool NativeModContextRegistry::has_capability_id(const ArkModContext* ctx,
                                                  std::string_view capability_id) const {
-    const auto rec = resolve(ctx);
+    const auto rec = borrow(ctx);
     if (!rec || capability_id.empty()) return false;
     const uint32_t legacy = ModManifest::parse_capability_id_to_flag(capability_id);
     if (legacy != ARK_CAP_NONE) return rec->owner->permits(legacy);
@@ -160,6 +160,24 @@ void NativeModContextRegistry::clear() {
     for (const auto& [ctx, entry] : retired) {
         entry->owner->revoke();
     }
+}
+
+void NativeModContextRegistry::stop_admission() {
+    std::lock_guard lock(mutex_);
+    accepting_ = false;
+    for (const auto& item : active_contexts_) item.second->owner->invalidate();
+}
+
+void NativeModContextRegistry::resume_admission() {
+    std::lock_guard lock(mutex_);
+    accepting_ = true;
+}
+
+bool NativeModContextRegistry::drained() const {
+    std::lock_guard lock(mutex_);
+    return std::ranges::all_of(active_contexts_, [](const auto& item) {
+        return item.second->owner->drained();
+    });
 }
 
 } // namespace ark::core

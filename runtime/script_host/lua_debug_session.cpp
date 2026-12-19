@@ -297,6 +297,11 @@ LuaEvalResult LuaDebugSession::eval_repl(LuaScriptHost& host,
         return out;
     }
 
+    if (!host.vm_token()->owner->active()) {
+        out.error = "Lua activation stopped during evaluation";
+        lua_settop(L, base_top);
+        return out;
+    }
     const int nret = lua_gettop(L) - base_top;
     out.ok = true;
     if (nret <= 0) {

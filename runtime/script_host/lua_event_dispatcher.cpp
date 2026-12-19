@@ -84,6 +84,7 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
             const auto& call = *static_cast<const Call*>(lua_touserdata(state, 1));
             lua_rawgeti(state, LUA_REGISTRYINDEX, call.ref);
             if (call.push) call.push(state, call.ctx);
+            if (!core::current_owner()->active()) return 0;
             lua_call(state, call.arg_count, call.result_count);
             return call.result_count;
         });
@@ -108,14 +109,14 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
                 }
             }
             lua_pop(L, 1);
-            if (!delivery.add(result)) break;
+            if (entry->vm->owner->active() && !delivery.add(result)) break;
         }
     }
     if (err_cb) {
         for (const auto& [owner, emsg] : errors) {
             if (!owner->active()) continue;
             core::OwnerScope scope(owner);
-            err_cb(owner->mod_id, emsg, false);
+            if (scope.entered()) err_cb(owner->mod_id, emsg, false);
         }
     }
     return delivery.allows_default();

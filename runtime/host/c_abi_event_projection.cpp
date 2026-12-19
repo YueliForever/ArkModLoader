@@ -278,8 +278,8 @@ void CAbiEventProjection::handle_scene_enter(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
-        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
-            core::OwnerScope scope(s.owner);
+        core::OwnerScope scope(s.owner);
+        if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_enter");
             s.cb(&info, s.user_data);
         }
@@ -303,8 +303,8 @@ void CAbiEventProjection::handle_scene_init(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
-        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
-            core::OwnerScope scope(s.owner);
+        core::OwnerScope scope(s.owner);
+        if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_init");
             s.cb(&info, s.user_data);
         }
@@ -332,8 +332,8 @@ void CAbiEventProjection::handle_scene_exit(const RuntimeSceneEvent& ev) {
             info.root_node_handle = lookup.root_node_handle;
             info.scene_name = owned.c_str();
             for (const auto& s : *snap) {
-                if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
-                    core::OwnerScope scope(s.owner);
+                core::OwnerScope scope(s.owner);
+                if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
                     core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_exit");
                     s.cb(&info, s.user_data);
                 }
@@ -356,8 +356,8 @@ void CAbiEventProjection::handle_frame_tick(float dt) {
     }
     if (!snap || snap->empty()) return;
     for (const auto& s : *snap) {
-        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
-            core::OwnerScope scope(s.owner);
+        core::OwnerScope scope(s.owner);
+        if (scope.entered() && s.cb && s.subscribed->load(std::memory_order_acquire)) {
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_frame");
             core::ScopedTraceSection trace_sub("native.on_frame", s.mod_id);
             s.cb(dt, s.user_data);

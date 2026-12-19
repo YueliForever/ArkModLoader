@@ -59,6 +59,7 @@ void configure_manager_callbacks(HotReloadConfig& hrc, LuaScriptHost& lua, bool 
         st.aot_static_bridge = bridge && bridge->valid();
         return st;
     };
+    hrc.has_native_instance = [&loader](const core::OwnerToken& owner) { return loader.has_native_instance(owner); };
     hrc.shutdown_native_mod = [&loader](std::string_view mod_id) { return loader.shutdown_native_mod(mod_id); };
     hrc.query_host_dependencies = [source = hrc.published_capabilities, &extensions]() -> std::vector<core::ProvidedDependency> {
         std::vector<core::ProvidedDependency> out;
@@ -248,7 +249,6 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
 
 ManagerCommands::~ManagerCommands() {
     if (facade_) facade_->withdraw(this);
-    manager_->release_activations();
     services_.provide<CrashGuard>(nullptr);
     services_.provide<HotReloadManager>(nullptr);
 }

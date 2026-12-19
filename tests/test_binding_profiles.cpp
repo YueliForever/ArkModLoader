@@ -266,9 +266,9 @@ void test_runtime_binding_profile_loader() {
     }
 
     // 2. External JSON controls named bindings, including the native hook entry point
-    const fs::path tmp = fs::temp_directory_path() / "ark_m710_binding_profile_test";
+    const files::ScopedTempDir workspace("ark_binding_profile");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
     const fs::path prof_dir = tmp / "profiles";
     fs::create_directories(prof_dir, ec);
 
@@ -461,7 +461,6 @@ void test_runtime_binding_profile_loader() {
         ARK_CHECK(raw_img->binding_profile() == nullptr);
     }
 
-    fs::remove_all(tmp, ec);
 }
 
 void test_platform_binding_boundary() {
@@ -628,11 +627,8 @@ void test_typed_native_views_and_profile_driven_layout() {
     ARK_CHECK(roundtripped->data_rvas.size() == baseline->data_rvas.size());
     ARK_CHECK(roundtripped->data_rva("AudioManagerOffsets.GameManagerGlobalRva", 0) == 0x1c92968u);
 
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path tmp = fs::temp_directory_path() / ("ark_m8_3_profiles_" + std::to_string(stamp));
-    std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
+    const files::ScopedTempDir workspace("ark_profile_overlay");
+    const auto& tmp = workspace.path();
 
     // 2. Verify external overlay for baseline Build-ID merges overrides while preserving untouched keys.
     {
@@ -853,7 +849,6 @@ void test_typed_native_views_and_profile_driven_layout() {
     tick_svc.uninstall();
     ARK_CHECK(dir_vt[11] == reinterpret_cast<void*>(&fake_shifted_director_main_loop));
 
-    fs::remove_all(tmp, ec);
 }
 
 static void check_android_binding_facts(const core::BindingProfile* baseline, int rtti_count, int scene_count) {
@@ -1754,9 +1749,9 @@ void test_profile_code_patch_descriptors() {
             }
         };
 
-        const fs::path tmp = fs::temp_directory_path() / "ark_test_code_patch_m104";
+        const files::ScopedTempDir workspace("ark_code_patch");
+        const auto& tmp = workspace.path();
         std::error_code ec;
-        fs::remove_all(tmp, ec);
         const fs::path prof_dir = tmp / "profiles";
         fs::create_directories(prof_dir, ec);
 
@@ -1841,7 +1836,6 @@ void test_profile_code_patch_descriptors() {
         loader->revoke_mod_context(mod_a);
         loader->revoke_mod_context(unpriv_ctx);
         host.shutdown();
-        fs::remove_all(tmp, ec);
     }
 }
 
@@ -2245,11 +2239,9 @@ void test_gameplay_capability_granular_degradation() {
         std::vector<uint8_t> relro_;
     };
 
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const fs::path tmp = fs::temp_directory_path() / ("ark-gameplay-cap-granular-" + std::to_string(stamp));
+    const files::ScopedTempDir workspace("ark_gameplay_capabilities");
+    const auto& tmp = workspace.path();
     std::error_code ec;
-    fs::remove_all(tmp, ec);
-    fs::create_directories(tmp, ec);
 
     auto run_scenario = [&](std::string_view tag,
                             const BindingProfile& source_profile,
@@ -2507,7 +2499,6 @@ void test_gameplay_capability_granular_degradation() {
         host.shutdown();
     }
 
-    fs::remove_all(tmp, ec);
 }
 
 void test_ios_non_unique_rtti_and_embedded_profiles() {
@@ -2897,9 +2888,9 @@ void test_bundled_auto_adapt_profiles_and_apk_zip_reader() {
     using namespace ark::runtime;
     namespace fs = std::filesystem;
 
-    const fs::path root = fs::temp_directory_path() / "ark_test_bundled_auto_adapt_profiles";
+    const files::ScopedTempDir workspace("ark_bundled_profiles");
+    const auto& root = workspace.path();
     std::error_code ec;
-    fs::remove_all(root, ec);
     const fs::path user_dir = root / "user_profiles";
     const fs::path bundled_dir = root / "Frameworks" / "ark_profiles";
     fs::create_directories(user_dir, ec);
@@ -3045,7 +3036,6 @@ void test_bundled_auto_adapt_profiles_and_apk_zip_reader() {
         ARK_CHECK(res.profile->find_symbol("GameScene::init")->rva == 0x99990u);
     }
 
-    fs::remove_all(root, ec);
 }
 
 void test_world_play_and_provider_ownership() {

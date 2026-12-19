@@ -96,6 +96,7 @@ public:
     void reset_vm() override;
     void set_mod_memory_limit(std::string_view mod_id, uint32_t mib) override;
     void remove_callbacks_for_mod(std::string_view mod_id) override;
+    [[nodiscard]] bool calls_drained() const;
     void collect_garbage() override;
     [[nodiscard]] size_t vm_memory_bytes() const override;
     [[nodiscard]] std::vector<ModResourceMetrics> list_mod_metrics() const override;

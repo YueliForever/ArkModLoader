@@ -23,9 +23,13 @@ uint64_t unique_id() {
 const OwnerToken& current_owner() noexcept { return executing; }
 
 NativeLuaScope::NativeLuaScope(OwnerToken executor) noexcept
-    : previous_(std::exchange(native_call, this)), executor_(std::move(executor)) {}
+    : previous_(std::exchange(native_call, this)), executor_(std::move(executor)),
+      entered_(!executor_ || executor_->enter()) {}
 
-NativeLuaScope::~NativeLuaScope() { native_call = previous_; }
+NativeLuaScope::~NativeLuaScope() {
+    if (entered_ && executor_) executor_->leave();
+    native_call = previous_;
+}
 
 const OwnerToken& native_lua_executor() noexcept {
     static const OwnerToken empty;
@@ -44,9 +48,11 @@ OwnerToken native_resource_owner(std::string_view mod_id) noexcept {
 
 OwnerScope::OwnerScope(OwnerToken owner) noexcept
     : previous_(std::exchange(executing, std::move(owner))),
-      previous_native_(std::exchange(native_call, nullptr)) {}
+      previous_native_(std::exchange(native_call, nullptr)),
+      entered_(!executing || executing->enter()) {}
 
 OwnerScope::~OwnerScope() {
+    if (entered_ && executing) executing->leave();
     native_call = previous_native_;
     executing = std::move(previous_);
 }
@@ -112,23 +118,49 @@ size_t ActivationOwner::resource_count(ResourceThread thread) const {
         [thread](const Registration& entry) { return entry.thread == thread; }));
 }
 
+bool ActivationOwner::enter() noexcept {
+    auto n = calls_.load(std::memory_order_relaxed);
+    while (n < closed - 1) {
+        if (calls_.compare_exchange_weak(n, n + 1, std::memory_order_acquire)) {
+            if (!package_ || package_->active()) return true;
+            leave();
+            return false;
+        }
+    }
+    return false;
+}
+
 void ActivationOwner::invalidate() noexcept {
-    live_.store(false, std::memory_order_release);
+    calls_.fetch_or(closed, std::memory_order_acq_rel);
     capabilities.store(0, std::memory_order_release);
 }
 
-void ActivationOwner::revoke() noexcept {
-    std::vector<Registration> pending;
+void ActivationOwner::disconnect() noexcept { cleanup(true); }
+void ActivationOwner::revoke() noexcept { cleanup(false); }
+
+void ActivationOwner::cleanup(bool sources_only) noexcept {
+    invalidate();
+    // Requests (1110), queues (1100) and event subscriptions (1000) can
+    // disconnect immediately. Keep VM references, leases and buffers until drain.
+    OwnerScope scope(shared_from_this());
     {
         std::lock_guard lock(mutex_);
-        invalidate();
-        pending.swap(registrations_);
+        if (cleaning_) return;
+        cleaning_ = true;
     }
-    if (pending.empty()) return;
-    OwnerScope scope(shared_from_this());
-    for (auto it = pending.rbegin(); it != pending.rend(); ++it) {
+    for (;;) {
+        std::function<void()> action;
+        {
+            std::lock_guard lock(mutex_);
+            if (registrations_.empty() || (sources_only && registrations_.back().order < 1000)) {
+                cleaning_ = false;
+                break;
+            }
+            action = std::move(registrations_.back().cleanup);
+            registrations_.pop_back();
+        }
         try {
-            it->cleanup();
+            action();
         } catch (...) {
             ++failures_;
         }

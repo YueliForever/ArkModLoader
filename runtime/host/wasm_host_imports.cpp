@@ -164,8 +164,8 @@ WasmEnvironment::WasmEnvironment(ServiceLocator& services, WasmImportServices im
     bindings.on_trap = [this, &main_thread, &guard](std::string_view owner, std::string_view message) {
         const auto token = core::current_owner();
         if (!token || !token->active() || token->mod_id != owner || token->backend != core::Backend::Wasm) return;
-        (void)main_thread.post([weak = manager_, &guard, token, error = std::string(message)] {
-            if (const auto manager = weak.lock(); manager && token->active() &&
+        (void)main_thread.post([weak = manager_, &main_thread, &guard, token, error = std::string(message)] {
+            if (const auto manager = weak.lock(); main_thread.accepting() && manager && token->active() &&
                 manager->activation_owner(token->mod_id, core::Backend::Wasm) == token &&
                 guard.record_mod_error(token->mod_id, error, false)) {
                 manager->rollback_and_quarantine(token->mod_id, error);

@@ -27,6 +27,9 @@ class LuaVmToken {
 public:
     // Assigned once before this registry is exposed to a script.
     core::OwnerToken owner;
+    // Only accessed under the owning host's VM execution lock.
+    size_t selections = 0;
+    bool remove_on_return = false;
 
     void retire(int ref) noexcept;
     void drain_locked(lua_State* L);
