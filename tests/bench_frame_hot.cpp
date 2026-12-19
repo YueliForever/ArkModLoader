@@ -139,6 +139,35 @@ int main(int argc, char** argv) {
     }
 
     std::vector<BenchStats> results;
+    {
+        using namespace ark::core;
+        ModManifest mod;
+        mod.id = "bench.activation";
+        mod.manifest_version = 2;
+        mod.capabilities = ARK_CAP_LOCAL_IPC;
+        auto token = issue_owner(mod, Backend::Lua);
+        ResourceDomain service;
+        size_t releases = 0;
+        auto cleanup = [&](std::string_view) { ++releases; };
+        results.push_back(run_bench("OwnerScope + capability check", 100, 200000, [&] {
+            OwnerScope scope(token);
+            if (!current_owner()->permits(ARK_CAP_LOCAL_IPC)) std::abort();
+        }));
+        {
+            OwnerScope scope(token);
+            results.push_back(run_bench("ResourceDomain::track (same bucket)", 100, 100000, [&] {
+                if (!service.track(mod.id, cleanup, 1)) std::abort();
+            }));
+        }
+        token->revoke();
+        if (releases != 1) std::abort();
+        results.push_back(run_bench("Issue + register + revoke (1 domain)", 100, 10000, [&] {
+            auto owner = issue_owner(mod, Backend::Lua);
+            OwnerScope scope(owner);
+            if (!service.track(mod.id, cleanup, 1)) std::abort();
+            owner->revoke();
+        }));
+    }
 
     // 1. TypedEventBus::FastChannel<FrameTickEvent> (0 / 4 / 16 raw subscribers)
     {

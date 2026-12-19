@@ -13,6 +13,7 @@ namespace ark::runtime {
 namespace {
 
 constexpr const char* kChartServiceVfsModId = "__ark_custom_chart_catalog__";
+constexpr const char* kMergedLists = "__ark_custom_chart_catalog__:lists";
 
 std::string_view trim_ws(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
@@ -70,6 +71,7 @@ bool CustomChartService::is_valid_json_object_snippet(std::string_view snippet) 
 }
 
 bool CustomChartService::register_chart(CustomChartEntry entry, std::string* out_error) {
+    entry.activation = core::current_owner();
     if (entry.owner_mod_id.empty()) {
         if (out_error) *out_error = "owner_mod_id is required";
         return false;
@@ -88,11 +90,19 @@ bool CustomChartService::register_chart(CustomChartEntry entry, std::string* out
     }
 
     std::lock_guard lock(mutex_);
+    if (!track_owner(entry.owner_mod_id)) {
+        if (out_error) *out_error = "Custom chart owner is invalid";
+        return false;
+    }
     // Replace existing entry with same song_id if higher/equal priority
     for (auto& existing : entries_) {
         if (existing.song_id == entry.song_id) {
             if (entry.priority >= existing.priority) {
+                core::OwnerScope host_mounts({});
+                vfs_.unmount_directory(kChartServiceVfsModId, "songs/" + entry.song_id);
+                vfs_.unmount_mod(kMergedLists);
                 existing = std::move(entry);
+                ++revision_;
                 return true;
             }
             if (out_error) *out_error = "Higher-priority custom chart already owns song_id";
@@ -100,23 +110,31 @@ bool CustomChartService::register_chart(CustomChartEntry entry, std::string* out
         }
     }
     entries_.push_back(std::move(entry));
+    ++revision_;
     return true;
 }
 
 void CustomChartService::unregister_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
-    entries_.erase(
-        std::remove_if(entries_.begin(), entries_.end(),
-                       [&](const CustomChartEntry& e) { return e.owner_mod_id == mod_id; }),
-        entries_.end());
-    if (entries_.empty()) {
-        vfs_.unmount_mod(kChartServiceVfsModId);
-    }
+    const auto owner = core::current_owner();
+    core::OwnerScope host_mounts({});
+    const auto removed = std::erase_if(entries_, [&](const CustomChartEntry& e) {
+        if (e.activation != owner || e.owner_mod_id != mod_id) return false;
+        vfs_.unmount_directory(kChartServiceVfsModId, "songs/" + e.song_id);
+        return true;
+    });
+    if (!removed) return;
+    // The host's merged index may contain the retired entries. Rebuild lazily
+    // on the next list read, leaving the other charts' directories available.
+    vfs_.unmount_mod(kMergedLists);
+    ++revision_;
 }
 
 void CustomChartService::clear() {
+    core::OwnerScope host_mounts({});
     std::lock_guard lock(mutex_);
     entries_.clear();
+    ++revision_;
     vfs_.unmount_mod(kChartServiceVfsModId);
 }
 
@@ -233,6 +251,7 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
     ArkSandboxMode sandbox_mode,
     std::string_view base_songlist_json,
     std::string_view base_packlist_json) {
+    core::OwnerScope host_mounts({});
     CatalogMergeResult res;
     if (sandbox_mode != ARK_SANDBOX_OFFLINE) {
         res.error = "CustomChartService requires ARK_SANDBOX_OFFLINE (Offline Sandbox Guard)";
@@ -240,10 +259,15 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
         return res;
     }
 
+    // Serialize writers of the two shared cache files without blocking
+    // activation teardown while reading or writing files.
+    std::lock_guard writer(materialize_mutex_);
     std::vector<CustomChartEntry> snapshot;
+    uint64_t revision;
     {
         std::lock_guard lock(mutex_);
         snapshot = entries_;
+        revision = revision_;
     }
 
     if (snapshot.empty()) {
@@ -290,43 +314,50 @@ CatalogMergeResult CustomChartService::materialize_and_mount(
         return res;
     }
 
-    const fs::path songlist_path = out_dir / "songlist";
-    {
-        std::ofstream ofs(songlist_path, std::ios::binary | std::ios::trunc);
-        if (!ofs) {
-            res.error = "Failed to write merged songlist";
-            return res;
-        }
-        ofs.write(merged_songs->data(), static_cast<std::streamsize>(merged_songs->size()));
+    const auto write_cache = [](const fs::path& path, const std::string& data) {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        out.close();
+        return out.good();
+    };
+    const auto songlist_path = out_dir / "songlist";
+    const auto packlist_path = out_dir / "packlist";
+    if (!write_cache(songlist_path, *merged_songs) ||
+        (merged_packs && !write_cache(packlist_path, *merged_packs))) {
+        res.error = "Failed to write merged chart lists";
+        return res;
     }
 
+    std::unique_lock lock(mutex_);
+    if (revision != revision_) {
+        res.error = "Custom charts changed during materialization";
+        return res;
+    }
     vfs_.unmount_mod(kChartServiceVfsModId);
-    const std::string songlist_utf8 = core::path_to_generic_utf8(songlist_path);
-    vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/songlist", songlist_utf8);
-    res.merged_songlist_path = songlist_utf8;
-    res.merged_songs = extra_songs.size();
-
-    if (merged_packs) {
-        const fs::path packlist_path = out_dir / "packlist";
-        std::ofstream ofs(packlist_path, std::ios::binary | std::ios::trunc);
-        if (!ofs) {
-            res.error = "Failed to write merged packlist";
+    const auto songlist_utf8 = core::path_to_generic_utf8(songlist_path);
+    const auto packlist_utf8 = core::path_to_generic_utf8(packlist_path);
+    if (!vfs_.mount_file(kMergedLists, 1000, "songs/songlist", songlist_utf8) ||
+        (merged_packs && !vfs_.mount_file(kMergedLists, 1000, "songs/packlist", packlist_utf8))) {
+        vfs_.unmount_mod(kChartServiceVfsModId);
+        res.error = "Failed to mount merged chart lists";
+        return res;
+    }
+    for (const auto& e : snapshot) {
+        if (!e.chart_host_dir.empty() &&
+            !vfs_.mount_directory(kChartServiceVfsModId, e.priority, "songs/" + e.song_id, e.chart_host_dir)) {
+            vfs_.unmount_mod(kChartServiceVfsModId);
+            res.error = "Failed to mount custom chart directory";
             return res;
         }
-        ofs.write(merged_packs->data(), static_cast<std::streamsize>(merged_packs->size()));
-        const std::string packlist_utf8 = core::path_to_generic_utf8(packlist_path);
-        vfs_.mount_file(kChartServiceVfsModId, 1000, "songs/packlist", packlist_utf8);
+    }
+    res.merged_songlist_path = songlist_utf8;
+    res.merged_songs = extra_songs.size();
+    if (merged_packs) {
         res.merged_packlist_path = packlist_utf8;
         res.merged_packs = extra_packs.size();
     }
 
-    // Mount every custom song's chart/audio/jacket directory into songs/<song_id>/
-    for (const auto& e : snapshot) {
-        if (!e.chart_host_dir.empty()) {
-            vfs_.mount_directory(kChartServiceVfsModId, e.priority, "songs/" + e.song_id, e.chart_host_dir);
-        }
-    }
-
+    lock.unlock();
     res.ok = true;
     if (logger_) {
         logger_->log(ARK_LOG_INFO, "CustomCharts",

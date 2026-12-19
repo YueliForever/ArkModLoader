@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -56,6 +58,11 @@ struct GraphicsMediaStatus {
  * BOTH ARM64 real devices and x86_64 Houdini emulators.
  */
 class GraphicsMediaService {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 800);
+    }
+
 public:
     GraphicsMediaService(IUiBridgePort* ui = nullptr,
                          IGameplayPort* gameplay = nullptr,
@@ -147,6 +154,7 @@ private:
         int32_t priority = 0;
         ArkRenderPassFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
 
     void init_exported_api_table();

@@ -1270,30 +1270,77 @@ void test_c_abi_v0_2_host_api_and_song_db_signature() {
 
     static int native_frames = 0;
     static int native_shutdowns = 0;
-    native_frames = native_shutdowns = 0;
+    static int native_notes = 0;
+    static int late_registrations = 0;
+    static const ArkHostLifecycleAPI* native_lifecycle = nullptr;
+    static const ArkGameplayAPI* native_gameplay = nullptr;
+    static const ArkModContext* saved_context = nullptr;
+    static uint64_t saved_note = 0;
+    native_frames = native_shutdowns = native_notes = late_registrations = 0;
     ModManifest native_manifest;
     native_manifest.id = "demo.native";
     native_manifest.version = {0, 1, 0};
     const auto native_init = +[](const ArkModContext* ctx, const ArkHostAPI* host, const ArkModMetadata** metadata) -> bool {
         static constexpr ArkModMetadata native_meta{"demo.native", "Native", "0.1.0", ARK_CAP_NONE, 0};
         *metadata = &native_meta;
-        const auto* lifecycle = ark::sdk::import_api<ArkHostLifecycleAPI>(host);
-        return lifecycle && lifecycle->subscribe_frame_tick &&
-               lifecycle->subscribe_frame_tick(ctx, [](float, void*) { ++native_frames; }, nullptr) != 0;
+        saved_context = ctx;
+        native_lifecycle = ark::sdk::import_api<ArkHostLifecycleAPI>(host);
+        native_gameplay = ark::sdk::import_api<ArkGameplayAPI>(
+            host, ARK_GAMEPLAY_API_MOD_ID, ARK_GAMEPLAY_API_NAME, ARK_GAMEPLAY_API_VERSION);
+        if (!native_lifecycle || !native_gameplay) return false;
+        saved_note = native_gameplay->subscribe_note_judged(
+            [](const ArkNoteJudgedInfo*, void*) { ++native_notes; }, nullptr);
+        return saved_note && native_lifecycle->subscribe_frame_tick(
+            ctx, [](float, void*) { ++native_frames; }, nullptr) != 0;
     };
-    const auto native_shutdown = +[] { ++native_shutdowns; };
+    const auto native_shutdown = +[] {
+        ++native_shutdowns;
+        if (native_lifecycle && native_lifecycle->subscribe_frame_tick(
+            saved_context, [](float, void*) {}, nullptr)) ++late_registrations;
+        if (native_gameplay && native_gameplay->subscribe_note_judged(
+            [](const ArkNoteJudgedInfo*, void*) {}, nullptr)) ++late_registrations;
+    };
     std::string native_error;
     native_manifest.capabilities = ARK_CAP_CUSTOM_CHART;
     ARK_CHECK(!loader.initialize_native_mod(native_manifest, native_init, native_shutdown, native_error));
     event_bus.publish(FrameTickEvent{0.016f});
+    bridge.dispatch_note_judged(ni);
     ARK_CHECK(native_frames == 0 && native_shutdowns == 1);
+    ARK_CHECK(native_notes == 0 && late_registrations == 0);
+    const auto* failed_context = saved_context;
     native_manifest.capabilities = ARK_CAP_NONE;
     ARK_CHECK(loader.initialize_native_mod(native_manifest, native_init, native_shutdown, native_error));
+    ARK_CHECK(failed_context != saved_context && api.get_mod_id(failed_context) == nullptr);
+    {
+        auto sibling = issue_owner(native_manifest, Backend::Native);
+        OwnerScope scope(sibling);
+        ARK_CHECK(api.get_mod_id(saved_context) == nullptr);
+        gp->unsubscribe_note_judged(saved_note);
+    }
+    // A native callback registered from a Lua bridge must not outlive its DSO,
+    // even if the unrelated script VM remains active.
+    const auto lua_caller = issue_owner(native_manifest, Backend::Lua);
+    const auto native_provider = loader.contexts().resolve(saved_context)->owner;
+    OwnerToken observed;
+    {
+        OwnerScope lua_scope(lua_caller);
+        NativeLuaScope call(native_provider);
+        ARK_CHECK(gp->subscribe_note_judged([](const ArkNoteJudgedInfo*, void* data) {
+            *static_cast<OwnerToken*>(data) = current_owner();
+        }, &observed));
+    }
     event_bus.publish(FrameTickEvent{0.016f});
-    ARK_CHECK(native_frames == 1);
+    bridge.dispatch_note_judged(ni);
+    ARK_CHECK(native_frames == 1 && native_notes == 1);
+    ARK_CHECK(observed == native_provider);
+    observed.reset();
     loader.shutdown_native_mods();
     event_bus.publish(FrameTickEvent{0.016f});
+    bridge.dispatch_note_judged(ni);
     ARK_CHECK(native_frames == 1 && native_shutdowns == 2);
+    ARK_CHECK(native_notes == 1 && late_registrations == 0);
+    ARK_CHECK(!observed && lua_caller->active());
+    lua_caller->revoke();
     loader.set_native_event_bridge(nullptr);
     event_projection.unbind();
 

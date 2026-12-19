@@ -122,59 +122,71 @@ void ChartCompilationService::init_exported_api_table() {
         return svc && svc->is_installed();
     };
     const auto chart_pipeline_set_extended_ast_mode = [](const char* mod, bool enabled) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return svc && mod && svc->set_extended_ast_mode(mod, enabled);
     };
     const auto chart_pipeline_register_note_parser = [](const char* mod, const char* kw,
                                             ArkNativeNoteParserFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod && kw) ? svc->register_native_note_parser(mod, kw, fn, ud) : 0;
     };
     const auto chart_pipeline_register_directive = [](const char* mod, const char* kw,
                                           ArkNativeDirectiveFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod && kw) ? svc->register_native_directive(mod, kw, fn, ud) : 0;
     };
     const auto chart_pipeline_register_timinggroup_hook = [](const char* mod,
                                                  ArkTimingGroupAttrFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_timinggroup_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_logic_pre_build = [](const char* mod, int32_t prio,
                                                 ArkLogicPreBuildFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_logic_pre_build(mod, prio, fn, ud) : 0;
     };
     const auto chart_pipeline_register_logic_post_build = [](const char* mod, int32_t prio,
                                                  ArkLogicPostBuildFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_logic_post_build(mod, prio, fn, ud) : 0;
     };
     const auto chart_pipeline_register_ast_destroy = [](const char* mod,
                                             ArkChartLifetimeFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_ast_destroy(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_chart_destroy = [](const char* mod,
                                               ArkChartLifetimeFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_chart_destroy(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_render_arctap_hook = [](const char* mod,
                                                    ArkRenderArcTapBuiltFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_render_arctap_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_register_note_opacity_hook = [](const char* mod,
                                                   ArkNoteOpacityFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_note_opacity_hook(mod, fn, ud) : 0;
     };
     const auto chart_pipeline_unregister_callback = [](const char* mod, uint64_t h) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return svc && mod && svc->unregister_callback(mod, h);
     };
     const auto chart_pipeline_unregister_mod = [](const char* mod) {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         if (auto* svc = chart_pipeline_detail::active_chart_pipeline_instance(); svc && mod) {
             svc->unregister_mod(mod);
         }
@@ -218,11 +230,13 @@ void ChartCompilationService::init_exported_api_table() {
     };
     const auto chart_pipeline_register_aff_preprocessor = [](const char* mod, int32_t priority,
                                                              ArkAffPreprocessFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_aff_preprocessor(mod, priority, fn, ud) : 0;
     };
     const auto chart_pipeline_register_sky_ranges = [](const char* mod,
                                                        ArkSkyRangesFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = chart_pipeline_detail::active_chart_pipeline_instance();
         return (svc && mod) ? svc->register_native_sky_ranges(mod, fn, ud) : 0;
     };
@@ -272,10 +286,11 @@ ChartCompilationStatus ChartCompilationService::status() const {
 }
 
 bool ChartCompilationService::set_extended_ast_mode(std::string_view mod_id, bool enabled) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
-    if (enabled) extended_ast_requesters_.emplace(mod_id);
-    else extended_ast_requesters_.erase(std::string(mod_id));
+    if (enabled) extended_ast_requesters_.emplace(core::resource_key(mod_id));
+    else extended_ast_requesters_.erase(core::resource_key(mod_id));
     return true;
 }
 
@@ -285,12 +300,13 @@ bool ChartCompilationService::is_extended_ast_mode_active() const {
 }
 
 bool ChartCompilationService::set_authored_arctap_spans(std::string_view mod_id, bool enabled) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || (enabled && (!authored_arctap_gate_ || !hooks_.logic_stage_hooked || !hooks_.render_stage_hooked))) {
         return false;
     }
     std::lock_guard lock(mutex_);
-    if (enabled) authored_arctap_requesters_.emplace(mod_id);
-    else authored_arctap_requesters_.erase(std::string(mod_id));
+    if (enabled) authored_arctap_requesters_.emplace(core::resource_key(mod_id));
+    else authored_arctap_requesters_.erase(core::resource_key(mod_id));
     return true;
 }
 
@@ -308,6 +324,7 @@ std::optional<core::CodeWordChange> ChartCompilationService::authored_arctap_gat
 
 bool ChartCompilationService::set_extended_chart_rules(std::string_view mod_id,
                                                        const ExtendedChartRulesConfig& cfg) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
     if ((cfg.all_scenecontrol && !scene_control_gate_patch_) ||
@@ -315,9 +332,9 @@ bool ChartCompilationService::set_extended_chart_rules(std::string_view mod_id,
         return false;
     }
     if (!cfg.any()) {
-        extended_rules_requesters_.erase(std::string(mod_id));
+        extended_rules_requesters_.erase(core::resource_key(mod_id));
     } else {
-        extended_rules_requesters_[std::string(mod_id)] = cfg;
+        extended_rules_requesters_[core::resource_key(mod_id)] = cfg;
     }
     return true;
 }
@@ -375,6 +392,7 @@ uint64_t ChartCompilationService::register_native_note_parser(std::string_view m
                                                               std::string_view keyword,
                                                               ArkNativeNoteParserFn fn,
                                                               void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || keyword.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -387,6 +405,7 @@ uint64_t ChartCompilationService::register_native_directive(std::string_view mod
                                                             std::string_view keyword,
                                                             ArkNativeDirectiveFn fn,
                                                             void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || keyword.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -398,6 +417,7 @@ uint64_t ChartCompilationService::register_native_directive(std::string_view mod
 uint64_t ChartCompilationService::register_native_timinggroup_hook(std::string_view mod_id,
                                                                    ArkTimingGroupAttrFn fn,
                                                                    void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -410,6 +430,7 @@ uint64_t ChartCompilationService::register_native_logic_pre_build(std::string_vi
                                                                   int32_t priority,
                                                                   ArkLogicPreBuildFn fn,
                                                                   void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -423,6 +444,7 @@ uint64_t ChartCompilationService::register_native_logic_post_build(std::string_v
                                                                    int32_t priority,
                                                                    ArkLogicPostBuildFn fn,
                                                                    void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -435,6 +457,7 @@ uint64_t ChartCompilationService::register_native_logic_post_build(std::string_v
 uint64_t ChartCompilationService::register_native_ast_destroy(std::string_view mod_id,
                                                               ArkChartLifetimeFn fn,
                                                               void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -445,6 +468,7 @@ uint64_t ChartCompilationService::register_native_ast_destroy(std::string_view m
 uint64_t ChartCompilationService::register_native_chart_destroy(std::string_view mod_id,
                                                                 ArkChartLifetimeFn fn,
                                                                 void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -455,6 +479,7 @@ uint64_t ChartCompilationService::register_native_chart_destroy(std::string_view
 uint64_t ChartCompilationService::register_native_render_arctap_hook(std::string_view mod_id,
                                                                      ArkRenderArcTapBuiltFn fn,
                                                                      void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -466,6 +491,7 @@ uint64_t ChartCompilationService::register_native_render_arctap_hook(std::string
 uint64_t ChartCompilationService::register_native_note_opacity_hook(std::string_view mod_id,
                                                                     ArkNoteOpacityFn fn,
                                                                     void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -521,6 +547,7 @@ uint64_t ChartCompilationService::register_native_sky_ranges(std::string_view mo
 uint64_t ChartCompilationService::register_lua_directive(std::string_view mod_id,
                                                          std::string_view keyword,
                                                          LuaDirectiveFn fn) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || keyword.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -531,6 +558,7 @@ uint64_t ChartCompilationService::register_lua_directive(std::string_view mod_id
 
 uint64_t ChartCompilationService::register_lua_timinggroup_hook(std::string_view mod_id,
                                                                 LuaTimingGroupFn fn) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -542,6 +570,7 @@ uint64_t ChartCompilationService::register_lua_timinggroup_hook(std::string_view
 uint64_t ChartCompilationService::register_lua_chart_build_hook(std::string_view mod_id,
                                                                 int32_t priority,
                                                                 LuaChartBuildFn fn) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
@@ -552,6 +581,7 @@ uint64_t ChartCompilationService::register_lua_chart_build_hook(std::string_view
 }
 
 uint64_t ChartCompilationService::register_sky_ranges(std::string_view mod_id, ChartSkyRangesFn fn) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t handle = next_handle_++;
@@ -567,6 +597,8 @@ std::vector<ChartTimeRange> ChartCompilationService::sky_ranges(const ChartPrepa
     }
     std::vector<ChartTimeRange> ranges;
     for (const auto& entry : snapshot) {
+        if (entry.activation && !entry.activation->active()) continue;
+        core::OwnerScope scope(entry.activation);
         if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
         auto spec = entry.fn(chart);
         ranges.insert(ranges.end(), spec.begin(), spec.end());
@@ -582,6 +614,7 @@ bool ChartCompilationService::has_sky_ranges_hooks() const {
 uint64_t ChartCompilationService::register_aff_preprocess(std::string_view mod_id,
                                                           int32_t priority,
                                                           AffPreprocessFn fn) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t handle = next_handle_++;
@@ -612,6 +645,8 @@ bool ChartCompilationService::run_aff_preprocessors(std::string_view input,
     bool modified = false;
     for (const auto& entry : snapshot) {
         if (!entry.fn) continue;
+        if (entry.activation && !entry.activation->active()) continue;
+        core::OwnerScope scope(entry.activation);
         if (isolator_ && !isolator_->allows_playfield_mutation(entry.owner_mod_id)) continue;
         const std::string_view view = modified ? std::string_view(current) : input;
         auto res = entry.fn(view, context);
@@ -650,7 +685,7 @@ bool ChartCompilationService::unregister_callback(std::string_view mod_id, uint6
     auto erase_from = [&](auto& vec) -> bool {
         const size_t before = vec.size();
         std::erase_if(vec, [&](const auto& e) {
-            return e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
+            return core::same_owner(e.activation) && e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
         });
         return vec.size() != before;
     };
@@ -671,15 +706,15 @@ bool ChartCompilationService::unregister_callback(std::string_view mod_id, uint6
 }
 
 size_t ChartCompilationService::unregister_mod(std::string_view mod_id) {
-    if (mod_id.empty()) return 0;
+    if (mod_id.empty() || (core::current_owner() && core::current_owner()->mod_id != mod_id)) return 0;
     std::lock_guard lock(mutex_);
     size_t removed = 0;
-    removed += extended_ast_requesters_.erase(std::string(mod_id));
-    removed += authored_arctap_requesters_.erase(std::string(mod_id));
-    removed += extended_rules_requesters_.erase(std::string(mod_id));
+    removed += extended_ast_requesters_.erase(core::resource_key(mod_id));
+    removed += authored_arctap_requesters_.erase(core::resource_key(mod_id));
+    removed += extended_rules_requesters_.erase(core::resource_key(mod_id));
     auto erase_mod = [&](auto& vec) {
         const size_t before = vec.size();
-        std::erase_if(vec, [&](const auto& e) { return e.owner_mod_id == mod_id; });
+        std::erase_if(vec, [&](const auto& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; });
         removed += (before - vec.size());
     };
     erase_mod(note_parsers_);

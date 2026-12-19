@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <climits>
 #include <cstdint>
@@ -36,7 +38,6 @@ public:
     void set_sandbox_mode(ArkSandboxMode mode);
     void attach_scene(void* scene) override;
     void detach_scene(void* scene) override;
-    void claim_control(std::string_view mod_id) override;
     void unregister_mod(std::string_view mod_id);
 
     static constexpr float kMinClockRate = 0.25f;
@@ -123,7 +124,9 @@ private:
     double seek_remainder_ = 0.0;
 
     mutable std::mutex mutex_;
-    std::string owner_;
+    core::ResourceDomain ownership_;
+    bool reserve_control(std::string_view offline_reason);
+    core::OwnerToken controller_;
 };
 
 } // namespace ark::runtime

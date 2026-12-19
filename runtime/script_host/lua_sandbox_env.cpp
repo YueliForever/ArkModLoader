@@ -255,7 +255,7 @@ int lua_sandbox_require_impl(lua_State* L) {
     }
 
     std::string code;
-    const auto embedded = id->mod_id == "ark.mod_manager" ? id->host->embedded_manager_reader() : nullptr;
+    const auto embedded = id->host->embedded_manager_reader();
     if (embedded) {
         const std::string prefix = "ark.mod_manager/" + rel;
         if (!embedded(prefix + ".lua", code) && !embedded(prefix + "/init.lua", code)) {
@@ -393,8 +393,7 @@ void push_bound_template_value(lua_State* L, int val_idx, int identity_ud_idx, i
             luaL_testudata(L, val, NativeLuaBridgeAdapter::kNativeLuaFnMarkerMetaName));
         native_marker && native_marker->entry) {
         lua_pushvalue(L, id_ud);
-        lua_pushlightuserdata(
-            L, const_cast<NativeLuaBridgeAdapter::NativeLuaFunctionEntry*>(native_marker->entry));
+        lua_pushvalue(L, val); // The closure keeps the marker alive until GC.
         lua_pushcclosure(L, NativeLuaBridgeAdapter::lua_native_bridge_trampoline, 2);
     } else if (auto* marker = static_cast<GatedFnMarker*>(
                    luaL_testudata(L, val, LuaSandboxEnv::kGatedFnMarkerMetaName));
@@ -555,7 +554,6 @@ void LuaSandboxEnv::init_template_locked(lua_State* L,
 
 void LuaSandboxEnv::reset_for_vm_close_locked() {
     mod_envs_.clear();
-    mod_script_roots_.clear();
     deprecated_warned_.clear();
     ark_templates_.clear();
 }
@@ -636,7 +634,7 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
     auto* mem = lua_newuserdatauv(L, sizeof(lua_bind::ModIdentityUserdata), 0);
     luaL_setmetatable(L, lua_bind::kModIdentityMetaName);
     auto* identity = new (mem) lua_bind::ModIdentityUserdata{
-        std::make_shared<lua_bind::ModIdentity>(lua_bind::ModIdentity{host, key, priority})};
+        std::make_shared<lua_bind::ModIdentity>(lua_bind::ModIdentity{host, key, priority, host->vm_token()->owner})};
     const int identity_ud_idx = lua_gettop(L);
 
     lua_newtable(L);
@@ -700,11 +698,6 @@ int LuaSandboxEnv::ensure_mod_env_locked(lua_State* L,
 
 void LuaSandboxEnv::remove_mod_locked(lua_State* L, std::string_view mod_id) {
     const std::string key(mod_id);
-    mod_script_roots_.erase(key);
-    mod_capabilities_.erase(key);
-    mod_capability_ids_.erase(key);
-    mod_experimental_apis_.erase(key);
-
     const std::string prefix = key + "|";
     for (auto it = deprecated_warned_.begin(); it != deprecated_warned_.end();) {
         if (it->starts_with(prefix)) {
@@ -855,78 +848,6 @@ void LuaSandboxEnv::unregister_hook_payload_locked(std::string_view type_tag) {
 const LuaHookPayloadSpec* LuaSandboxEnv::find_hook_payload_locked(std::string_view type_tag) const {
     const auto it = std::ranges::find(hook_payloads_, type_tag, &decltype(hook_payloads_)::value_type::first);
     return it == hook_payloads_.end() ? nullptr : &it->second;
-}
-
-void LuaSandboxEnv::set_mod_script_root_locked(std::string_view mod_id, std::string root_dir) {
-    const std::string key(mod_id);
-    if (root_dir.empty()) {
-        mod_script_roots_.erase(key);
-    } else {
-        mod_script_roots_[key] = std::move(root_dir);
-    }
-}
-
-std::string LuaSandboxEnv::mod_script_root_locked(std::string_view mod_id) const {
-    const auto it = mod_script_roots_.find(std::string(mod_id));
-    return (it != mod_script_roots_.end()) ? it->second : std::string{};
-}
-
-void LuaSandboxEnv::set_mod_capabilities_locked(std::string_view mod_id, uint32_t capabilities) {
-    const std::string key(mod_id);
-    mod_capabilities_[key] = capabilities;
-    auto& ids = mod_capability_ids_[key];
-    for (const auto& cid : core::ModManifest::capability_ids_from_mask(capabilities)) {
-        ids.insert(cid);
-    }
-}
-
-void LuaSandboxEnv::set_mod_capability_ids_locked(std::string_view mod_id,
-                                                  const std::vector<std::string>& capability_ids) {
-    const std::string key(mod_id);
-    std::unordered_set<std::string> ids;
-    uint32_t projected = mod_capabilities_locked(mod_id);
-    for (const auto& raw : capability_ids) {
-        const uint32_t flag = core::ModManifest::parse_capability_id_to_flag(raw);
-        if (flag != ARK_CAP_NONE) projected |= flag;
-        std::string norm = core::ModManifest::normalize_capability_id(raw);
-        if (!norm.empty()) ids.insert(std::move(norm));
-    }
-    for (const auto& cid : core::ModManifest::capability_ids_from_mask(projected)) {
-        ids.insert(cid);
-    }
-    mod_capabilities_[key] = projected;
-    mod_capability_ids_[key] = std::move(ids);
-}
-
-void LuaSandboxEnv::set_mod_experimental_apis_locked(std::string_view mod_id, bool allowed) {
-    mod_experimental_apis_[std::string(mod_id)] = allowed;
-}
-
-uint32_t LuaSandboxEnv::mod_capabilities_locked(std::string_view mod_id) const {
-    const auto it = mod_capabilities_.find(std::string(mod_id));
-    return (it != mod_capabilities_.end()) ? it->second : ARK_CAP_NONE;
-}
-
-bool LuaSandboxEnv::has_mod_capability_entry_locked(std::string_view mod_id) const {
-    return mod_capabilities_.find(std::string(mod_id)) != mod_capabilities_.end();
-}
-
-bool LuaSandboxEnv::has_capability_id_locked(std::string_view mod_id,
-                                             std::string_view capability_id) const {
-    if (capability_id.empty()) return false;
-    const uint32_t flag = core::ModManifest::parse_capability_id_to_flag(capability_id);
-    if (flag != ARK_CAP_NONE && (mod_capabilities_locked(mod_id) & flag) == flag) {
-        return true;
-    }
-    const std::string norm = core::ModManifest::normalize_capability_id(capability_id);
-    if (norm.empty()) return false;
-    const auto it = mod_capability_ids_.find(std::string(mod_id));
-    return it != mod_capability_ids_.end() && it->second.contains(norm);
-}
-
-bool LuaSandboxEnv::allows_experimental_apis_locked(std::string_view mod_id) const {
-    const auto it = mod_experimental_apis_.find(std::string(mod_id));
-    return it != mod_experimental_apis_.end() && it->second;
 }
 
 bool LuaSandboxEnv::record_deprecated_warning_locked(std::string_view mod_id,

@@ -489,13 +489,6 @@ WebViewStatus WebViewService::status() const {
     return st;
 }
 
-bool WebViewService::is_privileged_owner(std::string_view owner_mod_id) noexcept {
-    return owner_mod_id == "ark.mod_manager" ||
-           owner_mod_id == "__ark.settings_web" ||
-           owner_mod_id == "__ark.kernel" ||
-           owner_mod_id.starts_with("__ark.");
-}
-
 bool WebViewService::is_blocked_asset_extension(std::string_view rel_path) noexcept {
     const std::string lower = ascii_lower(rel_path);
     static constexpr std::array<std::string_view, 16> kBlocked = {
@@ -805,7 +798,13 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         return result;
     }
 
-    const bool privileged = is_privileged_owner(spec.owner_mod_id);
+    const auto token = core::current_owner();
+    if (token && (!token->permits(ARK_CAP_PLATFORM_UI) || token->mod_id != spec.owner_mod_id || spec.requester || spec.host_rendered)) {
+        result.error = "Invalid WebView owner";
+        return result;
+    }
+    // A name supplied through the C ABI never conveys a trusted role.
+    const bool privileged = core::is_manager() || (!token && spec.host_rendered);
     if (safe_mode_.load(std::memory_order_acquire) && !privileged) {
         result.error = "WebView is disabled for third-party mods in Safe Mode";
         return result;
@@ -862,9 +861,21 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
             safe_area = backend_copy.get_safe_area();
         }
 
+        {
+            core::OwnerScope scope(spec.requester ? spec.requester : token);
+            const auto& owner = spec.requester ? spec.requester->mod_id : spec.owner_mod_id;
+            // Detach the GL-side instance before the backend posts native close to
+            // Android's main Handler or iOS's main dispatch queue.
+            if (!ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); },
+                                  720, core::ResourceThread::MainGl)) {
+                result.error = "WebView owner retired";
+                return result;
+            }
+        }
         handle = next_webview_handle_seq();
         inst = std::make_shared<ViewInstance>();
         inst->handle = handle;
+        inst->requester = std::move(spec.requester);
         inst->owner_mod_id = spec.owner_mod_id;
         inst->mod_root_dir = !spec.mod_root_dir.empty()
                                  ? spec.mod_root_dir
@@ -879,7 +890,7 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
         inst->close_on_gameplay = spec.close_on_gameplay;
         inst->gameplay_exit_grace_ms = std::min<uint32_t>(spec.gameplay_exit_grace_ms, 1200u);
         inst->allow_vfs_assets = spec.allow_vfs_assets;
-        inst->caller_has_vfs_cap = spec.caller_has_vfs_cap || privileged;
+        inst->caller_has_vfs_cap = privileged || (spec.caller_has_vfs_cap && (!token || token->permits(ARK_CAP_VFS_OVERLAY)));
         inst->push_scene = spec.push_scene;
         inst->host_scene_root = spec.host_scene_root;
         inst->dismiss_host_scene = std::move(spec.dismiss_host_scene);
@@ -918,7 +929,19 @@ WebViewOpenResult WebViewService::open(WebViewOpenSpec spec, WebViewCallbacks ca
     return result;
 }
 
+bool WebViewService::accessible_locked(uint64_t handle) const {
+    const auto it = views_.find(handle);
+    if (it == views_.end()) return false;
+    const auto& view = *it->second;
+    if ((view.token && !view.token->active()) || (view.requester && !view.requester->active())) return false;
+    const auto& token = core::current_owner();
+    if (!token) return true;
+    return token->permits(ARK_CAP_PLATFORM_UI) && (view.token == token ||
+        (core::is_manager() && view.owner_mod_id != token->mod_id));
+}
+
 bool WebViewService::close(uint64_t handle, std::string_view reason) {
+    if (!is_open(handle)) return false;
     return close_internal(handle, reason, true, true);
 }
 
@@ -945,7 +968,8 @@ bool WebViewService::close_internal(uint64_t handle,
         inst->host_scene_root = kInvalidNodeHandle;
         inst->dismiss_host_scene(root, inst->push_scene);
     }
-    if (inst->callbacks.on_close) {
+    if (inst->callbacks.on_close && (!inst->token || inst->token->active())) {
+        core::OwnerScope scope(inst->token);
         auto cb = std::move(inst->callbacks.on_close);
         cb(handle, std::string(reason));
     }
@@ -975,7 +999,7 @@ bool WebViewService::post_message(uint64_t handle,
     WebViewBackend backend_copy;
     {
         std::lock_guard lock(mutex_);
-        if (!views_.contains(handle)) {
+        if (!accessible_locked(handle)) {
             if (out_error) *out_error = "WebView handle is not open";
             return false;
         }
@@ -1015,7 +1039,7 @@ bool WebViewService::reply(uint64_t handle,
     WebViewBackend backend_copy;
     {
         std::lock_guard lock(mutex_);
-        if (!views_.contains(handle)) {
+        if (!accessible_locked(handle)) {
             if (out_error) *out_error = "WebView handle is not open";
             return false;
         }
@@ -1046,7 +1070,7 @@ bool WebViewService::set_visible(uint64_t handle, bool visible) {
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
-        if (it == views_.end()) return false;
+        if (!accessible_locked(handle)) return false;
         it->second->visible = visible;
         backend_copy = backend_;
     }
@@ -1060,7 +1084,7 @@ bool WebViewService::reload(uint64_t handle) {
     WebViewBackend backend_copy;
     {
         std::lock_guard lock(mutex_);
-        if (!views_.contains(handle)) return false;
+        if (!accessible_locked(handle)) return false;
         backend_copy = backend_;
     }
     if (backend_copy.reload) {
@@ -1071,13 +1095,13 @@ bool WebViewService::reload(uint64_t handle) {
 
 bool WebViewService::is_open(uint64_t handle) const {
     std::lock_guard lock(mutex_);
-    return views_.contains(handle);
+    return accessible_locked(handle);
 }
 
 std::string WebViewService::owner_of(uint64_t handle) const {
     std::lock_guard lock(mutex_);
     const auto it = views_.find(handle);
-    return it == views_.end() ? std::string{} : it->second->owner_mod_id;
+    return !accessible_locked(handle) ? std::string{} : it->second->owner_mod_id;
 }
 
 size_t WebViewService::close_all_for_mod(std::string_view owner_mod_id, std::string_view reason) {
@@ -1085,7 +1109,9 @@ size_t WebViewService::close_all_for_mod(std::string_view owner_mod_id, std::str
     {
         std::lock_guard lock(mutex_);
         for (const auto& [h, inst] : views_) {
-            if (inst->owner_mod_id == owner_mod_id) {
+            const auto& caller = core::current_owner();
+            if ((inst->owner_mod_id == owner_mod_id && inst->token == caller) ||
+                (caller && inst->requester == caller && caller->mod_id == owner_mod_id)) {
                 handles.push_back(h);
             }
         }
@@ -1108,7 +1134,7 @@ bool WebViewService::mount_virtual_file(uint64_t handle,
 
     std::lock_guard lock(mutex_);
     const auto it = views_.find(handle);
-    if (it == views_.end()) return false;
+    if (!accessible_locked(handle)) return false;
     std::string mime = mime_type.empty() ? mime_type_for_path(clean) : std::string(mime_type);
     it->second->virtual_files.insert_or_assign(clean, VirtualFile{std::move(content), std::move(mime)});
     return true;
@@ -1315,7 +1341,7 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
     {
         std::lock_guard lock(mutex_);
         const auto it = views_.find(handle);
-        if (it == views_.end()) {
+        if (it == views_.end() || !accessible_locked(handle)) {
             return make_error_response(404, "WebView handle not found");
         }
         inst = it->second;
@@ -1323,6 +1349,8 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
         bundle_reader = backend_.read_host_bundle_asset;
     }
 
+    core::OwnerScope scope(inst->token);
+    if (inst->token && !inst->token->permits(ARK_CAP_PLATFORM_UI)) return make_error_response(404, "WebView owner retired");
     if (req_mod_id != inst->owner_mod_id) {
         // Android virtual host uses `https://ark-mod.invalid/<mod_id>/...`, so a mod page using
         // root-relative `/_ark/vfs/...` or `/_data/...` resolves to `https://ark-mod.invalid/_ark/...`.
@@ -1362,7 +1390,8 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
     /* 2. Controlled read-only VFS / game media route: /_ark/vfs/<rel> */
     constexpr std::string_view kVfsPrefix = "_ark/vfs/";
     if (rel_path.starts_with(kVfsPrefix)) {
-        if (!inst->allow_vfs_assets || !inst->caller_has_vfs_cap) {
+        if (!inst->allow_vfs_assets || !inst->caller_has_vfs_cap ||
+            (inst->token && !core::is_manager() && !inst->token->permits(ARK_CAP_VFS_OVERLAY))) {
             return make_error_response(403, "VFS media route not authorized for this WebView");
         }
         const std::string_view vfs_rel = std::string_view(rel_path).substr(kVfsPrefix.size());
@@ -1429,7 +1458,9 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
     /* 4. Embedded virtual file reader (e.g. built-in ark.mod_manager bundle) */
     if (inst->virtual_file_reader) {
         std::string bytes;
-        if (inst->virtual_file_reader(rel_path, bytes) && bytes.size() <= kMaxAssetBytes) {
+        const bool found = inst->virtual_file_reader(rel_path, bytes);
+        if (!is_open(handle)) return make_error_response(404, "WebView closed during read");
+        if (found && bytes.size() <= kMaxAssetBytes) {
             WebViewAssetResponse ok;
             ok.status_code = 200;
             ok.mime_type = mime_type_for_path(rel_path);
@@ -1455,25 +1486,35 @@ WebViewAssetResponse WebViewService::resolve_asset(uint64_t handle, std::string_
     return make_error_response(err.find("escapes") != std::string::npos ? 403 : 404, err);
 }
 
-void WebViewService::run_on_main(std::string_view owner_mod_id, std::function<void()> fn) {
+void WebViewService::run_on_main(uint64_t handle, std::function<void()> fn) {
     if (!fn || shutting_down_.load(std::memory_order_acquire)) return;
     MainThreadDispatcher* mt = nullptr;
+    std::shared_ptr<ViewInstance> view;
     {
         std::lock_guard lock(mutex_);
+        auto it = views_.find(handle);
+        if (it == views_.end() || !accessible_locked(handle)) return;
+        view = it->second;
         mt = main_thread_;
     }
     if (mt) {
-        (void)mt->post(std::move(fn), owner_mod_id);
+        const auto& lifetime = view->requester ? view->requester : view->token;
+        core::OwnerScope scope(lifetime);
+        (void)mt->post([weak = std::weak_ptr(view), fn = std::move(fn)] {
+            if (auto live = weak.lock()) {
+                core::OwnerScope executor(live->token);
+                fn();
+            }
+        }, lifetime ? lifetime->mod_id : view->owner_mod_id);
     } else {
+        core::OwnerScope scope(view->token);
         fn();
     }
 }
 
 void WebViewService::post_js_message(uint64_t handle, std::string raw_json) {
     if (raw_json.empty() || raw_json.size() > kMaxMessageBytes) return;
-    const std::string owner = owner_of(handle);
-    if (owner.empty()) return;
-    run_on_main(owner, [this, handle, msg = std::move(raw_json)]() {
+    run_on_main(handle, [this, handle, msg = std::move(raw_json)]() {
         dispatch_js_message_on_main(handle, msg);
     });
 }
@@ -1554,17 +1595,13 @@ void WebViewService::dispatch_js_message_on_main(uint64_t handle, const std::str
 }
 
 void WebViewService::post_closed(uint64_t handle, std::string reason) {
-    const std::string owner = owner_of(handle);
-    if (owner.empty()) return;
-    run_on_main(owner, [this, handle, r = std::move(reason)]() {
+    run_on_main(handle, [this, handle, r = std::move(reason)]() {
         (void)close_internal(handle, r.empty() ? "platform_closed" : r, false, true);
     });
 }
 
 void WebViewService::post_back_pressed(uint64_t handle) {
-    const std::string owner = owner_of(handle);
-    if (owner.empty()) return;
-    run_on_main(owner, [this, handle]() {
+    run_on_main(handle, [this, handle]() {
         bool should_close = false;
         {
             std::lock_guard lock(mutex_);
@@ -1585,7 +1622,7 @@ void WebViewService::post_render_process_gone(uint64_t handle, bool crashed) {
     if (owner.empty()) return;
     log(ARK_LOG_WARN,
         std::string("WebView render process gone for mod '") + owner + "' (crashed=" + (crashed ? "1" : "0") + ")");
-    run_on_main(owner, [this, handle, crashed]() {
+    run_on_main(handle, [this, handle, crashed]() {
         (void)close_internal(handle, crashed ? "render_process_crashed" : "render_process_killed", false, true);
     });
 }

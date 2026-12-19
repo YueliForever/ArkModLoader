@@ -10,6 +10,7 @@
  */
 
 #include "ark_sdk.hpp"
+#include "ark_extension_call.hpp"
 #include "ark_gameplay_api.h"
 #include "ark_geometry_api.h"
 #include "ark_input_pipeline_api.h"
@@ -197,6 +198,7 @@ public:
     bool init(const ArkModContext* ctx, const ArkHostAPI* host);
     void shutdown();
 
+    const ark::sdk::detail::ExtensionCall& resource_call() const { return resource_call_; }
     [[nodiscard]] const ArkModContext* mod_context() const noexcept { return sdk_.ctx(); }
     [[nodiscard]] const ArkHostAPI* host_api() const noexcept { return sdk_.host(); }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return sdk_.lua(); }
@@ -312,6 +314,7 @@ private:
     [[nodiscard]] bool update_pb_if_better_locked(const ReplaySummary& summary);
 
     ark::sdk::HostClient sdk_;
+    ark::sdk::detail::ExtensionCall resource_call_;
     ark::sdk::ScopedModApiExport api_export_;
     ark::sdk::SubscriptionBag subs_;
     const ArkGameplayAPI* gameplay_ = nullptr;

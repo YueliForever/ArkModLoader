@@ -444,8 +444,8 @@ void RuntimeHost::export_shadow_vtable_api() {
         .unhook = [](const ArkModContext* ctx, uint64_t id) {
             auto* host = active_instance();
             if (!host || !host->main_thread_ || !host->main_thread_->is_main_thread()) return false;
-            auto owner = host->loader_->contexts().resolve(ctx);
-            return owner && host->loader_->hook_registry().shadow_vtables().unhook(id, owner->mod_id);
+            auto record = host->loader_->contexts().resolve(ctx);
+            return record && host->loader_->hook_registry().shadow_vtables().unhook(id, record->owner->resource_key);
         },
         .canonical_vtable_of = [](const void* instance) -> uintptr_t {
             if (!instance) return 0u;
@@ -558,7 +558,7 @@ void RuntimeHost::wire_script_and_hot_reload(BootPorts& ports, HotReloadConfig&&
     }
     register_kernel_lua_projections(modules_, *lua_host());
     modules_.register_lua_bindings(*lua_host(), [this] { shutdown(); });
-    scripts_->bind_events(modules_.events(), *wasm_->get(), *crash_guard_, *hot_reload(),
+    scripts_->bind_events(modules_.events(), *wasm_->get(), *crash_guard_, manager_->weak_manager(),
                           [this](ArkSandboxMode mode) { modules_.notify_sandbox_changed(mode); });
 }
 

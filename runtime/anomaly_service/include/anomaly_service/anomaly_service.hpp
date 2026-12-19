@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <memory>
 
 #include <cstdint>
@@ -58,6 +60,11 @@ struct AnomalyStats {
  * Strictly gated behind ARK_SANDBOX_OFFLINE; in standard mode all calls pass through untouched.
  */
 class AnomalyHookService {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 130);
+    }
+
 public:
     AnomalyHookService(const core::RttiResolver& resolver,
                        core::NativeHookRegistry& hook_registry,

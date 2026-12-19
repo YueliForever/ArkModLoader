@@ -29,14 +29,23 @@ void CAbiEventProjection::unbind() {
     clear_subscriptions();
 }
 
+bool CAbiEventProjection::track_owner(uint64_t owner_id, std::string_view mod_id) {
+    const auto& owner = core::current_owner();
+    if (!owner) return true; // Direct host subscriptions have no Mod context.
+    return owner->owner_id == owner_id && ownership_.track(mod_id, [this, owner_id](std::string_view) {
+        remove_subscriptions_for_owner(owner_id);
+    }, 1000, core::ResourceThread::Any);
+}
+
 uint64_t CAbiEventProjection::subscribe_scene_enter(uint64_t owner_id,
                                                     std::string_view mod_id,
                                                     ArkSceneCallback cb,
                                                     void* user_data) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!track_owner(owner_id, mod_id)) return 0;
     const uint64_t handle = next_sub_handle_++;
-    scene_enter_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id)});
+    scene_enter_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id), core::current_owner()});
     scene_enter_snapshot_ = std::make_shared<const std::vector<SceneSubscription>>(scene_enter_subs_);
     scene_enter_sub_count_.store(scene_enter_subs_.size(), std::memory_order_release);
     return handle;
@@ -47,7 +56,9 @@ void CAbiEventProjection::unsubscribe_scene_enter(uint64_t owner_id, uint64_t ha
     std::lock_guard lock(mutex_);
     const size_t before = scene_enter_subs_.size();
     std::erase_if(scene_enter_subs_, [&](const SceneSubscription& s) {
-        return s.handle == handle && s.native_owner == owner_id;
+        if (s.handle != handle || s.native_owner != owner_id || !core::same_owner(s.owner)) return false;
+        s.subscribed->store(false, std::memory_order_release);
+        return true;
     });
     if (scene_enter_subs_.size() != before) {
         scene_enter_snapshot_ = scene_enter_subs_.empty()
@@ -63,8 +74,9 @@ uint64_t CAbiEventProjection::subscribe_scene_init(uint64_t owner_id,
                                                     void* user_data) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!track_owner(owner_id, mod_id)) return 0;
     const uint64_t handle = next_sub_handle_++;
-    scene_init_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id)});
+    scene_init_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id), core::current_owner()});
     scene_init_snapshot_ = std::make_shared<const std::vector<SceneSubscription>>(scene_init_subs_);
     scene_init_sub_count_.store(scene_init_subs_.size(), std::memory_order_release);
     return handle;
@@ -75,7 +87,9 @@ void CAbiEventProjection::unsubscribe_scene_init(uint64_t owner_id, uint64_t han
     std::lock_guard lock(mutex_);
     const size_t before = scene_init_subs_.size();
     std::erase_if(scene_init_subs_, [&](const SceneSubscription& s) {
-        return s.handle == handle && s.native_owner == owner_id;
+        if (s.handle != handle || s.native_owner != owner_id || !core::same_owner(s.owner)) return false;
+        s.subscribed->store(false, std::memory_order_release);
+        return true;
     });
     if (scene_init_subs_.size() != before) {
         scene_init_snapshot_ = scene_init_subs_.empty()
@@ -91,8 +105,9 @@ uint64_t CAbiEventProjection::subscribe_scene_exit(uint64_t owner_id,
                                                    void* user_data) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!track_owner(owner_id, mod_id)) return 0;
     const uint64_t handle = next_sub_handle_++;
-    scene_exit_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id)});
+    scene_exit_subs_.push_back(SceneSubscription{handle, cb, user_data, owner_id, std::string(mod_id), core::current_owner()});
     scene_exit_snapshot_ = std::make_shared<const std::vector<SceneSubscription>>(scene_exit_subs_);
     scene_exit_sub_count_.store(scene_exit_subs_.size(), std::memory_order_release);
     return handle;
@@ -103,7 +118,9 @@ void CAbiEventProjection::unsubscribe_scene_exit(uint64_t owner_id, uint64_t han
     std::lock_guard lock(mutex_);
     const size_t before = scene_exit_subs_.size();
     std::erase_if(scene_exit_subs_, [&](const SceneSubscription& s) {
-        return s.handle == handle && s.native_owner == owner_id;
+        if (s.handle != handle || s.native_owner != owner_id || !core::same_owner(s.owner)) return false;
+        s.subscribed->store(false, std::memory_order_release);
+        return true;
     });
     if (scene_exit_subs_.size() != before) {
         scene_exit_snapshot_ = scene_exit_subs_.empty()
@@ -119,8 +136,9 @@ uint64_t CAbiEventProjection::subscribe_frame_tick(uint64_t owner_id,
                                                    void* user_data) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!track_owner(owner_id, mod_id)) return 0;
     const uint64_t handle = next_sub_handle_++;
-    frame_subs_.push_back(FrameSubscription{handle, cb, user_data, owner_id, std::string(mod_id)});
+    frame_subs_.push_back(FrameSubscription{handle, cb, user_data, owner_id, std::string(mod_id), core::current_owner()});
     frame_subs_snapshot_ = std::make_shared<const std::vector<FrameSubscription>>(frame_subs_);
     frame_sub_count_.store(frame_subs_.size(), std::memory_order_release);
     return handle;
@@ -131,7 +149,9 @@ void CAbiEventProjection::unsubscribe_frame_tick(uint64_t owner_id, uint64_t han
     std::lock_guard lock(mutex_);
     const size_t before = frame_subs_.size();
     std::erase_if(frame_subs_, [&](const FrameSubscription& s) {
-        return s.handle == handle && s.native_owner == owner_id;
+        if (s.handle != handle || s.native_owner != owner_id || !core::same_owner(s.owner)) return false;
+        s.subscribed->store(false, std::memory_order_release);
+        return true;
     });
     if (frame_subs_.size() != before) {
         frame_subs_snapshot_ = frame_subs_.empty()
@@ -143,7 +163,11 @@ void CAbiEventProjection::unsubscribe_frame_tick(uint64_t owner_id, uint64_t han
 
 void CAbiEventProjection::remove_subscriptions_for_owner(uint64_t owner_id) {
     std::lock_guard lock(mutex_);
-    const auto owned = [owner_id](const auto& sub) { return sub.native_owner == owner_id; };
+    const auto owned = [owner_id](const auto& sub) {
+        if (sub.native_owner != owner_id || sub.owner != core::current_owner()) return false;
+        sub.subscribed->store(false, std::memory_order_release);
+        return true;
+    };
 
     const size_t enter_before = scene_enter_subs_.size();
     std::erase_if(scene_enter_subs_, owned);
@@ -184,6 +208,13 @@ void CAbiEventProjection::remove_subscriptions_for_owner(uint64_t owner_id) {
 
 void CAbiEventProjection::clear_subscriptions() {
     std::lock_guard lock(mutex_);
+    const auto invalidate = [](const auto& list) {
+        for (const auto& sub : list) sub.subscribed->store(false, std::memory_order_release);
+    };
+    invalidate(scene_enter_subs_);
+    invalidate(scene_init_subs_);
+    invalidate(scene_exit_subs_);
+    invalidate(frame_subs_);
     scene_enter_subs_.clear();
     scene_enter_snapshot_.reset();
     scene_enter_sub_count_.store(0u, std::memory_order_release);
@@ -247,7 +278,8 @@ void CAbiEventProjection::handle_scene_enter(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
-        if (s.cb) {
+        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
+            core::OwnerScope scope(s.owner);
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_enter");
             s.cb(&info, s.user_data);
         }
@@ -271,7 +303,8 @@ void CAbiEventProjection::handle_scene_init(const RuntimeSceneEvent& ev) {
     info.root_node_handle = ev.root;
     info.scene_name = owned.c_str();
     for (const auto& s : *snap) {
-        if (s.cb) {
+        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
+            core::OwnerScope scope(s.owner);
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_init");
             s.cb(&info, s.user_data);
         }
@@ -299,7 +332,8 @@ void CAbiEventProjection::handle_scene_exit(const RuntimeSceneEvent& ev) {
             info.root_node_handle = lookup.root_node_handle;
             info.scene_name = owned.c_str();
             for (const auto& s : *snap) {
-                if (s.cb) {
+                if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
+                    core::OwnerScope scope(s.owner);
                     core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_scene_exit");
                     s.cb(&info, s.user_data);
                 }
@@ -322,7 +356,8 @@ void CAbiEventProjection::handle_frame_tick(float dt) {
     }
     if (!snap || snap->empty()) return;
     for (const auto& s : *snap) {
-        if (s.cb) {
+        if (s.cb && s.subscribed->load(std::memory_order_acquire) && (!s.owner || s.owner->active())) {
+            core::OwnerScope scope(s.owner);
             core::CrashBreadcrumb::Scope bc(s.mod_id, "native.on_frame");
             core::ScopedTraceSection trace_sub("native.on_frame", s.mod_id);
             s.cb(dt, s.user_data);

@@ -654,7 +654,7 @@ void test_community_net_lua_policy_and_lock() {
         ARK_CHECK(iso.should_block_http_score_upload("https://open.example.org/api/score/song", "sayonarahatsukoi"));
 
         // Unregistering owning mod reverts network mode cleanly back to Official!
-        net.unregister_mod("community.mod");
+        lua.remove_callbacks_for_mod("community.mod");
         ARK_CHECK(net.network_mode() == ARK_NET_MODE_OFFICIAL);
         ARK_CHECK(!net.community_server_profile().has_value());
         ARK_CHECK(iso.network_mode() == ARK_NET_MODE_OFFICIAL);
@@ -1742,7 +1742,7 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
     using namespace ark::core;
     using namespace ark::bindings;
 
-    // 1. Standalone NativeModContextRegistry: issue, resolve, capability IDs, scoped VFS, revoke
+    // 1. Standalone NativeModContextRegistry: issue, resolve, capability IDs, revoke, host restart
     {
         NativeModContextRegistry reg;
         reg.set_base_files_dir("/tmp/ark_m11_1_base");
@@ -1758,16 +1758,19 @@ void test_arcaea_bindings_isolation_and_loader_decomposition() {
         ARK_CHECK(reg.has_capability_id(rec->token, "com.example.cap.custom_feature"));
         ARK_CHECK(!reg.has_capability_id(rec->token, "ark.cap.native_hook"));
 
-        std::string scoped;
-        ARK_CHECK(reg.register_scoped_vfs_owner(rec->token, "overlay_a", scoped));
-        ARK_CHECK(scoped == "com.example.mod:overlay_a");
-        ARK_CHECK(reg.snapshot_scoped_vfs_owners(rec->token).contains("com.example.mod:overlay_a"));
-
-        std::unordered_set<std::string> revoked_scoped;
-        auto revoked = reg.revoke(rec->token, &revoked_scoped);
-        ARK_CHECK(revoked != nullptr);
-        ARK_CHECK(revoked_scoped.contains("com.example.mod:overlay_a"));
-        ARK_CHECK(reg.resolve(rec->token) == nullptr);
+        const auto* retired = rec->token;
+        const auto owner = rec->owner;
+        ARK_CHECK(reg.revoke(retired) == rec);
+        rec.reset();
+        ARK_CHECK(!owner->active() && !owner->permits(ARK_CAP_VFS_OVERLAY));
+        ARK_CHECK(reg.resolve(retired) == nullptr);
+        ARK_CHECK(!reg.has_capability_id(retired, "com.example.cap.custom_feature"));
+        // A fresh loader and registry must never recycle an old opaque address.
+        NativeModContextRegistry restarted;
+        auto next = restarted.issue_context("com.example.mod", ARK_CAP_NATIVE_HOOK);
+        ARK_CHECK(next && next->token != retired && next->owner->instance_id != owner->instance_id);
+        ARK_CHECK(!restarted.resolve(retired) && !restarted.revoke(retired));
+        ARK_CHECK(restarted.has_capability_id(next->token, "ark.cap.native_hook"));
         ARK_CHECK(reg.active_count() == 0u);
     }
 
@@ -3500,7 +3503,21 @@ void test_scoped_vfs_dynamic_settings_forms_files_and_lifecycle() {
         ARK_CHECK(vfs.resolve("songs/direct/song.aff").has_value());
         ARK_CHECK(vfs_api->unmount_directory(ctx_vfs, "songs/direct"));
         ARK_CHECK(!vfs.resolve("songs/direct/song.aff").has_value());
+        // Same public name and scope, distinct backend identities. Explicit
+        // unmount and final revocation must only touch the caller's overlays.
+        const auto* sibling = loader.issue_test_mod_context("mod.vfs_test", ARK_CAP_VFS_OVERLAY);
+        ARK_CHECK(sibling && sibling != ctx_vfs);
+        ARK_CHECK(vfs_api->mount_directory_scoped(ctx_vfs, "same", 10, "songs/old", (tmp / "dir_a").generic_string().c_str()));
+        ARK_CHECK(vfs_api->mount_directory_scoped(sibling, "same", 10, "songs/new", (tmp / "dir_b").generic_string().c_str()));
+        vfs_api->unmount_scoped(ctx_vfs, "same");
+        ARK_CHECK(!vfs.resolve("songs/old/song.aff") && vfs.resolve("songs/new/song.aff"));
+        ARK_CHECK(vfs_api->mount_directory_scoped(ctx_vfs, "same", 10, "songs/old", (tmp / "dir_a").generic_string().c_str()));
         loader.revoke_mod_context(ctx_vfs);
+        ARK_CHECK(!vfs.resolve("songs/old/song.aff") && vfs.resolve("songs/new/song.aff"));
+        vfs_api->unmount_mod(ctx_vfs);
+        ARK_CHECK(vfs.resolve("songs/new/song.aff").has_value());
+        loader.revoke_mod_context(sibling);
+        ARK_CHECK(!vfs.resolve("songs/new/song.aff"));
 
         // 2b. ArkRuntimeServicesAPI v1.3: dynamic settings, TextInput, Submenu, and lifecycle APIs
         ArkModApiExport rs_exp{};
@@ -4073,6 +4090,169 @@ void test_first_party_extension_boot_guard_and_safe_mode_lifecycle() {
     }
 
     fs::remove_all(tmp, ec);
+}
+
+void test_hybrid_refresh_preserves_resident_provider() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir root("ark_hybrid_refresh");
+    const auto mod = root / "mods/demo.hybrid";
+    files::write_text_file(mod / "mod.json", R"({
+        "manifest_version":3,"id":"demo.hybrid","version":"1.0.0","loader_api":"^1.2.0",
+        "type":"VIS","sandbox":false,"native_entry":"libdemo.so","entry_script":"main.lua",
+        "provided_capabilities":["declared_service"]
+    })");
+    files::write_text_file(mod / "main.lua", "loaded = true");
+    files::write_text_file(root / "system/ark.mod_manager/mod.json",
+        R"({"id":"ark.mod_manager","version":"1.0.0","entry_script":"main.lua"})");
+    files::write_text_file(root / "system/ark.mod_manager/main.lua", "error('system entry rejected')");
+
+    TestLuaHost lua(TestLuaBindings{});
+    MainThreadDispatcher main;
+    main.bind_current_thread_as_main();
+    auto published = std::make_shared<CapabilitySnapshot>();
+    HotReloadConfig config;
+    config.mods_root_dir = (root / "mods").generic_string();
+    config.system_mods_root_dir = (root / "system").generic_string();
+    config.state_file_path = (root / "mods_state.dat").generic_string();
+    config.main_thread = &main;
+    config.script_engine = &lua;
+    config.published_capabilities = published;
+    int starts = 0;
+    config.load_native_mod = [&](const ModManifest&, std::string&) {
+        ++starts;
+        return published->add_registered({"runtime_service"});
+    };
+    HotReloadManager manager(std::move(config));
+    ARK_CHECK(manager.load_initial_mods().loaded == 1);
+    const auto package = manager.activation_owner("demo.hybrid", Backend::Package);
+    const auto native = manager.activation_owner("demo.hybrid", Backend::Native);
+    const auto first = manager.activation_owner("demo.hybrid", Backend::Lua);
+    ARK_CHECK(package && first && native && first != native);
+    ARK_CHECK(native->instance_id == package->instance_id && first->instance_id == package->instance_id);
+    ARK_CHECK(published->load() && published->load()->has_capability("runtime_service"));
+
+    int native_hits = 0;
+    int stale_hits = 0;
+    {
+        OwnerScope scope(native);
+        manager.report_mod_high_risk_edit(native->mod_id, "native edit");
+        ARK_CHECK(main.post([&] { ++native_hits; }, native->mod_id) != 0);
+    }
+    {
+        OwnerScope scope(first);
+        manager.report_mod_high_risk_edit(first->mod_id, "retiring Lua edit");
+        ARK_CHECK(main.post([&] { ++stale_hits; }, first->mod_id) != 0);
+    }
+    const auto refresh = manager.reload_all_mods();
+    ARK_CHECK(refresh.loaded == 1 && starts == 1 && refresh.effective_sandbox == ARK_SANDBOX_OFFLINE);
+    ARK_CHECK(published->load()->has_capability("runtime_service") &&
+              published->load()->has_capability("declared_service"));
+    const auto next = manager.activation_owner("demo.hybrid", Backend::Lua);
+    ARK_CHECK(next && next->active() && !first->active() && next->owner_id != first->owner_id);
+    ARK_CHECK(package == manager.activation_owner("demo.hybrid", Backend::Package) &&
+              native == manager.activation_owner("demo.hybrid", Backend::Native));
+    ARK_CHECK(next->instance_id == native->instance_id && next->generation == native->generation);
+    main.drain();
+    ARK_CHECK(native_hits == 1 && stale_hits == 0);
+    {
+        OwnerScope late(first);
+        manager.report_mod_high_risk_edit(first->mod_id, "late edit");
+        manager.clear_mod_high_risk_edit(first->mod_id);
+        ARK_CHECK(!manager.rollback_and_quarantine(first->mod_id, "stale Lua failure"));
+    }
+    const auto states = manager.list_mods();
+    const auto system = std::ranges::find(states, "ark.mod_manager", &ModRuntimeState::id);
+    const auto user = std::ranges::find(states, "demo.hybrid", &ModRuntimeState::id);
+    ARK_CHECK(user != states.end() && user->high_risk_edit && user->risk_reason == "native edit");
+    ARK_CHECK(system != states.end() && !system->loaded &&
+              system->last_error.find("system entry rejected") != std::string::npos);
+
+    // A changed manifest cannot trick recovery into stopping only one child.
+    files::write_text_file(mod / "mod.json",
+        R"({"id":"demo.hybrid","version":"2.0.0","entry_script":"main.lua"})");
+    std::string disabled;
+    ARK_CHECK(manager.disable_most_recent_mod(&disabled) && disabled == "demo.hybrid");
+    ARK_CHECK(!package->active() && !native->active() && !next->active());
+    ARK_CHECK(!published->load()->has_capability("runtime_service") &&
+              !published->load()->has_capability("declared_service"));
+    const auto consumer = root / "mods/demo.consumer";
+    files::write_text_file(consumer / "mod.json",
+        R"({"id":"demo.consumer","version":"1.0.0","entry_script":"main.lua","dependencies":{"demo.hybrid":"1.0.0"}})");
+    files::write_text_file(consumer / "main.lua", "error('a resident image is not a provider')");
+    const auto rejected = manager.reload_mod("demo.consumer");
+    ARK_CHECK(!rejected.ok && rejected.error.find("demo.hybrid") != std::string::npos);
+    ARK_CHECK(!manager.activation_owner("demo.consumer", Backend::Lua));
+}
+
+void test_hybrid_revocation_retires_dependent_activations() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    files::ScopedTempDir root("ark_hybrid_revoke_dependents");
+    files::write_text_file(root / "mods/demo.provider/mod.json", R"({
+        "manifest_version":2,"id":"demo.provider","version":"1.0.0","entry_script":"main.lua",
+        "permissions":["community_server"]
+    })");
+    files::write_text_file(root / "mods/demo.provider/main.lua", "provided = true");
+    files::write_text_file(root / "mods/demo.consumer/mod.json", R"({
+        "id":"demo.consumer","version":"1.0.0","entry_script":"main.lua",
+        "native_entry":"libconsumer.so","dependencies":{"demo.provider":"1.0.0"}
+    })");
+    files::write_text_file(root / "mods/demo.consumer/main.lua", "consumed = true");
+    HotReloadConfig config;
+    config.mods_root_dir = (root / "mods").generic_string();
+    config.state_file_path = (root / "mods_state.dat").generic_string();
+    {
+        HotReloadManager install(config);
+        (void)install.load_initial_mods();
+        ARK_CHECK(install.grant_mod_permissions("demo.provider", ARK_CAP_COMMUNITY_SERVER, false));
+    }
+    TestLuaHost lua(TestLuaBindings{});
+    CrashGuard guard((root / "cache").generic_string());
+    (void)guard.begin_boot();
+    std::vector<std::string> stopped;
+    config.on_mod_unload = [&](std::string_view id) { stopped.emplace_back(id); };
+    config.load_native_mod = [](const ModManifest&, std::string&) { return true; };
+    config.script_engine = &lua;
+    config.crash_guard = &guard;
+    // When a provider disappears during a full refresh, its resident hybrid
+    // dependent must not emit a second unload after its old script retired.
+    {
+        auto isolated = config;
+        isolated.crash_guard = nullptr;
+        HotReloadManager refresh(std::move(isolated));
+        ARK_CHECK(refresh.load_initial_mods().loaded == 2);
+        auto resident = refresh.activation_owner("demo.consumer", Backend::Native);
+        const auto entry = root / "mods/demo.provider/main.lua";
+        files::write_text_file(entry, "error('provider failed')");
+        const auto failed = refresh.reload_all_mods();
+        ARK_CHECK(failed.loaded == 0 && resident && !resident->active());
+        ARK_CHECK(std::ranges::count(stopped, "demo.consumer") == 1);
+        files::write_text_file(entry, "provided = true");
+    }
+    stopped.clear();
+    HotReloadManager manager(std::move(config));
+    ARK_CHECK(manager.load_initial_mods().loaded == 2);
+    const auto native = manager.activation_owner("demo.consumer", Backend::Native);
+    const auto script = manager.activation_owner("demo.consumer", Backend::Lua);
+    const auto provider = manager.activation_owner("demo.provider", Backend::Lua);
+    ARK_CHECK(native && script && provider && provider->permits(ARK_CAP_COMMUNITY_SERVER));
+    ARK_CHECK(manager.revoke_mod_permissions("demo.provider", false));
+    const std::vector<std::string> expected{"demo.consumer", "demo.provider"};
+    ARK_CHECK(stopped == expected && !native->active() && !script->active() && !provider->active());
+    ARK_CHECK(!provider->permits(ARK_CAP_COMMUNITY_SERVER) && lua.mod_env_count() == 0);
+    const auto states = manager.list_mods();
+    const auto retired = std::ranges::find(states, "demo.consumer", &ModRuntimeState::id);
+    ARK_CHECK(retired != states.end() && !retired->loaded && retired->native_active && retired->requires_restart);
+    ARK_CHECK(manager.grant_mod_permissions("demo.provider"));
+    const auto renewed = manager.activation_owner("demo.provider", Backend::Lua);
+    ARK_CHECK(renewed && renewed->instance_id != provider->instance_id && renewed->generation != provider->generation);
+
+    // The guard records a fatal error before it requests immediate rollback.
+    ARK_CHECK(guard.record_mod_error("demo.provider", "fatal callback", true));
+    ARK_CHECK(manager.rollback_and_quarantine("demo.provider", "fatal callback"));
+    const auto record = guard.quarantine_info("demo.provider");
+    ARK_CHECK(record && record->error_count == 1 && !renewed->active());
 }
 
 void test_hybrid_mod_lua_failure_native_teardown_and_fallback() {
@@ -5225,6 +5405,137 @@ void test_capability_concurrent_readers() {
     ARK_CHECK(!violated && source.load()->version == 2001);
 }
 
+void test_activation_identity_and_resource_revoke() {
+    using namespace ark::core;
+    ModManifest mod;
+    mod.id = "test.hybrid";
+    mod.version = {3, 3, 1};
+    mod.manifest_version = 2;
+    mod.capabilities = ARK_CAP_LOCAL_IPC;
+    mod.lua_memory_limit_mib = 12;
+    mod.wasm_memory_limit_mib = 24;
+    auto package = issue_owner(mod, Backend::Package, 77);
+    auto native = issue_owner(mod, Backend::Native, 77, package);
+    auto lua = issue_owner(mod, Backend::Lua, 0, package, Authority::Manager);
+    auto wasm = issue_owner(mod, Backend::Wasm, 0, package);
+    ARK_CHECK(native && lua && wasm && lua->instance_id == package->instance_id);
+    ARK_CHECK(native->instance_id == lua->instance_id && wasm->instance_id == native->instance_id);
+    ARK_CHECK(lua->owner_id != native->owner_id && lua->owner_id != wasm->owner_id);
+    ARK_CHECK(lua->generation == 77 && lua->version == mod.version && lua->authority == Authority::User);
+    ARK_CHECK(lua->memory_limit_mib == 12 && wasm->memory_limit_mib == 24);
+    ARK_CHECK(!issue_owner(mod, Backend::Lua, 78, package));
+    auto forged = mod;
+    ++forged.version.patch;
+    ARK_CHECK(!issue_owner(forged, Backend::Native, 77, package));
+    forged = mod;
+    ++forged.lua_memory_limit_mib;
+    ARK_CHECK(!issue_owner(forged, Backend::Lua, 77, package));
+    forged = mod;
+    forged.capabilities |= ARK_CAP_COMMUNITY_SERVER;
+    ARK_CHECK(!issue_owner(forged, Backend::Wasm, 77, package));
+
+    ResourceDomain first, last, producer;
+    std::string calls;
+    {
+        OwnerScope scope(lua);
+        ARK_CHECK(!is_manager() && lua->permits(ARK_CAP_LOCAL_IPC));
+        ARK_CHECK(!first.track("other", [](auto) {}, 2));
+        ARK_CHECK(first.track(mod.id, [&](auto) { calls += 'a'; }, 2));
+        ARK_CHECK(first.track(mod.id, [&](auto) { calls += 'x'; }, 2));
+        ARK_CHECK(last.track(mod.id, [&](auto) { calls += 'b'; lua->revoke(); }, 2));
+        ARK_CHECK(producer.track(mod.id, [&](auto id) {
+            ARK_EXPECT(id == mod.id && current_owner() == lua && !lua->active());
+            calls += 'p';
+        }, 3, ResourceThread::Any));
+        ResourceDomain transient;
+        ARK_CHECK(transient.track(mod.id, [&](auto) { calls += 'x'; }, 1));
+    }
+    ARK_CHECK(lua->resource_count(ResourceThread::MainGl) == 3 && lua->resource_count() == 4);
+    {
+        OwnerScope scope(wasm);
+        lua->revoke();
+        ARK_CHECK(current_owner() == wasm && wasm->active() && native->active());
+    }
+    lua->revoke();
+    ARK_CHECK(!current_owner() && calls == "pba" && !lua->permits(ARK_CAP_LOCAL_IPC));
+    ARK_CHECK(lua->resource_count() == 0 && lua->cleanup_failures() == 0);
+    {
+        OwnerScope stale(lua);
+        ARK_CHECK(!producer.track(mod.id, [](auto) {}, 1));
+    }
+    auto replacement = issue_owner(mod, Backend::Lua, 0, package);
+    ARK_CHECK(replacement && replacement->owner_id != lua->owner_id);
+    {
+        ModManifest service;
+        service.id = "test.service";
+        auto executor = issue_owner(service, Backend::Native);
+        OwnerScope scope(replacement);
+        NativeLuaScope bridge(executor);
+        ARK_CHECK(native_resource_owner(mod.id) == replacement);
+        ARK_CHECK(native_resource_owner(service.id) == executor);
+        executor->revoke();
+        ARK_CHECK(!native_resource_owner(mod.id)->active());
+    }
+    package->revoke();
+    ARK_CHECK(!issue_owner(mod, Backend::Lua, 0, package));
+    ARK_CHECK(!native->active() && !replacement->active() && !wasm->active());
+    ARK_CHECK(!native->permits(ARK_CAP_LOCAL_IPC) && !replacement->permits(ARK_CAP_LOCAL_IPC));
+    {
+        OwnerScope stale(native);
+        ARK_CHECK(!first.track(mod.id, [](auto) {}, 2));
+    }
+}
+
+void test_activation_queued_work_isolation() {
+    using namespace ark::core;
+    ark::runtime::MainThreadDispatcher queue;
+    ModManifest mod;
+    mod.id = "queue.test";
+    const auto epoch = queue.begin_mod_generation(mod.id);
+    auto root = issue_owner(mod, Backend::Package, epoch);
+    auto stale = issue_owner(mod, Backend::Lua, epoch, root);
+    auto fresh = issue_owner(mod, Backend::Lua, epoch, root);
+    uint64_t fresh_task = 0;
+    int seen = 0;
+    {
+        OwnerScope scope(fresh);
+        fresh_task = queue.post([&] {
+            ARK_EXPECT(current_owner() == fresh);
+            ++seen;
+        });
+    }
+    {
+        OwnerScope scope(stale);
+        ARK_CHECK(fresh_task != 0 && !queue.cancel(fresh_task));
+        ARK_CHECK(queue.cancel_for_owner(mod.id) == 0);
+        ARK_CHECK(queue.post([&] { ++seen; }, "queue.service") != 0);
+        stale->revoke();
+        ARK_CHECK(!queue.post([&] { ++seen; }));
+    }
+    ARK_CHECK(queue.pending_count() == 1 && queue.drain() == 1 && seen == 1);
+    {
+        OwnerScope scope(fresh);
+        ARK_CHECK(queue.post([&] { ++seen; }, "queue.service") != 0);
+    }
+    const auto next = queue.begin_mod_generation(mod.id);
+    ARK_CHECK(queue.pending_count() == 0);
+    {
+        OwnerScope scope(fresh);
+        ARK_CHECK(!queue.post([&] { ++seen; }, "queue.service"));
+        ARK_CHECK(!queue.post_and_wait([&](std::string*) { ++seen; return true; }));
+    }
+    auto next_root = issue_owner(mod, Backend::Package, next);
+    ARK_CHECK(next != epoch && next_root->instance_id != root->instance_id);
+    {
+        OwnerScope scope(next_root);
+        ARK_CHECK(queue.post([&] { ++seen; }) != 0);
+    }
+    ARK_CHECK(queue.end_mod_generation(mod.id, epoch) == 0);
+    ARK_CHECK(queue.drain() == 1 && seen == 2 && !current_owner());
+}
+
+ARK_REGISTER_TEST(runtime_contracts, test_activation_identity_and_resource_revoke);
+ARK_REGISTER_TEST(runtime_contracts, test_activation_queued_work_isolation);
 ARK_REGISTER_TEST(runtime_contracts, test_capability_snapshot_publication);
 ARK_REGISTER_TEST(runtime_contracts, test_capability_concurrent_readers);
 ARK_REGISTER_TEST(runtime_contracts, test_module_registry_dag_and_lifecycle);
@@ -5249,6 +5560,8 @@ ARK_REGISTER_TEST(runtime_contracts, test_phased_boot_and_atrace_observability);
 ARK_REGISTER_TEST(runtime_contracts, test_network_sdk_overhaul_and_c_abi_ark_net);
 ARK_REGISTER_TEST(runtime_contracts, test_scoped_vfs_dynamic_settings_forms_files_and_lifecycle);
 ARK_REGISTER_TEST(runtime_contracts, test_first_party_extension_boot_guard_and_safe_mode_lifecycle);
+ARK_REGISTER_TEST(runtime_contracts, test_hybrid_refresh_preserves_resident_provider);
+ARK_REGISTER_TEST(runtime_contracts, test_hybrid_revocation_retires_dependent_activations);
 ARK_REGISTER_TEST(runtime_contracts, test_hybrid_mod_lua_failure_native_teardown_and_fallback);
 ARK_REGISTER_TEST(runtime_contracts, test_partial_dependency_resolution_and_host_provided_extensions);
 ARK_REGISTER_TEST(runtime_contracts, test_lua_projection_borrow_scope);

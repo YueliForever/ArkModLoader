@@ -17,6 +17,7 @@ struct lua_State;
 namespace ark::runtime {
 
 class LuaScriptHost;
+class LuaVmToken;
 
 /**
  * Cohesive IDL descriptor-driven Lua event dispatcher:
@@ -29,7 +30,7 @@ public:
     using PayloadPusher = std::function<void(lua_State*, const void* payload)>;
     using RawArgPusher = void (*)(lua_State*, void*);
 
-    void subscribe_locked(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
+    void subscribe_locked(idl::LuaEventSlot slot, int ref, std::shared_ptr<LuaVmToken> vm,
                           int32_t priority = 0, core::EventFilter filter = {}, bool intercept = false);
     [[nodiscard]] size_t subscriber_count_locked(idl::LuaEventSlot slot) const noexcept;
 
@@ -44,13 +45,13 @@ public:
                           idl::LuaEventSlot slot,
                           const void* payload, const core::EventKeys& keys = {});
 
-    void prune_mod_locked(lua_State* L, std::string_view mod_id);
+    void prune_vm_locked(lua_State* L, const std::shared_ptr<LuaVmToken>& vm);
     void clear_all_locked();
 
 private:
     struct LuaEventEntry {
         int ref = 0;
-        std::string owner_mod_id;
+        std::shared_ptr<LuaVmToken> vm;
         int32_t priority = 0;
         core::EventFilter filter;
         bool intercept = false;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -36,6 +38,7 @@ struct TypeDescriptor {
     std::string required_capability; /* Optional capability tag when CapabilityGated */
     bool builtin = false;
     std::unordered_map<std::string, std::string> attributes;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct HostProfile {

@@ -26,11 +26,11 @@ bool reserve_memory(uint32_t amount) {
 } // namespace
 
 struct WasmHostService::Instance {
-    Instance(std::vector<uint8_t> bytes, std::string_view mod_id, uint32_t caps,
+    Instance(std::vector<uint8_t> bytes, core::OwnerToken owner,
              const WasmImportBindings& bindings)
         : module(std::make_unique<WasmModule>(std::move(bytes))) {
-        context.mod_id = mod_id;
-        context.capabilities = caps;
+        context.mod_id = owner->mod_id;
+        context.owner = std::move(owner);
         context.bindings = &bindings;
     }
 
@@ -51,7 +51,14 @@ struct WasmHostService::Instance {
 WasmHostService::WasmHostService(uint32_t fuel, WasmImportBindings bindings)
     : bindings_(std::move(bindings)), fuel_(std::clamp(fuel, 1u, kMaxFuel)) {}
 
-WasmHostService::~WasmHostService() = default;
+WasmHostService::~WasmHostService() {
+    decltype(instances_) retired;
+    {
+        std::scoped_lock lock(mutex_);
+        retired.swap(instances_);
+    }
+    for (const auto& [_, instance] : retired) instance->context.owner->revoke();
+}
 
 bool WasmHostService::load(std::string_view mod_id, const std::filesystem::path& root,
                            std::string_view entry, uint32_t memory_mib, uint32_t capabilities,
@@ -95,7 +102,21 @@ bool WasmHostService::load_bytes(std::string_view mod_id, std::vector<uint8_t> b
         return false;
     }
 
-    auto instance = std::make_shared<Instance>(std::move(bytes), mod_id, capabilities, bindings_);
+    auto owner = core::current_owner();
+    if (!owner) {
+        core::ModManifest manifest;
+        manifest.id = mod_id;
+        manifest.capabilities = capabilities;
+        manifest.wasm_memory_limit_mib = memory_mib;
+        owner = core::issue_owner(manifest, core::Backend::Wasm);
+    }
+    if (!owner || owner->backend != core::Backend::Wasm || owner->mod_id != mod_id ||
+        !owner->active() || owner->capabilities.load() != capabilities || owner->memory_limit_mib != memory_mib) {
+        error = "Invalid WebAssembly activation or budget";
+        return false;
+    }
+    core::OwnerScope scope(owner);
+    auto instance = std::make_shared<Instance>(std::move(bytes), owner, bindings_);
     std::scoped_lock exec(instance->exec_mutex);
     {
         std::scoped_lock lock(mutex_);
@@ -115,12 +136,11 @@ bool WasmHostService::load_bytes(std::string_view mod_id, std::vector<uint8_t> b
     instance->context.begin({});
     if (!instance->module->instantiate(memory_mib * kPagesPerMiB, instance->context, error) ||
         !instance->module->initialize(fuel_, error)) {
-        std::scoped_lock lock(mutex_);
-        const auto current = instances_.find(mod_id);
-        if (current != instances_.end() && current->second == instance) instances_.erase(current);
+        unload(mod_id);
         return false;
     }
-    if (instance->removed.load(std::memory_order_acquire)) {
+    if (instance->removed.load(std::memory_order_acquire) || !owner->active()) {
+        unload(mod_id);
         error = "WebAssembly module was unloaded during initialization";
         return false;
     }
@@ -135,10 +155,12 @@ void WasmHostService::unload(std::string_view mod_id) {
         std::scoped_lock lock(mutex_);
         const auto current = instances_.find(mod_id);
         if (current == instances_.end()) return;
+        if (core::current_owner() && core::current_owner() != current->second->context.owner) return;
         retired = std::move(current->second);
         retired->removed.store(true, std::memory_order_release);
         instances_.erase(current);
     }
+    retired->context.owner->revoke();
 }
 
 bool WasmHostService::call_i32(std::string_view mod_id, std::string_view name,
@@ -165,7 +187,11 @@ bool WasmHostService::exchange(std::string_view mod_id, std::string_view name, s
         const auto found = instances_.find(mod_id);
         if (found != instances_.end()) instance = found->second;
     }
-    if (!instance) {
+    // A Lua caller can only reach the Wasm child of this package activation.
+    // The embedding host can also invoke an export directly.
+    const auto& caller = core::current_owner();
+    if (!instance || (caller && (!caller->active() || caller->backend != core::Backend::Lua ||
+                                 caller->instance_id != instance->context.owner->instance_id))) {
         error = "WebAssembly module unavailable";
         return false;
     }
@@ -175,14 +201,15 @@ bool WasmHostService::exchange(std::string_view mod_id, std::string_view name, s
 bool WasmHostService::exchange_instance(Instance& instance, std::string_view name, std::string_view input,
                                         std::span<const uint32_t> args, uint32_t& result, std::string& output,
                                         bool& trapped, std::string& error) {
-    if (!instance.ready.load(std::memory_order_acquire)) {
+    core::OwnerScope scope(instance.context.owner);
+    if (!instance.context.owner->active() || !instance.ready.load(std::memory_order_acquire)) {
         error = "WebAssembly module unavailable";
         return false;
     }
     bool ok = false;
     {
         std::scoped_lock lock(instance.exec_mutex);
-        if (instance.removed.load(std::memory_order_acquire)) {
+        if (!instance.context.owner->active() || instance.removed.load(std::memory_order_acquire)) {
             error = "WebAssembly module unavailable";
             return false;
         }
@@ -193,7 +220,12 @@ bool WasmHostService::exchange_instance(Instance& instance, std::string_view nam
         context.input = {};
         if (ok) output.swap(context.output);
     }
-    if (trapped && bindings_.on_trap && !instance.removed.load(std::memory_order_acquire)) {
+    if (!instance.context.owner->active() || instance.removed.load(std::memory_order_acquire)) {
+        error = "WebAssembly module unavailable";
+        output.clear();
+        return false;
+    }
+    if (trapped && bindings_.on_trap) {
         bindings_.on_trap(instance.context.mod_id, error);
     }
     return ok;
@@ -213,7 +245,8 @@ void WasmHostService::dispatch_frame(uint32_t delta_us) {
         bool trapped = false;
         std::string error, output;
         if (!exchange_instance(*instance, "ark_frame", {}, std::span(&delta_us, 1), result, output, trapped, error) &&
-            !trapped && !instance->removed.load(std::memory_order_acquire)) {
+            !trapped && instance->context.owner->active() && !instance->removed.load(std::memory_order_acquire)) {
+            core::OwnerScope scope(instance->context.owner);
             instance->has_frame_callback.store(false, std::memory_order_release);
             if (bindings_.on_trap) bindings_.on_trap(instance->context.mod_id, error);
         }

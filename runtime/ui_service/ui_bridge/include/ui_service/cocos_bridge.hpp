@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -310,7 +312,7 @@ public:
     bool is_valid(ArkNodeHandle h) const override;
     bool remove_node(ArkNodeHandle h) override;
     bool invalidate_node_tree(ArkNodeHandle h) override;
-    void invalidate_children_of(ArkNodeHandle parent);
+    bool invalidate_children_of(ArkNodeHandle parent);
     void invalidate_raw_node(void* raw_node);
     void on_native_node_destroyed(void* raw_node);
     bool update_parent_handle(ArkNodeHandle node, ArkNodeHandle new_parent);
@@ -340,6 +342,7 @@ public:
     [[nodiscard]] void* raw_node_of(ArkNodeHandle h) const override;
     [[nodiscard]] bool is_owned_by_mod(ArkNodeHandle h) const;
     [[nodiscard]] bool is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const override;
+    bool publish_layout_anchor(ArkNodeHandle h) override;
 
     size_t cleanup_scene(void* scene_ptr, bool detach_from_parent = true) override;
 
@@ -404,15 +407,23 @@ public:
     void set_texture_purge_callback(std::function<bool()> cb) override;
 
 private:
+    core::ResourceDomain ownership_;
+    std::unordered_map<std::string, core::OwnerToken> atlas_owners_;
+    bool track_nodes(std::string_view mod_id) {
+        return ownership_.track(mod_id, [this](std::string_view id) { remove_nodes_for_mod(id); }, 300);
+    }
     struct Slot {
         uint32_t generation = 1;
         bool alive = false;
         bool owned_by_mod = false;
+        bool layout_anchor = false;
         bool retained = false;
         bool persistent = false;
         void* native_ptr = nullptr;
         void* owner_scene = nullptr;
         ArkNodeHandle parent_handle = kInvalidNodeHandle;
+        core::OwnerToken owner;
+        core::OwnerToken click_owner;
         std::string owner_mod_id;
         std::string click_owner_mod_id;
         std::string texture_key;
@@ -421,6 +432,7 @@ private:
     };
 
     struct TrackedTextureEntry {
+        core::OwnerToken owner = core::current_owner();
         std::string mod_id;
         std::string path;
         uint64_t estimated_bytes = 0;
@@ -430,6 +442,7 @@ private:
     };
 
     struct PersistentOverlayEntry {
+        core::OwnerToken owner = core::current_owner();
         std::string mod_id;
         std::string overlay_id;
         ArkNodeHandle handle = kInvalidNodeHandle;
@@ -455,8 +468,9 @@ private:
                                       std::string_view mod_id,
                                       ArkNodeHandle parent_handle = kInvalidNodeHandle,
                                       bool persistent = false);
+    [[nodiscard]] static bool can_use_slot(const Slot& slot);
     Slot* resolve_slot_locked(ArkNodeHandle h);
-    bool retire_node_tree(ArkNodeHandle h, bool detach_native);
+    bool retire_node_tree(ArkNodeHandle h, bool detach_native, bool children_only = false);
     const Slot* resolve_slot_locked(ArkNodeHandle h) const;
 
     std::unique_ptr<INodeOps> ops_;

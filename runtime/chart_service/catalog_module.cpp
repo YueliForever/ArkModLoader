@@ -27,7 +27,7 @@ class CatalogModule final : public CatalogModuleBase {
 public:
     bool on_init(RuntimeContext& ctx) override {
         vfs_hooks_ = deps().vfs;
-        charts_materialized_.store(false, std::memory_order_release);
+        materialized_revision_.store(0, std::memory_order_release);
         if (deps().vfs_facet) {
             chart_service_ = std::make_unique<CustomChartService>(
                 deps().vfs_facet->vfs(), ctx.cache_dir, ctx.logger);
@@ -51,14 +51,9 @@ public:
         ctx.publish->provide_port<IParserExtensionPort>(parser_ext_.get());
         if (ctx.events) {
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
-                charts_materialized_.store(false, std::memory_order_release);
+                materialized_revision_.store(0, std::memory_order_release);
                 if (catalog_service_) catalog_service_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (parser_ext_) parser_ext_->unregister_mod(ev.mod_id);
-                if (catalog_service_) catalog_service_->unregister_mod(ev.mod_id);
-                if (chart_service_) chart_service_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }
@@ -69,16 +64,17 @@ public:
                 if (!chart_service_ || !vfs_hooks_ || !effective_sandbox_mode_) return;
                 if (chart_service_->chart_count() == 0) return;
                 if (canon != "songs/songlist" && canon != "songs/packlist") return;
-                if (charts_materialized_.exchange(true, std::memory_order_acq_rel)) return;
+                const auto revision = chart_service_->revision();
+                if (materialized_revision_.exchange(revision, std::memory_order_acq_rel) == revision) return;
 
                 auto orig_songs = vfs_hooks_->read_original_string(fu_self, "songs/songlist");
                 auto orig_packs = vfs_hooks_->read_original_string(fu_self, "songs/packlist");
-                if (orig_songs && !orig_songs->empty()) {
+                if (orig_songs && !orig_songs->empty() &&
                     chart_service_->materialize_and_mount(
                         effective_sandbox_mode_(),
                         *orig_songs,
-                        orig_packs ? std::string_view(*orig_packs) : std::string_view{});
-                }
+                        orig_packs ? std::string_view(*orig_packs) : std::string_view{}).ok) return;
+                materialized_revision_.store(0, std::memory_order_release);
             });
             pre_resolve_bound_ = true;
         }
@@ -144,7 +140,7 @@ private:
     EventSubscriptionScope subs_;
     IVfsPort* vfs_hooks_ = nullptr;
     bool pre_resolve_bound_ = false;
-    std::atomic<bool> charts_materialized_{false};
+    std::atomic<uint64_t> materialized_revision_{0};
     std::function<ArkSandboxMode()> effective_sandbox_mode_;
     std::unique_ptr<CustomChartService> chart_service_;
     std::unique_ptr<CatalogService> catalog_service_;

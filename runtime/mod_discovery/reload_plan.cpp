@@ -10,13 +10,15 @@ RunningMods snapshot_running(const std::vector<std::string>& mounted, const Mani
     RunningMods running;
     running.order = mounted;
     for (const auto& id : mounted) {
-        if (auto it = known.find(id); it != known.end()) {
+        // A disabled or withdrawn native image can remain resident. Only
+        // mounted activations can provide a dependency to a new script.
+        if (auto native = active_native.find(id); native != active_native.end()) {
+            const auto& m = native->second;
+            running.instances.emplace(id, RunningMod{m.version, m.dependencies, m.incompatibilities, true});
+        } else if (auto it = known.find(id); it != known.end()) {
             const auto& m = it->second;
             running.instances.emplace(id, RunningMod{m.version, m.dependencies, m.incompatibilities, false});
         }
-    }
-    for (const auto& [id, m] : active_native) {
-        running.instances.insert_or_assign(id, RunningMod{m.version, m.dependencies, m.incompatibilities, true});
     }
     return running;
 }
@@ -61,7 +63,9 @@ ReloadPlan affected_mods(const std::string& target, const RunningMods& running, 
     for (const auto& id : running.order) {
         if (!plan.affected.contains(id)) {
             plan.keep.push_back(id);
-        } else if (auto it = running.instances.find(id); it == running.instances.end() || !it->second.native) {
+        } else {
+            // Forced retirement must also revoke native dependents. plan_reload
+            // rejects native replacement before any scheduled stop is applied.
             plan.stop.push_back(id);
         }
     }

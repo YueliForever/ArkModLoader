@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -17,6 +19,11 @@ namespace ark::runtime {
  * Multi-mod Custom Chart Catalog Service (strictly isolated under ARK_SANDBOX_OFFLINE).
  */
 class CustomChartService : public ICustomChartPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 420);
+    }
+
 public:
     CustomChartService(core::VirtualFileSystem& vfs,
                        std::string cache_dir,
@@ -36,6 +43,11 @@ public:
         const std::vector<std::string>& extra_objects,
         std::string* out_error = nullptr);
 
+    uint64_t revision() const {
+        std::lock_guard lock(mutex_);
+        return revision_;
+    }
+
     CatalogMergeResult materialize_and_mount(
         ArkSandboxMode sandbox_mode,
         std::string_view base_songlist_json,
@@ -48,7 +60,9 @@ private:
     std::string cache_dir_;
     core::ILogger* logger_ = nullptr;
     mutable std::mutex mutex_;
+    std::mutex materialize_mutex_;
     std::vector<CustomChartEntry> entries_;
+    uint64_t revision_ = 1;
 };
 
 } // namespace ark::runtime

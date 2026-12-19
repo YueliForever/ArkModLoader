@@ -69,14 +69,6 @@ public:
                     }
                 });
 
-            subs_.subscribe<ModUnloadEvent>(
-                *ctx.events,
-                [this](const ModUnloadEvent& ev) {
-                    if (service_) {
-                        service_->unregister_mod(ev.mod_id);
-                    }
-                },
-                ctx.mod_unload_priority());
         }
         return true;
     }

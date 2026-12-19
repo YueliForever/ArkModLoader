@@ -56,10 +56,6 @@ public:
                 if (specialscene_timeline_) specialscene_timeline_->end_song();
                 if (gfx_service_) gfx_service_->on_gameplay_exit();
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (specialscene_timeline_) specialscene_timeline_->unregister_mod(ev.mod_id);
-                if (gfx_service_) gfx_service_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

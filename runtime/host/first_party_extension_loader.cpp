@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/crash_breadcrumb.hpp"
 #include "host/native_extension_lifecycle.hpp"
 #include "safety_service/crash_guard.hpp"
@@ -279,10 +280,16 @@ void RuntimeHost::load_first_party_extensions() {
                 continue;
             }
         }
-        if (main_thread_) main_thread_->begin_mod_generation(manifest.id);
+        auto owner = core::issue_owner(manifest, core::Backend::Native,
+            main_thread_ ? main_thread_->begin_mod_generation(manifest.id) : 0);
         CapabilitySnapshot::Registration registration(modules_.capability_snapshot().get());
-        if (!loader_->initialize_first_party_extension(manifest, loaded.init, loaded.shutdown, err)) {
-            if (main_thread_) (void)main_thread_->end_mod_generation(manifest.id);
+        const bool initialized = [&] {
+            core::OwnerScope scope(owner);
+            return owner && loader_->initialize_first_party_extension(manifest, loaded.init, loaded.shutdown, err);
+        }();
+        if (!initialized) {
+            if (main_thread_ && owner) (void)main_thread_->end_mod_generation(manifest.id, owner->generation);
+            if (owner && owner->active()) owner->revoke();
             modules_.notify_mod_unload(manifest.id);
             const std::string fail_reason = err.empty() ? "Extension init failed" : err;
             unavailable_reasons[manifest.id] = fail_reason;

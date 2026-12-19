@@ -202,6 +202,8 @@ bool ChartCompilationService::dispatch_directive(void* ast_chart,
 
     bool consumed = false;
     for (const auto& d : snap) {
+        if (d.activation && !d.activation->active()) continue;
+        core::OwnerScope scope(d.activation);
         if (d.native_fn) {
             if (d.native_fn(ast_chart, kw_str.c_str(),
                             c_args.empty() ? nullptr : c_args.data(),
@@ -236,6 +238,8 @@ void* ChartCompilationService::dispatch_note_parser(void* token_stream,
     if (snap.empty()) return nullptr;
     std::string kw_str(keyword);
     for (const auto& p : snap) {
+        if (p.activation && !p.activation->active()) continue;
+        core::OwnerScope scope(p.activation);
         if (p.fn) {
             if (void* ast_note = p.fn(token_stream, kw_str.c_str(), ops, p.user_data)) {
                 return ast_note;
@@ -258,6 +262,8 @@ void ChartCompilationService::dispatch_timinggroup_attrs(void* ast_chart,
     if (snap.empty()) return;
     std::string raw_str(raw_attrs);
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.native_fn) {
             h.native_fn(ast_chart, group_index, raw_str.c_str(), &io_props, h.user_data);
         } else if (h.lua_fn) {
@@ -304,6 +310,8 @@ void ChartCompilationService::dispatch_logic_pre_build(void* logic_chart,
         isolator_->latch_chart_not_saved("chart_pipeline_pre_build");
     }
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.fn) h.fn(logic_chart, ast_chart, parse_mode, h.user_data);
     }
 }
@@ -454,6 +462,8 @@ void ChartCompilationService::dispatch_logic_post_build(void* logic_chart,
     };
 
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.native_fn) {
             h.native_fn(logic_chart, ast_chart, parse_mode, h.user_data);
         } else if (h.lua_fn) {
@@ -677,6 +687,8 @@ void ChartCompilationService::on_ast_destroyed(void* ast_chart) {
         snap = ast_destroy_hooks_;
     }
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.fn) h.fn(ast_chart, h.user_data);
     }
 }
@@ -701,6 +713,8 @@ void ChartCompilationService::on_chart_destroyed(void* logic_chart) {
         }
     }
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.fn) h.fn(logic_chart, h.user_data);
     }
 }
@@ -739,6 +753,8 @@ void ChartCompilationService::on_render_arctap_built(void* render_arctap,
         snap = render_arctap_hooks_;
     }
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.fn) h.fn(render_arctap, logic_arctap, logic_chart, h.user_data);
     }
 }
@@ -811,6 +827,8 @@ void ChartCompilationService::apply_render_note_effects(void* render_note,
         factor *= std::max(std::clamp(floor_v, 0.0f, 1.0f), t);
     }
     for (const auto& h : snap) {
+        if (h.activation && !h.activation->active()) continue;
+        core::OwnerScope scope(h.activation);
         if (h.fn) {
             const float f = h.fn(logic_note, progress_z, note_kind, h.user_data);
             if (std::isfinite(f)) factor *= std::clamp(f, 0.0f, 1.0f);

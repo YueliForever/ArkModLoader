@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "ipc_service/ipc_bridge_service.hpp"
 
 #include "ark/core/crypto.hpp"
@@ -266,6 +267,7 @@ IpcBridgeService::IpcBridgeService(core::ILogger* logger, MainThreadDispatcher* 
 }
 
 IpcBridgeService::~IpcBridgeService() {
+    core::OwnerScope host({});
     rpc_router_.bind_script_host(nullptr, nullptr);
     (void)stop_server();
     alive_->store(false, std::memory_order_release);
@@ -520,6 +522,7 @@ std::string IpcBridgeService::encode_ws_frame(uint8_t opcode, std::string_view p
 bool IpcBridgeService::start_server(uint16_t port,
                                     std::string_view owner_mod_id,
                                     std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return false;
     if (!ensure_sockets_initialized()) {
         if (out_error) *out_error = "Socket subsystem initialization failed";
         return false;
@@ -589,6 +592,7 @@ bool IpcBridgeService::start_server(uint16_t port,
         std::lock_guard lock(state_mutex_);
         listen_fd_ = static_cast<intptr_t>(fd);
         owner_mod_id_ = std::string(owner_mod_id);
+        server_owner_ = core::current_owner();
         outbound_queues_.clear();
         active_clients_.clear();
         stop_requested_.store(false, std::memory_order_release);
@@ -619,6 +623,7 @@ bool IpcBridgeService::stop_server(std::string_view requester_mod_id) {
         if (!running_.load(std::memory_order_acquire) && !io_thread_.joinable()) {
             return true;
         }
+        if (core::current_owner() && server_owner_ != core::current_owner()) return false;
         if (!requester_mod_id.empty() && !owner_mod_id_.empty() && owner_mod_id_ != requester_mod_id) {
             return false;
         }
@@ -643,10 +648,16 @@ bool IpcBridgeService::stop_server(std::string_view requester_mod_id) {
         outbound_queues_.clear();
         active_clients_.clear();
         owner_mod_id_.clear();
+        server_owner_.reset();
         bound_port_.store(0, std::memory_order_release);
         running_.store(false, std::memory_order_release);
     }
     return true;
+}
+
+bool IpcBridgeService::owns_server() const {
+    std::lock_guard lock(state_mutex_);
+    return server_owner_ && core::same_owner(server_owner_);
 }
 
 std::string IpcBridgeService::owner_mod_id() const {
@@ -696,18 +707,20 @@ size_t IpcBridgeService::broadcast(std::string_view payload) {
 }
 
 uint64_t IpcBridgeService::subscribe_message(std::string mod_id, MessageCallback cb) {
+    if (!track_owner(mod_id)) return 0;
     if (!cb) return 0;
     std::lock_guard lock(sub_mutex_);
     const uint64_t h = next_sub_handle_++;
-    msg_subs_.push_back(MessageSub{h, std::move(mod_id), std::move(cb)});
+    msg_subs_.push_back(MessageSub{h, std::move(mod_id), core::owned_callback(std::move(cb))});
     return h;
 }
 
 uint64_t IpcBridgeService::subscribe_client_event(std::string mod_id, ClientEventCallback cb) {
+    if (!track_owner(mod_id)) return 0;
     if (!cb) return 0;
     std::lock_guard lock(sub_mutex_);
     const uint64_t h = next_sub_handle_++;
-    client_subs_.push_back(ClientSub{h, std::move(mod_id), std::move(cb)});
+    client_subs_.push_back(ClientSub{h, std::move(mod_id), core::owned_callback(std::move(cb))});
     return h;
 }
 
@@ -716,7 +729,7 @@ bool IpcBridgeService::unsubscribe(uint64_t handle) {
     auto erase_from = [&](auto& vec) -> bool {
         const size_t before = vec.size();
         vec.erase(std::remove_if(vec.begin(), vec.end(),
-                                 [handle](const auto& s) { return s.handle == handle; }),
+                                 [handle](const auto& s) { return core::same_owner(s.activation) && s.handle == handle; }),
                   vec.end());
         return vec.size() != before;
     };
@@ -725,20 +738,19 @@ bool IpcBridgeService::unsubscribe(uint64_t handle) {
 
 void IpcBridgeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
-    rpc_router_.clear_custom_methods_for_mod(mod_id);
     {
         std::lock_guard lock(sub_mutex_);
         msg_subs_.erase(std::remove_if(msg_subs_.begin(), msg_subs_.end(),
-                                       [mod_id](const auto& s) { return s.mod_id == mod_id; }),
+                                       [mod_id](const auto& s) { return s.activation == core::current_owner() && s.mod_id == mod_id; }),
                         msg_subs_.end());
         client_subs_.erase(std::remove_if(client_subs_.begin(), client_subs_.end(),
-                                          [mod_id](const auto& s) { return s.mod_id == mod_id; }),
+                                          [mod_id](const auto& s) { return s.activation == core::current_owner() && s.mod_id == mod_id; }),
                            client_subs_.end());
     }
     bool should_stop = false;
     {
         std::lock_guard lock(state_mutex_);
-        should_stop = (owner_mod_id_ == mod_id);
+        should_stop = server_owner_ == core::current_owner() && owner_mod_id_ == mod_id;
     }
     if (should_stop) {
         (void)stop_server();

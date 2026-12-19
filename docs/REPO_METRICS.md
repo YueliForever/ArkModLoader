@@ -41,15 +41,15 @@
 
 ## Verification & Test Coverage
 
-- **Per-test CTest registrations**: **293** across **23** suites
-- **Python tooling tests (`tools/test_tools_suite.py`)**: **36**
+- **Per-test CTest registrations**: **303** across **23** suites
+- **Python tooling tests (`tools/test_tools_suite.py`)**: **37**
 - **libFuzzer untrusted-input targets**: **7** (`fuzz_aff, fuzz_amod_zip, fuzz_binding_profile, fuzz_ipc_jsonrpc, fuzz_json, fuzz_manifest, fuzz_wasm_module`)
 
 | CTest Suite | Registered Tests |
 | :--- | :---: |
 | `UxLayoutSettings` | 5 |
 | `api_extensions` | 21 |
-| `audio_catalog` | 28 |
+| `audio_catalog` | 29 |
 | `backup_restore` | 8 |
 | `binding_profiles` | 17 |
 | `configuration` | 8 |
@@ -61,13 +61,13 @@
 | `mods_sandbox` | 31 |
 | `ops_extensions` | 6 |
 | `package_trust` | 9 |
-| `runtime_contracts` | 30 |
+| `runtime_contracts` | 34 |
 | `sdk_audit` | 8 |
 | `sdk_contracts` | 11 |
-| `ui_ipc` | 13 |
-| `wasm_host` | 5 |
-| `webview` | 7 |
-| `wp210` | 5 |
+| `ui_ipc` | 14 |
+| `wasm_host` | 6 |
+| `webview` | 9 |
+| `wp210` | 6 |
 | `wp220` | 4 |
 | `wp230` | 9 |
 

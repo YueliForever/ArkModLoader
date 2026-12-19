@@ -149,7 +149,9 @@ std::string extract_song_set_from_json(std::string_view raw_json) {
     return {};
 }
 
-struct StagedTransaction {
+} // namespace
+
+struct LiveCatalogService::StagedTransaction {
     uint64_t base_revision = 0;
     std::map<std::string, LivePackSpec> orig_packs;
     std::map<std::string, LiveSongSpec> orig_songs;
@@ -158,8 +160,6 @@ struct StagedTransaction {
     std::set<std::string> touched_packs;
     std::set<std::string> touched_songs;
 };
-
-} // namespace
 
 bool LiveCatalogService::run_parser_ext_json(std::string_view target,
                                              std::string_view origin,
@@ -205,15 +205,27 @@ bool LiveCatalogService::run_parser_ext_json(std::string_view target,
 
 size_t LiveCatalogService::undo_history_size(std::string_view owner_mod_id) const {
     std::lock_guard lock(data_mutex_);
-    if (owner_mod_id.empty()) return undo_history_.size();
+    if (!core::current_owner() && owner_mod_id.empty()) return undo_history_.size();
     return static_cast<size_t>(std::count_if(
         undo_history_.begin(), undo_history_.end(),
-        [&](const UndoRecord& r) { return r.owner_mod_id == owner_mod_id; }));
+        [&](const UndoRecord& r) { return (!core::current_owner() || core::same_owner(r.activation)) &&
+            (owner_mod_id.empty() || r.owner_mod_id == owner_mod_id); }));
 }
 
 CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTransactionRequest& req) const {
-    CatalogTransactionResult res;
     StagedTransaction st;
+    return stage_changes(req, st);
+}
+
+CatalogTransactionResult LiveCatalogService::stage_changes(const CatalogTransactionRequest& req,
+                                                           StagedTransaction& st) const {
+    CatalogTransactionResult res;
+    const auto caller = core::current_owner();
+    if (caller && (!caller->active() || caller->mod_id != req.owner_mod_id)) {
+        res.error = "Invalid catalogue activation";
+        add_issue(res.issues, "owner_mismatch", "", "", "/", res.error, -1);
+        return res;
+    }
     {
         std::lock_guard lock(data_mutex_);
         st.base_revision = revision_;
@@ -255,6 +267,15 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
         const auto& op = req.ops[i];
         const int32_t op_idx = static_cast<int32_t>(i + 1);
         const std::string kind_str = op.kind == CatalogRecordKind::Song ? "song" : "pack";
+        const auto foreign = [&](const auto& spec) {
+            return spec && !spec->owner_mod_id.empty() && spec->owner_mod_id != req.owner_mod_id;
+        };
+        if (caller && (foreign(op.pack_spec) || foreign(op.song_spec) ||
+                       foreign(op.pack_update) || foreign(op.song_update))) {
+            add_issue(res.issues, "owner_mismatch", kind_str, op.id, "/",
+                      "Cannot transfer ownership in a catalogue operation", op_idx);
+            continue;
+        }
 
         std::string rec_id = op.id;
         if (rec_id.empty()) {
@@ -288,6 +309,7 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                 LivePackSpec spec = op.pack_spec.value_or(LivePackSpec{});
                 spec.pack_id = rec_id;
                 if (spec.owner_mod_id.empty()) spec.owner_mod_id = req.owner_mod_id;
+                if (core::current_owner()) spec.activation = core::current_owner();
                 if (spec.pack_json.empty()) spec.pack_json = "{\"id\":\"" + rec_id + "\"}";
                 if (!req.skip_parser_hooks &&
                     !run_parser_ext_json("pack", "live_transaction", rec_id, spec.owner_mod_id,
@@ -306,8 +328,9 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                               "Custom pack '" + rec_id + "' does not exist", op_idx);
                     continue;
                 }
-                if (!req.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
-                    pit->second.owner_mod_id != req.owner_mod_id) {
+                if ((caller && !core::same_owner(pit->second.activation)) ||
+                    (!req.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+                     pit->second.owner_mod_id != req.owner_mod_id)) {
                     add_issue(res.issues, "owner_mismatch", "pack", rec_id, "/",
                               "Refused: pack '" + rec_id + "' is owned by another mod", op_idx);
                     continue;
@@ -315,6 +338,7 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                 LivePackSpec next = pit->second;
                 if (op.op == CatalogChangeOpKind::Update && op.pack_spec) {
                     next = *op.pack_spec;
+                    next.activation = pit->second.activation;
                     next.pack_id = rec_id;
                     if (next.owner_mod_id.empty()) next.owner_mod_id = pit->second.owner_mod_id;
                     if (next.pack_json.empty()) next.pack_json = pit->second.pack_json;
@@ -348,8 +372,9 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                               "Custom pack '" + rec_id + "' does not exist", op_idx);
                     continue;
                 }
-                if (!req.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
-                    pit->second.owner_mod_id != req.owner_mod_id) {
+                if ((caller && !core::same_owner(pit->second.activation)) ||
+                    (!req.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+                     pit->second.owner_mod_id != req.owner_mod_id)) {
                     add_issue(res.issues, "owner_mismatch", "pack", rec_id, "/",
                               "Refused: pack '" + rec_id + "' is owned by another mod", op_idx);
                     continue;
@@ -366,17 +391,18 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                         continue;
                     }
                     if (op.pack_remove_policy == PackRemovePolicy::Cascade) {
-                        bool foreign = false;
+                        bool foreign_member = false;
                         for (const auto& sid : member_songs) {
                             const auto& sspec = st.staged_songs[sid];
-                            if (!req.owner_mod_id.empty() && !sspec.owner_mod_id.empty() &&
-                                sspec.owner_mod_id != req.owner_mod_id) {
+                            if ((caller && !core::same_owner(sspec.activation)) ||
+                                (!req.owner_mod_id.empty() && !sspec.owner_mod_id.empty() &&
+                                 sspec.owner_mod_id != req.owner_mod_id)) {
                                 add_issue(res.issues, "owner_mismatch", "song", sid, "/",
                                           "Cannot cascade-remove song '" + sid + "' owned by another mod", op_idx);
-                                foreign = true;
+                                foreign_member = true;
                             }
                         }
-                        if (foreign) continue;
+                        if (foreign_member) continue;
                         for (const auto& sid : member_songs) {
                             st.staged_songs.erase(sid);
                             st.touched_songs.insert(sid);
@@ -393,8 +419,9 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                         bool failed = false;
                         for (const auto& sid : member_songs) {
                             auto& sspec = st.staged_songs[sid];
-                            if (!req.owner_mod_id.empty() && !sspec.owner_mod_id.empty() &&
-                                sspec.owner_mod_id != req.owner_mod_id) {
+                            if ((caller && !core::same_owner(sspec.activation)) ||
+                                (!req.owner_mod_id.empty() && !sspec.owner_mod_id.empty() &&
+                                 sspec.owner_mod_id != req.owner_mod_id)) {
                                 add_issue(res.issues, "owner_mismatch", "song", sid, "/",
                                           "Cannot reassign song '" + sid + "' owned by another mod", op_idx);
                                 failed = true;
@@ -434,6 +461,7 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                 LiveSongSpec spec = op.song_spec.value_or(LiveSongSpec{});
                 spec.song_id = rec_id;
                 if (spec.owner_mod_id.empty()) spec.owner_mod_id = req.owner_mod_id;
+                if (core::current_owner()) spec.activation = core::current_owner();
                 if (spec.pack_id.empty()) spec.pack_id = extract_song_set_from_json(spec.song_json);
                 if (spec.pack_id.empty()) {
                     add_issue(res.issues, "invalid_field", "song", rec_id, "/set",
@@ -462,8 +490,9 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                               "Song '" + rec_id + "' is not hot-registered", op_idx);
                     continue;
                 }
-                if (!req.owner_mod_id.empty() && !sit->second.owner_mod_id.empty() &&
-                    sit->second.owner_mod_id != req.owner_mod_id) {
+                if ((caller && !core::same_owner(sit->second.activation)) ||
+                    (!req.owner_mod_id.empty() && !sit->second.owner_mod_id.empty() &&
+                     sit->second.owner_mod_id != req.owner_mod_id)) {
                     add_issue(res.issues, "owner_mismatch", "song", rec_id, "/",
                               "Refused: song '" + rec_id + "' is owned by another mod", op_idx);
                     continue;
@@ -473,6 +502,7 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                 bool json_explicitly_changed = false;
                 if (op.op == CatalogChangeOpKind::Update && op.song_spec) {
                     next = *op.song_spec;
+                    next.activation = sit->second.activation;
                     next.song_id = rec_id;
                     if (next.owner_mod_id.empty()) next.owner_mod_id = sit->second.owner_mod_id;
                     if (next.pack_id.empty()) next.pack_id = extract_song_set_from_json(next.song_json);
@@ -535,8 +565,9 @@ CatalogTransactionResult LiveCatalogService::validate_changes(const CatalogTrans
                               "Song '" + rec_id + "' is not hot-registered", op_idx);
                     continue;
                 }
-                if (!req.owner_mod_id.empty() && !sit->second.owner_mod_id.empty() &&
-                    sit->second.owner_mod_id != req.owner_mod_id) {
+                if ((caller && !core::same_owner(sit->second.activation)) ||
+                    (!req.owner_mod_id.empty() && !sit->second.owner_mod_id.empty() &&
+                     sit->second.owner_mod_id != req.owner_mod_id)) {
                     add_issue(res.issues, "owner_mismatch", "song", rec_id, "/",
                               "Refused: song '" + rec_id + "' is owned by another mod", op_idx);
                     continue;
@@ -702,8 +733,10 @@ CatalogTransactionResult LiveCatalogService::undo_changes(std::string_view owner
 }
 
 CatalogTransactionResult LiveCatalogService::apply_changes_gl(const CatalogTransactionRequest& req) {
-    // Phase 1: Full dry-run validation (zero side effects!)
-    CatalogTransactionResult validation = validate_changes(req);
+    // Commit exactly the rows authorized and normalized by this invocation.
+    // Replaying the parser hooks could change the owner or the revision.
+    StagedTransaction st;
+    CatalogTransactionResult validation = stage_changes(req, st);
     if (!validation.ok) {
         return validation;
     }
@@ -711,133 +744,21 @@ CatalogTransactionResult LiveCatalogService::apply_changes_gl(const CatalogTrans
         return validation;
     }
 
-    // Re-stage deterministically on GL thread under single-threaded GL ownership
-    StagedTransaction st;
+    if (!track_owner(req.owner_mod_id)) {
+        validation.ok = false;
+        validation.error = "Invalid catalogue owner";
+        return validation;
+    }
     {
         std::lock_guard lock(data_mutex_);
-        st.base_revision = revision_;
-        st.orig_packs = registered_packs_;
-        for (const auto& [sid, rec] : active_songs_) {
-            if (rec) st.orig_songs.emplace(sid, rec->spec);
-        }
-    }
-    if (req.expected_revision && *req.expected_revision != st.base_revision) {
-        CatalogTransactionResult conflict_res;
-        conflict_res.ok = false;
-        conflict_res.conflict = true;
-        conflict_res.previous_revision = st.base_revision;
-        conflict_res.revision = st.base_revision;
-        conflict_res.error = "Catalog revision conflict before commit";
-        add_issue(conflict_res.issues, "revision_conflict", "", "", "/", conflict_res.error);
-        return conflict_res;
-    }
-
-    st.staged_packs = st.orig_packs;
-    st.staged_songs = st.orig_songs;
-    for (const auto& op : req.ops) {
-        std::string rec_id = op.id;
-        if (rec_id.empty()) {
-            if (op.kind == CatalogRecordKind::Song) {
-                if (op.song_spec) rec_id = op.song_spec->song_id;
-                else if (op.song_update) rec_id = op.song_update->song_id;
-            } else {
-                if (op.pack_spec) rec_id = op.pack_spec->pack_id;
-                else if (op.pack_update) rec_id = op.pack_update->pack_id;
-            }
-        }
-        if (op.kind == CatalogRecordKind::Pack) {
-            if (op.op == CatalogChangeOpKind::Insert) {
-                LivePackSpec spec = op.pack_spec.value_or(LivePackSpec{});
-                spec.pack_id = rec_id;
-                if (spec.owner_mod_id.empty()) spec.owner_mod_id = req.owner_mod_id;
-                if (spec.pack_json.empty()) spec.pack_json = "{\"id\":\"" + rec_id + "\"}";
-                if (!req.skip_parser_hooks) {
-                    (void)run_parser_ext_json("pack", "live_transaction", rec_id, spec.owner_mod_id, spec.pack_json);
-                }
-                spec.pack_json = *normalize_live_pack_json(spec.pack_json, rec_id);
-                st.staged_packs[rec_id] = std::move(spec);
-            } else if (op.op == CatalogChangeOpKind::Update || op.op == CatalogChangeOpKind::Patch) {
-                LivePackSpec next = st.staged_packs.at(rec_id);
-                if (op.op == CatalogChangeOpKind::Update && op.pack_spec) {
-                    const std::string keep_owner = next.owner_mod_id;
-                    const std::string keep_json = next.pack_json;
-                    next = *op.pack_spec;
-                    next.pack_id = rec_id;
-                    if (next.owner_mod_id.empty()) next.owner_mod_id = keep_owner;
-                    if (next.pack_json.empty()) next.pack_json = keep_json;
-                } else if (op.pack_update) {
-                    if (!op.pack_update->pack_json.empty()) next.pack_json = op.pack_update->pack_json;
-                    apply_pack_update_fields(next, *op.pack_update);
-                }
-                if (!op.json_ops.empty()) {
-                    next.pack_json = *apply_json_patch_to_string(next.pack_json, op.json_ops);
-                }
-                if (!req.skip_parser_hooks) {
-                    (void)run_parser_ext_json("pack", "live_transaction", rec_id, next.owner_mod_id, next.pack_json);
-                }
-                next.pack_json = *normalize_live_pack_json(next.pack_json, rec_id);
-                st.staged_packs[rec_id] = std::move(next);
-            } else if (op.op == CatalogChangeOpKind::Remove) {
-                if (op.pack_remove_policy == PackRemovePolicy::Cascade) {
-                    std::erase_if(st.staged_songs, [&](const auto& kv) { return kv.second.pack_id == rec_id; });
-                } else if (op.pack_remove_policy == PackRemovePolicy::Reassign) {
-                    for (auto& [sid, sspec] : st.staged_songs) {
-                        if (sspec.pack_id == rec_id) {
-                            sspec.pack_id = op.reassign_pack_id;
-                            sspec.song_json = *rewrite_live_song_pack_json(sspec.song_json, sid, op.reassign_pack_id);
-                        }
-                    }
-                }
-                st.staged_packs.erase(rec_id);
-            }
-        } else {
-            if (op.op == CatalogChangeOpKind::Insert) {
-                LiveSongSpec spec = op.song_spec.value_or(LiveSongSpec{});
-                spec.song_id = rec_id;
-                if (spec.owner_mod_id.empty()) spec.owner_mod_id = req.owner_mod_id;
-                if (spec.pack_id.empty()) spec.pack_id = extract_song_set_from_json(spec.song_json);
-                if (!req.skip_parser_hooks) {
-                    (void)run_parser_ext_json("song", "live_transaction", rec_id, spec.owner_mod_id, spec.song_json);
-                }
-                spec.song_json = *normalize_live_song_json(spec.song_json, rec_id, spec.pack_id);
-                st.staged_songs[rec_id] = std::move(spec);
-            } else if (op.op == CatalogChangeOpKind::Update || op.op == CatalogChangeOpKind::Patch) {
-                LiveSongSpec next = st.staged_songs.at(rec_id);
-                const std::string prev_pack_id = next.pack_id;
-                bool json_explicit = false;
-                if (op.op == CatalogChangeOpKind::Update && op.song_spec) {
-                    const std::string keep_owner = next.owner_mod_id;
-                    const std::string keep_json = next.song_json;
-                    next = *op.song_spec;
-                    next.song_id = rec_id;
-                    if (next.owner_mod_id.empty()) next.owner_mod_id = keep_owner;
-                    if (next.pack_id.empty()) next.pack_id = extract_song_set_from_json(next.song_json);
-                    if (next.pack_id.empty()) next.pack_id = prev_pack_id;
-                    if (next.song_json.empty()) next.song_json = keep_json;
-                    else json_explicit = true;
-                } else if (op.song_update) {
-                    apply_song_update_fields(next, *op.song_update);
-                    if (op.song_update->song_json && !op.song_update->song_json->empty()) {
-                        next.song_json = *op.song_update->song_json;
-                        json_explicit = true;
-                    }
-                }
-                if (!op.json_ops.empty()) {
-                    next.song_json = *apply_json_patch_to_string(next.song_json, op.json_ops);
-                    json_explicit = true;
-                    if (auto ps = extract_song_set_from_json(next.song_json); !ps.empty()) next.pack_id = std::move(ps);
-                }
-                if (next.pack_id != prev_pack_id && !json_explicit) {
-                    next.song_json = *rewrite_live_song_pack_json(next.song_json, rec_id, next.pack_id);
-                }
-                if (!req.skip_parser_hooks) {
-                    (void)run_parser_ext_json("song", "live_transaction", rec_id, next.owner_mod_id, next.song_json);
-                }
-                next.song_json = *normalize_live_song_json(next.song_json, rec_id, next.pack_id);
-                st.staged_songs[rec_id] = std::move(next);
-            } else if (op.op == CatalogChangeOpKind::Remove) {
-                st.staged_songs.erase(rec_id);
-            }
+        if (revision_ != st.base_revision) {
+            CatalogTransactionResult conflict;
+            conflict.conflict = true;
+            conflict.previous_revision = st.base_revision;
+            conflict.revision = revision_;
+            conflict.error = "Catalog revision conflict before commit";
+            add_issue(conflict.issues, "revision_conflict", "", "", "/", conflict.error);
+            return conflict;
         }
     }
 
@@ -1023,6 +944,7 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
         base_rev = revision_;
         for (size_t i = undo_history_.size(); i > 0; --i) {
             const auto& rec = undo_history_[i - 1];
+            if (core::current_owner() && !core::same_owner(rec.activation)) continue;
             if (!owner_mod_id.empty() && rec.owner_mod_id != owner_mod_id) continue;
             if (target_revision && rec.committed_revision != *target_revision) continue;
             chosen = rec;
@@ -1042,8 +964,9 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
         // Guard against undoing over another mod's subsequent ownership takeover
         for (const auto& [pid, _] : chosen.prior_packs) {
             if (auto pit = registered_packs_.find(pid); pit != registered_packs_.end() &&
-                !owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
-                pit->second.owner_mod_id != owner_mod_id) {
+                ((core::current_owner() && !core::same_owner(pit->second.activation)) ||
+                 (!owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
+                  pit->second.owner_mod_id != owner_mod_id))) {
                 res.ok = false;
                 res.conflict = true;
                 res.previous_revision = base_rev;
@@ -1055,8 +978,9 @@ CatalogTransactionResult LiveCatalogService::undo_changes_gl(std::string_view ow
         }
         for (const auto& [sid, _] : chosen.prior_songs) {
             if (auto sit = active_songs_.find(sid); sit != active_songs_.end() && sit->second &&
-                !owner_mod_id.empty() && !sit->second->spec.owner_mod_id.empty() &&
-                sit->second->spec.owner_mod_id != owner_mod_id) {
+                ((core::current_owner() && !core::same_owner(sit->second->spec.activation)) ||
+                 (!owner_mod_id.empty() && !sit->second->spec.owner_mod_id.empty() &&
+                  sit->second->spec.owner_mod_id != owner_mod_id))) {
                 res.ok = false;
                 res.conflict = true;
                 res.previous_revision = base_rev;

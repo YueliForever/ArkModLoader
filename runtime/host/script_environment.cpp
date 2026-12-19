@@ -4,6 +4,7 @@
 #include <cmath>
 #include "ark/core/loader.hpp"
 #include "host/main_thread_dispatcher.hpp"
+#include "ark/core/activation.hpp"
 #include "host/reflect_host_port.hpp"
 #include "host/script_debug_port.hpp"
 #include "lua_projection/lua_projection.hpp"
@@ -71,17 +72,19 @@ public:
         return true;
     }
 
+    bool track_hooks(core::ShadowVTableManager& shadow) override {
+        const auto& owner = core::current_owner();
+        return owner && ownership_.track(owner->mod_id, [&shadow](std::string_view) {
+            shadow.unregister_mod(core::current_owner()->resource_key);
+        }, 850);
+    }
+
     void track_existing_class_objects() override {
         if (ui_) ui_->track_existing_class_nodes();
     }
 
-    void on_mod_unloaded(std::string_view mod_id) override {
-        if (loader_ && !mod_id.empty()) {
-            (void)loader_->hook_registry().shadow_vtables().unregister_mod(mod_id);
-        }
-    }
-
 private:
+    core::ResourceDomain ownership_;
     core::IBinaryImage* image_ = nullptr;
     core::ArkLoader* loader_ = nullptr;
     MainThreadDispatcher* main_thread_ = nullptr;
@@ -92,7 +95,7 @@ private:
 
 ScriptEnvironment::ScriptEnvironment(ServiceLocator& services, core::ArkLoader& loader, core::IBinaryImage& image,
                                      core::ILogger* logger, MainThreadDispatcher& main_thread, IUiTreePort* ui)
-    : services_(services), loader_(loader), ui_(ui),
+    : services_(services), loader_(loader), ui_(ui), main_thread_(main_thread),
       reflect_(std::make_unique<RuntimeReflectHostPort>(&image, &loader, &main_thread, ui)) {
     ScriptHostConfig cfg;
     cfg.mod_bus = &loader.mod_bus();
@@ -109,7 +112,11 @@ ScriptEnvironment::ScriptEnvironment(ServiceLocator& services, core::ArkLoader& 
 }
 
 void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm, CrashGuard& guard,
-                                    HotReloadManager& manager, std::function<void(ArkSandboxMode)> sandbox_changed) {
+                                    std::weak_ptr<HotReloadManager> weak_manager,
+                                    std::function<void(ArkSandboxMode)> sandbox_changed) {
+    const auto live = weak_manager.lock();
+    if (!live) return;
+    auto& manager = *live;
     wasm_ = &wasm;
     manager_ = &manager;
     bind_kernel_lua_event_projections(events, *lua_host_, subscriptions_);
@@ -166,9 +173,20 @@ void ScriptEnvironment::bind_events(TypedEventBus& events, WasmHostService& wasm
     });
 
     manager.set_sandbox_changed_callback(std::move(sandbox_changed));
-    lua_host_->set_mod_error_callback([&guard, &manager](std::string_view mod_id, std::string_view err, bool fatal) {
-        if (guard.record_mod_error(mod_id, err, fatal)) manager.rollback_and_quarantine(mod_id, err);
-    });
+    lua_host_->set_mod_error_callback(
+        [&guard, weak_manager, &main = main_thread_](std::string_view mod_id, std::string_view err, bool fatal) {
+            const auto token = core::current_owner();
+            if (!token || !token->active() || token->backend != core::Backend::Lua || token->mod_id != mod_id) return;
+            auto report = [weak_manager, &guard, token, error = std::string(err), fatal] {
+                const auto active = weak_manager.lock();
+                if (active && token->active() && active->activation_owner(token->mod_id, core::Backend::Lua) == token &&
+                    guard.record_mod_error(token->mod_id, error, fatal)) {
+                    active->rollback_and_quarantine(token->mod_id, error);
+                }
+            };
+            if (main.is_main_thread()) report();
+            else (void)main.post(std::move(report), mod_id);
+        });
 }
 
 void ScriptEnvironment::stop_dispatch() {

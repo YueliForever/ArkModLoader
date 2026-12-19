@@ -79,11 +79,16 @@ ArkTweenHandle TweenEngine::start(TweenSpec spec) {
     if (spec.duration_sec <= 0.0f) spec.duration_sec = 0.0001f;
     if (spec.delay_sec < 0.0f) spec.delay_sec = 0.0f;
 
+    if (spec.owner_mod_id.empty() && core::current_owner()) spec.owner_mod_id = core::current_owner()->mod_id;
+    spec.on_complete = core::owned_callback(std::move(spec.on_complete));
     ActiveTween tw;
     tw.owner_scene = bridge_.owner_scene_of(spec.target);
     tw.spec = std::move(spec);
 
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(tw.spec.owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 510)) {
+        return kInvalidTweenHandle;
+    }
     tw.id = next_id_++;
     const ArkTweenHandle id = tw.id;
     tweens_.push_back(std::move(tw));
@@ -94,7 +99,7 @@ void TweenEngine::tag_owner(ArkTweenHandle id, std::string_view owner_mod_id) {
     if (id == kInvalidTweenHandle || owner_mod_id.empty()) return;
     std::lock_guard lock(mutex_);
     for (auto& tw : tweens_) {
-        if (tw.id == id) {
+        if (tw.id == id && !tw.owner && !core::current_owner()) {
             tw.spec.owner_mod_id = std::string(owner_mod_id);
             return;
         }
@@ -106,7 +111,7 @@ bool TweenEngine::cancel(ArkTweenHandle id) {
     const size_t before = tweens_.size();
     tweens_.erase(
         std::remove_if(tweens_.begin(), tweens_.end(),
-                       [&](const ActiveTween& t) { return t.id == id; }),
+                       [&](const ActiveTween& t) { return t.id == id && core::same_owner(t.owner); }),
         tweens_.end());
     return tweens_.size() != before;
 }
@@ -116,7 +121,7 @@ size_t TweenEngine::cancel_for_node(ArkNodeHandle target) {
     const size_t before = tweens_.size();
     tweens_.erase(
         std::remove_if(tweens_.begin(), tweens_.end(),
-                       [&](const ActiveTween& t) { return t.spec.target == target; }),
+                       [&](const ActiveTween& t) { return t.spec.target == target && core::same_owner(t.owner); }),
         tweens_.end());
     return before - tweens_.size();
 }
@@ -138,7 +143,7 @@ size_t TweenEngine::unregister_mod(std::string_view owner_mod_id) {
     const size_t before = tweens_.size();
     tweens_.erase(
         std::remove_if(tweens_.begin(), tweens_.end(),
-                       [&](const ActiveTween& t) { return t.spec.owner_mod_id == owner_mod_id; }),
+                       [&](const ActiveTween& t) { return t.spec.owner_mod_id == owner_mod_id && t.owner == core::current_owner(); }),
         tweens_.end());
     return before - tweens_.size();
 }

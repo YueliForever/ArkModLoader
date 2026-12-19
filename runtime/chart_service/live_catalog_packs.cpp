@@ -114,6 +114,7 @@ std::unique_ptr<LiveCatalogService::TempCatalogue> LiveCatalogService::parse_nat
 }
 
 bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return false;
     if (spec.pack_id.empty() || !is_valid_custom_song_id(spec.pack_id)) {
         if (out_error) *out_error = "Invalid pack_id";
         return false;
@@ -134,6 +135,7 @@ bool LiveCatalogService::hot_register_pack_gl(const LivePackSpec& spec, std::str
         return false;
     }
     LivePackSpec safe_spec = spec;
+    if (core::current_owner()) safe_spec.activation = core::current_owner();
     safe_spec.pack_json = std::move(*normalized_pack);
     return commit_pack_gl(safe_spec, nullptr, out_error);
 }
@@ -157,6 +159,7 @@ bool LiveCatalogService::hot_update_pack_gl(const LivePackUpdateSpec& patch, std
             if (out_error) *out_error = "Custom pack '" + patch.pack_id + "' is not hot-registered";
             return false;
         }
+        if (core::current_owner() && pit->second.activation != core::current_owner()) return false;
         if (!patch.owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
             pit->second.owner_mod_id != patch.owner_mod_id) {
             if (out_error) *out_error = "Refused: pack '" + patch.pack_id + "' is owned by another mod";
@@ -221,6 +224,7 @@ bool LiveCatalogService::commit_pack_gl(const LivePackSpec& spec, const LivePack
         std::lock_guard lock(data_mutex_);
         const auto it = registered_packs_.find(spec.pack_id);
         const auto* old = it == registered_packs_.end() ? nullptr : &it->second;
+        if (!reserved && old && core::current_owner() && old->activation != core::current_owner()) return false;
         if (!reserved && old && !old->owner_mod_id.empty() && spec.owner_mod_id != old->owner_mod_id) {
             if (out_error) *out_error = "Refused: pack '" + spec.pack_id + "' is owned by another mod";
             return false;
@@ -499,6 +503,7 @@ bool LiveCatalogService::hot_unregister_pack_gl(std::string_view owner_mod_id,
             if (out_error) *out_error = "Custom pack '" + pid + "' is not hot-registered";
             return false;
         }
+        if (core::current_owner() && pit->second.activation != core::current_owner()) return false;
         if (!owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
             pit->second.owner_mod_id != owner_mod_id) {
             if (out_error) *out_error = "Refused: pack '" + pid + "' is owned by another mod";
@@ -645,6 +650,7 @@ bool LiveCatalogService::move_custom_song_gl(std::string_view owner_mod_id,
             if (out_error) *out_error = "Song '" + sid + "' is not hot-registered";
             return false;
         }
+        if (core::current_owner() && sit->second->spec.activation != core::current_owner()) return false;
         if (!owner_mod_id.empty() && !sit->second->spec.owner_mod_id.empty() &&
             sit->second->spec.owner_mod_id != owner_mod_id) {
             if (out_error) *out_error = "Refused: song '" + sid + "' is owned by another mod";
@@ -739,6 +745,7 @@ bool LiveCatalogService::set_pack_cover_gl(std::string_view owner_mod_id,
             if (out_error) *out_error = "Custom pack '" + pid + "' is not hot-registered";
             return false;
         }
+        if (core::current_owner() && pit->second.activation != core::current_owner()) return false;
         if (!owner_mod_id.empty() && !pit->second.owner_mod_id.empty() &&
             pit->second.owner_mod_id != owner_mod_id) {
             if (out_error) *out_error = "Refused: pack '" + pid + "' is owned by another mod";
@@ -798,11 +805,12 @@ bool LiveCatalogService::set_pack_hidden_gl(std::string_view owner_mod_id,
                                             std::string_view pack_id,
                                             bool hidden,
                                             std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return false;
     if (pack_id.empty() || pack_id.find('\0') != std::string_view::npos) {
         if (out_error) *out_error = "Invalid pack_id";
         return false;
     }
-    const std::string owner_key = owner_mod_id.empty() ? std::string("_host") : std::string(owner_mod_id);
+    const std::string owner_key = owner_mod_id.empty() ? std::string("_host") : core::resource_key(owner_mod_id);
     const std::string pid(pack_id);
 
     bool already_in_state = false;
@@ -1067,6 +1075,7 @@ std::vector<std::string> LiveCatalogService::get_pack_order() const {
 bool LiveCatalogService::set_pack_order_gl(std::string_view owner_mod_id,
                                            std::vector<std::string> ordered_pack_ids,
                                            std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return false;
     std::vector<std::string> dedup;
     dedup.reserve(ordered_pack_ids.size());
     std::unordered_set<std::string> seen;
@@ -1077,7 +1086,7 @@ bool LiveCatalogService::set_pack_order_gl(std::string_view owner_mod_id,
     uint64_t committed_rev = 0;
     {
         std::lock_guard lock(data_mutex_);
-        pack_order_owner_mod_ = owner_mod_id.empty() ? std::string("__global__") : std::string(owner_mod_id);
+        pack_order_owner_mod_ = owner_mod_id.empty() ? std::string("__global__") : core::resource_key(owner_mod_id);
         custom_pack_order_ = std::move(dedup);
         pack_order_sync_needed_ = true;
         committed_rev = ++revision_;

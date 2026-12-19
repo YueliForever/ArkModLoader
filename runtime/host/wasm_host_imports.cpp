@@ -66,7 +66,9 @@ uint64_t handle_import(const WasmImportServices& services, WasmImport op, std::s
             auto* vfs = services.vfs;
             if (!vfs || !SecureZipExtractor::is_safe_relative_entry_path(first)) return 0;
             const auto resolved = vfs->resolve(std::string(mod_id) + "/" + std::string(first));
-            return resolved && resolved->owner_mod_id == mod_id;
+            const auto& owner = core::current_owner();
+            return owner && owner->active() && resolved && resolved->owner_mod_id == mod_id &&
+                   resolved->instance_id == owner->instance_id;
         }
         case WasmImport::UiGetById:
             return tree && ready("ui_tree") ? tree->get_by_id(first) : 0;
@@ -160,9 +162,13 @@ WasmEnvironment::WasmEnvironment(ServiceLocator& services, WasmImportServices im
             owner, "wasm.reflect", image.supports_native_game_abi());
     };
     bindings.on_trap = [this, &main_thread, &guard](std::string_view owner, std::string_view message) {
-        (void)main_thread.post([weak = manager_, &guard, id = std::string(owner), error = std::string(message)] {
-            if (const auto manager = weak.lock(); manager && guard.record_mod_error(id, error, false)) {
-                manager->rollback_and_quarantine(id, error);
+        const auto token = core::current_owner();
+        if (!token || !token->active() || token->mod_id != owner || token->backend != core::Backend::Wasm) return;
+        (void)main_thread.post([weak = manager_, &guard, token, error = std::string(message)] {
+            if (const auto manager = weak.lock(); manager && token->active() &&
+                manager->activation_owner(token->mod_id, core::Backend::Wasm) == token &&
+                guard.record_mod_error(token->mod_id, error, false)) {
+                manager->rollback_and_quarantine(token->mod_id, error);
             }
         }, owner);
     };

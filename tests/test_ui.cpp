@@ -1,3 +1,4 @@
+#include "input_pipeline/advanced_input_service.hpp"
 #include "host/capability_graph.hpp"
 #include "host/wasm_host_imports.hpp"
 #include "wasm_host/wasm_host_service.hpp"
@@ -715,8 +716,19 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
     bridge.cleanup_scene(retry_gs.data());
     // 3. WASM linear-memory triangle batch upload (`draw_replace_triangles`)
     {
-        const auto wasm_node = bridge.create_draw_node("draw.wasm", ui_h, 0);
-        ARK_CHECK(wasm_node != kInvalidNodeHandle);
+        ark::core::ModManifest wasm_manifest;
+        wasm_manifest.id = "draw.wasm";
+        wasm_manifest.wasm_memory_limit_mib = 1;
+        wasm_manifest.capabilities = ARK_CAP_PLATFORM_UI;
+        const auto owner = ark::core::issue_owner(wasm_manifest, ark::core::Backend::Wasm);
+        const auto sibling = ark::core::issue_owner(wasm_manifest, ark::core::Backend::Wasm);
+        const auto draw_node = [&](const auto& token) {
+            ark::core::OwnerScope scope(token);
+            return bridge.create_draw_node(wasm_manifest.id, ui_h, 0);
+        };
+        const auto wasm_node = draw_node(owner);
+        const auto foreign_node = draw_node(sibling);
+        ARK_CHECK(wasm_node != kInvalidNodeHandle && foreign_node != kInvalidNodeHandle);
         auto bytes = std::vector<uint8_t>{0, 'a', 's', 'm', 1, 0, 0, 0,
             1, 14, 2, 0x60, 3, 0x7e, 0x7f, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f,
             2, 30, 1, 3, 'a', 'r', 'k', 22};
@@ -739,10 +751,18 @@ void test_draw_node_vector_graphics_and_judgement_bar_mod() {
         imports.on_main_thread = [] { return true; };
         WasmHostService wasm(IWasmHostPort::kDefaultFuel, std::move(imports));
         std::string werr;
-        ARK_CHECK(wasm.load_bytes("draw.wasm", std::move(bytes), 1, werr, ARK_CAP_PLATFORM_UI));
+        {
+            ark::core::OwnerScope scope(owner);
+            ARK_CHECK(wasm.load_bytes("draw.wasm", std::move(bytes), 1, werr, ARK_CAP_PLATFORM_UI));
+        }
         const std::array args{static_cast<uint32_t>(wasm_node), static_cast<uint32_t>(wasm_node >> 32)};
         uint32_t result = 0;
         bool trapped = false;
+        const std::array other{static_cast<uint32_t>(foreign_node), static_cast<uint32_t>(foreign_node >> 32)};
+        ARK_CHECK(wasm.call_i32("draw.wasm", "run", other, result, trapped, werr));
+        ARK_CHECK(static_cast<int32_t>(result) == -3 && bridge.draw_vertex_count(foreign_node) == 0);
+        sibling->revoke();
+        ARK_CHECK(!bridge.is_valid(foreign_node) && bridge.is_valid(wasm_node));
         ARK_CHECK(wasm.call_i32("draw.wasm", "run", args, result, trapped, werr) && result == 1);
         ARK_CHECK(bridge.draw_vertex_count(wasm_node) == 1020);
         capabilities.stop();
@@ -1276,11 +1296,12 @@ void test_separate_native_vs_mod_private_settings_ui() {
     ARK_CHECK(!touch.has_active_modal());
     ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, "assert(closed_cb_hits == 1)", &err));
 
-    // Re-open and verify unregister_mod("mod.alpha") closes modal & removes ONLY mod.alpha's items
-    ARK_CHECK(injector.open_mod_config("mod.alpha", menu_root, "Mod Alpha"));
+    // Close the owner VM while its config is open. The registry and modal must
+    // both retire, without affecting the other VM sharing the same settings keys.
+    ARK_CHECK(lua.execute_script("mod.alpha", 0,
+        "assert(ark.settings.open_config('mod.alpha', " + std::to_string(menu_root) + ", 'Mod Alpha'))", &err));
     ARK_CHECK(injector.is_mod_config_open());
-    injector.unregister_mod("mod.alpha");
-    registry.unregister_mod("mod.alpha");
+    lua.remove_callbacks_for_mod("mod.alpha");
     ARK_CHECK(!injector.is_mod_config_open());
     ARK_CHECK(!registry.has_mod_config("mod.alpha"));
     ARK_CHECK(registry.has_mod_config("mod.beta"));
@@ -1505,6 +1526,79 @@ void test_touch_drag_passthrough_blank_exit_and_settings_mod_manager() {
 }
 
 
+void test_activation_ui_input_and_scene_ownership() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    auto ops = std::make_unique<MockNodeOps>();
+    auto* scene = ops->alloc_node("GameScene");
+    CocosBridge ui(std::move(ops));
+    const auto root = ui.register_scene_root(scene, "GameScene");
+    TweenEngine fx(ui);
+    DummyBinaryImage image;
+    RttiResolver resolver(image);
+    WritableVTableHookBackend hooks;
+    NativeHookRegistry registry(&image, &hooks);
+    TouchRouterService touch(resolver, registry, &ui);
+    AdvancedInputService input;
+    input.bind_touch_router(&touch);
+    ModManifest manifest;
+    manifest.id = "demo.shared";
+    const auto package = issue_owner(manifest, Backend::Package);
+    const auto lua = issue_owner(manifest, Backend::Lua, 0, package);
+    const auto wasm = issue_owner(manifest, Backend::Wasm, 0, package);
+    const auto replacement = issue_owner(manifest, Backend::Lua);
+    ArkNodeHandle panel = 0, new_panel = 0;
+    uint64_t button = 0, tween = 0, hook = 0;
+    {
+        OwnerScope caller(lua);
+        ARK_CHECK(!ui.create_draw_node("other", root, 1));
+        ARK_CHECK(!touch.register_button("other", scene, 0, {}, false, [] {}));
+        ARK_CHECK(lua->resource_count() == 0);
+        panel = ui.create_draw_node(manifest.id, root, 1);
+        button = touch.register_button(manifest.id, scene, panel, {}, false, [] {});
+        tween = fx.fx_fade(panel, 0, 255, 1.0f);
+        hook = input.register_lua_continuous_hook(manifest.id, [](int32_t) {});
+        ARK_CHECK(panel && button && tween && hook && input.set_game_input_blocked(manifest.id, true));
+        touch.push_modal("overlay", scene, manifest.id);
+        ARK_CHECK(lua->resource_count(ResourceThread::MainGl) == 4);
+    }
+    void* raw_panel = ui.raw_node_of(panel);
+    ARK_CHECK(raw_panel);
+    for (const auto& other : {wasm, replacement}) {
+        OwnerScope caller(other);
+        ARK_CHECK(!ui.remove_node(panel));
+        ARK_CHECK(!ui.remove_node(root));
+        ARK_CHECK(!ui.invalidate_children_of(root));
+        ARK_CHECK(!ui.wrap_mod_node(manifest.id, raw_panel, scene, root));
+        ARK_CHECK(!ui.wrap_borrowed_node(raw_panel, raw_panel));
+        ARK_CHECK(!touch.unregister_button(button));
+        ARK_CHECK(!input.unregister_callback(manifest.id, hook));
+        ARK_CHECK(!fx.cancel(tween));
+        touch.pop_modal("overlay");
+        ARK_CHECK(touch.has_active_modal());
+    }
+    {
+        OwnerScope caller(replacement);
+        new_panel = ui.create_draw_node(manifest.id, root, 1);
+        ARK_CHECK(new_panel && fx.fx_fade(new_panel, 0, 255, 1.0f));
+    }
+    lua->revoke();
+    ARK_CHECK(!ui.is_valid(panel) && ui.is_valid(new_panel));
+    ARK_CHECK(!touch.has_active_modal() && !touch.is_game_input_blocked());
+    ARK_CHECK(fx.active_count() == 1);
+    {
+        OwnerScope late(lua);
+        ARK_CHECK(!ui.create_draw_node(manifest.id, root, 1));
+        ARK_CHECK(!touch.register_key_listener(manifest.id, [](const auto&) { return true; }, 0, {}));
+        ARK_CHECK(!input.register_lua_continuous_hook(manifest.id, [](int32_t) {}));
+    }
+    lua->revoke();
+    ARK_CHECK(ui.is_valid(new_panel));
+    replacement->revoke();
+    ARK_CHECK(!ui.is_valid(new_panel) && fx.active_count() == 0);
+}
+
+ARK_REGISTER_TEST(ui_ipc, test_activation_ui_input_and_scene_ownership);
 ARK_REGISTER_TEST(ui_ipc, test_cocos_bridge_handles_bar_and_scene_cleanup);
 ARK_REGISTER_TEST(ui_ipc, test_tween_engine_easings_effects_and_scene_cancel);
 ARK_REGISTER_TEST(ui_ipc, test_scene_lifecycle_and_settings_registry);

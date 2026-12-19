@@ -118,6 +118,23 @@ class ToolsSelfTestSuite(unittest.TestCase):
             self.assertIn("ui/icon.svg", watched)
             self.assertNotIn("ui/ignore.bin", watched)
 
+    def test_activation_registration_contract(self) -> None:
+        registered = audit_sdk_static.has_owner_registration
+        field = "core::ResourceDomain domain_;"
+        reg = "domain_.track(id, [this](auto who) { unregister_mod(who); }, 100);"
+        self.assertTrue(registered(field, reg, "unregister_mod"))
+        self.assertFalse(registered("", reg, "unregister_mod"))
+        self.assertFalse(registered(field, "// " + reg, "unregister_mod"))
+        self.assertFalse(registered(field, reg.replace("unregister_mod", "notify"), "unregister_mod"))
+        check = audit_sdk_static.activation_boundary_errors
+        projection = "subscribe<ModUnloadEvent>(bus, [] {}); idl::publish_mod_unloaded(bus, ev);"
+        teardown = "token->revoke();"
+        guard = "if (!core::is_manager()) return;"
+        self.assertEqual(check(projection, teardown, guard), [])
+        self.assertTrue(check(projection + "subscribe<ModUnloadEvent>(other);", teardown, guard))
+        self.assertTrue(check(projection, teardown + "ui->remove_nodes_for_mod(id);", guard))
+        self.assertTrue(check(projection, teardown, 'if (caller_mod_id(L) == "ark.mod_manager") {}'))
+
     def test_audit_runtime_ast_self_test_and_contracts(self) -> None:
         self._assert_tool_ok("tools/audit_runtime_ast.py", "--self-test")
 

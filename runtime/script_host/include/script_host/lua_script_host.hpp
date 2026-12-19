@@ -24,7 +24,6 @@
 #include "host/script_engine.hpp"
 #include "script_host/lua_debug_session.hpp"
 #include "script_host/lua_event_dispatcher.hpp"
-#include "script_host/lua_mod_interop_registry.hpp"
 #include "script_host/lua_sandbox_env.hpp"
 #include "script_host/lua_scene_registry.hpp"
 #include "script_host/lua_vm_core.hpp"
@@ -38,7 +37,6 @@ class ModBus;
 
 namespace ark::runtime {
 
-class IReflectHostPort;
 
 /**
  * Lean host configuration for LuaScriptHost.
@@ -76,7 +74,6 @@ public:
     using CustomSceneProxyPusher = LuaSceneRegistry::CustomSceneProxyPusher;
     using CustomSceneCloser = LuaSceneRegistry::CustomSceneCloser;
     using CustomSceneAliveChecker = LuaSceneRegistry::CustomSceneAliveChecker;
-    using DescriptorUnregistrar = LuaSceneRegistry::DescriptorUnregistrar;
     using ModErrorCallback = std::function<void(std::string_view mod_id, std::string_view error, bool fatal)>;
 
     explicit LuaScriptHost(ScriptHostConfig config = {});
@@ -87,14 +84,8 @@ public:
 
     /* IScriptEngine */
     void set_sandbox_mode(ArkSandboxMode mode) override;
-    void set_mod_script_root(std::string_view mod_id, std::string_view root_dir) {
-        std::lock_guard lock(vm_mutex());
-        sandbox_.set_mod_script_root_locked(mod_id, std::string(root_dir));
-    }
-    [[nodiscard]] std::string mod_script_root(std::string_view mod_id) const {
-        std::lock_guard lock(vm_mutex());
-        return sandbox_.mod_script_root_locked(mod_id);
-    }
+    void set_mod_script_root(std::string_view mod_id, std::string_view root_dir);
+    [[nodiscard]] std::string mod_script_root(std::string_view mod_id) const;
     using EmbeddedScriptReader = bool (*)(std::string_view, std::string&);
     void set_embedded_manager_reader(EmbeddedScriptReader reader);
     [[nodiscard]] EmbeddedScriptReader embedded_manager_reader() const;
@@ -155,6 +146,7 @@ public:
         LuaScriptHost& host_;
         LuaVmCore* previous_;
         std::shared_ptr<LuaVmCore> current_;
+        core::OwnerScope scope_;
     };
 
     /* ILuaBindingRegistrar */
@@ -168,12 +160,11 @@ public:
         std::string_view ns_filter = {}) const override;
 
     /* core::INativeLuaBridge */
-    bool register_native_lua_namespace(std::string_view owner_mod_id,
+    bool register_native_lua_namespace(const core::OwnerToken& owner,
                                        bool allow_first_party_ark_namespace,
                                        const ArkNativeLuaNamespaceSpec& spec) override;
-    bool unregister_native_lua_namespace(std::string_view owner_mod_id,
+    bool unregister_native_lua_namespace(const core::OwnerToken& owner,
                                          std::string_view namespace_path) override;
-    void unregister_native_lua_owner(std::string_view owner_mod_id) override;
     ArkLuaTableHandle lua_create_table(ArkLuaCallContext* call,
                                        size_t array_hint,
                                        size_t hash_hint) override;
@@ -196,34 +187,34 @@ public:
     size_t lua_table_length(ArkLuaCallContext* call, ArkLuaTableHandle table) override;
     bool lua_push_result(ArkLuaCallContext* call, const ArkValue* val) override;
     void lua_set_error(ArkLuaCallContext* call, const char* message) override;
-    ArkLuaCallbackRef lua_retain_callback(std::string_view owner_mod_id,
+    ArkLuaCallbackRef lua_retain_callback(const core::OwnerToken& owner,
                                           ArkLuaCallContext* call,
                                           ArkLuaCallbackRef transient_ref) override;
-    bool lua_invoke_callback(std::string_view owner_mod_id,
+    bool lua_invoke_callback(const core::OwnerToken& owner,
                              ArkLuaCallbackRef cb_ref,
                              ArkLuaInvokeSetupFn setup_args,
                              void* setup_user_data) override;
-    void lua_release_callback(std::string_view owner_mod_id,
+    void lua_release_callback(const core::OwnerToken& owner,
                               ArkLuaCallbackRef cb_ref) override;
     bool lua_table_foreach(ArkLuaCallContext* call,
                            ArkLuaTableHandle table,
                            ArkLuaTableEntryFn visitor,
                            void* user_data) override;
-    bool lua_invoke_callback_ex(std::string_view owner_mod_id,
+    bool lua_invoke_callback_ex(const core::OwnerToken& owner,
                                 ArkLuaCallbackRef cb_ref,
                                 ArkLuaInvokeSetupFn setup_args,
                                 void* setup_user_data,
                                 ArkLuaInvokeResultFn handle_results,
                                 void* result_user_data) override;
-    bool register_native_lua_scene_role(std::string_view owner_mod_id,
+    bool register_native_lua_scene_role(const core::OwnerToken& owner,
                                         bool allow_first_party_ark_namespace,
                                         const ArkNativeLuaSceneRoleSpec& spec) override;
-    bool unregister_native_lua_scene_role(std::string_view owner_mod_id,
+    bool unregister_native_lua_scene_role(const core::OwnerToken& owner,
                                           std::string_view role_name) override;
-    bool register_native_lua_hook_payload(std::string_view owner_mod_id,
+    bool register_native_lua_hook_payload(const core::OwnerToken& owner,
                                           bool allow_first_party_ark_namespace,
                                           const ArkNativeLuaHookPayloadSpec& spec) override;
-    bool unregister_native_lua_hook_payload(std::string_view owner_mod_id,
+    bool unregister_native_lua_hook_payload(const core::OwnerToken& owner,
                                             std::string_view type_tag) override;
 
     /* Script execution & runtime controls */
@@ -246,9 +237,7 @@ public:
     }
 
     void revoke_projections();
-    void set_reflect_cleanup(IReflectHostPort* port) noexcept { reflect_cleanup_ = port; }
     [[nodiscard]] uint32_t mod_capabilities(std::string_view mod_id) const;
-    [[nodiscard]] bool has_mod_capability_entry(std::string_view mod_id) const;
     [[nodiscard]] bool has_capability(std::string_view mod_id, uint32_t cap) const;
     [[nodiscard]] bool has_capability_id(std::string_view mod_id, std::string_view capability_id) const;
     [[nodiscard]] bool allows_experimental_apis(std::string_view mod_id) const;
@@ -300,7 +289,6 @@ public:
                          CustomSceneProxyPusher proxy_pusher,
                          CustomSceneCloser closer,
                          CustomSceneAliveChecker alive_checker);
-    void set_descriptor_unregistrar(DescriptorUnregistrar unregistrar);
 
     /* Public runtime accessors */
     [[nodiscard]] ArkSandboxMode sandbox_mode() const noexcept { return config_.sandbox_mode; }
@@ -323,14 +311,13 @@ public:
     [[nodiscard]] const LuaEventDispatcher& events() const noexcept { return events_; }
     [[nodiscard]] LuaSceneRegistry& scenes() noexcept { return scenes_; }
     [[nodiscard]] const LuaSceneRegistry& scenes() const noexcept { return scenes_; }
-    [[nodiscard]] LuaModInteropRegistry& mod_interop() noexcept { return mod_interop_; }
-    [[nodiscard]] const LuaModInteropRegistry& mod_interop() const noexcept { return mod_interop_; }
     [[nodiscard]] LuaDebugSession& debug() noexcept { return debug_; }
     [[nodiscard]] const LuaDebugSession& debug() const noexcept { return debug_; }
 
     void reset_watchdog(int instruction_budget = LuaVmCore::kFrameWatchdogBudget);
     void reset_watchdog_interactive() { reset_watchdog(LuaVmCore::kInteractiveWatchdogBudget); }
     void log(ArkLogLevel level, std::string_view msg) const;
+    bool track_custom_scene(std::string_view mod_id);
     void release_custom_scene_type_refs(CustomSceneTypeSpec& spec);
     void push_custom_scene_proxy(lua_State* L, std::string_view type_id, ArkNodeHandle root);
     bool close_custom_scene(ArkNodeHandle root);
@@ -343,21 +330,31 @@ private:
     ScriptHostConfig config_;
     ServiceLocator owned_services_;
     std::vector<std::any> projections_;
-    IReflectHostPort* reflect_cleanup_ = nullptr;
     mutable std::recursive_mutex vm_mutex_;
     std::shared_ptr<LuaVmCore::MemoryBudget> user_budget_;
     std::shared_ptr<LuaVmCore> system_vm_;
     std::unordered_map<std::string, std::shared_ptr<LuaVmCore>> user_vms_;
-    std::unordered_map<std::string, size_t> user_vm_limits_;
+    // Configuration precedes VM construction. The stable ID selects the slot,
+    // but a caller must match its exact owner before changing or using a grant.
+    struct Activation {
+        core::OwnerToken owner;
+        std::string script_root;
+        std::vector<std::string> capability_ids;
+        bool experimental = false;
+        uint32_t memory_mib = 16;
+    };
+    Activation* configure_locked(std::string_view mod_id);
+    const Activation* grant_locked(std::string_view mod_id) const;
+    void revoke_all_locked();
+    std::unordered_map<std::string, Activation> activations_;
+    core::ResourceDomain ownership_;
     LuaVmCore* selected_vm_ = nullptr;
     LuaSandboxEnv sandbox_;
     EmbeddedScriptReader embedded_manager_reader_ = nullptr;
     LuaEventDispatcher events_;
     LuaSceneRegistry scenes_;
-    LuaModInteropRegistry mod_interop_;
     LuaDebugSession debug_;
     NativeLuaBridgeAdapter native_bridge_;
-    DescriptorUnregistrar descriptor_unregistrar_;
     ModErrorCallback error_cb_;
 };
 

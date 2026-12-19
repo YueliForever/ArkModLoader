@@ -21,11 +21,6 @@ public:
             ipc_service_->set_token_file_path(std::move(tok_path));
         }
         ctx.publish->provide_service(ipc_service_.get());
-        if (ctx.events) {
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (ipc_service_) ipc_service_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
-        }
         return true;
     }
 
@@ -36,7 +31,6 @@ public:
     }
 
     void shutdown() override {
-        subs_.clear();
         if (ipc_service_) {
             ipc_service_->bind_script_host(nullptr);
             (void)ipc_service_->stop_server();
@@ -44,7 +38,6 @@ public:
     }
 
 private:
-    EventSubscriptionScope subs_;
     std::unique_ptr<IpcBridgeService> ipc_service_;
 };
 

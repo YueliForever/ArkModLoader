@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -38,6 +40,11 @@ struct NotePipelineSignatureStatus {
  * Universal 6-Stage Custom LogicNote / RenderNote & AFF Extension Pipeline.
  */
 class NotePipelineService : public INotePipelinePort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { remove_types_for_mod(id); remove_render_transforms_for_mod(id); }, 300);
+    }
+
 public:
     using PostRenderNoteHook = ark::runtime::PostRenderNoteHook;
 
@@ -128,6 +135,7 @@ private:
         std::string mod_id;
         int32_t priority = 0;
         RenderTransformHandler handler;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct SavedRenderBaseline {
@@ -160,6 +168,7 @@ private:
         std::string owner;
         NoteTypeDefinition definition;
         bool requires_hitbox = false;
+        core::OwnerToken activation = core::current_owner();
     };
     [[nodiscard]] const TypeEntry* type_for_note_locked(const CustomNoteMetadata& note) const;
     std::unordered_map<std::string, TypeEntry> aff_handlers_;

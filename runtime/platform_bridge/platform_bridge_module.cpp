@@ -33,9 +33,6 @@ public:
                     }
                 },
                 platform_bridge_.get());
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (platform_bridge_) platform_bridge_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

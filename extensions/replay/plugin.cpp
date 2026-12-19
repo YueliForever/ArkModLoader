@@ -46,6 +46,7 @@ StandaloneReplayExtension* active_extension() noexcept {
 
 bool StandaloneReplayExtension::init(const ArkModContext* ctx, const ArkHostAPI* host) {
     if (!sdk_.bind(ctx, host) || !sdk_.lifecycle()) return false;
+    if (!resource_call_.bind(sdk_, "ark.replay:sync_resources")) return false;
     sandbox_mode_.store(sdk_.sandbox_mode(), std::memory_order_release);
 
     const std::string_view dir = sdk_.data_dir();
@@ -566,14 +567,16 @@ const ArkReplayAPI StandaloneReplayExtension::kReplayApiTable{
         ReplayPlaybackOptions opts;
         opts.launch_song = launch_song;
         opts.free_camera = free_camera;
-        return s->start_playback(mod_id, replay_id, opts);
+        return s->resource_call().run([&] { return s->start_playback(mod_id, replay_id, opts); });
     },
     []() {
-        if (auto* s = g_ext.load(std::memory_order_acquire)) s->stop_playback();
+        if (auto* s = g_ext.load(std::memory_order_acquire)) {
+            (void)s->resource_call().run([s] { s->stop_playback(); return true; });
+        }
     },
     [](int32_t target_ms) -> bool {
         auto* s = g_ext.load(std::memory_order_acquire);
-        return s && s->seek_playback(target_ms);
+        return s && s->resource_call().run([&] { return s->seek_playback(target_ms); });
     },
     [](bool enabled) -> bool {
         auto* s = g_ext.load(std::memory_order_acquire);

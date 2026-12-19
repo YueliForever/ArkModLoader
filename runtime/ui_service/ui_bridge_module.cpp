@@ -75,11 +75,6 @@ public:
                 if (cocos_bridge_) cocos_bridge_->on_scene_entered(ev.scene.scene, ev.scene.root, ev.scene.name);
                 if (ui_tree_) ui_tree_->inject_scene_node_ids(ev.scene.name, ev.scene.root);
             }, event_priority::kSceneEnterModule);
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (tween_engine_) tween_engine_->unregister_mod(ev.mod_id);
-                if (ui_tree_) ui_tree_->unregister_mod(ev.mod_id);
-                if (cocos_bridge_) cocos_bridge_->remove_nodes_for_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

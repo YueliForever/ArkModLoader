@@ -181,7 +181,7 @@ void HotReloadManager::apply_sandbox_policy_locked(const core::ModManifest& m,
     }
     const auto edit_it = high_risk_edit_mods_.find(m.id);
     const bool has_runtime_edit = (edit_it != high_risk_edit_mods_.end());
-    const std::string_view edit_reason = has_runtime_edit ? std::string_view(edit_it->second) : std::string_view{};
+    const std::string_view edit_reason = has_runtime_edit ? std::string_view(edit_it->second.back().reason) : std::string_view{};
     const auto pol = m.evaluate_sandbox_policy(server_is_official_, has_runtime_edit, edit_reason);
     st.declared_type = std::string(core::ModManifest::mod_category_code(pol.declared_type));
     st.display_type = std::string(core::ModManifest::mod_category_code(pol.display_type));
@@ -324,9 +324,8 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
     const std::string id(mod_id);
     bool reload_lua = false;
     bool stop_native = false;
-    bool downgrade_lua = false;
-    uint32_t reduced_capabilities = 0;
-    std::vector<std::string> reduced_capability_ids;
+    core::OwnerScope host({});
+    bool retire = false;
     std::string error;
     {
         std::lock_guard lock(mutex_);
@@ -344,17 +343,7 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
             mod->awaiting_consent = true;
             mod->pending_permissions = core::ModManifest::capability_names(risk);
             stop_native = active_native_mods_.contains(id);
-            downgrade_lua = mod->loaded && !mod->entry_script.empty();
-            reduced_capabilities = mod->capabilities & ~risk;
-            if (downgrade_lua) {
-                const auto manifest = known_manifests_.find(id);
-                if (manifest != known_manifests_.end()) {
-                    reduced_capability_ids = manifest->second.effective_capability_ids();
-                    std::erase_if(reduced_capability_ids, [&](const auto& cap) {
-                        return (core::ModManifest::parse_capability_id_to_flag(cap) & risk) != 0;
-                    });
-                }
-            }
+            retire = true;
         }
         reload_lua = auto_reload && !mod->is_native_binary;
         const auto saved = save_toggle_overrides_locked();
@@ -363,34 +352,26 @@ bool HotReloadManager::revoke_mod_permissions(std::string_view mod_id, bool auto
     }
 
     // A failed write never reinstates permissions already withdrawn in this process.
-    if (downgrade_lua && b_.script_engine) {
-        b_.script_engine->set_mod_capabilities(id, reduced_capabilities);
-        b_.script_engine->set_mod_capability_ids(id, reduced_capability_ids);
-    }
+    // Existing subscriptions and queued work may rely on the withdrawn grant.
+    // Even when auto-reload is off, freeze every backend and retire its resources.
+    if (retire) retire_user_tree(id, "Dependency permissions withdrawn: ");
     if (stop_native) {
-        withdraw_provider(id);
         const bool stopped = b_.shutdown_native_mod && b_.shutdown_native_mod(id);
         if (stopped) {
-            teardown_mod_resources(id);
+            SandboxUpdate update{};
             {
                 std::lock_guard lock(mutex_);
                 active_native_mods_.erase(id);
-                std::erase(mounted_user_mod_ids_, id);
                 for (auto& mod : mods_) {
-                    if (mod.id != id) continue;
-                    mod.native_active = false;
-                    mod.loaded = false;
-                    mod.requires_restart = true;
+                    if (mod.id == id) mod.native_active = false;
                 }
+                update = recompute_all_sandbox_policies_locked();
             }
+            publish_sandbox(update);
             if (auto_reload) (void)reload_after_mutation();
         } else {
             if (!error.empty()) error += ". ";
             error += "Restart required to stop the native Mod";
-            std::lock_guard lock(mutex_);
-            for (auto& mod : mods_) {
-                if (mod.id == id) mod.requires_restart = true;
-            }
         }
     }
     if (reload_lua) (void)reload_mod_impl(id, nullptr);
@@ -491,8 +472,12 @@ void HotReloadManager::report_mod_high_risk_edit(std::string_view mod_id, std::s
     SandboxUpdate update{};
     {
         std::lock_guard lock(mutex_);
-        high_risk_edit_mods_[std::string(mod_id)] =
-            reason.empty() ? "检测到判定或上传数据包高风险修改 (EDIT)" : std::string(reason);
+        if (!risk_ownership_.track(mod_id, [this](std::string_view id) { clear_mod_high_risk_edit(id); },
+                                   10, core::ResourceThread::Any)) return;
+        auto& reports = high_risk_edit_mods_[std::string(mod_id)];
+        const auto& owner = core::current_owner();
+        std::erase_if(reports, [&](const RiskReport& report) { return report.owner == owner; });
+        reports.push_back({owner, reason.empty() ? "检测到判定或上传数据包高风险修改 (EDIT)" : std::string(reason)});
         update = recompute_all_sandbox_policies_locked();
     }
     publish_sandbox(update);
@@ -503,11 +488,16 @@ void HotReloadManager::clear_mod_high_risk_edit(std::string_view mod_id) {
     SandboxUpdate update{};
     {
         std::lock_guard lock(mutex_);
-        if (high_risk_edit_mods_.erase(std::string(mod_id)) == 0) return;
+        auto risk = high_risk_edit_mods_.find(std::string(mod_id));
+        if (risk == high_risk_edit_mods_.end()) return;
+        const auto& owner = core::current_owner();
+        if (!std::erase_if(risk->second, [&](const RiskReport& report) { return report.owner == owner; })) return;
+        if (risk->second.empty()) high_risk_edit_mods_.erase(risk);
+        // Retirement publishes one final policy after the live set is updated.
+        if (owner && !owner->active()) return;
         update = recompute_all_sandbox_policies_locked();
     }
     publish_sandbox(update);
 }
-
 
 } // namespace ark::runtime

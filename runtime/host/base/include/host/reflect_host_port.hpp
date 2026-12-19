@@ -6,10 +6,10 @@
 #include <string_view>
 
 #include "ark/core/binding_profile.hpp"
+#include "ark/core/shadow_vtable_manager.hpp"
 
 namespace ark::core {
 class RttiResolver;
-class ShadowVTableManager;
 } // namespace ark::core
 
 namespace ark::runtime {
@@ -40,7 +40,7 @@ public:
                                        void*** out_orig_vtable,
                                        size_t* out_vtable_slots) = 0;
     virtual void track_existing_class_objects() = 0;
-    virtual void on_mod_unloaded(std::string_view mod_id) = 0;
+    virtual bool track_hooks(core::ShadowVTableManager& shadow) = 0;
 };
 
 } // namespace ark::runtime

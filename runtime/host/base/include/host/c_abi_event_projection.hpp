@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/native_event_bridge.hpp"
 #include "ark/core/scene_handle_table.hpp"
 #include "host/runtime_events.hpp"
@@ -83,6 +84,8 @@ private:
         void* user_data = nullptr;
         uint64_t native_owner = 0;
         std::string mod_id;
+        core::OwnerToken owner;
+        std::shared_ptr<std::atomic<bool>> subscribed = std::make_shared<std::atomic<bool>>(true);
     };
     struct FrameSubscription {
         uint64_t handle = 0;
@@ -90,6 +93,8 @@ private:
         void* user_data = nullptr;
         uint64_t native_owner = 0;
         std::string mod_id;
+        core::OwnerToken owner;
+        std::shared_ptr<std::atomic<bool>> subscribed = std::make_shared<std::atomic<bool>>(true);
     };
 
     static void on_scene_enter_raw(void* ctx, const SceneEnterEvent& ev);
@@ -102,6 +107,8 @@ private:
     void handle_scene_exit(const RuntimeSceneEvent& ev);
     void handle_frame_tick(float dt);
 
+    bool track_owner(uint64_t owner_id, std::string_view mod_id);
+    core::ResourceDomain ownership_;
     EventSubscriptionScope bus_subs_;
     std::atomic<core::SceneHandleTable*> scene_handles_{nullptr};
     std::atomic<ArkSceneHandle> last_entered_scene_handle_{ARK_INVALID_SCENE_HANDLE};

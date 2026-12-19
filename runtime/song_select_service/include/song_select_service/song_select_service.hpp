@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <memory>
 
 #include <cstdint>
@@ -127,6 +129,11 @@ using IntroCutsceneListener    = std::function<bool(const IntroCutsceneContext&)
  * build profile. The native callback acknowledges dispatch, not scene entry.
  */
 class SongSelectService : public ISongSelectPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 900);
+    }
+
 public:
     using NativeSongLookupFn = std::function<void*(std::string_view song_id)>;
     using RetryLauncherFn = std::function<bool(std::string_view song_id,

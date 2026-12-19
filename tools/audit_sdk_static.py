@@ -495,6 +495,34 @@ def audit_domain_abi_and_sdk_contracts(so_path: pathlib.Path, require_so: bool, 
 # Domain 2: Layering, Topology & DI
 # =============================================================================
 
+def has_owner_registration(body: str, methods: str, cleanup: str) -> bool:
+    """Check the registrar and its revoker together, including out-of-line methods."""
+    body = strip_cpp_comments(body)
+    implementation = body + "\n" + strip_cpp_comments(methods)
+    for name in re.findall(r"\bResourceDomain\s+(\w+)\s*;", body):
+        if re.search(rf"\b{re.escape(name)}\s*\.\s*track\s*\([^{{]*\{{[^}}]*\b{cleanup}\s*\(",
+                     implementation):
+            return True
+    return False
+
+
+def activation_boundary_errors(modules: str, teardown: str, manager: str) -> list[str]:
+    errors = []
+    modules, teardown, manager = map(strip_cpp_comments, (modules, teardown, manager))
+    # ModUnloadEvent still projects the public SDK event, with no service teardown.
+    observers = re.findall(r"\bsubscribe(?:_raw)?\s*<\s*(?:\w+::)*ModUnloadEvent\s*>", modules)
+    if len(observers) != 1 or modules.count("idl::publish_mod_unloaded(") != 1 or re.search(
+            r"\b(?:unregister_mod|remove_\w+_for_mod|unmount_mod)\s*\(\s*ev\.mod_id", modules):
+        errors.append("ModUnloadEvent must have only the public SDK projection")
+    if "->revoke()" not in teardown or re.search(
+            r"->(?:unregister_mod|remove_nodes_for_mod|cancel_for_owner|unmount_mod|find_service)\s*\(", teardown):
+        errors.append("Activation teardown must consume registered revokers without service discovery")
+    if "core::is_manager()" not in manager or re.search(
+            r"caller_mod_id\s*\([^)]*\)\s*(?:==|!=)\s*(?:\w+::kBuiltinModManagerId|\"ark.mod_manager\")", manager):
+        errors.append("Privileged manager calls must verify the active authority")
+    return errors
+
+
 def audit_domain_layering_and_di(errors: List[str]) -> None:
     """Domain 2: Single-source layered topology, core split (ark_fabric/ark_loader),
     Lua-free kernel & ark_lua_projection, narrow ports & DI, phased boot, unified hook/event-bus
@@ -957,6 +985,7 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
         member_types["LuaScriptHost"] = "lua_host_"
     sandbox_src = all_module_cpp + "\n" + host_cpp
     sandbox_classes, teardown_classes = set(), set()
+    teardown_contracts = {}
     for p in sorted((ROOT / "runtime").rglob("*.hpp")):
         txt = p.read_text(encoding="utf-8", errors="ignore")
         for m in re.finditer(r"class\s+(\w+)\s*(?:final\s*)?(?::[^{]*)?\{", txt):
@@ -973,23 +1002,35 @@ def audit_domain_layering_and_di(errors: List[str]) -> None:
                 continue
             if re.search(r"\bvoid\s+set_sandbox_mode\s*\(\s*ArkSandboxMode\b", body):
                 sandbox_classes.add(cls_name)
-            if re.search(
-                r"\b(?:void|size_t|bool)\s+(?:unregister_mod|unmount_mod|remove_types_for_mod|remove_nodes_for_mod|remove_track_lanes_for_mod|remove_callbacks_for_mod)\s*\(",
+            cleanup = re.search(
+                r"\b(?:void|size_t|bool)\s+(unregister_mod|unmount_mod|remove_types_for_mod|remove_nodes_for_mod|remove_track_lanes_for_mod|remove_callbacks_for_mod)\s*\(",
                 body,
-            ):
+            )
+            if cleanup:
                 teardown_classes.add(cls_name)
+                teardown_contracts[cls_name] = (body, cleanup[1])
 
     for cls in sorted(sandbox_classes - SANDBOX_EXEMPT):
         mvar = member_types.get(cls)
         if not mvar or not re.search(rf"\b{re.escape(mvar)}->set_sandbox_mode\s*\(\s*(?:ev\.)?mode\s*\)", sandbox_src):
             fail(errors, f"Service {cls} missing set_sandbox_mode() wiring in runtime modules")
-    for cls in sorted(teardown_classes - TEARDOWN_EXEMPT - {"LuaScriptHost"}):
-        mvar = member_types.get(cls)
-        if not mvar or not re.search(
-            rf"\b{re.escape(mvar)}->(?:unregister_mod|unmount_mod|remove_types_for_mod|remove_nodes_for_mod|remove_track_lanes_for_mod|remove_callbacks_for_mod)\s*\(\s*(?:ev\.)?mod_id\s*\)",
-            all_module_cpp,
-        ):
-            fail(errors, f"Service {cls} missing ModUnloadEvent teardown wiring in runtime modules")
+    runtime = ROOT / "runtime"
+    sources = [p.read_text(encoding="utf-8") for p in runtime.rglob("*.cpp")]
+    lifecycle = (runtime / "mod_discovery/mod_activation.cpp").read_text(encoding="utf-8")
+    guards = (runtime / "lua_projection/generated/idl_manager_lua_bind.generated.hpp").read_text(encoding="utf-8")
+    for problem in activation_boundary_errors(all_module_cpp, lifecycle, guards):
+        fail(errors, problem)
+    for cls in sorted(teardown_classes - TEARDOWN_EXEMPT):
+        body, cleanup = teardown_contracts[cls]
+        if cleanup == "remove_callbacks_for_mod":
+            # The VM itself is an activation child, released after its domain registrations.
+            if not re.search(r"OwnerScope\s+\w+\(retiring\.lua\);\s*b_\.script_engine->remove_callbacks_for_mod\(id\)", lifecycle):
+                fail(errors, f"Missing owner-scoped VM retirement for {cls}")
+            continue
+        methods = "\n".join(part.split("\n}", 1)[0] for src in sources
+                            for part in src.split(cls + "::")[1:])
+        if not has_owner_registration(body, methods, cleanup):
+            fail(errors, f"Service {cls} missing activation registration for {cleanup}")
     # Teardown order and MainThreadDispatcher cancellation behavior are enforced by
     # runtime_contracts.test_main_thread_consolidation_and_cycle_breaking.
 

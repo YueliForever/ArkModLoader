@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -94,6 +96,7 @@ struct CatalogCustomCategory {
     int32_t order = 0;
     std::string accent_color;
     std::string icon_path;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct CatalogSongFilter {

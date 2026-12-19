@@ -1499,7 +1499,7 @@ void test_lua_script_host_component_decomposition() {
         ARK_CHECK(r2.ok && r2.result == "true:m106_ok");
     }
 
-    // 2. Full LuaScriptHost component integration: LuaSceneRegistry, LuaModInteropRegistry,
+    // 2. Full LuaScriptHost component integration: LuaSceneRegistry, ModBus,
     //    LuaDebugSession, LuaSandboxEnv & LuaVmCore lifecycle isolation.
     {
         ModBus bus;
@@ -1524,6 +1524,10 @@ void test_lua_script_host_component_decomposition() {
                     objects = { Panel = { label = "init" } },
                     on_update = function(self, dt)
                         self.Panel.label = "ticked"
+                    end,
+                    on_exit = function(self)
+                        exited = (exited or 0) + 1
+                        reentered = ark.scenes.close(self)
                     end
                 })
                 assert(tid == "mod.owner_a:overlay")
@@ -1542,6 +1546,25 @@ void test_lua_script_host_component_decomposition() {
         lua.dispatch_frame(0.016f);
         auto lbl = lua.eval_repl("mod.owner_a", "ark.scenes.current().Panel.label");
         ARK_CHECK(lbl.ok && lbl.result == "ticked");
+
+        // A public type allows another mod to open its own instance, without
+        // granting mutation or dismissal of unrelated instances of that type.
+        ARK_CHECK(lua.execute_script("mod.visitor", 0, R"lua(
+            local unrelated = ark.scenes.current()
+            assert(unrelated.valid and unrelated.Panel.label == "ticked")
+            assert(not pcall(function() unrelated.Panel.label = "foreign" end))
+            assert(not ark.scenes.close(unrelated))
+            assert(not ark.scenes.unregister_type("mod.owner_a:overlay"))
+            assert(not ark.scenes.open("mod.owner_a:overlay", nil, "replace"))
+            local opened = assert(ark.scenes.open("mod.owner_a:overlay"))
+            opened.Panel.label = "visitor"
+            assert(opened.Panel.label == "visitor" and unrelated.Panel.label == "ticked")
+        )lua", &err));
+        lua.remove_callbacks_for_mod("mod.visitor");
+        ARK_CHECK(lua.execute_script("mod.owner_a", 10, R"lua(
+            assert(exited == 1 and reentered == false)
+            assert(ark.scenes.current().Panel.label == "ticked")
+        )lua", &err));
 
         // Mod B consumes Mod A's dispatch RPC endpoint and registers its own
         ARK_CHECK(lua.execute_script(
@@ -1797,27 +1820,88 @@ void test_fine_grained_sandbox_policy_and_server_detection() {
 void test_lua_vm_budget_and_retirement() {
     runtime::LuaScriptHost host;
     std::string error;
-    ARK_CHECK(host.execute_script("ark.mod_manager", 0, "system_value = 41", &error));
+    host.set_embedded_manager_reader([](std::string_view path, std::string& code) {
+        if (path != "ark.mod_manager/mgr.lua") return false;
+        code = "return 41";
+        return true;
+    });
+    core::ModManifest impostor;
+    impostor.id = "ark.mod_manager";
+    const auto untrusted = core::issue_owner(impostor, core::Backend::Lua);
+    ARK_CHECK(untrusted);
+    {
+        core::OwnerScope scope(untrusted);
+        ARK_CHECK(!core::is_manager() && !host.embedded_manager_reader());
+        ARK_CHECK(!host.execute_script(impostor.id, 0, "system_value = 17", &error));
+    }
+    ARK_CHECK(host.execute_script("ark.mod_manager", 0, "system_value = require('mgr')", &error));
+    core::ModManifest restricted;
+    restricted.id = "restricted";
+    restricted.lua_memory_limit_mib = 16;
+    restricted.manifest_version = 2;
+    {
+        const auto token = core::issue_owner(restricted, core::Backend::Lua);
+        core::OwnerScope scope(token);
+        host.set_mod_memory_limit(restricted.id, 32);
+        host.set_mod_capabilities(restricted.id, ARK_CAP_LOCAL_IPC);
+        host.set_mod_capability_ids(restricted.id, {"local_ipc", "extra.grant"});
+        host.set_mod_experimental_apis(restricted.id, true);
+        ARK_CHECK(!host.has_capability_id(restricted.id, "extra.grant") &&
+                  !host.has_capability_id(restricted.id, "local_ipc") &&
+                  !host.allows_experimental_apis(restricted.id));
+        ARK_CHECK(!host.execute_script(restricted.id, 0, R"lua(
+            x = {}
+            for i = 1, 17 do x[i] = string.rep(string.char(i), 1024 * 1024) end
+        )lua", &error));
+        ARK_CHECK(error.find("memory") != std::string::npos);
+    }
+    host.remove_callbacks_for_mod(restricted.id);
     ARK_CHECK(host.execute_script("a", 0, "value = 3", &error));
     ARK_CHECK(host.execute_script("b", 0, "value = 9", &error));
     std::weak_ptr<runtime::LuaVmToken> user_token;
+    core::OwnerToken retired;
+    lua_State* first_vm = nullptr;
     {
         std::lock_guard lock(host.vm_mutex());
         runtime::LuaScriptHost::ScopedVm a(host, "a");
         user_token = host.vm_token();
+        retired = user_token.lock()->owner;
+        first_vm = a.state();
+        runtime::LuaScriptHost::ScopedVm forbidden(host, "ark.mod_manager");
+        ARK_CHECK(!forbidden.state() && core::current_owner() == retired);
+        ARK_CHECK(!host.embedded_manager_reader());
+    }
+    {
+        std::lock_guard lock(host.vm_mutex());
         runtime::LuaScriptHost::ScopedVm b(host, "b");
-        ARK_CHECK(a.state() && b.state() && a.state() != b.state());
+        ARK_CHECK(first_vm && b.state() && first_vm != b.state());
         ARK_CHECK(host.vm_token() != user_token.lock());
     }
     ARK_CHECK(!host.execute_script("a", 0, "too_big = string.rep('x', 17 * 1024 * 1024)", &error));
     ARK_CHECK(error.find("memory") != std::string::npos);
+    host.set_mod_capabilities("a", ARK_CAP_LOCAL_IPC);
+    host.set_mod_capability_ids("a", {"a.cap.example", "local_ipc"});
+    host.set_mod_experimental_apis("a", true);
+    ARK_CHECK(host.has_capability_id("a", "a.cap.example"));
+    host.set_mod_capabilities("a", ARK_CAP_NONE);
+    ARK_CHECK(!host.has_capability_id("a", "local_ipc"));
     host.remove_callbacks_for_mod("a");
-    ARK_CHECK(user_token.expired());
+    ARK_CHECK(user_token.expired() && retired && !retired->active());
     ARK_CHECK(host.execute_script("b", 0, "assert(value == 9)", &error));
     ARK_CHECK(host.execute_script("ark.mod_manager", 0, "assert(system_value == 41)", &error));
     ARK_CHECK(host.execute_script("a", 0, "assert(value == nil)", &error));
+    ARK_CHECK(!host.has_capability_id("a", "a.cap.example") && !host.allows_experimental_apis("a"));
+    host.set_mod_capabilities("a", ARK_CAP_HUD_OVERLAY);
+    {
+        core::OwnerScope stale(retired);
+        host.set_mod_capabilities("a", ARK_CAP_LOCAL_IPC);
+        host.remove_callbacks_for_mod("a");
+        ARK_CHECK(!host.has_capability("a", ARK_CAP_HUD_OVERLAY));
+        ARK_CHECK(!host.execute_script("a", 0, "value = 17", &error));
+    }
+    ARK_CHECK(host.mod_capabilities("a") == ARK_CAP_HUD_OVERLAY);
     host.set_mod_memory_limit("a", 32);
-    ARK_CHECK(host.execute_script("a", 0, "large = string.rep('x', 10 * 1024 * 1024)", &error));
+    ARK_CHECK(host.execute_script("a", 0, "assert(value == nil); large = string.rep('x', 10 * 1024 * 1024)", &error));
 }
 
 namespace {

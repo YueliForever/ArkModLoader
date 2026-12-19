@@ -1,25 +1,26 @@
 #include "ark/core/native_mod_context_registry.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <filesystem>
 #include <utility>
 
 #include "ark/core/fs_utf8.hpp"
 
-struct ArkModContext {
-    uint64_t host_magic = 0;
-};
+struct ArkModContext {};
 
 namespace ark::core {
-
-struct NativeModContextRegistry::ContextEntry : ModContextRecord {
-    ArkModContext token_storage{};
-    std::unordered_set<std::string> scoped_vfs_owners;
-};
-
 namespace {
 
-constexpr uint64_t kModContextMagic = 0x41524B4354583037ull; /* 'ARKCTX07' */
+// ABI callers retain opaque addresses. Reusing a retired address would make
+// a late call indistinguishable from the new owner, even after host restart.
+// Only the one-byte marker lives for the process, never the context record.
+const ArkModContext* new_context_marker() {
+    static std::mutex mutex;
+    static std::deque<ArkModContext> markers;
+    std::lock_guard lock(mutex);
+    return &markers.emplace_back();
+}
 
 std::string sanitize_mod_data_slug(std::string_view mod_id) {
     std::string out;
@@ -64,30 +65,35 @@ std::shared_ptr<const ModContextRecord> NativeModContextRegistry::issue_context(
     bool first_party_ark_namespace,
     std::vector<std::string> extra_capability_ids,
     int32_t load_priority) {
-    if (mod_id.empty()) return nullptr;
-
-    auto entry = std::make_shared<ContextEntry>();
-    entry->token_storage.host_magic = kModContextMagic;
-    entry->token = &entry->token_storage;
-    entry->mod_id = std::string(mod_id);
-    entry->api_namespace =
-        (first_party_ark_namespace && mod_id.starts_with("ark.")) ? "ark" : entry->mod_id;
-    entry->capabilities = capabilities;
-    entry->load_priority = load_priority;
-
-    ModManifest cap_helper{};
-    cap_helper.capabilities = capabilities;
-    cap_helper.capability_ids = std::move(extra_capability_ids);
-    for (const auto& cid : cap_helper.capability_ids) {
-        entry->capabilities |= ModManifest::parse_capability_id_to_flag(cid);
+    ModManifest manifest{};
+    manifest.id = mod_id;
+    manifest.capabilities = capabilities;
+    manifest.capability_ids = std::move(extra_capability_ids);
+    for (const auto& cid : manifest.capability_ids) {
+        manifest.capabilities |= ModManifest::parse_capability_id_to_flag(cid);
     }
-    cap_helper.capabilities = entry->capabilities;
-    entry->capability_ids = cap_helper.effective_capability_ids();
-    entry->capability_id_set.insert(entry->capability_ids.begin(), entry->capability_ids.end());
+    manifest.priority = load_priority;
+    return issue_context(manifest, first_party_ark_namespace, issue_owner(manifest, Backend::Native));
+}
+
+std::shared_ptr<const ModContextRecord> NativeModContextRegistry::issue_context(
+    const ModManifest& manifest, bool first_party_ark_namespace, OwnerToken owner) {
+    if (manifest.id.empty() || !owner || !owner->active() || owner->backend != Backend::Native ||
+        owner->mod_id != manifest.id || owner->version != manifest.version ||
+        owner->capabilities.load() != manifest.capabilities ||
+        owner->capability_ids != manifest.effective_capability_ids()) return nullptr;
+    auto entry = std::make_shared<ModContextRecord>();
+    entry->token = new_context_marker();
+    entry->api_namespace =
+        (first_party_ark_namespace && manifest.id.starts_with("ark.")) ? "ark" : manifest.id;
+    entry->load_priority = manifest.priority;
+    entry->capability_id_set.insert(owner->capability_ids.begin(), owner->capability_ids.end());
+    entry->owner = std::move(owner);
 
     std::lock_guard lock(mutex_);
-    entry->owner_id = next_owner_id_++;
-    entry->data_dir = compute_mod_data_dir_locked(mod_id);
+    if (!entry->owner->active() || std::any_of(active_contexts_.begin(), active_contexts_.end(),
+        [&](const auto& item) { return item.second->owner == entry->owner; })) return nullptr;
+    entry->data_dir = compute_mod_data_dir_locked(manifest.id);
     active_contexts_.emplace(entry->token, entry);
     return entry;
 }
@@ -96,24 +102,36 @@ std::shared_ptr<const ModContextRecord> NativeModContextRegistry::resolve(const 
     if (!ctx) return nullptr;
     std::lock_guard lock(mutex_);
     const auto it = active_contexts_.find(ctx);
-    if (it == active_contexts_.end() || !it->second) return nullptr;
+    if (it == active_contexts_.end() || !it->second->owner->active()) return nullptr;
+    const auto& caller = current_owner();
+    // A native callback cannot swap contexts, even if both use the same mod_id.
+    // A Lua bridge invocation carries a separate caller and native executor.
+    if (caller) {
+        const auto& executor = caller->backend == Backend::Lua ? native_lua_executor() : caller;
+        if (!caller->active() || executor != it->second->owner) return nullptr;
+    }
     return it->second;
 }
 
-std::shared_ptr<const ModContextRecord> NativeModContextRegistry::revoke(
-    const ArkModContext* ctx,
-    std::unordered_set<std::string>* out_scoped_vfs_owners) {
-    if (!ctx) return nullptr;
+OwnerToken NativeModContextRegistry::dispatch_target(const ArkModContext* ctx) const {
+    if (!ctx) return {};
     std::lock_guard lock(mutex_);
     const auto it = active_contexts_.find(ctx);
-    if (it == active_contexts_.end()) return nullptr;
-    auto entry = std::move(it->second);
-    active_contexts_.erase(it);
-    if (out_scoped_vfs_owners && entry) {
-        for (const auto& scoped : entry->scoped_vfs_owners) {
-            out_scoped_vfs_owners->insert(scoped);
-        }
+    if (it == active_contexts_.end() || !it->second->owner->active()) return {};
+    return it->second->owner;
+}
+
+std::shared_ptr<const ModContextRecord> NativeModContextRegistry::revoke(const ArkModContext* ctx) {
+    if (!ctx) return nullptr;
+    std::shared_ptr<const ModContextRecord> entry;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = active_contexts_.find(ctx);
+        if (it == active_contexts_.end()) return nullptr;
+        entry = std::move(it->second);
+        active_contexts_.erase(it);
     }
+    entry->owner->revoke();
     return entry;
 }
 
@@ -122,57 +140,26 @@ bool NativeModContextRegistry::has_capability_id(const ArkModContext* ctx,
     const auto rec = resolve(ctx);
     if (!rec || capability_id.empty()) return false;
     const uint32_t legacy = ModManifest::parse_capability_id_to_flag(capability_id);
-    if (legacy != ARK_CAP_NONE && (rec->capabilities & legacy) == legacy) {
-        return true;
-    }
+    if (legacy != ARK_CAP_NONE) return rec->owner->permits(legacy);
     const std::string norm = ModManifest::normalize_capability_id(capability_id);
     return !norm.empty() && rec->capability_id_set.contains(norm);
 }
 
-bool NativeModContextRegistry::register_scoped_vfs_owner(const ArkModContext* ctx,
-                                                         std::string_view sub_owner,
-                                                         std::string& out_scoped_owner) {
-    if (!ctx || sub_owner.empty()) return false;
-    std::lock_guard lock(mutex_);
-    const auto it = active_contexts_.find(ctx);
-    if (it == active_contexts_.end() || !it->second ||
-        (it->second->capabilities & ARK_CAP_VFS_OVERLAY) == 0) {
-        return false;
-    }
-    out_scoped_owner = it->second->mod_id + ":" + std::string(sub_owner);
-    it->second->scoped_vfs_owners.insert(out_scoped_owner);
-    return true;
-}
-
-bool NativeModContextRegistry::unregister_scoped_vfs_owner(const ArkModContext* ctx,
-                                                           std::string_view sub_owner,
-                                                           std::string& out_scoped_owner) {
-    if (!ctx || sub_owner.empty()) return false;
-    std::lock_guard lock(mutex_);
-    const auto it = active_contexts_.find(ctx);
-    if (it == active_contexts_.end() || !it->second) return false;
-    out_scoped_owner = it->second->mod_id + ":" + std::string(sub_owner);
-    it->second->scoped_vfs_owners.erase(out_scoped_owner);
-    return true;
-}
-
-std::unordered_set<std::string> NativeModContextRegistry::snapshot_scoped_vfs_owners(
-    const ArkModContext* ctx) const {
-    if (!ctx) return {};
-    std::lock_guard lock(mutex_);
-    const auto it = active_contexts_.find(ctx);
-    if (it == active_contexts_.end() || !it->second) return {};
-    return it->second->scoped_vfs_owners;
-}
-
 size_t NativeModContextRegistry::active_count() const {
     std::lock_guard lock(mutex_);
-    return active_contexts_.size();
+    return static_cast<size_t>(std::count_if(active_contexts_.begin(), active_contexts_.end(),
+        [](const auto& item) { return item.second->owner->active(); }));
 }
 
 void NativeModContextRegistry::clear() {
-    std::lock_guard lock(mutex_);
-    active_contexts_.clear();
+    decltype(active_contexts_) retired;
+    {
+        std::lock_guard lock(mutex_);
+        retired.swap(active_contexts_);
+    }
+    for (const auto& [ctx, entry] : retired) {
+        entry->owner->revoke();
+    }
 }
 
 } // namespace ark::core

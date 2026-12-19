@@ -109,7 +109,7 @@ bool NetService::register_mock(std::string_view owner, NetRequest request, NetRe
         error = "invalid mock endpoint, path, method, status or response body";
         return false;
     }
-    const std::string mod_id(owner);
+    const auto mod_id = core::resource_key(owner);
     const std::string mock_ep = request.url.empty() ? request.endpoint : std::string("__url__");
     const std::string mock_path = request.url.empty() ? request.path : request.url;
     const MockKey key{mod_id, mock_ep, request.method, mock_path};
@@ -121,6 +121,7 @@ bool NetService::register_mock(std::string_view owner, NetRequest request, NetRe
         error = "mock limit reached";
         return false;
     }
+    if (!track_owner(owner, error)) return false;
     response.error.clear();
     mocks_.insert_or_assign(key, std::move(response));
     return true;
@@ -168,7 +169,7 @@ uint64_t NetService::submit(std::string_view owner,
         });
         if (pending_.size() >= kMaxRequests ||
             std::count_if(pending_.begin(), pending_.end(), [&mod_id](const auto& entry) {
-                return entry.second.owner == mod_id;
+                return entry.second.owner == mod_id && core::same_owner(entry.second.token);
             }) >= static_cast<std::ptrdiff_t>(kMaxRequestsPerMod)) {
             error = "network request limit reached";
             return 0;
@@ -183,6 +184,7 @@ uint64_t NetService::submit(std::string_view owner,
                 error = "mod HTTP requests must NEVER target official lowiro.com hosts";
                 return 0;
             }
+            if (!track_owner(owner, error)) return 0;
             ensure_worker_started_locked();
             const uint64_t req_id = next_id_++;
             auto cancel = request.cancel_flag;
@@ -194,15 +196,24 @@ uint64_t NetService::submit(std::string_view owner,
         };
 
         auto dispatch_mock = [&](const char* missing_msg) -> uint64_t {
-            const auto mock = mocks_.find({mod_id, mock_ep, request.method, mock_path});
+            auto mock = mocks_.find({core::resource_key(owner), mock_ep, request.method, mock_path});
+            // Host-supplied offline fixtures are scoped to a stable endpoint namespace.
+            if (mock == mocks_.end() && core::current_owner()) {
+                mock = mocks_.find({mod_id, mock_ep, request.method, mock_path});
+            }
             if (mock == mocks_.end()) {
                 error = missing_msg;
                 return 0;
             }
+            if (!track_owner(owner, error)) return 0;
             const uint64_t req_id = next_id_++;
             pending_.emplace(req_id, Pending{mod_id, false, std::nullopt, std::move(on_complete),
                                             request.cancel_flag, std::move(completion_slot), {}});
             complete_locked(req_id, request, mock->second, 0.0, true);
+            if (!pending_.contains(req_id)) {
+                error = "Network completion could not be queued";
+                return 0;
+            }
             return req_id;
         };
 
@@ -255,7 +266,7 @@ bool NetService::cancel_request(std::string_view owner, uint64_t id) {
     if (id == 0) return false;
     std::lock_guard lock(mutex_);
     const auto it = pending_.find(id);
-    if (it == pending_.end() || (!owner.empty() && it->second.owner != owner)) {
+    if (it == pending_.end() || !core::same_owner(it->second.token) || (!owner.empty() && it->second.owner != owner)) {
         return false;
     }
     const bool cancelled = cancel_pending_locked(it->second);
@@ -274,7 +285,7 @@ bool NetService::cancel_pending_locked(Pending& pending) {
 std::optional<NetResponse> NetService::take_response(std::string_view owner, uint64_t id, std::string& state) {
     std::lock_guard lock(mutex_);
     const auto found = pending_.find(id);
-    if (found == pending_.end() || found->second.owner != owner || found->second.completion_task != 0) {
+    if (found == pending_.end() || !core::same_owner(found->second.token) || found->second.owner != owner || found->second.completion_task != 0) {
         state = "unknown_request";
         return std::nullopt;
     }
@@ -288,13 +299,16 @@ std::optional<NetResponse> NetService::take_response(std::string_view owner, uin
 }
 
 std::vector<NetDiagnostic> NetService::diagnostics(std::string_view owner) const {
+    if (const auto& token = core::current_owner(); token &&
+        (token->mod_id != owner || !token->permits(ARK_CAP_NET_ROUTE))) return {};
     std::lock_guard lock(mutex_);
-    const auto found = diagnostics_.find(std::string(owner));
+    const auto found = diagnostics_.find(core::resource_key(owner));
     if (found == diagnostics_.end()) return {};
     return {found->second.begin(), found->second.end()};
 }
 
 void NetService::unregister_mod(std::string_view owner) {
+    if (const auto& token = core::current_owner(); token && token->mod_id != owner) return;
     NetworkModeChangedCallback cb;
     ServerEnvironmentChangedCallback env_cb;
     bool notify_mode = false;
@@ -304,16 +318,16 @@ void NetService::unregister_mod(std::string_view owner) {
     {
         std::lock_guard lock(mutex_);
         for (auto& [_, pend] : pending_) {
-            if (pend.owner == owner) (void)cancel_pending_locked(pend);
+            if (pend.owner == owner && pend.token == core::current_owner()) (void)cancel_pending_locked(pend);
         }
-        std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner; });
+        std::erase_if(pending_, [owner](const auto& entry) { return entry.second.owner == owner && entry.second.token == core::current_owner(); });
         std::erase_if(jobs_, [this](const auto& job) { return !pending_.contains(job.id); });
-        std::erase_if(mocks_, [owner](const auto& entry) { return std::get<0>(entry.first) == owner; });
-        std::erase_if(backend_routes_, [owner](const auto& r) { return r.owner == owner; });
-        if (community_profile_.has_value() && community_profile_owner_ == owner) {
+        std::erase_if(mocks_, [owner](const auto& entry) { return std::get<0>(entry.first) == core::resource_key(owner); });
+        std::erase_if(backend_routes_, [owner](const auto& r) { return r.owner == owner && r.owner_id == caller_id(); });
+        if (community_profile_.has_value() && community_profile_owner_ == core::resource_key(owner)) {
             community_profile_.reset();
             community_profile_owner_.clear();
-            if (community_mode_lock_owner_ == owner) {
+            if (community_mode_lock_owner_ == core::resource_key(owner)) {
                 community_mode_locked_ = false;
                 community_mode_lock_owner_.clear();
             }
@@ -335,7 +349,7 @@ void NetService::unregister_mod(std::string_view owner) {
         } else {
             has_backend_routes_.store(!backend_routes_.empty(), std::memory_order_release);
         }
-        diagnostics_.erase(std::string(owner));
+        diagnostics_.erase(core::resource_key(owner));
     }
     if (notify_mode) {
         if (cb) cb(next_mode, std::nullopt);
@@ -349,7 +363,9 @@ void NetService::complete_locked(
     if (stopping_) return;
     const auto pending = pending_.find(id);
     if (pending == pending_.end()) return;
-    auto& events = diagnostics_[pending->second.owner];
+    core::OwnerScope scope(pending->second.token);
+    if (pending->second.token && !pending->second.token->active()) return;
+    auto& events = diagnostics_[core::resource_key(pending->second.owner)];
     if (events.size() == kMaxDiagnosticsPerMod) events.pop_front();
     const std::string diag_ep = request.url.empty() ? request.endpoint : std::string("url");
     const std::string diag_path = request.url.empty()
@@ -383,6 +399,14 @@ void NetService::dispatch_progress_to_main_thread(uint64_t id,
                                                   int64_t total_bytes) {
     auto* mt = main_thread_.load(std::memory_order_acquire);
     if (!mt || !cb || !alive_->load(std::memory_order_acquire)) return;
+    core::OwnerToken token;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = pending_.find(id);
+        if (it == pending_.end()) return;
+        token = it->second.token;
+    }
+    core::OwnerScope scope(std::move(token));
     auto alive = alive_;
     (void)mt->post(
         [alive = std::move(alive), cb = std::move(cb), cancel_flag = std::move(cancel_flag),
@@ -406,7 +430,11 @@ void NetService::worker_loop() {
         }
         const auto start = std::chrono::steady_clock::now();
         NetResponse response;
-        if (job.request.cancel_flag && job.request.cancel_flag->load(std::memory_order_acquire)) {
+        const auto cancelled = [&] {
+            return (job.token && !job.token->active()) ||
+                   (job.request.cancel_flag && job.request.cancel_flag->load(std::memory_order_acquire));
+        };
+        if (cancelled()) {
             response.error = "HTTP request cancelled";
         } else {
             if (job.on_progress) {
@@ -429,6 +457,7 @@ void NetService::worker_loop() {
                 response.error = "network transport failed";
             }
 
+            if (cancelled()) continue;
             // Fallback disk finalization when a host/mock transport returned body bytes in memory
             // for a download_path request (Android transport streams directly and sets downloaded_path).
             if (stream_to_disk && response.downloaded_path.empty() &&
@@ -459,7 +488,7 @@ void NetService::worker_loop() {
                         ofs.flush();
                         const bool ok = ofs.good();
                         ofs.close();
-                        if (!ok) {
+                        if (!ok || cancelled()) {
                             std::filesystem::remove(tmp_path, ec);
                             response.error = "Failed writing downloaded file";
                         } else {
@@ -492,6 +521,7 @@ void NetService::worker_loop() {
                         response.sha256 = actual_sha;
                     }
                 }
+                if (cancelled()) continue;
                 if (actual_sha.empty() || !equals_ascii_ci(actual_sha, job.request.expected_sha256)) {
                     std::error_code rm_ec;
                     std::filesystem::remove(core::path_from_utf8(response.downloaded_path), rm_ec);

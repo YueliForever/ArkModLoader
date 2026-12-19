@@ -69,15 +69,21 @@ void test_custom_chart_service_merge_and_sandbox() {
         {"mod_a", "custom_song_1", "pack_a", R"({"id":"x")", "", "/charts/x", 10}, &err));
 
     // Register two custom charts from two different mods sharing/adding packs
-    ARK_CHECK(charts.register_chart({
-        "mod_a",
-        "custom_alpha",
-        "ark_pack_1",
-        R"({"id":"custom_alpha","title_localized":{"en":"Alpha Custom"}})",
-        R"({"id":"ark_pack_1","name_localized":{"en":"Ark Custom Pack"}})",
-        "/sdcard/mods/mod_a/charts/custom_alpha",
-        10,
-    }));
+    ModManifest mod;
+    mod.id = "mod_a";
+    const auto first = issue_owner(mod, Backend::Lua);
+    {
+        OwnerScope scope(first);
+        ARK_CHECK(charts.register_chart({
+            "mod_a",
+            "custom_alpha",
+            "ark_pack_1",
+            R"({"id":"custom_alpha","title_localized":{"en":"Alpha Custom"}})",
+            R"({"id":"ark_pack_1","name_localized":{"en":"Ark Custom Pack"}})",
+            "/sdcard/mods/mod_a/charts/custom_alpha",
+            10,
+        }));
+    }
     ARK_CHECK(charts.register_chart({
         "mod_b",
         "custom_beta",
@@ -118,6 +124,17 @@ void test_custom_chart_service_merge_and_sandbox() {
     ARK_CHECK(r_pl && r_pl->host_path == merged.merged_packlist_path);
     ARK_CHECK(r_aff && r_aff->host_path == "/sdcard/mods/mod_a/charts/custom_alpha/2.aff");
     ARK_CHECK(r_ogg && r_ogg->host_path == "/sdcard/mods/mod_b/charts/custom_beta/base.ogg");
+
+    const auto revision = charts.revision();
+    charts.unregister_mod("mod_a");
+    ARK_CHECK(charts.revision() == revision && charts.chart_count() == 2);
+    first->revoke();
+    ARK_CHECK(charts.revision() != revision && charts.chart_count() == 1);
+    ARK_CHECK(!vfs.resolve("songs/custom_alpha/2.aff") && !vfs.resolve("songs/songlist"));
+    ARK_CHECK(vfs.resolve("songs/custom_beta/base.ogg"));
+    auto remaining = charts.materialize_and_mount(ARK_SANDBOX_OFFLINE, base_songs, base_packs);
+    ARK_CHECK(remaining.ok && remaining.merged_songs == 1 && remaining.merged_packs == 1);
+    ARK_CHECK(!vfs.resolve("songs/custom_alpha/2.aff") && vfs.resolve("songs/custom_beta/base.ogg"));
 
     fs::remove_all(tmp_cache, ec);
 }
@@ -885,7 +902,7 @@ void test_pack_song_select_view_model_and_overrides() {
               fx.jacket_spr->texture == "custom/jacket.jpg" &&
               fx.pack_layer->visible == true);
 
-    fx.ss_svc.unregister_mod("mod_m25_ui");
+    fx.lua->remove_callbacks_for_mod("mod_m25_ui");
     ARK_CHECK(!fx.ss_svc.get_display_override("fairytale").has_value());
 }
 
@@ -1336,7 +1353,7 @@ void test_catalog_pack_order_and_ownership() {
         local ok, err = ark.catalog.hot_register_pack({id = "pack_a", json = '{"id":"pack_a"}'})
         assert(not ok and err)
     )LUA", &err));
-    live.unregister_mod("demo.library");
+    lua.remove_callbacks_for_mod("demo.library");
     ARK_CHECK(live.status().active_custom_packs == 0);
 }
 
@@ -1763,7 +1780,9 @@ void test_live_catalog_atomic_transactions_patch_validation_and_undo() {
     dispatcher.bind_current_thread_as_main();
     LiveCatalogService live(&vfs, &catalog, nullptr, &isolator, nullptr, &dispatcher);
 
+    ModStorageService storage((tmp / "storage").generic_string());
     TestLuaBindings sb;
+    sb.storage = &storage;
     sb.vfs = &vfs;
     sb.catalog = &catalog;
     sb.live_catalog = &live;
@@ -1922,9 +1941,27 @@ void test_live_catalog_atomic_transactions_patch_validation_and_undo() {
     ARK_CHECK(vfs.resolve("img/pack/select_tx_pack_a.png").has_value());
     ARK_CHECK(fs::is_regular_file(song_dir / "2.aff"));
 
+    // Full replacement data may be assembled before entering the caller scope.
+    // The following operation in the same transaction still belongs to the original writer.
+    CatalogChangeOp replace;
+    replace.kind = CatalogRecordKind::Pack;
+    replace.op = CatalogChangeOpKind::Update;
+    replace.id = "tx_pack_b";
+    replace.pack_spec.emplace();
+    replace.pack_spec->pack_json = R"({"id":"tx_pack_b","pack_parent":"tx_pack_a"})";
+    CatalogTransactionRequest planned;
+    planned.owner_mod_id = "mod.tx";
+    planned.ops = {replace, replace};
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        LuaScriptHost::ScopedVm writer(lua, "mod.tx");
+        ARK_CHECK(writer.state() && current_owner() && current_owner()->mod_id == planned.owner_mod_id);
+        ARK_CHECK(live.validate_changes(planned).ok);
+    }
+    ARK_CHECK(live.catalog_revision() == 6);
+
     // 9. Verify ark_stdlib.data high-level wrapper: open/ro/rw/close, schema, query, patch sentinels,
     //    uncommitted rollback, undo, reload, invalidate, and interrupted-journal recovery!
-    ModStorageService storage((tmp / "storage").generic_string());
     TestLuaBindings sb2;
     sb2.vfs = &vfs;
     sb2.catalog = &catalog;
@@ -1933,7 +1970,15 @@ void test_live_catalog_atomic_transactions_patch_validation_and_undo() {
     sb2.isolator = &isolator;
     sb2.sandbox_mode = ARK_SANDBOX_OFFLINE;
     TestLuaHost lua2(std::move(sb2));
-    const bool ok_data = lua2.execute_script("mod.tx", 10, R"LUA(
+    // A second host with the same stable ID has no authority over the first one's rows.
+    ARK_CHECK(lua2.execute_script("mod.tx", 10, R"LUA(
+        local c = ark.catalog
+        local before = c.get_revision()
+        local result = c.apply_changes({ ops = {{ kind = "song", op = "remove", id = "tx_song_1" }} })
+        assert(not result.ok and c.get_revision() == before and c.get_song("tx_song_1"))
+    )LUA", &err));
+    // The writer which inserted the rows retains the right to patch and undo them.
+    const bool ok_data = lua.execute_script("mod.tx", 10, R"LUA(
         local data = require("ark_stdlib.data")
 
         -- Read-only source blocks writes & close enforces lifecycle

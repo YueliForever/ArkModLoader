@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -19,6 +21,11 @@ namespace ark::runtime {
  * Unified Extension & Takeover Arbitration Service (`ark.hooks`).
  */
 class HookArbitrationService : public IHookArbitrationPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 200);
+    }
+
 public:
     explicit HookArbitrationService(IRegistryPort* registry = nullptr,
                                     core::ILogger* logger = nullptr);
@@ -66,12 +73,14 @@ private:
         std::string owner_mod_id;
         int32_t priority = 0;
         HookObserverFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ModifierEntry {
         HookHandle handle = kInvalidHookHandle;
         std::string owner_mod_id;
         int32_t priority = 0;
         HookModifierFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ClaimEntry {
         HookHandle handle = kInvalidHookHandle;
@@ -80,10 +89,12 @@ private:
         std::string reason;
         HookReplaceFn fn;
         HookReleaseFn on_release;
+        core::OwnerToken activation = core::current_owner();
     };
     struct PointRecord {
         HookPointDescriptor descriptor;
         HookDefaultFallbackFn default_fallback;
+        core::OwnerToken fallback_owner;
         std::vector<ObserverEntry> observers;
         std::vector<ModifierEntry> modifiers;
         std::optional<ClaimEntry> active_claim;

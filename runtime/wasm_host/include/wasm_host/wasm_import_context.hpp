@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "ark/core/activation.hpp"
 #include "wasm_host/generated/wasm_import_id.generated.hpp"
 
 namespace ark::runtime {
@@ -28,7 +29,7 @@ struct WasmImportContext {
     static constexpr uint32_t kMaxExchangeBytes = 1024u * 1024u;
 
     std::string mod_id;
-    uint32_t capabilities = 0;
+    core::OwnerToken owner;
     const WasmImportBindings* bindings = nullptr;
     std::string_view input;
     std::string output;

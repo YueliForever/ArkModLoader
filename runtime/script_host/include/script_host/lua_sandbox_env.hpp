@@ -64,18 +64,6 @@ public:
     void unregister_hook_payload_locked(std::string_view type_tag);
     [[nodiscard]] const LuaHookPayloadSpec* find_hook_payload_locked(std::string_view type_tag) const;
 
-    /* Capability & ADR-003/ADR-004 stability & capability policy (caller holds VM mutex) */
-    void set_mod_script_root_locked(std::string_view mod_id, std::string root_dir);
-    [[nodiscard]] std::string mod_script_root_locked(std::string_view mod_id) const;
-    void set_mod_capabilities_locked(std::string_view mod_id, uint32_t capabilities);
-    void set_mod_capability_ids_locked(std::string_view mod_id,
-                                       const std::vector<std::string>& capability_ids);
-    void set_mod_experimental_apis_locked(std::string_view mod_id, bool allowed);
-    [[nodiscard]] uint32_t mod_capabilities_locked(std::string_view mod_id) const;
-    [[nodiscard]] bool has_mod_capability_entry_locked(std::string_view mod_id) const;
-    [[nodiscard]] bool has_capability_id_locked(std::string_view mod_id,
-                                                std::string_view capability_id) const;
-    [[nodiscard]] bool allows_experimental_apis_locked(std::string_view mod_id) const;
     [[nodiscard]] bool record_deprecated_warning_locked(std::string_view mod_id,
                                                         std::string_view full_api_name);
     [[nodiscard]] size_t deprecated_warning_count_locked() const noexcept { return deprecated_warned_.size(); }
@@ -114,10 +102,6 @@ private:
     std::vector<std::pair<std::string, CustomNamespaceHook>> custom_namespace_hooks_;
     std::vector<std::pair<std::string, LuaHookPayloadSpec>> hook_payloads_;
     std::unordered_map<std::string, ModEnvRecord> mod_envs_;
-    std::unordered_map<std::string, std::string> mod_script_roots_;
-    std::unordered_map<std::string, uint32_t> mod_capabilities_;
-    std::unordered_map<std::string, std::unordered_set<std::string>> mod_capability_ids_;
-    std::unordered_map<std::string, bool> mod_experimental_apis_;
     std::unordered_set<std::string> deprecated_warned_;
 };
 

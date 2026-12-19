@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -80,6 +82,7 @@ struct SettingCategorySpec {
     int32_t order = 100;
     SettingTarget target = SettingTarget::NativeSettings;
     std::string owner_mod_id;
+    core::OwnerToken activation{};
 };
 
 struct SettingItemSnapshot {

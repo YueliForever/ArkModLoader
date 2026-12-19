@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -150,6 +152,10 @@ private:
 
     bool modal_open_ = false;
     SettingTarget modal_target_ = SettingTarget::NativeSettings;
+    core::ResourceDomain ownership_;
+    core::OwnerToken modal_owner_;
+    std::shared_ptr<char> modal_life_;
+    [[nodiscard]] bool may_control_modal() const noexcept;
     std::string modal_mod_id_;
     ArkNodeHandle modal_host_root_ = kInvalidNodeHandle;
     void* modal_scene_ptr_ = nullptr;

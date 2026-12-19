@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -202,6 +204,7 @@ private:
         void reset() noexcept { armed = false; finger_id = -1; anchor_x = 0.0f; anchor_y = 0.0f; }
     };
 
+    core::ResourceDomain ownership_;
     struct GestureRuleEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
@@ -211,6 +214,7 @@ private:
         void* user_data = nullptr;
         LuaGestureTriggerFn lua_cb;
         std::function<void*()> resolve_note;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct DynamicAreaEntry {
@@ -221,6 +225,7 @@ private:
         void* user_data = nullptr;
         LuaDynamicAreaFn lua_eval;
         std::function<void*()> resolve_note;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct TouchMoveEntry {
@@ -229,6 +234,7 @@ private:
         ArkActiveTouchMoveFn native_fn = nullptr;
         void* user_data = nullptr;
         LuaTouchMoveFn lua_fn;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct ContinuousEntry {
@@ -237,12 +243,14 @@ private:
         ArkContinuousTickFn native_fn = nullptr;
         void* user_data = nullptr;
         LuaContinuousFn lua_fn;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct ArcTapSpanEntry {
         std::string owner_mod_id;
         float center_x = 0.0f;
         float half_width_px = 0.0f;
+        core::OwnerToken owner = core::current_owner();
     };
 
     void init_exported_api_table();
@@ -314,8 +322,14 @@ private:
     std::unordered_map<const void*, ArcTapSpanEntry> arctap_spans_;
     std::atomic<bool> has_arctap_spans_{false};
 
-    std::unordered_map<std::string, int32_t> autoplay_mods_; /* mod_id -> target_delta_ms */
-    std::unordered_map<std::string, ArkTimingWindowOverride> timing_overrides_;
+    struct TimingOverride {
+        std::string mod_id;
+        core::OwnerToken owner;
+        ArkTimingWindowOverride window;
+    };
+    std::unordered_map<std::string, int32_t> autoplay_mods_;
+    std::unordered_map<std::string, TimingOverride> timing_overrides_;
+    void stop_replay_locked();
 
     /* Faithful recorded replay playback state (exclusively supersedes autoplay while active) */
     bool replay_playback_active_ = false;

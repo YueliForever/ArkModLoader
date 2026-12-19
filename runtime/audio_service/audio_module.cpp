@@ -41,9 +41,6 @@ public:
                     deps().sandbox_isolation->latch_chart_not_saved("bgm_source_override");
                 }
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (fmod_audio_) fmod_audio_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
             subs_.subscribe<FrameTickEvent>(*ctx.events, [this](const FrameTickEvent&) {
                 if (fmod_audio_) fmod_audio_->tick_mixer_resume_retry();
             });

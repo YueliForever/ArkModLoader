@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -52,6 +54,11 @@ class ITouchRouterPort;
  */
 class GameplayContext : public IGameplayActiveProbe, public IGameplayPort,
                         public ILiveChartPort, public IGameplaySandboxPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { remove_track_lanes_for_mod(id); }, 770);
+    }
+
 public:
     GameplayContext(IUiBridgePort* cocos_bridge = nullptr,
                     ISandboxIsolationPort* isolator = nullptr,
@@ -418,6 +425,7 @@ private:
         ArkNodeHandle mesh = kInvalidNodeHandle;
 
         [[nodiscard]] std::array<float, 16> world_matrix() const noexcept;
+        core::OwnerToken activation = core::current_owner();
     };
     std::vector<TrackLane> track_lanes_;
     ArkNodeHandle lanes_track_ = kInvalidNodeHandle;
@@ -428,6 +436,7 @@ private:
         std::string qualified_id;
         std::vector<ArkTrackMesh3DVertex> vertices;
         ArkNodeHandle draw_node = kInvalidNodeHandle;
+        core::OwnerToken activation = core::current_owner();
     };
     std::vector<TrackMesh3D> track_meshes_3d_;
     ArkNodeHandle meshes_3d_track_ = kInvalidNodeHandle;

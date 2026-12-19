@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <list>
@@ -45,6 +47,7 @@ private:
         bool lua;
         void* data = nullptr;
         Destroy destroy = nullptr;
+        core::OwnerToken activation = core::current_owner();
 
         ~Field();
         bool matches(Node other) const noexcept {

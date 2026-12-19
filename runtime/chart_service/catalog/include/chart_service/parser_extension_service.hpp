@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -45,6 +47,7 @@ struct ParserGrammarSpec {
     std::vector<std::string> keywords;
     std::string conflict_policy = "reject"; // "reject" | "override" | "priority"
     int32_t priority = 0;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct ParserFieldSpec {
@@ -71,6 +74,7 @@ struct ParserTypeSpec {
     std::vector<std::string> required_capabilities;
     std::string consumer_stage;
     std::string doc;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct ParserConflictRecord {
@@ -135,6 +139,7 @@ struct ManagedObjectInfo {
     std::string fields_json;
     std::string ir_json;
     std::string assets_json;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct ManagedObjectPublishResult {
@@ -169,6 +174,11 @@ struct CapabilityGraph;
  * and Real Consumer Field Application Service (100% Lua-free core service).
  */
 class ParserExtensionService final : public IParserExtensionPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 500);
+    }
+
 public:
     /* Callback types (wrapped cleanly by Lua projection or native callers) */
     struct HandlerCallbackResult {
@@ -370,10 +380,12 @@ private:
     struct HandlerEntry {
         ParserHandlerSpec spec;
         ParserHandlerFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct DecoderEntry {
         ParserDecoderSpec spec;
         DecoderFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct BeforeParseEntry {
         uint64_t handle = 0;
@@ -381,6 +393,7 @@ private:
         std::string target;
         int32_t priority = 0;
         BeforeParseFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct AfterParseEntry {
         uint64_t handle = 0;
@@ -388,6 +401,7 @@ private:
         std::string target;
         int32_t priority = 0;
         AfterParseFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct TokenizeEntry {
         uint64_t handle = 0;
@@ -395,6 +409,7 @@ private:
         std::string target;
         int32_t priority = 0;
         TokenizeFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct StatementEntry {
         uint64_t handle = 0;
@@ -402,6 +417,7 @@ private:
         std::string target;
         int32_t priority = 0;
         StatementFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct UnknownEntry {
         uint64_t handle = 0;
@@ -409,6 +425,7 @@ private:
         std::string target;
         int32_t priority = 0;
         UnknownFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ErrorEntry {
         uint64_t handle = 0;
@@ -416,10 +433,12 @@ private:
         std::string target;
         int32_t priority = 0;
         ErrorFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct FieldEntry {
         ParserFieldSpec spec;
         FieldMigrateFn migrate_fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ValidatorEntry {
         uint64_t handle = 0;
@@ -427,6 +446,7 @@ private:
         std::string target;
         int32_t priority = 0;
         ValidatorFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ObjectCreatedEntry {
         uint64_t handle = 0;
@@ -434,6 +454,7 @@ private:
         std::string target;
         int32_t priority = 0;
         ObjectCreatedFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct FieldApplyEntry {
         uint64_t handle = 0;
@@ -443,6 +464,7 @@ private:
         std::string consumer_stage;
         int32_t priority = 0;
         FieldApplyFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ActivePassFrame {
         uint64_t pass_id = 0;

@@ -1,4 +1,5 @@
 #include "ui_service/web_settings_renderer.hpp"
+#include "ark/core/owned_callback.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -490,7 +491,7 @@ WebSettingsOpenResult open_web_settings_view(IWebViewPort& webview,
                          ? (opts.target == SettingTarget::ModConfig ? (opts.mod_id + " · 配置")
                                                                     : std::string("ArkModLoader · Mod 设定"))
                          : opts.title;
-    session->on_close = std::move(opts.on_close);
+    session->on_close = core::owned_callback(std::move(opts.on_close));
     session->file_picker = std::move(opts.file_picker);
     session->localize_text = std::move(opts.localize_text);
     session->active_category = opts.initial_category;
@@ -621,7 +622,9 @@ WebSettingsOpenResult open_web_settings_view(IWebViewPort& webview,
                 return;
             }
             session->file_picker(mime.empty() ? std::string("*/*") : mime,
-                                 [session, handle, req_id, id](bool ok, const std::string& path) {
+                                 [weak = std::weak_ptr(session), handle, req_id, id](bool ok, const std::string& path) {
+                                     const auto session = weak.lock();
+                                     if (!session || !session->webview->is_open(handle)) return;
                                      if (ok && !path.empty()) {
                                          if (session->target == SettingTarget::ModConfig) {
                                              (void)session->settings->set_mod_text(session->mod_id, id, path);
@@ -638,6 +641,9 @@ WebSettingsOpenResult open_web_settings_view(IWebViewPort& webview,
         (void)session->webview->reply(handle, req_id, false, "\"Unknown settings RPC method\"");
     };
 
+    spec.requester = core::current_owner();
+    spec.host_rendered = true;
+    core::OwnerScope host({});
     const auto opened = webview.open(std::move(spec), std::move(cbs));
     out.handle = opened.handle;
     out.error = opened.error;

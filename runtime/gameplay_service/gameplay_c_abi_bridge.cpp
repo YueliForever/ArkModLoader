@@ -22,6 +22,13 @@ namespace ark::runtime {
 
 namespace {
 
+// A C callback lives in the native provider, including when it is
+// registered on behalf of a Lua caller. The callback must retire with it.
+core::OwnerToken native_callback_owner() {
+    const auto& executor = core::native_lua_executor();
+    return executor ? core::native_resource_owner(executor->mod_id) : core::current_owner();
+}
+
 void copy_cstr_out(char* dst, size_t cap, std::string_view src) noexcept {
     if (!dst || cap == 0) return;
     const size_t n = std::min(src.size(), cap - 1);
@@ -89,22 +96,32 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_subscribe_note_judged = [](ArkNoteJudgedCallback cb, void* user_data) -> uint64_t {
+        core::OwnerScope executor(native_callback_owner());
         auto* self = active_instance();
         if (!self || !cb) return 0;
         std::lock_guard lock(self->sub_mutex_);
+        const auto& owner = core::current_owner();
+        if (owner && !self->ownership_.track(owner->mod_id, [self](std::string_view) {
+                std::lock_guard sub_lock(self->sub_mutex_);
+                std::erase_if(self->note_subs_, [](const NoteSubscription& sub) {
+                    return sub.owner == core::current_owner();
+                });
+            }, 1000, core::ResourceThread::Any)) return 0;
         const uint64_t handle = self->next_sub_handle_++;
-        self->note_subs_.push_back(NoteSubscription{handle, cb, user_data});
+        self->note_subs_.push_back(NoteSubscription{handle, cb, user_data, owner});
         return handle;
     };
 
     const auto gameplay_unsubscribe_note_judged = [](uint64_t handle) {
+        core::OwnerScope executor(native_callback_owner());
         auto* self = active_instance();
         if (!self || handle == 0) return;
         std::lock_guard lock(self->sub_mutex_);
-        self->note_subs_.erase(
-            std::remove_if(self->note_subs_.begin(), self->note_subs_.end(),
-                           [handle](const NoteSubscription& s) { return s.handle == handle; }),
-            self->note_subs_.end());
+        std::erase_if(self->note_subs_, [handle](const NoteSubscription& sub) {
+            if (sub.handle != handle || !core::same_owner(sub.owner)) return false;
+            sub.subscribed->store(false, std::memory_order_release);
+            return true;
+        });
     };
 
     const auto gameplay_play_sfx = [](int32_t sfx_id) -> bool {
@@ -235,6 +252,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto gameplay_add_note_render_transform = [](const char* owner_mod_id, int32_t priority,
                                                        ArkGlobalNoteRenderTransformFn fn, void* user_data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = active_instance();
         if (!self || !self->cfg_.note_pipeline || !owner_mod_id || !owner_mod_id[0] || !fn) return 0;
         return self->cfg_.note_pipeline->add_render_transform(
@@ -262,6 +280,7 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto gameplay_remove_note_render_transform = [](const char* owner_mod_id, uint64_t transform_id) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = active_instance();
         return self && self->cfg_.note_pipeline && owner_mod_id && transform_id != 0 &&
                self->cfg_.note_pipeline->remove_render_transform(owner_mod_id, transform_id);
@@ -468,6 +487,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_register_track_lane = [](uint64_t track, const char* mod, const char* id,
                                                  const ArkTrackLaneSpec* spec) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !track || !mod || !id || !spec || !self->cfg_.gameplay) {
             return 0;
@@ -476,6 +496,7 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto geometry_unregister_track_lane = [](const char* mod, uint64_t lane) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         return self && gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") && mod && lane && self->cfg_.gameplay &&
                self->cfg_.gameplay->unregister_track_lane(mod, lane);
@@ -501,6 +522,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_set_track_lane_mesh = [](const char* mod, uint64_t lane,
                                                  const ArkTrackMeshVertex* vertices, size_t count) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_lanes") || !mod || !lane || (count && !vertices) ||
             count > ARK_TRACK_MESH_MAX_VERTICES || !self->cfg_.gameplay) {
@@ -511,6 +533,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_register_custom_note_type = [](const char* mod,
                                                        const ArkCustomNoteTypeDesc* desc) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (!self || !self->cfg_.note_pipeline || !mod || !mod[0] || !desc || !desc->id || !desc->id[0] ||
             !desc->aff_keyword || !desc->aff_keyword[0] || !desc->parse) {
@@ -631,6 +654,7 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto geometry_unregister_mod_note_types = [](const char* mod) {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (self && self->cfg_.note_pipeline && mod) {
             self->cfg_.note_pipeline->remove_types_for_mod(mod);
@@ -644,6 +668,7 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto geometry_register_track_mesh_3d = [](uint64_t track, const char* mod, const char* id) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") || !track || !mod || !id || !self->cfg_.gameplay) return 0;
         return self->cfg_.gameplay->register_track_mesh_3d(track, mod, id);
@@ -651,6 +676,7 @@ void GameplayCAbiBridge::init_tables() {
 
     const auto geometry_set_track_mesh_3d = [](const char* mod, uint64_t mesh,
                                                const ArkTrackMesh3DVertex* vertices, size_t count) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         if (!self || !gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") || !mod || !mesh || (count && !vertices) ||
             count > ARK_TRACK_MESH_3D_MAX_VERTICES || !self->cfg_.gameplay) {
@@ -660,6 +686,7 @@ void GameplayCAbiBridge::init_tables() {
     };
 
     const auto geometry_unregister_track_mesh_3d = [](const char* mod, uint64_t mesh) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* self = active_instance();
         return self && gameplay_capability_ready(self->cfg_.capabilities, "track_mesh_3d") && mod && mesh && self->cfg_.gameplay &&
                self->cfg_.gameplay->unregister_track_mesh_3d(mod, mesh);
@@ -728,6 +755,7 @@ void GameplayCAbiBridge::unexport() {
     }
     {
         std::lock_guard lock(sub_mutex_);
+        for (const auto& sub : note_subs_) sub.subscribed->store(false, std::memory_order_release);
         note_subs_.clear();
     }
     active_guard_.reset();
@@ -740,7 +768,9 @@ void GameplayCAbiBridge::dispatch_note_judged(const ArkNoteJudgedInfo& info) {
         snap = note_subs_;
     }
     for (const auto& s : snap) {
-        if (s.cb) s.cb(&info, s.user_data);
+        if (!s.cb || !s.subscribed->load(std::memory_order_acquire) || (s.owner && !s.owner->active())) continue;
+        core::OwnerScope scope(s.owner);
+        s.cb(&info, s.user_data);
     }
 }
 

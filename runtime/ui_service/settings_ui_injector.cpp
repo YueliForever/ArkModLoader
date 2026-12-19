@@ -481,12 +481,19 @@ void SettingsUiInjector::on_scene_exit(std::string_view scene_name, ArkNodeHandl
 }
 
 void SettingsUiInjector::unregister_mod(std::string_view mod_id) {
-    if (modal_open_ && modal_target_ == SettingTarget::ModConfig && modal_mod_id_ == mod_id) {
-        close_modal(false);
-    }
+    if (modal_owner_ != core::current_owner()) return;
+    if (!modal_owner_ && modal_mod_id_ != mod_id) return;
+    if (modal_open_ || web_modal_handle_) close_modal(false);
+}
+
+bool SettingsUiInjector::may_control_modal() const noexcept {
+    const auto& caller = core::current_owner();
+    return !caller || (caller->active() && (modal_owner_ == caller || core::is_manager()));
 }
 
 void SettingsUiInjector::set_active_category(std::string_view category_id) {
+    if (!may_control_modal()) return;
+    core::OwnerScope host({});
     active_category_ = std::string(category_id);
     submenu_stack_.clear();
     scroll_offset_ = 0.0f;
@@ -497,6 +504,8 @@ void SettingsUiInjector::set_active_category(std::string_view category_id) {
 }
 
 void SettingsUiInjector::refresh() {
+    if (!may_control_modal()) return;
+    core::OwnerScope host({});
     if (web_modal_handle_ != 0 && webview_ && webview_->is_open(web_modal_handle_)) {
         (void)webview_->post_message(web_modal_handle_, "settings:refresh", "{}");
         return;
@@ -507,6 +516,8 @@ void SettingsUiInjector::refresh() {
 }
 
 bool SettingsUiInjector::open_submenu(std::string_view submenu_id, std::string_view title) {
+    if (!may_control_modal()) return false;
+    core::OwnerScope host({});
     if (!modal_open_ || submenu_id.empty()) return false;
     if (!submenu_stack_.empty() && submenu_stack_.back().id == submenu_id) {
         refresh();
@@ -525,6 +536,8 @@ bool SettingsUiInjector::open_submenu(std::string_view submenu_id, std::string_v
 }
 
 bool SettingsUiInjector::go_back() {
+    if (!may_control_modal()) return false;
+    core::OwnerScope host({});
     if (!modal_open_ || submenu_stack_.empty()) return false;
     scroll_offset_ = submenu_stack_.back().saved_scroll;
     submenu_stack_.pop_back();
@@ -551,6 +564,8 @@ bool SettingsUiInjector::is_modal_open() const noexcept {
 }
 
 bool SettingsUiInjector::open_modal() {
+    if (core::current_owner() && !core::is_manager()) return false;
+    core::OwnerScope host({});
     if (prefer_webview_ && webview_ && webview_->is_backend_available()) {
         if (is_modal_open()) close_modal(false);
         WebSettingsOpenOptions opts;
@@ -560,6 +575,7 @@ bool SettingsUiInjector::open_modal() {
         opts.localize_text = [this](std::string_view s) { return localize_text(s); };
         opts.on_close = [this]() {
             web_modal_handle_ = 0;
+            modal_owner_.reset();
             modal_mod_id_.clear();
             modal_target_ = SettingTarget::NativeSettings;
         };
@@ -580,7 +596,16 @@ bool SettingsUiInjector::open_mod_config(std::string_view mod_id,
                                          std::string_view display_name,
                                          std::function<void()> on_close) {
     if (mod_id.empty() || !registry_.has_mod_config(mod_id)) return false;
+    if (parent_root && !bridge_.is_valid(parent_root)) return false;
+    if ((modal_open_ || web_modal_handle_) && !may_control_modal()) return false;
+    const auto owner = core::current_owner();
+    if (owner && !ownership_.track(owner->mod_id, [this](std::string_view id) { unregister_mod(id); }, 780)) return false;
+    on_close = core::owned_callback(std::move(on_close));
+    // The settings renderer owns the widgets. A caller may open another mod's
+    // registered page without gaining access to its data or its widget handles.
+    core::OwnerScope host({});
     if (is_modal_open()) close_modal(false);
+    modal_owner_ = owner;
     const std::string title =
         (display_name.empty() ? std::string(mod_id) : std::string(display_name)) + " · 配置";
 
@@ -594,6 +619,7 @@ bool SettingsUiInjector::open_mod_config(std::string_view mod_id,
         opts.localize_text = [this](std::string_view s) { return localize_text(s); };
         opts.on_close = [this, cb = std::move(close_cb)]() mutable {
             web_modal_handle_ = 0;
+            modal_owner_.reset();
             modal_mod_id_.clear();
             modal_target_ = SettingTarget::NativeSettings;
             if (cb) {
@@ -807,6 +833,7 @@ bool SettingsUiInjector::open_modal_internal(ArkNodeHandle host_root,
     }
 
     scroll_offset_ = 0.0f;
+    modal_life_ = std::make_shared<char>();
     modal_open_ = true;
     rebuild_tabs();
     rebuild_rows();
@@ -1355,8 +1382,8 @@ void SettingsUiInjector::rebuild_rows() {
                         if (text_input_handler_) {
                             text_input_handler_(
                                 field_title, field_hint, field_cur,
-                                [this, is_mod_cfg, mod_id, item_id](bool accepted, const std::string& val) {
-                                    if (!accepted) return;
+                                [this, life = std::weak_ptr(modal_life_), is_mod_cfg, mod_id, item_id](bool accepted, const std::string& val) {
+                                    if (life.expired() || !accepted) return;
                                     if (is_mod_cfg) {
                                         registry_.set_mod_text(mod_id, item_id, val);
                                     } else {
@@ -1416,8 +1443,8 @@ void SettingsUiInjector::rebuild_rows() {
                             }
                             return;
                         }
-                        auto apply_path = [this, is_mod_cfg, mod_id, item_id](bool ok, const std::string& val) {
-                            if (!ok) return;
+                        auto apply_path = [this, life = std::weak_ptr(modal_life_), is_mod_cfg, mod_id, item_id](bool ok, const std::string& val) {
+                            if (life.expired() || !ok) return;
                             if (is_mod_cfg) {
                                 registry_.set_mod_text(mod_id, item_id, val);
                             } else {
@@ -1651,17 +1678,23 @@ void SettingsUiInjector::clear_modal_nodes() {
 }
 
 void SettingsUiInjector::close_modal(bool invoke_on_close) {
+    if (!may_control_modal() && (invoke_on_close || modal_owner_ != core::current_owner())) return;
+    const bool standalone = !core::current_owner() && !modal_open_ && !web_modal_handle_;
+    core::OwnerScope host({});
+    modal_life_.reset();
+    modal_owner_.reset();
     const std::string_view close_reason = invoke_on_close ? "closed" : "closed_silent";
     if (webview_) {
         if (web_modal_handle_ != 0) {
             const uint64_t wh = web_modal_handle_;
             web_modal_handle_ = 0;
+            modal_owner_.reset();
             modal_mod_id_.clear();
             modal_target_ = SettingTarget::NativeSettings;
             (void)webview_->close(wh, close_reason);
         }
         // Also dismiss any standalone settings WebView opened via `ark.webview.open_settings(...)`.
-        (void)webview_->close_all_for_mod("__ark.settings_web", close_reason);
+        if (standalone) (void)webview_->close_all_for_mod("__ark.settings_web", close_reason);
     } else {
         web_modal_handle_ = 0;
     }

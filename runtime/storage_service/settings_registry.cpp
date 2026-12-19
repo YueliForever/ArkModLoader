@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "storage_service/settings_registry.hpp"
 
 #include <algorithm>
@@ -116,10 +117,12 @@ SettingsRegistry::DomainStore::find_item(std::string_view mod_id, std::string_vi
 bool SettingsRegistry::DomainStore::register_category(SettingCategorySpec category) {
     if (category.id.empty() || category.label.empty()) return false;
     if (scoped_by_mod && category.owner_mod_id.empty()) return false;
+    category.activation = core::current_owner();
     category.target = scoped_by_mod ? SettingTarget::ModConfig : SettingTarget::NativeSettings;
 
     for (auto& c : categories) {
         if ((!scoped_by_mod || c.owner_mod_id == category.owner_mod_id) && c.id == category.id) {
+            if (!core::same_owner(c.activation)) return false;
             c.label = std::move(category.label);
             c.order = category.order;
             return true;
@@ -135,6 +138,10 @@ bool SettingsRegistry::DomainStore::register_category(SettingCategorySpec catego
 }
 
 bool SettingsRegistry::DomainStore::register_item(SettingItemSpec spec) {
+    spec.on_option_changed = core::owned_callback(std::move(spec.on_option_changed));
+    spec.on_float_changed = core::owned_callback(std::move(spec.on_float_changed));
+    spec.on_action = core::owned_callback(std::move(spec.on_action));
+    spec.on_text_changed = core::owned_callback(std::move(spec.on_text_changed));
     if (spec.id.empty() || spec.title.empty()) return false;
     if (scoped_by_mod) {
         if (spec.owner_mod_id.empty()) return false;
@@ -154,6 +161,10 @@ bool SettingsRegistry::DomainStore::register_item(SettingItemSpec spec) {
     if (!std::isfinite(spec.default_float)) spec.default_float = spec.min_value;
     if (!std::isfinite(spec.step) || spec.step < 0.0f) spec.step = 0.0f;
 
+    const auto existing = find_item(spec.owner_mod_id, spec.id);
+    if (existing != items.end() && !core::same_owner(existing->activation) &&
+        !(scoped_by_mod && existing->spec.declarative && !existing->activation)) return false;
+
     bool cat_exists = false;
     for (const auto& c : categories) {
         if ((!scoped_by_mod || c.owner_mod_id == spec.owner_mod_id) && c.id == spec.category) {
@@ -167,7 +178,7 @@ bool SettingsRegistry::DomainStore::register_item(SettingItemSpec spec) {
         categories.push_back(SettingCategorySpec{
             spec.category, label, 100,
             scoped_by_mod ? SettingTarget::ModConfig : SettingTarget::NativeSettings,
-            scoped_by_mod ? spec.owner_mod_id : std::string{}});
+            spec.owner_mod_id, core::current_owner()});
         if (scoped_by_mod) {
             std::stable_sort(categories.begin(), categories.end(),
                              [](const SettingCategorySpec& a, const SettingCategorySpec& b) {
@@ -201,7 +212,7 @@ bool SettingsRegistry::DomainStore::register_item(SettingItemSpec spec) {
     }
     item.spec = std::move(spec);
 
-    if (auto existing = find_item(item.spec.owner_mod_id, item.spec.id); existing != items.end()) {
+    if (existing != items.end()) {
         // Preserve live/persisted current values on re-registration (clamped to updated bounds)
         item.cur_option = std::clamp(existing->cur_option, 0, max_idx);
         item.cur_float = normalize_slider_value(item.spec, existing->cur_float);
@@ -220,9 +231,15 @@ bool SettingsRegistry::DomainStore::register_item(SettingItemSpec spec) {
 }
 
 bool SettingsRegistry::DomainStore::update_item(SettingItemSpec spec) {
+    spec.on_option_changed = core::owned_callback(std::move(spec.on_option_changed));
+    spec.on_float_changed = core::owned_callback(std::move(spec.on_float_changed));
+    spec.on_action = core::owned_callback(std::move(spec.on_action));
+    spec.on_text_changed = core::owned_callback(std::move(spec.on_text_changed));
     if (spec.id.empty() || (scoped_by_mod && spec.owner_mod_id.empty())) return false;
     auto it = find_item(spec.owner_mod_id, spec.id);
-    if (it == items.end()) return false;
+    if (it == items.end() || (!core::same_owner(it->activation) &&
+        !(scoped_by_mod && it->spec.declarative && !it->activation))) return false;
+    it->activation = core::current_owner();
     if (!spec.title.empty()) it->spec.title = std::move(spec.title);
     if (!spec.description.empty() || spec.type == SettingControlType::TextDisplay ||
         spec.type == SettingControlType::Header) {
@@ -297,16 +314,20 @@ SettingsRegistry::SettingsRegistry() {
 
 bool SettingsRegistry::register_category(SettingCategorySpec category) {
     std::lock_guard lock(mutex_);
+    if (const auto& owner = core::current_owner()) category.owner_mod_id = owner->mod_id;
+    if (!track_owner(category.owner_mod_id)) return false;
     return global_store_.register_category(std::move(category));
 }
 
 bool SettingsRegistry::register_item(SettingItemSpec spec) {
     std::lock_guard lock(mutex_);
+    if (!track_owner(spec.owner_mod_id)) return false;
     return global_store_.register_item(std::move(spec));
 }
 
 bool SettingsRegistry::update_item(SettingItemSpec spec) {
     std::lock_guard lock(mutex_);
+    if (!track_owner(spec.owner_mod_id)) return false;
     return global_store_.update_item(std::move(spec));
 }
 
@@ -314,7 +335,7 @@ bool SettingsRegistry::unregister_item(std::string_view item_id) {
     if (item_id.empty()) return false;
     std::lock_guard lock(mutex_);
     const size_t before = global_store_.items.size();
-    std::erase_if(global_store_.items, [&](const StoredItem& s) { return s.spec.id == item_id; });
+    std::erase_if(global_store_.items, [&](const StoredItem& s) { return core::same_owner(s.activation) && s.spec.id == item_id; });
     return global_store_.items.size() != before;
 }
 
@@ -324,6 +345,7 @@ size_t SettingsRegistry::clear_items(std::string_view owner_mod_id,
     std::lock_guard lock(mutex_);
     const size_t before = global_store_.items.size();
     std::erase_if(global_store_.items, [&](const StoredItem& s) {
+        if (!core::same_owner(s.activation)) return false;
         if (!owner_mod_id.empty() && s.spec.owner_mod_id != owner_mod_id) return false;
         if (!category.empty() && s.spec.category != category) return false;
         if (!submenu_id.empty() && s.spec.submenu_id != submenu_id) return false;
@@ -336,22 +358,26 @@ void SettingsRegistry::unregister_callback_owner(std::string_view callback_owner
     if (callback_owner_id.empty()) return;
     std::lock_guard lock(mutex_);
     std::erase_if(global_store_.items, [&](const StoredItem& s) {
-        return s.spec.callback_owner_id == callback_owner_id;
+        return core::same_owner(s.activation) && s.spec.callback_owner_id == callback_owner_id;
     });
 }
 
 void SettingsRegistry::unregister_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
-    std::erase_if(global_store_.items, [&](const StoredItem& s) { return s.spec.owner_mod_id == mod_id; });
-    std::erase_if(global_store_.change_subs, [&](const ChangeSub& s) { return s.owner_mod_id == mod_id; });
-    std::erase_if(mod_store_.change_subs, [&](const ChangeSub& s) { return s.owner_mod_id == mod_id; });
+    std::erase_if(global_store_.categories, [&](const SettingCategorySpec& c) {
+        return c.activation == core::current_owner() && c.owner_mod_id == mod_id;
+    });
+    std::erase_if(global_store_.items, [&](const StoredItem& s) { return s.activation == core::current_owner() && s.spec.owner_mod_id == mod_id; });
+    std::erase_if(global_store_.change_subs, [&](const ChangeSub& s) { return s.activation == core::current_owner() && s.owner_mod_id == mod_id; });
+    std::erase_if(mod_store_.change_subs, [&](const ChangeSub& s) { return s.activation == core::current_owner() && s.owner_mod_id == mod_id; });
 
     // Remove imperative mod items, while preserving declarative mod.json settings (with runtime
     // callbacks detached) so disabled mods remain pre-configurable in ark.mod_manager.
     std::unordered_set<std::string> retained_cats;
     std::erase_if(mod_store_.items, [&](StoredItem& s) {
-        if (s.spec.owner_mod_id != mod_id) return false;
+        if (s.activation != core::current_owner() || s.spec.owner_mod_id != mod_id) return false;
         if (s.spec.declarative) {
+            s.activation.reset();
             s.spec.on_option_changed = nullptr;
             s.spec.on_float_changed = nullptr;
             s.spec.on_action = nullptr;
@@ -362,11 +388,12 @@ void SettingsRegistry::unregister_mod(std::string_view mod_id) {
         return true;
     });
     std::erase_if(mod_store_.categories, [&](const SettingCategorySpec& c) {
-        return c.owner_mod_id == mod_id && !retained_cats.contains(c.id);
+        return c.activation == core::current_owner() && c.owner_mod_id == mod_id && !retained_cats.contains(c.id);
     });
 }
 
 size_t SettingsRegistry::sync_declarative_mod_settings(const core::ModManifest& manifest) {
+    core::OwnerScope host({});
     if (manifest.id.empty()) return 0;
     std::lock_guard lock(mutex_);
     std::unordered_set<std::string> active_keys;
@@ -507,17 +534,18 @@ std::vector<SettingItemSnapshot> SettingsRegistry::all_item_snapshots_in_submenu
 uint64_t SettingsRegistry::add_change_listener(std::string mod_id,
                                                std::string item_id,
                                                SettingChangeListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (!listener) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t id = next_change_sub_id_++;
-    global_store_.change_subs.push_back(ChangeSub{id, std::move(mod_id), std::move(item_id), std::move(listener)});
+    global_store_.change_subs.push_back(ChangeSub{id, std::move(mod_id), std::move(item_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
 void SettingsRegistry::remove_change_listener(uint64_t id) {
     std::lock_guard lock(mutex_);
-    std::erase_if(global_store_.change_subs, [&](const ChangeSub& s) { return s.id == id; });
-    std::erase_if(mod_store_.change_subs, [&](const ChangeSub& s) { return s.id == id; });
+    std::erase_if(global_store_.change_subs, [&](const ChangeSub& s) { return core::same_owner(s.activation) && s.id == id; });
+    std::erase_if(mod_store_.change_subs, [&](const ChangeSub& s) { return core::same_owner(s.activation) && s.id == id; });
 }
 
 void SettingsRegistry::set_persistence_path(std::string path) {
@@ -693,6 +721,7 @@ bool SettingsRegistry::trigger_action(std::string_view item_id) {
 }
 
 bool SettingsRegistry::register_mod_category(std::string mod_id, SettingCategorySpec category) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty()) return false;
     category.owner_mod_id = std::move(mod_id);
     std::lock_guard lock(mutex_);
@@ -701,11 +730,13 @@ bool SettingsRegistry::register_mod_category(std::string mod_id, SettingCategory
 
 bool SettingsRegistry::register_mod_item(SettingItemSpec spec) {
     std::lock_guard lock(mutex_);
+    if (!track_owner(spec.owner_mod_id)) return false;
     return mod_store_.register_item(std::move(spec));
 }
 
 bool SettingsRegistry::update_mod_item(SettingItemSpec spec) {
     std::lock_guard lock(mutex_);
+    if (!track_owner(spec.owner_mod_id)) return false;
     return mod_store_.update_item(std::move(spec));
 }
 
@@ -714,7 +745,7 @@ bool SettingsRegistry::remove_mod_item(std::string_view mod_id, std::string_view
     std::lock_guard lock(mutex_);
     const size_t before = mod_store_.items.size();
     std::erase_if(mod_store_.items, [&](const StoredItem& s) {
-        return s.spec.owner_mod_id == mod_id && s.spec.id == item_id;
+        return core::same_owner(s.activation) && s.spec.owner_mod_id == mod_id && s.spec.id == item_id;
     });
     return mod_store_.items.size() != before;
 }
@@ -726,7 +757,7 @@ size_t SettingsRegistry::clear_mod_items(std::string_view mod_id,
     std::lock_guard lock(mutex_);
     const size_t before = mod_store_.items.size();
     std::erase_if(mod_store_.items, [&](const StoredItem& s) {
-        if (s.spec.owner_mod_id != mod_id) return false;
+        if (!core::same_owner(s.activation) || s.spec.owner_mod_id != mod_id) return false;
         if (!category.empty() && s.spec.category != category) return false;
         if (!submenu_id.empty() && s.spec.submenu_id != submenu_id) return false;
         return true;
@@ -780,10 +811,11 @@ std::vector<SettingItemSnapshot> SettingsRegistry::mod_item_snapshots_in_submenu
 uint64_t SettingsRegistry::add_mod_change_listener(std::string mod_id,
                                                    std::string item_id,
                                                    SettingChangeListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !listener) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t id = next_change_sub_id_++;
-    mod_store_.change_subs.push_back(ChangeSub{id, std::move(mod_id), std::move(item_id), std::move(listener)});
+    mod_store_.change_subs.push_back(ChangeSub{id, std::move(mod_id), std::move(item_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
@@ -1115,7 +1147,7 @@ void SettingsRegistry::uninstall_inline_hooks() {
 
 void SettingsRegistry::set_tab_created_listener(SettingsTabCreatedListener listener) {
     std::lock_guard lock(mutex_);
-    tab_listener_ = std::move(listener);
+    tab_listener_ = core::owned_callback(std::move(listener));
 }
 
 void SettingsRegistry::notify_tab_created(void* tab_content_node, int32_t tab_index) {

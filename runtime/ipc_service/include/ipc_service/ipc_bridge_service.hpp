@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -45,6 +47,11 @@ struct IpcClientEvent {
  *    and delivered strictly on the main/GL thread.
  */
 class IpcBridgeService {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 920);
+    }
+
 public:
     using MessageCallback = std::function<void(const IpcInboundMessage&)>;
     using ClientEventCallback = std::function<void(const IpcClientEvent&)>;
@@ -97,6 +104,7 @@ public:
     [[nodiscard]] bool is_running() const noexcept { return running_.load(std::memory_order_acquire); }
     [[nodiscard]] uint16_t bound_port() const noexcept { return bound_port_.load(std::memory_order_acquire); }
     [[nodiscard]] std::string owner_mod_id() const;
+    [[nodiscard]] bool owns_server() const;
     [[nodiscard]] size_t client_count() const;
 
     /* Thread-safe outbound framing (appends '\n' for raw TCP, wraps RFC 6455 text frame for WS) */
@@ -118,11 +126,13 @@ private:
         uint64_t handle = 0;
         std::string mod_id;
         MessageCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ClientSub {
         uint64_t handle = 0;
         std::string mod_id;
         ClientEventCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     MainThreadDispatcher* active_dispatcher() noexcept;
@@ -152,6 +162,7 @@ private:
 
     mutable std::mutex state_mutex_;
     std::string owner_mod_id_;
+    core::OwnerToken server_owner_;
     std::string token_file_path_;
     intptr_t listen_fd_ = -1;
     uint64_t next_client_id_ = 1;

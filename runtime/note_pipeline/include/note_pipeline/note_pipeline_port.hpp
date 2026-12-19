@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -86,6 +88,7 @@ struct CustomNoteMetadata {
     std::optional<float> lane_max_x;
     std::optional<float> lane_min_z;
     std::optional<float> lane_max_z;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct RenderTransformContext {

@@ -32,9 +32,6 @@ public:
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (timing_) timing_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (timing_) timing_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

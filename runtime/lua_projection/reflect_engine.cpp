@@ -39,7 +39,7 @@ struct ReflectRefUd {
     LuaScriptHost* host = nullptr;
     ArkNodeHandle handle = kInvalidNodeHandle;
     uint32_t class_id = 0;
-    std::string owner_mod_id;
+    core::OwnerToken owner;
 };
 
 struct RawVec2 { float x = 0.0f; float y = 0.0f; };
@@ -149,24 +149,12 @@ int write_mem_ok(lua_State* L, uint8_t* dst, T v) noexcept {
     return 1;
 }
 
-std::string effective_caller_mod(const ReflectRefUd& ud) {
-    if (!ud.host) return ud.owner_mod_id;
-    std::string active = ud.host->vm().current_exec_mod_id_locked();
-    return active.empty() ? ud.owner_mod_id : active;
-}
-
 bool check_reflect_permission(const ReflectRefUd& ud, std::string* out_err) {
-    auto fail = [&](const char* m) { if (out_err) *out_err = m; return false; };
-    if (!ud.host) return fail("LuaScriptHost unavailable");
-    if (!ud.host->has_capability(ud.owner_mod_id, ARK_CAP_ENGINE_REFLECT)) {
-        return fail("missing required capability 'engine_reflect'");
+    if (ud.host && ud.owner && core::same_owner(ud.owner) && ud.owner->permits(ARK_CAP_ENGINE_REFLECT)) {
+        return true;
     }
-    const std::string active = ud.host->vm().current_exec_mod_id_locked();
-    if (!active.empty() && active != ud.owner_mod_id &&
-        !ud.host->has_capability(active, ARK_CAP_ENGINE_REFLECT)) {
-        return fail("caller mod lacks required capability 'engine_reflect'");
-    }
-    return true;
+    if (out_err) *out_err = "missing required capability 'engine_reflect'";
+    return false;
 }
 
 bool enforce_offline_mutation_guard(LuaScriptHost* host,
@@ -187,15 +175,15 @@ bool enforce_offline_mutation_guard(LuaScriptHost* host,
 void ensure_reflect_ref_metatable(lua_State* L);
 
 void push_reflect_ref(lua_State* L, LuaScriptHost* host, ArkNodeHandle handle,
-                      uint32_t class_id, std::string owner_mod_id) {
+                      uint32_t class_id) {
     ensure_reflect_ref_metatable(L);
     void* mem = lua_newuserdatauv(L, sizeof(ReflectRefUd), 0);
-    new (mem) ReflectRefUd{host, handle, class_id, std::move(owner_mod_id)};
+    new (mem) ReflectRefUd{host, handle, class_id, core::current_owner()};
     luaL_setmetatable(L, kReflectRefMeta);
 }
 
 void push_wrapped_object_ptr(lua_State* L, LuaScriptHost* host, void* ptr, void* owner_scene,
-                             std::string_view fallback_rtti, const std::string& owner_mod_id) {
+                             std::string_view fallback_rtti) {
     if (!ptr || !host) { lua_pushnil(L); return; }
     const auto svc = reflect_ports(host);
     if (!svc.ui_bridge) { lua_pushnil(L); return; }
@@ -204,7 +192,7 @@ void push_wrapped_object_ptr(lua_State* L, LuaScriptHost* host, void* ptr, void*
     const ArkNodeHandle child = cls ? svc.ui_bridge->wrap_borrowed_node(ptr, owner_scene ? owner_scene : ptr)
                                     : kInvalidNodeHandle;
     if (child == kInvalidNodeHandle) { lua_pushnil(L); return; }
-    push_reflect_ref(L, host, child, cls->id, owner_mod_id);
+    push_reflect_ref(L, host, child, cls->id);
 }
 
 ReflectRefUd* check_reflect_ref(lua_State* L, int idx) {
@@ -341,7 +329,7 @@ int lua_ref_get(lua_State* L) {
         auto* bridge = reflect_ports(ctx.ud->host).ui_bridge;
         void* owner_scene = bridge ? bridge->owner_scene_of(ctx.ud->handle) : nullptr;
         push_wrapped_object_ptr(L, ctx.ud->host, read_mem<void*>(base), owner_scene,
-                                fld->target_rtti, effective_caller_mod(*ctx.ud));
+                                fld->target_rtti);
         return 1;
     }
     return push_nil_err(L, "unsupported reflection field type");
@@ -359,7 +347,7 @@ int lua_ref_set(lua_State* L) {
     if (fld->access != refl::Access::ReadWriteOffline) return push_false_err(L, "field is read-only");
 
     const std::string action = "set:" + std::string(ctx.cls->name) + "." + std::string(ctx.member);
-    if (!enforce_offline_mutation_guard(ctx.ud->host, ctx.rhost, effective_caller_mod(*ctx.ud), action, &err)) {
+    if (!enforce_offline_mutation_guard(ctx.ud->host, ctx.rhost, ctx.ud->owner->mod_id, action, &err)) {
         return push_false_err(L, err);
     }
     const auto offset = fld->resolve(*ctx.profile, fld->key);
@@ -412,7 +400,7 @@ int lua_ref_call(lua_State* L) {
 
     if (slot->access != refl::Access::ReadOnly) {
         const std::string action = "call:" + std::string(ctx.cls->name) + "::" + std::string(ctx.member);
-        if (!enforce_offline_mutation_guard(ctx.ud->host, ctx.rhost, effective_caller_mod(*ctx.ud), action, &err)) {
+        if (!enforce_offline_mutation_guard(ctx.ud->host, ctx.rhost, ctx.ud->owner->mod_id, action, &err)) {
             return push_nil_err(L, err);
         }
     }
@@ -440,7 +428,7 @@ int lua_ref_call(lua_State* L) {
             void* res = reinterpret_cast<void* (*)(void*)>(fn)(ctx.raw);
             auto* bridge = reflect_ports(ctx.ud->host).ui_bridge;
             push_wrapped_object_ptr(L, ctx.ud->host, res, bridge ? bridge->owner_scene_of(ctx.ud->handle) : nullptr,
-                                    "N7cocos2d4NodeE", effective_caller_mod(*ctx.ud));
+                                    "N7cocos2d4NodeE");
             return 1;
         }
         case VCallSignature::Void_This_Float:
@@ -652,7 +640,7 @@ int lua_reflect_wrap(lua_State* L) {
     const refl::Class* cls = resolve_whitelisted_class(svc.reflect_host, svc.ui_tree, raw, expected);
     if (!cls) return push_nil_err(L, "object class is not in reflection whitelist");
 
-    push_reflect_ref(L, host, handle, cls->id, caller_mod_id(L));
+    push_reflect_ref(L, host, handle, cls->id);
     return 1;
 }
 
@@ -668,7 +656,9 @@ int lua_reflect_hook_vmethod(lua_State* L) {
     const refl::Class* cls = nullptr;
     if (auto* ud = static_cast<ReflectRefUd*>(luaL_testudata(L, 1, kReflectRefMeta))) {
         std::string err;
-        if (!resolve_live_object(*ud, &cls, &err)) return push_nil_err(L, err);
+        if (!check_reflect_permission(*ud, &err) || !resolve_live_object(*ud, &cls, &err)) {
+            return push_nil_err(L, err);
+        }
         target_handle = ud->handle;
     } else {
         target_handle = check_handle(L, 1);
@@ -692,6 +682,10 @@ int lua_reflect_hook_vmethod(lua_State* L) {
 
     const std::string owner = caller_mod_id(L);
     std::string guard_err;
+    const auto& token = core::current_owner();
+    if (!token || token->mod_id != owner || !token->permits(ARK_CAP_ENGINE_REFLECT)) {
+        return push_nil_err(L, "reflection owner expired");
+    }
     if (!enforce_offline_mutation_guard(host, rhost, owner, "hook_vmethod:" + std::string(mname), &guard_err)) {
         return push_nil_err(L, guard_err);
     }
@@ -722,9 +716,10 @@ int lua_reflect_hook_vmethod(lua_State* L) {
     const size_t captured_slot_idx = *slot_index;
     void* captured_owner_scene = bridge->owner_scene_of(target_handle);
 
-    auto callback = [host, rhost, bridge, fn_guard, owner, captured_cls, captured_slot, captured_slot_idx,
+    auto callback = [host, rhost, bridge, fn_guard, owner, token, captured_cls, captured_slot, captured_slot_idx,
                      captured_owner_scene](ArkVCallFrame& frame) -> ArkEventResult {
-        if (!host || !rhost || !bridge || rhost->is_safe_mode() || host->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
+        if (!token->permits(ARK_CAP_ENGINE_REFLECT) || !host || !rhost || !bridge ||
+            rhost->is_safe_mode() || host->sandbox_mode() != ARK_SANDBOX_OFFLINE) {
             return ARK_EVENT_PROPAGATE;
         }
         auto* iso = reflect_ports(host).sandbox_isolation;
@@ -738,33 +733,28 @@ int lua_reflect_hook_vmethod(lua_State* L) {
             LuaScriptHost::ScopedVm selected(*host, fn_guard->vm_token.lock());
             lua_State* vm = selected.state();
             if (!vm) return ARK_EVENT_PROPAGATE;
-            const int saved_top = lua_gettop(vm);
             LuaScriptHost::ScopedModExecution exec(host, owner, "lua.reflect.hook_vmethod", false);
+            const bool ok = lua_bind::protected_invoke(vm, [&](lua_State*) {
+                lua_createtable(vm, 0, 5);
+                const int ctx_idx = lua_gettop(vm);
+                void* self_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(frame.gpr[0]));
+                const ArkNodeHandle self_h = self_ptr
+                    ? bridge->wrap_borrowed_node(self_ptr, captured_owner_scene ? captured_owner_scene : self_ptr)
+                    : kInvalidNodeHandle;
+                if (self_h != kInvalidNodeHandle) push_reflect_ref(vm, host, self_h, captured_cls->id);
+                else lua_pushnil(vm);
+                lua_setfield(vm, ctx_idx, "self");
+                lua_bind::set_string_field(vm, "class_name", captured_cls->name);
+                lua_bind::set_string_field(vm, "method", captured_slot.name);
+                lua_pushinteger(vm, static_cast<lua_Integer>(captured_slot_idx)); lua_setfield(vm, ctx_idx, "slot");
+                push_vcall_args_table(vm, captured_slot, frame);                  lua_setfield(vm, ctx_idx, "args");
 
-            lua_createtable(vm, 0, 5);
-            const int ctx_idx = lua_gettop(vm);
-            void* self_ptr = reinterpret_cast<void*>(static_cast<uintptr_t>(frame.gpr[0]));
-            const ArkNodeHandle self_h = self_ptr
-                ? bridge->wrap_borrowed_node(self_ptr, captured_owner_scene ? captured_owner_scene : self_ptr)
-                : kInvalidNodeHandle;
-            if (self_h != kInvalidNodeHandle) push_reflect_ref(vm, host, self_h, captured_cls->id, owner);
-            else lua_pushnil(vm);
-            lua_setfield(vm, ctx_idx, "self");
-            lua_bind::set_string_field(vm, "class_name", captured_cls->name);
-            lua_bind::set_string_field(vm, "method", captured_slot.name);
-            lua_pushinteger(vm, static_cast<lua_Integer>(captured_slot_idx)); lua_setfield(vm, ctx_idx, "slot");
-            push_vcall_args_table(vm, captured_slot, frame);                  lua_setfield(vm, ctx_idx, "args");
-
-            lua_rawgeti(vm, LUA_REGISTRYINDEX, fn_guard->ref);
-            lua_pushvalue(vm, ctx_idx);
-            host->reset_watchdog();
-            if (lua_pcall(vm, 1, 2, 0) != LUA_OK) {
-                exec.mark_error();
-                const char* err = lua_tostring(vm, -1);
-                err_msg = err ? err : "ark.reflect.hook_vmethod callback error";
-                host->log(ARK_LOG_ERROR, "ark.reflect.hook_vmethod error (" + owner + "): " + err_msg);
-            } else {
-                const int ctx_slot = saved_top + 1, ret1_slot = saved_top + 2, ret2_slot = saved_top + 3;
+                lua_rawgeti(vm, LUA_REGISTRYINDEX, fn_guard->ref);
+                lua_pushvalue(vm, ctx_idx);
+                host->reset_watchdog();
+                lua_call(vm, 1, 2);
+                if (!token->permits(ARK_CAP_ENGINE_REFLECT)) return;
+                constexpr int ctx_slot = 1, ret1_slot = 2, ret2_slot = 3;
                 if (lua_isinteger(vm, ret1_slot)) {
                     decision = static_cast<ArkEventResult>(
                         static_cast<uint32_t>(lua_tointeger(vm, ret1_slot)) &
@@ -781,10 +771,15 @@ int lua_reflect_hook_vmethod(lua_State* L) {
                 } else {
                     write_back_vcall_args(vm, ctx_slot, captured_slot, frame);
                 }
+            }, &err_msg);
+            if (!ok) {
+                decision = ARK_EVENT_PROPAGATE;
+                exec.mark_error();
+                host->log(ARK_LOG_ERROR, "ark.reflect.hook_vmethod error (" + owner + "): " + err_msg);
             }
-            lua_settop(vm, saved_top);
         }
-        if (!err_msg.empty()) {
+        if (!err_msg.empty() && token->active()) {
+            core::OwnerScope scope(token);
             if (auto cb = host->error_callback()) cb(owner, err_msg, false);
         }
         return decision;
@@ -792,9 +787,13 @@ int lua_reflect_hook_vmethod(lua_State* L) {
 
     const core::ShadowVTableManager::Target target{orig_vt, vt_slots, true};
     const uint64_t handle = whole_class
-        ? shadow->hook_class_vslot(owner, target, *slot_index, slot->vcall_signature, priority, std::move(callback))
-        : shadow->hook_instance_vslot(owner, raw, *slot_index, slot->vcall_signature, priority, std::move(callback));
+        ? shadow->hook_class_vslot(token->resource_key, target, *slot_index, slot->vcall_signature, priority, std::move(callback))
+        : shadow->hook_instance_vslot(token->resource_key, raw, *slot_index, slot->vcall_signature, priority, std::move(callback));
     if (handle == 0) return push_nil_err(L, "failed to install shadow vtable hook");
+    if (!rhost->track_hooks(*shadow)) {
+        (void)shadow->unhook(handle, token->resource_key);
+        return push_nil_err(L, "reflection owner expired");
+    }
     if (whole_class) rhost->track_existing_class_objects();
     lua_pushinteger(L, static_cast<lua_Integer>(handle));
     return 1;
@@ -805,7 +804,9 @@ int lua_reflect_unhook(lua_State* L) {
     const auto handle = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     auto* rhost = host ? reflect_ports(host).reflect_host : nullptr;
     auto* shadow = rhost ? rhost->shadow_vtables() : nullptr;
-    const bool ok = rhost && shadow && rhost->is_main_thread() && shadow->unhook(handle, caller_mod_id(L));
+    const auto& owner = core::current_owner();
+    const bool ok = rhost && shadow && rhost->is_main_thread() && owner && owner->active() &&
+                    owner->mod_id == caller_mod_id(L) && shadow->unhook(handle, owner->resource_key);
     lua_pushboolean(L, ok ? 1 : 0);
     return 1;
 }

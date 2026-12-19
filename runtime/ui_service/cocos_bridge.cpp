@@ -28,7 +28,7 @@ public:
     uint64_t add(std::function<void()> cb) {
         std::lock_guard lock(mu_);
         const uint64_t id = next_id_++;
-        cbs_.emplace(id, std::move(cb));
+        cbs_.emplace(id, core::owned_callback(std::move(cb)));
         return id;
     }
 
@@ -89,6 +89,8 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
                                                ArkNodeHandle parent_handle,
                                                bool persistent) {
     if (!native_ptr) return kInvalidNodeHandle;
+    if (owned_by_mod && core::current_owner() && !core::current_owner()->active()) return kInvalidNodeHandle;
+    if (owned_by_mod && parent_handle && !resolve_slot_locked(parent_handle)) return kInvalidNodeHandle;
     if (!persistent && parent_handle != kInvalidNodeHandle) {
         if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
             persistent = true;
@@ -103,11 +105,13 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
         if (!slots_[i].alive) {
             slots_[i].alive = true;
             slots_[i].owned_by_mod = owned_by_mod;
+            slots_[i].layout_anchor = false;
             slots_[i].retained = retained;
             slots_[i].persistent = persistent;
             slots_[i].native_ptr = native_ptr;
             slots_[i].owner_scene = owner_scene;
             slots_[i].parent_handle = parent_handle;
+            slots_[i].owner = owned_by_mod ? core::current_owner() : nullptr;
             slots_[i].owner_mod_id = std::string(mod_id);
             slots_[i].click_owner_mod_id.clear();
             slots_[i].texture_key.clear();
@@ -126,6 +130,7 @@ ArkNodeHandle CocosBridge::alloc_handle_locked(void* native_ptr,
     s.native_ptr = native_ptr;
     s.owner_scene = owner_scene;
     s.parent_handle = parent_handle;
+    s.owner = owned_by_mod ? core::current_owner() : nullptr;
     s.owner_mod_id = std::string(mod_id);
     s.native_click_id = 0;
     s.is_draw_node = false;
@@ -143,6 +148,7 @@ CocosBridge::Slot* CocosBridge::resolve_slot_locked(ArkNodeHandle h) {
     if (idx >= slots_.size()) return nullptr;
     Slot& s = slots_[idx];
     if (!s.alive || s.generation != handle_gen(h) || !s.native_ptr) return nullptr;
+    if (!can_use_slot(s)) return nullptr;
     return &s;
 }
 
@@ -154,7 +160,25 @@ const CocosBridge::Slot* CocosBridge::resolve_slot_locked(ArkNodeHandle h) const
     if (idx >= slots_.size()) return nullptr;
     const Slot& s = slots_[idx];
     if (!s.alive || s.generation != handle_gen(h) || !s.native_ptr) return nullptr;
+    if (!can_use_slot(s)) return nullptr;
     return &s;
+}
+
+bool CocosBridge::can_use_slot(const Slot& slot) {
+    const auto& caller = core::current_owner();
+    if (!caller) return true;
+    if (!caller->active()) return false;
+    if (!slot.owned_by_mod || slot.layout_anchor || slot.owner == caller) return true;
+    return slot.owner && slot.owner->active() && slot.owner == core::native_resource_owner(slot.owner_mod_id);
+}
+
+bool CocosBridge::publish_layout_anchor(ArkNodeHandle h) {
+    if (core::current_owner()) return false;
+    std::lock_guard lock(mutex_);
+    auto* slot = resolve_slot_locked(h);
+    if (!slot || slot->owner || !slot->owned_by_mod) return false;
+    slot->layout_anchor = true;
+    return true;
 }
 
 ArkNodeHandle CocosBridge::register_scene_root(void* scene_ptr, std::string_view /*scene_name*/) {
@@ -167,7 +191,8 @@ ArkNodeHandle CocosBridge::wrap_borrowed_node(void* native_ptr, void* owner_scen
     std::lock_guard lock(mutex_);
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         const auto& s = slots_[i];
-        if (s.alive && s.native_ptr == native_ptr && s.owner_scene == owner_scene) {
+        if (s.alive && s.native_ptr == native_ptr && (s.owned_by_mod || s.owner_scene == owner_scene)) {
+            if (!can_use_slot(s)) return kInvalidNodeHandle;
             return make_handle(s.generation, i);
         }
     }
@@ -178,10 +203,19 @@ ArkNodeHandle CocosBridge::wrap_mod_node(std::string_view mod_id,
                                          void* native_ptr,
                                          void* owner_scene,
                                          ArkNodeHandle parent_handle) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!native_ptr) return kInvalidNodeHandle;
     ArkNodeHandle h = kInvalidNodeHandle;
     {
         std::lock_guard lock(mutex_);
+        for (uint32_t i = 0; i < slots_.size(); ++i) {
+            const auto& slot = slots_[i];
+            if (!slot.alive || slot.native_ptr != native_ptr) continue;
+            if (!slot.owned_by_mod || !core::same_owner(slot.owner) || slot.owner_mod_id != mod_id) {
+                return kInvalidNodeHandle;
+            }
+            return make_handle(slot.generation, i);
+        }
         bool parent_persistent = false;
         if (parent_handle != kInvalidNodeHandle) {
             if (const auto* ps = resolve_slot_locked(parent_handle); ps && ps->persistent) {
@@ -200,6 +234,7 @@ ArkNodeHandle CocosBridge::wrap_mod_node(std::string_view mod_id,
 bool CocosBridge::attach_widget_click(std::string_view mod_id,
                                       ArkNodeHandle widget_handle,
                                       std::function<void()> on_click) {
+    if (!track_nodes(mod_id)) return false;
     if (!ops_ || !on_click) return false;
     void* raw = nullptr;
     uint64_t prev_cb_id = 0;
@@ -208,6 +243,7 @@ bool CocosBridge::attach_widget_click(std::string_view mod_id,
         auto* s = resolve_slot_locked(widget_handle);
         if (!s) return false;
         raw = s->native_ptr;
+        if (s->native_click_id && s->click_owner && !core::same_owner(s->click_owner)) return false;
         prev_cb_id = s->native_click_id;
     }
     const uint64_t cb_id = NativeClickRegistry::instance().add(std::move(on_click));
@@ -221,7 +257,11 @@ bool CocosBridge::attach_widget_click(std::string_view mod_id,
     std::lock_guard lock(mutex_);
     if (auto* s = resolve_slot_locked(widget_handle)) {
         s->native_click_id = cb_id;
+        s->click_owner = core::current_owner();
         s->click_owner_mod_id = std::string(mod_id);
+    } else {
+        NativeClickRegistry::instance().remove(cb_id);
+        return false;
     }
     return true;
 }
@@ -244,7 +284,8 @@ ArkNodeHandle CocosBridge::find_child(ArkNodeHandle parent, std::string_view nam
     std::lock_guard lock(mutex_);
     for (uint32_t i = 0; i < slots_.size(); ++i) {
         const auto& existing = slots_[i];
-        if (existing.alive && existing.native_ptr == child && existing.owner_scene == scene_ptr) {
+        if (existing.alive && existing.native_ptr == child && (existing.owned_by_mod || existing.owner_scene == scene_ptr)) {
+            if (!can_use_slot(existing)) return kInvalidNodeHandle;
             return make_handle(existing.generation, i);
         }
     }
@@ -275,6 +316,7 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
                                          ArkNodeHandle parent,
                                          std::string_view texture_path,
                                          int z_order) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
     void* scene_ptr = nullptr;
@@ -325,6 +367,10 @@ ArkNodeHandle CocosBridge::create_sprite(std::string_view mod_id,
         }
         if (need_purge) purge_cb = texture_purge_cb_;
     }
+    if (!h) {
+        ops_->remove_from_parent(sp);
+        return kInvalidNodeHandle;
+    }
     if (need_purge && purge_cb) (void)purge_cb();
     notify_children_changed(parent);
     return h;
@@ -337,6 +383,7 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
                                                 std::string_view pressed_tex,
                                                 int z_order,
                                                 std::function<void()> on_click) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
     void* scene_ptr = nullptr;
@@ -372,6 +419,11 @@ ArkNodeHandle CocosBridge::create_native_button(std::string_view mod_id,
         if (auto* s = resolve_slot_locked(h)) {
             s->native_click_id = cb_id;
         }
+    }
+    if (!h) {
+        if (cb_id) NativeClickRegistry::instance().remove(cb_id);
+        ops_->remove_from_parent(btn);
+        return kInvalidNodeHandle;
     }
     notify_children_changed(parent);
     return h;
@@ -452,7 +504,7 @@ bool CocosBridge::invalidate_node_tree(ArkNodeHandle h) {
     return retire_node_tree(h, false);
 }
 
-bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
+bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native, bool children_only) {
     if (!ops_) return false;
     void* ptr = nullptr;
     ArkNodeHandle former_parent = kInvalidNodeHandle;
@@ -507,7 +559,19 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
             }
         }
 
-        // Atomically invalidate `h` AND every descendant slot before touching Cocos memory
+        if (children_only) {
+            dead_handles.erase(h);
+            dead_ptrs.erase(ptr);
+        }
+        // A borrowed ancestor cannot authorize destruction of another instance's subtree.
+        if ((detach_native || children_only) && core::current_owner()) {
+            for (auto handle : dead_handles) {
+                const auto* slot = resolve_slot_locked(handle);
+                if (!slot || slot->layout_anchor) return false;
+            }
+        }
+
+        // Atomically invalidate the selected subtree before touching Cocos memory.
         for (uint32_t i = 0; i < slots_.size(); ++i) {
             Slot& s = slots_[i];
             if (!s.alive) continue;
@@ -534,7 +598,9 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
+                s.owner.reset();
                 s.owner_mod_id.clear();
+                s.click_owner.reset();
                 s.click_owner_mod_id.clear();
                 s.is_draw_node = false;
                 ++s.generation;
@@ -560,32 +626,8 @@ bool CocosBridge::retire_node_tree(ArkNodeHandle h, bool detach_native) {
     return true;
 }
 
-void CocosBridge::invalidate_children_of(ArkNodeHandle parent) {
-    if (!ops_) return;
-    void* parent_ptr = nullptr;
-    {
-        std::lock_guard lock(mutex_);
-        auto* s = resolve_slot_locked(parent);
-        if (!s) return;
-        parent_ptr = s->native_ptr;
-    }
-    if (!parent_ptr) return;
-    std::vector<ArkNodeHandle> child_handles;
-    const auto raw_children = ops_->get_children(parent_ptr);
-    std::unordered_set<void*> raw_set(raw_children.begin(), raw_children.end());
-    {
-        std::lock_guard lock(mutex_);
-        for (uint32_t i = 0; i < slots_.size(); ++i) {
-            const Slot& s = slots_[i];
-            if (!s.alive) continue;
-            if (s.parent_handle == parent || (s.native_ptr && raw_set.count(s.native_ptr) > 0)) {
-                child_handles.push_back(make_handle(s.generation, i));
-            }
-        }
-    }
-    for (ArkNodeHandle ch : child_handles) {
-        (void)retire_node_tree(ch, false);
-    }
+bool CocosBridge::invalidate_children_of(ArkNodeHandle parent) {
+    return retire_node_tree(parent, false, true);
 }
 
 void CocosBridge::invalidate_raw_node(void* raw_node) {
@@ -621,6 +663,7 @@ void CocosBridge::on_native_node_destroyed(void* raw_node) {
             bars_.erase(handle);
             sliders_.erase(handle);
             std::erase_if(persistent_overlays_, [handle](const auto& entry) { return entry.handle == handle; });
+            if (!slot.texture_key.empty()) release_texture_ref_locked(slot.texture_key);
             const auto next_generation = slot.generation + 1;
             slot = {};
             slot.generation = next_generation;
@@ -744,7 +787,9 @@ size_t CocosBridge::cleanup_scene(void* scene_ptr, bool detach_from_parent) {
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
+                s.owner.reset();
                 s.owner_mod_id.clear();
+                s.click_owner.reset();
                 s.click_owner_mod_id.clear();
                 s.is_draw_node = false;
                 ++s.generation;
@@ -790,13 +835,14 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
         std::lock_guard lock(mutex_);
         for (uint32_t i = 0; i < slots_.size(); ++i) {
             Slot& s = slots_[i];
-            if (s.alive && s.owned_by_mod && s.owner_mod_id == mod_id) {
+            if (s.alive && s.owned_by_mod && s.owner_mod_id == mod_id && s.owner == core::current_owner()) {
                 dead_handles.insert(make_handle(s.generation, i));
                 if (s.native_ptr) seed_ptrs.push_back(s.native_ptr);
             } else if (s.alive && s.native_click_id != 0 &&
-                       (s.click_owner_mod_id == mod_id || (!s.owned_by_mod && s.owner_mod_id == mod_id))) {
+                       ((s.click_owner_mod_id == mod_id && s.click_owner == core::current_owner()) || (!s.owned_by_mod && s.owner_mod_id == mod_id && s.owner == core::current_owner()))) {
                 borrowed_click_ids.push_back(s.native_click_id);
                 s.native_click_id = 0;
+                s.click_owner.reset();
                 s.click_owner_mod_id.clear();
                 if (!s.owned_by_mod) s.owner_mod_id.clear();
             }
@@ -878,7 +924,9 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
                 s.native_ptr = nullptr;
                 s.owner_scene = nullptr;
                 s.parent_handle = kInvalidNodeHandle;
+                s.owner.reset();
                 s.owner_mod_id.clear();
+                s.click_owner.reset();
                 s.click_owner_mod_id.clear();
                 s.is_draw_node = false;
                 ++s.generation;
@@ -888,12 +936,12 @@ size_t CocosBridge::remove_nodes_for_mod(std::string_view mod_id) {
         persistent_overlays_.erase(
             std::remove_if(persistent_overlays_.begin(), persistent_overlays_.end(),
                            [&](const PersistentOverlayEntry& e) {
-                               return e.mod_id == mod_id || dead_handles.count(e.handle) > 0;
+                               return (e.mod_id == mod_id && e.owner == core::current_owner()) || dead_handles.count(e.handle) > 0;
                            }),
             persistent_overlays_.end());
         // Reclaim all unreferenced textures belonging to the unloaded mod.
         for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
-            if (it->second.mod_id == mod_id && it->second.active_refs == 0) {
+            if (it->second.mod_id == mod_id && it->second.owner == core::current_owner() && it->second.active_refs == 0) {
                 it = tracked_textures_.erase(it);
                 ++texture_evictions_;
                 released_any_tex = true;

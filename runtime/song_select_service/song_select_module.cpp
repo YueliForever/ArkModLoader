@@ -152,9 +152,6 @@ public:
                     song_select_service_->cancel_pending_launch(LaunchInterruption::OfflineRevoked);
                 }
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (song_select_service_) song_select_service_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
             subs_.subscribe<CatalogChangedEvent>(*ctx.events, [this](const CatalogChangedEvent& ev) {
                 if (song_select_service_ && ev.song_select) {
                     song_select_service_->invalidate_song_cache(ev.song_ids);

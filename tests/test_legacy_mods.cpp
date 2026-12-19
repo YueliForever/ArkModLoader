@@ -145,7 +145,13 @@ void test_legacy_mods_can_load_independently_and_compose() {
         notes.attach_logic_note(&native_note, *flick);
         const auto parts = notes.resolve_components(&native_note, &native_scene, std::nullopt);
         ARK_CHECK(notes.resolve_live_note(parts.handle) == &native_note);
-        ARK_CHECK(notes.resolve_owned_note(parts.handle, "ark.ext_notes") == &native_note);
+        ARK_CHECK(notes.resolve_owned_note(parts.handle, "ark.ext_notes") == nullptr);
+        {
+            std::lock_guard lock(lua.vm_mutex());
+            ark::runtime::LuaScriptHost::ScopedVm selected(lua, "ark.ext_notes");
+            ARK_CHECK(selected.state());
+            ARK_CHECK(notes.resolve_owned_note(parts.handle, "ark.ext_notes") == &native_note);
+        }
         ARK_CHECK(notes.resolve_owned_note(parts.handle, "ark.special_challenge") == nullptr);
         const std::string rule = "ark.input_pipeline.register_gesture_rule({ note_handle = " +
                                  std::to_string(parts.handle) + ", timing_ms = 1250 })";
@@ -545,8 +551,13 @@ void test_legacy_import_assets_and_deletion_recovery() {
     write_bytes(stage / "unpaired.txt", {0xfe,0xff,0xdc,0});
     write_bytes(stage / "truncated.txt", {0xff,0xfe,0,0xd8});
     write_bytes(stage / "nul.txt", {0xff,0xfe,0,0});
-    ARK_CHECK(vfs.mount_file(std::string(owner), 1, "songs/custom_text/meta.txt",
-                             (stage / "be.txt").generic_string()));
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        LuaScriptHost::ScopedVm selected(lua, owner, true);
+        ARK_CHECK(selected.state());
+        ARK_CHECK(vfs.mount_file(std::string(owner), 1, "songs/custom_text/meta.txt",
+                                 (stage / "be.txt").generic_string()));
+    }
     // Valid OGG Vorbis page + identification header (BOS flag, 2ch, 44100 Hz, framing bit)
     std::vector<uint8_t> valid_ogg(58, 0);
     std::memcpy(valid_ogg.data(), "OggS", 4);
@@ -2090,7 +2101,7 @@ void test_legacy_mulimuli_aff_preprocess_and_lowering() {
               native_aff.find(",hold") == std::string::npos);
     ARK_CHECK(h.isolation.is_force_not_saved());
 
-    h.chart.unregister_mod("ark.ext_notes");
+    h.lua->remove_callbacks_for_mod("ark.ext_notes");
     ARK_CHECK(!h.chart.has_aff_preprocessors());
 }
 
@@ -2099,7 +2110,13 @@ void test_legacy_camera_mask_and_3d_sprite_quad_primitives() {
     LegacyExtNotesHarness h;
     MockNode* scene_node = h.ops_raw->alloc_node("FakeGameScene");
     const ArkNodeHandle root_h = h.ui.register_scene_root(scene_node, "GameScene");
-    const ArkNodeHandle child_sp = h.ui.create_sprite("ark.ext_notes", root_h, "img/flick_head_left.png", 10);
+    ArkNodeHandle child_sp = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(h.lua->vm_mutex());
+        LuaScriptHost::ScopedVm selected(*h.lua, "ark.ext_notes", true);
+        ARK_CHECK(selected.state());
+        child_sp = h.ui.create_sprite("ark.ext_notes", root_h, "img/flick_head_left.png", 10);
+    }
     ARK_CHECK(child_sp != kInvalidNodeHandle);
 
     run_script(*h.lua, "ark.ext_notes",
@@ -2144,7 +2161,13 @@ void test_legacy_camera_mask_and_3d_sprite_quad_primitives() {
                 {100.f,  0.0f, 0.0f, 200, 150, 50, 180, 0.80f, 0.90f},
             };
             ARK_CHECK(h.gfx.set_sprite_quad_vertices(raw_sprite.data(), init_quad));
-            const ArkNodeHandle sp_h = h.ui.wrap_mod_node("ark.ext_notes", raw_sprite.data(), scene_node, root_h);
+            ArkNodeHandle sp_h = kInvalidNodeHandle;
+            {
+                std::lock_guard lock(h.lua->vm_mutex());
+                LuaScriptHost::ScopedVm selected(*h.lua, "ark.ext_notes");
+                ARK_CHECK(selected.state());
+                sp_h = h.ui.wrap_mod_node("ark.ext_notes", raw_sprite.data(), scene_node, root_h);
+            }
             ARK_CHECK(sp_h != kInvalidNodeHandle);
             run_script(*h.lua, "ark.ext_notes",
                        "local h = " + std::to_string(sp_h) + "\n"

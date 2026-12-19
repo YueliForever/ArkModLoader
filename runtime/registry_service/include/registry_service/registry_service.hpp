@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -25,6 +27,11 @@ namespace ark::runtime {
  *    owned by the unloading mod for zero-restart hot reload.
  */
 class RegistryService : public IRegistryPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 150);
+    }
+
 public:
     static constexpr std::string_view kBuiltinNamespace = kBuiltinRegistryNamespace;
 

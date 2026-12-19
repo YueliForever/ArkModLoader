@@ -123,7 +123,12 @@ BatchCatalogResult LiveCatalogService::hot_register_songs_gl(const std::vector<L
             result.failed.emplace_back(raw_spec.song_id, norm_err);
             continue;
         }
+        if (!track_owner(raw_spec.owner_mod_id)) {
+            result.failed.emplace_back(raw_spec.song_id, "Invalid catalogue owner");
+            continue;
+        }
         LiveSongSpec safe_spec = raw_spec;
+        if (core::current_owner()) safe_spec.activation = core::current_owner();
         safe_spec.song_json = std::move(*normalized);
         validated.push_back(std::move(safe_spec));
     }
@@ -661,6 +666,10 @@ bool LiveCatalogService::hot_update_song_gl(const LiveSongUpdateSpec& patch, std
             return false;
         }
         old_rec = sit->second;
+        if (core::current_owner() && !core::same_owner(old_rec->spec.activation)) {
+            if (out_error) *out_error = "Song belongs to another activation";
+            return false;
+        }
         if (!patch.owner_mod_id.empty() && !old_rec->spec.owner_mod_id.empty() &&
             old_rec->spec.owner_mod_id != patch.owner_mod_id) {
             if (out_error) *out_error = "Refused: song '" + patch.song_id + "' is owned by another mod";
@@ -1051,6 +1060,10 @@ BatchCatalogResult LiveCatalogService::hot_unregister_songs_gl(const std::vector
             auto it = active_songs_.find(id);
             if (it == active_songs_.end() || !it->second) {
                 result.failed.emplace_back(id, "Song '" + id + "' is not hot-registered");
+                continue;
+            }
+            if (core::current_owner() && core::current_owner() != it->second->spec.activation) {
+                result.failed.emplace_back(id, "Song belongs to another activation");
                 continue;
             }
             targets.emplace_back(id, it->second);

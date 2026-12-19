@@ -61,9 +61,6 @@ public:
                     live_catalog_->on_song_select_exit(ev.scene.scene);
                 }
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (live_catalog_) live_catalog_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

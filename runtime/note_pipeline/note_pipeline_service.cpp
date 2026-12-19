@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "note_pipeline/note_pipeline_service.hpp"
 
 #include <algorithm>
@@ -651,15 +652,17 @@ NotePipelineSignatureStatus NotePipelineService::verify_host_signatures(
 bool NotePipelineService::register_aff_keyword(std::string mod_id,
                                                std::string keyword,
                                                AffKeywordHandler handler) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || keyword.empty() || !handler) return false;
     NoteTypeDefinition definition;
     definition.aff_keyword = keyword;
-    definition.parse = std::move(handler);
+    definition.parse = core::owned_callback(std::move(handler));
     std::lock_guard lock(mutex_);
     return aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), false}).second;
 }
 
 bool NotePipelineService::register_type(std::string mod_id, NoteTypeDefinition definition) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || definition.id.empty() || definition.aff_keyword.empty() || !definition.parse ||
         !definition.render || definition.judgement.early_ms < 0 || definition.judgement.late_ms < 0 ||
         definition.carrier > StockNoteKind::ArcTap) return false;
@@ -667,6 +670,9 @@ bool NotePipelineService::register_type(std::string mod_id, NoteTypeDefinition d
     for (const auto& [_, entry] : aff_handlers_) {
         if (entry.owner == mod_id && entry.definition.id == definition.id) return false;
     }
+    definition.parse = core::owned_callback(std::move(definition.parse));
+    definition.render = core::owned_callback(std::move(definition.render));
+    definition.judge = core::owned_callback(std::move(definition.judge));
     std::string keyword = definition.aff_keyword;
     return aff_handlers_.emplace(std::move(keyword), TypeEntry{std::move(mod_id), std::move(definition), true}).second;
 }
@@ -699,6 +705,7 @@ std::optional<CustomNoteMetadata> NotePipelineService::dispatch_aff_event(const 
         auto it = aff_handlers_.find(ev.keyword);
         if (it == aff_handlers_.end()) return std::nullopt;
         meta.owner_mod_id = it->second.owner;
+        meta.activation = it->second.activation;
         meta.custom_type = it->second.requires_hitbox ? it->second.definition.id : ev.keyword;
         fn = it->second.definition.parse;
         requires_hitbox = it->second.requires_hitbox;
@@ -828,7 +835,7 @@ void* NotePipelineService::resolve_owned_note(uint64_t handle, std::string_view 
     const auto it = note_handles_.find(handle);
     if (it == note_handles_.end()) return nullptr;
     const auto custom = side_table_.find(it->second);
-    if (custom == side_table_.end() || custom->second.owner_mod_id != owner_mod_id) return nullptr;
+    if (custom == side_table_.end() || custom->second.owner_mod_id != owner_mod_id || !core::same_owner(custom->second.activation)) return nullptr;
     return const_cast<void*>(it->second);
 }
 
@@ -883,7 +890,7 @@ bool NotePipelineService::set_custom_hitbox(const void* note, std::string_view o
     if (owner_mod_id.empty() || !hitbox.valid()) return false;
     std::lock_guard lock(mutex_);
     const auto custom = side_table_.find(note);
-    if (custom == side_table_.end() || custom->second.owner_mod_id != owner_mod_id) return false;
+    if (custom == side_table_.end() || custom->second.owner_mod_id != owner_mod_id || !core::same_owner(custom->second.activation)) return false;
     custom->second.hitbox = hitbox;
     return true;
 }
@@ -902,10 +909,11 @@ void NotePipelineService::forget_scene_notes(const void* scene) {
 uint64_t NotePipelineService::add_render_transform(std::string mod_id,
                                                    int32_t priority,
                                                    RenderTransformHandler handler) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !handler) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t id = next_transform_id_++;
-    transforms_.push_back(TransformEntry{id, std::move(mod_id), priority, std::move(handler)});
+    transforms_.push_back(TransformEntry{id, std::move(mod_id), priority, core::owned_callback(std::move(handler))});
     std::stable_sort(transforms_.begin(), transforms_.end(),
                      [](const TransformEntry& a, const TransformEntry& b) {
                          return a.priority < b.priority;
@@ -919,7 +927,7 @@ bool NotePipelineService::remove_render_transform(std::string_view mod_id, uint6
     {
         std::lock_guard lock(mutex_);
         for (auto it = transforms_.begin(); it != transforms_.end(); ++it) {
-            if (it->id == transform_id && it->mod_id == mod_id) {
+            if (it->id == transform_id && core::same_owner(it->activation) && it->mod_id == mod_id) {
                 removed = std::move(it->handler);
                 transforms_.erase(it);
                 return true;
@@ -944,7 +952,7 @@ void NotePipelineService::remove_render_transforms_for_mod(std::string_view mod_
     {
         std::lock_guard lock(mutex_);
         for (auto it = transforms_.begin(); it != transforms_.end();) {
-            if (it->mod_id == mod_id) {
+            if (it->activation == core::current_owner() && it->mod_id == mod_id) {
                 removed.push_back(std::move(it->handler));
                 it = transforms_.erase(it);
             } else {
@@ -959,14 +967,14 @@ void NotePipelineService::remove_types_for_mod(std::string_view mod_id) {
     {
         std::lock_guard lock(mutex_);
         for (auto it = aff_handlers_.begin(); it != aff_handlers_.end();) {
-            if (it->second.owner == mod_id) {
+            if (it->second.activation == core::current_owner() && it->second.owner == mod_id) {
                 removed.push_back(std::move(it->second.definition));
                 it = aff_handlers_.erase(it);
             } else {
                 ++it;
             }
         }
-        std::erase_if(side_table_, [mod_id](const auto& entry) { return entry.second.owner_mod_id == mod_id; });
+        std::erase_if(side_table_, [mod_id](const auto& entry) { return entry.second.activation == core::current_owner() && entry.second.owner_mod_id == mod_id; });
     }
 }
 

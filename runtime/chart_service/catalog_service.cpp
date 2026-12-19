@@ -632,6 +632,8 @@ std::optional<std::string> CatalogService::resolve_bg_path(
 }
 
 bool CatalogService::define_custom_category(CatalogCustomCategory cat, std::string* out_error) {
+    if (!track_owner(cat.owner_mod_id)) return false;
+    cat.activation = core::current_owner();
     if (cat.id.empty() || cat.owner_mod_id.empty()) {
         if (out_error) *out_error = "Custom category requires non-empty id and owner";
         return false;
@@ -657,7 +659,7 @@ bool CatalogService::define_custom_category(CatalogCustomCategory cat, std::stri
     if (existing == custom_categories_.end()) {
         custom_categories_.push_back(std::move(cat));
     } else {
-        if (existing->owner_mod_id != cat.owner_mod_id) {
+        if (!core::same_owner(existing->activation) || existing->owner_mod_id != cat.owner_mod_id) {
             if (out_error) *out_error = "Custom category id belongs to another mod";
             return false;
         }
@@ -678,7 +680,7 @@ bool CatalogService::remove_custom_category(std::string_view owner_mod_id, std::
     custom_categories_.erase(
         std::remove_if(custom_categories_.begin(), custom_categories_.end(),
                        [&](const CatalogCustomCategory& c) {
-                           return c.id == category_id && c.owner_mod_id == owner_mod_id;
+                           return core::same_owner(c.activation) && c.id == category_id && c.owner_mod_id == owner_mod_id;
                        }),
         custom_categories_.end());
     if (custom_categories_.size() == before) return false;
@@ -746,6 +748,8 @@ bool CatalogService::is_allowed_custom_song_id_locked(std::string_view song_id) 
 }
 
 bool CatalogService::register_unlock_rule(CustomUnlockRule rule, std::string* out_error) {
+    if (!track_owner(rule.owner_mod_id)) return false;
+    rule.activation = core::current_owner();
     if (rule.rating_class < -1 || rule.rating_class > 4 ||
         rule.target_rating_class < -1 || rule.target_rating_class > 4) {
         if (out_error) *out_error = "Difficulty must be -1 or 0..4";
@@ -768,7 +772,7 @@ bool CatalogService::register_unlock_rule(CustomUnlockRule rule, std::string* ou
 
     for (auto& existing : unlock_rules_) {
         if (existing.rule.id == rule.id) {
-            if (existing.rule.owner_mod_id != rule.owner_mod_id) {
+            if (!core::same_owner(existing.rule.activation) || existing.rule.owner_mod_id != rule.owner_mod_id) {
                 if (out_error) *out_error = "Unlock rule ID belongs to another Mod";
                 return false;
             }
@@ -798,13 +802,13 @@ void CatalogService::unregister_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
     unlock_rules_.erase(
         std::remove_if(unlock_rules_.begin(), unlock_rules_.end(),
-                       [&](const CustomUnlockState& st) { return st.rule.owner_mod_id == mod_id; }),
+                       [&](const CustomUnlockState& st) { return st.rule.activation == core::current_owner() && st.rule.owner_mod_id == mod_id; }),
         unlock_rules_.end());
     std::set<std::string> removed_cats;
     custom_categories_.erase(
         std::remove_if(custom_categories_.begin(), custom_categories_.end(),
                        [&](const CatalogCustomCategory& c) {
-                           if (c.owner_mod_id == mod_id) {
+                           if (c.activation == core::current_owner() && c.owner_mod_id == mod_id) {
                                removed_cats.insert(c.id);
                                return true;
                            }
@@ -824,14 +828,14 @@ bool CatalogService::remove_unlock_rule(std::string_view owner, std::string_view
     if (owner.empty()) return false;
     std::lock_guard lock(mutex_);
     return std::erase_if(unlock_rules_, [&](const CustomUnlockState& st) {
-        return st.rule.owner_mod_id == owner && st.rule.id == rule_id;
+        return core::same_owner(st.rule.activation) && st.rule.owner_mod_id == owner && st.rule.id == rule_id;
     }) != 0;
 }
 
 bool CatalogService::set_rule_unlocked(std::string_view rule_id, bool unlocked, std::string_view owner) {
     std::lock_guard lock(mutex_);
     for (auto& st : unlock_rules_) {
-        if (st.rule.id == rule_id && (owner.empty() || owner == st.rule.owner_mod_id)) {
+        if ((!core::current_owner() || core::same_owner(st.rule.activation)) && st.rule.id == rule_id && (owner.empty() || owner == st.rule.owner_mod_id)) {
             st.unlocked = unlocked;
             persist_unlock(storage_, st);
             return true;

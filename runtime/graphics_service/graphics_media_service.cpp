@@ -733,6 +733,7 @@ uint64_t GraphicsMediaService::register_render_pass(std::string_view mod_id,
                                                     int32_t priority,
                                                     ArkRenderPassFn fn,
                                                     void* user_data) {
+    if (!track_owner(mod_id)) return 0;
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_pass_handle_++;
@@ -747,7 +748,7 @@ bool GraphicsMediaService::unregister_render_pass(std::string_view mod_id, uint6
     std::lock_guard lock(mutex_);
     const size_t before = render_passes_.size();
     std::erase_if(render_passes_, [&](const RenderPassEntry& e) {
-        return e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
+        return core::same_owner(e.activation) && e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
     });
     return render_passes_.size() != before;
 }
@@ -756,7 +757,7 @@ size_t GraphicsMediaService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
     std::lock_guard lock(mutex_);
     const size_t before = render_passes_.size();
-    std::erase_if(render_passes_, [&](const RenderPassEntry& e) { return e.owner_mod_id == mod_id; });
+    std::erase_if(render_passes_, [&](const RenderPassEntry& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; });
     return before - render_passes_.size();
 }
 
@@ -769,6 +770,8 @@ void GraphicsMediaService::dispatch_render_passes(ArkRenderPassStage stage, floa
         }
     }
     for (const auto& e : snap) {
+        if (e.activation && !e.activation->active()) continue;
+        core::OwnerScope scope(e.activation);
         if (e.fn) e.fn(stage, dt, e.user_data);
     }
 }

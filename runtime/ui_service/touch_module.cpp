@@ -28,9 +28,6 @@ public:
             subs_.subscribe<SceneExitEvent>(*ctx.events, [this](const SceneExitEvent& ev) {
                 if (touch_router_ && ev.scene.scene) touch_router_->cleanup_scene(ev.scene.scene);
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (touch_router_) touch_router_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

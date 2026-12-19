@@ -125,11 +125,9 @@ int lua_custom_scene_root_read(lua_State* L) {
     return 1;
 }
 
-bool same_registry(lua_State* L, lua_State* main) {
-    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_MAINTHREAD);
-    const bool same = lua_tothread(L, -1) == main;
-    lua_pop(L, 1);
-    return same;
+bool can_edit(const ActiveCustomScene* scene) {
+    return scene && scene->alive && scene->vm && scene->vm->owner->active() &&
+           (core::same_owner(scene->vm->owner) || (scene->opener && core::same_owner(scene->opener->owner)));
 }
 
 int lua_custom_scene_object_read(lua_State* L) {
@@ -142,12 +140,10 @@ int lua_custom_scene_object_read(lua_State* L) {
     const bool alive = inst && inst->alive && (!scenes_ports(host).ui_bridge || scenes_ports(host).ui_bridge->is_valid(bound_root));
     if (key == "valid") return push_b(L, alive);
     if (!alive || !obj_name || inst->objects_state_ref == LUA_NOREF) { lua_pushnil(L); return 1; }
-    bool local = false;
-    core::json::JsonVal copied;
-    {
-        LuaScriptHost::ScopedVm selected(*host, inst->owner_mod_id);
-        local = same_registry(L, selected.state());
-        if (!local) {
+    if (inst->vm != host->vm_token()) {
+        core::json::JsonVal copied;
+        {
+            LuaScriptHost::ScopedVm selected(*host, inst->vm);
             auto read = [&](lua_State* owner) {
                 lua_rawgeti(owner, LUA_REGISTRYINDEX, inst->objects_state_ref);
                 lua_getfield(owner, -1, obj_name);
@@ -161,8 +157,6 @@ int lua_custom_scene_object_read(lua_State* L) {
             };
             (void)lua_bind::protected_invoke(selected.state(), read);
         }
-    }
-    if (!local) {
         if (!lua_checkstack(L, lua_bind::kJsonDecodeStackSlots)) { lua_pushnil(L); return 1; }
         lua_bind::push_json(L, copied, true);
         return 1;
@@ -190,15 +184,15 @@ int lua_custom_scene_object_write(lua_State* L) {
                           key, static_cast<lua_Integer>(bound_root));
     }
     if (inst->objects_state_ref == LUA_NOREF) return luaL_error(L, "custom scene object '%s' state is unavailable", obj_name);
-    bool local = false;
-    bool written = false;
-    {
-        LuaScriptHost::ScopedVm selected(*host, inst->owner_mod_id);
-        local = same_registry(L, selected.state());
-        if (!local) {
+    if (!can_edit(inst)) return luaL_error(L, "scene property requires the owner or opener");
+    if (inst->vm != host->vm_token()) {
+        bool written = false;
+        {
+            // Encode on the caller's stack before selecting the owner's VM.
             std::string serialized;
             core::json::JsonVal copied;
             if (lua_bind::encode_json(L, 3, serialized) && core::json::MiniJsonParser(serialized).parse(copied)) {
+                LuaScriptHost::ScopedVm selected(*host, inst->vm);
                 auto write = [&](lua_State* owner) {
                     luaL_checkstack(owner, lua_bind::kJsonDecodeStackSlots, "scene property nesting");
                     lua_rawgeti(owner, LUA_REGISTRYINDEX, inst->objects_state_ref);
@@ -212,8 +206,6 @@ int lua_custom_scene_object_write(lua_State* L) {
                 (void)lua_bind::protected_invoke(selected.state(), write);
             }
         }
-    }
-    if (!local) {
         if (written) return 0;
         return luaL_error(L, "scene property '%s' could not be transferred to its owner", key);
     }
@@ -268,10 +260,10 @@ void push_custom_scene_proxy_table_impl(LuaScriptHost* host, lua_State* L,
 
 bool close_custom_scene_internal_impl(LuaScriptHost* host, ArkNodeHandle root) {
     if (!host) return false;
-    const auto* existing = host->scenes().find_active_custom(root);
+    const auto* existing = host->scenes().begin_close(root);
     if (!existing) return false;
     const std::string owner = existing->owner_mod_id;
-    LuaScriptHost::ScopedVm selected(*host, owner);
+    LuaScriptHost::ScopedVm selected(*host, existing->vm);
     const std::string type_id = existing->type_id;
     const bool was_pushed = existing->was_pushed;
     const int state_ref = existing->objects_state_ref;
@@ -280,15 +272,17 @@ bool close_custom_scene_internal_impl(LuaScriptHost* host, ArkNodeHandle root) {
     const int on_exit_ref = spec ? spec->on_exit_ref : LUA_NOREF;
 
     lua_State* L_ = selected.state();
-    LuaScriptHost::ScopedModExecution exec(host, owner, "lua.custom_scene.on_exit");
     if (L_ && was_alive && on_exit_ref != LUA_NOREF) {
-        lua_rawgeti(L_, LUA_REGISTRYINDEX, on_exit_ref);
-        push_custom_scene_proxy_table_impl(host, L_, type_id, root);
+        LuaScriptHost::ScopedModExecution exec(host, owner, "lua.custom_scene.on_exit");
+        std::string error;
         host->reset_watchdog();
-        if (lua_pcall(L_, 1, 0, 0) != LUA_OK) {
-            const char* err = lua_tostring(L_, -1);
-            host->log(ARK_LOG_ERROR, "custom scene on_exit error (" + type_id + "): " + (err ? err : "error"));
-            lua_pop(L_, 1);
+        if (!lua_bind::protected_invoke(L_, [&](lua_State* state) {
+                lua_rawgeti(state, LUA_REGISTRYINDEX, on_exit_ref);
+                push_custom_scene_proxy_table_impl(host, state, type_id, root);
+                lua_call(state, 1, 0);
+            }, &error)) {
+            exec.mark_error();
+            host->log(ARK_LOG_ERROR, "custom scene on_exit error (" + type_id + "): " + error);
         }
     }
     (void)host->scenes().take_active_custom(root);
@@ -373,6 +367,8 @@ int lua_scenes_register_type(lua_State* L) {
     LuaScriptHost::CustomSceneTypeSpec spec;
     spec.id = *qualified;
     spec.owner_mod_id = mod_id;
+    spec.vm = host->vm_token();
+    if (!host->track_custom_scene(mod_id)) return fail_nil(L, "retired scene owner");
     spec.description = lua_bind::string_field(L, 2, "description");
 
     lua_getfield(L, 2, "objects");
@@ -420,7 +416,11 @@ int lua_scenes_register_type(lua_State* L) {
             return fail_nil(L, reg_err);
         }
     }
-    (void)host->scenes().register_custom_type(std::move(spec));
+    if (!host->scenes().register_custom_type(std::move(spec))) {
+        if (auto* reg = scenes_ports(host).registry) reg->unregister_descriptor("scene", *qualified, mod_id);
+        host->release_custom_scene_type_refs(spec);
+        return fail_nil(L, "could not register scene type");
+    }
     return push_sv(L, *qualified);
 }
 
@@ -431,7 +431,7 @@ int lua_scenes_unregister_type(lua_State* L) {
     if (!host || mod_id.empty()) return push_b(L, false);
     const std::string id = qualify_scene_type_id(mod_id, raw_id);
     const auto* spec = host->scenes().find_custom_type(id);
-    if (!spec || spec->owner_mod_id != mod_id) return push_b(L, false);
+    if (!spec || !spec->vm || !core::same_owner(spec->vm->owner)) return push_b(L, false);
     for (const auto root : host->scenes().active_custom_roots_for_type(id)) host->close_custom_scene(root);
     (void)host->scenes().unregister_custom_type(host->vm_state(), id, mod_id);
     if (auto* reg = scenes_ports(host).registry) reg->unregister_descriptor("scene", id, mod_id);
@@ -473,13 +473,17 @@ int lua_scenes_open(lua_State* L) {
 
     const std::string type_id = spec->id;
     const std::string owner_mod_id = spec->owner_mod_id;
+    const auto owner_vm = spec->vm;
+    const auto opener = host->vm_token();
+    if (!opener || !host->track_custom_scene(caller_mod_id(L))) return fail_nil(L, "retired scene opener");
+    if (!owner_vm || !owner_vm->owner->active()) return fail_nil(L, "retired scene owner");
     const auto object_names = spec->object_names;
     const int defaults_ref = spec->objects_defaults_ref;
     const int on_create_ref = spec->on_create_ref;
     const int on_enter_ref = spec->on_enter_ref;
 
     core::json::JsonVal params;
-    if (owner_mod_id != caller_mod_id(L) && has_params) {
+    if (owner_vm != host->vm_token() && has_params) {
         std::string serialized;
         if (!lua_bind::encode_json(L, 2, serialized) || !core::json::MiniJsonParser(serialized).parse(params)) {
             return fail_nil(L, "cross-mod custom scene parameters must be serializable");
@@ -488,7 +492,9 @@ int lua_scenes_open(lua_State* L) {
 
     if (!push_mode) {
         if (const auto top = host->scenes().top_primary_scene(); top && host->scenes().is_active_custom(top->second)) {
-            host->close_custom_scene(top->second);
+            if (!can_edit(host->scenes().find_active_custom(top->second)) || !host->close_custom_scene(top->second)) {
+                return fail_nil(L, "cannot replace another activation's scene");
+            }
         }
     }
 
@@ -503,6 +509,7 @@ int lua_scenes_open(lua_State* L) {
     }
     if (root == kInvalidNodeHandle) return fail_nil(L, "failed to create custom scene instance");
 
+    bool registered = false;
     auto initialize = [&](lua_State* L, const core::json::JsonVal* serialized_params) {
         lua_newtable(L);
         const int state_tbl = lua_gettop(L);
@@ -530,8 +537,12 @@ int lua_scenes_open(lua_State* L) {
         }
         const int objects_state_ref = luaL_ref(L, LUA_REGISTRYINDEX);
 
-        host->scenes().register_active_custom(LuaScriptHost::ActiveCustomScene{
-            root, type_id, owner_mod_id, push_mode, true, objects_state_ref});
+        if (!host->scenes().register_active_custom(LuaScriptHost::ActiveCustomScene{
+                root, type_id, owner_mod_id, push_mode, true, owner_vm, objects_state_ref, opener})) {
+            luaL_unref(L, LUA_REGISTRYINDEX, objects_state_ref);
+            return;
+        }
+        registered = true;
         host->scenes().push_primary_scene(type_id, root);
 
         auto invoke_lifecycle = [&](int fn_ref, const char* stage) {
@@ -550,17 +561,27 @@ int lua_scenes_open(lua_State* L) {
             }
         };
         invoke_lifecycle(on_create_ref, "on_create");
-        host->dispatch_scene_init(type_id, root);
+        if (host->scenes().is_active_custom(root)) host->dispatch_scene_init(type_id, root);
         invoke_lifecycle(on_enter_ref, "on_enter");
-        host->dispatch_scene_enter(type_id, root);
+        if (host->scenes().is_active_custom(root)) host->dispatch_scene_enter(type_id, root);
 
     };
-    if (owner_mod_id == caller_mod_id(L)) {
-        initialize(L, nullptr);
+    bool initialized = false;
+    if (owner_vm == opener) {
+        if (lua_checkstack(L, 3)) {
+            lua_pushcfunction(L, [](lua_State* state) {
+                auto* initialize_scene = static_cast<decltype(initialize)*>(lua_touserdata(state, 1));
+                (*initialize_scene)(state, nullptr);
+                return 0;
+            });
+            lua_pushlightuserdata(L, &initialize);
+            if (has_params) lua_pushvalue(L, 2);
+            initialized = lua_pcall(L, has_params ? 2 : 1, 0, 0) == LUA_OK;
+            if (!initialized) lua_pop(L, 1);
+        }
     } else {
-        bool initialized = false;
-        {
-            LuaScriptHost::ScopedVm selected(*host, owner_mod_id);
+        LuaScriptHost::ScopedVm selected(*host, owner_vm);
+        if (selected.state()) {
             LuaScriptHost::ScopedModExecution exec(host, owner_mod_id, "lua.custom_scene.open");
             auto open = [&](lua_State* owner) {
                 luaL_checkstack(owner, lua_bind::kJsonDecodeStackSlots, "scene parameters nesting");
@@ -569,11 +590,14 @@ int lua_scenes_open(lua_State* L) {
             initialized = lua_bind::protected_invoke(selected.state(), open);
             if (!initialized) exec.mark_error();
         }
-        if (!initialized) {
-            if (host->scenes().is_active_custom(root)) (void)host->close_custom_scene(root);
-            else if (auto* scenes = scenes_ports(host).scene_lifecycle) (void)scenes->dismiss_custom_scene(root, push_mode);
-            return fail_nil(L, "could not initialize scene in its owner's Lua VM");
+    }
+    if (!registered || !initialized) {
+        if (registered) (void)host->close_custom_scene(root);
+        else if (auto* scenes = scenes_ports(host).scene_lifecycle) (void)scenes->dismiss_custom_scene(root, push_mode);
+        else if (auto* ui = scenes_ports(host).ui_bridge) {
+            if (auto* ptr = ui->owner_scene_of(root)) ui->cleanup_scene(ptr, true);
         }
+        return fail_nil(L, "could not initialize scene in its owner's Lua VM");
     }
     host->push_custom_scene_proxy(L, type_id, root);
     return 1;
@@ -594,7 +618,7 @@ int lua_scenes_close(lua_State* L) {
     } else {
         target_root = host->scenes().latest_active_custom_root().value_or(kInvalidNodeHandle);
     }
-    return push_b(L, target_root != kInvalidNodeHandle && host->close_custom_scene(target_root));
+    return push_b(L, can_edit(host->scenes().find_active_custom(target_root)) && host->close_custom_scene(target_root));
 }
 
 int lua_scenes_purge_caches(lua_State* L) {
@@ -619,7 +643,9 @@ int lua_scenes_return_to_start(lua_State* L) {
         return push_b(L, false);
     }
     while (const auto active_root = host->scenes().latest_active_custom_root()) {
-        if (!host->close_custom_scene(*active_root)) break;
+        if (!can_edit(host->scenes().find_active_custom(*active_root)) || !host->close_custom_scene(*active_root)) {
+            return push_b(L, false);
+        }
     }
     const bool purge = lua_isnoneornil(L, 1) ? true : (lua_toboolean(L, 1) != 0);
     if (purge) {

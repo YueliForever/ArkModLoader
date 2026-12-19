@@ -444,6 +444,15 @@ size_t VirtualFileSystem::clear_rewrite_scope_for_mod(std::string_view mod_id, s
     return clear_rewrite_scope(owner);
 }
 
+bool VirtualFileSystem::register_layer(std::string_view name) {
+    const auto& owner = current_owner();
+    if (!owner) return true;
+    if (!owner_matches_scope(name, owner->mod_id)) return false;
+    return ownership_.track(owner->mod_id, [this](std::string_view id) {
+        unmount_mod(id);
+    }, 10, ResourceThread::Any);
+}
+
 bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
                                    std::string_view virtual_path, std::string host_file_path) {
     if (mod_id.empty() || host_file_path.empty()) return false;
@@ -462,7 +471,8 @@ bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
     {
         std::unique_lock lock(table_mutex_);
         const std::string key = *norm;
-        owner_mounts_[mod_id].push_back(OwnerKey{false, key});
+        if (!register_layer(mod_id)) return false;
+        owner_mounts_[mod_id].push_back(OwnerKey{false, key, current_owner()});
         insert_sorted(exact_files_[key], MountEntry{
             std::move(mod_id),
             priority,
@@ -472,7 +482,7 @@ bool VirtualFileSystem::mount_file(std::string mod_id, int32_t priority,
             false,
             false,
             std::move(*norm),
-            std::move(target_path),
+            std::move(target_path), current_owner(),
         });
         ++total_mounts_;
         mount_generation_.fetch_add(1, std::memory_order_release);
@@ -505,7 +515,8 @@ bool VirtualFileSystem::mount_directory(std::string mod_id, int32_t priority,
     {
         std::unique_lock lock(table_mutex_);
         const std::string key = norm_prefix;
-        owner_mounts_[mod_id].push_back(OwnerKey{true, key});
+        if (!register_layer(mod_id)) return false;
+        owner_mounts_[mod_id].push_back(OwnerKey{true, key, current_owner()});
         insert_sorted(dir_mounts_[key], MountEntry{
             std::move(mod_id),
             priority,
@@ -515,7 +526,7 @@ bool VirtualFileSystem::mount_directory(std::string mod_id, int32_t priority,
             dir_exists_on_disk,
             opts.dynamic_host_dir,
             std::move(norm_prefix),
-            std::move(trimmed_host),
+            std::move(trimmed_host), current_owner(),
         });
         ++total_mounts_;
         if (opts.dynamic_host_dir) ++dynamic_dir_mount_count_;
@@ -541,7 +552,7 @@ bool VirtualFileSystem::unmount_directory(std::string_view mod_id, std::string_v
         auto& bucket = bit->second;
         size_t removed = 0;
         auto new_end = std::remove_if(bucket.begin(), bucket.end(), [&](const MountEntry& e) {
-            if (e.mod_id == mod_id) {
+            if (e.mod_id == mod_id && e.owner == current_owner()) {
                 ++removed;
                 if (e.dynamic_host_dir && dynamic_dir_mount_count_ > 0) --dynamic_dir_mount_count_;
                 return true;
@@ -557,7 +568,7 @@ bool VirtualFileSystem::unmount_directory(std::string_view mod_id, std::string_v
             auto& keys = oit->second;
             keys.erase(
                 std::remove_if(keys.begin(), keys.end(),
-                               [&](const OwnerKey& k) { return k.is_directory && k.key == norm_prefix; }),
+                               [&](const OwnerKey& k) { return k.is_directory && k.key == norm_prefix && k.owner == current_owner(); }),
                 keys.end());
             if (keys.empty()) owner_mounts_.erase(oit);
         }
@@ -621,7 +632,12 @@ uint64_t VirtualFileSystem::add_rewrite_rule(VfsRewriteRuleSpec spec, std::strin
     uint64_t rule_id = 0;
     {
         std::unique_lock lock(table_mutex_);
+        if (!register_layer(spec.mod_id)) {
+            if (out_error) *out_error = "Invalid VFS activation";
+            return 0;
+        }
         RewriteRuleEntry entry;
+        entry.owner = current_owner();
         entry.id = next_rule_id_++;
         entry.mod_id = std::move(spec.mod_id);
         entry.priority = spec.priority;
@@ -665,7 +681,7 @@ bool VirtualFileSystem::remove_rewrite_rule(std::string_view mod_id, uint64_t ru
         std::unique_lock lock(table_mutex_);
         auto it = std::find_if(rewrite_rules_.begin(), rewrite_rules_.end(),
                                [&](const RewriteRuleEntry& r) {
-                                   return r.id == rule_id && owner_matches_scope(r.mod_id, mod_id);
+                                   return r.owner == current_owner() && r.id == rule_id && owner_matches_scope(r.mod_id, mod_id);
                                });
         if (it == rewrite_rules_.end()) return false;
         if (!it->scene_filters.empty() && scene_filtered_rule_count_ > 0) {
@@ -685,7 +701,7 @@ size_t VirtualFileSystem::clear_rewrite_scope(std::string_view owner_or_mod_id) 
     {
         std::unique_lock lock(table_mutex_);
         auto new_end = std::remove_if(rewrite_rules_.begin(), rewrite_rules_.end(), [&](const RewriteRuleEntry& r) {
-            if (owner_matches_scope(r.mod_id, owner_or_mod_id)) {
+            if (r.owner == current_owner() && owner_matches_scope(r.mod_id, owner_or_mod_id)) {
                 ++removed;
                 if (!r.scene_filters.empty() && scene_filtered_rule_count_ > 0) --scene_filtered_rule_count_;
                 return true;
@@ -860,7 +876,7 @@ void VirtualFileSystem::unmount_mod(std::string_view mod_id) {
                 auto& bucket = bit->second;
                 size_t removed = 0;
                 auto new_end = std::remove_if(bucket.begin(), bucket.end(), [&](const MountEntry& e) {
-                    if (e.mod_id == owner_key) {
+                    if (e.mod_id == owner_key && e.owner == current_owner()) {
                         ++removed;
                         if (is_dir && e.dynamic_host_dir && dynamic_dir_mount_count_ > 0) --dynamic_dir_mount_count_;
                         return true;
@@ -875,13 +891,15 @@ void VirtualFileSystem::unmount_mod(std::string_view mod_id) {
                 if (bucket.empty()) table.erase(bit);
             };
             for (const auto& ok : oit->second) {
+                if (ok.owner != current_owner()) continue;
                 if (ok.is_directory) {
                     erase_from(dir_mounts_, ok.key, true);
                 } else {
                     erase_from(exact_files_, ok.key, false);
                 }
             }
-            owner_mounts_.erase(oit);
+            std::erase_if(oit->second, [](const OwnerKey& key) { return key.owner == current_owner(); });
+            if (oit->second.empty()) owner_mounts_.erase(oit);
         };
 
         const std::string base(mod_id);
@@ -899,7 +917,7 @@ void VirtualFileSystem::unmount_mod(std::string_view mod_id) {
 
         size_t removed_rules = 0;
         auto new_end = std::remove_if(rewrite_rules_.begin(), rewrite_rules_.end(), [&](const RewriteRuleEntry& r) {
-            if (owner_matches_scope(r.mod_id, mod_id)) {
+            if (r.owner == current_owner() && owner_matches_scope(r.mod_id, mod_id)) {
                 ++removed_rules;
                 if (!r.scene_filters.empty() && scene_filtered_rule_count_ > 0) --scene_filtered_rule_count_;
                 return true;
@@ -1072,13 +1090,14 @@ std::optional<VfsResolution> VirtualFileSystem::resolve_normalized(const std::st
     for (const auto& rule : rewrite_candidates) {
         if (best_entry && rule.priority <= best_entry->priority) break;
         if (!rule.is_virtual_alias && storage_ && !storage_->file_exists(rule.target)) continue;
-        result = VfsResolution{rule.target, rule.mod_id, rule.priority, rule.is_virtual_alias};
+        result = VfsResolution{rule.target, rule.mod_id, rule.priority, rule.is_virtual_alias,
+                               rule.owner ? rule.owner->instance_id : 0};
         break;
     }
 
     if (!result && best_entry) {
         result = VfsResolution{std::move(best_host_path), best_entry->mod_id, best_entry->priority,
-                               best_entry->is_virtual_alias};
+                               best_entry->is_virtual_alias, best_entry->owner ? best_entry->owner->instance_id : 0};
     }
 
     // Never cache positive or negative resolutions when a matching dynamic_host_dir mount
@@ -1262,6 +1281,7 @@ VfsAssetDescription VirtualFileSystem::describe_asset(std::string_view raw_game_
         desc.exists = true;
         desc.is_override = true;
         desc.source = VfsAssetSource::RewriteRule;
+        desc.instance_id = winning_rule->owner ? winning_rule->owner->instance_id : 0;
         desc.owner_mod_id = winning_rule->mod_id;
         desc.scope = extract_scope(winning_rule->mod_id);
         desc.priority = winning_rule->priority;
@@ -1279,6 +1299,7 @@ VfsAssetDescription VirtualFileSystem::describe_asset(std::string_view raw_game_
         desc.exists = true;
         desc.is_override = true;
         desc.source = best_entry->is_directory ? VfsAssetSource::DirectoryMount : VfsAssetSource::ExactFile;
+        desc.instance_id = best_entry->owner ? best_entry->owner->instance_id : 0;
         desc.owner_mod_id = best_entry->mod_id;
         desc.scope = extract_scope(best_entry->mod_id);
         desc.priority = best_entry->priority;

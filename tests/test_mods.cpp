@@ -232,6 +232,8 @@ void test_lua54_script_host_end_to_end_and_security() {
     )", &err));
 
     // 2. Verify end-to-end ark.* Mod SDK bindings (VFS, Charts, Practice, Anomaly)
+    lua.set_mod_capabilities("demo_lua_mod", ARK_CAP_TIMELINE_CONTROL | ARK_CAP_CUSTOM_CHART |
+                                              ARK_CAP_VFS_OVERLAY | ARK_CAP_ANOMALY_VISUAL);
     ARK_CHECK(lua.execute_script("demo_lua_mod", 50, R"(
         assert(ark.vfs.mount_file("img/note.png", "/mods/demo/note.png"))
         assert(ark.charts.register("lua_song_1", '{"id":"lua_song_1"}', "lua_pack", '{"id":"lua_pack"}', "/mods/demo/s1"))
@@ -252,7 +254,12 @@ void test_lua54_script_host_end_to_end_and_security() {
     ARK_CHECK(charts.chart_count() == 1);
     ARK_CHECK(timing.clock_rate() == 0.75f && isolator.is_session_modified());
     ARK_CHECK(timing.note_hide_before_ms() == 2000);
-    timing.unregister_mod("demo_lua_mod");
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "demo_lua_mod");
+        ARK_CHECK(selected.state());
+        timing.unregister_mod("demo_lua_mod");
+    }
     ARK_CHECK(timing.note_hide_before_ms() == INT32_MIN && timing.clock_rate() == 1.0f);
     ARK_CHECK(lua.dispatch_anomaly_event("SpecialSceneGrievousLadyTrigger", 162, 0.0f) == false);
     ARK_CHECK(lua.dispatch_anomaly_event("SpecialSceneGrievousLadyTrigger", 161, 0.016f) == true);
@@ -680,11 +687,22 @@ void test_lua54_notes_aff_and_render_transform_pipeline() {
     enlarged.max_x = 100;
     ARK_CHECK(!notes.set_custom_hitbox(&typed_note, "demo.custom_notes", enlarged));
     ARK_CHECK(!notes.matches_custom_input(&typed_note, NoteHitboxPlane::GroundXZ, 75, 0, 990));
-    ARK_CHECK(notes.set_custom_hitbox(&typed_note, "demo.typed_notes", enlarged));
+    ARK_CHECK(!notes.set_custom_hitbox(&typed_note, "demo.typed_notes", enlarged));
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "demo.typed_notes");
+        ARK_CHECK(selected.state());
+        ARK_CHECK(notes.set_custom_hitbox(&typed_note, "demo.typed_notes", enlarged));
+    }
     ARK_CHECK(notes.matches_custom_input(&typed_note, NoteHitboxPlane::GroundXZ, 75, 0, 990));
     auto components = notes.resolve_components(&typed_note, &fake_logic_note, std::nullopt);
     ARK_CHECK(components.hitbox && components.hitbox->max_x == 100 && components.custom_type == "wide_tap");
-    notes.remove_types_for_mod("demo.typed_notes");
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "demo.typed_notes");
+        ARK_CHECK(selected.state());
+        notes.remove_types_for_mod("demo.typed_notes");
+    }
     ARK_CHECK(!notes.find_logic_note(&typed_note) && !notes.has_aff_keyword("widetap"));
     ARK_CHECK(lua.execute_script("demo.typed_notes", 50, kRegisterTypedNote, &err));
 }
@@ -840,12 +858,28 @@ void test_hot_reload_manager_and_per_mod_rollback() {
     ARK_CHECK(!mgr.set_mod_enabled("ark.mod_manager", false));
     ARK_CHECK(!mgr.delete_mod("ark.mod_manager", &err));
 
+    const auto old_vm = mgr.activation_owner("good.skin_mod", core::Backend::Lua);
+    const auto package = mgr.activation_owner("good.skin_mod", core::Backend::Package);
+    ARK_CHECK(old_vm && package && old_vm->instance_id == package->instance_id);
+    ARK_CHECK(vfs.resolve("img/tap.png")->instance_id == package->instance_id);
+    ARK_CHECK(!mgr.activation_owner("bad.crash_mod", core::Backend::Lua));
     // 3. Zero-restart hot-disable/enable user mod without killing live Lua VM!
     ARK_CHECK(mgr.set_mod_enabled("good.skin_mod", false));
     ARK_CHECK(!vfs.resolve("img/tap.png").has_value());
     ARK_CHECK(mgr.set_mod_enabled("good.skin_mod", true));
     ARK_CHECK(vfs.resolve("img/tap.png").has_value());
 
+    const auto new_vm = mgr.activation_owner("good.skin_mod", core::Backend::Lua);
+    ARK_CHECK(new_vm && new_vm->active() && new_vm->version == old_vm->version);
+    ARK_CHECK(new_vm->instance_id != old_vm->instance_id && new_vm->generation != old_vm->generation);
+    ARK_CHECK(!package->active() && !old_vm->active() && old_vm->resource_count() == 0);
+    {
+        core::OwnerScope stale(package);
+        vfs.unmount_mod("good.skin_mod");
+        ARK_CHECK(!vfs.mount_file("good.skin_mod", 90, "img/tap.png", "old.png"));
+    }
+    const auto replacement_asset = vfs.resolve("img/tap.png");
+    ARK_CHECK(replacement_asset && replacement_asset->instance_id == new_vm->instance_id);
     // 4. Import pending mod from import/ staging dir -> immediately mounted in VFS!
     ARK_CHECK(mgr.import_pending_mods(&err) == 1);
     ARK_CHECK(vfs.resolve("img/imported.png").has_value());
@@ -1450,14 +1484,26 @@ void test_registry_and_hook_arbitration_lua() {
 
     // Unload mod.beta -> releases its claim, runs on_release("mod_unloaded"), invokes SongSelect default fallback
     // (restoring native UI visibility!), AND unblocks "blocked_song"!
-    ARK_CHECK(hook_arb.unregister_mod("mod.beta") >= 4);
+    ARK_CHECK(hook_arb.unregister_mod("mod.beta") == 0);
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        LuaScriptHost::ScopedVm selected(lua, "mod.beta");
+        ARK_CHECK(selected.state());
+        ARK_CHECK(hook_arb.unregister_mod("mod.beta") >= 4);
+    }
     ARK_CHECK(song_select.is_native_ui_visible());
     ARK_CHECK(!hook_arb.has_active_claim("ark:song_select.presentation"));
     ARK_CHECK(song_select.launch_song("blocked_song", 2, 0, &launch_err));
     ARK_CHECK(g_m20_launch_calls == 2);
 
     // Unload mod.alpha -> cleans up all registry descriptors owned by mod.alpha while preserving built-ins!
-    ARK_CHECK(registry.unregister_mod("mod.alpha") == 2);
+    ARK_CHECK(registry.unregister_mod("mod.alpha") == 0);
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        LuaScriptHost::ScopedVm selected(lua, "mod.alpha");
+        ARK_CHECK(selected.state());
+        ARK_CHECK(registry.unregister_mod("mod.alpha") == 2);
+    }
     ARK_CHECK(!registry.has("scene", "mod.alpha:MovieWall"));
     ARK_CHECK(!registry.has("note_type", "mod.alpha:side_tap"));
     ARK_CHECK(registry.has("scene", "ark:GameScene"));
@@ -2189,6 +2235,13 @@ void test_mod_manager_reports_unwritable_settings() {
     ARK_CHECK(manager.set_mod_enabled("demo.toggle", false));
     ARK_CHECK(manager.grant_mod_permissions("demo.consent"));
     ARK_CHECK(find_mod("demo.consent").loaded);
+    const auto consent = manager.activation_owner("demo.consent", core::Backend::Lua);
+    ARK_CHECK(consent && consent->permits(ARK_CAP_COMMUNITY_SERVER));
+    ARK_CHECK(manager.revoke_mod_permissions("demo.consent", false));
+    ARK_CHECK(!consent->active() && !find_mod("demo.consent").loaded);
+    ARK_CHECK(manager.grant_mod_permissions("demo.consent"));
+    const auto renewed = manager.activation_owner("demo.consent", core::Backend::Lua);
+    ARK_CHECK(renewed && renewed != consent && renewed->permits(ARK_CAP_COMMUNITY_SERVER));
 
     block_writes();
     ARK_CHECK(lua.execute_script("ark.mod_manager", -1000, R"LUA(
@@ -2198,6 +2251,7 @@ void test_mod_manager_reports_unwritable_settings() {
     ARK_CHECK(manager.granted_mod_permissions("demo.consent") == ARK_CAP_NONE);
     ARK_CHECK(find_mod("demo.consent").awaiting_consent && !find_mod("demo.consent").loaded);
     ARK_CHECK(find_mod("demo.consent").last_error.find("not saved") != std::string::npos);
+    ARK_CHECK(!renewed->active() && !renewed->permits(ARK_CAP_COMMUNITY_SERVER));
     allow_writes();
 
     config.script_engine = nullptr;

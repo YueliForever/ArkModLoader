@@ -1,0 +1,138 @@
+#include "ark/core/activation.hpp"
+
+#include <algorithm>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace ark::core {
+namespace {
+thread_local OwnerToken executing;
+thread_local NativeLuaScope* native_call = nullptr;
+
+uint64_t unique_id() {
+    static std::atomic<uint64_t> next{1};
+    auto value = next.load(std::memory_order_relaxed);
+    for (;;) {
+        if (value == std::numeric_limits<uint64_t>::max()) throw std::overflow_error("Activation ID exhausted");
+        if (next.compare_exchange_weak(value, value + 1, std::memory_order_relaxed)) return value;
+    }
+}
+} // namespace
+
+const OwnerToken& current_owner() noexcept { return executing; }
+
+NativeLuaScope::NativeLuaScope(OwnerToken executor) noexcept
+    : previous_(std::exchange(native_call, this)), executor_(std::move(executor)) {}
+
+NativeLuaScope::~NativeLuaScope() { native_call = previous_; }
+
+const OwnerToken& native_lua_executor() noexcept {
+    static const OwnerToken empty;
+    return native_call ? native_call->executor_ : empty;
+}
+
+OwnerToken native_resource_owner(std::string_view mod_id) noexcept {
+    const auto& executor = native_lua_executor();
+    if (executing && executing->backend == Backend::Lua && executing->active() &&
+        executor && executor->backend == Backend::Native) {
+        // Revocation during a nested call must not fall back to the Lua grant.
+        if (!executor->active() || executor->mod_id == mod_id) return executor;
+    }
+    return executing;
+}
+
+OwnerScope::OwnerScope(OwnerToken owner) noexcept
+    : previous_(std::exchange(executing, std::move(owner))),
+      previous_native_(std::exchange(native_call, nullptr)) {}
+
+OwnerScope::~OwnerScope() {
+    native_call = previous_native_;
+    executing = std::move(previous_);
+}
+
+OwnerToken issue_owner(const ModManifest& m, Backend backend, uint64_t generation,
+                       const OwnerToken& package, Authority authority) {
+    if (m.id.empty()) return {};
+    if (package) {
+        if (package->backend != Backend::Package || backend == Backend::Package ||
+            !package->active() || package->mod_id != m.id || package->version != m.version ||
+            (generation && package->generation != generation) ||
+            (m.capabilities & ~package->capabilities.load()) != 0) return {};
+        if ((backend == Backend::Lua && m.lua_memory_limit_mib > package->lua_budget_) ||
+            (backend == Backend::Wasm && m.wasm_memory_limit_mib > package->wasm_budget_) ||
+            (m.allows_experimental_apis() && !package->experimental_apis)) return {};
+        for (const auto& id : m.effective_capability_ids()) {
+            if (std::ranges::find(package->capability_ids, id) == package->capability_ids.end()) return {};
+        }
+        authority = backend == Backend::Lua ? package->authority : Authority::User;
+        generation = package->generation;
+    }
+    const auto instance = package ? package->instance_id : unique_id();
+    return OwnerToken(new ActivationOwner(m, backend, generation ? generation : instance, instance, unique_id(), authority, package));
+}
+
+ActivationOwner::ActivationOwner(const ModManifest& m, Backend kind, uint64_t epoch,
+                                 uint64_t instance, uint64_t owner, Authority role, OwnerToken package)
+    : mod_id(m.id), version(m.version), instance_id(instance), owner_id(owner),
+      generation(epoch), backend(kind), authority(role),
+      resource_key(m.id + "\x1f" + std::to_string(owner)),
+      capabilities(m.capabilities), capability_ids(m.effective_capability_ids()),
+      memory_limit_mib(kind == Backend::Lua ? m.lua_memory_limit_mib :
+                       kind == Backend::Wasm ? m.wasm_memory_limit_mib : 0),
+      experimental_apis(m.allows_experimental_apis()),
+      package_(std::move(package)), lua_budget_(m.lua_memory_limit_mib), wasm_budget_(m.wasm_memory_limit_mib) {}
+
+bool ActivationOwner::track(const void* domain, int order, ResourceThread thread,
+                            std::function<void()> cleanup) noexcept {
+    if (!domain || !cleanup) return false;
+    try {
+        std::lock_guard lock(mutex_);
+        if (!active()) return false;
+        for (const auto& entry : registrations_) {
+            if (entry.domain == domain && entry.order == order) return entry.thread == thread;
+        }
+        auto pos = std::upper_bound(registrations_.begin(), registrations_.end(), order,
+            [](int key, const Registration& entry) { return key < entry.order; });
+        registrations_.insert(pos, Registration{domain, order, thread, std::move(cleanup)});
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+size_t ActivationOwner::resource_count() const {
+    std::lock_guard lock(mutex_);
+    return registrations_.size();
+}
+
+size_t ActivationOwner::resource_count(ResourceThread thread) const {
+    std::lock_guard lock(mutex_);
+    return static_cast<size_t>(std::count_if(registrations_.begin(), registrations_.end(),
+        [thread](const Registration& entry) { return entry.thread == thread; }));
+}
+
+void ActivationOwner::invalidate() noexcept {
+    live_.store(false, std::memory_order_release);
+    capabilities.store(0, std::memory_order_release);
+}
+
+void ActivationOwner::revoke() noexcept {
+    std::vector<Registration> pending;
+    {
+        std::lock_guard lock(mutex_);
+        invalidate();
+        pending.swap(registrations_);
+    }
+    if (pending.empty()) return;
+    OwnerScope scope(shared_from_this());
+    for (auto it = pending.rbegin(); it != pending.rend(); ++it) {
+        try {
+            it->cleanup();
+        } catch (...) {
+            ++failures_;
+        }
+    }
+}
+
+} // namespace ark::core

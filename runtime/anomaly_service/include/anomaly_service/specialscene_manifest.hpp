@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -19,6 +21,11 @@ namespace ark::runtime {
  * Declarative Custom Anomaly / SpecialScene Timeline Engine.
  */
 class SpecialSceneTimelineEngine : public ISpecialSceneTimelinePort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 760);
+    }
+
 public:
     ~SpecialSceneTimelineEngine() override = default;
 

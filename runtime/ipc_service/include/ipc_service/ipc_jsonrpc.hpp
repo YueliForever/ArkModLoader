@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -29,6 +31,11 @@ struct IpcInboundMessage;
  *    mod-scoped custom JSON-RPC methods (`ark.ipc.register_rpc`).
  */
 class IpcJsonRpcRouter {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { clear_custom_methods_for_mod(id); }, 950);
+    }
+
 public:
     static constexpr std::string_view kProtocolVersion = "1.0";
 
@@ -100,6 +107,7 @@ private:
     struct CustomEntry {
         std::string owner_mod_id;
         CustomRpcHandler handler;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct ClientSession {

@@ -120,7 +120,7 @@ public:
 
     [[nodiscard]] LuaScriptHost* get() const noexcept { return lua_host_.get(); }
     void bind_events(TypedEventBus& events, WasmHostService& wasm, CrashGuard& guard,
-                     HotReloadManager& manager, std::function<void(ArkSandboxMode)> sandbox_changed);
+                     std::weak_ptr<HotReloadManager> manager, std::function<void(ArkSandboxMode)> sandbox_changed);
     // Keep the VM and native callback bridge alive until native shutdown completes.
     void stop_dispatch();
     void detach_native_bridge();
@@ -129,6 +129,7 @@ private:
     ServiceLocator& services_;
     core::ArkLoader& loader_;
     IUiTreePort* ui_;
+    MainThreadDispatcher& main_thread_;
     std::unique_ptr<IReflectHostPort> reflect_;
     std::unique_ptr<LuaScriptHost> lua_host_;
     WasmHostService* wasm_ = nullptr;

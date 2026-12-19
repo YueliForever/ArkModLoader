@@ -19,6 +19,7 @@
 #include "extensions/first_party_extensions.hpp"
 #include "gameplay_service/gameplay_events.hpp"
 #include "host/runtime_host.hpp"
+#include "host/main_thread_dispatcher.hpp"
 #include "mod_discovery/hot_reload_manager.hpp"
 #include "mod_discovery/mod_scanner.hpp"
 #include "registry_service/registry_service.hpp"
@@ -55,6 +56,8 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
     config.hook_backend = std::make_unique<NullHookBackend>();
     config.storage = std::make_unique<TempDirectoryStorage>(root);
 
+    // Failure unwinding must shut down the native owner before closing the DSO.
+    ScopedDynamicLibrary standalone_replay_dso;
     RuntimeHost host;
     const auto summary = host.start(std::move(config));
     if (!summary.error.empty()) std::cerr << summary.error << '\n';
@@ -123,6 +126,7 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
         host.loader()->set_sandbox_mode(ARK_SANDBOX_OFFLINE);
         const auto& modes_api = *static_cast<const ArkModesAPI*>(modes.api_table);
         const auto& replay_api = *static_cast<const ArkReplayAPI*>(replay.api_table);
+        host.main_thread()->bind_current_thread_as_main();
         ARK_CHECK(modes_api.set_modifier_enabled("ark:mirror", true, false));
         replay_api.set_auto_record(true);
         modules.events().publish(ChartReadyEvent{
@@ -139,7 +143,6 @@ void check_configuration(const fs::path& root, bool enable_first_party) {
         )LUA"));
     }
 
-    ScopedDynamicLibrary standalone_replay_dso;
     if (!play) {
 #ifdef ARK_EXT_REPLAY_PLUGIN_PATH
         // M8.4: Even in a pure kernel-only build (ARK_EXT_PLAY=OFF), standalone C-ABI replay

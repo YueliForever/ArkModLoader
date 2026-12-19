@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "ipc_service/ipc_jsonrpc.hpp"
 
 #include <algorithm>
@@ -270,6 +271,7 @@ bool IpcJsonRpcRouter::register_custom_method(std::string mod_id,
                                               std::string method,
                                               CustomRpcHandler handler,
                                               std::string* out_error) {
+    if (!track_owner(mod_id)) return false;
     if (!is_valid_method_name(method)) {
         if (out_error) *out_error = "Invalid JSON-RPC method name";
         return false;
@@ -284,11 +286,11 @@ bool IpcJsonRpcRouter::register_custom_method(std::string mod_id,
     }
     std::lock_guard lock(mutex_);
     if (auto it = custom_methods_.find(method);
-        it != custom_methods_.end() && it->second.owner_mod_id != mod_id) {
+        it != custom_methods_.end() && (!core::same_owner(it->second.activation) || it->second.owner_mod_id != mod_id)) {
         if (out_error) *out_error = "RPC method already owned by another mod: " + it->second.owner_mod_id;
         return false;
     }
-    custom_methods_[std::move(method)] = CustomEntry{std::move(mod_id), std::move(handler)};
+    custom_methods_[std::move(method)] = CustomEntry{std::move(mod_id), core::owned_callback(std::move(handler))};
     return true;
 }
 
@@ -296,7 +298,7 @@ bool IpcJsonRpcRouter::unregister_custom_method(std::string_view method,
                                                 std::string_view requester_mod_id) {
     std::lock_guard lock(mutex_);
     auto it = custom_methods_.find(std::string(method));
-    if (it == custom_methods_.end()) return false;
+    if (it == custom_methods_.end() || !core::same_owner(it->second.activation)) return false;
     if (!requester_mod_id.empty() && it->second.owner_mod_id != requester_mod_id) return false;
     custom_methods_.erase(it);
     return true;
@@ -306,7 +308,7 @@ void IpcJsonRpcRouter::clear_custom_methods_for_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
     std::lock_guard lock(mutex_);
     for (auto it = custom_methods_.begin(); it != custom_methods_.end();) {
-        if (it->second.owner_mod_id == mod_id) it = custom_methods_.erase(it);
+        if (it->second.activation == core::current_owner() && it->second.owner_mod_id == mod_id) it = custom_methods_.erase(it);
         else ++it;
     }
 }
@@ -421,7 +423,7 @@ std::string IpcJsonRpcRouter::process_request_json(uint64_t client_id,
 
 void IpcJsonRpcRouter::bind_developer_tools(DeveloperRpcHandler handler) {
     std::lock_guard lock(mutex_);
-    developer_tools_ = std::move(handler);
+    developer_tools_ = core::owned_callback(std::move(handler));
 }
 
 IpcJsonRpcRouter::RpcCallResult IpcJsonRpcRouter::dispatch_builtin(uint64_t client_id,

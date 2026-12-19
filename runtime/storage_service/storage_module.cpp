@@ -32,11 +32,6 @@ public:
         ctx.publish->provide_port<IHistoryPort>(history_service_.get());
         ctx.publish->provide_service(settings_registry_.get());
         ctx.publish->provide_port<ISettingsPort>(settings_registry_.get());
-        if (ctx.events) {
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (settings_registry_) settings_registry_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
-        }
         return true;
     }
 
@@ -104,7 +99,6 @@ public:
             rs->withdraw(settings_registry_.get());
             rs->withdraw(mod_storage_.get());
         }
-        subs_.clear();
         if (history_service_) history_service_->set_change_callback({});
         if (settings_registry_) settings_registry_->uninstall_inline_hooks();
     }
@@ -434,7 +428,6 @@ private:
         rs.register_settings_ops(settings_ops);
     }
 
-    EventSubscriptionScope subs_;
     std::unique_ptr<ModStorageService> mod_storage_;
     std::unique_ptr<HistoryService> history_service_;
     std::unique_ptr<SettingsRegistry> settings_registry_;

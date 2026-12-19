@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -311,6 +313,7 @@ private:
     [[nodiscard]] std::string resolve_vfs_audio_path(std::string_view path) const;
 
     struct DetourSlots;
+    core::ResourceDomain ownership_;
     struct PendingWaveformJob {
         uint64_t req_id = 0;
         WaveformRequest req;
@@ -320,6 +323,7 @@ private:
         WaveformCallback callback;
         MainThreadDispatcher::CompletionSlot completion_slot;
         uint64_t completion_task = 0;
+        core::OwnerToken owner = core::current_owner();
     };
     struct BgmSourceOverride {
         std::string owner_mod_id;
@@ -327,6 +331,7 @@ private:
         int32_t difficulty = -1;
         int32_t rate_millis = 1000;
         std::string host_audio_path;
+        core::OwnerToken owner = core::current_owner();
     };
 
     [[nodiscard]] float source_rate(int slot = 0) const noexcept;
@@ -410,10 +415,13 @@ private:
         std::string owner_mod_id;
         int32_t priority = 0;
         SfxPathResolverFn fn;
+        core::OwnerToken owner = core::current_owner();
     };
     mutable std::mutex sfx_resolver_mutex_;
     std::atomic<bool> has_sfx_resolvers_{false};
+    [[nodiscard]] bool may_control_bgm() const;
     mutable std::mutex bgm_control_mutex_;
+    core::OwnerToken bgm_controller_;
     std::string bgm_control_owner_;
     std::atomic<bool> bgm_control_active_{false};
     std::atomic<bool> native_bgm_suppressed_{false};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -119,7 +121,6 @@ public:
     [[nodiscard]] static std::string mime_type_for_path(std::string_view path);
     [[nodiscard]] static bool is_allowed_vfs_media_extension(std::string_view rel_path) noexcept;
     [[nodiscard]] static bool is_blocked_asset_extension(std::string_view rel_path) noexcept;
-    [[nodiscard]] static bool is_privileged_owner(std::string_view owner_mod_id) noexcept;
 
 private:
     struct VirtualFile {
@@ -127,7 +128,10 @@ private:
         std::string mime_type;
     };
 
+    core::ResourceDomain ownership_;
     struct ViewInstance {
+        core::OwnerToken token = core::current_owner();
+        core::OwnerToken requester;
         uint64_t handle = 0;
         std::string owner_mod_id;
         std::string mod_root_dir;
@@ -159,7 +163,8 @@ private:
 
     void publish_backend_change(std::unique_lock<std::mutex>& lock, bool previous);
     void log(ArkLogLevel level, std::string_view msg) const;
-    void run_on_main(std::string_view owner_mod_id, std::function<void()> fn);
+    bool accessible_locked(uint64_t handle) const;
+    void run_on_main(uint64_t handle, std::function<void()> fn);
     bool close_internal(uint64_t handle,
                         std::string_view reason,
                         bool notify_backend,

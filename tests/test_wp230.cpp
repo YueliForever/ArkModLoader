@@ -1025,6 +1025,12 @@ void test_clock_sampling_and_policy_lifecycle() {
     sb.sandbox_mode = ARK_SANDBOX_OFFLINE;
     TestLuaHost lua(sb);
     std::string err;
+    ARK_CHECK(lua.execute_script("clock.denied", 0, R"(
+        assert(not ark.game.set_timing_policy({sample_at_unity=true}))
+        assert(not ark.game.set_clock_rate(0.5))
+    )", &err));
+    ARK_CHECK(!isolation.is_session_modified() && timing.clock_rate() == 1.0f);
+    lua.set_mod_capabilities("clock.observer", ARK_CAP_TIMELINE_CONTROL);
     ARK_CHECK(lua.execute_script("clock.observer", 0, R"(
         assert(ark.game.get_clock_sample() == nil)
         assert(ark.game.set_timing_policy({
@@ -1060,7 +1066,12 @@ void test_clock_sampling_and_policy_lifecycle() {
     ARK_CHECK(sync.poll(audio, 129, 1000, -60, true) == 5);
     state.bgm_pos_ms = 0;
     ARK_CHECK(sync.poll(audio, 161, 1000, 0, true) == 0 && !sync.snapshot());
-    timing.unregister_mod("clock.observer");
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "clock.observer");
+        ARK_CHECK(selected.state());
+        timing.unregister_mod("clock.observer");
+    }
     ARK_CHECK(!timing.timing_policy().sample_at_unity && timing.timing_policy().sample_interval_ms == -1);
 }
 

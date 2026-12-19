@@ -11,7 +11,7 @@ extern "C" {
 
 namespace ark::runtime {
 
-void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
+void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::shared_ptr<LuaVmToken> vm,
                                           int32_t priority, core::EventFilter filter, bool intercept) {
     const size_t idx = static_cast<size_t>(slot);
     if (idx >= event_channels_.size()) return;
@@ -20,7 +20,7 @@ void LuaEventDispatcher::subscribe_locked(idl::LuaEventSlot slot, int ref, std::
                             : std::make_shared<LuaEventList>();
     auto entry = std::make_shared<LuaEventEntry>();
     entry->ref = ref;
-    entry->owner_mod_id = std::move(owner_mod_id);
+    entry->vm = std::move(vm);
     entry->priority = priority;
     entry->filter = std::move(filter);
     entry->intercept = intercept;
@@ -52,7 +52,7 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
     if (idx >= event_channels_.size()) return true;
     const auto& desc = idl::lua_event_descriptor(slot);
 
-    std::vector<std::pair<std::string, std::string>> errors;
+    std::vector<std::pair<core::OwnerToken, std::string>> errors;
     LuaScriptHost::ModErrorCallback err_cb;
     core::EventDelivery delivery;
     {
@@ -63,11 +63,11 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
         for (const auto& entry : *snap) {
             if (!entry->alive.load(std::memory_order_acquire)) continue;
             if (entry->filtered && !entry->filter.matches(keys)) continue;
-            LuaScriptHost::ScopedVm selected(host, entry->owner_mod_id);
+            LuaScriptHost::ScopedVm selected(host, entry->vm);
             lua_State* L = selected.state();
             if (!L || !lua_checkstack(L, 2)) continue;
             const int nresults = entry->result_requested ? 1 : 0;
-            LuaScriptHost::ScopedModExecution exec(&host, entry->owner_mod_id, desc.phase_name, desc.is_frame);
+            LuaScriptHost::ScopedModExecution exec(&host, entry->vm->owner->mod_id, desc.phase_name, desc.is_frame);
             struct Call {
                 int ref;
                 RawArgPusher push;
@@ -89,9 +89,9 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
                 const char* err = lua_tostring(L, -1);
                 std::string emsg = err ? err : (std::string(desc.lua_name) + " error");
                 host.log(ARK_LOG_ERROR,
-                         std::string(desc.lua_name) + " callback error (" + entry->owner_mod_id + "): " + emsg);
+                         std::string(desc.lua_name) + " callback error (" + entry->vm->owner->mod_id + "): " + emsg);
                 lua_pop(L, 1);
-                errors.emplace_back(entry->owner_mod_id, std::move(emsg));
+                errors.emplace_back(entry->vm->owner, std::move(emsg));
             } else if (nresults != 0) {
                 ArkEventResult result = ARK_EVENT_PROPAGATE;
                 if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
@@ -108,7 +108,11 @@ bool LuaEventDispatcher::dispatch_slot(LuaScriptHost& host,
         }
     }
     if (err_cb) {
-        for (const auto& [mid, emsg] : errors) err_cb(mid, emsg, false);
+        for (const auto& [owner, emsg] : errors) {
+            if (!owner->active()) continue;
+            core::OwnerScope scope(owner);
+            err_cb(owner->mod_id, emsg, false);
+        }
     }
     return delivery.allows_default();
 }
@@ -159,14 +163,14 @@ bool LuaEventDispatcher::dispatch_payload(LuaScriptHost& host,
         &ctx, keys);
 }
 
-void LuaEventDispatcher::prune_mod_locked(lua_State* L, std::string_view mod_id) {
+void LuaEventDispatcher::prune_vm_locked(lua_State* L, const std::shared_ptr<LuaVmToken>& vm) {
     for (auto& ch : event_channels_) {
         if (!ch.snapshot || ch.snapshot->empty()) continue;
         bool removed = false;
         LuaEventList kept;
         kept.reserve(ch.snapshot->size());
         for (const auto& entry : *ch.snapshot) {
-            if (entry->owner_mod_id == mod_id) {
+            if (entry->vm == vm) {
                 entry->alive.store(false, std::memory_order_release);
                 if (L) luaL_unref(L, LUA_REGISTRYINDEX, entry->ref);
                 removed = true;

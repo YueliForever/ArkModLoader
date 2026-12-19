@@ -19,6 +19,7 @@ namespace ark::runtime {
 
 size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::string_view asset_root) {
     if (mod_id.empty()) return 0;
+    if (!track_nodes(mod_id)) return 0;
     unregister_mod_spritesheets(mod_id);
     if (asset_root.empty()) return 0;
 
@@ -136,6 +137,8 @@ size_t CocosBridge::register_mod_spritesheets(std::string_view mod_id, std::stri
     std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
+        if (loaded_frames.empty() || (core::current_owner() && !core::current_owner()->active()) ||
+            !atlas_owners_.try_emplace(std::string(mod_id), core::current_owner()).second) return 0;
         std::unordered_set<std::string> registered_atlas_tex;
         for (auto& frame : loaded_frames) {
             if (!frame.virtual_texture.empty() && registered_atlas_tex.insert(frame.virtual_texture).second) {
@@ -168,9 +171,12 @@ void CocosBridge::unregister_mod_spritesheets(std::string_view mod_id) {
     std::function<bool()> purge_cb;
     {
         std::lock_guard lock(mutex_);
+        auto it_owner = atlas_owners_.find(std::string(mod_id));
+        if (it_owner == atlas_owners_.end() || it_owner->second != core::current_owner()) return;
+        atlas_owners_.erase(it_owner);
         std::erase_if(sprite_frames_, [&](const auto& entry) { return entry.second.mod_id == mod_id; });
         for (auto it = tracked_textures_.begin(); it != tracked_textures_.end();) {
-            if (it->second.mod_id == mod_id && it->second.is_atlas) {
+            if (it->second.mod_id == mod_id && it->second.owner == core::current_owner() && it->second.is_atlas) {
                 if (it->second.active_refs == 0) {
                     it = tracked_textures_.erase(it);
                     ++texture_evictions_;
@@ -223,6 +229,7 @@ ArkNodeHandle CocosBridge::load_csb(std::string_view mod_id,
                                     ArkNodeHandle parent,
                                     std::string_view csb_path,
                                     int z_order) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
     void* scene_ptr = nullptr;
@@ -242,6 +249,10 @@ ArkNodeHandle CocosBridge::load_csb(std::string_view mod_id,
     {
         std::lock_guard lock(mutex_);
         h = alloc_handle_locked(root, scene_ptr, true, mod_id, parent);
+    }
+    if (!h) {
+        ops_->remove_from_parent(root);
+        return kInvalidNodeHandle;
     }
     notify_children_changed(parent);
     return h;
@@ -532,7 +543,7 @@ bool CocosBridge::is_owned_by_mod(ArkNodeHandle h) const {
 bool CocosBridge::is_owned_by_mod(ArkNodeHandle h, std::string_view mod_id) const {
     std::lock_guard lock(mutex_);
     const auto* slot = resolve_slot_locked(h);
-    return slot && slot->owned_by_mod && !mod_id.empty() && slot->owner_mod_id == mod_id;
+    return slot && slot->owned_by_mod && !mod_id.empty() && slot->owner_mod_id == mod_id && core::same_owner(slot->owner);
 }
 
 
@@ -541,6 +552,7 @@ ArkNodeHandle CocosBridge::create_label(std::string_view mod_id,
                                         std::string_view text,
                                         float font_scale,
                                         int z_order) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
     void* scene_ptr = nullptr;
@@ -568,6 +580,10 @@ ArkNodeHandle CocosBridge::create_label(std::string_view mod_id,
     {
         std::lock_guard lock(mutex_);
         h = alloc_handle_locked(lbl, scene_ptr, true, mod_id, parent);
+    }
+    if (!h) {
+        ops_->remove_from_parent(lbl);
+        return kInvalidNodeHandle;
     }
     notify_children_changed(parent);
     return h;

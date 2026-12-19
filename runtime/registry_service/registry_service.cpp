@@ -245,6 +245,7 @@ std::optional<std::string> RegistryService::register_descriptor(std::string_view
                                                                 std::string_view local_name,
                                                                 TypeDescriptor spec,
                                                                 std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return std::nullopt;
     if (!is_valid_kind(kind)) {
         if (out_error) *out_error = "invalid registry kind (allowed: lowercase a-z, 0-9, '_')";
         return std::nullopt;
@@ -270,6 +271,7 @@ std::optional<std::string> RegistryService::register_descriptor(std::string_view
     spec.id = *qid;
     spec.owner_mod_id = std::string(owner_mod_id);
     spec.builtin = false;
+    spec.activation = core::current_owner();
     if (spec.version.empty()) spec.version = "1.0.0";
     bucket.emplace(*qid, std::move(spec));
     return qid;
@@ -285,7 +287,14 @@ bool RegistryService::register_or_update_internal(TypeDescriptor descriptor, std
         return false;
     }
     std::lock_guard lock(mutex_);
+    if (!track_owner(descriptor.owner_mod_id)) return false;
+    descriptor.activation = core::current_owner();
+    if (descriptor.activation && descriptor.builtin) return false;
     auto& bucket = registries_[descriptor.kind];
+    if (auto it = bucket.find(descriptor.id); it != bucket.end() && !core::same_owner(it->second.activation)) {
+        if (out_error) *out_error = "descriptor belongs to a different activation";
+        return false;
+    }
     if (auto it = bucket.find(descriptor.id); it != bucket.end() && it->second.builtin && !descriptor.builtin) {
         if (out_error) *out_error = "cannot overwrite built-in descriptor: " + descriptor.id;
         return false;
@@ -303,7 +312,7 @@ bool RegistryService::unregister_descriptor(std::string_view kind,
     if (kind_it == registries_.end()) return false;
     auto it = kind_it->second.find(std::string(qualified_id));
     if (it == kind_it->second.end()) return false;
-    if (it->second.builtin) return false;
+    if (it->second.builtin || !core::same_owner(it->second.activation)) return false;
     if (!requester_mod_id.empty() && it->second.owner_mod_id != requester_mod_id) {
         return false;
     }
@@ -318,7 +327,7 @@ size_t RegistryService::unregister_mod(std::string_view mod_id) {
     for (auto& [kind, bucket] : registries_) {
         (void)kind;
         for (auto it = bucket.begin(); it != bucket.end();) {
-            if (!it->second.builtin && it->second.owner_mod_id == mod_id) {
+            if (!it->second.builtin && it->second.activation == core::current_owner() && it->second.owner_mod_id == mod_id) {
                 it = bucket.erase(it);
                 ++removed;
             } else {

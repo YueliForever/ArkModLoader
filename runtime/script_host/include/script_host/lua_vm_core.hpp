@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "host/script_engine.hpp"
 
 struct lua_State;
@@ -24,6 +25,9 @@ class LuaScriptHost;
 // own mutex, so retiring a reference must never enter the VM or lock its host.
 class LuaVmToken {
 public:
+    // Assigned once before this registry is exposed to a script.
+    core::OwnerToken owner;
+
     void retire(int ref) noexcept;
     void drain_locked(lua_State* L);
 

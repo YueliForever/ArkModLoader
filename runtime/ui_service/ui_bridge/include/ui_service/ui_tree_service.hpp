@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include "ui_service/node_fields_store.hpp"
 
 #include <atomic>
@@ -263,9 +265,11 @@ public:
     static void* hook_csloader_create_node(const void* filename_game_str);
 
 private:
+    core::ResourceDomain ownership_;
     struct CsbPatchEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
+        core::OwnerToken owner = core::current_owner();
         std::string pattern;
         int32_t priority = 0;
         ArkCsbLoadCallback native_cb = nullptr;
@@ -281,6 +285,8 @@ private:
     std::string get_raw_name(void* cocos_node) const;
     [[nodiscard]] bool can_read_native_node_layout() const noexcept;
     [[nodiscard]] bool is_raw_node_live_in_tree(void* raw, void* owner_scene) const;
+    [[nodiscard]] ArkNodeHandle adopt_child(std::string_view mod_id, void* raw,
+                                            void* scene, ArkNodeHandle parent) const;
     [[nodiscard]] void* resolve_live_raw(ArkNodeHandle h) const;
     void log(ArkLogLevel level, std::string_view msg) const;
 
@@ -325,7 +331,11 @@ private:
     std::deque<std::string> recent_csb_loads_;
     uint64_t next_patch_handle_ = 1;
     size_t total_csb_loads_ = 0;
-    std::unordered_map<void*, std::string> raw_to_node_id_;
+    struct NodeId {
+        std::string name;
+        core::OwnerToken owner;
+    };
+    std::unordered_map<void*, NodeId> raw_to_node_id_;
     std::unordered_map<void*, std::unordered_map<std::string, void*>> scene_node_ids_;
     core::ServiceInstanceSlot<UiTreeService>::Guard active_guard_;
 };

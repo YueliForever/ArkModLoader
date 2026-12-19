@@ -220,6 +220,7 @@ std::optional<WorldRay> GameplayContext::unproject_screen_ray(float x, float y) 
 
 uint64_t GameplayContext::register_track_lane(ArkNodeHandle track, std::string_view mod,
                                              std::string_view id, const ArkTrackLaneSpec& spec) {
+    if (!track_owner(mod)) return 0;
     if (!track || !is_gameplay_thread() || track_layer_handle() != track) return 0;
     if (!std::isfinite(spec.origin.x) || !std::isfinite(spec.origin.y) || !std::isfinite(spec.origin.z) ||
         !std::isfinite(spec.width) || spec.width <= 0.0f || !std::isfinite(spec.tilt_deg) ||
@@ -275,7 +276,7 @@ bool GameplayContext::unregister_track_lane(std::string_view mod, uint64_t lane)
     {
         std::lock_guard lock(mutex_);
         const auto entry = std::find_if(track_lanes_.begin(), track_lanes_.end(), [&](const TrackLane& item) {
-            return item.handle == lane && item.mod == mod;
+            return item.handle == lane && item.mod == mod && core::same_owner(item.activation);
         });
         if (entry == track_lanes_.end()) return false;
         mesh = entry->mesh;
@@ -291,7 +292,7 @@ void GameplayContext::remove_track_lanes_for_mod(std::string_view mod) {
     {
         std::lock_guard lock(mutex_);
         std::erase_if(track_lanes_, [&](const TrackLane& entry) {
-            if (entry.mod != mod) return false;
+            if (entry.mod != mod || entry.activation != core::current_owner()) return false;
             if (entry.mesh) meshes.push_back(entry.mesh);
             return true;
         });
@@ -328,7 +329,7 @@ void GameplayContext::remove_track_meshes_3d_for_mod(std::string_view mod) {
     {
         std::lock_guard lock(mutex_);
         std::erase_if(track_meshes_3d_, [&](const TrackMesh3D& entry) {
-            if (entry.mod != mod) return false;
+            if (entry.mod != mod || entry.activation != core::current_owner()) return false;
             if (entry.draw_node) nodes.push_back(entry.draw_node);
             return true;
         });
@@ -356,6 +357,7 @@ void GameplayContext::clear_track_meshes_3d(void* scene) {
 uint64_t GameplayContext::register_track_mesh_3d(ArkNodeHandle track,
                                                  std::string_view mod,
                                                  std::string_view id) {
+    if (!track_owner(mod)) return 0;
     if (!is_gameplay_thread() || !track || mod.empty() || id.empty()) return 0;
     const ArkNodeHandle active_track = track_layer_handle();
     if (!active_track || track != active_track) return 0;
@@ -400,7 +402,7 @@ bool GameplayContext::unregister_track_mesh_3d(std::string_view mod, uint64_t me
         std::lock_guard lock(mutex_);
         const auto it = std::find_if(track_meshes_3d_.begin(), track_meshes_3d_.end(),
                                      [&](const TrackMesh3D& item) {
-                                         return item.handle == mesh && item.mod == mod;
+                                         return item.handle == mesh && item.mod == mod && core::same_owner(item.activation);
                                      });
         if (it == track_meshes_3d_.end()) return false;
         node = it->draw_node;
@@ -575,7 +577,7 @@ bool GameplayContext::set_track_mesh_3d(std::string_view mod,
     if (!track || track != meshes_3d_track_) return false;
     const auto entry = std::find_if(track_meshes_3d_.begin(), track_meshes_3d_.end(),
                                     [&](const TrackMesh3D& item) {
-                                        return item.handle == mesh && item.mod == mod;
+                                        return item.handle == mesh && item.mod == mod && core::same_owner(item.activation);
                                     });
     if (entry == track_meshes_3d_.end()) return false;
 
@@ -623,7 +625,7 @@ bool GameplayContext::set_track_lane_mesh(std::string_view mod, uint64_t lane,
     std::unique_lock lock(mutex_);
     if (!track || track != lanes_track_) return false;
     const auto entry = std::find_if(track_lanes_.begin(), track_lanes_.end(), [&](const TrackLane& item) {
-        return item.handle == lane && item.mod == mod;
+        return item.handle == lane && item.mod == mod && core::same_owner(item.activation);
     });
     if (entry == track_lanes_.end()) return false;
     if (vertices.empty()) {

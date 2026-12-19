@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -130,14 +132,22 @@ public:
     [[nodiscard]] bool is_playfield_controlled() const noexcept {
         return playfield_controlled_.load(std::memory_order_acquire);
     }
-    void set_playfield_participants(std::vector<std::string> participants) {
+    struct PlayfieldParticipant {
+        std::string mod_id;
+        core::OwnerToken owner;
+    };
+    void set_playfield_participants(std::vector<PlayfieldParticipant> participants) {
         std::lock_guard lock(playfield_mutex_);
         playfield_participants_ = std::move(participants);
     }
     [[nodiscard]] bool allows_playfield_mutation(std::string_view mod_id) const {
+        const auto& token = core::current_owner();
+        if (token && (!token->active() || token->mod_id != mod_id)) return false;
         if (!is_playfield_controlled()) return true;
         std::lock_guard lock(playfield_mutex_);
-        for (const auto& id : playfield_participants_) if (id == mod_id) return true;
+        for (const auto& participant : playfield_participants_) {
+            if (participant.mod_id == mod_id && participant.owner == token) return true;
+        }
         return false;
     }
     [[nodiscard]] virtual std::vector<std::string> modification_reasons() const = 0;
@@ -204,7 +214,7 @@ public:
 private:
     std::atomic<bool> playfield_controlled_{false};
     mutable std::mutex playfield_mutex_;
-    std::vector<std::string> playfield_participants_;
+    std::vector<PlayfieldParticipant> playfield_participants_;
 };
 
 [[nodiscard]] bool is_valid_custom_song_id(std::string_view song_id) noexcept;

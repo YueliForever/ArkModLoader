@@ -1,3 +1,5 @@
+#include "net_service/net_service.hpp"
+#include "platform_bridge/platform_bridge_service.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_lua_host.hpp"
 
@@ -245,6 +247,19 @@ void test_webview_lifecycle_gameplay_safemode_and_crash_recovery() {
         runtime::WebViewOpenSpec mgr;
         mgr.owner_mod_id = "ark.mod_manager";
         mgr.inline_html = "<p>ok</p>";
+        ARK_CHECK(!svc.open(mgr, {}).handle);
+        core::ModManifest manifest;
+        manifest.id = mgr.owner_mod_id;
+        manifest.capabilities = ARK_CAP_PLATFORM_UI;
+        {
+            core::OwnerScope impostor(core::issue_owner(manifest, core::Backend::Lua));
+            ARK_CHECK(!svc.open(mgr, {}).handle);
+            auto spoof = mgr;
+            spoof.host_rendered = true;
+            ARK_CHECK(!svc.open(spoof, {}).handle);
+        }
+        auto trusted = core::issue_owner(manifest, core::Backend::Lua, 0, {}, core::Authority::Manager);
+        core::OwnerScope manager(trusted);
         const auto mr = svc.open(mgr, {});
         ARK_CHECK(mr.handle != 0);
         ARK_CHECK(svc.close(mr.handle));
@@ -991,6 +1006,117 @@ void test_webview_limits_error_reply_and_settings_close() {
     svc.shutdown();
 }
 
+void test_activation_manager_store_authority() {
+    const auto tmp = make_temp_dir("manager_store");
+    runtime::PlatformBridgeService bridge((tmp / "store").generic_string(), (tmp / "stage").generic_string());
+    core::ModManifest manifest;
+    manifest.id = "ark.mod_manager";
+    manifest.capabilities = ARK_CAP_FILE_IMPORT;
+    runtime::StoreWatchOptions options;
+    options.ns = "demo.other";
+    auto watch = [&] {
+        return bridge.watch_store(manifest.id, options, {}, [](const auto&) {});
+    };
+    const auto external = (tmp / "external").generic_string();
+    auto can_import = [&] {
+        return bridge.is_confined_import_path(manifest.id, external, {}, true, false);
+    };
+    ARK_CHECK(!watch() && !can_import());
+    ARK_CHECK(bridge.is_confined_import_path({}, external, {}, true, false));
+    {
+        core::OwnerScope impostor(core::issue_owner(manifest, core::Backend::Lua));
+        ARK_CHECK(!watch() && !can_import());
+    }
+    const auto trusted = core::issue_owner(manifest, core::Backend::Lua, 0, {}, core::Authority::Manager);
+    {
+        core::OwnerScope manager(trusted);
+        ARK_CHECK(watch() && can_import());
+    }
+    ARK_CHECK(bridge.active_store_watch_count() == 1);
+    trusted->revoke();
+    ARK_CHECK(bridge.active_store_watch_count() == 0);
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+}
+
+void test_activation_platform_network_and_webview_delivery() {
+    using namespace ark::runtime;
+    MainThreadDispatcher dispatcher;
+    dispatcher.bind_current_thread_as_main();
+    MockWebViewRecorder recorder;
+    WebViewService views("", false, nullptr, &dispatcher);
+    views.bind_backend(recorder.make_backend());
+    PlatformBridgeService bridge("", "", nullptr, &dispatcher);
+    PlatformBridgeService::JniDispatch backend{};
+    backend.pick_file = [](uint64_t, const std::string&) {};
+    bridge.bind_jni_dispatch(std::move(backend));
+    NetService net("", {}, &dispatcher);
+    net.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    std::string error;
+    ARK_CHECK(net.set_network_mode(ARK_NET_MODE_OFFLINE, error));
+    core::ModManifest manifest;
+    manifest.id = "demo.reader";
+    manifest.capabilities = ARK_CAP_PLATFORM_UI | ARK_CAP_NET_ROUTE | ARK_CAP_FILE_IMPORT;
+    const auto old = core::issue_owner(manifest, core::Backend::Lua);
+    const auto next = core::issue_owner(manifest, core::Backend::Lua);
+    const NetRequest request{"api", "GET", "/status", ""};
+    struct Handles { uint64_t view = 0, picker = 0, request = 0; };
+    int delivered = 0;
+    auto receive = [&] {
+        ARK_CHECK(core::current_owner() == next);
+        ++delivered;
+    };
+    auto start = [&](const core::OwnerToken& token, Handles& h) {
+        core::OwnerScope caller(token);
+        WebViewOpenSpec spec;
+        spec.owner_mod_id = "__ark.settings_web";
+        spec.inline_html = "page";
+        ARK_CHECK(!views.open(spec, {}).handle);
+        spec.owner_mod_id = manifest.id;
+        WebViewCallbacks callbacks;
+        callbacks.on_ready = [&](uint64_t) { receive(); };
+        h.view = views.open(spec, std::move(callbacks)).handle;
+        h.picker = bridge.pick_file(manifest.id, "*/*", [&](uint64_t, bool, const auto&, const auto&) { receive(); });
+        ARK_CHECK(net.register_mock(manifest.id, request, NetResponse{200, "response", ""}, error));
+        h.request = net.submit(manifest.id, request, error, [&](uint64_t, const auto&) { receive(); });
+        ARK_CHECK(h.view && h.picker && h.request);
+    };
+    Handles a, b;
+    {
+        auto denied_manifest = manifest;
+        denied_manifest.capabilities = 0;
+        const auto denied = core::issue_owner(denied_manifest, core::Backend::Lua);
+        core::OwnerScope caller(denied);
+        ARK_CHECK(!net.register_mock(manifest.id, request, NetResponse{200, "response", ""}, error));
+        ARK_CHECK(!net.set_network_mode(ARK_NET_MODE_OFFICIAL, error));
+        ARK_CHECK(!net.submit(manifest.id, request, error));
+        ARK_CHECK(denied->resource_count() == 0);
+    }
+    start(old, a);
+    start(next, b);
+    {
+        core::OwnerScope caller(next);
+        ARK_CHECK(!views.close(a.view) && !views.reload(a.view));
+        ARK_CHECK(views.resolve_asset(a.view, "ark-mod://demo.reader/index.html").status_code == 404);
+        ARK_CHECK(!net.cancel_request(manifest.id, a.request));
+    }
+    views.post_js_message(a.view, R"({"type":"ready"})");
+    bridge.post_picker_result(a.picker, true, "a", "");
+    old->revoke();
+    ARK_CHECK(!views.is_open(a.view) && views.is_open(b.view));
+    ARK_CHECK(bridge.status().pending_requests == 1);
+    bridge.post_picker_result(a.picker, true, "late", "");
+    views.post_closed(a.view, "late");
+    views.post_js_message(b.view, R"({"type":"ready"})");
+    bridge.post_picker_result(b.picker, true, "b", "");
+    dispatcher.drain();
+    ARK_CHECK(delivered == 3 && bridge.status().pending_requests == 0);
+    next->revoke();
+    ARK_CHECK(!views.is_open(b.view) && recorder.closed.size() == 2);
+}
+
+ARK_REGISTER_TEST(webview, test_activation_manager_store_authority);
+ARK_REGISTER_TEST(webview, test_activation_platform_network_and_webview_delivery);
 ARK_REGISTER_TEST(webview, test_webview_offline_asset_sandbox_and_csp);
 ARK_REGISTER_TEST(webview, test_webview_lifecycle_gameplay_safemode_and_crash_recovery);
 ARK_REGISTER_TEST(webview, test_webview_lua_projection_rpc_and_c_abi);

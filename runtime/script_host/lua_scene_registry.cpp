@@ -1,4 +1,5 @@
 #include "script_host/lua_scene_registry.hpp"
+#include "script_host/lua_vm_core.hpp"
 
 #include <algorithm>
 
@@ -118,8 +119,10 @@ bool LuaSceneRegistry::has_custom_type(std::string_view type_id) const {
     return custom_scene_types_.contains(std::string(type_id));
 }
 
-bool LuaSceneRegistry::register_custom_type(CustomSceneTypeSpec spec) {
-    if (spec.id.empty() || custom_scene_types_.contains(spec.id)) return false;
+bool LuaSceneRegistry::register_custom_type(CustomSceneTypeSpec&& spec) {
+    if (!spec.vm || !core::same_owner(spec.vm->owner) || spec.id.empty() || custom_scene_types_.contains(spec.id)) {
+        return false;
+    }
     const std::string key = spec.id;
     custom_scene_types_.emplace(key, std::move(spec));
     return true;
@@ -136,6 +139,7 @@ bool LuaSceneRegistry::unregister_custom_type(lua_State* L,
     const auto it = custom_scene_types_.find(std::string(type_id));
     if (it == custom_scene_types_.end()) return false;
     if (!expected_owner.empty() && it->second.owner_mod_id != expected_owner) return false;
+    if (it->second.vm && !core::same_owner(it->second.vm->owner)) return false;
     release_type_refs(L, it->second);
     custom_scene_types_.erase(it);
     return true;
@@ -173,9 +177,19 @@ void LuaSceneRegistry::release_type_refs(lua_State* L, CustomSceneTypeSpec& spec
     unref(spec.on_update_ref);
 }
 
-void LuaSceneRegistry::register_active_custom(ActiveCustomScene inst) {
+bool LuaSceneRegistry::register_active_custom(ActiveCustomScene inst) {
+    const auto* spec = find_custom_type(inst.type_id);
+    if (!spec || inst.vm != spec->vm || !core::same_owner(spec->vm->owner) ||
+        !inst.opener || !inst.opener->owner->active()) return false;
     const ArkNodeHandle root = inst.root;
-    active_custom_scenes_.insert_or_assign(root, std::move(inst));
+    return active_custom_scenes_.try_emplace(root, std::move(inst)).second;
+}
+
+const ActiveCustomScene* LuaSceneRegistry::begin_close(ArkNodeHandle root) {
+    const auto it = active_custom_scenes_.find(root);
+    if (it == active_custom_scenes_.end() || it->second.closing) return nullptr;
+    it->second.closing = true;
+    return &it->second;
 }
 
 bool LuaSceneRegistry::is_active_custom(ArkNodeHandle root) const {
@@ -220,6 +234,8 @@ std::optional<LuaSceneRegistry::CustomSceneUpdateTarget> LuaSceneRegistry::resol
     const auto tit = custom_scene_types_.find(ait->second.type_id);
     if (tit == custom_scene_types_.end() || tit->second.on_update_ref == LUA_NOREF) return std::nullopt;
     CustomSceneUpdateTarget target;
+    if (ait->second.vm != tit->second.vm) return std::nullopt;
+    target.vm = ait->second.vm;
     target.root = root;
     target.type_id = ait->second.type_id;
     target.owner_mod_id = ait->second.owner_mod_id;
@@ -237,22 +253,18 @@ void LuaSceneRegistry::close_all_and_reset(LuaScriptHost* host, lua_State* L) {
     active_custom_scenes_.clear();
 }
 
-void LuaSceneRegistry::prune_mod(LuaScriptHost* host,
-                                 lua_State* L,
-                                 std::string_view mod_id,
-                                 const DescriptorUnregistrar& unreg) {
+void LuaSceneRegistry::prune_owner(LuaScriptHost* host, lua_State* L) {
     std::vector<ArkNodeHandle> to_close;
     for (const auto& [root, inst] : active_custom_scenes_) {
-        if (inst.owner_mod_id == mod_id) to_close.push_back(root);
+        if ((inst.vm && inst.vm->owner == core::current_owner()) ||
+            (inst.opener && inst.opener->owner == core::current_owner())) to_close.push_back(root);
     }
     for (const auto root : to_close) (void)close_custom_scene(host, root);
 
     for (auto it = custom_scene_types_.begin(); it != custom_scene_types_.end();) {
-        if (it->second.owner_mod_id == mod_id) {
-            const std::string id = it->first;
+        if (it->second.vm && it->second.vm->owner == core::current_owner()) {
             release_type_refs(L, it->second);
             it = custom_scene_types_.erase(it);
-            if (unreg) unreg("scene", id, mod_id);
         } else {
             ++it;
         }

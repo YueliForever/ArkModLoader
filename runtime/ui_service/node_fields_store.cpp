@@ -8,7 +8,10 @@ namespace ark::runtime {
 
 NodeFieldsStore::Field::~Field() {
     if (!data) return;
-    if (destroy) destroy(data);
+    if (destroy) {
+        core::OwnerScope scope(activation);
+        destroy(data);
+    }
     ::operator delete(data, std::align_val_t(alignment));
 }
 

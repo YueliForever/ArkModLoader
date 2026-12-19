@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 
 #include <algorithm>
@@ -168,14 +169,15 @@ void HookArbitrationService::mirror_point_to_registry(const HookPointDescriptor&
 
 bool HookArbitrationService::register_point(HookPointDescriptor desc,
                                             HookDefaultFallbackFn default_fallback) {
-    if (desc.id.empty() || desc.allowed_modes == 0) return false;
+    if (core::current_owner() || desc.id.empty() || desc.allowed_modes == 0) return false;
     HookPointDescriptor mirror = desc;
     {
         std::lock_guard lock(mutex_);
         auto& rec = points_[desc.id];
         rec.descriptor = std::move(desc);
         if (default_fallback) {
-            rec.default_fallback = std::move(default_fallback);
+            rec.default_fallback = core::owned_callback(std::move(default_fallback));
+            rec.fallback_owner.reset();
         }
     }
     mirror_point_to_registry(mirror);
@@ -187,7 +189,12 @@ bool HookArbitrationService::set_default_fallback(std::string_view point_id,
     std::lock_guard lock(mutex_);
     auto it = points_.find(std::string(point_id));
     if (it == points_.end()) return false;
-    it->second.default_fallback = std::move(default_fallback);
+    const auto& owner = core::current_owner();
+    auto& point = it->second;
+    if (point.default_fallback && point.fallback_owner != owner) return false;
+    if (owner && default_fallback && !track_owner(owner->mod_id)) return false;
+    point.fallback_owner = default_fallback ? owner : nullptr;
+    point.default_fallback = core::owned_callback(std::move(default_fallback));
     return true;
 }
 
@@ -196,6 +203,7 @@ HookHandle HookArbitrationService::add_observer(std::string_view point_id,
                                                 int32_t priority,
                                                 HookObserverFn fn,
                                                 std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return kInvalidHookHandle;
     if (!fn) {
         if (out_error) *out_error = "observer callback must not be null";
         return kInvalidHookHandle;
@@ -212,7 +220,7 @@ HookHandle HookArbitrationService::add_observer(std::string_view point_id,
     }
     const HookHandle h = next_handle_++;
     auto& vec = it->second.observers;
-    vec.push_back(ObserverEntry{h, std::move(owner_mod_id), priority, std::move(fn)});
+    vec.push_back(ObserverEntry{h, std::move(owner_mod_id), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(vec.begin(), vec.end(), [](const ObserverEntry& a, const ObserverEntry& b) {
         if (a.priority != b.priority) return a.priority > b.priority;
         return a.handle < b.handle;
@@ -225,6 +233,7 @@ HookHandle HookArbitrationService::add_modifier(std::string_view point_id,
                                                 int32_t priority,
                                                 HookModifierFn fn,
                                                 std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return kInvalidHookHandle;
     if (!fn) {
         if (out_error) *out_error = "modifier callback must not be null";
         return kInvalidHookHandle;
@@ -245,7 +254,7 @@ HookHandle HookArbitrationService::add_modifier(std::string_view point_id,
         }
         h = next_handle_++;
         auto& vec = it->second.modifiers;
-        vec.push_back(ModifierEntry{h, std::move(owner_mod_id), priority, std::move(fn)});
+        vec.push_back(ModifierEntry{h, std::move(owner_mod_id), priority, core::owned_callback(std::move(fn))});
         std::stable_sort(vec.begin(), vec.end(), [](const ModifierEntry& a, const ModifierEntry& b) {
             if (a.priority != b.priority) return a.priority > b.priority;
             return a.handle < b.handle;
@@ -265,6 +274,7 @@ ClaimResult HookArbitrationService::claim_replace(std::string_view point_id,
                                                   ClaimOptions opts,
                                                   HookReplaceFn fn,
                                                   HookReleaseFn on_release) {
+    if (!track_owner(owner_mod_id)) return {};
     ClaimResult res{};
     if (owner_mod_id.empty()) {
         res.reason = "claim_replace requires an owning mod_id";
@@ -294,7 +304,7 @@ ClaimResult HookArbitrationService::claim_replace(std::string_view point_id,
 
         if (rec.active_claim) {
             const auto& cur = *rec.active_claim;
-            const bool same_owner = (cur.owner_mod_id == owner_mod_id);
+            const bool same_owner = cur.owner_mod_id == owner_mod_id && core::same_owner(cur.activation);
             const bool can_preempt =
                 same_owner ||
                 (opts.conflict_policy == HookConflictPolicy::Priority && opts.priority > cur.priority);
@@ -313,7 +323,7 @@ ClaimResult HookArbitrationService::claim_replace(std::string_view point_id,
         const HookHandle h = next_handle_++;
         ++rec.claim_epoch;
         rec.active_claim = ClaimEntry{
-            h, owner_mod_id, opts.priority, std::move(opts.reason), std::move(fn), std::move(on_release)};
+            h, owner_mod_id, opts.priority, std::move(opts.reason), core::owned_callback(std::move(fn)), core::owned_callback(std::move(on_release))};
         res.ok = true;
         res.handle = h;
         res.active_owner = owner_mod_id;
@@ -349,6 +359,7 @@ bool HookArbitrationService::release(HookHandle handle, std::string_view request
         for (auto& [pid, rec] : points_) {
             for (auto it = rec.observers.begin(); it != rec.observers.end(); ++it) {
                 if (it->handle == handle) {
+                    if (!core::same_owner(it->activation)) return false;
                     if (!requester_mod_id.empty() && it->owner_mod_id != requester_mod_id) return false;
                     rec.observers.erase(it);
                     return true;
@@ -356,12 +367,14 @@ bool HookArbitrationService::release(HookHandle handle, std::string_view request
             }
             for (auto it = rec.modifiers.begin(); it != rec.modifiers.end(); ++it) {
                 if (it->handle == handle) {
+                    if (!core::same_owner(it->activation)) return false;
                     if (!requester_mod_id.empty() && it->owner_mod_id != requester_mod_id) return false;
                     rec.modifiers.erase(it);
                     return true;
                 }
             }
             if (rec.active_claim && rec.active_claim->handle == handle) {
+                if (!core::same_owner(rec.active_claim->activation)) return false;
                 if (!requester_mod_id.empty() && rec.active_claim->owner_mod_id != requester_mod_id) {
                     return false;
                 }
@@ -407,19 +420,25 @@ size_t HookArbitrationService::unregister_mod(std::string_view mod_id) {
     {
         std::lock_guard lock(mutex_);
         for (auto& [pid, rec] : points_) {
+            if (rec.fallback_owner && rec.fallback_owner == core::current_owner() &&
+                rec.fallback_owner->mod_id == mod_id) {
+                rec.default_fallback = {};
+                rec.fallback_owner.reset();
+                ++removed;
+            }
             const auto obs_before = rec.observers.size();
             rec.observers.erase(std::remove_if(rec.observers.begin(), rec.observers.end(),
-                                               [&](const ObserverEntry& e) { return e.owner_mod_id == mod_id; }),
+                                               [&](const ObserverEntry& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; }),
                                 rec.observers.end());
             removed += (obs_before - rec.observers.size());
 
             const auto mod_before = rec.modifiers.size();
             rec.modifiers.erase(std::remove_if(rec.modifiers.begin(), rec.modifiers.end(),
-                                               [&](const ModifierEntry& e) { return e.owner_mod_id == mod_id; }),
+                                               [&](const ModifierEntry& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; }),
                                 rec.modifiers.end());
             removed += (mod_before - rec.modifiers.size());
 
-            if (rec.active_claim && rec.active_claim->owner_mod_id == mod_id) {
+            if (rec.active_claim && rec.active_claim->activation == core::current_owner() && rec.active_claim->owner_mod_id == mod_id) {
                 if (rec.active_claim->on_release) {
                     releases.push_back(std::move(rec.active_claim->on_release));
                 }

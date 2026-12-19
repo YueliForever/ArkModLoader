@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "ark/core/hal.hpp"
+#include "ark/core/activation.hpp"
 
 namespace ark::runtime {
 
@@ -89,8 +90,8 @@ public:
     uint64_t post_completion(CompletionSlot slot, std::function<void()> fn,
                              std::string_view owner_mod_id = {});
 
-    void begin_mod_generation(std::string_view owner_mod_id);
-    size_t end_mod_generation(std::string_view owner_mod_id);
+    ModGenerationId begin_mod_generation(std::string_view owner_mod_id);
+    size_t end_mod_generation(std::string_view owner_mod_id, ModGenerationId expected = 0);
 
     /**
      * Executes `fn` synchronously on the main/GL thread:
@@ -154,12 +155,15 @@ private:
         CompletionSlot completion_slot;
         std::shared_ptr<std::atomic<ModGenerationId>> generation;
         ModGenerationId generation_id;
+        core::OwnerToken owner = core::current_owner();
         std::atomic<TaskState> state{TaskState::Pending};
     };
 
     using TaskList = std::list<PendingTask>;
     uint64_t post_task(CompletionSlot slot, std::function<void()> fn, std::string_view owner_mod_id);
-    size_t cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped);
+    core::ResourceDomain ownership_;
+    size_t cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped,
+                               const core::OwnerToken& instance = {});
     void refill_completions_locked();
 
     size_t max_queue_size_ = kDefaultMaxQueueSize;

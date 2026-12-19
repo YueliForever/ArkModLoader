@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -70,6 +72,7 @@ struct ThemeSpec {
     std::string song_select_bgm;
     std::vector<ThemeCsbRule> csb_rules;
     std::vector<core::VfsRewriteRuleSpec> rewrite_rules;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct I18nThemeStatus {
@@ -93,6 +96,11 @@ struct I18nThemeStatus {
  * requiring ZERO inline code patching (works identically on ARM64, Houdini, and iOS!).
  */
 class I18nThemeService {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 820);
+    }
+
 public:
     I18nThemeService(core::VirtualFileSystem* vfs = nullptr,
                      IVfsPort* vfs_hooks = nullptr,
@@ -182,12 +190,14 @@ private:
         std::string value;
         int32_t priority = 0;
         uint64_t seq = 0;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct ScopedBinding {
         std::string owner_mod_id;
         std::string target_id;
         std::string theme_id;
+        core::OwnerToken activation = core::current_owner();
     };
 
     void init_exported_api_table();

@@ -1,7 +1,7 @@
 #include "script_host/lua_script_host.hpp"
+#include "script_host/bindings/lua_bind_common.hpp"
 
 #include "ark/core/fs_utf8.hpp"
-#include "host/reflect_host_port.hpp"
 
 #include <algorithm>
 #include <array>
@@ -19,7 +19,6 @@ namespace ark::runtime {
 namespace {
 constexpr size_t kMib = 1024u * 1024u;
 constexpr size_t kSystemMemory = 16 * kMib;
-constexpr size_t kDefaultUserMemory = 16 * kMib;
 constexpr std::string_view kManagerId = "ark.mod_manager";
 }
 
@@ -30,6 +29,8 @@ void LuaScriptHost::set_embedded_manager_reader(EmbeddedScriptReader reader) {
 
 LuaScriptHost::EmbeddedScriptReader LuaScriptHost::embedded_manager_reader() const {
     std::lock_guard lock(vm_mutex());
+    if (!core::is_manager() || !system_vm_->token() ||
+        system_vm_->token()->owner != core::current_owner()) return nullptr;
     return embedded_manager_reader_;
 }
 
@@ -44,7 +45,9 @@ LuaScriptHost::LuaScriptHost(ScriptHostConfig config)
 
 LuaScriptHost::~LuaScriptHost() {
     std::lock_guard lock(vm_mutex());
-    mod_interop_.clear_all(config_.mod_bus);
+    revoke_projections();
+    error_cb_ = {};
+    revoke_all_locked();
     sandbox_.reset_for_vm_close_locked();
     native_bridge_.clear_callbacks_on_vm_reset_locked();
     events_.clear_all_locked();
@@ -79,37 +82,84 @@ bool LuaScriptHost::init_vm_locked(LuaVmCore& core) {
     return false;
 }
 
+LuaScriptHost::Activation* LuaScriptHost::configure_locked(std::string_view mod_id) {
+    if (mod_id.empty()) return nullptr;
+    auto issuer = core::current_owner();
+    if (issuer && (!issuer->active() || issuer->backend != core::Backend::Lua ||
+                   issuer->mod_id != mod_id || issuer->memory_limit_mib == 0 ||
+                   (mod_id == kManagerId) != core::is_manager())) return nullptr;
+    const std::string key(mod_id);
+    if (const auto it = activations_.find(key); it != activations_.end()) {
+        if (!it->second.owner->active() || (issuer && issuer != it->second.owner)) return nullptr;
+        return &it->second;
+    }
+    // While revoking, the activation index is detached before individual
+    // callbacks complete. A reentrant load must not reuse a retiring VM.
+    if (user_vms_.contains(key) || (mod_id == kManagerId && system_vm_->token() && system_vm_->token()->owner)) {
+        return nullptr;
+    }
+    // Standalone embeds can start scripts without a package manager. A fresh
+    // registry still needs a new identity and starts without permissions.
+    if (!issuer) {
+        core::ModManifest manifest;
+        manifest.id = key;
+        manifest.manifest_version = 2;
+        const auto authority = mod_id == kManagerId ? core::Authority::Manager : core::Authority::User;
+        issuer = core::issue_owner(manifest, core::Backend::Lua, 0, {}, authority);
+        if (!issuer) return nullptr;
+    }
+    Activation activation{issuer, {}, issuer->capability_ids,
+                          issuer->experimental_apis, issuer->memory_limit_mib};
+    return &activations_.emplace(key, std::move(activation)).first->second;
+}
+
+const LuaScriptHost::Activation* LuaScriptHost::grant_locked(std::string_view mod_id) const {
+    const auto it = activations_.find(std::string(mod_id));
+    if (it == activations_.end() || !it->second.owner->active()) return nullptr;
+    if (core::current_owner() && !core::same_owner(it->second.owner)) return nullptr;
+    return &it->second;
+}
+
 std::shared_ptr<LuaVmCore> LuaScriptHost::find_vm_locked(std::string_view mod_id, bool create) {
-    if (mod_id == kManagerId) return system_vm_;
+    const auto* activation = create ? configure_locked(mod_id) : nullptr;
+    if (create && !activation) return {};
+    if (mod_id == kManagerId) {
+        if (activation && system_vm_->token() && !system_vm_->token()->owner) {
+            system_vm_->token()->owner = activation->owner;
+        }
+        return system_vm_;
+    }
     const std::string key(mod_id);
     if (const auto it = user_vms_.find(key); it != user_vms_.end()) return it->second;
-    if (!create) return {};
-    const auto limit = user_vm_limits_.find(key);
-    auto core = std::make_shared<LuaVmCore>(limit == user_vm_limits_.end() ? kDefaultUserMemory : limit->second,
-                                            user_budget_);
-    if (!init_vm_locked(*core)) return {};
-    user_vms_.emplace(key, core);
-    return core;
+    if (!activation) return {};
+    auto vm = std::make_shared<LuaVmCore>(activation->memory_mib * kMib, user_budget_);
+    if (!init_vm_locked(*vm)) return {};
+    vm->token()->owner = activation->owner;
+    user_vms_.emplace(key, vm);
+    return vm;
 }
 
 std::shared_ptr<LuaVmCore> LuaScriptHost::find_vm_locked(const std::shared_ptr<LuaVmToken>& token) {
-    if (!token) return {};
-    if (system_vm_->token() == token) return system_vm_;
-    for (const auto& [_, vm] : user_vms_) {
-        if (vm->token() == token) return vm;
-    }
-    return {};
+    if (!token || !token->owner || !token->owner->active()) return {};
+    auto vm = find_vm_locked(token->owner->mod_id, false);
+    return vm && vm->token() == token ? vm : nullptr;
 }
 
 LuaScriptHost::ScopedVm::ScopedVm(LuaScriptHost& host, std::string_view mod_id, bool create)
-    : ScopedVm(host, host.find_vm_locked(mod_id, create)) {}
+    : ScopedVm(host, create || host.grant_locked(mod_id)
+                        ? host.find_vm_locked(mod_id, create)
+                        : std::shared_ptr<LuaVmCore>{}) {}
 
 LuaScriptHost::ScopedVm::ScopedVm(LuaScriptHost& host, const std::shared_ptr<LuaVmToken>& token)
     : ScopedVm(host, host.find_vm_locked(token)) {}
 
 LuaScriptHost::ScopedVm::ScopedVm(LuaScriptHost& host, std::shared_ptr<LuaVmCore> vm)
-    : host_(host), previous_(host.selected_vm_), current_(std::move(vm)) {
-    if (!current_) return;
+    : host_(host), previous_(host.selected_vm_), current_(std::move(vm)),
+      scope_(current_ && current_->token() ? current_->token()->owner : core::current_owner()) {
+    if (!current_ || !current_->token() || !current_->token()->owner || !current_->token()->owner->active()) {
+        current_.reset();
+        return;
+    }
     host_.selected_vm_ = current_.get();
     if (auto* L = current_->state()) current_->token()->drain_locked(L);
 }
@@ -177,19 +227,15 @@ std::vector<LuaBindingMetaEntry> LuaScriptHost::list_bindings(std::string_view n
  * core::INativeLuaBridge (delegated to NativeLuaBridgeAdapter)
  * -------------------------------------------------------------------------- */
 
-bool LuaScriptHost::register_native_lua_namespace(std::string_view owner_mod_id,
+bool LuaScriptHost::register_native_lua_namespace(const core::OwnerToken& owner,
                                                   bool allow_first_party_ark_namespace,
                                                   const ArkNativeLuaNamespaceSpec& spec) {
-    return native_bridge_.register_namespace(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+    return native_bridge_.register_namespace(*this, owner, allow_first_party_ark_namespace, spec);
 }
 
-bool LuaScriptHost::unregister_native_lua_namespace(std::string_view owner_mod_id,
+bool LuaScriptHost::unregister_native_lua_namespace(const core::OwnerToken& owner,
                                                     std::string_view namespace_path) {
-    return native_bridge_.unregister_namespace(*this, owner_mod_id, namespace_path);
-}
-
-void LuaScriptHost::unregister_native_lua_owner(std::string_view owner_mod_id) {
-    native_bridge_.unregister_owner(*this, owner_mod_id);
+    return native_bridge_.unregister_namespace(*this, owner, namespace_path);
 }
 
 ArkLuaTableHandle LuaScriptHost::lua_create_table(ArkLuaCallContext* call,
@@ -238,23 +284,23 @@ void LuaScriptHost::lua_set_error(ArkLuaCallContext* call, const char* message) 
     native_bridge_.set_error(*this, call, message);
 }
 
-ArkLuaCallbackRef LuaScriptHost::lua_retain_callback(std::string_view owner_mod_id,
+ArkLuaCallbackRef LuaScriptHost::lua_retain_callback(const core::OwnerToken& owner,
                                                      ArkLuaCallContext* call,
                                                      ArkLuaCallbackRef transient_ref) {
-    return native_bridge_.retain_callback(*this, owner_mod_id, call, transient_ref);
+    return native_bridge_.retain_callback(*this, owner, call, transient_ref);
 }
 
-bool LuaScriptHost::lua_invoke_callback(std::string_view owner_mod_id,
+bool LuaScriptHost::lua_invoke_callback(const core::OwnerToken& owner,
                                         ArkLuaCallbackRef cb_ref,
                                         ArkLuaInvokeSetupFn setup_args,
                                         void* setup_user_data) {
     return native_bridge_.invoke_callback_ex(
-        *this, owner_mod_id, cb_ref, setup_args, setup_user_data, nullptr, nullptr);
+        *this, owner, cb_ref, setup_args, setup_user_data, nullptr, nullptr);
 }
 
-void LuaScriptHost::lua_release_callback(std::string_view owner_mod_id,
+void LuaScriptHost::lua_release_callback(const core::OwnerToken& owner,
                                          ArkLuaCallbackRef cb_ref) {
-    native_bridge_.release_callback(*this, owner_mod_id, cb_ref);
+    native_bridge_.release_callback(*this, owner, cb_ref);
 }
 
 bool LuaScriptHost::lua_table_foreach(ArkLuaCallContext* call,
@@ -264,36 +310,36 @@ bool LuaScriptHost::lua_table_foreach(ArkLuaCallContext* call,
     return native_bridge_.table_foreach(*this, call, table, visitor, user_data);
 }
 
-bool LuaScriptHost::lua_invoke_callback_ex(std::string_view owner_mod_id,
+bool LuaScriptHost::lua_invoke_callback_ex(const core::OwnerToken& owner,
                                            ArkLuaCallbackRef cb_ref,
                                            ArkLuaInvokeSetupFn setup_args,
                                            void* setup_user_data,
                                            ArkLuaInvokeResultFn handle_results,
                                            void* result_user_data) {
     return native_bridge_.invoke_callback_ex(
-        *this, owner_mod_id, cb_ref, setup_args, setup_user_data, handle_results, result_user_data);
+        *this, owner, cb_ref, setup_args, setup_user_data, handle_results, result_user_data);
 }
 
-bool LuaScriptHost::register_native_lua_scene_role(std::string_view owner_mod_id,
+bool LuaScriptHost::register_native_lua_scene_role(const core::OwnerToken& owner,
                                                    bool allow_first_party_ark_namespace,
                                                    const ArkNativeLuaSceneRoleSpec& spec) {
-    return native_bridge_.register_scene_role(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+    return native_bridge_.register_scene_role(*this, owner, allow_first_party_ark_namespace, spec);
 }
 
-bool LuaScriptHost::unregister_native_lua_scene_role(std::string_view owner_mod_id,
+bool LuaScriptHost::unregister_native_lua_scene_role(const core::OwnerToken& owner,
                                                      std::string_view role_name) {
-    return native_bridge_.unregister_scene_role(*this, owner_mod_id, role_name);
+    return native_bridge_.unregister_scene_role(*this, owner, role_name);
 }
 
-bool LuaScriptHost::register_native_lua_hook_payload(std::string_view owner_mod_id,
+bool LuaScriptHost::register_native_lua_hook_payload(const core::OwnerToken& owner,
                                                      bool allow_first_party_ark_namespace,
                                                      const ArkNativeLuaHookPayloadSpec& spec) {
-    return native_bridge_.register_hook_payload(*this, owner_mod_id, allow_first_party_ark_namespace, spec);
+    return native_bridge_.register_hook_payload(*this, owner, allow_first_party_ark_namespace, spec);
 }
 
-bool LuaScriptHost::unregister_native_lua_hook_payload(std::string_view owner_mod_id,
+bool LuaScriptHost::unregister_native_lua_hook_payload(const core::OwnerToken& owner,
                                                        std::string_view type_tag) {
-    return native_bridge_.unregister_hook_payload(*this, owner_mod_id, type_tag);
+    return native_bridge_.unregister_hook_payload(*this, owner, type_tag);
 }
 
 /* --------------------------------------------------------------------------
@@ -309,13 +355,8 @@ void LuaScriptHost::set_scene_hooks(SceneApiNameResolver name_resolver,
                       std::move(closer), std::move(alive_checker));
 }
 
-void LuaScriptHost::set_descriptor_unregistrar(DescriptorUnregistrar unregistrar) {
-    std::lock_guard lock(vm_mutex());
-    descriptor_unregistrar_ = std::move(unregistrar);
-}
-
 void LuaScriptHost::release_custom_scene_type_refs(CustomSceneTypeSpec& spec) {
-    ScopedVm selected(*this, spec.owner_mod_id);
+    ScopedVm selected(*this, spec.vm);
     LuaSceneRegistry::release_type_refs(selected.state(), spec);
 }
 
@@ -397,47 +438,80 @@ void LuaScriptHost::set_sandbox_mode(ArkSandboxMode mode) {
 void LuaScriptHost::revoke_projections() {
     std::lock_guard lock(vm_mutex());
     projections_.clear();
-    descriptor_unregistrar_ = {};
-    reflect_cleanup_ = nullptr;
+}
+
+void LuaScriptHost::set_mod_script_root(std::string_view mod_id, std::string_view root_dir) {
+    std::lock_guard lock(vm_mutex());
+    if (auto* activation = configure_locked(mod_id)) activation->script_root = root_dir;
+}
+
+std::string LuaScriptHost::mod_script_root(std::string_view mod_id) const {
+    std::lock_guard lock(vm_mutex());
+    const auto* activation = grant_locked(mod_id);
+    return activation ? activation->script_root : std::string{};
 }
 
 void LuaScriptHost::set_mod_capabilities(std::string_view mod_id, uint32_t capabilities) {
     std::lock_guard lock(vm_mutex());
-    sandbox_.set_mod_capabilities_locked(mod_id, capabilities);
+    if (auto* activation = configure_locked(mod_id)) {
+        if (core::current_owner()) activation->owner->capabilities.fetch_and(capabilities);
+        else activation->owner->capabilities.store(capabilities);
+    }
 }
 
 void LuaScriptHost::set_mod_capability_ids(std::string_view mod_id, const std::vector<std::string>& capability_ids) {
     std::lock_guard lock(vm_mutex());
-    sandbox_.set_mod_capability_ids_locked(mod_id, capability_ids);
+    auto* activation = configure_locked(mod_id);
+    if (!activation) return;
+    std::vector<std::string> ids;
+    for (const auto& raw : capability_ids) {
+        const auto flag = core::ModManifest::parse_capability_id_to_flag(raw);
+        if (flag != ARK_CAP_NONE) {
+            if (!core::current_owner()) activation->owner->capabilities.fetch_or(flag);
+            continue;
+        }
+        auto id = core::ModManifest::normalize_capability_id(raw);
+        if (id.empty()) continue;
+        if (core::current_owner() && std::find(activation->capability_ids.begin(), activation->capability_ids.end(),
+                                               id) == activation->capability_ids.end()) continue;
+        ids.push_back(std::move(id));
+    }
+    activation->capability_ids = std::move(ids);
 }
 
 void LuaScriptHost::set_mod_experimental_apis(std::string_view mod_id, bool allowed) {
     std::lock_guard lock(vm_mutex());
-    sandbox_.set_mod_experimental_apis_locked(mod_id, allowed);
+    if (auto* activation = configure_locked(mod_id)) {
+        activation->experimental = allowed && (!core::current_owner() || activation->owner->experimental_apis);
+    }
 }
 
 uint32_t LuaScriptHost::mod_capabilities(std::string_view mod_id) const {
     std::lock_guard lock(vm_mutex());
-    return sandbox_.mod_capabilities_locked(mod_id);
-}
-
-bool LuaScriptHost::has_mod_capability_entry(std::string_view mod_id) const {
-    std::lock_guard lock(vm_mutex());
-    return sandbox_.has_mod_capability_entry_locked(mod_id);
+    const auto* activation = grant_locked(mod_id);
+    return activation ? activation->owner->capabilities.load() : 0;
 }
 
 bool LuaScriptHost::has_capability(std::string_view mod_id, uint32_t cap) const {
-    return (mod_capabilities(mod_id) & cap) == cap;
+    std::lock_guard lock(vm_mutex());
+    const auto* activation = grant_locked(mod_id);
+    return activation && activation->owner->permits(cap);
 }
 
 bool LuaScriptHost::has_capability_id(std::string_view mod_id, std::string_view capability_id) const {
     std::lock_guard lock(vm_mutex());
-    return sandbox_.has_capability_id_locked(mod_id, capability_id);
+    const auto* activation = grant_locked(mod_id);
+    if (!activation || capability_id.empty()) return false;
+    const auto flag = core::ModManifest::parse_capability_id_to_flag(capability_id);
+    if (flag != ARK_CAP_NONE) return activation->owner->permits(flag);
+    const auto& ids = activation->capability_ids;
+    return std::find(ids.begin(), ids.end(), core::ModManifest::normalize_capability_id(capability_id)) != ids.end();
 }
 
 bool LuaScriptHost::allows_experimental_apis(std::string_view mod_id) const {
     std::lock_guard lock(vm_mutex());
-    return sandbox_.allows_experimental_apis_locked(mod_id);
+    const auto* activation = grant_locked(mod_id);
+    return activation && activation->experimental;
 }
 
 void LuaScriptHost::warn_deprecated_api_once(std::string_view mod_id, std::string_view full_api_name) {
@@ -466,14 +540,13 @@ LuaScriptHost::ModErrorCallback LuaScriptHost::error_callback() const {
 
 void LuaScriptHost::reset_vm() {
     std::lock_guard lock(vm_mutex());
+    revoke_all_locked();
     scenes_.close_all_and_reset(this, nullptr);
-    mod_interop_.clear_all(config_.mod_bus);
     events_.clear_all_locked();
     sandbox_.reset_for_vm_close_locked();
     native_bridge_.clear_callbacks_on_vm_reset_locked();
     debug_.reset_runtime_state_locked();
     user_vms_.clear();
-    user_vm_limits_.clear();
     system_vm_ = std::make_shared<LuaVmCore>(kSystemMemory);
     user_budget_->peak.store(user_budget_->used.load());
     init_vm_locked(*system_vm_);
@@ -481,32 +554,55 @@ void LuaScriptHost::reset_vm() {
 
 void LuaScriptHost::set_mod_memory_limit(std::string_view mod_id, uint32_t mib) {
     std::lock_guard lock(vm_mutex());
-    if (mod_id != kManagerId) {
-        const size_t limit = mib == 32 ? 32 * kMib : kDefaultUserMemory;
-        user_vm_limits_.insert_or_assign(std::string(mod_id), limit);
-        if (auto core = find_vm_locked(mod_id, false)) core->set_memory_limit_bytes(limit);
-    }
+    if (mod_id == kManagerId) return;
+    auto* activation = configure_locked(mod_id);
+    if (!activation) return;
+    const uint32_t requested = mib == 32 ? 32 : 16;
+    activation->memory_mib = core::current_owner()
+        ? std::min(requested, activation->owner->memory_limit_mib) : requested;
+    if (auto vm = find_vm_locked(mod_id, false)) vm->set_memory_limit_bytes(activation->memory_mib * kMib);
+}
+
+void LuaScriptHost::revoke_all_locked() {
+    // Detach the index first. A callback cannot inherit a previous VM's grants.
+    decltype(activations_) retired;
+    retired.swap(activations_);
+    for (const auto& [_, activation] : retired) activation.owner->invalidate();
+    for (const auto& [_, activation] : retired) activation.owner->revoke();
 }
 
 void LuaScriptHost::remove_callbacks_for_mod(std::string_view mod_id) {
     std::lock_guard lock(vm_mutex());
-    ScopedVm selected(*this, mod_id);
-    lua_State* L = selected.state();
-    scenes_.prune_mod(this, L, mod_id, descriptor_unregistrar_);
-    if (L) vm().erase_mod_metrics_locked(mod_id);
-    sandbox_.remove_mod_locked(L, mod_id);
-    native_bridge_.prune_callbacks_for_caller_locked(L, mod_id);
-    mod_interop_.prune_mod(config_.mod_bus, mod_id);
-    events_.prune_mod_locked(L, mod_id);
-    if (reflect_cleanup_) reflect_cleanup_->on_mod_unloaded(mod_id);
+    const std::string key(mod_id);
+    const auto found = activations_.find(key);
+    if (found == activations_.end()) return;
+    const auto owner = found->second.owner;
+    if (core::current_owner() && core::current_owner() != owner) return;
+    core::OwnerScope scope(owner);
+    activations_.erase(found);
+    owner->revoke();
+    const auto vm = find_vm_locked(key, false);
+    lua_State* L = vm ? vm->state() : nullptr;
+    if (L) vm->erase_mod_metrics_locked(key);
+    sandbox_.remove_mod_locked(L, key);
+    if (vm) native_bridge_.prune_callbacks_for_caller_locked(L, vm->token());
     sandbox_.forget_vm_locked(L);
-    if (mod_id == kManagerId) {
+    if (key == kManagerId) {
         system_vm_ = std::make_shared<LuaVmCore>(kSystemMemory);
         init_vm_locked(*system_vm_);
     } else {
-        user_vms_.erase(std::string(mod_id));
-        user_vm_limits_.erase(std::string(mod_id));
+        user_vms_.erase(key);
     }
+}
+
+bool LuaScriptHost::track_custom_scene(std::string_view mod_id) {
+    return ownership_.track(mod_id, [this](std::string_view id) {
+        std::lock_guard lock(vm_mutex());
+        const auto vm = find_vm_locked(id, false);
+        if (vm && vm->token()->owner == core::current_owner()) {
+            scenes_.prune_owner(this, vm->state());
+        }
+    }, 850);
 }
 
 LuaScriptHost::ScopedModExecution::ScopedModExecution(LuaScriptHost* host,
@@ -651,7 +747,19 @@ bool LuaScriptHost::execute_file(std::string_view mod_id,
 void LuaScriptHost::subscribe_lua_event(idl::LuaEventSlot slot, int ref, std::string owner_mod_id,
                                         int32_t priority, core::EventFilter filter, bool intercept) {
     std::lock_guard lock(vm_mutex());
-    events_.subscribe_locked(slot, ref, std::move(owner_mod_id), priority, std::move(filter), intercept);
+    if (!vm_token() || !vm_token()->owner || !core::same_owner(vm_token()->owner) ||
+        static_cast<size_t>(slot) >= idl::kLuaEventSlotCount ||
+        !ownership_.track(owner_mod_id, [this](std::string_view id) {
+            std::lock_guard cleanup_lock(vm_mutex());
+            const auto vm = find_vm_locked(id, false);
+            if (vm && vm->token()->owner == core::current_owner()) {
+                events_.prune_vm_locked(vm->state(), vm->token());
+            }
+        }, 1000)) {
+        if (vm_state()) luaL_unref(vm_state(), LUA_REGISTRYINDEX, ref);
+        return;
+    }
+    events_.subscribe_locked(slot, ref, vm_token(), priority, std::move(filter), intercept);
 }
 
 size_t LuaScriptHost::lua_event_subscriber_count(idl::LuaEventSlot slot) const {
@@ -733,7 +841,7 @@ void LuaScriptHost::dispatch_frame(float dt) {
     core::ScopedTraceSection frame_trace("ark.lua.frame");
     (void)events_.dispatch_payload(*this, idl::LuaEventSlot::FrameTick, &dt);
 
-    std::vector<std::pair<std::string, std::string>> errors;
+    std::vector<std::pair<core::OwnerToken, std::string>> errors;
     ModErrorCallback err_cb;
     {
         std::lock_guard lock(vm_mutex());
@@ -743,26 +851,30 @@ void LuaScriptHost::dispatch_frame(float dt) {
         for (const auto root : custom_roots) {
             const auto target = scenes_.resolve_update_target(root);
             if (!target) continue;
-            ScopedVm selected(*this, target->owner_mod_id);
+            ScopedVm selected(*this, target->vm);
             lua_State* L = selected.state();
             if (!L) continue;
             ScopedModExecution exec(this, target->owner_mod_id, "lua.custom_scene.on_update", true);
-            lua_rawgeti(L, LUA_REGISTRYINDEX, target->on_update_ref);
-            push_custom_scene_proxy(L, target->type_id, root);
-            lua_pushnumber(L, static_cast<lua_Number>(dt));
+            std::string emsg;
             reset_watchdog();
-            if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+            if (!lua_bind::protected_invoke(L, [&](lua_State* state) {
+                    lua_rawgeti(state, LUA_REGISTRYINDEX, target->on_update_ref);
+                    push_custom_scene_proxy(state, target->type_id, root);
+                    lua_pushnumber(state, static_cast<lua_Number>(dt));
+                    lua_call(state, 2, 0);
+                }, &emsg)) {
                 exec.mark_error();
-                const char* err = lua_tostring(L, -1);
-                std::string emsg = err ? err : "custom scene on_update error";
                 log(ARK_LOG_ERROR, "custom scene on_update error (" + target->type_id + "): " + emsg);
-                lua_pop(L, 1);
-                errors.emplace_back(target->owner_mod_id, std::move(emsg));
+                errors.emplace_back(target->vm->owner, std::move(emsg));
             }
         }
     }
     if (err_cb) {
-        for (const auto& [mid, emsg] : errors) err_cb(mid, emsg, false);
+        for (const auto& [owner, emsg] : errors) {
+            if (!owner->active()) continue;
+            core::OwnerScope scope(owner);
+            err_cb(owner->mod_id, emsg, false);
+        }
     }
 }
 

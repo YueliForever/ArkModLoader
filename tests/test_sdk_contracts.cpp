@@ -134,6 +134,9 @@ struct BridgeTestState {
     std::string last_caller;
     ArkLuaCallbackRef retained_cb = ARK_INVALID_LUA_CALLBACK_REF;
     int invoke_count = 0;
+    const ArkHostAPI* host = nullptr;
+    const ArkModContext* foreign = nullptr;
+    ArkLuaCallContext* borrowed = nullptr;
 };
 
 ArkValue mk_str(std::string_view sv) noexcept {
@@ -176,6 +179,19 @@ bool fn_echo(ArkLuaCallContext* call, const char* caller_mod_id,
              const ArkValue* args, size_t argc, void* ud) {
     auto* st = static_cast<BridgeTestState*>(ud);
     st->last_caller = caller_mod_id ? caller_mod_id : "";
+    st->borrowed = call;
+    if (!st->host->get_mod_id(st->owner_ctx) || st->host->get_mod_id(st->foreign)) return false;
+    const auto lua_owner = ark::core::current_owner();
+    const auto executor = ark::core::native_lua_executor();
+    if (!lua_owner || lua_owner->backend != ark::core::Backend::Lua || lua_owner->mod_id != st->last_caller ||
+        !executor || executor->backend != ark::core::Backend::Native ||
+        ark::core::native_resource_owner(executor->mod_id) != executor ||
+        ark::core::native_resource_owner(st->last_caller) != lua_owner) return false;
+    {
+        ark::core::OwnerScope nested(lua_owner);
+        if (ark::core::native_lua_executor()) return false;
+    }
+    if (ark::core::native_lua_executor() != executor) return false;
 
     const ArkValue c = mk_str(st->last_caller);
     st->api->lua_push_result(call, &c);
@@ -458,12 +474,18 @@ void test_declarative_bindings_and_module_self_registration() {
         )LUA", &err));
         ARK_CHECK(gated_calls == 1);
 
-        // reset_vm() replays all declarative namespaces & hooks cleanly
+        // The namespace survives a VM reset. A new activation must receive
+        // an explicit grant before it can call a cached privileged function.
         host.reset_vm();
         ARK_CHECK(host.execute_script("mod.priv", 20, R"LUA(
             ark.ext.demo.ping()
-            ark.ext.demo.secret_op()
+            secret = ark.ext.demo.secret_op
+            local ok, why = secret()
+            assert(ok == nil and why:find("missing required capability", 1, true))
         )LUA", &err));
+        ARK_CHECK(open_calls == 2 && gated_calls == 1);
+        host.set_mod_capabilities("mod.priv", ARK_CAP_LOCAL_IPC);
+        ARK_CHECK(host.execute_script("mod.priv", 20, "secret()", &err));
         ARK_CHECK(open_calls == 2 && gated_calls == 2);
     }
 
@@ -892,6 +914,44 @@ void test_c_abi_mod_context_and_scene_handle_security() {
     ARK_CHECK(api.import_mod_api("evil.spoof", "replay", 0x00010000u, &probe_exp));
     ARK_CHECK(std::string(probe_exp.owner_mod_id) == "evil.spoof");
 
+    // These synchronous main-GL APIs run after the first director frame in production.
+    host.main_thread()->bind_current_thread_as_main();
+    // A raw imported C table can request synchronous work on its own
+    // registered handler. It cannot change the initiator or borrow a reply.
+    const auto* dispatch = ark::sdk::import_api<ArkDispatchAPI>(&api);
+    const auto caller = loader.contexts().resolve(unpriv_ctx)->owner;
+    const auto executor = loader.contexts().resolve(peer_ctx)->owner;
+    struct RpcTrace {
+        OwnerToken caller;
+        OwnerToken executor;
+    } rpc;
+    ARK_CHECK(dispatch && dispatch->register_handler(peer_ctx, "good.peer:sync", 0,
+        [](const char*, size_t, ArkDispatchReply, void*, void* ud) {
+            auto* trace = static_cast<RpcTrace*>(ud);
+            trace->caller = ModBus::current_dispatch().initiator;
+            trace->executor = current_owner();
+            return ARK_DISPATCH_OK;
+        }, &rpc));
+    {
+        OwnerScope scope(caller);
+        ARK_CHECK(dispatch->call(peer_ctx, "good.peer:sync", 0, "null", 4,
+            [](const char*, size_t, void*) { return true; }, nullptr) == ARK_DISPATCH_INVALID_ARGUMENT);
+        ARK_CHECK(!rpc.caller && !rpc.executor);
+        ARK_CHECK(dispatch->call(peer_ctx, "good.peer:sync", 0, "null", 4, nullptr, nullptr) == ARK_DISPATCH_OK);
+        ARK_CHECK(rpc.caller == caller && rpc.executor == executor && current_owner() == caller);
+        ARK_CHECK(!api.get_mod_id(peer_ctx));
+    }
+    ModManifest sibling_manifest;
+    sibling_manifest.id = executor->mod_id;
+    for (const auto backend : {Backend::Lua, Backend::Wasm, Backend::Native}) {
+        OwnerScope scope(issue_owner(sibling_manifest, backend));
+        ARK_CHECK(!api.get_mod_id(peer_ctx));
+        if (backend != Backend::Native) {
+            ARK_CHECK(dispatch->call(peer_ctx, "good.peer:sync", 0, "null", 4, nullptr, nullptr) ==
+                      ARK_DISPATCH_INVALID_ARGUMENT);
+        }
+    }
+
     int peer_bin_hits = 0;
     const uint64_t peer_bin_sub = api.subscribe_binary_event(
         peer_ctx, "m84.test.ping",
@@ -920,17 +980,24 @@ void test_c_abi_mod_context_and_scene_handle_security() {
     ArkSceneHandle entered_h = ARK_INVALID_SCENE_HANDLE;
     ArkSceneHandle exited_h = ARK_INVALID_SCENE_HANDLE;
     uint64_t entered_root = 0;
+    const auto* sibling = loader.issue_test_mod_context("good.peer", ARK_CAP_NONE);
+    ARK_CHECK(sibling && sibling != peer_ctx);
     struct SceneTrace {
+        ArkLoader* loader;
+        const ArkModContext* sibling;
+        OwnerToken observed;
         ArkSceneHandle* entered;
         ArkSceneHandle* exited;
         uint64_t* root;
-    } strace{&entered_h, &exited_h, &entered_root};
+    } strace{&loader, sibling, {}, &entered_h, &exited_h, &entered_root};
 
     const uint64_t se_sub = lc_api->subscribe_scene_enter(
         peer_ctx,
         [](const ArkSceneEventInfo* ev, void* ud) {
             if (!ev || !ud) return;
             auto* t = static_cast<SceneTrace*>(ud);
+            t->observed = current_owner();
+            t->loader->revoke_mod_context(t->sibling);
             *t->entered = ev->scene_handle;
             *t->root = ev->root_node_handle;
         },
@@ -944,12 +1011,23 @@ void test_c_abi_mod_context_and_scene_handle_security() {
         &strace);
     ARK_CHECK(se_sub != 0 && sx_sub != 0);
 
+    // The sibling has the same stable name but cannot cancel this subscription.
+    // Retiring it from the first callback must also invalidate its saved snapshot.
+    lc_api->unsubscribe_scene_enter(sibling, se_sub);
+    int stale_hits = 0;
+    ARK_CHECK(lc_api->subscribe_scene_enter(sibling,
+        [](const ArkSceneEventInfo*, void* ud) { ++*static_cast<int*>(ud); }, &stale_hits) != 0);
+
     void* const fake_scene_ptr = reinterpret_cast<void*>(0x10000);
     auto& bus = host.module_registry().events();
     bus.publish(SceneEnterEvent{RuntimeSceneEvent{"GameScene", fake_scene_ptr, 777u, false}});
     const ArkSceneHandle h1 = host.c_abi_event_projection().last_entered_scene_handle();
     ARK_CHECK(h1 != ARK_INVALID_SCENE_HANDLE && entered_h == h1 && entered_root == 777u);
     ARK_CHECK(lc_api->is_scene_handle_valid(h1));
+    ARK_CHECK(stale_hits == 0 && api.get_mod_id(sibling) == nullptr);
+    ARK_CHECK(strace.observed && strace.observed->backend == Backend::Native);
+    ARK_CHECK(strace.observed->mod_id == "good.peer" && strace.observed->permits(ARK_CAP_VFS_OVERLAY));
+    ARK_CHECK(!current_owner());
 
     bus.publish(SceneExitEvent{RuntimeSceneEvent{"GameScene", fake_scene_ptr, 777u, false}});
     ARK_CHECK(exited_h == h1);
@@ -965,6 +1043,7 @@ void test_c_abi_mod_context_and_scene_handle_security() {
     ARK_CHECK(!lc_api->is_scene_handle_valid(h2));
 
     loader.revoke_mod_context(peer_ctx);
+    ARK_CHECK(!strace.observed->active() && !strace.observed->permits(ARK_CAP_VFS_OVERLAY));
     host.shutdown();
 }
 
@@ -978,6 +1057,8 @@ void test_c_abi_standalone_replay_dogfooding() {
     fs::create_directories(tmp / "mods", ec);
 
     MockNodeOps* raw_mock_ops = nullptr;
+    // Failure unwinding must shut down the native owner before closing the DSO.
+    ScopedDynamicLibrary replay_dso;
     RuntimeHost host;
     const auto summary = host.start(make_modes_only_dogfood_config(tmp, &raw_mock_ops));
     ARK_CHECK(summary.error.empty() && host.is_started());
@@ -987,7 +1068,6 @@ void test_c_abi_standalone_replay_dogfooding() {
     const ArkModContext* peer_ctx = loader.issue_test_mod_context("good.peer", ARK_CAP_VFS_OVERLAY);
     ARK_CHECK(peer_ctx != nullptr);
 
-    ScopedDynamicLibrary replay_dso;
     const ArkReplayAPI* replay_api = nullptr;
     load_standalone_replay_dso(loader, replay_dso, &replay_api);
     ARK_CHECK(replay_api != nullptr);
@@ -1089,6 +1169,8 @@ void test_c_abi_standalone_replay_dogfooding() {
         host.module_registry().events().publish(GameplayExitEvent{&ge});
     }
 
+    // These synchronous main-GL APIs run after the first director frame in production.
+    host.main_thread()->bind_current_thread_as_main();
     // Run #3: Offline playback sandbox gate, NOT SAVED latch, seek & clean DSO unload
     loader.set_sandbox_mode(ARK_SANDBOX_STANDARD);
     ARK_CHECK(!replay_api->start_playback("mod.viewer", pb_id.c_str(), false, true));
@@ -1355,6 +1437,11 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
     // Third-party mod CAN register its own `ext.<mod_id>` namespace, and peer mod CANNOT clobber it
     ARK_CHECK(try_reg(third_a, "ext.com.example.alpha"));
     ARK_CHECK(!try_reg(third_b, "ext.com.example.alpha"));
+    const auto* other_a = loader.issue_test_mod_context("com.example.alpha", ARK_CAP_NONE);
+    ARK_CHECK(other_a && !try_reg(other_a, "ext.com.example.alpha"));
+    state.host = &api;
+    state.foreign = other_a;
+    ARK_CHECK(!lua_bridge->unregister_lua_namespace(other_a, "ext.com.example.alpha"));
 
     // 2. Configure two Lua mods: one restricted (Manifest v2 ^1.0.0, no caps, no experimental) and one privileged
     lua.set_mod_capabilities("lua.restricted", ARK_CAP_NONE);
@@ -1408,6 +1495,8 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
         _G.captured_echo = ns.echo
     )LUA"));
     ARK_CHECK(state.last_caller == "lua.restricted");
+    ARK_CHECK(!current_owner() && !native_lua_executor());
+    ARK_CHECK(state.borrowed && lua_bridge->lua_create_table(state.borrowed, 0, 0) == ARK_INVALID_LUA_TABLE_HANDLE);
     ARK_CHECK(lua.deprecated_warning_count() >= 1);
 
     // Switch sandbox to OFFLINE and verify privileged mod passes all gates + retained callback invocation
@@ -1426,6 +1515,9 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
         end))
     )LUA"));
     ARK_CHECK(state.retained_cb != ARK_INVALID_LUA_CALLBACK_REF);
+    ARK_CHECK(!lua_bridge->lua_invoke_callback(other_a, state.retained_cb, nullptr, nullptr));
+    lua_bridge->lua_release_callback(other_a, state.retained_cb);
+    loader.revoke_mod_context(other_a);
 
     struct PingArgs {
         const ArkHostLuaBridgeAPI* api;
@@ -1434,6 +1526,10 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
     } ping1{lua_bridge, 7, "v2.0"};
     auto setup = [](ArkLuaCallContext* call, void* ud) {
         const auto* p = static_cast<const PingArgs*>(ud);
+        if (!native_lua_executor() || native_lua_executor()->mod_id != "com.example.alpha") {
+            p->api->lua_set_error(call, "missing setup executor");
+            return;
+        }
         if (!p->tag) {
             p->api->lua_set_error(call, "missing tag");
             return;
@@ -1448,7 +1544,8 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
     };
     auto check_result = [](ArkLuaCallContext* call, const ArkValue* values, size_t count, void* ud) {
         const auto* expected = static_cast<const PingArgs*>(ud);
-        if (count != 2 || values[0].type != ARK_VAL_INT || values[0].int_val != expected->seq ||
+        if (!native_lua_executor() || native_lua_executor()->mod_id != "com.example.alpha" ||
+            count != 2 || values[0].type != ARK_VAL_INT || values[0].int_val != expected->seq ||
             values[1].type != ARK_VAL_NUMBER || values[1].num_val != 0x1p63 || values[1].int_val != 0) {
             expected->api->lua_set_error(call, "invalid ping result");
         }
@@ -1465,14 +1562,36 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
         "assert(#_G.pings == 2 and _G.pings[1] == '6:bad' and _G.pings[2] == '7:v2.0')"));
 
     // Unloading the Lua caller mod automatically prunes its retained native callbacks!
+    const auto stale_callback = state.retained_cb;
     lua.remove_callbacks_for_mod("lua.privileged");
-    ARK_CHECK(!lua_bridge->lua_invoke_callback(third_a, state.retained_cb, nullptr, nullptr));
+    ARK_CHECK(!lua_bridge->lua_invoke_callback(third_a, stale_callback, nullptr, nullptr));
+    ARK_CHECK(run("lua.privileged", R"LUA(
+        assert(ark.ext.com.example.alpha.on_ping(function() _G.reloaded = true end))
+    )LUA"));
+    ARK_CHECK(state.retained_cb != stale_callback);
+    ARK_CHECK(!lua_bridge->lua_invoke_callback(third_a, stale_callback, nullptr, nullptr));
+    ARK_CHECK(lua_bridge->lua_invoke_callback(third_a, state.retained_cb, nullptr, nullptr));
+    ARK_CHECK(run("lua.privileged", "assert(_G.reloaded == true)"));
 
     // Also verify sibling third-party namespace survives peer unload
     ARK_CHECK(try_reg(third_b, "ext.com.example.beta"));
+    const auto* nested = loader.issue_test_mod_context("com.example.beta.child", ARK_CAP_NONE);
+    ARK_CHECK(nested && try_reg(nested, "ext.com.example.beta.child"));
+    ARK_CHECK(!try_reg(third_b, "ext.com.example.beta.echo"));
 
     // 4. Hot unload of native extension invalidates per-mod lazy `ark` cache AND makes stale closures return nil, err safely
-    loader.revoke_mod_context(third_a);
+    struct RetireDuringSetup {
+        ArkLoader* loader;
+        const ArkModContext* native;
+    } retiring{&loader, third_a};
+    ARK_CHECK(run("lua.privileged", "_G.reloaded = false"));
+    ARK_CHECK(!lua_bridge->lua_invoke_callback(third_a, state.retained_cb,
+        [](ArkLuaCallContext*, void* ptr) {
+            const auto* args = static_cast<RetireDuringSetup*>(ptr);
+            args->loader->revoke_mod_context(args->native);
+        }, &retiring));
+    ARK_CHECK(api.get_mod_id(third_a) == nullptr);
+    ARK_CHECK(run("lua.privileged", "assert(_G.reloaded == false)"));
     loader.revoke_mod_context(first_party);
 
     ARK_CHECK(run("lua.restricted", R"LUA(
@@ -1483,6 +1602,11 @@ void test_native_lua_bridge_and_standalone_replay_isolation() {
         assert(r == nil and tostring(e):find("unloaded", 1, true), "stale captured closure must fail safely")
     )LUA"));
     loader.revoke_mod_context(third_b);
+    ARK_CHECK(run("lua.restricted", R"LUA(
+        assert(ark.ext.com.example.beta.echo == nil)
+        assert(ark.ext.com.example.beta.child.dep_fn() == true)
+    )LUA"));
+    loader.revoke_mod_context(nested);
 
     // The standalone extension owns the Lua namespace independently of the runtime module registry.
     ARK_CHECK(host.module_registry().find("replay") == nullptr);

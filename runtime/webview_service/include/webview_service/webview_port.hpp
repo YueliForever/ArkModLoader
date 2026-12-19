@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -71,6 +73,10 @@ struct WebViewOpenSpec {
 
     /* Optional reader for bundled/embedded mod assets (e.g. ark.mod_manager). */
     std::function<bool(std::string_view rel_path, std::string& out_bytes)> virtual_file_reader;
+
+    // Host-rendered settings pages stay private to the renderer but close with the requester.
+    core::OwnerToken requester;
+    bool host_rendered = false;
 };
 
 struct WebViewCallbacks {

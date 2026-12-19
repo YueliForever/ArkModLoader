@@ -82,10 +82,25 @@ LayoutAnchor LayoutEngine::parse_anchor(std::string_view s, LayoutAnchor fallbac
     return fallback;
 }
 
+LayoutEngine::ManagedLayout* LayoutEngine::claim_layout_locked(ArkNodeHandle container) {
+    // A mod may install a layout on a borrowed game container that outlives the mod.
+    if (auto it = layouts_.find(container); it != layouts_.end()) {
+        return core::same_owner(it->second.owner) ? &it->second : nullptr;
+    }
+    const auto& owner = core::current_owner();
+    if (owner && !ownership_.track(owner->mod_id, [this](std::string_view) {
+            std::lock_guard lock(mutex_);
+            std::erase_if(layouts_, [](const auto& pair) { return pair.second.owner == core::current_owner(); });
+        }, 500)) return nullptr;
+    return &layouts_[container];
+}
+
 bool LayoutEngine::set_axis_layout(ArkNodeHandle container, const AxisLayoutSpec& spec, bool apply_now) {
     if (container == kInvalidNodeHandle || !ui_.is_valid(container)) return false;
     std::lock_guard lock(mutex_);
-    auto& entry = layouts_[container];
+    auto* claimed = claim_layout_locked(container);
+    if (!claimed) return false;
+    auto& entry = *claimed;
     entry.kind = LayoutKind::Axis;
     entry.owner_scene = ui_.owner_scene_of(container);
     entry.axis = spec;
@@ -96,7 +111,9 @@ bool LayoutEngine::set_axis_layout(ArkNodeHandle container, const AxisLayoutSpec
 bool LayoutEngine::set_anchor_layout(ArkNodeHandle container, const AnchorLayoutSpec& spec, bool apply_now) {
     if (container == kInvalidNodeHandle || !ui_.is_valid(container)) return false;
     std::lock_guard lock(mutex_);
-    auto& entry = layouts_[container];
+    auto* claimed = claim_layout_locked(container);
+    if (!claimed) return false;
+    auto& entry = *claimed;
     entry.kind = LayoutKind::Anchor;
     entry.owner_scene = ui_.owner_scene_of(container);
     entry.anchor = spec;
@@ -108,12 +125,12 @@ bool LayoutEngine::set_anchor_child_constraint(ArkNodeHandle container,
                                                ArkNodeHandle child,
                                                const AnchorChildConstraint& constraint,
                                                bool apply_now) {
-    if (container == kInvalidNodeHandle || child == kInvalidNodeHandle || !ui_.is_valid(container)) {
+    if (container == kInvalidNodeHandle || child == kInvalidNodeHandle || !ui_.is_valid(child) || !ui_.is_valid(container)) {
         return false;
     }
     std::lock_guard lock(mutex_);
     auto it = layouts_.find(container);
-    if (it == layouts_.end() || it->second.kind != LayoutKind::Anchor) {
+    if (it == layouts_.end() || !core::same_owner(it->second.owner) || it->second.kind != LayoutKind::Anchor) {
         return false;
     }
     it->second.anchor_children[child] = constraint;
@@ -123,7 +140,10 @@ bool LayoutEngine::set_anchor_child_constraint(ArkNodeHandle container,
 
 bool LayoutEngine::clear_layout(ArkNodeHandle container) {
     std::lock_guard lock(mutex_);
-    return layouts_.erase(container) > 0;
+    const auto it = layouts_.find(container);
+    if (it == layouts_.end() || !core::same_owner(it->second.owner)) return false;
+    layouts_.erase(it);
+    return true;
 }
 
 bool LayoutEngine::has_layout(ArkNodeHandle container) const {
@@ -149,7 +169,9 @@ bool LayoutEngine::update_layout(ArkNodeHandle container) {
     if (container == kInvalidNodeHandle || !ui_.is_valid(container)) return false;
     std::lock_guard lock(mutex_);
     auto it = layouts_.find(container);
-    if (it == layouts_.end()) return false;
+    if (it == layouts_.end() || (it->second.owner && !core::same_owner(it->second.owner))) return false;
+    // Published host containers reflow all participants under their original layout owner.
+    core::OwnerScope scope(it->second.owner);
     if (it->second.kind == LayoutKind::Axis) {
         return apply_axis_layout_locked(container, it->second);
     }
@@ -161,6 +183,7 @@ void LayoutEngine::on_children_changed(ArkNodeHandle container) {
     std::lock_guard lock(mutex_);
     auto it = layouts_.find(container);
     if (it == layouts_.end()) return;
+    core::OwnerScope scope(it->second.owner);
     if (!ui_.is_valid(container)) {
         layouts_.erase(it);
         return;

@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "song_select_service/detail/song_select_state.hpp"
 
 #include "ark/core/callback_route.hpp"
@@ -845,11 +846,12 @@ std::pair<SongSortKey, bool> SongSelectService::get_sort() const {
 }
 
 void SongSelectService::set_display_override(std::string mod_id, std::string song_id, SongDisplayOverride ov) {
+    if (!track_owner(mod_id)) return;
     if (song_id.empty()) return;
     std::lock_guard lock(state_->mutex);
     auto& vec = state_->display_overrides;
     for (auto& e : vec) {
-        if (e.mod_id == mod_id && e.song_id == song_id) {
+        if (core::same_owner(e.activation) && e.mod_id == mod_id && e.song_id == song_id) {
             e.ov = std::move(ov);
             return;
         }
@@ -861,7 +863,7 @@ void SongSelectService::clear_display_override(std::string_view mod_id, std::str
     std::lock_guard lock(state_->mutex);
     auto& vec = state_->display_overrides;
     vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const DisplayOverrideRecord& e) {
-                  if (!mod_id.empty() && e.mod_id != mod_id) return false;
+                  if (!core::same_owner(e.activation) || (!mod_id.empty() && e.mod_id != mod_id)) return false;
                   if (!song_id.empty() && e.song_id != song_id) return false;
                   return true;
               }),
@@ -1356,34 +1358,38 @@ std::optional<CompletedRunRecord> SongSelectService::last_completed_run() const 
 }
 
 uint64_t SongSelectService::add_selection_listener(std::string mod_id, SelectionChangedListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (!listener) return 0;
     std::lock_guard lock(state_->mutex);
     const uint64_t id = state_->next_sub_id++;
-    state_->sel_subs.push_back({id, std::move(mod_id), std::move(listener)});
+    state_->sel_subs.push_back({id, std::move(mod_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
 uint64_t SongSelectService::add_before_launch_listener(std::string mod_id, BeforeLaunchListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (!listener) return 0;
     std::lock_guard lock(state_->mutex);
     const uint64_t id = state_->next_sub_id++;
-    state_->launch_subs.push_back({id, std::move(mod_id), std::move(listener)});
+    state_->launch_subs.push_back({id, std::move(mod_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
 uint64_t SongSelectService::add_result_listener(std::string mod_id, PlayResultListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (!listener) return 0;
     std::lock_guard lock(state_->mutex);
     const uint64_t id = state_->next_sub_id++;
-    state_->result_subs.push_back({id, std::move(mod_id), std::move(listener)});
+    state_->result_subs.push_back({id, std::move(mod_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
 uint64_t SongSelectService::add_intro_cutscene_listener(std::string mod_id, IntroCutsceneListener listener) {
+    if (!track_owner(mod_id)) return 0;
     if (!listener) return 0;
     std::lock_guard lock(state_->mutex);
     const uint64_t id = state_->next_sub_id++;
-    state_->intro_subs.push_back({id, std::move(mod_id), std::move(listener)});
+    state_->intro_subs.push_back({id, std::move(mod_id), core::owned_callback(std::move(listener))});
     return id;
 }
 
@@ -1391,7 +1397,7 @@ void SongSelectService::unregister_mod(std::string_view mod_id) {
     std::lock_guard lock(state_->mutex);
     auto prune = [&](auto& vec) {
         vec.erase(std::remove_if(vec.begin(), vec.end(),
-                                 [&](const auto& s) { return s.mod_id == mod_id; }),
+                                 [&](const auto& s) { return s.activation == core::current_owner() && s.mod_id == mod_id; }),
                   vec.end());
     };
     prune(state_->sel_subs);

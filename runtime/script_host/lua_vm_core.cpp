@@ -177,7 +177,12 @@ LuaScriptHost* get_host(lua_State* L) {
     lua_rawgetp(L, LUA_REGISTRYINDEX, &kHostRegistryKey);
     auto* host = static_cast<LuaScriptHost*>(lua_touserdata(L, -1));
     lua_pop(L, 1);
-    return host;
+    if (!host) return nullptr;
+    // Metamethods such as custom scene proxies do not use the ordinary
+    // namespace trampoline. A deferred finalizer or retired coroutine must
+    // not borrow the authority of the currently executing replacement VM.
+    const auto& token = vm_for(L).token();
+    return token && token->owner && core::same_owner(token->owner) ? host : nullptr;
 }
 
 } // namespace lua_bind

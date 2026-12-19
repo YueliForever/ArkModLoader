@@ -8,6 +8,9 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <new>
+#include <optional>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,7 +21,7 @@
 struct ArkLuaCallContext {
     lua_State* L = nullptr;
     ark::runtime::LuaScriptHost* host = nullptr;
-    std::string caller_mod_id;
+    ark::core::OwnerToken executor;
     int table_arena_idx = 0;   /* Lua table: integer handle -> Lua table */
     int cb_arena_idx = 0;      /* Lua table: integer handle -> transient Lua function */
     int results_idx = 0;       /* Lua table: 1..result_count -> pushed results */
@@ -207,18 +210,57 @@ bool push_table_from_arena(ArkLuaCallContext& call, ArkLuaTableHandle handle) {
     return true;
 }
 
+// C ABI call handles are borrowed only during the specific native entry.
+// Check the active address before touching a pointer a plugin might have cached.
+thread_local ArkLuaCallContext* active_call = nullptr;
+
+bool valid_call(const ArkLuaCallContext* call, const LuaScriptHost& host) {
+    const auto& caller = core::current_owner();
+    return call && call == active_call && call->L && call->host == &host && (!caller || caller->active()) &&
+           call->executor && call->executor->active() && core::native_lua_executor() == call->executor;
+}
+
+// Each native codec gets the same three Lua arena tables in a protected frame.
+// Lua callbacks themselves run outside this scope, even on nested invocations.
+template<class Work>
+int invoke_native_lua(ArkLuaCallContext& call, Work&& work) {
+    auto* L = call.L;
+    luaL_checkstack(L, 5, "native Lua bridge stack overflow");
+    lua_pushcfunction(L, [](lua_State* vm) {
+        auto* invoke = static_cast<std::remove_reference_t<Work>*>(lua_touserdata(vm, 4));
+        lua_pop(vm, 1);
+        (*invoke)();
+        return 0;
+    });
+    lua_pushvalue(L, call.table_arena_idx);
+    lua_pushvalue(L, call.cb_arena_idx);
+    lua_pushvalue(L, call.results_idx);
+    lua_pushlightuserdata(L, &work);
+    const int tables = std::exchange(call.table_arena_idx, 1);
+    const int callbacks = std::exchange(call.cb_arena_idx, 2);
+    const int results = std::exchange(call.results_idx, 3);
+    struct RestoreCall {
+        ArkLuaCallContext* previous;
+        ~RestoreCall() { active_call = previous; }
+    } restore{std::exchange(active_call, &call)};
+    core::NativeLuaScope executor(call.executor);
+    const int status = lua_pcall(L, 4, 0, 0);
+    call.table_arena_idx = tables;
+    call.cb_arena_idx = callbacks;
+    call.results_idx = results;
+    return status;
+}
+
 struct NativeBridgeCallFrame {
     ArkLuaCallContext call{};
     std::vector<ArkValue> args;
-    bool destroyed = false;
 };
 
+using FrameStorage = std::optional<NativeBridgeCallFrame>;
+
 int gc_native_bridge_call_frame(lua_State* L) {
-    auto* frame = static_cast<NativeBridgeCallFrame*>(lua_touserdata(L, 1));
-    if (frame && !frame->destroyed) {
-        frame->destroyed = true;
-        frame->~NativeBridgeCallFrame();
-    }
+    auto* storage = static_cast<FrameStorage*>(lua_touserdata(L, 1));
+    if (storage) storage->~FrameStorage();
     return 0;
 }
 
@@ -230,14 +272,15 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
 
     {
         const auto* id = lua_bind::get_mod_identity(L, 1);
-        const auto* entry =
-            static_cast<const NativeLuaFunctionEntry*>(lua_touserdata(L, lua_upvalueindex(2)));
+        const auto* marker = static_cast<const NativeLuaFnMarker*>(
+            luaL_testudata(L, lua_upvalueindex(2), kNativeLuaFnMarkerMetaName));
+        const auto* entry = marker ? marker->entry.get() : nullptr;
         if (!id || !id->host || !entry) {
             lua_pushnil(L);
             lua_pushliteral(L, "LuaScriptHost unavailable");
             return 2;
         }
-        if (!entry->alive.load(std::memory_order_acquire) || !entry->fn) {
+        if (!entry->alive.load(std::memory_order_acquire) || !entry->fn || !entry->owner || !entry->owner->active()) {
             lua_pushnil(L);
             lua_pushfstring(L, "native Lua API '%s' has been unloaded", entry->full_name.c_str());
             return 2;
@@ -288,17 +331,18 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
 
         // Allocate the C++ call frame inside a GC-managed Lua userdata so any Lua C API
         // longjmp (e.g. OOM inside entry->fn) still deterministically destroys C++ state.
-        void* frame_mem = lua_newuserdatauv(L, sizeof(NativeBridgeCallFrame), 0);
-        auto* frame = new (frame_mem) NativeBridgeCallFrame();
+        void* frame_mem = lua_newuserdatauv(L, sizeof(FrameStorage), 0);
+        auto* storage = new (frame_mem) FrameStorage();
         const int frame_idx = lua_gettop(L);
         lua_createtable(L, 0, 1);
         lua_pushcfunction(L, &gc_native_bridge_call_frame);
         lua_setfield(L, -2, "__gc");
         lua_setmetatable(L, frame_idx);
 
+        auto* frame = &storage->emplace();
         frame->call.L = L;
         frame->call.host = host;
-        frame->call.caller_mod_id = caller_mod;
+        frame->call.executor = entry->owner;
         frame->call.table_arena_idx = table_arena_idx;
         frame->call.cb_arena_idx = cb_arena_idx;
         frame->call.results_idx = results_idx;
@@ -308,16 +352,25 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
             frame->args.push_back(lua_stack_to_ark_value(frame->call, i));
         }
 
+        // A Lua allocation in the extension can raise. Keep native TLS and
+        // breadcrumbs outside that protected boundary, including in OOM paths.
         bool ok = false;
+        int status;
         {
-            core::CrashBreadcrumb::Scope bc(entry->owner_mod_id, "native.lua_fn");
-            ok = entry->fn(&frame->call,
-                           caller_mod.c_str(),
-                           frame->args.empty() ? nullptr : frame->args.data(),
-                           frame->args.size(),
-                           entry->user_data);
+            core::CrashBreadcrumb::Scope bc(frame->call.executor->mod_id, "native.lua_fn");
+            status = invoke_native_lua(frame->call, [&] {
+                const auto& args = frame->args;
+                if (frame->call.executor->active() && entry->alive.load(std::memory_order_acquire)) {
+                    ok = entry->fn(&frame->call, caller_mod.c_str(), args.empty() ? nullptr : args.data(),
+                                   args.size(), entry->user_data);
+                }
+            });
         }
-
+        if (status != LUA_OK) {
+            storage->reset();
+            return lua_error(L);
+        }
+        ok = ok && frame->call.executor->active();
         if (!ok || !frame->call.error_message.empty()) {
             const char* err_ptr = frame->call.error_message.empty()
                                       ? entry->full_name.c_str()
@@ -332,14 +385,12 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
                 lua_pushfstring(L, "native Lua call failed: %s", err_ptr);
             }
             lua_replace(L, table_arena_idx);
-            frame->destroyed = true;
-            frame->~NativeBridgeCallFrame();
+            storage->reset();
             lua_settop(L, table_arena_idx);
             raise_lua_error = true;
         } else {
             const int nres = static_cast<int>(frame->call.result_count);
-            frame->destroyed = true;
-            frame->~NativeBridgeCallFrame();
+            storage->reset();
             if (!lua_checkstack(L, nres + 4)) {
                 lua_settop(L, argc);
                 lua_pushliteral(L, "native Lua bridge result stack overflow");
@@ -364,6 +415,16 @@ int NativeLuaBridgeAdapter::lua_native_bridge_trampoline(lua_State* L) {
 }
 
 void NativeLuaBridgeAdapter::replay_namespaces_to_template_locked(lua_State* L, int ark_template_ref) {
+    // A cached Lua closure can outlive its namespace. Its userdata owns the
+    // disabled entry, so the host need not retain all prior function tables.
+    luaL_getmetatable(L, kNativeLuaFnMarkerMetaName);
+    lua_pushcfunction(L, [](lua_State* vm) {
+        auto* marker = static_cast<NativeLuaFnMarker*>(lua_touserdata(vm, 1));
+        if (marker) marker->~NativeLuaFnMarker();
+        return 0;
+    });
+    lua_setfield(L, -2, "__gc");
+    lua_pop(L, 1);
     for (const auto& ns : native_lua_namespaces_) {
         apply_namespace_to_template_locked(L, ark_template_ref, ns);
     }
@@ -373,7 +434,7 @@ void NativeLuaBridgeAdapter::append_native_bindings_locked(std::string_view ns_f
                                                            std::vector<LuaBindingMetaEntry>& out) const {
     for (const auto& ns : native_lua_namespaces_) {
         if (!ns_filter.empty() && ns.path != ns_filter) continue;
-        for (const NativeLuaFunctionEntry* e : ns.functions) {
+        for (const auto& e : ns.functions) {
             if (!e || !e->alive.load(std::memory_order_acquire)) continue;
             LuaBindingMetaEntry item;
             item.namespace_path = e->namespace_path;
@@ -431,14 +492,13 @@ void NativeLuaBridgeAdapter::apply_namespace_to_template_locked(lua_State* L,
         }
     }
 
-    for (const NativeLuaFunctionEntry* entry : ns.functions) {
+    for (const auto& entry : ns.functions) {
         if (!entry || !entry->alive.load(std::memory_order_acquire) || !entry->fn || entry->name.empty()) {
             continue;
         }
         lua_pushlstring(L, entry->name.data(), entry->name.size());
-        auto* marker = static_cast<NativeLuaFnMarker*>(
-            lua_newuserdatauv(L, sizeof(NativeLuaFnMarker), 0));
-        marker->entry = entry;
+        auto* storage = lua_newuserdatauv(L, sizeof(NativeLuaFnMarker), 0);
+        new (storage) NativeLuaFnMarker{entry};
         luaL_setmetatable(L, kNativeLuaFnMarkerMetaName);
         lua_rawset(L, target_idx);
     }
@@ -482,13 +542,30 @@ void NativeLuaBridgeAdapter::remove_namespace_from_template_locked(lua_State* L,
     lua_pushnil(L);
     lua_rawset(L, cur);
     lua_pop(L, 1);
+
+    // Dotted mod IDs may own children of this namespace independently.
+    for (const auto& child : native_lua_namespaces_) {
+        if (child.path.size() > path.size() && child.path.starts_with(path) &&
+            child.path[path.size()] == '.') {
+            apply_namespace_to_template_locked(L, ark_template_ref, child);
+        }
+    }
+}
+
+bool NativeLuaBridgeAdapter::track_owner(LuaScriptHost& host, const core::OwnerToken& owner) {
+    if (!owner || owner->backend != core::Backend::Native) return false;
+    core::OwnerScope scope(owner);
+    return ownership_.track(owner->mod_id, [this, &host](std::string_view) {
+        const auto retiring = core::current_owner();
+        unregister_owner(host, retiring);
+    }, 900);
 }
 
 bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
-                                                std::string_view owner_mod_id,
+                                                const core::OwnerToken& owner,
                                                 bool allow_first_party_ark_namespace,
                                                 const ArkNativeLuaNamespaceSpec& spec) {
-    if (owner_mod_id.empty() || !spec.namespace_path || !spec.functions || spec.function_count == 0) {
+    if (!owner || !spec.namespace_path || !spec.functions || spec.function_count == 0) {
         return false;
     }
     const std::string path(spec.namespace_path);
@@ -498,7 +575,7 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
     if (is_reserved_core_namespace(top_seg)) return false;
 
     if (!allow_first_party_ark_namespace) {
-        const std::string required_prefix = "ext." + std::string(owner_mod_id);
+        const std::string required_prefix = "ext." + owner->mod_id;
         const bool exact = (path == required_prefix);
         const bool nested = (path.size() > required_prefix.size() &&
                              path.compare(0, required_prefix.size(), required_prefix) == 0 &&
@@ -516,7 +593,7 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
 
     auto existing_it = std::find_if(native_lua_namespaces_.begin(), native_lua_namespaces_.end(),
                                     [&](const NativeLuaNamespaceRecord& r) { return r.path == path; });
-    if (existing_it != native_lua_namespaces_.end() && existing_it->owner_mod_id != owner_mod_id) {
+    if (existing_it != native_lua_namespaces_.end() && existing_it->owner != owner) {
         return false;
     }
 
@@ -527,19 +604,30 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
         }
     }
 
-    if (existing_it != native_lua_namespaces_.end()) {
-        for (NativeLuaFunctionEntry* old_fn : existing_it->functions) {
-            if (old_fn) {
-                old_fn->alive.store(false, std::memory_order_release);
-                old_fn->fn = nullptr;
+    // A function and a child namespace cannot occupy the same template slot.
+    for (const auto& ns : native_lua_namespaces_) {
+        if (path.size() > ns.path.size() && path.starts_with(ns.path) && path[ns.path.size()] == '.') {
+            const auto leaf = first_namespace_segment(std::string_view(path).substr(ns.path.size() + 1));
+            if (std::ranges::any_of(ns.functions, [leaf](const auto& fn) { return fn->name == leaf; })) return false;
+        }
+        if (ns.path.size() > path.size() && ns.path.starts_with(path) && ns.path[path.size()] == '.') {
+            const auto leaf = first_namespace_segment(std::string_view(ns.path).substr(path.size() + 1));
+            for (size_t i = 0; i < spec.function_count; ++i) {
+                if (leaf == spec.functions[i].name) return false;
             }
         }
+    }
+
+    if (!track_owner(host, owner)) return false;
+    const bool replacing = existing_it != native_lua_namespaces_.end();
+    if (replacing) {
+        for (const auto& fn : existing_it->functions) fn->retire();
         existing_it->functions.clear();
         existing_it->since = spec.since ? spec.since : "1.0";
         existing_it->doc = spec.doc ? spec.doc : "";
     } else {
         NativeLuaNamespaceRecord rec;
-        rec.owner_mod_id = std::string(owner_mod_id);
+        rec.owner = owner;
         rec.path = path;
         rec.since = spec.since ? spec.since : "1.0";
         rec.doc = spec.doc ? spec.doc : "";
@@ -549,8 +637,8 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
 
     for (size_t i = 0; i < spec.function_count; ++i) {
         const auto& fn = spec.functions[i];
-        auto& stored = native_lua_fn_entries_.emplace_back();
-        stored.owner_mod_id = std::string(owner_mod_id);
+        auto& stored = *existing_it->functions.emplace_back(std::make_shared<NativeLuaFunctionEntry>());
+        stored.owner = owner;
         stored.namespace_path = path;
         stored.name = fn.name;
         stored.full_name = "ark." + path + "." + stored.name;
@@ -568,33 +656,29 @@ bool NativeLuaBridgeAdapter::register_namespace(LuaScriptHost& host,
                                : fn.stability;
         stored.auto_gate_capability = fn.auto_gate_capability;
         stored.alive.store(true, std::memory_order_release);
-        existing_it->functions.push_back(&stored);
     }
 
     host.for_each_vm_state_locked([&](lua_State* L) {
-        apply_namespace_to_template_locked(L, host.sandbox().ark_template_ref(L), *existing_it);
+        const int ref = host.sandbox().ark_template_ref(L);
+        if (replacing) remove_namespace_from_template_locked(L, ref, path);
+        apply_namespace_to_template_locked(L, ref, *existing_it);
         host.sandbox().invalidate_mod_ark_cache_locked(L, top_seg);
     });
     return true;
 }
 
 bool NativeLuaBridgeAdapter::unregister_namespace(LuaScriptHost& host,
-                                                  std::string_view owner_mod_id,
+                                                  const core::OwnerToken& owner,
                                                   std::string_view namespace_path) {
-    if (owner_mod_id.empty() || namespace_path.empty()) return false;
+    if (!owner || namespace_path.empty()) return false;
     std::lock_guard lock(host.vm_mutex());
     auto it = std::find_if(native_lua_namespaces_.begin(), native_lua_namespaces_.end(),
                            [&](const NativeLuaNamespaceRecord& r) {
-                               return r.path == namespace_path && r.owner_mod_id == owner_mod_id;
+                               return r.path == namespace_path && r.owner == owner;
                            });
     if (it == native_lua_namespaces_.end()) return false;
 
-    for (NativeLuaFunctionEntry* fn : it->functions) {
-        if (fn) {
-            fn->alive.store(false, std::memory_order_release);
-            fn->fn = nullptr;
-        }
-    }
+    for (const auto& fn : it->functions) fn->retire();
     const std::string path_copy = it->path;
     native_lua_namespaces_.erase(it);
     host.for_each_vm_state_locked([&](lua_State* L) {
@@ -604,18 +688,13 @@ bool NativeLuaBridgeAdapter::unregister_namespace(LuaScriptHost& host,
     return true;
 }
 
-void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, std::string_view owner_mod_id) {
-    if (owner_mod_id.empty()) return;
+void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, const core::OwnerToken& owner) {
+    if (!owner) return;
     std::lock_guard lock(host.vm_mutex());
     std::vector<std::string> removed_paths;
     for (auto it = native_lua_namespaces_.begin(); it != native_lua_namespaces_.end();) {
-        if (it->owner_mod_id == owner_mod_id) {
-            for (NativeLuaFunctionEntry* fn : it->functions) {
-                if (fn) {
-                    fn->alive.store(false, std::memory_order_release);
-                    fn->fn = nullptr;
-                }
-            }
+        if (it->owner == owner) {
+            for (const auto& fn : it->functions) fn->retire();
             removed_paths.push_back(it->path);
             it = native_lua_namespaces_.erase(it);
         } else {
@@ -630,8 +709,8 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, std::string_v
     });
 
     for (auto it = native_lua_callbacks_.begin(); it != native_lua_callbacks_.end();) {
-        if (it->second.owner_mod_id == owner_mod_id) {
-            LuaScriptHost::ScopedVm selected(host, it->second.caller_mod_id);
+        if (it->second.owner == owner) {
+            LuaScriptHost::ScopedVm selected(host, it->second.caller.lock());
             lua_State* L = selected.state();
             if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
                 luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
@@ -643,7 +722,7 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, std::string_v
     }
 
     for (auto it = native_hook_payload_owners_.begin(); it != native_hook_payload_owners_.end();) {
-        if (it->second == owner_mod_id) {
+        if (it->second == owner) {
             host.sandbox().unregister_hook_payload_locked(it->first);
             it = native_hook_payload_owners_.erase(it);
         } else {
@@ -653,9 +732,9 @@ void NativeLuaBridgeAdapter::unregister_owner(LuaScriptHost& host, std::string_v
 }
 
 void NativeLuaBridgeAdapter::prune_callbacks_for_caller_locked(lua_State* L,
-                                                               std::string_view caller_mod_id) {
+                                                               const std::shared_ptr<LuaVmToken>& caller) {
     for (auto it = native_lua_callbacks_.begin(); it != native_lua_callbacks_.end();) {
-        if (it->second.caller_mod_id == caller_mod_id) {
+        if (it->second.caller.lock() == caller) {
             if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
                 luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
             }
@@ -674,7 +753,7 @@ ArkLuaTableHandle NativeLuaBridgeAdapter::create_table(LuaScriptHost& host,
                                                        ArkLuaCallContext* call,
                                                        size_t array_hint,
                                                        size_t hash_hint) {
-    if (!call || !call->L || call->host != &host || call->table_arena_idx <= 0) {
+    if (!valid_call(call, host) || call->table_arena_idx <= 0) {
         return ARK_INVALID_LUA_TABLE_HANDLE;
     }
     if (call->next_table_handle > kMaxNativeBridgeTables) {
@@ -693,7 +772,7 @@ bool NativeLuaBridgeAdapter::table_get_field(LuaScriptHost& host,
                                              ArkLuaTableHandle table,
                                              const char* key,
                                              ArkValue* out_val) {
-    if (!call || !call->L || call->host != &host || !key || !out_val) return false;
+    if (!valid_call(call, host) || !key || !out_val) return false;
     if (!push_table_from_arena(*call, table)) return false;
     lua_pushstring(call->L, key);
     lua_rawget(call->L, -2);
@@ -707,7 +786,7 @@ bool NativeLuaBridgeAdapter::table_set_field(LuaScriptHost& host,
                                              ArkLuaTableHandle table,
                                              const char* key,
                                              const ArkValue* val) {
-    if (!call || !call->L || call->host != &host || !key || !val) return false;
+    if (!valid_call(call, host) || !key || !val) return false;
     if (!push_table_from_arena(*call, table)) return false;
     lua_pushstring(call->L, key);
     if (!push_ark_value_to_lua(*call, *val)) {
@@ -724,7 +803,7 @@ bool NativeLuaBridgeAdapter::table_get_index(LuaScriptHost& host,
                                              ArkLuaTableHandle table,
                                              int64_t index,
                                              ArkValue* out_val) {
-    if (!call || !call->L || call->host != &host || !out_val) return false;
+    if (!valid_call(call, host) || !out_val) return false;
     if (!push_table_from_arena(*call, table)) return false;
     lua_rawgeti(call->L, -1, static_cast<lua_Integer>(index));
     *out_val = lua_stack_to_ark_value(*call, -1);
@@ -737,7 +816,7 @@ bool NativeLuaBridgeAdapter::table_set_index(LuaScriptHost& host,
                                              ArkLuaTableHandle table,
                                              int64_t index,
                                              const ArkValue* val) {
-    if (!call || !call->L || call->host != &host || !val) return false;
+    if (!valid_call(call, host) || !val) return false;
     if (!push_table_from_arena(*call, table)) return false;
     if (!push_ark_value_to_lua(*call, *val)) {
         lua_pop(call->L, 1);
@@ -751,7 +830,7 @@ bool NativeLuaBridgeAdapter::table_set_index(LuaScriptHost& host,
 size_t NativeLuaBridgeAdapter::table_length(LuaScriptHost& host,
                                             ArkLuaCallContext* call,
                                             ArkLuaTableHandle table) {
-    if (!call || !call->L || call->host != &host) return 0u;
+    if (!valid_call(call, host)) return 0u;
     if (!push_table_from_arena(*call, table)) return 0u;
     const size_t len = static_cast<size_t>(lua_rawlen(call->L, -1));
     lua_pop(call->L, 1);
@@ -761,7 +840,7 @@ size_t NativeLuaBridgeAdapter::table_length(LuaScriptHost& host,
 bool NativeLuaBridgeAdapter::push_result(LuaScriptHost& host,
                                          ArkLuaCallContext* call,
                                          const ArkValue* val) {
-    if (!call || !call->L || call->host != &host || !val || call->results_idx <= 0) return false;
+    if (!valid_call(call, host) || !val || call->results_idx <= 0) return false;
     if (call->result_count >= kMaxNativeBridgeResults) return false;
     if (!push_ark_value_to_lua(*call, *val)) return false;
     ++call->result_count;
@@ -772,20 +851,21 @@ bool NativeLuaBridgeAdapter::push_result(LuaScriptHost& host,
 void NativeLuaBridgeAdapter::set_error(LuaScriptHost& host,
                                        ArkLuaCallContext* call,
                                        const char* message) {
-    if (!call || call->host != &host) return;
+    if (!valid_call(call, host)) return;
     call->error_message = (message && message[0]) ? message : "native Lua error";
 }
 
 ArkLuaCallbackRef NativeLuaBridgeAdapter::retain_callback(LuaScriptHost& host,
-                                                          std::string_view owner_mod_id,
+                                                          const core::OwnerToken& owner,
                                                           ArkLuaCallContext* call,
                                                           ArkLuaCallbackRef transient_ref) {
-    if (owner_mod_id.empty() || !call || !call->L || call->host != &host ||
+    if (!owner || !valid_call(call, host) || call->executor != owner ||
         transient_ref == ARK_INVALID_LUA_CALLBACK_REF || call->cb_arena_idx <= 0) {
         return ARK_INVALID_LUA_CALLBACK_REF;
     }
     std::lock_guard lock(host.vm_mutex());
-    if (!host.vm_state()) return ARK_INVALID_LUA_CALLBACK_REF;
+    if (!host.vm_state() || !host.vm_token() || !host.vm_token()->owner ||
+        !core::same_owner(host.vm_token()->owner)) return ARK_INVALID_LUA_CALLBACK_REF;
 
     lua_rawgeti(call->L, call->cb_arena_idx, static_cast<lua_Integer>(transient_ref));
     if (!lua_isfunction(call->L, -1)) {
@@ -797,23 +877,28 @@ ArkLuaCallbackRef NativeLuaBridgeAdapter::retain_callback(LuaScriptHost& host,
         return ARK_INVALID_LUA_CALLBACK_REF;
     }
 
+    if (!track_owner(host, owner)) {
+        luaL_unref(call->L, LUA_REGISTRYINDEX, lua_ref);
+        return ARK_INVALID_LUA_CALLBACK_REF;
+    }
     const ArkLuaCallbackRef handle = next_native_cb_handle_++;
     native_lua_callbacks_.emplace(
         handle,
-        RetainedNativeLuaCallback{handle, std::string(owner_mod_id), call->caller_mod_id, lua_ref});
+        RetainedNativeLuaCallback{handle, owner, host.vm_token(), lua_ref});
     return handle;
 }
 
 bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
-                                                std::string_view owner_mod_id,
+                                                const core::OwnerToken& owner,
                                                 ArkLuaCallbackRef cb_ref,
                                                 ArkLuaInvokeSetupFn setup_args,
                                                 void* setup_user_data,
                                                 ArkLuaInvokeResultFn handle_results,
                                                 void* result_user_data) {
-    if (owner_mod_id.empty() || cb_ref == ARK_INVALID_LUA_CALLBACK_REF) return false;
+    if (!owner || cb_ref == ARK_INVALID_LUA_CALLBACK_REF) return false;
 
     std::string caller_mod;
+    core::OwnerToken caller_owner;
     std::string err_msg;
     LuaScriptHost::ModErrorCallback err_cb;
     bool ok = false;
@@ -822,13 +907,16 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
         std::lock_guard lock(host.vm_mutex());
         const auto it = native_lua_callbacks_.find(cb_ref);
         if (it == native_lua_callbacks_.end() ||
-            it->second.owner_mod_id != owner_mod_id ||
+            it->second.owner != owner ||
             it->second.lua_ref == LUA_NOREF ||
             it->second.lua_ref == LUA_REFNIL) {
             return false;
         }
-        caller_mod = it->second.caller_mod_id;
-        LuaScriptHost::ScopedVm selected(host, caller_mod);
+        const auto caller = it->second.caller.lock();
+        if (!owner->active() || !caller || !caller->owner || !caller->owner->active()) return false;
+        caller_owner = caller->owner;
+        caller_mod = caller_owner->mod_id;
+        LuaScriptHost::ScopedVm selected(host, caller);
         lua_State* L = selected.state();
         if (!L) return false;
         const int lua_ref = it->second.lua_ref;
@@ -838,7 +926,7 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
         auto init_context = [&](ArkLuaCallContext& call) {
             call.L = L;
             call.host = &host;
-            call.caller_mod_id = caller_mod;
+            call.executor = owner;
             lua_newtable(L);
             call.table_arena_idx = lua_gettop(L);
             lua_newtable(L);
@@ -853,7 +941,9 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
             lua_rawgeti(L, LUA_REGISTRYINDEX, lua_ref);
             if (setup_args) {
                 init_context(args);
-                setup_args(&args, setup_user_data);
+                if (invoke_native_lua(args, [&] { setup_args(&args, setup_user_data); }) != LUA_OK) {
+                    lua_error(L);
+                }
                 if (!args.error_message.empty()) return;
                 for (size_t i = 1; i <= args.result_count; ++i) {
                     lua_rawgeti(L, args.results_idx, static_cast<lua_Integer>(i));
@@ -862,41 +952,46 @@ bool NativeLuaBridgeAdapter::invoke_callback_ex(LuaScriptHost& host,
                 lua_remove(L, args.cb_arena_idx);
                 lua_remove(L, args.table_arena_idx);
             }
+            if (!owner->active() || !caller_owner->active()) return;
             lua_call(L, static_cast<int>(args.result_count), handle_results ? LUA_MULTRET : 0);
-            if (!handle_results) return;
+            if (!handle_results || !owner->active() || !caller_owner->active()) return;
             const size_t count = std::min(values.size(), static_cast<size_t>(lua_gettop(L)));
             luaL_checkstack(L, 12, "native callback result stack overflow");
             init_context(results);
             for (size_t i = 0; i < count; ++i) {
                 values[i] = lua_stack_to_ark_value(results, static_cast<int>(i + 1));
             }
-            handle_results(&results, count ? values.data() : nullptr, count, result_user_data);
+            if (invoke_native_lua(results, [&] {
+                handle_results(&results, count ? values.data() : nullptr, count, result_user_data);
+            }) != LUA_OK) lua_error(L);
         }, &err_msg);
+        if (!owner->active() || !caller_owner->active()) return false;
         if (ok && (!args.error_message.empty() || !results.error_message.empty())) {
             err_msg = args.error_message.empty() ? std::move(results.error_message) : std::move(args.error_message);
             ok = false;
         }
         if (!ok) {
             exec.mark_error();
-            host.log(ARK_LOG_ERROR, std::string(owner_mod_id) + " (" + caller_mod + "): " + err_msg);
+            host.log(ARK_LOG_ERROR, owner->mod_id + " (" + caller_mod + "): " + err_msg);
             err_cb = host.error_callback();
         }
     }
 
-    if (err_cb && !err_msg.empty()) {
+    if (err_cb && !err_msg.empty() && caller_owner->active()) {
+        core::OwnerScope scope(caller_owner);
         err_cb(caller_mod, err_msg, false);
     }
     return ok;
 }
 
 void NativeLuaBridgeAdapter::release_callback(LuaScriptHost& host,
-                                              std::string_view owner_mod_id,
+                                              const core::OwnerToken& owner,
                                               ArkLuaCallbackRef cb_ref) {
-    if (owner_mod_id.empty() || cb_ref == ARK_INVALID_LUA_CALLBACK_REF) return;
+    if (!owner || cb_ref == ARK_INVALID_LUA_CALLBACK_REF) return;
     std::lock_guard lock(host.vm_mutex());
     const auto it = native_lua_callbacks_.find(cb_ref);
-    if (it == native_lua_callbacks_.end() || it->second.owner_mod_id != owner_mod_id) return;
-    LuaScriptHost::ScopedVm selected(host, it->second.caller_mod_id);
+    if (it == native_lua_callbacks_.end() || it->second.owner != owner) return;
+    LuaScriptHost::ScopedVm selected(host, it->second.caller.lock());
     lua_State* L = selected.state();
     if (L && it->second.lua_ref != LUA_NOREF && it->second.lua_ref != LUA_REFNIL) {
         luaL_unref(L, LUA_REGISTRYINDEX, it->second.lua_ref);
@@ -909,7 +1004,7 @@ bool NativeLuaBridgeAdapter::table_foreach(LuaScriptHost& host,
                                            ArkLuaTableHandle table,
                                            ArkLuaTableEntryFn visitor,
                                            void* user_data) {
-    if (!call || !call->L || call->host != &host || !visitor) return false;
+    if (!valid_call(call, host) || !visitor) return false;
     if (!push_table_from_arena(*call, table)) return false;
     const int tbl_idx = lua_gettop(call->L);
     luaL_checkstack(call->L, 8, "native Lua table foreach stack overflow");
@@ -918,7 +1013,7 @@ bool NativeLuaBridgeAdapter::table_foreach(LuaScriptHost& host,
         const ArkValue key = lua_stack_to_ark_value(*call, -2);
         const ArkValue val = lua_stack_to_ark_value(*call, -1);
         lua_pop(call->L, 1);
-        if (!visitor(call, &key, &val, user_data)) {
+        if (!valid_call(call, host) || !visitor(call, &key, &val, user_data)) {
             lua_pop(call->L, 1);
             break;
         }
@@ -928,7 +1023,7 @@ bool NativeLuaBridgeAdapter::table_foreach(LuaScriptHost& host,
 }
 
 bool NativeLuaBridgeAdapter::register_scene_role(LuaScriptHost&,
-                                                 std::string_view,
+                                                 const core::OwnerToken&,
                                                  bool,
                                                  const ArkNativeLuaSceneRoleSpec&) {
     /* Scene proxy globals removed in v2.3.0 (WP-2.3.0-D); C-ABI v2.0 slot retained as no-op stub. */
@@ -936,26 +1031,27 @@ bool NativeLuaBridgeAdapter::register_scene_role(LuaScriptHost&,
 }
 
 bool NativeLuaBridgeAdapter::unregister_scene_role(LuaScriptHost&,
-                                                   std::string_view,
+                                                   const core::OwnerToken&,
                                                    std::string_view) {
     return false;
 }
 
 bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
-                                                   std::string_view owner_mod_id,
+                                                   const core::OwnerToken& owner,
                                                    bool allow_first_party_ark_namespace,
                                                    const ArkNativeLuaHookPayloadSpec& spec) {
-    if (owner_mod_id.empty() || !allow_first_party_ark_namespace ||
+    if (!owner || !allow_first_party_ark_namespace ||
         !spec.type_tag || !spec.type_tag[0] || !spec.push) {
         return false;
     }
     const std::string tag(spec.type_tag);
     std::lock_guard lock(host.vm_mutex());
     if (const auto own = native_hook_payload_owners_.find(tag);
-        own != native_hook_payload_owners_.end() && own->second != owner_mod_id) {
+        own != native_hook_payload_owners_.end() && own->second != owner) {
         return false;
     }
 
+    if (!track_owner(host, owner)) return false;
     auto push_fn = spec.push;
     auto mod_fn = spec.apply_modify;
     auto rep_fn = spec.apply_replace;
@@ -963,8 +1059,8 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
     LuaScriptHost* host_ptr = &host;
 
     LuaHookPayloadSpec wrapped{};
-    wrapped.push = [host_ptr, push_fn, ud](lua_State* L, const void* payload_data) {
-        if (!L || !payload_data) {
+    wrapped.push = [host_ptr, owner, push_fn, ud](lua_State* L, const void* payload_data) {
+        if (!owner->active() || !L || !payload_data) {
             if (L) lua_pushnil(L);
             return;
         }
@@ -980,11 +1076,14 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
         ArkLuaCallContext call{};
         call.L = L;
         call.host = host_ptr;
+        call.executor = owner;
         call.table_arena_idx = table_arena_idx;
         call.cb_arena_idx = cb_arena_idx;
         call.results_idx = results_idx;
 
-        if (!push_fn(&call, payload_data, ud) || call.result_count == 0) {
+        bool pushed = false;
+        if (invoke_native_lua(call, [&] { pushed = push_fn(&call, payload_data, ud); }) != LUA_OK ||
+            !pushed || !owner->active() || call.result_count == 0) {
             lua_settop(L, saved_top);
             lua_pushnil(L);
             return;
@@ -996,8 +1095,8 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
     };
 
     if (mod_fn) {
-        wrapped.modify = [host_ptr, push_fn, mod_fn, ud](LuaScriptHost* h, int callback_ref, void* payload_data) {
-            if (!h || !h->vm_state() || !payload_data) return;
+        wrapped.modify = [host_ptr, owner, push_fn, mod_fn, ud](LuaScriptHost* h, int callback_ref, void* payload_data) {
+            if (!owner->active() || !h || !h->vm_state() || !payload_data) return;
             lua_State* L = h->vm_state();
             const int saved_top = lua_gettop(L);
             luaL_checkstack(L, 16, "native hook payload modify stack overflow");
@@ -1011,11 +1110,14 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
             ArkLuaCallContext call{};
             call.L = L;
             call.host = host_ptr;
+            call.executor = owner;
             call.table_arena_idx = table_arena_idx;
             call.cb_arena_idx = cb_arena_idx;
             call.results_idx = results_idx;
 
-            if (!push_fn(&call, payload_data, ud) || call.result_count == 0) {
+            bool pushed = false;
+            if (invoke_native_lua(call, [&] { pushed = push_fn(&call, payload_data, ud); }) != LUA_OK ||
+                !pushed || !owner->active() || call.result_count == 0) {
                 lua_settop(L, saved_top);
                 return;
             }
@@ -1037,14 +1139,16 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
                 return;
             }
             const ArkValue ret = lua_stack_to_ark_value(call, -1);
-            mod_fn(&call, &ret, input_tbl, payload_data, ud);
+            if (owner->active()) {
+                (void)invoke_native_lua(call, [&] { mod_fn(&call, &ret, input_tbl, payload_data, ud); });
+            }
             lua_settop(L, saved_top);
         };
     }
 
     if (rep_fn) {
-        wrapped.replace = [host_ptr, push_fn, rep_fn, ud](LuaScriptHost* h, int callback_ref, void* payload_data) -> bool {
-            if (!h || !h->vm_state() || !payload_data) return false;
+        wrapped.replace = [host_ptr, owner, push_fn, rep_fn, ud](LuaScriptHost* h, int callback_ref, void* payload_data) -> bool {
+            if (!owner->active() || !h || !h->vm_state() || !payload_data) return false;
             lua_State* L = h->vm_state();
             const int saved_top = lua_gettop(L);
             luaL_checkstack(L, 16, "native hook payload replace stack overflow");
@@ -1058,11 +1162,14 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
             ArkLuaCallContext call{};
             call.L = L;
             call.host = host_ptr;
+            call.executor = owner;
             call.table_arena_idx = table_arena_idx;
             call.cb_arena_idx = cb_arena_idx;
             call.results_idx = results_idx;
 
-            if (!push_fn(&call, payload_data, ud) || call.result_count == 0) {
+            bool pushed = false;
+            if (invoke_native_lua(call, [&] { pushed = push_fn(&call, payload_data, ud); }) != LUA_OK ||
+                !pushed || !owner->active() || call.result_count == 0) {
                 lua_settop(L, saved_top);
                 return false;
             }
@@ -1079,25 +1186,28 @@ bool NativeLuaBridgeAdapter::register_hook_payload(LuaScriptHost& host,
                 return false;
             }
             const ArkValue ret = lua_stack_to_ark_value(call, -1);
-            const bool handled = rep_fn(&call, &ret, payload_data, ud);
+            bool handled = false;
+            if (owner->active()) {
+                (void)invoke_native_lua(call, [&] { handled = rep_fn(&call, &ret, payload_data, ud); });
+            }
             lua_settop(L, saved_top);
             return handled;
         };
     }
 
     host.sandbox().register_hook_payload_locked(tag, std::move(wrapped));
-    native_hook_payload_owners_[tag] = std::string(owner_mod_id);
+    native_hook_payload_owners_[tag] = owner;
     return true;
 }
 
 bool NativeLuaBridgeAdapter::unregister_hook_payload(LuaScriptHost& host,
-                                                     std::string_view owner_mod_id,
+                                                     const core::OwnerToken& owner,
                                                      std::string_view type_tag) {
-    if (owner_mod_id.empty() || type_tag.empty()) return false;
+    if (!owner || type_tag.empty()) return false;
     std::lock_guard lock(host.vm_mutex());
     const std::string key(type_tag);
     const auto it = native_hook_payload_owners_.find(key);
-    if (it == native_hook_payload_owners_.end() || it->second != owner_mod_id) return false;
+    if (it == native_hook_payload_owners_.end() || it->second != owner) return false;
     host.sandbox().unregister_hook_payload_locked(key);
     native_hook_payload_owners_.erase(it);
     return true;

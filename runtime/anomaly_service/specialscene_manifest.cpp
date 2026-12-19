@@ -224,6 +224,8 @@ bool SpecialSceneTimelineEngine::parse_specialscene_json(
 }
 
 bool SpecialSceneTimelineEngine::register_scene(SpecialSceneSpec spec, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return false;
+    spec.activation = core::current_owner();
     if (!is_valid_song_id(spec.song_id)) {
         if (out_error) *out_error = "Invalid song_id in SpecialSceneSpec";
         return false;
@@ -273,6 +275,7 @@ bool SpecialSceneTimelineEngine::register_scene(SpecialSceneSpec spec, std::stri
 
     std::lock_guard lock(mutex_);
     std::string id = spec.song_id;
+    if (auto it = scenes_.find(id); it != scenes_.end() && !core::same_owner(it->second.activation)) return false;
     scenes_.insert_or_assign(std::move(id), std::move(spec));
     return true;
 }
@@ -291,7 +294,9 @@ bool SpecialSceneTimelineEngine::register_json(std::string_view song_id,
 
 void SpecialSceneTimelineEngine::unregister_song(std::string_view song_id) {
     std::lock_guard lock(mutex_);
-    scenes_.erase(std::string(song_id));
+    const auto it = scenes_.find(std::string(song_id));
+    if (it == scenes_.end() || !core::same_owner(it->second.activation)) return;
+    scenes_.erase(it);
     if (active_song_id_ == song_id) {
         active_song_id_.clear();
         last_time_ms_ = std::numeric_limits<int32_t>::min();
@@ -303,7 +308,7 @@ size_t SpecialSceneTimelineEngine::unregister_mod(std::string_view owner_mod_id)
     std::lock_guard lock(mutex_);
     size_t removed = 0;
     for (auto it = scenes_.begin(); it != scenes_.end(); ) {
-        if (it->second.owner_mod_id == owner_mod_id) {
+        if (it->second.activation == core::current_owner() && it->second.owner_mod_id == owner_mod_id) {
             if (active_song_id_ == it->first) {
                 active_song_id_.clear();
                 last_time_ms_ = std::numeric_limits<int32_t>::min();

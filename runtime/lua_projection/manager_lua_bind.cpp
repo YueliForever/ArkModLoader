@@ -29,7 +29,7 @@ int lua_manager_mod_metrics(lua_State* L) {
 
 int lua_manager_disable_recent_mod(lua_State* L) {
     auto* host = get_host(L);
-    if (!host || lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!host || !core::is_manager()) {
         lua_pushboolean(L, 0); lua_pushliteral(L, ""); lua_pushliteral(L, "disable_recent_mod is restricted to ark.mod_manager");
         return 3;
     }

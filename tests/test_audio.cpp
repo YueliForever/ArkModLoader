@@ -1,3 +1,4 @@
+#include "gameplay_service/gameplay_timing_service.hpp"
 #include "support/test_assert.hpp"
 #include "support/test_host_fixtures.hpp"
 #include "support/test_audio_fixtures.hpp"
@@ -792,6 +793,65 @@ void test_fmod_mixer_resume_transient_recovery() {
     audio.drain_on_main_thread();
 }
 
+void test_activation_audio_control_and_timing() {
+    using namespace ark::runtime;
+    core::ModManifest manifest;
+    manifest.id = "demo.practice";
+    manifest.capabilities = ARK_CAP_TIMELINE_CONTROL;
+    const auto first = core::issue_owner(manifest, core::Backend::Lua);
+    const auto second = core::issue_owner(manifest, core::Backend::Lua);
+    FmodAudioService audio(nullptr, nullptr, nullptr);
+    AudioProviderApiTable provider{};
+    provider.set_bgm_volume = &mock_ap_set_vol;
+    audio.bind_provider_table(provider);
+    std::array<uint8_t, 0x40> fake_provider{};
+    audio.set_provider_override(fake_provider.data());
+    GameplayTimingService timing(nullptr, nullptr);
+    timing.set_sandbox_mode(ARK_SANDBOX_OFFLINE);
+    uint64_t resolver = 0;
+    bool resolver_ran_as_owner = false;
+    {
+        core::OwnerScope caller(first);
+        resolver = audio.add_sfx_path_resolver(manifest.id, [&](std::string_view) -> std::optional<std::string> {
+            resolver_ran_as_owner = core::current_owner() == first;
+            return "custom.ogg";
+        });
+        ARK_CHECK(resolver && audio.acquire_bgm_control(manifest.id));
+        ARK_CHECK(audio.set_bgm_volume(0.5f, 0));
+        ARK_CHECK(timing.set_clock_rate(0.5f));
+        ARK_CHECK(timing.set_note_hide_before_ms(1200));
+    }
+    {
+        core::OwnerScope caller(second);
+        ARK_CHECK(audio.resolve_sfx_path("test.ogg") == "custom.ogg");
+        ARK_CHECK(resolver_ran_as_owner && core::current_owner() == second);
+        ARK_CHECK(!audio.remove_sfx_path_resolver(resolver));
+        ARK_CHECK(!audio.release_bgm_control(manifest.id));
+        ARK_CHECK(!audio.acquire_bgm_control(manifest.id));
+        ARK_CHECK(!audio.set_bgm_volume(1.0f, 0));
+        ARK_CHECK(!timing.set_clock_rate(1.5f));
+        timing.unregister_mod(manifest.id);
+        ARK_CHECK(timing.clock_rate() == 0.5f && timing.note_hide_before_ms() == 1200);
+    }
+    first->revoke();
+    ARK_CHECK(audio.resolve_sfx_path("test.ogg") == "test.ogg");
+    ARK_CHECK(audio.bgm_control_owner().empty() && timing.clock_rate() == 1.0f);
+    ARK_CHECK(timing.note_hide_before_ms() == INT32_MIN);
+    {
+        core::OwnerScope caller(second);
+        ARK_CHECK(audio.acquire_bgm_control(manifest.id) && timing.set_clock_rate(1.5f));
+    }
+    {
+        core::OwnerScope late(first);
+        ARK_CHECK(!audio.release_bgm_control(manifest.id) && !timing.set_clock_rate(1.0f));
+        timing.unregister_mod(manifest.id);
+    }
+    ARK_CHECK(audio.bgm_control_owner() == manifest.id && timing.clock_rate() == 1.5f);
+    second->revoke();
+    ARK_CHECK(audio.bgm_control_owner().empty() && timing.clock_rate() == 1.0f);
+}
+
+ARK_REGISTER_TEST(audio_catalog, test_activation_audio_control_and_timing);
 ARK_REGISTER_TEST(audio_catalog, test_fmod_audio_service_channelgroup_unwrap);
 ARK_REGISTER_TEST(audio_catalog, test_audio_provider_and_lua_audio_sdk);
 ARK_REGISTER_TEST(audio_catalog, test_safe_mode_essential_audio_redirect_hooks);

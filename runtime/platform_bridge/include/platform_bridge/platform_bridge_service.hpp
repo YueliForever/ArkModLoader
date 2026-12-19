@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -365,22 +367,26 @@ public:
     [[nodiscard]] static bool has_blocked_binary_magic(const uint8_t* data, size_t len) noexcept;
 
 private:
+    core::ResourceDomain ownership_;
     struct PendingDialog {
         std::string owner_mod_id;
         DialogCallback cb;
         MainThreadDispatcher::CompletionSlot completion;
+        core::OwnerToken token = core::current_owner();
     };
 
     struct PendingPicker {
         std::string owner_mod_id;
         PickerCallback cb;
         MainThreadDispatcher::CompletionSlot completion;
+        core::OwnerToken token = core::current_owner();
     };
 
     struct PendingImage {
         std::string owner_mod_id;
         ImageCallback cb;
         MainThreadDispatcher::CompletionSlot completion;
+        core::OwnerToken token = core::current_owner();
     };
 
     struct PendingUpdate {
@@ -388,6 +394,7 @@ private:
         UpdateProgressCallback on_progress;
         UpdateResultCallback on_complete;
         MainThreadDispatcher::CompletionSlot completion;
+        core::OwnerToken token = core::current_owner();
     };
 
     struct CompletedEvent {
@@ -402,12 +409,14 @@ private:
     };
 
     template <class Requests, class Callback>
-    uint64_t begin_request_locked(Requests& requests, std::string& owner, Callback& callback);
+    uint64_t begin_request_locked(Requests& requests, std::string& owner, Callback& callback,
+                                  uint32_t required = ARK_CAP_FILE_IMPORT);
     template <class Requests>
     void post_terminal(Requests& requests, CompletedEvent event);
 
     MainThreadDispatcher* active_dispatcher() noexcept;
     void deliver_completed_event(const CompletedEvent& ev);
+    void deliver_store_watch(const StoreWatchEvent& ev);
     void log(ArkLogLevel level, std::string_view msg) const;
 
     std::string store_root_;
@@ -446,6 +455,7 @@ private:
         uint64_t generation = 0;
         std::unordered_map<std::string, StoreWatchFileStamp> snapshot;
         StoreWatchCallback cb;
+        core::OwnerToken token = core::current_owner();
     };
 
     std::unordered_map<uint64_t, PendingDialog> pending_dialogs_;

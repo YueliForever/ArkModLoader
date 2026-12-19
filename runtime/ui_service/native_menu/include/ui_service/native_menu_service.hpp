@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <atomic>
 #include <climits>
 #include <cstdint>
@@ -103,10 +105,12 @@ public:
     void dispatch_pause_button_click(uint64_t handle, const std::string& button_id);
 
 private:
+    core::ResourceDomain ownership_;
     struct PauseOverlayListener {
         uint64_t handle = 0;
         std::string owner_mod_id;
         PauseOverlayCallback cb;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct PauseButtonSpec {
@@ -115,6 +119,7 @@ private:
         std::string button_id;
         std::string label_utf8;
         PauseButtonCallback on_click;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct NativeSettingsTabPlan {

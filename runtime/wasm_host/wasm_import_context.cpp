@@ -19,7 +19,7 @@ void WasmImportContext::begin(std::string_view payload) {
 
 bool WasmImportContext::permits(uint32_t capability, bool offline, bool main_thread) const noexcept {
     try {
-        return (capabilities & capability) == capability &&
+        return owner && core::same_owner(owner) && owner->permits(capability) &&
             (!main_thread || (bindings && bindings->on_main_thread && bindings->on_main_thread())) &&
             (!offline || (bindings && bindings->allow_offline && bindings->allow_offline(mod_id)));
     } catch (...) {
@@ -30,6 +30,7 @@ bool WasmImportContext::permits(uint32_t capability, bool offline, bool main_thr
 uint64_t WasmImportContext::invoke(WasmImport operation, const WasmImportArguments& args,
                                    uint64_t error) noexcept {
     try {
+        if (!owner || !core::same_owner(owner)) return kDenied;
         if (operation == WasmImport::DispatchRead) {
             const auto destination = args.buffer[0];
             if (!input.empty() && destination.size() >= input.size()) {

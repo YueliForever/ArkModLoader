@@ -221,7 +221,110 @@ void test_node_fields_isolation_and_reuse() {
         "assert(next(ark.ui.fields(" + std::to_string(next) + ")) == nil)", &err));
     tree.unregister_mod("mod.a");
     ARK_CHECK(CounterField::destroyed == 3);
+
+    struct Observer {
+        core::OwnerToken* observed = nullptr;
+        ~Observer() { if (observed) *observed = core::current_owner(); }
+    };
+    core::ModManifest manifest;
+    manifest.id = "mod.a";
+    const auto owner = core::issue_owner(manifest, core::Backend::Native);
+    core::OwnerToken observed;
+    ::ark::Fields<Observer> fields(api, manifest.id, "observer");
+    {
+        core::OwnerScope creator(owner);
+        auto* field = fields.get_or_create(next);
+        ARK_CHECK(field);
+        field->observed = &observed;
+    }
+    {
+        core::OwnerScope other(core::issue_owner(manifest, core::Backend::Native));
+        ARK_CHECK(!fields.erase(next));
+    }
+    ARK_CHECK(bridge.invalidate_node_tree(next));
+    ARK_CHECK(observed == owner && !core::current_owner());
     bridge.set_node_invalidated_callback({});
+}
+
+void test_modbus_activation_boundaries() {
+    using namespace core;
+    ModBus bus;
+    ModManifest manifest;
+    manifest.id = "same.name";
+    const auto first = issue_owner(manifest, Backend::Native);
+    const auto next = issue_owner(manifest, Backend::Native);
+    manifest.id = "caller";
+    manifest.capabilities = ARK_CAP_LOCAL_IPC;
+    const auto caller = issue_owner(manifest, Backend::Lua);
+    uint64_t json = 0, binary = 0, dispatch = 0;
+    int table = 0, hits = 0;
+    {
+        OwnerScope scope(first);
+        ARK_CHECK(bus.export_native_api(first->mod_id, "table", 1, &table, sizeof(table)));
+        ARK_CHECK(bus.active_native_provider(first->mod_id) == first);
+        json = bus.subscribe(first->mod_id, "t", [&](auto, auto, auto) {
+            ARK_EXPECT(current_owner() == first);
+            ++hits;
+        });
+        binary = bus.subscribe_binary(first->mod_id, "t", [&](const auto&) {
+            ARK_EXPECT(current_owner() == first);
+            ++hits;
+        });
+        dispatch = bus.register_dispatch(first->mod_id, "same.name:rpc", 0, [&](auto, std::string& reply) {
+            const auto identity = ModBus::current_dispatch();
+            ARK_EXPECT(identity.initiator == caller && identity.executor == first);
+            ARK_EXPECT(current_owner() == first && !current_owner()->permits(ARK_CAP_LOCAL_IPC));
+            ARK_EXPECT(bus.call_dispatch("caller:inner", 0, "{}", reply) == ARK_DISPATCH_OK);
+            ARK_EXPECT(ModBus::current_dispatch().initiator == caller && current_owner() == first);
+            return ARK_DISPATCH_OK;
+        });
+        ARK_CHECK(json && binary && dispatch);
+    }
+    {
+        OwnerScope scope(next);
+        ARK_CHECK(!bus.unsubscribe(json, next->mod_id) && !bus.unsubscribe_binary(binary, next->mod_id));
+        ARK_CHECK(!bus.unregister_dispatch(dispatch, next->mod_id));
+        ARK_CHECK(!bus.unexport_native_api(next->mod_id, "table", next->mod_id));
+        ARK_CHECK(!bus.export_native_api(next->mod_id, "table", 1, &table, sizeof(table)));
+        ARK_CHECK(bus.unregister_mod(next->mod_id) == 0);
+        ARK_CHECK(bus.export_native_api("virtual", "other", 1, &table, sizeof(table), next->mod_id));
+        ARK_CHECK(!bus.active_native_provider("virtual") && !bus.active_native_provider(next->mod_id));
+        ARK_CHECK(bus.subscribe(next->mod_id, "t", [&](auto, auto, auto) {
+            ARK_EXPECT(current_owner() == next);
+            hits += 10;
+        }));
+    }
+    std::string reply;
+    {
+        OwnerScope scope(caller);
+        ARK_CHECK(bus.register_dispatch(caller->mod_id, "caller:inner", 0, [&](auto, std::string& result) {
+            const auto identity = ModBus::current_dispatch();
+            ARK_EXPECT(identity.initiator == first && identity.executor == caller && current_owner() == caller);
+            result = "true";
+            return ARK_DISPATCH_OK;
+        }));
+        ARK_CHECK(bus.call_dispatch("same.name:rpc", 0, "{}", reply, next) == ARK_DISPATCH_NOT_FOUND);
+        ARK_CHECK(bus.call_dispatch("same.name:rpc", 0, "{}", reply, first) == ARK_DISPATCH_OK && reply == "true");
+        ARK_CHECK(!ModBus::current_dispatch().executor && current_owner() == caller);
+        ARK_CHECK(bus.publish(caller->mod_id, "t", "{}") == 2);
+        ARK_CHECK(bus.publish_binary(caller->mod_id, "t", 0, nullptr, 0) == 1 && hits == 12);
+    }
+    first->revoke();
+    ARK_CHECK(bus.active_native_provider(next->mod_id) == next);
+    ArkModApiExport record{};
+    ARK_CHECK(!bus.import_native_api(first->mod_id, "table", 1, &record));
+    ARK_CHECK(bus.call_dispatch("same.name:rpc", 0, "{}", reply) == ARK_DISPATCH_NOT_FOUND);
+    ARK_CHECK(bus.publish_binary("host", "t", 0, nullptr, 0) == 0);
+    {
+        OwnerScope stale(first);
+        ARK_CHECK(!bus.subscribe(first->mod_id, "t", [](auto, auto, auto) {}));
+        ARK_CHECK(bus.call_dispatch("caller:inner", 0, "{}", reply) == ARK_DISPATCH_INVALID_ARGUMENT);
+    }
+    ARK_CHECK(bus.publish("host", "t", "{}") == 1 && hits == 22);
+    next->revoke();
+    ARK_CHECK(!bus.active_native_provider(next->mod_id));
+    caller->revoke();
+    ARK_CHECK(bus.publish("host", "t", "{}") == 0);
 }
 
 void test_dispatch_native_lua_and_reentrant_unload() {
@@ -239,6 +342,11 @@ void test_dispatch_native_lua_and_reentrant_unload() {
     constexpr uint32_t hash = 12345;
     ARK_CHECK(api->register_handler(ctx, "mod.native:echo", hash,
         [](const char* request, size_t size, ArkDispatchReply reply, void* output, void*) {
+            const auto frame = core::ModBus::current_dispatch();
+            ARK_EXPECT(frame.initiator && frame.initiator->backend == core::Backend::Lua);
+            ARK_EXPECT(frame.initiator && frame.initiator->mod_id == "mod.lua");
+            ARK_EXPECT(frame.executor && frame.executor->backend == core::Backend::Native);
+            ARK_EXPECT(frame.executor && frame.executor->mod_id == "mod.native" && core::current_owner() == frame.executor);
             return reply(request, size, output) ? ARK_DISPATCH_OK : ARK_DISPATCH_HANDLER_ERROR;
         }, nullptr));
     std::string err;
@@ -266,8 +374,27 @@ void test_dispatch_native_lua_and_reentrant_unload() {
     }));
     ARK_CHECK(bus.call_dispatch("mod.once:get", 0, "null", reply) == ARK_DISPATCH_OK && reply == "true");
     ARK_CHECK(bus.call_dispatch("mod.once:get", 0, "null", reply) == ARK_DISPATCH_NOT_FOUND);
-    lua.remove_callbacks_for_mod("mod.lua");
+    // A host action can retire the current script and start its replacement
+    // while an outer Lua call still pins the retired VM on the C++ stack.
+    ARK_CHECK(bus.register_dispatch("host", "host:reload", 0, [&](auto, std::string& result) {
+        lua.remove_callbacks_for_mod("mod.lua");
+        std::string error;
+        if (!lua.execute_script("mod.lua", 0, R"LUA(
+            assert(ark.dispatch.register("mod.lua:new", function() return 71 end))
+        )LUA", &error)) return ARK_DISPATCH_HANDLER_ERROR;
+        result = "true";
+        return ARK_DISPATCH_OK;
+    }));
+    ARK_CHECK(lua.execute_script("mod.lua", 0, R"LUA(
+        local register = ark.dispatch.register
+        assert(ark.dispatch.call("host:reload", {}))
+        local ok, result = pcall(register, "mod.lua:late", function() return 91 end)
+        assert(not ok or not result)
+    )LUA", &err));
+    ARK_CHECK(!core::current_owner());
+    ARK_CHECK(bus.call_dispatch("mod.lua:late", 0, "null", reply) == ARK_DISPATCH_NOT_FOUND);
     ARK_CHECK(bus.call_dispatch("mod.lua:double", 0, "null", reply) == ARK_DISPATCH_NOT_FOUND);
+    ARK_CHECK(bus.call_dispatch("mod.lua:new", 0, "null", reply) == ARK_DISPATCH_OK && reply == "71");
     loader.revoke_mod_context(ctx);
 }
 
@@ -277,6 +404,7 @@ ARK_REGISTER_TEST(wp210, test_shadow_chain_clone_and_destroy);
 ARK_REGISTER_TEST(wp210, test_shadow_around_proceed_and_detach);
 ARK_REGISTER_TEST(wp210, test_event_order_and_prefilter);
 ARK_REGISTER_TEST(wp210, test_node_fields_isolation_and_reuse);
+ARK_REGISTER_TEST(wp210, test_modbus_activation_boundaries);
 ARK_REGISTER_TEST(wp210, test_dispatch_native_lua_and_reentrant_unload);
 
 } // namespace ark::tests

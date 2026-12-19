@@ -2,6 +2,7 @@
 #include "script_host/bindings/lua_bind_common.hpp"
 #include "script_host/bindings/lua_bindings.hpp"
 
+#include "ark/core/activation.hpp"
 #include "chart_service/catalog_port.hpp"
 #include "gameplay_service/live_chart_port.hpp"
 #include "gameplay_service/gameplay_capabilities.hpp"
@@ -42,9 +43,8 @@ static uint64_t register_mesh_3d_checked(IGameplayPort& game,
 template <typename Setter, typename Value>
 static bool change_owned_timing(IGameplayTimingPort& timing, Setter setter,
                                 const std::string& owner, Value value) {
-    const bool changed = (timing.*setter)(value);
-    if (changed) timing.claim_control(owner);
-    return changed;
+    const auto& caller = core::current_owner();
+    return caller && caller->mod_id == owner && (timing.*setter)(value);
 }
 
 static bool gameplay_capability(const LuaScriptHost* host, std::string_view name) noexcept {

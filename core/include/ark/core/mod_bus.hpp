@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/event_result.hpp"
 #include "ark/core/hal.hpp"
 #include "ark_api.h"
@@ -57,6 +58,9 @@ public:
                            uint32_t struct_size,
                            std::string_view registrant_mod_id = {});
 
+    // Discovery for host routing only. A name cannot authenticate the caller.
+    [[nodiscard]] OwnerToken active_native_provider(std::string_view registrant_mod_id) const;
+
     bool import_native_api(std::string_view owner_mod_id,
                            std::string_view api_name,
                            uint32_t min_api_version,
@@ -97,12 +101,21 @@ public:
     [[nodiscard]] std::vector<EventListenerInfo> event_listeners(std::string_view owner,
                                                                  std::string_view topic = {}) const;
 
+    // The current Dispatch call only. Nested calls have their own initiator
+    // and executor. Authority always follows the executor.
+    struct DispatchIdentity {
+        OwnerToken initiator;
+        OwnerToken executor;
+    };
+    [[nodiscard]] static DispatchIdentity current_dispatch();
+
     void set_dispatch_thread_check(std::function<bool()> can_call);
     uint64_t register_dispatch(std::string_view owner, std::string_view channel,
                                uint32_t signature_hash, DispatchHandler handler);
     bool unregister_dispatch(uint64_t handle, std::string_view owner);
     ArkDispatchStatus call_dispatch(std::string_view channel, uint32_t signature_hash,
-                                    std::string_view payload, std::string& response) const;
+                                    std::string_view payload, std::string& response,
+                                    const OwnerToken& required_target = {}) const;
 
     /* High-Frequency Zero-JSON Binary Event Channel (re-entrancy safe) */
     uint64_t subscribe_binary(std::string_view subscriber_mod_id,
@@ -134,6 +147,7 @@ private:
         uint32_t struct_size = 0;
         const void* api_table = nullptr;
         std::string registrant_mod_id;
+        OwnerToken activation;
     };
 
     struct Subscription {
@@ -143,6 +157,7 @@ private:
         int32_t priority = 0;
         EventFilter filter;
         EventV2Callback callback;
+        OwnerToken activation;
     };
 
     struct DispatchRegistration {
@@ -150,6 +165,7 @@ private:
         std::string owner;
         uint32_t signature_hash;
         DispatchHandler handler;
+        OwnerToken activation;
     };
 
     struct BinarySubscription {
@@ -159,6 +175,7 @@ private:
         ArkModBinaryEventCallback c_cb = nullptr;
         void* c_user_data = nullptr;
         BinaryEventCallback cpp_cb;
+        OwnerToken activation;
     };
 
     static bool is_valid_name(std::string_view s) noexcept;
@@ -175,6 +192,8 @@ private:
     std::unordered_map<std::string, std::shared_ptr<const DispatchRegistration>> dispatch_;
     std::function<bool()> dispatch_thread_check_;
     uint64_t next_sub_handle_ = 1;
+    ResourceDomain ownership_;
+    bool track_locked(std::string_view owner);
 };
 
 } // namespace ark::core

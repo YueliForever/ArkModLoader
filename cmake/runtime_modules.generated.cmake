@@ -57,7 +57,6 @@ function(ark_define_infra_libraries)
             runtime/script_host/lua_sandbox_env.cpp
             runtime/script_host/lua_event_dispatcher.cpp
             runtime/script_host/lua_scene_registry.cpp
-            runtime/script_host/lua_mod_interop_registry.cpp
             runtime/script_host/lua_debug_session.cpp
             runtime/script_host/lua_script_host.cpp
             runtime/script_host/lua_json_codec.cpp
@@ -92,6 +91,7 @@ function(ark_define_infra_libraries)
         SOURCES
             runtime/mod_discovery/mod_scanner.cpp
             runtime/mod_discovery/hot_reload_manager.cpp
+            runtime/mod_discovery/mod_activation.cpp
             runtime/mod_discovery/reload_plan.cpp
             runtime/mod_discovery/install_transaction_engine.cpp
             runtime/mod_discovery/full_backup.cpp

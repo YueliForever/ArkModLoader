@@ -24,16 +24,23 @@ bool is_reserved_system_mod_id(std::string_view id) noexcept {
 } // namespace hot_reload_detail
 
 bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::string& error) {
+    auto& activation = activations_.at(mod.id);
     if (!mod.wasm_entry.empty()) {
         if (!b_.wasm_host) {
             error = "WebAssembly host is unavailable";
             return false;
         }
+        activation.wasm = core::issue_owner(mod, core::Backend::Wasm, 0, activation.package);
+        if (!activation.wasm) { error = "WASM activation differs from the resident package"; return false; }
+        core::OwnerScope scope(activation.wasm);
         if (!b_.wasm_host->load(mod.id, core::path_from_utf8(derive_mod_dir(mod)), mod.wasm_entry,
                                mod.wasm_memory_limit_mib, mod.capabilities, error)) return false;
     }
     if (!b_.script_engine || !mod.has_lua_entry()) return true;
 
+    activation.lua = core::issue_owner(mod, core::Backend::Lua, 0, activation.package);
+    if (!activation.lua) { error = "Lua activation differs from the resident package"; return false; }
+    core::OwnerScope scope(activation.lua);
     b_.script_engine->set_mod_capabilities(mod.id, mod.capabilities);
     b_.script_engine->set_mod_capability_ids(mod.id, mod.effective_capability_ids());
     b_.script_engine->set_mod_experimental_apis(mod.id, mod.allows_experimental_apis());
@@ -51,23 +58,6 @@ bool HotReloadManager::load_script_entries(const core::ModManifest& mod, std::st
         }
     }
     return b_.script_engine->execute_file(mod.id, mod.priority, mod.entry_script, &error);
-}
-
-void HotReloadManager::teardown_mod_resources(std::string_view mod_id) {
-    if (mod_id.empty()) return;
-    withdraw_provider(mod_id);
-    if (b_.main_thread) b_.main_thread->end_mod_generation(mod_id);
-    {
-        std::lock_guard lock(mutex_);
-        high_risk_edit_mods_.erase(std::string(mod_id));
-    }
-    if (b_.script_engine)   b_.script_engine->remove_callbacks_for_mod(mod_id);
-    if (b_.wasm_host) b_.wasm_host->unload(mod_id);
-    if (b_.module_registry) b_.module_registry->notify_mod_unload(mod_id);
-    if (b_.on_mod_unload)   b_.on_mod_unload(mod_id);
-    if (b_.vfs) {
-        b_.vfs->unmount_mod(mod_id);
-    }
 }
 
 void HotReloadManager::mount_mod_assets(const core::ModManifest& mod) {

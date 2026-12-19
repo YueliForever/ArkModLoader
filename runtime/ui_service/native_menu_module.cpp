@@ -57,9 +57,11 @@ public:
             };
             ui_ops.add_timeline_button = [](void* ud, const char* mod, const char* item, const char* title,
                                              ArkPauseTimelineQueryFn query, ArkPauseTimelineSeekFn seek, void* data) {
+                core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
                 return static_cast<NativeMenuModule*>(ud)->add_timeline_button(mod, item, title, query, seek, data);
             };
             ui_ops.remove_timeline_button = [](void* ud, const char* mod, uint64_t handle) {
+                core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
                 return static_cast<NativeMenuModule*>(ud)->remove_timeline_button(mod, handle);
             };
             rs->register_settings_ui_ops(ui_ops);
@@ -83,12 +85,6 @@ public:
                     native_menu_->on_pause_overlay_exit(ev.scene.scene);
                 }
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (timeline_owner_ == ev.mod_id) close_timeline();
-                std::erase_if(timeline_buttons_, [&](const auto& entry) { return entry.second == ev.mod_id; });
-                if (settings_ui_) settings_ui_->unregister_mod(ev.mod_id);
-                if (native_menu_) native_menu_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }
@@ -129,19 +125,24 @@ private:
     uint64_t add_timeline_button(std::string mod, const char* item, std::string title,
                                  ArkPauseTimelineQueryFn query, ArkPauseTimelineSeekFn seek, void* data) {
         if (!native_menu_ || !deps().touch_router || mod.empty()) return 0;
+        if (!ownership_.track(mod, [this](std::string_view id) {
+                const auto key = core::resource_key(id);
+                if (timeline_owner_ == key) close_timeline();
+                std::erase_if(timeline_buttons_, [&](const auto& entry) { return entry.second == key; });
+            }, 650)) return 0;
         const auto handle = native_menu_->add_pause_button(mod, item, title,
             [this, mod, title, query, seek, data](const std::string&) {
                 open_timeline(mod, title, query, seek, data);
             });
-        if (handle) timeline_buttons_.emplace(handle, std::move(mod));
+        if (handle) timeline_buttons_.emplace(handle, core::resource_key(mod));
         return handle;
     }
 
     bool remove_timeline_button(std::string_view mod, uint64_t handle) {
         const auto it = timeline_buttons_.find(handle);
-        if (it == timeline_buttons_.end() || it->second != mod) return false;
+        if (it == timeline_buttons_.end() || it->second != core::resource_key(mod)) return false;
         timeline_buttons_.erase(it);
-        if (timeline_owner_ == mod) close_timeline();
+        if (timeline_owner_ == core::resource_key(mod)) close_timeline();
         return native_menu_->remove_pause_button(handle);
     }
 
@@ -156,7 +157,8 @@ private:
         if (!root || !ui.is_valid(root)) return;
         timeline_canvas_ = ui.create_draw_node(mod, root, 220);
         if (!timeline_canvas_) return;
-        timeline_owner_ = mod;
+        timeline_owner_ = core::resource_key(mod);
+        timeline_token_ = core::current_owner();
         const auto vr = ui.get_visible_rect();
         const float cx = vr.origin_x + vr.width * 0.5f;
         const float cy = vr.origin_y + vr.height * 0.5f;
@@ -221,16 +223,23 @@ private:
 
     void close_timeline() {
         if (!timeline_canvas_) return;
-        auto& touch = *deps().touch_router;
-        if (timeline_drag_) touch.unregister_scroll_area(timeline_drag_);
-        if (timeline_close_) touch.unregister_button(timeline_close_);
-        touch.pop_modal(kTimelineModal);
-        deps().ui_bridge->remove_node(timeline_canvas_);
+        // Scene exit can close the timeline from the host. During revocation the
+        // touch and UI domains already own the pending detach operations.
+        auto token = std::move(timeline_token_);
+        if (!token || token->active()) {
+            core::OwnerScope scope(std::move(token));
+            auto& touch = *deps().touch_router;
+            if (timeline_drag_) touch.unregister_scroll_area(timeline_drag_);
+            if (timeline_close_) touch.unregister_button(timeline_close_);
+            touch.pop_modal(kTimelineModal);
+            deps().ui_bridge->remove_node(timeline_canvas_);
+        }
         timeline_canvas_ = kInvalidNodeHandle;
         timeline_drag_ = timeline_close_ = 0;
         timeline_owner_.clear();
     }
 
+    core::ResourceDomain ownership_;
     EventSubscriptionScope subs_;
     std::unique_ptr<NativeMenuService> native_menu_;
     std::unique_ptr<SettingsUiInjector> settings_ui_;
@@ -239,6 +248,7 @@ private:
     uint64_t timeline_drag_ = 0;
     uint64_t timeline_close_ = 0;
     std::string timeline_owner_;
+    core::OwnerToken timeline_token_;
 };
 
 } // namespace

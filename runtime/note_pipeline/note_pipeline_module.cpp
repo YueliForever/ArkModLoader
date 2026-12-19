@@ -22,14 +22,6 @@ public:
         note_pipeline_->set_bindings(ctx.bindings);
         ctx.publish->provide_service(note_pipeline_.get());
         ctx.publish->provide_port<INotePipelinePort>(note_pipeline_.get());
-        if (ctx.events) {
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (note_pipeline_) {
-                    note_pipeline_->remove_types_for_mod(ev.mod_id);
-                    note_pipeline_->remove_render_transforms_for_mod(ev.mod_id);
-                }
-            }, ctx.mod_unload_priority());
-        }
         return true;
     }
 
@@ -43,7 +35,6 @@ public:
     }
 
     void shutdown() override {
-        subs_.clear();
         if (note_pipeline_) {
             note_pipeline_->uninstall_render_hooks();
             note_pipeline_->uninstall_long_note_hooks();
@@ -58,7 +49,6 @@ public:
     }
 
 private:
-    EventSubscriptionScope subs_;
     bool gameplay_preview_baseline_ = false;
     std::unique_ptr<NotePipelineService> note_pipeline_;
 };

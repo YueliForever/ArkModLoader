@@ -51,15 +51,25 @@ uint64_t MainThreadDispatcher::post_completion(CompletionSlot slot, std::functio
 uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void()> fn,
                                         std::string_view owner_mod_id) {
     if (!fn) return 0;
+    const auto& owner = core::current_owner();
     std::lock_guard lock(mutex_);
+    if (owner) {
+        if (!ownership_.track(owner->mod_id, [this](std::string_view) {
+                TaskList dropped;
+                std::lock_guard guard(mutex_);
+                cancel_owner_locked({}, dropped, core::current_owner());
+            }, 1100, core::ResourceThread::Any)) return 0;
+        if (owner_mod_id.empty()) owner_mod_id = owner->mod_id;
+    }
     std::shared_ptr<std::atomic<ModGenerationId>> generation;
     ModGenerationId generation_id = 0;
     if (!owner_mod_id.empty()) {
-        const auto found = mod_generations_.find(std::string(owner_mod_id));
+        // A service label does not change the activation epoch of the caller.
+        const auto found = mod_generations_.find(owner ? owner->mod_id : std::string(owner_mod_id));
         if (found != mod_generations_.end()) {
             generation = found->second;
             generation_id = generation->load(std::memory_order_relaxed);
-            if (generation_id == 0) return 0;
+            if (!generation_id || (owner && generation_id != owner->generation)) return 0;
         }
     }
     const bool full = queue_.size() >= max_queue_size_;
@@ -80,21 +90,28 @@ uint64_t MainThreadDispatcher::post_task(CompletionSlot slot, std::function<void
     return id;
 }
 
-void MainThreadDispatcher::begin_mod_generation(std::string_view owner_mod_id) {
-    if (owner_mod_id.empty()) return;
-    TaskList dropped;
-    std::lock_guard lock(mutex_);
-    auto& generation = mod_generations_[std::string(owner_mod_id)];
-    if (!generation) generation = std::make_shared<std::atomic<ModGenerationId>>(0);
-    generation->store(next_generation_++, std::memory_order_release);
-    (void)cancel_owner_locked(owner_mod_id, dropped);
-}
-
-size_t MainThreadDispatcher::end_mod_generation(std::string_view owner_mod_id) {
+ModGenerationId MainThreadDispatcher::begin_mod_generation(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return 0;
     TaskList dropped;
     std::lock_guard lock(mutex_);
     auto& generation = mod_generations_[std::string(owner_mod_id)];
+    if (!generation) generation = std::make_shared<std::atomic<ModGenerationId>>(0);
+    const auto epoch = next_generation_++;
+    generation->store(epoch, std::memory_order_release);
+    (void)cancel_owner_locked(owner_mod_id, dropped);
+    return epoch;
+}
+
+size_t MainThreadDispatcher::end_mod_generation(std::string_view owner_mod_id, ModGenerationId expected) {
+    if (owner_mod_id.empty()) return 0;
+    TaskList dropped;
+    std::lock_guard lock(mutex_);
+    const std::string key(owner_mod_id);
+    if (expected) {
+        const auto found = mod_generations_.find(key);
+        if (found == mod_generations_.end() || found->second->load() != expected) return 0;
+    }
+    auto& generation = mod_generations_[key];
     if (generation) generation->store(0, std::memory_order_release);
     else generation = std::make_shared<std::atomic<ModGenerationId>>(0);
     return cancel_owner_locked(owner_mod_id, dropped);
@@ -122,6 +139,14 @@ bool MainThreadDispatcher::post_and_wait(std::function<bool(std::string*)> fn,
                                          std::chrono::milliseconds timeout,
                                          std::string_view owner_mod_id,
                                          std::string* out_error) {
+    if (const auto& owner = core::current_owner()) {
+        std::lock_guard lock(mutex_);
+        const auto it = mod_generations_.find(owner->mod_id);
+        if (!owner->active() || (it != mod_generations_.end() && it->second->load() != owner->generation)) {
+            if (out_error) *out_error = "Activation expired";
+            return false;
+        }
+    }
     if (!fn) {
         if (out_error) *out_error = "Main-thread task callback is empty";
         return false;
@@ -237,6 +262,7 @@ bool MainThreadDispatcher::cancel(uint64_t task_id) {
         const auto it = std::find_if(tasks->begin(), tasks->end(),
                                      [task_id](const PendingTask& t) { return t.id == task_id; });
         if (it != tasks->end()) {
+            if (core::current_owner() && it->owner != core::current_owner()) return false;
             dropped.splice(dropped.end(), *tasks, it);
             ++cancelled_total_;
             refill_completions_locked();
@@ -244,6 +270,7 @@ bool MainThreadDispatcher::cancel(uint64_t task_id) {
         }
     }
     if (current_task_ && current_task_->id == task_id) {
+        if (core::current_owner() && current_task_->owner != core::current_owner()) return false;
         auto pending = TaskState::Pending;
         if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) {
             ++cancelled_total_;
@@ -257,20 +284,27 @@ size_t MainThreadDispatcher::cancel_for_owner(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return 0;
     TaskList dropped;
     std::lock_guard lock(mutex_);
-    return cancel_owner_locked(owner_mod_id, dropped);
+    return cancel_owner_locked(owner_mod_id, dropped, core::current_owner());
 }
 
-size_t MainThreadDispatcher::cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped) {
+size_t MainThreadDispatcher::cancel_owner_locked(std::string_view owner_mod_id, TaskList& dropped,
+                                                  const core::OwnerToken& instance) {
+    const auto matches = [&](const PendingTask& task) {
+        if (instance && task.owner != instance) return false;
+        if (owner_mod_id.empty()) return true;
+        if (!instance && task.owner) return task.owner->mod_id == owner_mod_id;
+        return task.owner_mod_id == owner_mod_id;
+    };
     for (auto* tasks : {&queue_, &ready_, &deferred_completions_}) {
         for (auto it = tasks->begin(); it != tasks->end();) {
             const auto candidate = it++;
-            if (candidate->owner_mod_id == owner_mod_id) {
+            if (matches(*candidate)) {
                 dropped.splice(dropped.end(), *tasks, candidate);
             }
         }
     }
     size_t count = dropped.size();
-    if (current_task_ && current_task_->owner_mod_id == owner_mod_id) {
+    if (current_task_ && matches(*current_task_)) {
         auto pending = TaskState::Pending;
         if (current_task_->state.compare_exchange_strong(pending, TaskState::Cancelled)) ++count;
     }
@@ -310,10 +344,12 @@ size_t MainThreadDispatcher::drain(size_t max_tasks) {
         }
         auto& task = running.front();
         auto pending = TaskState::Pending;
-        if ((!task.generation || task.generation->load(std::memory_order_acquire) == task.generation_id) &&
+        if ((!task.owner || task.owner->active()) &&
+            (!task.generation || task.generation->load(std::memory_order_acquire) == task.generation_id) &&
             task.state.compare_exchange_strong(pending, TaskState::Running)) {
             ++executed;
             try {
+                core::OwnerScope scope(task.owner);
                 task.fn();
             } catch (const std::exception& ex) {
                 ++caught;

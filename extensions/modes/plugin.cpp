@@ -50,7 +50,9 @@ bool capi_is_course_scene_active(void) {
 bool capi_set_modifier_enabled(const char* modifier_id, bool enabled, bool replace_conflicts) {
     auto* svc = g_ext.load(std::memory_order_acquire);
     if (!svc || !modifier_id || !modifier_id[0]) return false;
-    return svc->set_modifier_enabled(modifier_id, enabled, replace_conflicts).ok;
+    return svc->resource_call().run([&] {
+        return svc->set_modifier_enabled(modifier_id, enabled, replace_conflicts).ok;
+    });
 }
 
 bool capi_is_modifier_enabled(const char* modifier_id) {
@@ -72,7 +74,7 @@ bool capi_has_gameplay_affecting_modifiers(void) {
 bool capi_set_modifier_config(const char* modifier_id, const char* key, const char* value) {
     auto* svc = g_ext.load(std::memory_order_acquire);
     if (!svc || !modifier_id || !key || !value) return false;
-    return svc->set_modifier_config(modifier_id, key, value);
+    return svc->resource_call().run([&] { return svc->set_modifier_config(modifier_id, key, value); });
 }
 
 bool capi_get_modifier_config(const char* modifier_id, const char* key, char* out_buf, size_t out_cap) {
@@ -160,10 +162,14 @@ const ArkModesAPI kModesApi = {
     &capi_visit_active_modifiers,
     [](const char* const* ids, size_t count, const ArkReplayModifierConfig* config, size_t config_count) {
         auto* svc = g_ext.load(std::memory_order_acquire);
-        return svc && svc->begin_replay_modifiers(ids, count, config, config_count);
+        return svc && svc->resource_call().run([&] {
+            return svc->begin_replay_modifiers(ids, count, config, config_count);
+        });
     },
     [] {
-        if (auto* svc = g_ext.load(std::memory_order_acquire)) svc->end_replay_modifiers();
+        if (auto* svc = g_ext.load(std::memory_order_acquire)) {
+            (void)svc->resource_call().run([svc] { svc->end_replay_modifiers(); return true; });
+        }
     },
 };
 
@@ -309,6 +315,7 @@ std::optional<ArkCourseGaugeMode> StandaloneModesExtension::parse_gauge_mode(std
 
 bool StandaloneModesExtension::init(const ArkModContext* ctx, const ArkHostAPI* host) {
     if (!sdk_.bind(ctx, host) || !sdk_.lifecycle() || !sdk_.lua()) return false;
+    if (!resource_call_.bind(sdk_, "ark.modes:sync_resources")) return false;
 
     chart_pipeline_ = sdk_.import_api<ArkChartPipelineAPI>(ARK_CHART_PIPELINE_API_MOD_ID,
                                                            ARK_CHART_PIPELINE_API_NAME,

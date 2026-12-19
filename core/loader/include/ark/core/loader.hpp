@@ -151,9 +151,7 @@ public:
     [[nodiscard]] INativeLuaBridge* native_lua_bridge() const noexcept {
         return native_lua_bridge_.load(std::memory_order_acquire);
     }
-    void set_native_mod_cleanup(std::function<void(std::string_view)> cleanup) {
-        native_mod_cleanup_ = std::move(cleanup);
-    }
+    bool track_native_hooks(const OwnerToken& owner);
     void set_native_event_bridge(INativeEventBridge* bridge) noexcept {
         native_event_bridge_.store(bridge, std::memory_order_release);
     }
@@ -181,10 +179,6 @@ private:
     bool initialize_native_mod_impl(const ModManifest& manifest, ArkModInitFn init,
                                     ArkModShutdownFn shutdown, bool first_party_ark_namespace,
                                     std::string& error);
-    void cleanup_mod_resources(uint64_t owner_id,
-                               std::string_view mod_id,
-                               const std::unordered_set<std::string>& scoped_vfs_owners);
-
     std::unique_ptr<IBinaryImage> image_;
     std::unique_ptr<IHookBackend> hook_backend_;
     std::unique_ptr<ILogger> logger_;
@@ -213,13 +207,11 @@ private:
     std::string cached_build_id_;
 
     struct NativeMod {
-        uint64_t owner = 0;
+        OwnerToken owner;
         const ArkModContext* context_token = nullptr;
-        std::string id;
-        uint32_t capabilities = ARK_CAP_NONE;
         ArkModShutdownFn shutdown = nullptr;
     };
-    std::function<void(std::string_view)> native_mod_cleanup_;
+    void stop_native_mod(const NativeMod& mod);
     mutable std::mutex native_mods_mutex_;
     std::vector<NativeMod> native_mods_;
     ServiceInstanceSlot<ArkLoader>::Guard active_slot_guard_;

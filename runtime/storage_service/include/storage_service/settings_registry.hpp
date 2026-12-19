@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -20,6 +22,11 @@ namespace ark::runtime {
  * Multi-Mod Settings Registry backing `SettingsLayerV2` and cross-device VTable UI injection.
  */
 class SettingsRegistry : public ISettingsPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 360);
+    }
+
 public:
     using ScopedTabHookBypass = ScopedSettingsTabHookBypass;
 
@@ -106,12 +113,14 @@ private:
         int32_t cur_option = 0;
         float cur_float = 0.0f;
         std::string cur_text;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ChangeSub {
         uint64_t id = 0;
         std::string owner_mod_id;
         std::string item_id;
         SettingChangeListener cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     /* Unified storage backing both global NativeSettings and per-mod ModConfig domains. */

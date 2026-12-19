@@ -47,6 +47,7 @@ struct AnomalyRuntimeState {
         std::string pattern;
         AnomalyPolicy policy = AnomalyPolicy::Passthrough;
         std::string owner_mod_id;
+        core::OwnerToken activation = core::current_owner();
     };
 
     mutable std::mutex mutex;
@@ -322,9 +323,10 @@ void AnomalyHookService::set_isolator(ISandboxIsolationPort* isolator) noexcept 
 }
 
 void AnomalyHookService::set_policy(std::string pattern, AnomalyPolicy policy, std::string owner_mod_id) {
+    if (!track_owner(owner_mod_id)) return;
     std::lock_guard lock(state_->mutex);
     for (auto& entry : state_->policies) {
-        if (entry.pattern == pattern && entry.owner_mod_id == owner_mod_id) {
+        if (core::same_owner(entry.activation) && entry.pattern == pattern && entry.owner_mod_id == owner_mod_id) {
             entry.policy = policy;
             refresh_active_policies_flag_locked(*state_);
             return;
@@ -342,7 +344,7 @@ size_t AnomalyHookService::unregister_mod(std::string_view owner_mod_id) {
     const size_t before = vec.size();
     vec.erase(
         std::remove_if(vec.begin(), vec.end(),
-                       [&](const AnomalyRuntimeState::PolicyEntry& e) { return e.owner_mod_id == owner_mod_id; }),
+                       [&](const AnomalyRuntimeState::PolicyEntry& e) { return e.activation == core::current_owner() && e.owner_mod_id == owner_mod_id; }),
         vec.end());
     refresh_active_policies_flag_locked(*state_);
     return before - vec.size();

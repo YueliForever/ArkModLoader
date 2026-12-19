@@ -1148,7 +1148,13 @@ void test_e3_store_watch_asset_describe_invalidation_and_theme_6k_restore() {
     ARK_CHECK(err.empty());
 
     // Unload mod.a -> watch automatically removed; further external edits fire ZERO callbacks
-    bridge.unregister_mod("mod.a");
+    {
+        // Explicit unregister leaves the Lua environment alive for the late-event assertion.
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "mod.a");
+        ARK_CHECK(selected.state());
+        bridge.unregister_mod("mod.a");
+    }
     ARK_CHECK(bridge.active_store_watch_count("mod.a") == 0u);
     write_text_file(mod_a_dir / "after_unload.txt", "ignored");
     bridge.tick_store_watches(0.20f);
@@ -1333,11 +1339,11 @@ void test_live_catalog_official_pack_hiding_and_mod_unload_restore() {
     ARK_CHECK(err.empty());
 
     // Unloading mod.other restores "single"; unloading mod.studio restores "core"
-    live.unregister_mod("mod.other");
+    lua.remove_callbacks_for_mod("mod.other");
     ARK_CHECK(!live.is_pack_hidden("single"));
     ARK_CHECK(live.is_pack_hidden("core"));
 
-    live.unregister_mod("mod.studio");
+    lua.remove_callbacks_for_mod("mod.studio");
     ARK_CHECK(!live.is_pack_hidden("core"));
     ARK_CHECK(live.list_hidden_pack_ids().empty());
 }

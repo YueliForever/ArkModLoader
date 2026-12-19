@@ -278,12 +278,13 @@ bool I18nThemeService::set_translation(std::string_view mod_id,
                                        std::string_view key,
                                        std::string_view value,
                                        int32_t priority) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || key.empty()) return false;
     const std::string loc = locale.empty() ? "*" : std::string(locale);
     std::lock_guard lock(mutex_);
     auto& list = translations_[std::string(key)];
     for (auto& e : list) {
-        if (e.owner_mod_id == mod_id && e.locale == loc) {
+        if (core::same_owner(e.activation) && e.owner_mod_id == mod_id && e.locale == loc) {
             e.value = std::string(value);
             e.priority = priority;
             e.seq = next_seq_++;
@@ -304,7 +305,7 @@ bool I18nThemeService::remove_translation(std::string_view mod_id,
     if (it == translations_.end()) return false;
     const size_t before = it->second.size();
     std::erase_if(it->second, [&](const TranslationEntry& e) {
-        const bool mod_ok = mod_id.empty() || e.owner_mod_id == mod_id;
+        const bool mod_ok = core::same_owner(e.activation) && (mod_id.empty() || e.owner_mod_id == mod_id);
         const bool loc_ok = locale.empty() || e.locale == locale;
         return mod_ok && loc_ok;
     });
@@ -320,7 +321,7 @@ size_t I18nThemeService::clear_mod_translations(std::string_view mod_id) {
     size_t removed = 0;
     for (auto it = translations_.begin(); it != translations_.end();) {
         removed += std::erase_if(it->second, [&](const TranslationEntry& e) {
-            return e.owner_mod_id == mod_id;
+            return e.activation == core::current_owner() && e.owner_mod_id == mod_id;
         });
         if (it->second.empty()) it = translations_.erase(it);
         else ++it;
@@ -441,24 +442,30 @@ bool I18nThemeService::register_font_override(std::string_view mod_id,
                                               std::string_view target_vfs_font_path,
                                               std::string_view host_file_path,
                                               int32_t priority) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || target_vfs_font_path.empty() || host_file_path.empty() || !vfs_) {
         return false;
     }
-    const bool ok = vfs_->mount_file(font_mount_owner(mod_id), priority,
+    const auto key = core::resource_key(mod_id);
+    core::OwnerScope host_mounts({});
+    const bool ok = vfs_->mount_file(font_mount_owner(key), priority,
                                      target_vfs_font_path, std::string(host_file_path));
     if (!ok) return false;
     {
         std::lock_guard lock(mutex_);
-        font_override_counts_[std::string(mod_id)]++;
+        font_override_counts_[key]++;
     }
     if (vfs_hooks_) vfs_hooks_->purge_game_path_cache();
     return true;
 }
 
 bool I18nThemeService::register_theme(ThemeSpec spec) {
+    if (!track_owner(spec.owner_mod_id)) return false;
+    spec.activation = core::current_owner();
     if (spec.id.empty() || spec.owner_mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
     const std::string id = spec.id;
+    if (auto it = themes_.find(id); it != themes_.end() && !core::same_owner(it->second.activation)) return false;
     themes_.insert_or_assign(id, std::move(spec));
     return true;
 }
@@ -470,6 +477,7 @@ bool I18nThemeService::unregister_theme(std::string_view mod_id, std::string_vie
         std::lock_guard lock(mutex_);
         auto it = themes_.find(std::string(theme_id));
         if (it == themes_.end()) return false;
+        if (!core::same_owner(it->second.activation)) return false;
         if (!mod_id.empty() && it->second.owner_mod_id != mod_id) return false;
         was_base = (active_base_theme_ == theme_id);
         was_scoped = (active_scoped_theme_ == theme_id);
@@ -483,6 +491,7 @@ bool I18nThemeService::unregister_theme(std::string_view mod_id, std::string_vie
 bool I18nThemeService::clear_theme_mounts(bool scoped,
                                           bool* out_texture_purged,
                                           bool allow_texture_purge) {
+    core::OwnerScope host_mounts({});
     if (out_texture_purged) *out_texture_purged = false;
     const std::string_view owner = scoped ? kScopedThemeMountOwner : kBaseThemeMountOwner;
     size_t removed_rewrites = 0;
@@ -523,6 +532,7 @@ bool I18nThemeService::clear_theme_mounts(bool scoped,
 }
 
 void I18nThemeService::apply_theme_mounts(const ThemeSpec& theme, bool scoped) {
+    core::OwnerScope host_mounts({});
     (void)clear_theme_mounts(scoped, nullptr, /*allow_texture_purge=*/false);
     const std::string_view owner = scoped ? kScopedThemeMountOwner : kBaseThemeMountOwner;
     const int32_t mount_prio = theme.priority + (scoped ? 500 : 0);
@@ -688,10 +698,11 @@ std::vector<ThemeSpec> I18nThemeService::list_themes() const {
 bool I18nThemeService::bind_scoped_theme(std::string_view mod_id,
                                          std::string_view song_or_pack_id,
                                          std::string_view theme_id) {
+    if (!track_owner(mod_id)) return false;
     if (mod_id.empty() || song_or_pack_id.empty() || theme_id.empty()) return false;
     std::lock_guard lock(mutex_);
     for (auto& b : scoped_bindings_) {
-        if (b.owner_mod_id == mod_id && b.target_id == song_or_pack_id) {
+        if (core::same_owner(b.activation) && b.owner_mod_id == mod_id && b.target_id == song_or_pack_id) {
             b.theme_id = std::string(theme_id);
             return true;
         }
@@ -704,7 +715,7 @@ bool I18nThemeService::unbind_scoped_theme(std::string_view mod_id, std::string_
     std::lock_guard lock(mutex_);
     const size_t before = scoped_bindings_.size();
     std::erase_if(scoped_bindings_, [&](const ScopedBinding& b) {
-        return b.target_id == song_or_pack_id && (mod_id.empty() || b.owner_mod_id == mod_id);
+        return core::same_owner(b.activation) && b.target_id == song_or_pack_id && (mod_id.empty() || b.owner_mod_id == mod_id);
     });
     return scoped_bindings_.size() != before;
 }
@@ -765,23 +776,27 @@ void I18nThemeService::on_gameplay_exit() {
 }
 
 size_t I18nThemeService::unregister_mod(std::string_view mod_id) {
-    if (mod_id.empty()) return 0;
+    if (mod_id.empty() || (core::current_owner() && core::current_owner()->mod_id != mod_id)) return 0;
+    const auto key = core::resource_key(mod_id);
     size_t count = clear_mod_translations(mod_id);
-    if (vfs_) vfs_->unmount_mod(font_mount_owner(mod_id));
+    if (vfs_) {
+        core::OwnerScope host_mounts({});
+        vfs_->unmount_mod(font_mount_owner(key));
+    }
 
     bool clear_base = false;
     bool clear_scoped = false;
     {
         std::lock_guard lock(mutex_);
-        if (auto fit = font_override_counts_.find(std::string(mod_id)); fit != font_override_counts_.end()) {
+        if (auto fit = font_override_counts_.find(key); fit != font_override_counts_.end()) {
             count += fit->second;
             font_override_counts_.erase(fit);
         }
         count += std::erase_if(scoped_bindings_, [&](const ScopedBinding& b) {
-            return b.owner_mod_id == mod_id;
+            return b.activation == core::current_owner() && b.owner_mod_id == mod_id;
         });
         for (auto it = themes_.begin(); it != themes_.end();) {
-            if (it->second.owner_mod_id == mod_id) {
+            if (it->second.activation == core::current_owner() && it->second.owner_mod_id == mod_id) {
                 if (active_base_theme_ == it->first) clear_base = true;
                 if (active_scoped_theme_ == it->first) clear_scoped = true;
                 it = themes_.erase(it);

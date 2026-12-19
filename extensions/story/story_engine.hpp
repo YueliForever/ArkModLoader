@@ -458,7 +458,7 @@ StandaloneStoryExtension* active_extension() noexcept;
 /* Shared internal constants & helpers across story translation units */
 inline constexpr const char* kStoryProgressBucket = "ark.story_progress";
 inline constexpr const char* kStoryVarsBucket = "ark.story_vars";
-inline constexpr const char* kStoryOverlayOwner = "__ark.story_vn";
+inline constexpr const char* kStoryOverlayOwner = "ark.story";
 inline constexpr size_t kVnCommandClassCount = 17;
 
 void set_vn_shadow_vtable(const ArkShadowVTableAPI* api) noexcept;

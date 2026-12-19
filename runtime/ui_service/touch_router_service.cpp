@@ -386,10 +386,11 @@ uint64_t TouchRouterService::register_button(std::string mod_id,
                                              ButtonPressCallback on_press) {
     if (!on_click) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
     const uint64_t id = next_id_++;
     buttons_.push_back(ButtonEntry{
         id, std::move(mod_id), owner_scene, visual_handle, fallback_rect,
-        modal_only, std::move(on_click), std::move(on_press)});
+        modal_only, core::owned_callback(std::move(on_click)), core::owned_callback(std::move(on_press))});
     return id;
 }
 
@@ -401,10 +402,11 @@ uint64_t TouchRouterService::register_scroll_area(std::string mod_id,
                                                   ScrollDeltaCallback on_scroll) {
     if (!on_scroll) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
     const uint64_t id = next_id_++;
     scroll_areas_.push_back(ScrollAreaEntry{
         id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect,
-        modal_only, std::move(on_scroll), nullptr});
+        modal_only, core::owned_callback(std::move(on_scroll)), nullptr});
     return id;
 }
 
@@ -431,36 +433,48 @@ uint64_t TouchRouterService::register_drag_area_filter(std::string mod_id,
                                                        Drag2DFilterCallback on_drag) {
     if (!on_drag) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
     const uint64_t id = next_id_++;
     scroll_areas_.push_back(ScrollAreaEntry{
-        id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect, modal_only, nullptr, std::move(on_drag)});
+        id, std::move(mod_id), owner_scene, bounds_handle, fallback_rect, modal_only, nullptr, core::owned_callback(std::move(on_drag))});
     return id;
 }
 
 bool TouchRouterService::unregister_button(uint64_t button_id) {
     std::lock_guard lock(mutex_);
+    const auto it = std::ranges::find(buttons_, button_id, &ButtonEntry::id);
+    if (it == buttons_.end() || !core::same_owner(it->owner)) return false;
+    buttons_.erase(it);
     if (pressed_btn_id_ == button_id) {
         pressed_btn_id_ = 0;
         pressed_btn_inside_ = false;
     }
-    const size_t before = buttons_.size();
-    buttons_.erase(std::remove_if(buttons_.begin(), buttons_.end(),
-                                  [&](const ButtonEntry& b) { return b.id == button_id; }),
-                   buttons_.end());
-    return buttons_.size() != before;
+    return true;
 }
 
 bool TouchRouterService::unregister_scroll_area(uint64_t scroll_id) {
     std::lock_guard lock(mutex_);
+    const auto it = std::ranges::find(scroll_areas_, scroll_id, &ScrollAreaEntry::id);
+    if (it == scroll_areas_.end() || !core::same_owner(it->owner)) return false;
+    scroll_areas_.erase(it);
     if (active_scroll_id_ == scroll_id) {
         active_scroll_id_ = 0;
         scroll_dragging_ = false;
     }
-    const size_t before = scroll_areas_.size();
-    scroll_areas_.erase(std::remove_if(scroll_areas_.begin(), scroll_areas_.end(),
-                                       [&](const ScrollAreaEntry& s) { return s.id == scroll_id; }),
-                        scroll_areas_.end());
-    return scroll_areas_.size() != before;
+    return true;
+}
+
+void TouchRouterService::prune_gestures_locked() {
+    if (pressed_btn_id_ && std::ranges::find(buttons_, pressed_btn_id_, &ButtonEntry::id) == buttons_.end()) {
+        pressed_btn_id_ = 0;
+        pressed_btn_inside_ = false;
+    }
+    if (active_scroll_id_ &&
+        std::ranges::find(scroll_areas_, active_scroll_id_, &ScrollAreaEntry::id) == scroll_areas_.end()) {
+        active_scroll_id_ = 0;
+        scroll_dragging_ = false;
+        active_drag_began_ = false;
+    }
 }
 
 size_t TouchRouterService::unregister_mod(std::string_view mod_id) {
@@ -471,27 +485,23 @@ size_t TouchRouterService::unregister_mod(std::string_view mod_id) {
         std::lock_guard lock(mutex_);
         const size_t before = buttons_.size();
         buttons_.erase(std::remove_if(buttons_.begin(), buttons_.end(),
-                                      [&](const ButtonEntry& b) { return b.mod_id == mod_id; }),
+                                      [&](const ButtonEntry& b) { return b.mod_id == mod_id && b.owner == core::current_owner(); }),
                        buttons_.end());
         scroll_areas_.erase(std::remove_if(scroll_areas_.begin(), scroll_areas_.end(),
-                                           [&](const ScrollAreaEntry& s) { return s.mod_id == mod_id; }),
+                                           [&](const ScrollAreaEntry& s) { return s.mod_id == mod_id && s.owner == core::current_owner(); }),
                             scroll_areas_.end());
         if (!mod_id.empty()) {
             modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
-                                         [&](const ModalEntry& m) { return m.mod_id == mod_id; }),
+                                         [&](const ModalEntry& m) { return m.mod_id == mod_id && m.owner == core::current_owner(); }),
                           modals_.end());
             input_blocks_.erase(std::remove_if(input_blocks_.begin(), input_blocks_.end(),
-                                               [&](const InputBlockEntry& b) { return b.mod_id == mod_id; }),
+                                               [&](const InputBlockEntry& b) { return b.mod_id == mod_id && b.owner == core::current_owner(); }),
                                 input_blocks_.end());
             key_listeners_.erase(std::remove_if(key_listeners_.begin(), key_listeners_.end(),
-                                                [&](const KeyListenerEntry& k) { return k.mod_id == mod_id; }),
+                                                [&](const KeyListenerEntry& k) { return k.mod_id == mod_id && k.owner == core::current_owner(); }),
                                  key_listeners_.end());
         }
-        pressed_btn_id_ = 0;
-        pressed_btn_inside_ = false;
-        active_scroll_id_ = 0;
-        scroll_dragging_ = false;
-        active_drag_began_ = false;
+        prune_gestures_locked();
         removed_buttons = before - buttons_.size();
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -517,11 +527,7 @@ size_t TouchRouterService::cleanup_scene(void* scene_ptr) {
         modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
                                      [&](const ModalEntry& m) { return m.owner_scene == scene_ptr; }),
                       modals_.end());
-        pressed_btn_id_ = 0;
-        pressed_btn_inside_ = false;
-        active_scroll_id_ = 0;
-        scroll_dragging_ = false;
-        active_drag_began_ = false;
+        prune_gestures_locked();
         removed_buttons = before - buttons_.size();
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -544,13 +550,14 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
     bool win_touch = false, win_back = false, win_kbd = false;
     {
         std::lock_guard lock(mutex_);
+        if (!ownership_.track(opts.owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return;
         for (auto& m : modals_) {
-            if (m.id == modal_id) {
+            if (m.id == modal_id && core::same_owner(m.owner)) {
                 m.owner_scene = opts.owner_scene;
                 if (!opts.owner_mod_id.empty()) m.mod_id = std::move(opts.owner_mod_id);
                 m.block_back_key = opts.block_back_key;
                 m.allow_nodes = std::move(opts.allow_nodes);
-                m.on_back_key = std::move(opts.on_back_key);
+                m.on_back_key = core::owned_callback(std::move(opts.on_back_key));
                 pi = platform_input_;
                 compute_window_block_state_locked(win_touch, win_back, win_kbd);
                 goto sync_modal;
@@ -562,7 +569,7 @@ void TouchRouterService::push_modal_ex(std::string modal_id, ModalOptions opts) 
             std::move(opts.owner_mod_id),
             opts.block_back_key,
             std::move(opts.allow_nodes),
-            std::move(opts.on_back_key),
+            core::owned_callback(std::move(opts.on_back_key)),
         });
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -578,7 +585,7 @@ void TouchRouterService::pop_modal(std::string_view modal_id) {
     {
         std::lock_guard lock(mutex_);
         modals_.erase(std::remove_if(modals_.begin(), modals_.end(),
-                                     [&](const ModalEntry& m) { return m.id == modal_id; }),
+                                     [&](const ModalEntry& m) { return m.id == modal_id && core::same_owner(m.owner); }),
                       modals_.end());
         pi = platform_input_;
         compute_window_block_state_locked(win_touch, win_back, win_kbd);
@@ -645,8 +652,9 @@ bool TouchRouterService::set_game_input_blocked(std::string_view mod_id,
     bool win_touch = false, win_back = false, win_kbd = false;
     {
         std::lock_guard lock(mutex_);
+        if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return false;
         input_blocks_.erase(std::remove_if(input_blocks_.begin(), input_blocks_.end(),
-                                           [&](const InputBlockEntry& e) { return e.mod_id == mod_id; }),
+                                           [&](const InputBlockEntry& e) { return e.mod_id == mod_id && e.owner == core::current_owner(); }),
                             input_blocks_.end());
         if (blocked) {
             input_blocks_.push_back(InputBlockEntry{std::string(mod_id), opts});
@@ -681,9 +689,10 @@ uint64_t TouchRouterService::register_key_listener(std::string mod_id,
                                                    std::vector<std::string> scene_filters) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 590)) return 0;
     const uint64_t id = next_id_++;
     key_listeners_.push_back(KeyListenerEntry{
-        id, std::move(mod_id), priority, std::move(scene_filters), std::move(cb)});
+        id, std::move(mod_id), priority, std::move(scene_filters), core::owned_callback(std::move(cb))});
     std::stable_sort(key_listeners_.begin(), key_listeners_.end(),
                      [](const KeyListenerEntry& a, const KeyListenerEntry& b) {
                          return a.priority > b.priority;
@@ -696,7 +705,7 @@ bool TouchRouterService::unregister_key_listener(uint64_t listener_id) {
     std::lock_guard lock(mutex_);
     const size_t before = key_listeners_.size();
     key_listeners_.erase(std::remove_if(key_listeners_.begin(), key_listeners_.end(),
-                                        [listener_id](const KeyListenerEntry& k) { return k.id == listener_id; }),
+                                        [listener_id](const KeyListenerEntry& k) { return k.id == listener_id && core::same_owner(k.owner); }),
                          key_listeners_.end());
     return key_listeners_.size() != before;
 }

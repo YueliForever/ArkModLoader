@@ -153,14 +153,17 @@ void UiTreeService::init_exported_api_table() {
     };
     const auto ui_tree_register_csb_callback = [](const char* mod, const char* pat, int32_t prio,
                                              ArkCsbLoadCallback cb, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         return (svc && mod && pat) ? svc->register_native_csb_callback(mod, pat, prio, cb, ud) : 0;
     };
     const auto ui_tree_unregister_csb_callback = [](const char* mod, uint64_t h) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         return svc && mod && svc->unregister_csb_patch(mod, h);
     };
     const auto ui_tree_unregister_mod = [](const char* mod) {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         if (auto* svc = core::ServiceInstanceSlot<UiTreeService>::get(); svc && mod) {
             svc->unregister_mod(mod);
         }
@@ -182,6 +185,7 @@ void UiTreeService::init_exported_api_table() {
         return svc && svc->ui_ && node_handle != kInvalidNodeHandle && svc->ui_->is_valid(node_handle);
     };
     const auto ui_tree_create_draw_node = [](const char* mod_id, uint64_t parent_handle, int32_t z_order) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !mod_id || !mod_id[0]) return kInvalidNodeHandle;
         return svc->ui_->create_draw_node(mod_id, parent_handle, z_order);
@@ -200,6 +204,7 @@ void UiTreeService::init_exported_api_table() {
     };
     const auto ui_tree_create_label = [](const char* mod_id, uint64_t parent_handle,
                                     const char* text, float font_scale, int32_t z_order) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !mod_id || !mod_id[0]) return kInvalidNodeHandle;
         return svc->ui_->create_label(mod_id, parent_handle, text ? text : "", font_scale, z_order);
@@ -220,12 +225,14 @@ void UiTreeService::init_exported_api_table() {
         return svc->ui_->remove_node(node_handle);
     };
     const auto ui_tree_create_container_handle = [](const char* mod_id, uint64_t parent_handle, int32_t z_order) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !mod_id || !mod_id[0]) return kInvalidNodeHandle;
         return svc->create_container(mod_id, parent_handle, z_order);
     };
     const auto ui_tree_create_sprite_handle = [](const char* mod_id, uint64_t parent_handle,
                                             const char* texture_path, int32_t z_order) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !mod_id || !mod_id[0] || !texture_path) return kInvalidNodeHandle;
         return svc->ui_->create_sprite(mod_id, parent_handle, texture_path, z_order);
@@ -233,6 +240,7 @@ void UiTreeService::init_exported_api_table() {
     const auto ui_tree_create_native_button_handle = [](const char* mod_id, uint64_t parent_handle,
                                                    const char* normal_tex, const char* pressed_tex, int32_t z_order,
                                                    ArkUiButtonClickFn on_click, void* user_data) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !mod_id || !mod_id[0]) return kInvalidNodeHandle;
         std::function<void()> cb;
@@ -318,6 +326,7 @@ void UiTreeService::init_exported_api_table() {
     };
     const auto ui_tree_wrap_mod_node = [](const char* mod_id, void* native_ptr,
                                      void* owner_scene, uint64_t parent_handle) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         if (!svc || !svc->ui_ || !mod_id || !mod_id[0] || !native_ptr) return kInvalidNodeHandle;
         return svc->ui_->wrap_mod_node(mod_id, native_ptr, owner_scene, parent_handle);
@@ -459,14 +468,18 @@ void UiTreeService::init_exported_api_table() {
     const auto ui_tree_get_or_create_field_blob = [](uint64_t handle, const char* owner, const char* key,
             size_t size, size_t alignment, ArkNodeFieldConstruct construct, ArkNodeFieldDestroy destroy,
             void* context) -> void* {
+        core::OwnerScope executor(core::native_resource_owner(owner ? owner : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
         return svc && owner && key ? svc->get_or_create_field(handle, owner, key, size, alignment,
                                                                construct, destroy, context) : nullptr;
     };
     const auto ui_tree_erase_field_blob = [](uint64_t handle, const char* owner, const char* key) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner ? owner : ""));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
+        const auto& caller = core::current_owner();
+        if (caller && (!caller->active() || !owner || caller->mod_id != owner)) return false;
         return svc && svc->ui_ && owner && key &&
-               svc->fields_.erase({svc->ui_->raw_node_of(handle), handle}, owner, key);
+               svc->fields_.erase({svc->ui_->raw_node_of(handle), handle}, core::resource_key(owner), key);
     };
     const auto ui_tree_get_handle_text = [](uint64_t label_handle, char* out_buf, size_t out_cap,
                                             size_t* out_len) -> bool {
@@ -488,6 +501,7 @@ void UiTreeService::init_exported_api_table() {
         return svc->ui_->find_child_recursive(parent_handle, name, depth);
     };
     const auto ui_tree_get_texture_memory_stats = [](const char* mod_id, ArkUiTextureMemoryStats* out) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod_id ? mod_id : ""));
         if (!out) return false;
         std::memset(out, 0, sizeof(*out));
         auto* svc = core::ServiceInstanceSlot<UiTreeService>::get();
@@ -709,6 +723,7 @@ uint64_t UiTreeService::register_native_csb_callback(std::string_view mod_id,
                                                      int32_t priority,
                                                      ArkCsbLoadCallback cb,
                                                      void* user_data) {
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 480)) return 0;
     if (mod_id.empty() || !cb) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_patch_handle_++;
@@ -729,6 +744,7 @@ uint64_t UiTreeService::register_managed_csb_callback(std::string_view mod_id,
                                                       std::string_view path_pattern,
                                                       int32_t priority,
                                                       ManagedCsbCallback cb) {
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 480)) return 0;
     if (mod_id.empty() || !cb) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_patch_handle_++;
@@ -748,6 +764,7 @@ uint64_t UiTreeService::register_declarative_csb_patch(std::string_view mod_id,
                                                        std::string_view path_pattern,
                                                        int32_t priority,
                                                        std::vector<CsbPatchOp> ops) {
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 480)) return 0;
     if (mod_id.empty() || ops.empty()) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_patch_handle_++;
@@ -768,19 +785,31 @@ bool UiTreeService::unregister_csb_patch(std::string_view mod_id, uint64_t handl
     std::lock_guard lock(mutex_);
     const size_t before = csb_patches_.size();
     std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) {
-        return e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
+        return e.handle == handle && core::same_owner(e.owner) && (mod_id.empty() || e.owner_mod_id == mod_id);
     });
     return csb_patches_.size() != before;
 }
 
 size_t UiTreeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return 0;
-    if (shadow_) (void)shadow_->unregister_mod(mod_id);
-    fields_.unload(mod_id);
+    if (const auto& caller = core::current_owner(); caller && caller->mod_id != mod_id) return 0;
+    fields_.unload(core::resource_key(mod_id));
     std::lock_guard lock(mutex_);
     const size_t before = csb_patches_.size();
-    std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id; });
-    return before - csb_patches_.size();
+    std::erase_if(csb_patches_, [&](const CsbPatchEntry& e) { return e.owner_mod_id == mod_id && e.owner == core::current_owner(); });
+    size_t removed = before - csb_patches_.size();
+    if (const auto& owner = core::current_owner()) {
+        for (auto& [scene, ids] : scene_node_ids_) {
+            std::erase_if(ids, [&](const auto& item) {
+                const auto it = raw_to_node_id_.find(item.second);
+                if (it == raw_to_node_id_.end() || it->second.owner != owner) return false;
+                raw_to_node_id_.erase(it);
+                ++removed;
+                return true;
+            });
+        }
+    }
+    return removed;
 }
 
 void UiTreeService::apply_declarative_ops(void* root_node,
@@ -794,12 +823,13 @@ void UiTreeService::apply_declarative_ops(void* root_node,
     for (const auto& op : ops) {
         void* target = find_by_path_raw(root_node, op.path);
         if (!target) continue;
+        const ArkNodeHandle h = ui_ ? ui_->wrap_borrowed_node(target, scene) : kInvalidNodeHandle;
+        if ((ui_ || core::current_owner()) && h == kInvalidNodeHandle) continue;
         if (op.remove) {
-            if (ui_) ui_->invalidate_raw_node(target);
-            bindings::CocosNodeView(target, bindings_.get()).remove_from_parent_and_cleanup(true);
+            if (ui_) (void)ui_->remove_node(h);
+            else bindings::CocosNodeView(target, bindings_.get()).remove_from_parent_and_cleanup(true);
             continue;
         }
-        const ArkNodeHandle h = ui_ ? ui_->wrap_borrowed_node(target, scene) : kInvalidNodeHandle;
         if (op.visible.has_value() && h != kInvalidNodeHandle) ui_->set_visible(h, *op.visible);
         if ((op.x.has_value() || op.y.has_value() || op.offset_x.has_value() || op.offset_y.has_value()) &&
             h != kInvalidNodeHandle) {
@@ -881,6 +911,8 @@ void UiTreeService::on_csb_loaded(std::string_view csb_path, void* root_node, vo
     const std::string path_owned(csb_path);
 
     for (const auto& e : matched) {
+        if (e.owner && !e.owner->active()) continue;
+        core::OwnerScope scope(e.owner);
         if (!e.declarative_ops.empty()) {
             apply_declarative_ops(root_node, scene, e.declarative_ops);
         }

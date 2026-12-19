@@ -235,9 +235,9 @@ std::vector<Vec2f> read_point_list(lua_State* L, int idx) {
 
 template <typename Method, typename... Args>
 ArkTweenHandle start_owned_tween(ITweenPort& engine, Method method, const std::string& owner, Args... args) {
-    const ArkTweenHandle id = (engine.*method)(args...);
-    if (id != kInvalidTweenHandle && !owner.empty()) engine.tag_owner(id, owner);
-    return id;
+    const auto& caller = core::current_owner();
+    if (!caller || !caller->active() || caller->mod_id != owner) return kInvalidTweenHandle;
+    return (engine.*method)(args...);
 }
 
 bool set_axis_layout_lua(LayoutEngine& layout, ArkNodeHandle container, lua_State* L) {

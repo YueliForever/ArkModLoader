@@ -63,7 +63,6 @@ public:
 
     virtual void attach_scene(void* scene) = 0;
     virtual void detach_scene(void* scene) = 0;
-    virtual void claim_control(std::string_view mod_id) = 0;
 
     virtual bool set_clock_rate(float rate) = 0;
     [[nodiscard]] virtual float clock_rate() const noexcept = 0;

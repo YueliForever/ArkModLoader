@@ -1,0 +1,153 @@
+#pragma once
+
+#include "ark/core/manifest.hpp"
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ark::core {
+
+enum class Authority : uint8_t { User, Manager };
+enum class Backend : uint8_t { Package, Native, Lua, Wasm };
+enum class ResourceThread : uint8_t { MainGl, PlatformUi, Any };
+
+class ActivationOwner;
+using OwnerToken = std::shared_ptr<ActivationOwner>;
+
+// Only the host issues a new identity. IDs are diagnostic values, never credentials.
+OwnerToken issue_owner(const ModManifest& manifest, Backend backend,
+                       uint64_t generation = 0, const OwnerToken& package = {},
+                       Authority authority = Authority::User);
+
+// Transfers an already authenticated token across synchronous internal calls.
+// Install around protected calls, never across an unprotected Lua longjmp.
+const OwnerToken& current_owner() noexcept;
+
+// A native Lua function may either register a resource for its Lua caller
+// or operate its own extension services. Keep the two authorities distinct.
+// Entering any nested owner scope hides the outer native executor.
+class NativeLuaScope final {
+public:
+    explicit NativeLuaScope(OwnerToken executor) noexcept;
+    ~NativeLuaScope();
+    NativeLuaScope(const NativeLuaScope&) = delete;
+    NativeLuaScope& operator=(const NativeLuaScope&) = delete;
+private:
+    friend const OwnerToken& native_lua_executor() noexcept;
+    NativeLuaScope* previous_;
+    OwnerToken executor_;
+};
+
+const OwnerToken& native_lua_executor() noexcept;
+OwnerToken native_resource_owner(std::string_view mod_id) noexcept;
+
+class OwnerScope final {
+public:
+    explicit OwnerScope(OwnerToken owner) noexcept;
+    ~OwnerScope();
+    OwnerScope(const OwnerScope&) = delete;
+    OwnerScope& operator=(const OwnerScope&) = delete;
+private:
+    OwnerToken previous_;
+    NativeLuaScope* previous_native_;
+};
+
+class ActivationOwner final : public std::enable_shared_from_this<ActivationOwner> {
+public:
+    const std::string mod_id;
+    const SemVer version;
+    const uint64_t instance_id;
+    const uint64_t owner_id;
+    const uint64_t generation;
+    const Backend backend;
+    const Authority authority;
+    const std::string resource_key;
+    std::atomic<uint32_t> capabilities;
+    const std::vector<std::string> capability_ids;
+    const uint32_t memory_limit_mib;
+    const bool experimental_apis;
+
+    bool active() const noexcept {
+        return live_.load(std::memory_order_acquire) &&
+               (!package_ || package_->live_.load(std::memory_order_acquire));
+    }
+    bool permits(uint32_t mask) const noexcept {
+        return active() && (capabilities.load(std::memory_order_acquire) & mask) == mask;
+    }
+
+    // One revoker per domain bucket, ordered by dependency, then LIFO.
+    // Domain operations serialize insertion with cleanup under their own locks.
+    bool track(const void* domain, int order, ResourceThread thread, std::function<void()> cleanup) noexcept;
+    size_t resource_count() const;
+    size_t resource_count(ResourceThread thread) const;
+    void invalidate() noexcept;
+    void revoke() noexcept;
+    size_t cleanup_failures() const noexcept { return failures_.load(); }
+
+private:
+    friend OwnerToken issue_owner(const ModManifest&, Backend, uint64_t, const OwnerToken&, Authority);
+    ActivationOwner(const ModManifest&, Backend, uint64_t, uint64_t, uint64_t, Authority, OwnerToken);
+    // Children cannot outlive the package grant. Only the manager owns the child index.
+    const OwnerToken package_;
+    const uint32_t lua_budget_;
+    const uint32_t wasm_budget_;
+    struct Registration {
+        const void* domain;
+        int order;
+        ResourceThread thread;
+        std::function<void()> cleanup;
+    };
+    std::atomic<bool> live_{true};
+    std::atomic<size_t> failures_{0};
+    mutable std::mutex mutex_;
+    std::vector<Registration> registrations_;
+};
+
+inline bool is_manager() noexcept {
+    const auto& token = current_owner();
+    return token && token->active() && token->backend == Backend::Lua &&
+           token->authority == Authority::Manager;
+}
+
+inline bool same_owner(const OwnerToken& recorded) noexcept {
+    return recorded == current_owner() && (!recorded || recorded->active());
+}
+
+inline std::string resource_key(std::string_view mod_id) {
+    const auto& token = current_owner();
+    return token && token->mod_id == mod_id ? token->resource_key : std::string(mod_id);
+}
+
+// Owned by the service. The host borrows the service only during serialized
+// teardown. A detached service cannot be called by an old activation.
+class ResourceDomain final {
+public:
+    ResourceDomain() = default;
+    ResourceDomain(const ResourceDomain&) = delete;
+    ResourceDomain& operator=(const ResourceDomain&) = delete;
+
+    template<class Cleanup>
+    bool track(std::string_view mod_id, Cleanup cleanup, int order,
+               ResourceThread thread = ResourceThread::MainGl) const noexcept {
+        const auto& owner = current_owner();
+        if (!owner) return true;
+        if (!owner->active() || owner->mod_id != mod_id) return false;
+        try {
+            return owner->track(life_.get(), order, thread,
+                [weak = std::weak_ptr(life_), cleanup = std::move(cleanup)] {
+                    if (weak.lock()) cleanup(current_owner()->mod_id);
+                });
+        } catch (...) {
+            return false;
+        }
+    }
+private:
+    std::shared_ptr<char> life_ = std::make_shared<char>();
+};
+
+} // namespace ark::core

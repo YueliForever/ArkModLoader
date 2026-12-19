@@ -41,6 +41,7 @@ struct ModIdentity {
     LuaScriptHost* host = nullptr;
     std::string mod_id;
     int32_t priority = 0;
+    core::OwnerToken owner;
 };
 
 struct ModIdentityUserdata {
@@ -56,7 +57,8 @@ LuaScriptHost* get_host(lua_State* L);
 inline const ModIdentity* get_mod_identity(lua_State* L, int upvalue_idx = 1) {
     auto* ud = static_cast<ModIdentityUserdata*>(
         luaL_testudata(L, lua_upvalueindex(upvalue_idx), kModIdentityMetaName));
-    return (ud && ud->identity) ? ud->identity.get() : nullptr;
+    return ud && ud->identity && ud->identity->owner && core::same_owner(ud->identity->owner)
+        ? ud->identity.get() : nullptr;
 }
 
 inline const std::string& caller_mod_id(lua_State* L, int upvalue_idx = 1) {
@@ -72,7 +74,11 @@ inline int32_t caller_priority(lua_State* L, int upvalue_idx = 1) {
 
 inline void push_mod_cfunction(lua_State* L, lua_CFunction fn, int identity_ud_idx) {
     lua_pushvalue(L, identity_ud_idx);
-    lua_pushcclosure(L, fn, 1);
+    lua_pushcfunction(L, fn);
+    lua_pushcclosure(L, [](lua_State* state) {
+        if (!get_mod_identity(state)) return luaL_error(state, "retired Lua activation");
+        return lua_tocfunction(state, lua_upvalueindex(2))(state);
+    }, 2);
 }
 
 struct LuaRefGuard {
@@ -205,7 +211,7 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
                                     bool notify_error_cb = true) {
     if (!host || !fn_guard) return;
     auto tok = fn_guard->vm_token.lock();
-    if (!tok) return;
+    if (!tok || !tok->owner || !tok->owner->active()) return;
     std::string err_msg;
     LuaScriptHost::ModErrorCallback err_cb;
     {
@@ -232,7 +238,10 @@ inline void invoke_lua_callback_ret(LuaScriptHost* host,
             }
         }
     }
-    if (err_cb && !err_msg.empty()) err_cb(mod_id, err_msg, false);
+    if (err_cb && !err_msg.empty() && tok->owner->active()) {
+        core::OwnerScope scope(tok->owner);
+        err_cb(tok->owner->mod_id, err_msg, false);
+    }
 }
 
 template <typename PushArgsFn>

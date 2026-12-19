@@ -938,8 +938,9 @@ uint64_t FmodAudioService::add_sfx_path_resolver(std::string_view owner_mod_id,
                                                  int32_t priority) {
     if (!resolver) return 0;
     std::lock_guard lock(sfx_resolver_mutex_);
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return 0;
     const uint64_t id = next_sfx_resolver_id_++;
-    sfx_resolvers_.push_back(SfxResolverEntry{id, std::string(owner_mod_id), priority, std::move(resolver)});
+    sfx_resolvers_.push_back(SfxResolverEntry{id, std::string(owner_mod_id), priority, core::owned_callback(std::move(resolver))});
     std::stable_sort(sfx_resolvers_.begin(), sfx_resolvers_.end(),
                      [](const SfxResolverEntry& a, const SfxResolverEntry& b) {
                          return a.priority > b.priority;
@@ -954,7 +955,7 @@ bool FmodAudioService::remove_sfx_path_resolver(uint64_t resolver_id) {
     const size_t before = sfx_resolvers_.size();
     sfx_resolvers_.erase(
         std::remove_if(sfx_resolvers_.begin(), sfx_resolvers_.end(),
-                       [resolver_id](const SfxResolverEntry& e) { return e.id == resolver_id; }),
+                       [resolver_id](const SfxResolverEntry& e) { return e.id == resolver_id && core::same_owner(e.owner); }),
         sfx_resolvers_.end());
     has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
     return sfx_resolvers_.size() != before;
@@ -968,7 +969,7 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
         const size_t before = sfx_resolvers_.size();
         sfx_resolvers_.erase(
             std::remove_if(sfx_resolvers_.begin(), sfx_resolvers_.end(),
-                           [owner_mod_id](const SfxResolverEntry& e) { return e.owner_mod_id == owner_mod_id; }),
+                           [owner_mod_id](const SfxResolverEntry& e) { return e.owner_mod_id == owner_mod_id && e.owner == core::current_owner(); }),
             sfx_resolvers_.end());
         removed += (before - sfx_resolvers_.size());
         has_sfx_resolvers_.store(!sfx_resolvers_.empty(), std::memory_order_release);
@@ -976,7 +977,7 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
         const size_t before_ovr = bgm_overrides_.size();
         bgm_overrides_.erase(
             std::remove_if(bgm_overrides_.begin(), bgm_overrides_.end(),
-                           [owner_mod_id](const BgmSourceOverride& o) { return o.owner_mod_id == owner_mod_id; }),
+                           [owner_mod_id](const BgmSourceOverride& o) { return o.owner_mod_id == owner_mod_id && o.owner == core::current_owner(); }),
             bgm_overrides_.end());
         removed += (before_ovr - bgm_overrides_.size());
     }
@@ -986,8 +987,9 @@ size_t FmodAudioService::unregister_mod(std::string_view owner_mod_id) {
     {
         std::lock_guard lock(waveform_mutex_);
         for (auto it = pending_waveforms_.begin(); it != pending_waveforms_.end();) {
-            if (it->second.owner_mod_id == owner_mod_id) {
+            if (it->second.owner_mod_id == owner_mod_id && it->second.owner == core::current_owner()) {
                 if (auto* disp = dispatcher_.load(std::memory_order_acquire)) {
+                    core::OwnerScope host({});
                     (void)disp->cancel(it->second.completion_task);
                 }
                 it = pending_waveforms_.erase(it);
@@ -1559,10 +1561,22 @@ bool FmodAudioService::is_playing(void* channel_or_group) {
     return native_playing || playing != 0;
 }
 
+bool FmodAudioService::may_control_bgm() const {
+    const auto& caller = core::current_owner();
+    if (!caller) return true;
+    if (!caller->active()) return false;
+    std::lock_guard lock(bgm_control_mutex_);
+    return !bgm_control_active_.load(std::memory_order_acquire) || bgm_controller_ == caller;
+}
+
 bool FmodAudioService::acquire_bgm_control(std::string_view owner_mod_id) {
     if (owner_mod_id.empty()) return false;
     {
         std::lock_guard lock(bgm_control_mutex_);
+        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return false;
+        if (bgm_control_active_.load(std::memory_order_acquire) &&
+            (bgm_control_owner_ != owner_mod_id || bgm_controller_ != core::current_owner())) return false;
+        bgm_controller_ = core::current_owner();
         bgm_control_owner_.assign(owner_mod_id);
         bgm_control_active_.store(true, std::memory_order_release);
     }
@@ -1573,7 +1587,9 @@ bool FmodAudioService::acquire_bgm_control(std::string_view owner_mod_id) {
 bool FmodAudioService::release_bgm_control(std::string_view owner_mod_id) {
     std::lock_guard lock(bgm_control_mutex_);
     if (!bgm_control_active_.load(std::memory_order_acquire)) return false;
+    if (bgm_controller_ != core::current_owner()) return false;
     if (!owner_mod_id.empty() && bgm_control_owner_ != owner_mod_id) return false;
+    bgm_controller_.reset();
     bgm_control_owner_.clear();
     bgm_control_active_.store(false, std::memory_order_release);
     return true;
@@ -1581,6 +1597,7 @@ bool FmodAudioService::release_bgm_control(std::string_view owner_mod_id) {
 
 void FmodAudioService::release_all_bgm_control() {
     std::lock_guard lock(bgm_control_mutex_);
+    bgm_controller_.reset();
     bgm_control_owner_.clear();
     bgm_control_active_.store(false, std::memory_order_release);
 }
@@ -1598,6 +1615,7 @@ std::string FmodAudioService::bgm_control_owner() const {
 }
 
 bool FmodAudioService::stop_all_bgm() {
+    if (!may_control_bgm()) return false;
     SdkBgmCallGuard guard;
     bool any = false;
     for (int ch = 0; ch < 8; ++ch) {
@@ -1609,6 +1627,7 @@ bool FmodAudioService::stop_all_bgm() {
 }
 
 bool FmodAudioService::load_bgm(std::string_view path, int channel) {
+    if (!may_control_bgm()) return false;
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.load_bgm || path.empty() || channel < 0) return false;
     if (static_bgm_ || gameplay_bgm_layout_verified_) {
@@ -1634,6 +1653,7 @@ bool FmodAudioService::load_bgm(std::string_view path, int channel) {
 }
 
 bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
+    if (!may_control_bgm()) return false;
     if (channel < 0) return false;
     void* prov = nullptr;
     if (static_bgm_) {
@@ -1672,6 +1692,7 @@ bool FmodAudioService::play_bgm(bool loop, int start_ms, int channel) {
 }
 
 bool FmodAudioService::unload_bgm(int channel) {
+    if (!may_control_bgm()) return false;
     void* prov = resolve_audio_provider();
     if (!prov || !provider_api_.unload_bgm || channel < 0) return false;
     if (channel == 0) {
@@ -1732,6 +1753,7 @@ void* FmodAudioService::resolve_bgm_provider(int channel) const noexcept {
 }
 
 bool FmodAudioService::set_bgm_paused(bool paused, int channel) {
+    if (!may_control_bgm()) return false;
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.set_bgm_paused) return false;
     try {
@@ -1743,6 +1765,7 @@ bool FmodAudioService::set_bgm_paused(bool paused, int channel) {
 }
 
 bool FmodAudioService::set_bgm_volume(float volume, int channel) {
+    if (!may_control_bgm()) return false;
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.set_bgm_volume || !std::isfinite(volume)) return false;
     try {
@@ -1764,6 +1787,7 @@ int32_t FmodAudioService::get_bgm_position(int channel) {
 }
 
 bool FmodAudioService::set_bgm_position(int32_t pos_ms, int channel) {
+    if (!may_control_bgm()) return false;
     void* prov = resolve_bgm_provider(channel);
     if (!prov || !provider_api_.set_bgm_position) return false;
     try {
@@ -1994,6 +2018,7 @@ bool FmodAudioService::set_sfx_volume(std::string_view path, float volume) {
 }
 
 bool FmodAudioService::set_active_bgm_rate(float rate) {
+    if (!may_control_bgm()) return false;
     // The static provider exposes the current song in slot 0. Re-read it
     // after a relaunch instead of caching a group or retuning scheduled cues.
     if (static_bgm_) {
@@ -2287,6 +2312,9 @@ void FmodAudioService::complete_waveform_locked(uint64_t req_id, WaveformResult 
     const auto pending = pending_waveforms_.find(req_id);
     if (pending == pending_waveforms_.end()) return;
     auto* disp = active_dispatcher();
+    // The cache and decoding queue belong to this service. The stored callback
+    // independently checks the activation that accepted the request.
+    core::OwnerScope host({});
     const uint64_t task_id = disp->post_completion(
         std::move(pending->second.completion_slot),
         [this, alive = alive_, req_id, result = std::move(result)]() {
@@ -2359,9 +2387,10 @@ uint64_t FmodAudioService::extract_waveform(std::string owner_mod_id,
     uint64_t req_id = 0;
     {
         std::lock_guard lock(waveform_mutex_);
+        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return 0;
         req_id = next_waveform_req_id_++;
         pending_waveforms_.emplace(req_id, PendingWaveform{
-            std::move(owner_mod_id), std::move(cb), std::move(completion_slot)});
+            std::move(owner_mod_id), core::owned_callback(std::move(cb)), std::move(completion_slot)});
         if (cached) {
             complete_waveform_locked(req_id, std::move(*cached));
             return req_id;
@@ -2401,10 +2430,11 @@ bool FmodAudioService::set_bgm_source_override(std::string_view owner_mod_id,
     }
     const int32_t rate_millis = static_cast<int32_t>(std::lround(rate * 1000.0f));
     std::lock_guard lock(sfx_resolver_mutex_);
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 400)) return false;
     bgm_overrides_.erase(
         std::remove_if(bgm_overrides_.begin(), bgm_overrides_.end(),
                        [&](const BgmSourceOverride& o) {
-                           return o.owner_mod_id == owner_mod_id &&
+                           return o.owner_mod_id == owner_mod_id && o.owner == core::current_owner() &&
                                   o.song_id == song_id &&
                                   o.difficulty == difficulty &&
                                   std::abs(o.rate_millis - rate_millis) <= 5;
@@ -2431,6 +2461,7 @@ std::optional<std::string> FmodAudioService::find_bgm_source_override(std::strin
     // Prefer exact difficulty match over wildcard (-1) match.
     const BgmSourceOverride* fallback = nullptr;
     for (auto it = bgm_overrides_.rbegin(); it != bgm_overrides_.rend(); ++it) {
+        if (it->owner && !it->owner->active()) continue;
         if (it->song_id != song_id) continue;
         if (std::abs(it->rate_millis - rate_millis) > 5) continue;
         if (it->difficulty == difficulty) {

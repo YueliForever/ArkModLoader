@@ -470,6 +470,13 @@ void* UiTreeService::clone_widget_raw(void* cocos_widget) const {
     return reinterpret_cast<WidgetCloneFn>(widget_clone_addr_)(cocos_widget);
 }
 
+ArkNodeHandle UiTreeService::adopt_child(std::string_view mod_id, void* raw,
+                                         void* scene, ArkNodeHandle parent) const {
+    const auto handle = ui_->wrap_mod_node(mod_id, raw, scene, parent);
+    if (!handle) bindings::CocosNodeView(raw, bindings_.get()).remove_from_parent_and_cleanup(true);
+    return handle;
+}
+
 ArkNodeHandle UiTreeService::clone_widget(std::string_view mod_id,
                                           ArkNodeHandle widget,
                                           ArkNodeHandle target_parent,
@@ -482,7 +489,7 @@ ArkNodeHandle UiTreeService::clone_widget(std::string_view mod_id,
     void* cloned = clone_widget_raw(raw_w);
     if (!cloned) return kInvalidNodeHandle;
     bindings::CocosNodeView(raw_p, bindings_.get()).add_child(cloned, z_order);
-    return ui_->wrap_mod_node(mod_id, cloned, scene_ptr, target_parent);
+    return adopt_child(mod_id, cloned, scene_ptr, target_parent);
 }
 
 bool UiTreeService::set_name_raw(void* cocos_node, std::string_view name) const {
@@ -528,7 +535,7 @@ bool UiTreeService::set_cascade_color(ArkNodeHandle h, bool enabled) const {
 bool UiTreeService::remove_all_children(ArkNodeHandle h, bool cleanup) const {
     void* raw = resolve_live_raw(h);
     if (!raw) return false;
-    ui_->invalidate_children_of(h);
+    if (!ui_->invalidate_children_of(h)) return false;
     bindings::CocosNodeView(raw, bindings_.get()).remove_all_children_with_cleanup(cleanup);
     return true;
 }
@@ -639,7 +646,7 @@ ArkNodeHandle UiTreeService::create_container(std::string_view mod_id,
             nview.set_camera_mask(pmask, true);
         }
     }
-    return ui_->wrap_mod_node(mod_id, node, scene_ptr, parent);
+    return adopt_child(mod_id, node, scene_ptr, parent);
 }
 
 ArkNodeHandle UiTreeService::create_layout(std::string_view mod_id,
@@ -655,7 +662,7 @@ ArkNodeHandle UiTreeService::create_layout(std::string_view mod_id,
     void* layout = create_layout_raw(width, height, clipping);
     if (!layout) return kInvalidNodeHandle;
     bindings::CocosNodeView(raw_p, bindings_.get()).add_child(layout, z_order);
-    return ui_->wrap_mod_node(mod_id, layout, scene_ptr, parent);
+    return adopt_child(mod_id, layout, scene_ptr, parent);
 }
 
 ArkNodeHandle UiTreeService::create_clipping_node(std::string_view mod_id,
@@ -670,7 +677,7 @@ ArkNodeHandle UiTreeService::create_clipping_node(std::string_view mod_id,
     void* clip = create_clipping_node_raw(stencil);
     if (!clip) return kInvalidNodeHandle;
     bindings::CocosNodeView(raw_p, bindings_.get()).add_child(clip, z_order);
-    return ui_->wrap_mod_node(mod_id, clip, scene_ptr, parent);
+    return adopt_child(mod_id, clip, scene_ptr, parent);
 }
 
 ArkNodeHandle UiTreeService::create_scale9_sprite(std::string_view mod_id,
@@ -683,7 +690,7 @@ ArkNodeHandle UiTreeService::create_scale9_sprite(std::string_view mod_id,
     void* s9 = create_scale9_sprite_raw();
     if (!s9) return kInvalidNodeHandle;
     bindings::CocosNodeView(raw_p, bindings_.get()).add_child(s9, z_order);
-    return ui_->wrap_mod_node(mod_id, s9, scene_ptr, parent);
+    return adopt_child(mod_id, s9, scene_ptr, parent);
 }
 
 

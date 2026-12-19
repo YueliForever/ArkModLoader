@@ -117,7 +117,10 @@ int lua_vfs_find_song_asset(lua_State* L) {
     const std::string owner = "live_catalog:" + std::string(song);
     const auto resolved = vfs->resolve("songs/" + std::string(song) + "/" + std::string(filename));
     std::error_code ec;
-    if (!resolved || (resolved->owner_mod_id != owner && resolved->owner_mod_id != caller_mod_id(L)) ||
+    const auto& token = core::current_owner();
+    if (!resolved || !token || !token->active() ||
+        !((resolved->owner_mod_id == owner && resolved->instance_id == 0) ||
+          (resolved->owner_mod_id == token->mod_id && resolved->instance_id == token->instance_id)) ||
         !fs::is_regular_file(core::path_from_utf8(resolved->host_path), ec)) {
         return failed(L, "Song asset is not mounted");
     }
@@ -197,8 +200,10 @@ int lua_vfs_describe_asset(lua_State* L) {
     }
 
     const std::string caller = caller_mod_id(L);
-    const bool is_manager = caller.empty() || caller == "ark.mod_manager";
+    const auto& token = core::current_owner();
+    const bool is_manager = core::is_manager();
     const bool owned_by_caller =
+        token && token->active() && token->instance_id == desc.instance_id &&
         !desc.owner_mod_id.empty() && !caller.empty() &&
         core::VirtualFileSystem::owner_matches_scope_public(desc.owner_mod_id, caller);
 

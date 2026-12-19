@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -18,6 +20,7 @@ struct CustomChartEntry {
     std::string pack_json_object; /* Optional JSON object for songs/packlist "packs" array */
     std::string chart_host_dir;   /* Host directory containing 0.aff/1.aff/2.aff, base.ogg, base.jpg */
     int32_t priority = 100;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct CatalogMergeResult {

@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "chart_service/live_catalog_internal.hpp"
 
 #include <algorithm>
@@ -464,10 +465,11 @@ void LiveCatalogService::notify_collisions(const CollisionReport& report) const 
 uint64_t LiveCatalogService::on_custom_favorite_click(std::string owner_mod_id,
                                                       FavoriteClickCallback cb,
                                                       int32_t priority) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (!cb) return 0;
     std::lock_guard lock(listeners_mutex_);
     const uint64_t h = next_listener_handle_++;
-    favorite_listeners_.push_back(FavoriteListener{h, std::move(owner_mod_id), priority, std::move(cb)});
+    favorite_listeners_.push_back(FavoriteListener{h, std::move(owner_mod_id), priority, core::owned_callback(std::move(cb))});
     std::stable_sort(favorite_listeners_.begin(), favorite_listeners_.end(),
                      [](const FavoriteListener& a, const FavoriteListener& b) {
                          return a.priority > b.priority;
@@ -480,7 +482,7 @@ bool LiveCatalogService::unregister_favorite_click(uint64_t handle) {
     const auto before = favorite_listeners_.size();
     favorite_listeners_.erase(
         std::remove_if(favorite_listeners_.begin(), favorite_listeners_.end(),
-                       [handle](const FavoriteListener& l) { return l.handle == handle; }),
+                       [handle](const FavoriteListener& l) { return core::same_owner(l.activation) && l.handle == handle; }),
         favorite_listeners_.end());
     return favorite_listeners_.size() != before;
 }
@@ -488,10 +490,11 @@ bool LiveCatalogService::unregister_favorite_click(uint64_t handle) {
 uint64_t LiveCatalogService::on_custom_cell_update(std::string owner_mod_id,
                                                    CellUpdateCallback cb,
                                                    int32_t priority) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (!cb) return 0;
     std::lock_guard lock(listeners_mutex_);
     const uint64_t h = next_listener_handle_++;
-    cell_listeners_.push_back(CellListener{h, std::move(owner_mod_id), priority, std::move(cb)});
+    cell_listeners_.push_back(CellListener{h, std::move(owner_mod_id), priority, core::owned_callback(std::move(cb))});
     std::stable_sort(cell_listeners_.begin(), cell_listeners_.end(),
                      [](const CellListener& a, const CellListener& b) {
                          return a.priority > b.priority;
@@ -504,16 +507,17 @@ bool LiveCatalogService::unregister_cell_update(uint64_t handle) {
     const auto before = cell_listeners_.size();
     cell_listeners_.erase(
         std::remove_if(cell_listeners_.begin(), cell_listeners_.end(),
-                       [handle](const CellListener& l) { return l.handle == handle; }),
+                       [handle](const CellListener& l) { return core::same_owner(l.activation) && l.handle == handle; }),
         cell_listeners_.end());
     return cell_listeners_.size() != before;
 }
 
 uint64_t LiveCatalogService::on_collision_notice(std::string owner_mod_id, CollisionNoticeCallback cb) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (!cb) return 0;
     std::lock_guard lock(listeners_mutex_);
     const uint64_t h = next_listener_handle_++;
-    collision_listeners_.push_back(CollisionListener{h, std::move(owner_mod_id), std::move(cb)});
+    collision_listeners_.push_back(CollisionListener{h, std::move(owner_mod_id), core::owned_callback(std::move(cb))});
     return h;
 }
 
@@ -522,16 +526,16 @@ bool LiveCatalogService::unregister_collision_notice(uint64_t handle) {
     const auto before = collision_listeners_.size();
     collision_listeners_.erase(
         std::remove_if(collision_listeners_.begin(), collision_listeners_.end(),
-                       [handle](const CollisionListener& l) { return l.handle == handle; }),
+                       [handle](const CollisionListener& l) { return core::same_owner(l.activation) && l.handle == handle; }),
         collision_listeners_.end());
     return collision_listeners_.size() != before;
 }
 
 void LiveCatalogService::unregister_mod(std::string_view mod_id) {
-    if (mod_id.empty()) return;
+    if (mod_id.empty() || (core::current_owner() && core::current_owner()->mod_id != mod_id)) return;
     {
         std::lock_guard lock(listeners_mutex_);
-        const auto owned = [mod_id](const auto& listener) { return listener.owner_mod_id == mod_id; };
+        const auto owned = [mod_id](const auto& listener) { return listener.activation == core::current_owner() && listener.owner_mod_id == mod_id; };
         std::erase_if(favorite_listeners_, owned);
         std::erase_if(cell_listeners_, owned);
         std::erase_if(collision_listeners_, owned);
@@ -543,18 +547,30 @@ void LiveCatalogService::unregister_mod(std::string_view mod_id) {
     if (mt && !mt->is_main_thread() && mt->pending_count() == 0) {
         std::lock_guard lock(data_mutex_);
         const auto owns_song = [mod_id](const auto& entry) {
-            return entry.second && entry.second->spec.owner_mod_id == mod_id;
+            return entry.second && entry.second->spec.activation == core::current_owner() &&
+                   entry.second->spec.owner_mod_id == mod_id;
         };
-        const auto owns_pack = [mod_id](const auto& entry) { return entry.second.owner_mod_id == mod_id; };
-        const auto owns_pending = [mod_id](const auto& song) { return song.owner_mod_id == mod_id; };
+        const auto owns_pack = [mod_id](const auto& entry) { return entry.second.activation == core::current_owner() && entry.second.owner_mod_id == mod_id; };
+        const auto owns_pending = [mod_id](const auto& song) { return song.activation == core::current_owner() && song.owner_mod_id == mod_id; };
         if (std::none_of(active_songs_.begin(), active_songs_.end(), owns_song) &&
             std::none_of(registered_packs_.begin(), registered_packs_.end(), owns_pack) &&
             std::none_of(restore_queue_.begin(), restore_queue_.end(), owns_pending) &&
-            !hidden_packs_by_mod_.contains(std::string(mod_id))) return;
+            !hidden_packs_by_mod_.contains(core::resource_key(mod_id)) &&
+            pack_order_owner_mod_ != core::resource_key(mod_id)) {
+            std::erase_if(undo_history_, [&](const UndoRecord& rec) {
+                return rec.activation == core::current_owner() && rec.owner_mod_id == mod_id;
+            });
+            return;
+        }
     }
 
     std::string error;
-    if (!run_on_gl_thread([this, owner = std::string(mod_id)](std::string* err) {
+    // This is a host cleanup operation. A retired mod must not submit new
+    // work, but its exact token is still required to select the old rows.
+    const auto retiring = core::current_owner();
+    core::OwnerScope host({});
+    if (!run_on_gl_thread([this, retiring, owner = std::string(mod_id)](std::string* err) {
+            core::OwnerScope scope(retiring);
             return unregister_mod_gl(owner, err);
         }, &error)) {
         log(ARK_LOG_WARN, "Failed to remove live catalogue for '" + std::string(mod_id) + "': " + error);
@@ -566,7 +582,7 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
     {
         std::lock_guard lock(data_mutex_);
         for (const auto& [id, song] : active_songs_) {
-            if (song && song->spec.owner_mod_id == mod_id) owned_songs.push_back(id);
+            if (song && song->spec.activation == core::current_owner() && song->spec.owner_mod_id == mod_id) owned_songs.push_back(id);
         }
     }
     if (!owned_songs.empty()) {
@@ -583,15 +599,15 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
     {
         std::lock_guard lock(data_mutex_);
         std::erase_if(restore_queue_, [&](const LiveSongSpec& song) {
-            if (song.owner_mod_id != mod_id) return false;
+            if (song.activation != core::current_owner() || song.owner_mod_id != mod_id) return false;
             if (!active_songs_.contains(song.song_id)) pending_songs.push_back(song.song_id);
             return true;
         });
-        std::erase_if(undo_history_, [&](const UndoRecord& rec) { return rec.owner_mod_id == mod_id; });
+        std::erase_if(undo_history_, [&](const UndoRecord& rec) { return rec.activation == core::current_owner() && rec.owner_mod_id == mod_id; });
         // Never cascade an unload into another mod's songs. A shared or
         // host-provided pack must remain in the native order and lookup tree.
         for (const auto& [id, pack] : registered_packs_) {
-            if (pack.owner_mod_id != mod_id) continue;
+            if (pack.activation != core::current_owner() || pack.owner_mod_id != mod_id) continue;
             const bool shared = std::any_of(active_songs_.begin(), active_songs_.end(), [&](const auto& entry) {
                 return entry.second && entry.second->spec.pack_id == id;
             }) || std::any_of(restore_queue_.begin(), restore_queue_.end(), [&](const auto& song) {
@@ -619,13 +635,13 @@ bool LiveCatalogService::unregister_mod_gl(std::string_view mod_id, std::string*
     uint64_t unhide_rev = 0;
     {
         std::lock_guard lock(data_mutex_);
-        if (auto hit = hidden_packs_by_mod_.find(std::string(mod_id)); hit != hidden_packs_by_mod_.end()) {
+        if (auto hit = hidden_packs_by_mod_.find(core::resource_key(mod_id)); hit != hidden_packs_by_mod_.end()) {
             unhidden_packs.assign(hit->second.begin(), hit->second.end());
             hidden_packs_by_mod_.erase(hit);
             hidden_packs_sync_needed_ = true;
             unhide_rev = ++revision_;
         }
-        if (pack_order_owner_mod_ == mod_id) {
+        if (pack_order_owner_mod_ == core::resource_key(mod_id)) {
             pack_order_owner_mod_.clear();
             custom_pack_order_.clear();
             pack_order_sync_needed_ = false;

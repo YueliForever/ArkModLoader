@@ -248,6 +248,7 @@ ManagerCommands::ManagerCommands(ServiceLocator& services, IRuntimeServicesRegis
 
 ManagerCommands::~ManagerCommands() {
     if (facade_) facade_->withdraw(this);
+    manager_->release_activations();
     services_.provide<CrashGuard>(nullptr);
     services_.provide<HotReloadManager>(nullptr);
 }

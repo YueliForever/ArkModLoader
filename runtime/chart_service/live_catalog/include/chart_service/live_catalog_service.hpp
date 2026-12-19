@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -39,6 +41,7 @@ struct LivePackSpec {
     std::string before_pack_id;
     std::string cover_path;
     std::string custom_category;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct LivePackUpdateSpec {
@@ -72,6 +75,7 @@ struct LiveSongSpec {
     int32_t rating_class = 2;
     uint32_t declared_class_mask = 0; /* 0 = auto from aff_files or 0..2 + rating_class */
     bool keep_local_scores = false;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct LiveSongUpdateSpec {
@@ -193,6 +197,11 @@ struct LiveCatalogStatus {
  *  - Uses retired-buffer atomic index swaps on the GL thread so live UI iterators never dangle.
  */
 class LiveCatalogService {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 730);
+    }
+
 public:
     using FavoriteClickCallback =
         std::function<bool(const std::string& song_id, const std::string& pack_id, void* cell_ptr, bool is_active)>;
@@ -389,6 +398,7 @@ private:
         std::string owner_mod_id;
         int32_t priority = 0;
         FavoriteClickCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct CellListener {
@@ -396,12 +406,14 @@ private:
         std::string owner_mod_id;
         int32_t priority = 0;
         CellUpdateCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct CollisionListener {
         uint64_t handle = 0;
         std::string owner_mod_id;
         CollisionNoticeCallback cb;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct UndoRecord {
@@ -410,6 +422,7 @@ private:
         uint64_t committed_revision = 0;
         std::map<std::string, std::optional<LivePackSpec>> prior_packs;
         std::map<std::string, std::optional<LiveSongSpec>> prior_songs;
+        core::OwnerToken activation = core::current_owner();
     };
 
     struct HiddenNativePackEntry {
@@ -463,6 +476,8 @@ private:
     BatchCatalogResult hot_register_songs_gl(const std::vector<LiveSongSpec>& specs);
     bool hot_unregister_song_gl(std::string_view song_id, std::string* out_error);
     BatchCatalogResult hot_unregister_songs_gl(const std::vector<std::string>& song_ids);
+    struct StagedTransaction;
+    CatalogTransactionResult stage_changes(const CatalogTransactionRequest&, StagedTransaction&) const;
     CatalogTransactionResult apply_changes_gl(const CatalogTransactionRequest& req);
     CatalogTransactionResult undo_changes_gl(std::string_view owner_mod_id,
                                              std::optional<uint64_t> target_revision);

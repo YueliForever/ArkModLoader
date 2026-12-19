@@ -25,6 +25,7 @@
 #include "gameplay_service/gameplay_events.hpp"
 #include "hook_service/hook_arbitration_service.hpp"
 #include "host/runtime_host.hpp"
+#include "host/main_thread_dispatcher.hpp"
 #include "input_pipeline/advanced_input_service.hpp"
 #include "note_pipeline/note_pipeline_service.hpp"
 #include "registry_service/registry_service.hpp"
@@ -93,6 +94,8 @@ void test_courses_modifiers_and_real_binary_rtti() {
     RuntimeHost host;
     const auto summary = host.start(make_replay_host_config(tmp_dir, &mock_ops));
     ARK_CHECK(summary.error.empty() && host.is_started());
+    // Simulate the first director frame before the first synchronous C API call.
+    host.main_thread()->bind_current_thread_as_main();
 
     auto& loader = *host.loader();
     auto& bus = loader.mod_bus();
@@ -357,6 +360,9 @@ void test_courses_modifiers_and_real_binary_rtti() {
         assert(pres.active and pres.visible_courses == 1)
     )LUA", "dan_mod"));
 
+    // As in HotReloadManager, revoke the VM before publishing the unload notification.
+    lua->remove_callbacks_for_mod("dan_mod");
+    ARK_CHECK(!registry->has("course", "dan_mod:phase_1"));
     modules.notify_mod_unload("dan_mod");
     ARK_CHECK(run(R"LUA(
         assert(not ark.modes.get_course_presentation().active)
@@ -364,6 +370,8 @@ void test_courses_modifiers_and_real_binary_rtti() {
     )LUA", "dan_mod"));
     ARK_CHECK(!registry->has("course", "dan_mod:phase_1"));
 
+    lua->remove_callbacks_for_mod("my_pack");
+    ARK_CHECK(!registry->has("modifier", "my_pack:precision_base"));
     modules.notify_mod_unload("my_pack");
     ARK_CHECK(run(R"LUA(
         assert(ark.modes.get_modifier("my_pack:precision_base") == nil)
@@ -515,6 +523,8 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     }
     ARK_CHECK(run("assert(ark.replay.get('tampered_rep') == nil)"));
 
+    // Simulate the first director frame before using main-GL playback APIs.
+    host.main_thread()->bind_current_thread_as_main();
     // 2. Offline Replay Playback + M2.2 Backward Rewind + active_touches + Free Camera
     set_sandbox(ARK_SANDBOX_STANDARD);
     ARK_CHECK(run("local ok = ark.replay.start_playback(_G.saved_replay_id, {launch_song=false}); assert(not ok)"));
@@ -529,6 +539,19 @@ void test_replay_recorder_playback_rewind_and_ghost_pace() {
     ARK_CHECK(isolator->should_force_result_not_saved("test_song"));
     ARK_CHECK(isolator->is_playfield_controlled());
     ARK_CHECK(!isolator->allows_playfield_mutation("unrelated.mod"));
+    for (const char* participant : {"ark.modes", "ark.replay"}) {
+        const auto provider = bus.active_native_provider(participant);
+        ARK_CHECK(provider);
+        {
+            OwnerScope scope(provider);
+            ARK_CHECK(isolator->allows_playfield_mutation(participant));
+        }
+        ModManifest duplicate;
+        duplicate.id = participant;
+        OwnerScope sibling(issue_owner(duplicate, Backend::Native));
+        ARK_CHECK(!isolator->allows_playfield_mutation(participant));
+        if (duplicate.id == "ark.replay") ARK_CHECK(!input_pipe->stop_replay_playback(participant));
+    }
     const std::string aff = "AudioOffset:0\n-\ntiming(0,180,4);\n(1000,1);\n";
     std::string processed_aff;
     ARK_CHECK(chart_pipe->run_aff_preprocessors(aff, processed_aff));
@@ -839,6 +862,8 @@ void test_modifiers_aff_skyflip_sudden_and_replay_manager_ui() {
     RuntimeHost host;
     const auto summary = host.start(make_replay_host_config(tmp_dir, &mock_ops));
     ARK_CHECK(summary.error.empty() && host.is_started());
+    // Simulate the first director frame before the first synchronous C API call.
+    host.main_thread()->bind_current_thread_as_main();
 
     auto& loader = *host.loader();
     auto& modules = host.module_registry();

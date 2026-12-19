@@ -59,6 +59,7 @@ std::string join_path(std::string_view dir, std::string_view file) {
 } // namespace
 
 void LiveCatalogService::mount_song_vfs(const LiveSongSpec& spec) {
+    core::OwnerScope host_mounts({});
     if (!vfs_ || spec.directory.empty()) return;
     const std::string owner = "live_catalog:" + spec.song_id;
     const std::string base_vpath = "songs/" + spec.song_id + "/";
@@ -144,11 +145,13 @@ void LiveCatalogService::mount_song_vfs(const LiveSongSpec& spec) {
 }
 
 void LiveCatalogService::unmount_song_vfs(std::string_view song_id) {
+    core::OwnerScope host_mounts({});
     if (!vfs_) return;
     vfs_->unmount_mod("live_catalog:" + std::string(song_id));
 }
 
 void LiveCatalogService::mount_pack_cover_vfs(std::string_view pack_id, std::string_view cover_path) {
+    core::OwnerScope host_mounts({});
     if (!vfs_ || pack_id.empty()) return;
     const std::string owner = "live_catalog_pack:" + std::string(pack_id);
     vfs_->unmount_mod(owner);
@@ -165,6 +168,7 @@ void LiveCatalogService::mount_pack_cover_vfs(std::string_view pack_id, std::str
 }
 
 void LiveCatalogService::unmount_pack_cover_vfs(std::string_view pack_id) {
+    core::OwnerScope host_mounts({});
     if (!vfs_ || pack_id.empty()) return;
     vfs_->unmount_mod("live_catalog_pack:" + std::string(pack_id));
 }

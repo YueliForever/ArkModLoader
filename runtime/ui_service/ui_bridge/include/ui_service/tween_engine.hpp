@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -52,10 +54,12 @@ public:
     [[nodiscard]] size_t active_count() const override;
 
 private:
+    core::ResourceDomain ownership_;
     struct ActiveTween {
         ArkTweenHandle id = 0;
         void* owner_scene = nullptr;
         TweenSpec spec;
+        core::OwnerToken owner = core::current_owner();
         float elapsed = 0.0f;
         int32_t cycles_done = 0;
         bool reversing = false;

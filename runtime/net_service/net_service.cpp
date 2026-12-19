@@ -365,9 +365,15 @@ void NetService::init_exported_api_table() {
         return self ? self->network_mode() : ARK_NET_MODE_OFFICIAL;
     };
     auto c_set_mode = [](const char* owner_mod_id, ArkNetworkMode mode, char* err_buf, size_t err_cap) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         if (!self) {
             copy_cstr_buf(err_buf, err_cap, "NetService unavailable");
+            return false;
+        }
+        if (const auto& token = core::current_owner(); token &&
+            (!token->active() || !owner_mod_id || token->mod_id != owner_mod_id)) {
+            copy_cstr_buf(err_buf, err_cap, "Invalid network mode owner");
             return false;
         }
         if (!owner_mod_id || !*owner_mod_id) {
@@ -395,6 +401,7 @@ void NetService::init_exported_api_table() {
     };
     auto c_configure_community = [](const char* owner_mod_id, const ArkNetCommunityProfile* profile,
                                     bool activate, char* err_buf, size_t err_cap) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         if (!self || !profile || !owner_mod_id) {
             copy_cstr_buf(err_buf, err_cap, "Invalid arguments or NetService unavailable");
@@ -441,11 +448,13 @@ void NetService::init_exported_api_table() {
         return true;
     };
     auto c_clear_community = [](const char* owner_mod_id) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         return self && self->clear_community_server(owner_mod_id ? owner_mod_id : "");
     };
     auto c_register_route = [](const char* owner_mod_id, const char* from_prefix, const char* to_prefix,
                                char* err_buf, size_t err_cap) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         if (!self || !owner_mod_id || !from_prefix || !to_prefix) {
             copy_cstr_buf(err_buf, err_cap, "Invalid arguments or NetService unavailable");
@@ -457,12 +466,14 @@ void NetService::init_exported_api_table() {
         return ok;
     };
     auto c_clear_routes = [](const char* owner_mod_id) -> size_t {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         return (self && owner_mod_id) ? self->clear_backend_routes(owner_mod_id) : 0u;
     };
     auto c_request = [](const char* owner_mod_id, const ArkNetRequestSpec* spec,
                         ArkNetResponseCallback on_complete, ArkNetProgressCallback on_progress,
                         void* user_data, char* err_buf, size_t err_cap) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         if (!self || !owner_mod_id || !spec) {
             copy_cstr_buf(err_buf, err_cap, "Invalid arguments or NetService unavailable");
@@ -528,10 +539,12 @@ void NetService::init_exported_api_table() {
         return id;
     };
     auto c_cancel = [](const char* owner_mod_id, uint64_t request_id) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         return self && self->cancel_request(owner_mod_id ? owner_mod_id : "", request_id);
     };
     auto c_unregister = [](const char* owner_mod_id) -> void {
+        core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
         auto* self = core::ServiceInstanceSlot<NetService>::get();
         if (self && owner_mod_id) self->unregister_mod(owner_mod_id);
     };

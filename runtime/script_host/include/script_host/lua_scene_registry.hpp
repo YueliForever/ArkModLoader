@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@ struct lua_State;
 namespace ark::runtime {
 
 class LuaScriptHost;
+class LuaVmToken;
 
 struct CustomSceneTypeSpec {
     std::string id;
@@ -27,6 +29,7 @@ struct CustomSceneTypeSpec {
     int on_enter_ref = -2;
     int on_exit_ref = -2;
     int on_update_ref = -2;
+    std::shared_ptr<LuaVmToken> vm;
 };
 
 struct ActiveCustomScene {
@@ -35,7 +38,10 @@ struct ActiveCustomScene {
     std::string owner_mod_id;
     bool was_pushed = true;
     bool alive = true;
+    std::shared_ptr<LuaVmToken> vm;
     int objects_state_ref = -2; /* LUA_NOREF: table mapping object_name -> state table */
+    std::shared_ptr<LuaVmToken> opener;
+    bool closing = false;
 };
 
 /**
@@ -49,13 +55,13 @@ public:
     using CustomSceneProxyPusher = std::function<void(LuaScriptHost*, lua_State*, std::string_view, ArkNodeHandle)>;
     using CustomSceneCloser = std::function<bool(LuaScriptHost*, ArkNodeHandle)>;
     using CustomSceneAliveChecker = std::function<bool(const LuaScriptHost*, std::string_view, ArkNodeHandle)>;
-    using DescriptorUnregistrar = std::function<void(std::string_view kind, std::string_view id, std::string_view owner)>;
 
     struct CustomSceneUpdateTarget {
         ArkNodeHandle root = kInvalidNodeHandle;
         std::string type_id;
         std::string owner_mod_id;
         int on_update_ref = -2;
+        std::shared_ptr<LuaVmToken> vm;
     };
 
     /* Scene integration hooks */
@@ -87,7 +93,7 @@ public:
 
     /* Custom scene types */
     [[nodiscard]] bool has_custom_type(std::string_view type_id) const;
-    bool register_custom_type(CustomSceneTypeSpec spec);
+    bool register_custom_type(CustomSceneTypeSpec&& spec);
     [[nodiscard]] const CustomSceneTypeSpec* find_custom_type(std::string_view type_id) const;
     bool unregister_custom_type(lua_State* L,
                                 std::string_view type_id,
@@ -96,7 +102,8 @@ public:
     static void release_type_refs(lua_State* L, CustomSceneTypeSpec& spec);
 
     /* Active custom scene instances */
-    void register_active_custom(ActiveCustomScene inst);
+    bool register_active_custom(ActiveCustomScene inst);
+    [[nodiscard]] const ActiveCustomScene* begin_close(ArkNodeHandle root);
     [[nodiscard]] bool is_active_custom(ArkNodeHandle root) const;
     [[nodiscard]] const ActiveCustomScene* find_active_custom(ArkNodeHandle root) const;
     [[nodiscard]] std::optional<ActiveCustomScene> take_active_custom(ArkNodeHandle root);
@@ -107,10 +114,7 @@ public:
 
     /* Lifecycle cleanup */
     void close_all_and_reset(LuaScriptHost* host, lua_State* L);
-    void prune_mod(LuaScriptHost* host,
-                   lua_State* L,
-                   std::string_view mod_id,
-                   const DescriptorUnregistrar& unreg);
+    void prune_owner(LuaScriptHost* host, lua_State* L);
 
 private:
     SceneApiNameResolver scene_api_name_resolver_;

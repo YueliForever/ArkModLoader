@@ -46,9 +46,6 @@ public:
                     i18n_theme_->on_gameplay_exit();
                 }
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (i18n_theme_) i18n_theme_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

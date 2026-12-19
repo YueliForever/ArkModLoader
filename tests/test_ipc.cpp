@@ -327,6 +327,8 @@ void test_local_ipc_loopback_tcp_websocket_and_editor_sync_e2e() {
 
     // 7. Unloading owning mod MUST cleanly stop the loopback server & remove subscriptions!
     ipc.unregister_mod(parsed_manifest.id);
+    ARK_CHECK(ipc.is_running()); // An unscoped string cannot revoke the Lua server.
+    lua.remove_callbacks_for_mod(parsed_manifest.id);
     ARK_CHECK(!ipc.is_running());
     ARK_CHECK(ipc.bound_port() == 0);
 
@@ -553,7 +555,7 @@ void test_ipc_jsonrpc_v1_repl_and_lua_dap() {
 #endif
 
     // Unregistering mod cleans up its custom RPC, stops its server, and wipes the pairing session
-    ipc.unregister_mod("mod.rpc_demo");
+    lua.remove_callbacks_for_mod("mod.rpc_demo");
     ARK_CHECK(!ipc.is_running());
     ARK_CHECK(ipc.pairing_token().empty());
     ipc.rpc_router().set_session_token("reauth-test-token");

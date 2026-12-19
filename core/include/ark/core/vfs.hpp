@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ark/core/hal.hpp"
+#include "ark/core/activation.hpp"
 
 namespace ark::core {
 
@@ -22,6 +23,7 @@ struct VfsResolution {
     std::string owner_mod_id;
     int32_t priority = 0;
     bool is_virtual_alias = false;
+    uint64_t instance_id = 0;
 };
 
 enum class VfsAssetSource : uint8_t {
@@ -48,6 +50,7 @@ struct VfsAssetDescription {
     bool is_override = false;
     bool is_virtual_alias = false;
     std::string active_scene;
+    uint64_t instance_id = 0;
 };
 
 struct VfsMountOptions {
@@ -160,6 +163,8 @@ public:
     }
 
 private:
+    ResourceDomain ownership_;
+    bool register_layer(std::string_view name);
     struct MountEntry {
         std::string mod_id;
         int32_t priority = 0;
@@ -170,9 +175,11 @@ private:
         bool dynamic_host_dir = false;
         std::string virtual_path;
         std::string host_path;
+        OwnerToken owner;
     };
 
     struct RewriteRuleEntry {
+        OwnerToken owner;
         uint64_t id = 0;
         std::string mod_id;
         int32_t priority = 0;
@@ -190,6 +197,7 @@ private:
     struct OwnerKey {
         bool is_directory = false;
         std::string key;
+        OwnerToken owner;
     };
 
     struct DirIndexEntry {

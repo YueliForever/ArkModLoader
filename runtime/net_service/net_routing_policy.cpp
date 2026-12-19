@@ -443,7 +443,7 @@ bool NetService::configure_community_server(std::string_view owner,
                                             bool activate,
                                             std::string& error,
                                             bool lock_mode) {
-    const bool is_user_cfg = (owner == "__user_config__");
+    const bool is_user_cfg = (!core::current_owner() && owner == "__user_config__");
     if (!is_user_cfg && !is_valid_storage_mod_id(owner)) {
         error = "invalid mod id";
         return false;
@@ -495,10 +495,11 @@ bool NetService::configure_community_server(std::string_view owner,
     std::optional<CommunityServerProfile> snapshot;
     {
         std::lock_guard lock(mutex_);
-        if (community_mode_locked_ && owner != community_mode_lock_owner_) {
+        if (community_mode_locked_ && core::resource_key(owner) != community_mode_lock_owner_) {
             error = "community profile is locked by its current owner";
             return false;
         }
+        if (!track_owner(owner, error, true)) return false;
         const bool use_default_api =
             norm_from_api.empty() ||
             norm_from_api == default_official_api_origin_ ||
@@ -513,7 +514,7 @@ bool NetService::configure_community_server(std::string_view owner,
             norm_from_auth == CommunityServerProfile::kDefaultOfficialAuthOriginV2;
         if (activate && lock_mode) {
             community_mode_locked_ = true;
-            community_mode_lock_owner_ = std::string(owner);
+            community_mode_lock_owner_ = core::resource_key(owner);
         }
         community_uses_default_api_ = use_default_api;
         community_uses_default_auth_ = use_default_auth;
@@ -521,7 +522,7 @@ bool NetService::configure_community_server(std::string_view owner,
         profile.from_auth_origin = use_default_auth ? default_official_auth_origin_ : normalize_prefix(profile.from_auth_origin);
 
         community_profile_ = std::move(profile);
-        community_profile_owner_ = std::string(owner);
+        community_profile_owner_ = core::resource_key(owner);
         if (activate) {
             network_mode_.store(ARK_NET_MODE_COMMUNITY, std::memory_order_release);
             server_is_official_.store(false, std::memory_order_release);
@@ -543,6 +544,10 @@ bool NetService::configure_community_server(std::string_view owner,
 }
 
 bool NetService::set_network_mode(ArkNetworkMode mode, std::string& error) {
+    if (const auto& token = core::current_owner(); token && !token->permits(ARK_CAP_NET_ROUTE)) {
+        error = "Missing network routing capability";
+        return false;
+    }
     NetworkModeChangedCallback cb;
     ServerEnvironmentChangedCallback env_cb;
     std::optional<CommunityServerProfile> snapshot;
@@ -597,13 +602,14 @@ bool NetService::clear_community_server(std::string_view owner) {
     {
         std::lock_guard lock(mutex_);
         if (!community_profile_.has_value()) return false;
-        if (community_mode_locked_ && owner != community_mode_lock_owner_) return false;
-        if (!owner.empty() && owner != "__user_config__" && community_profile_owner_ != owner) {
+        if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != owner)) return false;
+        if (community_mode_locked_ && core::resource_key(owner) != community_mode_lock_owner_) return false;
+        if (!owner.empty() && (core::current_owner() || owner != "__user_config__") && community_profile_owner_ != core::resource_key(owner)) {
             return false;
         }
         community_profile_.reset();
         community_profile_owner_.clear();
-        if (owner == community_mode_lock_owner_) {
+        if (core::resource_key(owner) == community_mode_lock_owner_) {
             community_mode_locked_ = false;
             community_mode_lock_owner_.clear();
         }
@@ -700,7 +706,7 @@ bool NetService::register_backend_route(std::string_view owner,
                                         std::string_view from_prefix,
                                         std::string_view to_prefix,
                                         std::string& error) {
-    const bool is_user_cfg = (owner == "__user_config__");
+    const bool is_user_cfg = (!core::current_owner() && owner == "__user_config__");
     if (!is_user_cfg && !is_valid_storage_mod_id(owner)) {
         error = "invalid mod id";
         return false;
@@ -720,8 +726,9 @@ bool NetService::register_backend_route(std::string_view owner,
         return false;
     }
     std::lock_guard lock(mutex_);
+    if (!track_owner(owner, error)) return false;
     for (auto& existing : backend_routes_) {
-        if (existing.owner == owner && existing.from_prefix == norm_from) {
+        if (existing.owner == owner && existing.owner_id == caller_id() && existing.from_prefix == norm_from) {
             existing.to_prefix = norm_to;
             has_backend_routes_.store(true, std::memory_order_release);
             return true;
@@ -729,20 +736,22 @@ bool NetService::register_backend_route(std::string_view owner,
     }
     const size_t owned = static_cast<size_t>(std::count_if(
         backend_routes_.begin(), backend_routes_.end(),
-        [owner](const BackendRouteSpec& r) { return r.owner == owner; }));
+        [owner](const BackendRouteSpec& r) { return r.owner == owner && r.owner_id == caller_id(); }));
     if (owned >= kMaxBackendRoutesPerMod) {
         error = "backend route limit reached";
         return false;
     }
-    backend_routes_.push_back({std::string(owner), norm_from, norm_to});
+    backend_routes_.push_back({std::string(owner), norm_from, norm_to, caller_id()});
     has_backend_routes_.store(true, std::memory_order_release);
     return true;
 }
 
 size_t NetService::clear_backend_routes(std::string_view owner) {
+    if (const auto& token = core::current_owner(); token &&
+        (token->mod_id != owner || !token->permits(ARK_CAP_NET_ROUTE))) return 0;
     std::lock_guard lock(mutex_);
     const size_t before = backend_routes_.size();
-    std::erase_if(backend_routes_, [owner](const BackendRouteSpec& r) { return r.owner == owner; });
+    std::erase_if(backend_routes_, [owner](const BackendRouteSpec& r) { return r.owner == owner && r.owner_id == caller_id(); });
     has_backend_routes_.store(!backend_routes_.empty(), std::memory_order_release);
     return before - backend_routes_.size();
 }

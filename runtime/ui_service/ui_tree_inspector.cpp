@@ -21,8 +21,22 @@ bool UiTreeService::set_node_id_raw(void* cocos_node, void* owner_scene, std::st
 
     {
         std::lock_guard lock(mutex_);
-        if (auto prev = raw_to_node_id_.find(cocos_node); prev != raw_to_node_id_.end()) {
-            const std::string old_id = prev->second;
+        const auto& owner = core::current_owner();
+        if (owner && !ownership_.track(owner->mod_id,
+                [this](std::string_view id) { unregister_mod(id); }, 480)) return false;
+        const auto prev = raw_to_node_id_.find(cocos_node);
+        if (prev != raw_to_node_id_.end() && !core::same_owner(prev->second.owner)) return false;
+        const std::string key(node_id);
+        auto& sc_map = scene_node_ids_[scene];
+        if (auto existing = sc_map.find(key); existing != sc_map.end() && existing->second != cocos_node) {
+            const auto prior = raw_to_node_id_.find(existing->second);
+            if (prior != raw_to_node_id_.end()) {
+                if (!core::same_owner(prior->second.owner)) return false;
+                raw_to_node_id_.erase(prior);
+            }
+        }
+        if (prev != raw_to_node_id_.end()) {
+            const std::string& old_id = prev->second.name;
             for (auto& [sc, id_map] : scene_node_ids_) {
                 auto it = id_map.find(old_id);
                 if (it != id_map.end() && it->second == cocos_node) {
@@ -30,16 +44,13 @@ bool UiTreeService::set_node_id_raw(void* cocos_node, void* owner_scene, std::st
                 }
             }
         }
-        auto& sc_map = scene_node_ids_[scene];
-        if (auto existing = sc_map.find(std::string(node_id)); existing != sc_map.end() && existing->second != cocos_node) {
-            raw_to_node_id_.erase(existing->second);
-        }
-        raw_to_node_id_[cocos_node] = std::string(node_id);
-        sc_map[std::string(node_id)] = cocos_node;
+        raw_to_node_id_[cocos_node] = NodeId{key, owner};
+        sc_map[key] = cocos_node;
     }
 
-    // Only write Cocos `_name` if the node is currently unnamed, so game getChildByName() calls never break.
-    if (can_read_native_node_layout() && get_raw_name(cocos_node).empty()) {
+    // Mod aliases must disappear even when the borrowed node survives.
+    // Only the host fills a Cocos `_name` if the node is currently unnamed, so game getChildByName() calls never break.
+    if (!core::current_owner() && can_read_native_node_layout() && get_raw_name(cocos_node).empty()) {
         (void)set_name_raw(cocos_node, node_id);
     }
     return true;
@@ -70,7 +81,7 @@ std::string UiTreeService::get_node_id_raw(void* cocos_node) const {
     if (!cocos_node) return {};
     std::lock_guard lock(mutex_);
     auto it = raw_to_node_id_.find(cocos_node);
-    return it != raw_to_node_id_.end() ? it->second : std::string{};
+    return it != raw_to_node_id_.end() ? it->second.name : std::string{};
 }
 
 std::string UiTreeService::get_node_id(ArkNodeHandle handle) const {
@@ -315,11 +326,16 @@ void UiTreeService::on_scene_will_exit(void* scene_ptr) {
 void* UiTreeService::get_or_create_field(ArkNodeHandle handle, std::string_view owner, std::string_view key,
                                          size_t size, size_t alignment, NodeFieldsStore::Construct construct,
                                          NodeFieldsStore::Destroy destroy, void* context, bool lua) {
+    if (!ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 480)) return nullptr;
     if (!ui_) return nullptr;
     const NodeFieldsStore::Node node{ui_->raw_node_of(handle), handle};
     if (!track_node_lifetime(node.raw)) return nullptr;
-    void* data = fields_.get_or_create(node, owner, key, size, alignment, construct, destroy, context, lua);
+    void* data = fields_.get_or_create(node, core::resource_key(owner), key, size, alignment, construct, destroy, context, lua);
     // A constructor can invalidate the handle before its field is published.
+    if (data && core::current_owner() && !core::current_owner()->active()) {
+        fields_.unload(core::current_owner()->resource_key);
+        return nullptr;
+    }
     if (data && ui_->raw_node_of(handle) != node.raw) {
         fields_.invalidate(node);
         return nullptr;
@@ -338,7 +354,7 @@ void UiTreeService::on_raw_node_invalidated(void* raw_node) {
     std::lock_guard lock(mutex_);
     auto it = raw_to_node_id_.find(raw_node);
     if (it == raw_to_node_id_.end()) return;
-    const std::string nid = it->second;
+    const std::string nid = it->second.name;
     raw_to_node_id_.erase(it);
     for (auto& [sc, id_map] : scene_node_ids_) {
         auto mit = id_map.find(nid);
@@ -384,6 +400,7 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
         if (right_bar == kInvalidNodeHandle && get_by_id("ark:top-bar/right-actions", root) == kInvalidNodeHandle) {
             right_bar = create_container("ark.node_ids", tb, 40);
             if (right_bar != kInvalidNodeHandle) {
+                (void)ui_->publish_layout_anchor(right_bar);
                 const auto tb_sz = ui_->get_content_size(tb).value_or(ui_->get_visible_size());
                 const float bar_w = std::min(360.0f, std::max(160.0f, tb_sz.x * 0.32f));
                 const float bar_h = std::max(44.0f, std::min(64.0f, tb_sz.y > 1.0f ? tb_sz.y : 56.0f));
@@ -494,6 +511,7 @@ void UiTreeService::inject_scene_node_ids(std::string_view scene_name, ArkNodeHa
         if (bar == kInvalidNodeHandle) {
             bar = create_container("ark.node_ids", bar_parent, bar_z);
             if (bar != kInvalidNodeHandle) {
+                (void)ui_->publish_layout_anchor(bar);
                 ui_->set_cascade_opacity(bar, true);
                 ui_->set_anchor(bar, 0.0f, 0.5f);
                 ui_->set_content_size(bar, bar_w, bar_h);

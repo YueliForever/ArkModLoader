@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +42,7 @@ struct SpecialSceneSpec {
     std::string owner_mod_id;
     std::vector<SpecialSceneAction> on_setup;
     std::vector<SpecialSceneEvent> events;
+    core::OwnerToken activation = core::current_owner();
 };
 
 using SpecialSceneActionDispatcher = std::function<void(std::string_view song_id,

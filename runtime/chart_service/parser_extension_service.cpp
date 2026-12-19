@@ -1,3 +1,4 @@
+#include "ark/core/owned_callback.hpp"
 #include "chart_service/parser_extension_internal.hpp"
 #include "host/capability_graph.hpp"
 
@@ -61,6 +62,7 @@ void ParserExtensionService::reset_counters_for_test() {
 }
 
 uint64_t ParserExtensionService::register_handler(ParserHandlerSpec spec, ParserHandlerFn fn, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return 0;
     if (spec.owner_mod_id.empty() || !fn) {
         if (out_error) *out_error = "Handler requires owner_mod_id and callback";
         return 0;
@@ -73,7 +75,7 @@ uint64_t ParserExtensionService::register_handler(ParserHandlerSpec spec, Parser
     const uint64_t h = next_handle_++;
     spec.handle = h;
     if (spec.name.empty()) spec.name = spec.owner_mod_id + ":" + spec.target + ":" + parser_mode_name(spec.mode);
-    handlers_.push_back(HandlerEntry{std::move(spec), std::move(fn)});
+    handlers_.push_back(HandlerEntry{std::move(spec), core::owned_callback(std::move(fn))});
     std::stable_sort(handlers_.begin(), handlers_.end(),
                      [](const HandlerEntry& a, const HandlerEntry& b) { return a.spec.priority > b.spec.priority; });
     refresh_fast_flags_locked();
@@ -111,13 +113,14 @@ size_t ParserExtensionService::restore_target(std::string_view owner_mod_id, std
     std::lock_guard lock(mutex_);
     const size_t before = handlers_.size();
     std::erase_if(handlers_, [&](const HandlerEntry& e) {
-        return e.spec.owner_mod_id == owner_mod_id && (target.empty() || e.spec.target == target);
+        return core::same_owner(e.activation) && e.spec.owner_mod_id == owner_mod_id && (target.empty() || e.spec.target == target);
     });
     refresh_fast_flags_locked();
     return before - handlers_.size();
 }
 
 uint64_t ParserExtensionService::register_decoder(ParserDecoderSpec spec, DecoderFn fn, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return 0;
     if (spec.owner_mod_id.empty() || spec.format.empty() || !fn) {
         if (out_error) *out_error = "Decoder requires owner_mod_id, format, and callback";
         return 0;
@@ -129,7 +132,7 @@ uint64_t ParserExtensionService::register_decoder(ParserDecoderSpec spec, Decode
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     spec.handle = h;
-    decoders_.push_back(DecoderEntry{std::move(spec), std::move(fn)});
+    decoders_.push_back(DecoderEntry{std::move(spec), core::owned_callback(std::move(fn))});
     std::stable_sort(decoders_.begin(), decoders_.end(),
                      [](const DecoderEntry& a, const DecoderEntry& b) { return a.spec.priority > b.spec.priority; });
     refresh_fast_flags_locked();
@@ -138,10 +141,11 @@ uint64_t ParserExtensionService::register_decoder(ParserDecoderSpec spec, Decode
 
 uint64_t ParserExtensionService::register_tokenize(std::string_view owner_mod_id, std::string_view target,
                                                    int32_t priority, TokenizeFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    tokenizers_.push_back(TokenizeEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    tokenizers_.push_back(TokenizeEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(tokenizers_.begin(), tokenizers_.end(),
                      [](const TokenizeEntry& a, const TokenizeEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -150,10 +154,11 @@ uint64_t ParserExtensionService::register_tokenize(std::string_view owner_mod_id
 
 uint64_t ParserExtensionService::register_statement(std::string_view owner_mod_id, std::string_view target,
                                                     int32_t priority, StatementFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    statements_.push_back(StatementEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    statements_.push_back(StatementEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(statements_.begin(), statements_.end(),
                      [](const StatementEntry& a, const StatementEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -162,10 +167,11 @@ uint64_t ParserExtensionService::register_statement(std::string_view owner_mod_i
 
 uint64_t ParserExtensionService::register_unknown(std::string_view owner_mod_id, std::string_view target,
                                                   int32_t priority, UnknownFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    unknowns_.push_back(UnknownEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    unknowns_.push_back(UnknownEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(unknowns_.begin(), unknowns_.end(),
                      [](const UnknownEntry& a, const UnknownEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -174,17 +180,20 @@ uint64_t ParserExtensionService::register_unknown(std::string_view owner_mod_id,
 
 uint64_t ParserExtensionService::register_error(std::string_view owner_mod_id, std::string_view target,
                                                 int32_t priority, ErrorFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     errors_.push_back(ErrorEntry{h, std::string(owner_mod_id),
-                                 target.empty() ? std::string("*") : std::string(target), priority, std::move(fn)});
+                                 target.empty() ? std::string("*") : std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(errors_.begin(), errors_.end(),
                      [](const ErrorEntry& a, const ErrorEntry& b) { return a.priority > b.priority; });
     return h;
 }
 
 uint64_t ParserExtensionService::register_grammar(ParserGrammarSpec spec, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return 0;
+    spec.activation = core::current_owner();
     if (spec.owner_mod_id.empty() || spec.name.empty() || !is_supported_target(spec.target)) {
         if (out_error) *out_error = "Grammar requires owner_mod_id, name, and valid target";
         return 0;
@@ -229,10 +238,11 @@ uint64_t ParserExtensionService::register_grammar(ParserGrammarSpec spec, std::s
 
 uint64_t ParserExtensionService::register_before_parse(std::string_view owner_mod_id, std::string_view target,
                                                        int32_t priority, BeforeParseFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    before_parse_.push_back(BeforeParseEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    before_parse_.push_back(BeforeParseEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(before_parse_.begin(), before_parse_.end(),
                      [](const BeforeParseEntry& a, const BeforeParseEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -241,10 +251,11 @@ uint64_t ParserExtensionService::register_before_parse(std::string_view owner_mo
 
 uint64_t ParserExtensionService::register_after_parse(std::string_view owner_mod_id, std::string_view target,
                                                       int32_t priority, AfterParseFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    after_parse_.push_back(AfterParseEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    after_parse_.push_back(AfterParseEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(after_parse_.begin(), after_parse_.end(),
                      [](const AfterParseEntry& a, const AfterParseEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -252,6 +263,7 @@ uint64_t ParserExtensionService::register_after_parse(std::string_view owner_mod
 }
 
 bool ParserExtensionService::register_field(ParserFieldSpec spec, FieldMigrateFn migrate_fn, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return false;
     if (spec.owner_mod_id.empty() || spec.target.empty() || spec.key.empty()) {
         if (out_error) *out_error = "register_field requires owner_mod_id, target, and key";
         return false;
@@ -272,7 +284,7 @@ bool ParserExtensionService::register_field(ParserFieldSpec spec, FieldMigrateFn
     std::lock_guard lock(mutex_);
     for (auto& existing : fields_) {
         if (existing.spec.target == spec.target && existing.spec.key == spec.key) {
-            if (existing.spec.owner_mod_id != spec.owner_mod_id) {
+            if (!core::same_owner(existing.activation) || existing.spec.owner_mod_id != spec.owner_mod_id) {
                 const std::string msg = "Field '" + spec.target + "." + spec.key +
                                         "' is already registered by mod '" + existing.spec.owner_mod_id + "'";
                 conflicts_.push_back(ParserConflictRecord{
@@ -281,17 +293,19 @@ bool ParserExtensionService::register_field(ParserFieldSpec spec, FieldMigrateFn
                 return false;
             }
             existing.spec = std::move(spec);
-            existing.migrate_fn = std::move(migrate_fn);
+            existing.migrate_fn = core::owned_callback(std::move(migrate_fn));
             refresh_fast_flags_locked();
             return true;
         }
     }
-    fields_.push_back(FieldEntry{std::move(spec), std::move(migrate_fn)});
+    fields_.push_back(FieldEntry{std::move(spec), core::owned_callback(std::move(migrate_fn))});
     refresh_fast_flags_locked();
     return true;
 }
 
 bool ParserExtensionService::register_type(ParserTypeSpec spec, std::string* out_error) {
+    if (!track_owner(spec.owner_mod_id)) return false;
+    spec.activation = core::current_owner();
     if (spec.owner_mod_id.empty() || spec.target.empty() || spec.name.empty()) {
         if (out_error) *out_error = "register_type requires owner_mod_id, target, and name";
         return false;
@@ -299,7 +313,7 @@ bool ParserExtensionService::register_type(ParserTypeSpec spec, std::string* out
     std::lock_guard lock(mutex_);
     for (auto& existing : types_) {
         if (existing.target == spec.target && existing.name == spec.name) {
-            if (existing.owner_mod_id != spec.owner_mod_id) {
+            if (!core::same_owner(existing.activation) || existing.owner_mod_id != spec.owner_mod_id) {
                 const std::string msg = "Type '" + spec.target + ":" + spec.name +
                                         "' is already registered by mod '" + existing.owner_mod_id + "'";
                 conflicts_.push_back(ParserConflictRecord{
@@ -317,10 +331,11 @@ bool ParserExtensionService::register_type(ParserTypeSpec spec, std::string* out
 
 uint64_t ParserExtensionService::register_validator(std::string_view owner_mod_id, std::string_view target,
                                                     int32_t priority, ValidatorFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn || (target != "*" && !is_supported_target(target))) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
-    validators_.push_back(ValidatorEntry{h, std::string(owner_mod_id), std::string(target), priority, std::move(fn)});
+    validators_.push_back(ValidatorEntry{h, std::string(owner_mod_id), std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(validators_.begin(), validators_.end(),
                      [](const ValidatorEntry& a, const ValidatorEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -329,12 +344,13 @@ uint64_t ParserExtensionService::register_validator(std::string_view owner_mod_i
 
 uint64_t ParserExtensionService::register_object_created(std::string_view owner_mod_id, std::string_view target,
                                                          int32_t priority, ObjectCreatedFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     object_created_.push_back(ObjectCreatedEntry{
         h, std::string(owner_mod_id),
-        target.empty() ? std::string("*") : std::string(target), priority, std::move(fn)});
+        target.empty() ? std::string("*") : std::string(target), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(object_created_.begin(), object_created_.end(),
                      [](const ObjectCreatedEntry& a, const ObjectCreatedEntry& b) { return a.priority > b.priority; });
     return h;
@@ -346,12 +362,13 @@ uint64_t ParserExtensionService::register_field_apply(std::string_view owner_mod
                                                       std::string_view consumer_stage,
                                                       int32_t priority,
                                                       FieldApplyFn fn) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty() || target.empty() || field_key.empty() || consumer_stage.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
     const uint64_t h = next_handle_++;
     field_appliers_.push_back(FieldApplyEntry{
         h, std::string(owner_mod_id), std::string(target),
-        std::string(field_key), std::string(consumer_stage), priority, std::move(fn)});
+        std::string(field_key), std::string(consumer_stage), priority, core::owned_callback(std::move(fn))});
     std::stable_sort(field_appliers_.begin(), field_appliers_.end(),
                      [](const FieldApplyEntry& a, const FieldApplyEntry& b) { return a.priority > b.priority; });
     refresh_fast_flags_locked();
@@ -364,14 +381,14 @@ bool ParserExtensionService::unregister(std::string_view owner_mod_id, uint64_t 
     auto erase_handle = [&](auto& vec) -> bool {
         const size_t before = vec.size();
         std::erase_if(vec, [&](const auto& e) {
-            return e.handle == handle && (owner_mod_id.empty() || e.owner_mod_id == owner_mod_id);
+            return core::same_owner(e.activation) && e.handle == handle && (owner_mod_id.empty() || e.owner_mod_id == owner_mod_id);
         });
         return vec.size() != before;
     };
     auto erase_spec_handle = [&](auto& vec) -> bool {
         const size_t before = vec.size();
         std::erase_if(vec, [&](const auto& e) {
-            return e.spec.handle == handle && (owner_mod_id.empty() || e.spec.owner_mod_id == owner_mod_id);
+            return core::same_owner(e.activation) && e.spec.handle == handle && (owner_mod_id.empty() || e.spec.owner_mod_id == owner_mod_id);
         });
         return vec.size() != before;
     };
@@ -389,10 +406,10 @@ void ParserExtensionService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
     std::lock_guard lock(mutex_);
     auto erase_mod = [&](auto& vec) {
-        std::erase_if(vec, [&](const auto& e) { return e.owner_mod_id == mod_id; });
+        std::erase_if(vec, [&](const auto& e) { return e.activation == core::current_owner() && e.owner_mod_id == mod_id; });
     };
     auto erase_spec_mod = [&](auto& vec) {
-        std::erase_if(vec, [&](const auto& e) { return e.spec.owner_mod_id == mod_id; });
+        std::erase_if(vec, [&](const auto& e) { return e.activation == core::current_owner() && e.spec.owner_mod_id == mod_id; });
     };
     erase_spec_mod(handlers_);
     erase_spec_mod(decoders_);
@@ -410,7 +427,7 @@ void ParserExtensionService::unregister_mod(std::string_view mod_id) {
     erase_mod(field_appliers_);
 
     for (auto& [_, obj] : objects_) {
-        if (obj.owner_mod_id == mod_id &&
+        if (obj.activation == core::current_owner() && obj.owner_mod_id == mod_id &&
             (obj.state == ManagedObjectState::Draft || obj.state == ManagedObjectState::Constructed)) {
             obj.state = ManagedObjectState::Released;
             obj.valid = false;

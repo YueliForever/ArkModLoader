@@ -1432,7 +1432,9 @@ def lua_wrapper(callback: str, binding: dict, lua_event_slots: dict[str, str] | 
         lines.append("    }")
     if caller_guard:
         expected_caller, err_msg = caller_guard[0], caller_guard[1]
-        lines.append(f"    if (lua_bind::caller_mod_id(L) != {cpp_literal(expected_caller)}) {{")
+        if expected_caller != "cpp:HotReloadManager::kBuiltinModManagerId":
+            raise ValueError(f"No activation authority for caller guard {expected_caller}")
+        lines.append("    if (!core::is_manager()) {")
         if kind == "record":
             lines.extend([
                 "        lua_createtable(L, 0, 2);",

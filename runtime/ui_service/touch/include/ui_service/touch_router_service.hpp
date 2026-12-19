@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/owned_callback.hpp"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -117,6 +119,8 @@ public:
     [[nodiscard]] const bindings::ResolvedBindings& bindings() const noexcept { return bindings_.get(); }
 
 private:
+    void prune_gestures_locked();
+    core::ResourceDomain ownership_;
     struct ButtonEntry {
         uint64_t id = 0;
         std::string mod_id;
@@ -126,6 +130,7 @@ private:
         bool modal_only = false;
         ButtonClickCallback on_click;
         ButtonPressCallback on_press;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct ScrollAreaEntry {
@@ -137,6 +142,7 @@ private:
         bool modal_only = false;
         ScrollDeltaCallback on_scroll;
         Drag2DFilterCallback on_drag;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct ModalEntry {
@@ -146,11 +152,13 @@ private:
         bool block_back_key = true;
         std::vector<ArkNodeHandle> allow_nodes;
         std::function<void()> on_back_key;
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct InputBlockEntry {
         std::string mod_id;
         GameInputBlockOptions opts{};
+        core::OwnerToken owner = core::current_owner();
     };
 
     struct KeyListenerEntry {
@@ -159,6 +167,7 @@ private:
         int32_t priority = 0;
         std::vector<std::string> scene_filters;
         KeyEventCallback cb;
+        core::OwnerToken owner = core::current_owner();
     };
 
     [[nodiscard]] DesignRect resolve_rect(ArkNodeHandle h, const DesignRect& fallback) const;

@@ -392,7 +392,9 @@ bool StandaloneStoryExtension::render_story_graph_overlay(std::string_view owner
     const float panel_y = vr.origin_y + (vr.height - panel_h) * 0.5f;
 
     const std::string owner_str(owner_mod_id);
-    const uint64_t canvas = ui_tree_->create_draw_node(owner_str.c_str(), root, 860);
+    // The story DSO stores the overlay actions and tears them down on browser exit.
+    // Keep the initiating mod separately for the graph's content lifecycle.
+    const uint64_t canvas = ui_tree_->create_draw_node(kStoryOverlayOwner, root, 860);
     if (canvas == kInvalidNodeHandle) {
         return fail(out_error, "failed to create StoryGraph overlay DrawNode");
     }
@@ -422,7 +424,7 @@ bool StandaloneStoryExtension::render_story_graph_overlay(std::string_view owner
                                             is_sel ? 44 : 24, is_sel ? 68 : 30, is_sel ? 118 : 50, is_sel ? 240 : 220);
             (void)ui_tree_->draw_rect(canvas, tx, ty, tab_rail_w - 20.0f, tab_h, is_sel ? 2.5f : 1.2f,
                                       is_sel ? 255 : 110, is_sel ? 220 : 140, is_sel ? 95 : 185, is_sel ? 255 : 190);
-            const auto lbl = ui_tree_->create_label(owner_str.c_str(), canvas, tab.character_name.c_str(), 0.52f, 2);
+            const auto lbl = ui_tree_->create_label(kStoryOverlayOwner, canvas, tab.character_name.c_str(), 0.52f, 2);
             if (lbl != kInvalidNodeHandle) {
                 (void)ui_tree_->set_handle_position(lbl, tx + (tab_rail_w - 20.0f) * 0.5f, ty + tab_h * 0.5f);
                 created.push_back(lbl);
@@ -444,7 +446,7 @@ bool StandaloneStoryExtension::render_story_graph_overlay(std::string_view owner
         if (active_tab) hdr << "  -  " << active_tab->character_name;
         hdr << "  (" << entries.size() << " nodes)";
         const std::string hdr_str = hdr.str();
-        const auto hlbl = ui_tree_->create_label(owner_str.c_str(), canvas, hdr_str.c_str(), 0.64f, 2);
+        const auto hlbl = ui_tree_->create_label(kStoryOverlayOwner, canvas, hdr_str.c_str(), 0.64f, 2);
         if (hlbl != kInvalidNodeHandle) {
             (void)ui_tree_->set_handle_position(hlbl, graph_x + graph_w * 0.5f, panel_y + panel_h - 28.0f);
             created.push_back(hlbl);
@@ -503,7 +505,7 @@ bool StandaloneStoryExtension::render_story_graph_overlay(std::string_view owner
         std::string caption = e.title.empty() ? e.id : e.title;
         if (done) caption += " [OK]";
         else if (!unlocked) caption += " [LOCK]";
-        const auto nlbl = ui_tree_->create_label(owner_str.c_str(), canvas, caption.c_str(), 0.46f, 2);
+        const auto nlbl = ui_tree_->create_label(kStoryOverlayOwner, canvas, caption.c_str(), 0.46f, 2);
         if (nlbl != kInvalidNodeHandle) {
             (void)ui_tree_->set_handle_position(nlbl, pos.x, pos.y);
             created.push_back(nlbl);

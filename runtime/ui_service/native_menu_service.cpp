@@ -1032,8 +1032,9 @@ void NativeMenuService::dispatch_pause_button_click(uint64_t handle, const std::
 uint64_t NativeMenuService::on_pause_overlay(std::string owner_mod_id, PauseOverlayCallback cb) {
     if (!cb) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 620)) return 0;
     const uint64_t h = next_handle_++;
-    pause_overlay_listeners_.push_back(PauseOverlayListener{h, std::move(owner_mod_id), std::move(cb)});
+    pause_overlay_listeners_.push_back(PauseOverlayListener{h, std::move(owner_mod_id), core::owned_callback(std::move(cb))});
     return h;
 }
 
@@ -1042,7 +1043,7 @@ bool NativeMenuService::unregister_pause_overlay(uint64_t handle) {
     const auto before = pause_overlay_listeners_.size();
     pause_overlay_listeners_.erase(
         std::remove_if(pause_overlay_listeners_.begin(), pause_overlay_listeners_.end(),
-                       [handle](const PauseOverlayListener& l) { return l.handle == handle; }),
+                       [handle](const PauseOverlayListener& l) { return l.handle == handle && core::same_owner(l.owner); }),
         pause_overlay_listeners_.end());
     return pause_overlay_listeners_.size() != before;
 }
@@ -1053,9 +1054,10 @@ uint64_t NativeMenuService::add_pause_button(std::string owner_mod_id,
                                                  PauseButtonCallback on_click) {
     if (button_id.empty() || label_utf8.empty() || !on_click) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 620)) return 0;
     const uint64_t h = next_handle_++;
     pause_buttons_.push_back(PauseButtonSpec{
-        h, std::move(owner_mod_id), std::move(button_id), std::move(label_utf8), std::move(on_click)});
+        h, std::move(owner_mod_id), std::move(button_id), std::move(label_utf8), core::owned_callback(std::move(on_click))});
     if (active_pause_overlay_) {
         sync_pause_overlay_buttons_locked(active_pause_overlay_);
     }
@@ -1067,8 +1069,9 @@ bool NativeMenuService::remove_pause_button(uint64_t handle) {
     const auto before = pause_buttons_.size();
     pause_buttons_.erase(
         std::remove_if(pause_buttons_.begin(), pause_buttons_.end(),
-                       [handle](const PauseButtonSpec& b) { return b.handle == handle; }),
+                       [handle](const PauseButtonSpec& b) { return b.handle == handle && core::same_owner(b.owner); }),
         pause_buttons_.end());
+    if (pause_buttons_.size() == before) return false;
     injected_pause_btns_.erase(
         std::remove_if(injected_pause_btns_.begin(), injected_pause_btns_.end(),
                        [&](const InjectedPauseBtn& inj) {
@@ -1087,15 +1090,15 @@ void NativeMenuService::unregister_mod(std::string_view mod_id) {
     std::lock_guard lock(mutex_);
     std::vector<uint64_t> removed_handles;
     for (const auto& b : pause_buttons_) {
-        if (b.owner_mod_id == mod_id) removed_handles.push_back(b.handle);
+        if (b.owner_mod_id == mod_id && b.owner == core::current_owner()) removed_handles.push_back(b.handle);
     }
     pause_overlay_listeners_.erase(
         std::remove_if(pause_overlay_listeners_.begin(), pause_overlay_listeners_.end(),
-                       [mod_id](const PauseOverlayListener& l) { return l.owner_mod_id == mod_id; }),
+                       [mod_id](const PauseOverlayListener& l) { return l.owner_mod_id == mod_id && l.owner == core::current_owner(); }),
         pause_overlay_listeners_.end());
     pause_buttons_.erase(
         std::remove_if(pause_buttons_.begin(), pause_buttons_.end(),
-                       [mod_id](const PauseButtonSpec& b) { return b.owner_mod_id == mod_id; }),
+                       [mod_id](const PauseButtonSpec& b) { return b.owner_mod_id == mod_id && b.owner == core::current_owner(); }),
         pause_buttons_.end());
     if (!removed_handles.empty()) {
         injected_pause_btns_.erase(

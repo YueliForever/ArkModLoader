@@ -19,6 +19,7 @@
 #include "ark/core/shadow_vtable_manager.hpp"
 #include "ark_sdk.hpp"
 #include "generated/reflection_descriptors.generated.hpp"
+#include "ark/core/activation.hpp"
 #include "host/reflect_host_port.hpp"
 #include "mod_discovery/mod_scanner.hpp"
 #include "platform_bridge/platform_bridge_service.hpp"
@@ -132,16 +133,20 @@ public:
         return true;
     }
 
-    void track_existing_class_objects() override {}
-
-    void on_mod_unloaded(std::string_view mod_id) override {
-        if (shadow_ && !mod_id.empty()) (void)shadow_->unregister_mod(mod_id);
+    bool track_hooks(core::ShadowVTableManager& shadow) override {
+        const auto& owner = core::current_owner();
+        return owner && ownership_.track(owner->mod_id, [&shadow](std::string_view) {
+            shadow.unregister_mod(core::current_owner()->resource_key);
+        }, 850);
     }
+
+    void track_existing_class_objects() override {}
 
     bool main_thread_ = true;
     bool safe_mode_ = false;
 
 private:
+    core::ResourceDomain ownership_;
     std::shared_ptr<core::BindingProfile> profile_;
     core::ShadowVTableManager* shadow_ = nullptr;
     std::unordered_map<const void*, std::string> rtti_map_;

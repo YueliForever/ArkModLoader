@@ -166,6 +166,7 @@ add_library(ark_fabric STATIC
     core/src/crypto.cpp
     core/src/shadow_vtable_manager.cpp
     core/src/vcall_dispatcher.cpp
+    core/src/activation.cpp
     core/src/manifest.cpp
     core/src/mod_bus.cpp
     core/src/native_hook_registry.cpp

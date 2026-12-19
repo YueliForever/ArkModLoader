@@ -77,6 +77,7 @@ bool CocosBridge::supports_draw_node() const noexcept {
 ArkNodeHandle CocosBridge::create_draw_node(std::string_view mod_id,
                                             ArkNodeHandle parent,
                                             int z_order) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_) return kInvalidNodeHandle;
     void* parent_ptr = nullptr;
     void* scene_ptr = nullptr;
@@ -96,11 +97,13 @@ ArkNodeHandle CocosBridge::create_draw_node(std::string_view mod_id,
         ops_->set_camera_mask(dn, pmask, true);
     }
 
-    std::lock_guard lock(mutex_);
-    const ArkNodeHandle h = alloc_handle_locked(dn, scene_ptr, true, mod_id, parent);
-    if (auto* s = resolve_slot_locked(h)) {
-        s->is_draw_node = true;
+    ArkNodeHandle h = kInvalidNodeHandle;
+    {
+        std::lock_guard lock(mutex_);
+        h = alloc_handle_locked(dn, scene_ptr, true, mod_id, parent);
+        if (auto* s = resolve_slot_locked(h)) s->is_draw_node = true;
     }
+    if (!h) ops_->remove_from_parent(dn);
     return h;
 }
 
@@ -317,6 +320,7 @@ ArkNodeHandle CocosBridge::create_persistent_overlay(std::string_view mod_id,
                                                      bool all_scenes,
                                                      std::vector<std::string> scene_filters,
                                                      bool visible) {
+    if (!track_nodes(mod_id)) return kInvalidNodeHandle;
     if (!ops_ || mod_id.empty() || overlay_id.empty()) return kInvalidNodeHandle;
 
     void* existing_ptr = nullptr;
@@ -326,7 +330,7 @@ ArkNodeHandle CocosBridge::create_persistent_overlay(std::string_view mod_id,
     {
         std::lock_guard lock(mutex_);
         for (auto& ov : persistent_overlays_) {
-            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+            if (ov.mod_id == mod_id && core::same_owner(ov.owner) && ov.overlay_id == overlay_id) {
                 if (auto* s = resolve_slot_locked(ov.handle)) {
                     ov.z_order = z_order;
                     ov.all_scenes = all_scenes;
@@ -361,6 +365,7 @@ ArkNodeHandle CocosBridge::create_persistent_overlay(std::string_view mod_id,
     {
         std::lock_guard lock(mutex_);
         handle = alloc_handle_locked(raw, nullptr, true, mod_id, kInvalidNodeHandle, /*persistent=*/true);
+        if (!handle) return kInvalidNodeHandle;
         if (auto* s = resolve_slot_locked(handle)) {
             s->is_draw_node = is_draw;
         }
@@ -399,7 +404,7 @@ bool CocosBridge::set_persistent_overlay_scenes(std::string_view mod_id,
     {
         std::lock_guard lock(mutex_);
         for (auto& ov : persistent_overlays_) {
-            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+            if (ov.mod_id == mod_id && core::same_owner(ov.owner) && ov.overlay_id == overlay_id) {
                 auto* s = resolve_slot_locked(ov.handle);
                 if (!s) return false;
                 ov.all_scenes = all_scenes;
@@ -422,7 +427,7 @@ bool CocosBridge::destroy_persistent_overlay(std::string_view mod_id, std::strin
     {
         std::lock_guard lock(mutex_);
         for (const auto& ov : persistent_overlays_) {
-            if (ov.mod_id == mod_id && ov.overlay_id == overlay_id) {
+            if (ov.mod_id == mod_id && core::same_owner(ov.owner) && ov.overlay_id == overlay_id) {
                 target = ov.handle;
                 break;
             }
@@ -725,7 +730,7 @@ std::string CocosBridge::acquire_texture_ref_locked(std::string_view mod_id,
                                                     bool add_ref,
                                                     bool& out_need_purge) {
     if (path.empty()) return {};
-    const std::string key = make_texture_key(mod_id, path);
+    const std::string key = make_texture_key(core::resource_key(mod_id), path);
     auto& entry = tracked_textures_[key];
     if (entry.path.empty()) {
         entry.mod_id = std::string(mod_id);

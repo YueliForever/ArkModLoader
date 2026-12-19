@@ -24,9 +24,9 @@ bool is_ipc_pairing_privileged_caller(LuaScriptHost* host,
                                       const IpcBridgeService* ipc,
                                       std::string_view caller) {
     if (!host || !ipc || caller.empty()) return false;
-    if (caller == "ark.mod_manager") return true;
+    if (core::is_manager()) return true;
     const std::string owner = ipc->owner_mod_id();
-    return !owner.empty() && caller == owner && host->has_capability(caller, ARK_CAP_LOCAL_IPC);
+    return ipc->owns_server() && caller == owner && host->has_capability(caller, ARK_CAP_LOCAL_IPC);
 }
 
 struct IpcStartResult {
@@ -84,7 +84,7 @@ bool set_ipc_dev_mod_scope_lua(IpcBridgeService& ipc,
     requested.erase(std::remove_if(requested.begin(), requested.end(),
                                    [](const std::string& s) { return s.empty(); }),
                     requested.end());
-    const bool is_manager = (caller == "ark.mod_manager");
+    const bool is_manager = core::is_manager();
     for (const auto& mid : requested) {
         if (mid == "ark.mod_manager") {
             if (err) *err = "Protected system mod 'ark.mod_manager' cannot be added to IPC developer scope";

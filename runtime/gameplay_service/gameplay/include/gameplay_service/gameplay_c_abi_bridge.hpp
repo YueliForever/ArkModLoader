@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "ark/core/activation.hpp"
 #include "ark/core/mod_bus.hpp"
 #include "ark/core/trampoline_slot_pool.hpp"
 #include "ark_gameplay_api.h"
@@ -68,6 +69,8 @@ private:
         uint64_t handle = 0;
         ArkNoteJudgedCallback cb = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken owner;
+        std::shared_ptr<std::atomic<bool>> subscribed = std::make_shared<std::atomic<bool>>(true);
     };
 
     void init_tables();
@@ -80,6 +83,7 @@ private:
     ArkGameplayAPI gameplay_api_{};
     ArkGeometryAPI geometry_api_{};
 
+    core::ResourceDomain ownership_;
     std::mutex sub_mutex_;
     uint64_t next_sub_handle_ = 1;
     std::vector<NoteSubscription> note_subs_;

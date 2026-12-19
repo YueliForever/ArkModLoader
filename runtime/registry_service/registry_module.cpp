@@ -40,11 +40,6 @@ public:
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (registry_service_) registry_service_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (hook_arbitration_) hook_arbitration_->unregister_mod(ev.mod_id);
-                if (deps().mod_bus_facet) deps().mod_bus_facet->mod_bus().unregister_mod(ev.mod_id);
-                if (registry_service_) registry_service_->unregister_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

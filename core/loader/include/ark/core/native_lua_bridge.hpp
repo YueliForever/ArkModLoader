@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "ark/core/activation.hpp"
 #include "ark_api.h"
 
 namespace ark::core {
@@ -17,14 +18,12 @@ class INativeLuaBridge {
 public:
     virtual ~INativeLuaBridge() = default;
 
-    virtual bool register_native_lua_namespace(std::string_view owner_mod_id,
+    virtual bool register_native_lua_namespace(const OwnerToken& owner,
                                                bool allow_first_party_ark_namespace,
                                                const ArkNativeLuaNamespaceSpec& spec) = 0;
 
-    virtual bool unregister_native_lua_namespace(std::string_view owner_mod_id,
+    virtual bool unregister_native_lua_namespace(const OwnerToken& owner,
                                                  std::string_view namespace_path) = 0;
-
-    virtual void unregister_native_lua_owner(std::string_view owner_mod_id) = 0;
 
     virtual ArkLuaTableHandle lua_create_table(ArkLuaCallContext* call,
                                                size_t array_hint,
@@ -56,16 +55,16 @@ public:
 
     virtual void lua_set_error(ArkLuaCallContext* call, const char* message) = 0;
 
-    virtual ArkLuaCallbackRef lua_retain_callback(std::string_view owner_mod_id,
+    virtual ArkLuaCallbackRef lua_retain_callback(const OwnerToken& owner,
                                                   ArkLuaCallContext* call,
                                                   ArkLuaCallbackRef transient_ref) = 0;
 
-    virtual bool lua_invoke_callback(std::string_view owner_mod_id,
+    virtual bool lua_invoke_callback(const OwnerToken& owner,
                                      ArkLuaCallbackRef cb_ref,
                                      ArkLuaInvokeSetupFn setup_args,
                                      void* setup_user_data) = 0;
 
-    virtual void lua_release_callback(std::string_view owner_mod_id,
+    virtual void lua_release_callback(const OwnerToken& owner,
                                       ArkLuaCallbackRef cb_ref) = 0;
 
     /* Extended bridge: table iteration, result-bearing callbacks, scene roles & hook payloads */
@@ -74,25 +73,25 @@ public:
                                    ArkLuaTableEntryFn visitor,
                                    void* user_data) = 0;
 
-    virtual bool lua_invoke_callback_ex(std::string_view owner_mod_id,
+    virtual bool lua_invoke_callback_ex(const OwnerToken& owner,
                                         ArkLuaCallbackRef cb_ref,
                                         ArkLuaInvokeSetupFn setup_args,
                                         void* setup_user_data,
                                         ArkLuaInvokeResultFn handle_results,
                                         void* result_user_data) = 0;
 
-    virtual bool register_native_lua_scene_role(std::string_view owner_mod_id,
+    virtual bool register_native_lua_scene_role(const OwnerToken& owner,
                                                 bool allow_first_party_ark_namespace,
                                                 const ArkNativeLuaSceneRoleSpec& spec) = 0;
 
-    virtual bool unregister_native_lua_scene_role(std::string_view owner_mod_id,
+    virtual bool unregister_native_lua_scene_role(const OwnerToken& owner,
                                                   std::string_view role_name) = 0;
 
-    virtual bool register_native_lua_hook_payload(std::string_view owner_mod_id,
+    virtual bool register_native_lua_hook_payload(const OwnerToken& owner,
                                                   bool allow_first_party_ark_namespace,
                                                   const ArkNativeLuaHookPayloadSpec& spec) = 0;
 
-    virtual bool unregister_native_lua_hook_payload(std::string_view owner_mod_id,
+    virtual bool unregister_native_lua_hook_payload(const OwnerToken& owner,
                                                     std::string_view type_tag) = 0;
 };
 

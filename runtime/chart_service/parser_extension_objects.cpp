@@ -13,6 +13,7 @@ uint64_t ParserExtensionService::create_object(std::string_view owner_mod_id,
                                                std::string_view initial_ir_json,
                                                std::string_view assets_json,
                                                std::string* out_error) {
+    if (!track_owner(owner_mod_id)) return 0;
     if (owner_mod_id.empty()) {
         if (out_error) *out_error = "owner_mod_id is required";
         return 0;
@@ -131,7 +132,8 @@ bool ParserExtensionService::set_object_field(std::string_view caller_mod_id,
         return false;
     }
     auto& obj = it->second;
-    if (!caller_mod_id.empty() && !obj.owner_mod_id.empty() && obj.owner_mod_id != caller_mod_id) {
+    if (!core::same_owner(obj.activation) ||
+        (!caller_mod_id.empty() && !obj.owner_mod_id.empty() && obj.owner_mod_id != caller_mod_id)) {
         if (out_error) *out_error = "Refused: object handle belongs to another mod";
         return false;
     }
@@ -188,7 +190,8 @@ bool ParserExtensionService::construct_object(std::string_view caller_mod_id,
             if (out_error) *out_error = "Object handle is invalid or expired";
             return false;
         }
-        if (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id) {
+        if (!core::same_owner(it->second.activation) ||
+        (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id)) {
             if (out_error) *out_error = "Refused: object handle belongs to another mod";
             return false;
         }
@@ -354,7 +357,8 @@ ManagedObjectPublishResult ParserExtensionService::publish_object(std::string_vi
                 .code = "invalid_handle", .severity = "error", .stage = "publish", .message = res.error});
             return res;
         }
-        if (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id) {
+        if (!core::same_owner(it->second.activation) ||
+        (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id)) {
             res.ok = false;
             res.state = it->second.state;
             res.error = "Refused: object handle belongs to another mod";
@@ -436,7 +440,8 @@ bool ParserExtensionService::release_object(std::string_view caller_mod_id, uint
     std::lock_guard lock(mutex_);
     auto it = objects_.find(handle);
     if (it == objects_.end() || !it->second.valid) return false;
-    if (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id) {
+    if (!core::same_owner(it->second.activation) ||
+        (!caller_mod_id.empty() && !it->second.owner_mod_id.empty() && it->second.owner_mod_id != caller_mod_id)) {
         return false;
     }
     if (it->second.state == ManagedObjectState::Published) {

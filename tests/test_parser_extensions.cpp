@@ -807,8 +807,13 @@ void test_custom_field_end_to_end_migration_consumers_fallback_and_unload() {
         assert(saw_rb and saw_crash)
     )LUA"));
 
-    // Unload mod.field_e2e -> all hooks/appliers cleaned up, SongSelect reverts cleanly to base title!
-    fx.parser_ext.unregister_mod("mod.field_e2e");
+    // Revoke only the parser hooks while keeping the live song available for the fallback check.
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        ark::runtime::LuaScriptHost::ScopedVm selected(lua, "mod.field_e2e");
+        ARK_CHECK(selected.state());
+        fx.parser_ext.unregister_mod("mod.field_e2e");
+    }
     const auto vis_after = fx.song_select.get_visible_songs("e2e_pack");
     ARK_CHECK(vis_after.size() == 1);
     ARK_CHECK(vis_after[0].display_title == "Clean Title");

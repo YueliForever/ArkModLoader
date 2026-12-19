@@ -369,7 +369,7 @@ static int lua_manager_grant_permissions(lua_State* L) {
         lua_pushstring(L, "Manager unavailable");
         return 2;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "Permission consent can only be granted by ark.mod_manager");
         return 2;
@@ -394,7 +394,7 @@ static int lua_manager_revoke_permissions(lua_State* L) {
         lua_pushstring(L, "Manager unavailable");
         return 2;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "Permission consent can only be revoked by ark.mod_manager");
         return 2;
@@ -629,7 +629,7 @@ static int lua_manager_export_backup(lua_State* L) {
         lua_setfield(L, -2, "error");
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, false);
         lua_setfield(L, -2, "ok");
@@ -670,7 +670,7 @@ static int lua_manager_restore_backup(lua_State* L) {
         lua_setfield(L, -2, "error");
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, false);
         lua_setfield(L, -2, "ok");
@@ -709,7 +709,7 @@ static int lua_manager_export_logs(lua_State* L) {
         lua_setfield(L, -2, "error");
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, false);
         lua_setfield(L, -2, "ok");
@@ -740,7 +740,7 @@ static int lua_manager_schedule_safe_mode(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "schedule_safe_mode is restricted to ark.mod_manager");
         return 2;
@@ -756,7 +756,7 @@ static int lua_manager_allow_unbundled_native_extensions(lua_State* L) {
         lua_pushboolean(L, static_cast<bool>(false));
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "allow_unbundled_native_extensions is restricted to ark.mod_manager");
         return 2;
@@ -774,7 +774,7 @@ static int lua_manager_set_allow_unbundled_native_extensions(lua_State* L) {
         lua_pushstring(L, "Manager unavailable");
         return 2;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_pushboolean(L, false);
         lua_pushliteral(L, "set_allow_unbundled_native_extensions is restricted to ark.mod_manager");
         return 2;
@@ -812,7 +812,7 @@ static int lua_manager_platform_security_status(lua_State* L) {
         lua_setfield(L, -2, "aot_static_bridge");
         return 1;
     }
-    if (lua_bind::caller_mod_id(L) != HotReloadManager::kBuiltinModManagerId) {
+    if (!core::is_manager()) {
         lua_createtable(L, 0, 2);
         lua_pushboolean(L, false);
         lua_setfield(L, -2, "ok");

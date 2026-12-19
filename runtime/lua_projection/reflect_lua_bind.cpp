@@ -14,9 +14,6 @@ namespace lua_bind {
 void register_reflect(ILuaBindingRegistrar& reg) {
     bind_reflect_ports(reg);
     idl_register_reflect(reg);
-    if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
-        host->set_reflect_cleanup(reflect_ports(host).reflect_host);
-    }
 }
 } // namespace lua_bind
 } // namespace ark::runtime

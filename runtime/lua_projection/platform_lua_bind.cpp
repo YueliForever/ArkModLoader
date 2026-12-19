@@ -93,7 +93,8 @@ static uint64_t pick_file_lua(PlatformBridgeService& bridge, LuaScriptHost* host
 
 namespace {
 bool is_privileged_store_caller(std::string_view m, std::string_view ns) noexcept {
-    return m.empty() || m == "ark.mod_manager" || ns == m;
+    const auto& token = core::current_owner();
+    return core::is_manager() || (token && token->active() && token->mod_id == m && ns == m);
 }
 bool is_confined_import_path(LuaScriptHost* host, const PlatformBridgeService* b, std::string_view m,
                              std::string_view p, bool allow_store, bool strict_sub) {

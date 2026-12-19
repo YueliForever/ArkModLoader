@@ -371,6 +371,9 @@ public:
     }
     virtual uint32_t purge_unused_textures() { return 0; }
     virtual void set_texture_purge_callback(std::function<bool()> cb) { (void)cb; }
+
+    // Only the host can publish a generated layout container as an attachment point.
+    virtual bool publish_layout_anchor(ArkNodeHandle h) = 0;
 };
 
 [[nodiscard]] void* ui_current_init_scene() noexcept;

@@ -9,6 +9,7 @@
 #include "data/zip_archive.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -180,6 +181,7 @@ void capi_get_status(ArkPlatformBridgeStatus* out) {
 
 uint64_t capi_show_alert(const char* mod, const char* title, const char* msg, const char* ok_lbl,
                          ArkDialogResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->show_alert(mod ? mod : "", title ? title : "", msg ? msg : "", ok_lbl ? ok_lbl : "OK",
@@ -191,6 +193,7 @@ uint64_t capi_show_alert(const char* mod, const char* title, const char* msg, co
 uint64_t capi_show_confirm(const char* mod, const char* title, const char* msg,
                            const char* ok_lbl, const char* cancel_lbl,
                            ArkDialogResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->show_confirm(mod ? mod : "", title ? title : "", msg ? msg : "",
@@ -203,6 +206,7 @@ uint64_t capi_show_confirm(const char* mod, const char* title, const char* msg,
 uint64_t capi_show_text_input(const char* mod, const char* title, const char* hint, const char* init,
                               const char* ok_lbl, const char* cancel_lbl,
                               ArkDialogResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->show_text_input(mod ? mod : "", title ? title : "", hint ? hint : "", init ? init : "",
@@ -213,6 +217,7 @@ uint64_t capi_show_text_input(const char* mod, const char* title, const char* hi
 }
 
 uint64_t capi_pick_directory(const char* mod, ArkPickerResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->pick_directory(mod ? mod : "",
@@ -222,6 +227,7 @@ uint64_t capi_pick_directory(const char* mod, ArkPickerResultFn cb, void* ud) {
 }
 
 uint64_t capi_pick_file(const char* mod, const char* mime, ArkPickerResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->pick_file(mod ? mod : "", mime ? mime : "*/*",
@@ -233,6 +239,7 @@ uint64_t capi_pick_file(const char* mod, const char* mime, ArkPickerResultFn cb,
 uint64_t capi_export_file_to_directory(const char* mod, const char* src_path,
                                        const char* suggested_name, const char* mime_type,
                                        ArkPickerResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     return svc->export_file_to_directory(
@@ -321,6 +328,7 @@ uint32_t capi_store_gc(const char* ns, const char* item_id) {
 }
 
 void capi_unregister_mod(const char* mod) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (svc && mod) svc->unregister_mod(mod);
 }
@@ -329,6 +337,7 @@ uint64_t capi_show_form(const char* mod, const char* title, const char* message,
                         const ArkFormFieldSpec* fields, size_t field_count,
                         const char* ok_lbl, const char* cancel_lbl,
                         ArkDialogResultFn cb, void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc) return 0;
     std::vector<FormFieldSpec> vec;
@@ -362,6 +371,7 @@ uint64_t capi_process_image(const char* mod,
                             const ArkImageProcessSpec* spec,
                             ArkImageResultFn cb,
                             void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc || !spec || spec->struct_size < sizeof(ArkImageProcessSpec) ||
         !spec->src_path || !spec->dst_path) {
@@ -386,6 +396,7 @@ uint64_t capi_render_placeholder_cover(const char* mod,
                                        const ArkPlaceholderCoverSpec* spec,
                                        ArkImageResultFn cb,
                                        void* ud) {
+    core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc || !spec || spec->struct_size < sizeof(ArkPlaceholderCoverSpec) || !spec->dst_path) {
         return 0;
@@ -478,6 +489,7 @@ uint64_t capi_repackage_and_install_update(const char* owner_mod_id,
                                            ArkPackageUpdateProgressFn on_progress,
                                            ArkPackageUpdateResultFn on_complete,
                                            void* user_data) {
+    core::OwnerScope executor(core::native_resource_owner(owner_mod_id ? owner_mod_id : ""));
     auto* svc = core::ServiceInstanceSlot<PlatformBridgeService>::get();
     if (!svc || !spec_json || !spec_json[0]) return 0;
     return svc->repackage_and_install_update(
@@ -1043,11 +1055,16 @@ bool PlatformBridgeService::copy_import_file(const std::string& src_path,
     return true;
 }
 
+static bool can_access_store(std::string_view ns) noexcept {
+    const auto& token = core::current_owner();
+    return !token || (token->permits(ARK_CAP_FILE_IMPORT) && (token->mod_id == ns || core::is_manager()));
+}
+
 std::optional<AssetStoreRecord> PlatformBridgeService::store_commit(std::string_view ns,
                                                                     std::string_view item_id,
                                                                     const std::string& staged_dir,
                                                                     std::string* out_error) {
-    if (!is_valid_store_token(ns) || !is_valid_store_token(item_id)) {
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id)) {
         if (out_error) *out_error = "Invalid asset store namespace or item_id";
         return std::nullopt;
     }
@@ -1195,7 +1212,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
         if (out_error) *out_error = msg;
         return std::nullopt;
     };
-    if (!is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
         return fail("Invalid asset store namespace, item_id, or store root");
     }
     if (rel_path.empty() || rel_path == ".ark_manifest.sha256" ||
@@ -1376,7 +1393,7 @@ std::optional<AssetStoreRecord> PlatformBridgeService::store_patch_file(std::str
 
 std::optional<AssetStoreRecord> PlatformBridgeService::store_get(std::string_view ns,
                                                                  std::string_view item_id) const {
-    if (!is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
         return std::nullopt;
     }
     const fs::path item_root = core::path_from_utf8(store_root_) / core::path_from_utf8(ns) / core::path_from_utf8(item_id);
@@ -1451,7 +1468,7 @@ bool PlatformBridgeService::store_verify(std::string_view ns, std::string_view i
 
 std::vector<AssetStoreRecord> PlatformBridgeService::store_list(std::string_view ns) const {
     std::vector<AssetStoreRecord> out;
-    if (!is_valid_store_token(ns) || store_root_.empty()) return out;
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || store_root_.empty()) return out;
     std::error_code ec;
     const fs::path ns_dir = core::path_from_utf8(store_root_) / core::path_from_utf8(ns);
     if (!fs::is_directory(ns_dir, ec)) return out;
@@ -1468,7 +1485,7 @@ std::vector<AssetStoreRecord> PlatformBridgeService::store_list(std::string_view
 }
 
 bool PlatformBridgeService::store_delete(std::string_view ns, std::string_view item_id, std::string* out_error) {
-    if (!is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
+    if (!can_access_store(ns) || !is_valid_store_token(ns) || !is_valid_store_token(item_id) || store_root_.empty()) {
         if (out_error) *out_error = "Invalid namespace or item_id";
         return false;
     }
@@ -1507,10 +1524,12 @@ uint32_t PlatformBridgeService::store_gc(std::string_view ns, std::string_view i
 }
 
 template <class Requests, class Callback>
-uint64_t PlatformBridgeService::begin_request_locked(Requests& requests, std::string& owner, Callback& callback) {
+uint64_t PlatformBridgeService::begin_request_locked(Requests& requests, std::string& owner, Callback& callback, uint32_t required) {
     if (!alive_->load(std::memory_order_acquire)) return 0;
+    if (const auto& token = core::current_owner(); token && (!token->permits(required) || token->mod_id != owner)) return 0;
     const auto id = next_platform_bridge_seq();
     if (!callback) return id;
+    if (!ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 700, core::ResourceThread::MainGl)) return 0;
     auto slot = active_dispatcher()->reserve_completion();
     if (!slot) return 0;
     requests.emplace(id, typename Requests::mapped_type{std::move(owner), std::move(callback), std::move(slot)});
@@ -1526,7 +1545,7 @@ uint64_t PlatformBridgeService::show_alert(std::string owner_mod_id,
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb);
+        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
         if (!req_id) return 0;
         fn = jni_.show_alert;
     }
@@ -1548,7 +1567,7 @@ uint64_t PlatformBridgeService::show_confirm(std::string owner_mod_id,
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb);
+        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
         if (!req_id) return 0;
         fn = jni_.show_confirm;
     }
@@ -1571,7 +1590,7 @@ uint64_t PlatformBridgeService::show_text_input(std::string owner_mod_id,
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb);
+        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
         if (!req_id) return 0;
         fn = jni_.show_text_input;
     }
@@ -1608,7 +1627,7 @@ uint64_t PlatformBridgeService::show_form(std::string owner_mod_id,
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb);
+        req_id = begin_request_locked(pending_dialogs_, owner_mod_id, cb, ARK_CAP_PLATFORM_UI);
         if (!req_id) return 0;
         fn = jni_.show_form;
     }
@@ -1665,7 +1684,12 @@ uint64_t PlatformBridgeService::export_file_to_directory(std::string owner_mod_i
     std::function<void(uint64_t, const std::string&, const std::string&, const std::string&)> fn;
     {
         std::lock_guard lock(mutex_);
-        req_id = begin_request_locked(pending_pickers_, owner_mod_id, cb);
+        // The native API exposes the user-selected export dialog under platform_ui.
+        // Script file operations keep their file_import requirement.
+        const auto& owner = core::current_owner();
+        const auto required = owner && owner->backend == core::Backend::Native
+            ? ARK_CAP_PLATFORM_UI : ARK_CAP_FILE_IMPORT;
+        req_id = begin_request_locked(pending_pickers_, owner_mod_id, cb, required);
         if (!req_id) return 0;
         fn = jni_.export_file_to_directory;
     }
@@ -1704,15 +1728,18 @@ template <class Requests>
 void PlatformBridgeService::post_terminal(Requests& requests, CompletedEvent event) {
     const auto id = event.req_id;
     std::string owner;
+    core::OwnerToken token;
     MainThreadDispatcher::CompletionSlot slot;
     {
         std::lock_guard lock(mutex_);
         auto it = requests.find(id);
         if (it == requests.end() || !it->second.completion) return;
         owner = it->second.owner_mod_id.empty() ? dispatcher_owner_ : it->second.owner_mod_id;
+        token = it->second.token;
         slot = std::move(it->second.completion); // Ignore duplicate terminal events.
     }
     auto* dispatcher = active_dispatcher();
+    core::OwnerScope scope(std::move(token));
     if (!dispatcher || !dispatcher->post_completion(std::move(slot),
             [this, alive = alive_, event = std::move(event)] {
                 if (alive->load(std::memory_order_acquire)) deliver_completed_event(event);
@@ -1903,7 +1930,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
         {
             std::lock_guard lock(mutex_);
             auto it = pending_dialogs_.find(ev.req_id);
-            if (it != pending_dialogs_.end()) {
+            if (it != pending_dialogs_.end() && core::same_owner(it->second.token)) {
                 cb = std::move(it->second.cb);
                 pending_dialogs_.erase(it);
             }
@@ -1914,7 +1941,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
         {
             std::lock_guard lock(mutex_);
             auto it = pending_pickers_.find(ev.req_id);
-            if (it != pending_pickers_.end()) {
+            if (it != pending_pickers_.end() && core::same_owner(it->second.token)) {
                 cb = std::move(it->second.cb);
                 pending_pickers_.erase(it);
             }
@@ -1925,7 +1952,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
         {
             std::lock_guard lock(mutex_);
             auto it = pending_images_.find(ev.req_id);
-            if (it != pending_images_.end()) {
+            if (it != pending_images_.end() && core::same_owner(it->second.token)) {
                 cb = std::move(it->second.cb);
                 pending_images_.erase(it);
             }
@@ -1935,7 +1962,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
         UpdateProgressCallback cb;
         {
             std::lock_guard lock(mutex_);
-            if (auto it = pending_updates_.find(ev.req_id); it != pending_updates_.end()) {
+            if (auto it = pending_updates_.find(ev.req_id); it != pending_updates_.end() && core::same_owner(it->second.token)) {
                 cb = it->second.on_progress;
             }
         }
@@ -1945,7 +1972,7 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
         {
             std::lock_guard lock(mutex_);
             auto it = pending_updates_.find(ev.req_id);
-            if (it != pending_updates_.end()) {
+            if (it != pending_updates_.end() && core::same_owner(it->second.token)) {
                 cb = std::move(it->second.on_complete);
                 pending_updates_.erase(it);
             }
@@ -1956,12 +1983,15 @@ void PlatformBridgeService::deliver_completed_event(const CompletedEvent& ev) {
 
 void PlatformBridgeService::post_update_progress(uint64_t req_id, uint32_t percent, std::string stage) {
     std::string owner = dispatcher_owner_;
+    core::OwnerToken token;
     {
         std::lock_guard lock(mutex_);
         const auto it = pending_updates_.find(req_id);
         if (it == pending_updates_.end() || !it->second.completion) return;
         if (!it->second.owner_mod_id.empty()) owner = it->second.owner_mod_id;
+        token = it->second.token;
     }
+    core::OwnerScope scope(std::move(token));
     auto* d = active_dispatcher();
     if (!d) return;
     CompletedEvent ev;
@@ -2117,6 +2147,7 @@ uint64_t PlatformBridgeService::repackage_and_install_update(std::string owner_m
         req_id = next_platform_bridge_seq();
         auto slot = active_dispatcher()->reserve_completion();
         if (!slot) return 0;
+        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 700, core::ResourceThread::MainGl)) return 0;
         pending_updates_[req_id] = PendingUpdate{std::move(owner_mod_id),
                                                  std::move(on_progress),
                                                  std::move(on_complete), std::move(slot)};
@@ -2127,8 +2158,8 @@ uint64_t PlatformBridgeService::repackage_and_install_update(std::string owner_m
         return req_id;
     }
 
-    auto run = [this, req_id, spec_json] {
-        if (!alive_->load(std::memory_order_acquire)) return;
+    auto run = [this, req_id, spec_json, owner = core::current_owner()] {
+        if (!alive_->load(std::memory_order_acquire) || (owner && !owner->active())) return;
         auto result = build_update_(spec_json, [this, req_id](uint32_t percent, const std::string& stage) {
             post_update_progress(req_id, percent, stage);
         });
@@ -2207,6 +2238,8 @@ SafeAreaInsets PlatformBridgeService::get_safe_area_insets() const {
 
 void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
     if (mod_id.empty()) return;
+    // GL owns these callbacks. Platform UI backends own their dialogs and
+    // pickers. After detaching here, late UI completions find no request.
     // User callbacks may re-enter the service when their last capture is released.
     decltype(pending_dialogs_) dialogs;
     decltype(pending_pickers_) pickers;
@@ -2215,7 +2248,9 @@ void PlatformBridgeService::unregister_mod(std::string_view mod_id) {
     decltype(store_watches_) watches;
     auto detach = [mod_id](auto& requests, auto& retired) {
         for (auto it = requests.begin(); it != requests.end();) {
-            if (it->second.owner_mod_id == mod_id) retired.insert(requests.extract(it++));
+            if (it->second.owner_mod_id == mod_id && it->second.token == core::current_owner()) {
+                retired.insert(requests.extract(it++));
+            }
             else ++it;
         }
     };
@@ -2245,9 +2280,10 @@ bool PlatformBridgeService::is_confined_import_path(std::string_view active_mod_
                                                     std::string_view mod_files_root,
                                                     bool allow_store,
                                                     bool require_strict_subdir) const {
-    if (active_mod_id.empty() || active_mod_id == "ark.mod_manager") return true;
+    const auto& token = core::current_owner();
+    if (token && (!token->active() || token->mod_id != active_mod_id)) return false;
+    if (core::is_manager() || (!token && active_mod_id.empty())) return true;
     const auto st = status();
-    if (st.staging_root.empty() && st.store_root.empty()) return true;
     if (raw_path.empty() || raw_path.find('\0') != std::string_view::npos) return false;
     namespace fs = std::filesystem;
     std::error_code ec;

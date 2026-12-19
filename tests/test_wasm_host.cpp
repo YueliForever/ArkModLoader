@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "ark/core/crypto.hpp"
+#include "ark/core/vfs.hpp"
 #include "host/capability_graph.hpp"
 #include "host/wasm_host_imports.hpp"
 #include "registry_service/registry_service.hpp"
@@ -98,7 +99,19 @@ void test_generated_wasm_imports() {
     uint32_t result = 0;
     bool trapped = false;
 
-    ARK_CHECK(host.load_bytes("binary", import_module("dispatch_write"), 1, error));
+    using namespace ark::core;
+    ModManifest manifest;
+    manifest.id = "binary";
+    manifest.wasm_memory_limit_mib = 1;
+    const auto package = issue_owner(manifest, Backend::Package);
+    const auto wasm_child = issue_owner(manifest, Backend::Wasm, 0, package);
+    const auto lua_child = issue_owner(manifest, Backend::Lua, 0, package);
+    {
+        OwnerScope scope(wasm_child);
+        ARK_CHECK(!host.load_bytes("binary", import_module("dispatch_write"), 2, error));
+        ARK_CHECK(!host.load_bytes("binary", import_module("dispatch_write"), 1, error, ARK_CAP_VFS_OVERLAY));
+        ARK_CHECK(host.load_bytes("binary", import_module("dispatch_write"), 1, error));
+    }
     ARK_CHECK(host.exchange("binary", "run", {}, {}, result, output, trapped, error));
     ARK_EXPECT(result == 3 && output == std::string("a\0b", 3));
 
@@ -118,20 +131,85 @@ void test_generated_wasm_imports() {
     ark::runtime::LuaScriptHost lua;
     lua.services().provide(&host);
     ark::runtime::lua_bind::register_wasm(lua);
+    // A separate activation with the same name has no authority over this child.
     ARK_CHECK(lua.execute_script("binary", 0, R"(
-        local count, payload = ark.wasm.call("run")
-        assert(count == 3 and #payload == 3 and payload:byte(2) == 0)
+        local count, err = ark.wasm.call("run")
+        assert(count == nil and type(err) == "string")
     )", &error));
+    lua.remove_callbacks_for_mod("binary");
+    {
+        OwnerScope scope(lua_child);
+        host.unload("binary");
+        ARK_CHECK(lua.execute_script("binary", 0, R"(
+            local count, payload = ark.wasm.call("run")
+            assert(count == 3 and #payload == 3 and payload:byte(2) == 0)
+        )", &error));
+        ARK_CHECK(current_owner() == lua_child);
+    }
     ARK_CHECK(lua.execute_script("other", 0, R"(
         local count, err = ark.wasm.call("run")
         assert(count == nil and type(err) == "string")
     )", &error));
     host.unload("binary");
+    ARK_CHECK(!wasm_child->active() && lua_child->active());
+    ARK_CHECK(host.load_bytes("binary", import_module("dispatch_write"), 1, error));
+    {
+        OwnerScope stale(wasm_child);
+        host.unload("binary");
+    }
+    ARK_CHECK(host.exchange("binary", "run", {}, {}, result, output, trapped, error));
     ARK_CHECK(lua.execute_script("binary", 0, R"(
         local count = ark.wasm.call("run")
         assert(count == nil)
     )", &error));
 
+}
+
+void test_wasm_package_mount_and_live_grant() {
+    using namespace ark::core;
+    using namespace ark::runtime;
+    VirtualFileSystem vfs;
+    WasmImportBindings imports;
+    imports.handle = make_wasm_domain_handler({.vfs = &vfs});
+    WasmHostService host(IWasmHostPort::kDefaultFuel, std::move(imports));
+    ModManifest manifest;
+    manifest.id = "guest";
+    manifest.wasm_memory_limit_mib = 1;
+    manifest.capabilities = ARK_CAP_VFS_OVERLAY;
+    const auto package = issue_owner(manifest, Backend::Package);
+    const auto guest = issue_owner(manifest, Backend::Wasm, 0, package);
+    const auto replacement = issue_owner(manifest, Backend::Package);
+    std::string error;
+    {
+        OwnerScope scope(guest);
+        ARK_CHECK(!host.load_bytes(manifest.id, import_module("vfs_exists"), 1, error, ARK_CAP_NONE));
+        auto bytes = import_module("vfs_exists");
+        bytes[bytes.size() - 2] = 'b'; // guest path "abb"
+        ARK_CHECK(host.load_bytes(manifest.id, std::move(bytes), 1, error, manifest.capabilities));
+    }
+    auto expect = [&](int32_t expected) {
+        uint32_t result = 0;
+        bool trapped = false;
+        ARK_CHECK(host.call_i32(manifest.id, "run", {}, result, trapped, error));
+        ARK_CHECK(!trapped && static_cast<int32_t>(result) == expected);
+    };
+    ARK_CHECK(vfs.mount_file(manifest.id, 0, "guest/abb", "host"));
+    expect(0);
+    {
+        OwnerScope scope(package);
+        ARK_CHECK(vfs.mount_file(manifest.id, 1, "guest/abb", "own"));
+    }
+    expect(1);
+    {
+        OwnerScope scope(replacement);
+        ARK_CHECK(vfs.mount_file(manifest.id, 2, "guest/abb", "other"));
+    }
+    expect(0);
+    replacement->revoke();
+    expect(1);
+    guest->capabilities.store(0);
+    expect(-1);
+    package->revoke();
 }
 
 void test_wasm_capability_publication() {
@@ -303,6 +381,7 @@ void test_wasm_dev_transaction() {
 
 ARK_REGISTER_TEST(wasm_host, test_wasm_fuel_and_traps);
 ARK_REGISTER_TEST(wasm_host, test_generated_wasm_imports);
+ARK_REGISTER_TEST(wasm_host, test_wasm_package_mount_and_live_grant);
 ARK_REGISTER_TEST(wasm_host, test_wasm_capability_publication);
 ARK_REGISTER_TEST(wasm_host, test_wasm_memory_budget_and_manifest);
 ARK_REGISTER_TEST(wasm_host, test_wasm_dev_transaction);

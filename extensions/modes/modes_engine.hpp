@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "ark_sdk.hpp"
+#include "ark_extension_call.hpp"
 #include "ark_chart_pipeline_api.h"
 #include "ark_gameplay_api.h"
 #include "ark_input_pipeline_api.h"
@@ -264,6 +265,7 @@ public:
     [[nodiscard]] static std::string_view gauge_mode_name(ArkCourseGaugeMode mode) noexcept;
     [[nodiscard]] static std::optional<ArkCourseGaugeMode> parse_gauge_mode(std::string_view s) noexcept;
 
+    [[nodiscard]] const ark::sdk::detail::ExtensionCall& resource_call() const { return resource_call_; }
     [[nodiscard]] const ArkHostAPI* host() const noexcept { return sdk_.host(); }
     [[nodiscard]] const ArkHostLuaBridgeAPI* lua_bridge() const noexcept { return sdk_.lua(); }
     [[nodiscard]] const ArkModContext* ctx() const noexcept { return sdk_.ctx(); }
@@ -327,6 +329,7 @@ private:
                                            ArkChartTimeRange* out_ranges, size_t max_ranges, void* ud);
 
     ark::sdk::HostClient sdk_;
+    ark::sdk::detail::ExtensionCall resource_call_;
     ark::sdk::ScopedModApiExport api_export_;
     ark::sdk::SubscriptionBag subs_;
     const ArkChartPipelineAPI* chart_pipeline_ = nullptr;

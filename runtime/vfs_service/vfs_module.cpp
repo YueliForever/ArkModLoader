@@ -35,9 +35,6 @@ public:
             subs_.subscribe<SceneEnterEvent>(*ctx.events, [this](const SceneEnterEvent& ev) {
                 if (deps().vfs_facet) deps().vfs_facet->vfs().set_active_scene(ev.scene.name);
             });
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (deps().vfs_facet) deps().vfs_facet->vfs().unmount_mod(ev.mod_id);
-            }, ctx.mod_unload_priority());
         }
         return true;
     }

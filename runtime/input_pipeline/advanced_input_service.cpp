@@ -200,36 +200,44 @@ void AdvancedInputService::init_exported_api_table() {
         return AdvancedInputService::is_input_bypassed(gm);
     };
     const auto input_pipeline_register_touch_move_hook = [](const char* mod, ArkActiveTouchMoveFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return (svc && mod) ? svc->register_native_touch_move_hook(mod, fn, ud) : 0;
     };
     const auto input_pipeline_register_continuous_hook = [](const char* mod, ArkContinuousTickFn fn, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return (svc && mod) ? svc->register_native_continuous_hook(mod, fn, ud) : 0;
     };
     const auto input_pipeline_register_gesture_rule = [](const char* mod, const ArkGestureRuleSpec* spec,
                                              ArkGestureTriggeredFn cb, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return (svc && mod && spec) ? svc->register_native_gesture_rule(mod, *spec, cb, ud) : 0;
     };
     const auto input_pipeline_register_dynamic_area = [](const char* mod, void* note,
                                              ArkDynamicAreaEvalFn eval, void* ud) -> uint64_t {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return (svc && mod) ? svc->register_native_dynamic_area(mod, note, eval, ud) : 0;
     };
     const auto input_pipeline_set_arctap_horizontal_span = [](const char* mod, void* note, float cx, float hw) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->set_arctap_horizontal_span(mod, note, cx, hw);
     };
     const auto input_pipeline_set_autoplay = [](const char* mod, bool enabled, int32_t delta) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->set_autoplay(mod, enabled, delta);
     };
     const auto input_pipeline_set_timing_window_override = [](const char* mod, const ArkTimingWindowOverride* win) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && win && svc->set_timing_window_override(mod, *win);
     };
     const auto input_pipeline_clear_timing_window_override = [](const char* mod) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->clear_timing_window_override(mod);
     };
@@ -242,15 +250,18 @@ void AdvancedInputService::init_exported_api_table() {
         return svc && svc->settle_note_miss(gm, note);
     };
     const auto input_pipeline_unregister_callback = [](const char* mod, uint64_t h) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->unregister_callback(mod, h);
     };
     const auto input_pipeline_unregister_mod = [](const char* mod) {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         if (auto* svc = input_hook_state().instance.load(std::memory_order_acquire); svc && mod) {
             svc->unregister_mod(mod);
         }
     };
     const auto input_pipeline_set_game_input_blocked = [](const char* mod, bool blocked, bool allow_ui_overlays) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         if (!svc || !mod || !mod[0]) return false;
         GameInputBlockOptions opts{};
@@ -259,25 +270,30 @@ void AdvancedInputService::init_exported_api_table() {
     };
     const auto input_pipeline_start_replay_playback = [](const char* mod, const ArkReplayJudgeEvent* events,
                                                          size_t count, int32_t start_ms) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->start_replay_playback(mod, events, count, start_ms);
     };
     const auto input_pipeline_seek_replay_playback = [](const char* mod, int32_t target_ms) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->seek_replay_playback(mod, target_ms);
     };
     const auto input_pipeline_stop_replay_playback = [](const char* mod) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->stop_replay_playback(mod);
     };
 
     const auto input_pipeline_restore_replay_playback = [](const char* mod, int32_t target,
                                                            const ArkReplaySeekState* state) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(mod ? mod : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && mod && svc->restore_replay_playback(mod, target, state);
     };
     const auto input_pipeline_set_playfield_participants = [](const char* owner, const char* const* participants,
                                                              size_t count) -> bool {
+        core::OwnerScope executor(core::native_resource_owner(owner ? owner : ""));
         auto* svc = input_hook_state().instance.load(std::memory_order_acquire);
         return svc && owner && svc->set_playfield_participants(owner, participants, count);
     };
@@ -453,6 +469,7 @@ uint64_t AdvancedInputService::register_native_touch_move_hook(std::string_view 
                                                                void* user_data) {
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     touch_move_hooks_.push_back({h, std::string(mod_id), fn, user_data, {}});
     return h;
@@ -463,6 +480,7 @@ uint64_t AdvancedInputService::register_native_continuous_hook(std::string_view 
                                                                void* user_data) {
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     continuous_hooks_.push_back({h, std::string(mod_id), fn, user_data, {}});
     return h;
@@ -474,6 +492,7 @@ uint64_t AdvancedInputService::register_native_gesture_rule(std::string_view mod
                                                             void* user_data) {
     if (mod_id.empty()) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     gesture_rules_.push_back({h, std::string(mod_id), spec, {}, on_trigger, user_data, {}, {}});
     return h;
@@ -485,6 +504,7 @@ uint64_t AdvancedInputService::register_native_dynamic_area(std::string_view mod
                                                             void* user_data) {
     if (mod_id.empty() || !logic_note || !evaluator) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
     const uint64_t h = next_handle_++;
@@ -497,6 +517,7 @@ uint64_t AdvancedInputService::register_lua_touch_move_hook(std::string_view mod
                                                             LuaTouchMoveFn fn) {
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     touch_move_hooks_.push_back({h, std::string(mod_id), nullptr, nullptr, std::move(fn)});
     return h;
@@ -506,6 +527,7 @@ uint64_t AdvancedInputService::register_lua_continuous_hook(std::string_view mod
                                                             LuaContinuousFn fn) {
     if (mod_id.empty() || !fn) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     continuous_hooks_.push_back({h, std::string(mod_id), nullptr, nullptr, std::move(fn)});
     return h;
@@ -517,6 +539,7 @@ uint64_t AdvancedInputService::register_lua_gesture_rule(std::string_view mod_id
                                                          std::function<void*()> resolve_note) {
     if (mod_id.empty()) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     const uint64_t h = next_handle_++;
     gesture_rules_.push_back({h, std::string(mod_id), spec, {}, nullptr, nullptr,
                               std::move(on_trigger), std::move(resolve_note)});
@@ -529,6 +552,7 @@ uint64_t AdvancedInputService::register_lua_dynamic_area(std::string_view mod_id
                                                          std::function<void*()> resolve_note) {
     if (mod_id.empty() || (!logic_note && !resolve_note) || !evaluator) return 0;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return 0;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return 0;
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_dynamic_area");
     const uint64_t h = next_handle_++;
@@ -542,6 +566,7 @@ bool AdvancedInputService::set_arctap_horizontal_span(std::string_view mod_id,
                                                       void* logic_arctap,
                                                       float center_x,
                                                       float half_width_px) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty() || !logic_arctap || !std::isfinite(center_x) ||
         !std::isfinite(half_width_px) || half_width_px < 0.0f) {
         return false;
@@ -553,7 +578,10 @@ bool AdvancedInputService::set_arctap_horizontal_span(std::string_view mod_id,
     }
     if (hr_cb) hr_cb(mod_id, "修改 ArcTap 判定宽度 (EDIT)");
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
+    if (const auto it = arctap_spans_.find(logic_arctap);
+        it != arctap_spans_.end() && !core::same_owner(it->second.owner)) return false;
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_arctap_span");
     arctap_spans_[logic_arctap] = ArcTapSpanEntry{std::string(mod_id), center_x, half_width_px};
     has_arctap_spans_.store(true, std::memory_order_release);
@@ -626,6 +654,7 @@ std::optional<std::pair<float, float>> AdvancedInputService::arctap_span_for(
 }
 
 bool AdvancedInputService::set_autoplay(std::string_view mod_id, bool enabled, int32_t target_delta_ms) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty()) return false;
     if (enabled) {
         HighRiskEditCallback hr_cb;
@@ -636,12 +665,13 @@ bool AdvancedInputService::set_autoplay(std::string_view mod_id, bool enabled, i
         if (hr_cb) hr_cb(mod_id, "启用自动游玩/判定注入 (EDIT)");
     }
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (enabled) {
         if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
-        autoplay_mods_[std::string(mod_id)] = std::clamp(target_delta_ms, -100, 100);
+        autoplay_mods_[core::resource_key(mod_id)] = std::clamp(target_delta_ms, -100, 100);
         if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_autoplay");
     } else {
-        autoplay_mods_.erase(std::string(mod_id));
+        autoplay_mods_.erase(core::resource_key(mod_id));
     }
     return true;
 }
@@ -665,9 +695,10 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
                                                  int32_t start_ms) {
     if (mod_id.empty() || (count > 0 && !events) || count > 200000u) return false;
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || replay_playback_active_) return false;
     if (isolator_) {
-        isolator_->set_playfield_participants({std::string(mod_id)});
+        isolator_->set_playfield_participants({{std::string(mod_id), core::current_owner()}});
         isolator_->latch_chart_not_saved("input_pipeline_controller");
     }
 
@@ -698,7 +729,7 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
     replay_playback_active_ = true;
     if (isolator_) isolator_->set_playfield_controlled(true);
     replay_session_latched_ = true;
-    replay_owner_mod_ = std::string(mod_id);
+    replay_owner_mod_ = core::resource_key(mod_id);
     replay_start_ms_ = start_ms;
     resync_replay_cursors_locked(start_ms);
     refresh_gameplay_input_suppression_locked();
@@ -706,9 +737,10 @@ bool AdvancedInputService::start_replay_playback(std::string_view mod_id,
 }
 
 bool AdvancedInputService::seek_replay_playback(std::string_view mod_id, int32_t target_ms) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
-    if (!replay_playback_active_ || replay_owner_mod_ != mod_id) return false;
+    if (!replay_playback_active_ || replay_owner_mod_ != core::resource_key(mod_id)) return false;
     replay_start_ms_ = target_ms;
     resync_replay_cursors_locked(target_ms);
     return true;
@@ -716,11 +748,12 @@ bool AdvancedInputService::seek_replay_playback(std::string_view mod_id, int32_t
 
 bool AdvancedInputService::restore_replay_playback(std::string_view mod_id, int32_t target_ms,
                                                    const ArkReplaySeekState* state) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     std::vector<ArkReplayJudgeEvent> boundary;
     {
         std::lock_guard lock(mutex_);
         if (sandbox_mode_ != ARK_SANDBOX_OFFLINE || !replay_playback_active_ ||
-            replay_owner_mod_ != mod_id || target_ms < 0) return false;
+            replay_owner_mod_ != core::resource_key(mod_id) || target_ms < 0) return false;
         for (const auto& ev : replay_point_events_) {
             if ((ev.time_ms <= target_ms) != (ev.note_time_ms <= target_ms)) boundary.push_back(ev);
         }
@@ -734,24 +767,39 @@ bool AdvancedInputService::restore_replay_playback(std::string_view mod_id, int3
 
 bool AdvancedInputService::set_playfield_participants(std::string_view owner,
                                                       const char* const* participants, size_t count) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != owner)) return false;
     if (!isolator_ || count > 32 || (count && !participants)) return false;
     std::lock_guard lock(mutex_);
-    if (!replay_playback_active_ || replay_owner_mod_ != owner) return false;
-    std::vector<std::string> allowed{std::string(owner)};
+    if (!replay_playback_active_ || replay_owner_mod_ != core::resource_key(owner)) return false;
+    std::vector<ISandboxIsolationPort::PlayfieldParticipant> allowed{{std::string(owner), core::current_owner()}};
     for (size_t i = 0; i < count; ++i) {
         if (!participants[i] || !participants[i][0]) return false;
-        allowed.emplace_back(participants[i]);
+        if (owner == participants[i]) continue;
+        // The controller selects a provider by name. Freeze the actual provider
+        // now so a replacement cannot join an already running replay.
+        auto provider = mod_bus_ ? mod_bus_->active_native_provider(participants[i]) : nullptr;
+        if (!provider && core::current_owner()) return false;
+        allowed.push_back({participants[i], std::move(provider)});
     }
     isolator_->set_playfield_participants(std::move(allowed));
     return true;
 }
 
 bool AdvancedInputService::stop_replay_playback(std::string_view mod_id) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
-    if (!replay_playback_active_ || replay_owner_mod_ != mod_id) return false;
+    if (!replay_playback_active_ || replay_owner_mod_ != core::resource_key(mod_id)) return false;
+    stop_replay_locked();
+    return true;
+}
+
+void AdvancedInputService::stop_replay_locked() {
     replay_playback_active_ = false;
-    if (isolator_) isolator_->set_playfield_controlled(false);
+    if (isolator_) {
+        isolator_->set_playfield_controlled(false);
+        isolator_->set_playfield_participants({});
+    }
     replay_session_latched_ = false;
     have_replay_clock_ = false;
     last_replay_clock_ms_ = 0;
@@ -761,11 +809,11 @@ bool AdvancedInputService::stop_replay_playback(std::string_view mod_id) {
     replay_point_consumed_.clear();
     replay_long_events_.clear();
     refresh_gameplay_input_suppression_locked();
-    return true;
 }
 
 bool AdvancedInputService::set_timing_window_override(std::string_view mod_id,
                                                       const ArkTimingWindowOverride& win) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty() || win.max_pure_ms < 0 || win.pure_ms < win.max_pure_ms ||
         win.far_ms < win.pure_ms || win.lost_ms < win.far_ms) {
         return false;
@@ -777,28 +825,31 @@ bool AdvancedInputService::set_timing_window_override(std::string_view mod_id,
     }
     if (hr_cb) hr_cb(mod_id, "修改音符判定窗口 (EDIT)");
     std::lock_guard lock(mutex_);
+    if (!ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 610)) return false;
     if (sandbox_mode_ != ARK_SANDBOX_OFFLINE) return false;
-    timing_overrides_[std::string(mod_id)] = win;
+    timing_overrides_[core::resource_key(mod_id)] = {std::string(mod_id), core::current_owner(), win};
     if (isolator_) isolator_->latch_chart_not_saved("input_pipeline_timing_windows");
     return true;
 }
 
 bool AdvancedInputService::clear_timing_window_override(std::string_view mod_id) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (mod_id.empty()) return false;
     std::lock_guard lock(mutex_);
-    return timing_overrides_.erase(std::string(mod_id)) > 0;
+    return timing_overrides_.erase(core::resource_key(mod_id)) > 0;
 }
 
 std::optional<ArkTimingWindowOverride> AdvancedInputService::active_timing_window_override() const {
     std::lock_guard lock(mutex_);
-    if (replay_playback_active_) {
-        for (const auto& [owner, timing] : timing_overrides_) {
-            if (isolator_ && isolator_->allows_playfield_mutation(owner)) return timing;
+    for (const auto& [_, timing] : timing_overrides_) {
+        if (timing.owner && !timing.owner->active()) continue;
+        if (replay_playback_active_) {
+            core::OwnerScope scope(timing.owner);
+            if (!isolator_ || !isolator_->allows_playfield_mutation(timing.mod_id)) continue;
         }
-        return std::nullopt;
+        return timing.window;
     }
-    if (timing_overrides_.empty()) return std::nullopt;
-    return timing_overrides_.begin()->second;
+    return std::nullopt;
 }
 
 bool AdvancedInputService::resolve_now_ms(void* game_model, int32_t& out_ms) const noexcept {
@@ -928,12 +979,13 @@ void AdvancedInputService::reset_session_state() {
 }
 
 bool AdvancedInputService::unregister_callback(std::string_view mod_id, uint64_t handle) {
+    if (const auto& token = core::current_owner(); token && (!token->active() || token->mod_id != mod_id)) return false;
     if (handle == 0) return false;
     std::lock_guard lock(mutex_);
     auto erase_from = [&](auto& vec) -> bool {
         const size_t before = vec.size();
         std::erase_if(vec, [&](const auto& e) {
-            return e.handle == handle && (mod_id.empty() || e.owner_mod_id == mod_id);
+            return e.handle == handle && core::same_owner(e.owner) && (mod_id.empty() || e.owner_mod_id == mod_id);
         });
         return vec.size() != before;
     };
@@ -944,12 +996,12 @@ bool AdvancedInputService::unregister_callback(std::string_view mod_id, uint64_t
 }
 
 size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
-    if (mod_id.empty()) return 0;
+    if (mod_id.empty() || (core::current_owner() && core::current_owner()->mod_id != mod_id)) return 0;
     std::lock_guard lock(mutex_);
     size_t removed = 0;
     auto erase_mod = [&](auto& vec) {
         const size_t before = vec.size();
-        std::erase_if(vec, [&](const auto& e) { return e.owner_mod_id == mod_id; });
+        std::erase_if(vec, [&](const auto& e) { return e.owner_mod_id == mod_id && e.owner == core::current_owner(); });
         removed += (before - vec.size());
     };
     erase_mod(touch_move_hooks_);
@@ -957,24 +1009,14 @@ size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
     erase_mod(gesture_rules_);
     erase_mod(dynamic_areas_);
     has_dynamic_areas_.store(!dynamic_areas_.empty(), std::memory_order_release);
-    removed += autoplay_mods_.erase(std::string(mod_id));
-    removed += timing_overrides_.erase(std::string(mod_id));
-    if (replay_playback_active_ && replay_owner_mod_ == mod_id) {
-        replay_playback_active_ = false;
-        if (isolator_) isolator_->set_playfield_controlled(false);
-        replay_session_latched_ = false;
-        have_replay_clock_ = false;
-        last_replay_clock_ms_ = 0;
-        replay_start_ms_ = 0;
-        replay_owner_mod_.clear();
-        replay_point_events_.clear();
-        replay_point_consumed_.clear();
-        replay_long_events_.clear();
-        refresh_gameplay_input_suppression_locked();
+    removed += autoplay_mods_.erase(core::resource_key(mod_id));
+    removed += timing_overrides_.erase(core::resource_key(mod_id));
+    if (replay_playback_active_ && replay_owner_mod_ == core::resource_key(mod_id)) {
+        stop_replay_locked();
         ++removed;
     }
     for (auto it = arctap_spans_.begin(); it != arctap_spans_.end();) {
-        if (it->second.owner_mod_id == mod_id) {
+        if (it->second.owner_mod_id == mod_id && it->second.owner == core::current_owner()) {
             it = arctap_spans_.erase(it);
             ++removed;
         } else {
@@ -982,9 +1024,6 @@ size_t AdvancedInputService::unregister_mod(std::string_view mod_id) {
         }
     }
     has_arctap_spans_.store(!arctap_spans_.empty(), std::memory_order_release);
-    if (touch_router_) {
-        (void)touch_router_->set_game_input_blocked(mod_id, false);
-    }
     return removed;
 }
 
@@ -1103,6 +1142,7 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
         ArkGestureTriggeredFn native_cb = nullptr;
         void* user_data = nullptr;
         LuaGestureTriggerFn lua_cb;
+        core::OwnerToken owner;
     };
     std::vector<FiredGesture> fired;
 
@@ -1119,6 +1159,8 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
         have_clock_ = true;
 
         for (auto& g : gesture_rules_) {
+            if (g.owner && !g.owner->active()) continue;
+            core::OwnerScope scope(g.owner);
             void* target = g.resolve_note ? g.resolve_note() : g.spec.logic_note;
             if ((g.resolve_note || target) && !is_note_live_and_unjudged(target, bindings_.get())) {
                 g.state.reset();
@@ -1161,7 +1203,7 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
                 if (dir_ok) {
                     fired.push_back({target, f.touch_id, static_cast<int32_t>(delta),
                                      g.spec.auto_settle != 0, g.spec.judge_type,
-                                     g.native_cb, g.user_data, g.lua_cb});
+                                     g.native_cb, g.user_data, g.lua_cb, g.owner});
                     g.state.reset();
                     break;
                 }
@@ -1170,6 +1212,8 @@ void AdvancedInputService::evaluate_gestures(void* game_model, int32_t now_ms,
     }
 
     for (const auto& f : fired) {
+        if (f.owner && !f.owner->active()) continue;
+        core::OwnerScope scope(f.owner);
         if (f.auto_settle && f.logic_note) {
             const int32_t el = (f.delta_ms < 0) ? 1 : (f.delta_ms > 0 ? 2 : 0);
             (void)settle_note_judge(game_model, f.logic_note, f.judge_type, el, now_ms);
@@ -1187,6 +1231,8 @@ bool AdvancedInputService::has_dynamic_area(const void* logic_note) const {
         snap = dynamic_areas_;
     }
     for (const auto& area : snap) {
+        if (area.owner && !area.owner->active()) continue;
+        core::OwnerScope scope(area.owner);
         void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (resolved == logic_note) return true;
     }
@@ -1205,6 +1251,8 @@ bool AdvancedInputService::evaluate_dynamic_area_for_note(const void* logic_note
     }
     bool found_active = false;
     for (const auto& area : snap) {
+        if (area.owner && !area.owner->active()) continue;
+        core::OwnerScope scope(area.owner);
         void* resolved = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (resolved != logic_note) continue;
         ArkDynamicAreaBounds b{};
@@ -1239,6 +1287,8 @@ void AdvancedInputService::evaluate_dynamic_areas(void* game_model, int32_t now_
     const auto& b = bindings_.get();
     std::unordered_map<void*, bool> note_held;
     for (const auto& area : snap) {
+        if (area.owner && !area.owner->active()) continue;
+        core::OwnerScope scope(area.owner);
         void* note = area.resolve_note ? area.resolve_note() : area.logic_note;
         if (!note) continue;
         ArkDynamicAreaBounds bounds{};
@@ -1739,6 +1789,8 @@ void AdvancedInputService::on_touch_move_active(void* game_model) {
 
     evaluate_gestures(game_model, now_ms, fingers);
     for (const auto& h : hooks_snap) {
+        if (h.owner && !h.owner->active()) continue;
+        core::OwnerScope scope(h.owner);
         if (h.native_fn) {
             h.native_fn(game_model, now_ms,
                         fingers.empty() ? nullptr : fingers.data(),
@@ -1795,6 +1847,8 @@ void AdvancedInputService::on_continuous_update(void* game_model) {
         tick_autoplay(game_model, now_ms);
     }
     for (const auto& h : hooks_snap) {
+        if (h.owner && !h.owner->active()) continue;
+        core::OwnerScope scope(h.owner);
         if (h.native_fn) h.native_fn(game_model, now_ms, h.user_data);
         else if (h.lua_fn) h.lua_fn(now_ms);
     }

@@ -218,6 +218,35 @@ void test_node_ids_and_hit_test_inspector() {
     ARK_CHECK(ui_tree.get_node_id(h_play) == "ark:main-menu/play-button");
     ARK_CHECK(ui_tree.list_node_ids(root).size() >= 6);
 
+    // A mod alias on a borrowed node lives only as long as that activation.
+    MockNode* borrowed = ops_raw->alloc_node("temporary");
+    ops_raw->add_child(scene, borrowed, 1);
+    const auto alias_node = bridge.wrap_borrowed_node(borrowed, scene);
+    ark::core::ModManifest manifest;
+    manifest.id = "alias.owner";
+    auto first = ark::core::issue_owner(manifest, ark::core::Backend::Lua);
+    auto second = ark::core::issue_owner(manifest, ark::core::Backend::Lua);
+    {
+        ark::core::OwnerScope scope(first);
+        ARK_CHECK(!ui_tree.set_node_id(h_play, "replacement"));
+        ARK_CHECK(ui_tree.set_node_id(alias_node, "alias:first"));
+    }
+    {
+        ark::core::OwnerScope scope(second);
+        ARK_CHECK(!ui_tree.set_node_id(alias_node, "alias:second"));
+        ARK_CHECK(!ui_tree.set_node_id_raw(ops_raw->alloc_node("other"), scene, "alias:first"));
+    }
+    ARK_CHECK(ui_tree.get_by_id("alias:first", root) == alias_node);
+    first->revoke();
+    ARK_CHECK(bridge.is_valid(alias_node) && ui_tree.get_node_id(alias_node).empty());
+    ARK_CHECK(!ui_tree.get_by_id("alias:first", root));
+    ARK_CHECK(ui_tree.get_by_id("ark:main-menu/play-button", root) == h_play);
+    {
+        ark::core::OwnerScope scope(second);
+        ARK_CHECK(ui_tree.set_node_id(alias_node, "alias:second"));
+    }
+    second->revoke();
+
     // Hit-test z-order precedence + ignoring `ark:inspector/*` HUD nodes!
     ArkNodeHandle lower = bridge.create_sprite("mod.a", root, "img/white.png", 20);
     bridge.set_content_size(lower, 120.0f, 60.0f);
@@ -430,6 +459,26 @@ void test_axis_anchor_layout_safe_area_and_zero_overlap() {
         assert(ark.ui.update_layout(bar_h) == true)
     )LUA", &err));
 
+    const auto borrowed = bridge.wrap_borrowed_node(ops_raw->alloc_node("borrowed"), scene);
+    {
+        std::lock_guard lock(lua.vm_mutex());
+        LuaScriptHost::ScopedVm selected(lua, "demo.layout_lua");
+        ARK_CHECK(selected.state());
+        ARK_CHECK(!bridge.remove_node(bar) && !bridge.publish_layout_anchor(bar));
+        ARK_CHECK(!layout.clear_layout(bar) && !layout.set_axis_layout(bar, {}, false));
+        ARK_CHECK(layout.set_axis_layout(borrowed, {}, false));
+        ARK_CHECK(bridge.create_draw_node("demo.layout_lua", bar, 0));
+    }
+    ARK_CHECK(layout.has_layout(borrowed));
+    {
+        core::ModManifest replacement;
+        replacement.id = "demo.layout_lua";
+        core::OwnerScope scope(core::issue_owner(replacement, core::Backend::Lua));
+        ARK_CHECK(!layout.clear_layout(borrowed) && !layout.set_anchor_layout(borrowed, {}, false));
+        ARK_CHECK(!layout.update_layout(borrowed));
+    }
+    lua.remove_callbacks_for_mod("demo.layout_lua");
+    ARK_CHECK(!layout.has_layout(borrowed) && layout.has_layout(bar));
     bridge.cleanup_scene(scene, false);
     std::error_code ec;
     fs::remove_all(tmp, ec);

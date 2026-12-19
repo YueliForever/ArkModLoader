@@ -296,15 +296,21 @@ float GameplayTimingService::adjust_chart_scroll_speed(float speed) const {
     return adjusted;
 }
 
-void GameplayTimingService::claim_control(std::string_view mod_id) {
-    std::lock_guard lock(mutex_);
-    owner_ = mod_id;
+bool GameplayTimingService::reserve_control(std::string_view offline_reason) {
+    // Refuse conflicting or revoked controllers before modifying the isolation latch.
+    if (const auto& owner = core::current_owner()) {
+        std::lock_guard lock(mutex_);
+        if ((controller_ && controller_ != owner) || !owner->permits(ARK_CAP_TIMELINE_CONTROL)) return false;
+        if (!offline_reason.empty() && sandbox_mode_.load(std::memory_order_acquire) != ARK_SANDBOX_OFFLINE) return false;
+        if (!ownership_.track(owner->mod_id, [this](std::string_view id) { unregister_mod(id); }, 550)) return false;
+        controller_ = owner;
+    }
+    return offline_reason.empty() || require_offline_and_latch(offline_reason);
 }
 
 void GameplayTimingService::unregister_mod(std::string_view mod_id) {
-    if (mod_id.empty()) return;
     std::lock_guard lock(mutex_);
-    if (owner_ != mod_id) return;
+    if (!controller_ || controller_ != core::current_owner() || controller_->mod_id != mod_id) return;
     reset_controls();
 }
 
@@ -333,7 +339,7 @@ void GameplayTimingService::reset_controls() {
     note_hide_after_ms_.store(INT32_MAX, std::memory_order_release);
     set_previewing_notes(false);
     relaunching_scene_.store(nullptr, std::memory_order_release);
-    owner_.clear();
+    controller_.reset();
 }
 
 bool GameplayTimingService::require_offline_and_latch(std::string_view reason) {
@@ -523,7 +529,7 @@ int32_t GameplayTimingService::compute_smooth_sync_correction(int32_t drift_ms,
 
 bool GameplayTimingService::set_timing_policy(TimingPolicy policy) {
     if (!policy.valid() || (isolator_ && isolator_->is_playfield_controlled())) return false;
-    if (!require_offline_and_latch("timeline_policy")) return false;
+    if (!reserve_control("timeline_policy")) return false;
     sync_.reset(policy);
     return true;
 }
@@ -718,10 +724,8 @@ void GameplayTimingService::apply_note_visibility_cutoff(void* render_note,
 bool GameplayTimingService::set_clock_rate(float rate) {
     if (!std::isfinite(rate)) return false;
     const float clamped = std::clamp(rate, kMinClockRate, kMaxClockRate);
-    if (clamped != 1.0f) {
-        if (isolator_ && isolator_->is_playfield_controlled()) return false;
-        if (!require_offline_and_latch("timeline_rate")) return false;
-    }
+    if (clamped != 1.0f && isolator_ && isolator_->is_playfield_controlled()) return false;
+    if (!reserve_control(clamped != 1.0f ? "timeline_rate" : "")) return false;
     if (clock_rate_.exchange(clamped, std::memory_order_acq_rel) != clamped) reset_clock_history(false);
     if (audio_) {
         audio_->set_desired_song_rate(clamped);
@@ -736,27 +740,21 @@ bool GameplayTimingService::set_clock_rate(float rate) {
 
 bool GameplayTimingService::set_preserve_scroll_speed(bool enabled) {
     if (enabled && isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (enabled && !require_offline_and_latch("timeline_scroll_speed_hold")) {
-        return false;
-    }
+    if (!reserve_control(enabled ? "timeline_scroll_speed_hold" : "")) return false;
     preserve_scroll_speed_.store(enabled, std::memory_order_release);
     return true;
 }
 
 bool GameplayTimingService::set_note_hide_before_ms(int32_t cutoff_ms) {
     if (cutoff_ms != INT32_MIN && isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (cutoff_ms != INT32_MIN) {
-        if (!require_offline_and_latch("timeline_note_visibility")) return false;
-    }
+    if (!reserve_control(cutoff_ms != INT32_MIN ? "timeline_note_visibility" : "")) return false;
     note_hide_before_ms_.store(cutoff_ms, std::memory_order_release);
     return true;
 }
 
 bool GameplayTimingService::set_note_hide_after_ms(int32_t cutoff_ms) {
     if (cutoff_ms != INT32_MAX && isolator_ && isolator_->is_playfield_controlled()) return false;
-    if (cutoff_ms != INT32_MAX) {
-        if (!require_offline_and_latch("timeline_note_visibility_end")) return false;
-    }
+    if (!reserve_control(cutoff_ms != INT32_MAX ? "timeline_note_visibility_end" : "")) return false;
     note_hide_after_ms_.store(cutoff_ms, std::memory_order_release);
     return true;
 }

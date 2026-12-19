@@ -53,9 +53,8 @@ bool check_platform_ui_cap(lua_State* L, LuaScriptHost* host, const std::string&
 }
 
 bool can_control_handle(const IWebViewPort& svc, const std::string& caller, uint64_t handle) {
-    const std::string owner = svc.owner_of(handle);
-    if (owner.empty()) return false;
-    return owner == caller || WebViewService::is_privileged_owner(caller);
+    const auto& token = core::current_owner();
+    return token && token->mod_id == caller && svc.is_open(handle);
 }
 
 WebViewMode parse_mode(std::string_view mode_str, WebViewMode fallback) {
@@ -72,6 +71,7 @@ struct LuaReplyClosureState {
     uint64_t handle = 0;
     uint64_t req_id = 0;
     std::shared_ptr<std::atomic<bool>> replied;
+    core::OwnerToken owner = core::current_owner();
 };
 
 int lua_webview_reply_closure_gc(lua_State* L) {
@@ -82,7 +82,7 @@ int lua_webview_reply_closure_gc(lua_State* L) {
 
 int lua_webview_reply_closure_call(lua_State* L) {
     auto* st = static_cast<LuaReplyClosureState*>(lua_touserdata(L, lua_upvalueindex(1)));
-    if (!st || !st->host || !st->replied) {
+    if (!st || !st->host || !st->replied || !core::same_owner(st->owner)) {
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -161,7 +161,7 @@ int open_webview_common(lua_State* L, bool force_scene_mode) {
     if (auto* storage = webview_ports(host).mod_storage) {
         spec.mod_files_root = storage->mod_files_root(spec.owner_mod_id);
     }
-    if (spec.owner_mod_id == "ark.mod_manager") {
+    if (core::is_manager()) {
         if (auto reader = host->embedded_manager_reader()) {
             spec.virtual_file_reader = [reader](std::string_view rel_path, std::string& out_bytes) {
                 std::string prefixed = "ark.mod_manager/";
@@ -422,7 +422,7 @@ int lua_webview_open_settings(lua_State* L) {
         // The WebSettings view is owned by the runtime (`__ark.settings_web`), not the caller,
         // so allowing platform_ui mods (like Chart Studio) to open another mod's registered config
         // UI matches `ark.settings.open_config` without exposing any settings data to the caller.
-        if (target_mod != mod_id && !WebViewService::is_privileged_owner(mod_id) &&
+        if (target_mod != mod_id && !core::is_manager() &&
             !settings->has_mod_config(target_mod)) {
             lua_pushnil(L);
             lua_pushliteral(L, "Mod has no registered settings");

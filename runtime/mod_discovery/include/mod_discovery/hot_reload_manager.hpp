@@ -72,8 +72,7 @@ struct ServerEnvironmentInfo {
  * Lean orchestration config for HotReloadManager.
  *
  * Replaces the former 38-field `HotReloadBindings` god-struct:
- *  - Per-mod resource cleanup across all runtime subsystems is dispatched automatically in
- *    strict reverse topological order via `ModuleRegistry::notify_mod_unload(mod_id)`.
+ *  - The activation owns resource revokers. Unload events are notifications only.
  *  - Script execution / teardown depends only on the abstract `IScriptEngine` interface,
  *    eliminating the former `HotReloadManager <-> LuaScriptHost` bidirectional cycle.
  */
@@ -229,6 +228,9 @@ public:
 
     explicit HotReloadManager(HotReloadConfig config);
     ~HotReloadManager();
+    void release_activations();
+    // Lifecycle thread only, for checking the origin of deferred host operations.
+    [[nodiscard]] core::OwnerToken activation_owner(std::string_view id, core::Backend backend) const;
 
     // Run before creating live directories or reading profiles, settings and toggles.
     [[nodiscard]] static bool recover_interrupted_restore(const HotReloadConfig& paths, std::string& error);
@@ -351,7 +353,16 @@ private:
     [[nodiscard]] core::Result<std::monostate> enable_installed_mods(const std::vector<std::string>& ids);
     bool install_mod_batch(const std::vector<InstallSource>& sources,
                            std::string_view group, std::string& error);
-    void teardown_mod_resources(std::string_view mod_id);
+    struct Activation {
+        core::OwnerToken package;
+        core::OwnerToken native;
+        core::OwnerToken lua;
+        core::OwnerToken wasm;
+    };
+    Activation& begin_activation(const core::ModManifest& mod, core::Authority role = core::Authority::User);
+    void teardown_mod_resources(std::string_view mod_id, bool keep_native = false, bool notify = true);
+    void retire_user_tree(const std::string& id, std::string_view reason);
+    std::unordered_map<std::string, Activation> activations_;
     void record_provider(ModuleCapabilityStatus node);
     void withdraw_provider(std::string_view id);
     bool load_script_provider(const core::ModManifest& mod, std::string& error);
@@ -374,7 +385,12 @@ private:
     std::unordered_map<std::string, uint32_t> granted_consents_;
     std::unordered_map<std::string, std::string> state_write_errors_;
     std::unordered_map<std::string, core::ModManifest> known_manifests_;
-    std::unordered_map<std::string, std::string> high_risk_edit_mods_;
+    struct RiskReport {
+        core::OwnerToken owner;
+        std::string reason;
+    };
+    std::unordered_map<std::string, std::vector<RiskReport>> high_risk_edit_mods_;
+    core::ResourceDomain risk_ownership_;
     std::vector<ModRuntimeState> mods_;
     std::vector<std::string> mounted_user_mod_ids_;
     std::vector<std::string> mounted_system_mod_ids_;

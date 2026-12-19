@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -30,6 +32,7 @@ struct CustomUnlockRule {
     int32_t required_plays = 1;
     int32_t rating_class = -1;        // -1 applies to the entire song
     int32_t target_rating_class = -1; // -1 accepts progress on any difficulty
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct CustomUnlockState {
@@ -47,6 +50,11 @@ struct CustomUnlockState {
  * tooling (Example 7), and manages sandbox-only custom unlock rules.
  */
 class CatalogService : public ICatalogPort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 400);
+    }
+
 public:
     using AssetReaderFn = std::function<std::optional<std::string>(std::string_view vpath)>;
 

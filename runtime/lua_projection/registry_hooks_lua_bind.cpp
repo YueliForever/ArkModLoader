@@ -119,15 +119,27 @@ bool invoke_stack_hook(LuaScriptHost& host, lua_State* vm, int ref, const LuaHoo
     encoded.clear();
     const bool converted = lua_bind::encode_json(vm, -1, encoded) && core::json::MiniJsonParser(encoded).parse(value);
     lua_pop(vm, 1);
-    if (!converted || !lua_checkstack(payload.L, lua_bind::kJsonDecodeStackSlots)) return false;
-    lua_bind::push_json(payload.L, value, true);
+    if (!converted || !lua_checkstack(payload.L, 2)) return false;
+    // The caller has a separate Lua error stack. An allocation failure there
+    // must return through the hook executor's scope before control goes back.
+    lua_pushcfunction(payload.L, [](lua_State* state) {
+        const auto* json = static_cast<const core::json::JsonVal*>(lua_touserdata(state, 1));
+        luaL_checkstack(state, lua_bind::kJsonDecodeStackSlots, "hook result nesting");
+        lua_bind::push_json(state, *json, true);
+        return 1;
+    });
+    lua_pushlightuserdata(payload.L, &value);
+    if (lua_pcall(payload.L, 1, 1, 0) != LUA_OK) {
+        lua_pop(payload.L, 1);
+        return false;
+    }
     lua_replace(payload.L, payload.value_index);
     return true;
 }
 
 template <typename Fn>
 auto run_in_hook_vm(LuaScriptHost* host, const std::shared_ptr<lua_bind::LuaRefGuard>& ref,
-                    const std::string& mod_id, const char* phase, Fn&& fn) {
+                    const std::string& mod_id, const char* phase, const HookPayload* payload, Fn&& fn) {
     using R = std::invoke_result_t<Fn, lua_State*, LuaScriptHost::ScopedModExecution&>;
     if (ref->vm_token.expired()) {
         if constexpr (!std::is_void_v<R>) return R{}; else return;
@@ -138,7 +150,19 @@ auto run_in_hook_vm(LuaScriptHost* host, const std::shared_ptr<lua_bind::LuaRefG
         if constexpr (!std::is_void_v<R>) return R{}; else return;
     }
     LuaScriptHost::ScopedModExecution exec(host, mod_id, phase, false);
-    return fn(host->vm_state(), exec);
+    // A stack hook needs its original caller indices and protects both Lua
+    // stacks in invoke_stack_hook. Typed adapters also allocate before calling.
+    if (payload && payload->type_tag == "lua_stack" && payload->data) return fn(selected.state(), exec);
+    bool result = false;
+    std::string error;
+    if (!lua_bind::protected_invoke(selected.state(), [&](lua_State* state) {
+            if constexpr (std::is_void_v<R>) fn(state, exec);
+            else result = fn(state, exec);
+        }, &error)) {
+        exec.mark_error();
+        host->log(ARK_LOG_ERROR, std::string(phase) + ": " + error);
+    }
+    if constexpr (!std::is_void_v<R>) return result;
 }
 
 } // namespace
@@ -157,7 +181,7 @@ int lua_hooks_observe(lua_State* L) {
     const HookHandle handle = registry_hooks_ports(host).hook_arbitration->add_observer(
         point_id, mod_id, prio,
         [host, ref, mod_id](const HookPayload& payload) {
-            run_in_hook_vm(host, ref, mod_id, "lua.hooks.observe", [&](lua_State* vm, auto& exec) {
+            run_in_hook_vm(host, ref, mod_id, "lua.hooks.observe", &payload, [&](lua_State* vm, auto& exec) {
                 if (payload.type_tag == "lua_stack" && payload.data) {
                     if (!invoke_stack_hook(*host, vm, ref->ref, *static_cast<const LuaHookStackPayload*>(payload.data),
                                            StackHook::Observe)) exec.mark_error();
@@ -197,7 +221,7 @@ int lua_hooks_modify(lua_State* L) {
     const HookHandle handle = registry_hooks_ports(host).hook_arbitration->add_modifier(
         point_id, mod_id, prio,
         [host, ref, mod_id](HookPayload& payload) {
-            run_in_hook_vm(host, ref, mod_id, "lua.hooks.modify", [&](lua_State* vm, auto& exec) {
+            run_in_hook_vm(host, ref, mod_id, "lua.hooks.modify", &payload, [&](lua_State* vm, auto& exec) {
                 if (payload.type_tag == "lua_stack" && payload.data) {
                     if (!invoke_stack_hook(*host, vm, ref->ref, *static_cast<const LuaHookStackPayload*>(payload.data),
                                            StackHook::Modify)) exec.mark_error();
@@ -244,7 +268,7 @@ int lua_hooks_claim_replace(lua_State* L) {
     HookReleaseFn on_release_cb;
     if (release_ref) {
         on_release_cb = [host, release_ref, mod_id](std::string_view reason) {
-            run_in_hook_vm(host, release_ref, mod_id, "lua.hooks.on_release", [&](lua_State* vm, auto& exec) {
+            run_in_hook_vm(host, release_ref, mod_id, "lua.hooks.on_release", nullptr, [&](lua_State* vm, auto& exec) {
                 lua_rawgeti(vm, LUA_REGISTRYINDEX, release_ref->ref);
                 lua_pushlstring(vm, reason.data(), reason.size());
                 host->reset_watchdog();
@@ -261,7 +285,7 @@ int lua_hooks_claim_replace(lua_State* L) {
     const auto res = registry_hooks_ports(host).hook_arbitration->claim_replace(
         point_id, mod_id, std::move(opts),
         [host, fn_ref, mod_id](HookPayload& payload) -> bool {
-            return run_in_hook_vm(host, fn_ref, mod_id, "lua.hooks.replace", [&](lua_State* vm, auto& exec) -> bool {
+            return run_in_hook_vm(host, fn_ref, mod_id, "lua.hooks.replace", &payload, [&](lua_State* vm, auto& exec) -> bool {
                 if (payload.type_tag == "lua_stack" && payload.data) {
                     const bool invoked = invoke_stack_hook(*host, vm, fn_ref->ref,
                                                            *static_cast<const LuaHookStackPayload*>(payload.data),
@@ -371,11 +395,6 @@ namespace lua_bind {
 void register_registry(ILuaBindingRegistrar& reg) {
     bind_registry_hooks_ports(reg);
     idl_register_registry(reg);
-    if (auto* host = dynamic_cast<LuaScriptHost*>(&reg)) {
-        host->set_descriptor_unregistrar([host](std::string_view kind, std::string_view id, std::string_view owner) {
-            if (auto* rs = registry_hooks_ports(host).registry) rs->unregister_descriptor(kind, id, owner);
-        });
-    }
 }
 
 void register_hooks(ILuaBindingRegistrar& reg) {

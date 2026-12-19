@@ -46,7 +46,12 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
         return std::nullopt;
     }
 
-    const bool privileged = (owner_mod_id == "ark.mod_manager");
+    const auto& token = core::current_owner();
+    if (token && (!token->permits(ARK_CAP_FILE_IMPORT) || token->mod_id != owner_mod_id)) {
+        if (out_error) *out_error = "Invalid store watch owner";
+        return std::nullopt;
+    }
+    const bool privileged = core::is_manager();
     std::string scope_kind = "asset_store";
     std::string ns = opts.ns.empty() ? owner_mod_id : opts.ns;
     fs::path target_dir;
@@ -154,16 +159,19 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
     StoreWatchCallback retired_cb;
     uint64_t watch_id = 0;
     std::optional<StoreWatchEvent> initial_ev;
-    StoreWatchCallback initial_cb;
     {
         std::lock_guard lock(mutex_);
         if (!alive_->load(std::memory_order_acquire)) {
             if (out_error) *out_error = "PlatformBridgeService is shut down";
             return std::nullopt;
         }
+        if (!ownership_.track(owner_mod_id, [this](std::string_view id) { unregister_mod(id); }, 700)) {
+            if (out_error) *out_error = "Invalid store watch owner";
+            return std::nullopt;
+        }
         // Hot-reload idempotency: replace any prior watch by same owner + dedupe_key.
         for (auto it = store_watches_.begin(); it != store_watches_.end(); ++it) {
-            if (it->second.owner_mod_id == owner_mod_id && it->second.dedupe_key == dedupe_key) {
+            if (core::same_owner(it->second.token) && it->second.owner_mod_id == owner_mod_id && it->second.dedupe_key == dedupe_key) {
                 retired_cb = std::move(it->second.cb);
                 store_watches_.erase(it);
                 break;
@@ -198,7 +206,6 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
             ev.generation = entry.generation;
             ev.scanned_at_ms = now_unix_ms();
             initial_ev = std::move(ev);
-            initial_cb = entry.cb;
         }
         store_watches_.emplace(watch_id, std::move(entry));
         store_watch_count_.store(static_cast<uint32_t>(store_watches_.size()), std::memory_order_release);
@@ -207,17 +214,28 @@ std::optional<uint64_t> PlatformBridgeService::watch_store(std::string owner_mod
     // Release any replaced callback outside mutex_.
     retired_cb = nullptr;
 
-    if (initial_ev && initial_cb) {
+    if (initial_ev) {
         if (auto* d = active_dispatcher()) {
             const std::string owner_copy = owner_mod_id;
             (void)d->post(
-                [alive = alive_, fn = std::move(initial_cb), ev = std::move(*initial_ev)]() {
-                    if (alive->load(std::memory_order_acquire) && fn) fn(ev);
+                [this, alive = alive_, ev = std::move(*initial_ev)]() {
+                    if (alive->load(std::memory_order_acquire)) deliver_store_watch(ev);
                 },
                 owner_copy);
         }
     }
     return watch_id;
+}
+
+void PlatformBridgeService::deliver_store_watch(const StoreWatchEvent& ev) {
+    StoreWatchCallback cb;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = store_watches_.find(ev.watch_id);
+        if (it == store_watches_.end() || !core::same_owner(it->second.token)) return;
+        cb = it->second.cb;
+    }
+    if (cb) cb(ev);
 }
 
 bool PlatformBridgeService::unwatch_store(std::string_view owner_mod_id, uint64_t watch_id) {
@@ -228,8 +246,8 @@ bool PlatformBridgeService::unwatch_store(std::string_view owner_mod_id, uint64_
         std::lock_guard lock(mutex_);
         auto it = store_watches_.find(watch_id);
         if (it != store_watches_.end() &&
-            (owner_mod_id.empty() || owner_mod_id == "ark.mod_manager" ||
-             it->second.owner_mod_id == owner_mod_id)) {
+            (!core::current_owner() || core::same_owner(it->second.token)) &&
+            (owner_mod_id.empty() || it->second.owner_mod_id == owner_mod_id)) {
             retired_cb = std::move(it->second.cb);
             store_watches_.erase(it);
             store_watch_count_.store(static_cast<uint32_t>(store_watches_.size()), std::memory_order_release);
@@ -254,7 +272,8 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
         std::lock_guard lock(mutex_);
         for (const auto& [id, w] : store_watches_) {
             if (watch_id != 0 && id != watch_id) continue;
-            if (!owner_mod_id.empty() && owner_mod_id != "ark.mod_manager" && w.owner_mod_id != owner_mod_id) continue;
+            if (core::current_owner() && !core::same_owner(w.token)) continue;
+            if (!owner_mod_id.empty() && w.owner_mod_id != owner_mod_id) continue;
             tasks.push_back(ScanTask{id, w.root_dir, w.recursive, w.max_entries});
         }
     }
@@ -317,7 +336,7 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
 
     struct DispatchItem {
         std::string owner;
-        StoreWatchCallback cb;
+        core::OwnerToken token;
         StoreWatchEvent ev;
     };
     std::vector<DispatchItem> to_dispatch;
@@ -360,17 +379,18 @@ uint32_t PlatformBridgeService::poll_store_watches(std::string_view owner_mod_id
             ev.total_files = static_cast<uint32_t>(w.snapshot.size());
             ev.scanned_at_ms = ts;
             if (w.cb) {
-                to_dispatch.push_back(DispatchItem{w.owner_mod_id, w.cb, std::move(ev)});
+                to_dispatch.push_back(DispatchItem{w.owner_mod_id, w.token, std::move(ev)});
             }
         }
     }
 
     auto* d = active_dispatcher();
     for (auto& item : to_dispatch) {
+        core::OwnerScope scope(item.token);
         if (d) {
             (void)d->post(
-                [alive = alive_, fn = std::move(item.cb), ev = std::move(item.ev)]() {
-                    if (alive->load(std::memory_order_acquire) && fn) fn(ev);
+                [this, alive = alive_, ev = std::move(item.ev)]() {
+                    if (alive->load(std::memory_order_acquire)) deliver_store_watch(ev);
                 },
                 item.owner);
         }
@@ -400,10 +420,11 @@ void PlatformBridgeService::tick_store_watches(float dt) {
 
 size_t PlatformBridgeService::active_store_watch_count(std::string_view owner_mod_id) const {
     std::lock_guard lock(mutex_);
-    if (owner_mod_id.empty()) return store_watches_.size();
+    if (owner_mod_id.empty() && !core::current_owner()) return store_watches_.size();
     size_t n = 0;
     for (const auto& [_, w] : store_watches_) {
-        if (w.owner_mod_id == owner_mod_id) ++n;
+        if ((owner_mod_id.empty() || w.owner_mod_id == owner_mod_id) &&
+            (!core::current_owner() || core::same_owner(w.token))) ++n;
     }
     return n;
 }

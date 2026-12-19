@@ -131,6 +131,7 @@ private:
     enum class LayoutKind : uint8_t { Axis = 0, Anchor = 1 };
 
     struct ManagedLayout {
+        core::OwnerToken owner = core::current_owner();
         LayoutKind kind = LayoutKind::Axis;
         void* owner_scene = nullptr;
         AxisLayoutSpec axis{};
@@ -140,6 +141,7 @@ private:
         std::unordered_map<ArkNodeHandle, AnchorChildConstraint> anchor_children;
     };
 
+    ManagedLayout* claim_layout_locked(ArkNodeHandle container);
     bool apply_axis_layout_locked(ArkNodeHandle container, ManagedLayout& entry);
     bool apply_anchor_layout_locked(ArkNodeHandle container, ManagedLayout& entry);
 
@@ -148,6 +150,7 @@ private:
     mutable std::mutex mutex_;
     SafeAreaProvider safe_area_provider_;
     std::unordered_map<ArkNodeHandle, ManagedLayout> layouts_;
+    core::ResourceDomain ownership_;
 };
 
 } // namespace ark::runtime

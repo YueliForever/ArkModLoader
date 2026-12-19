@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -52,6 +54,7 @@ struct BackendRouteSpec {
     std::string owner;
     std::string from_prefix;
     std::string to_prefix;
+    uint64_t owner_id = 0;
 };
 
 struct NetServerInfo {
@@ -195,6 +198,21 @@ private:
     using ProcessResponseFn = void (*)(void* client, void* response, char* error_buf);
     using SendFn = void (*)(void* client, void* request);
 
+    core::ResourceDomain ownership_;
+    static uint64_t caller_id() noexcept {
+        const auto& token = core::current_owner();
+        return token ? token->owner_id : 0;
+    }
+    bool track_owner(std::string_view mod_id, std::string& error, bool community = false) {
+        const auto& token = core::current_owner();
+        if (token && !token->permits(ARK_CAP_NET_ROUTE) && !(community && token->permits(ARK_CAP_COMMUNITY_SERVER))) {
+            error = "Missing network capability";
+            return false;
+        }
+        if (ownership_.track(mod_id, [this](std::string_view id) { unregister_mod(id); }, 710)) return true;
+        error = "Invalid network resource owner";
+        return false;
+    }
     struct CompletedDispatch {
         ResponseCallback callback;
         NetResponse response;
@@ -209,6 +227,7 @@ private:
         MainThreadDispatcher::CompletionSlot completion_slot;
         std::weak_ptr<CompletedDispatch> delivery;
         uint64_t completion_task = 0;
+        core::OwnerToken token = core::current_owner();
     };
 
     struct Job {
@@ -217,6 +236,7 @@ private:
         std::string target_url;
         NetRequest request;
         ProgressCallback on_progress;
+        core::OwnerToken token = core::current_owner();
     };
 
     void worker_loop();

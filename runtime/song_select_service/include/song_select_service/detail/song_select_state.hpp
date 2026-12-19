@@ -31,6 +31,7 @@ struct DisplayOverrideRecord {
     std::string mod_id;
     std::string song_id;
     SongDisplayOverride ov;
+    core::OwnerToken activation = core::current_owner();
 };
 
 struct SongSelectRuntimeState {
@@ -84,10 +85,10 @@ struct SongSelectRuntimeState {
     SongSelectService::NativeSongLookupFn lookup_override;
     SongSelectService::RetryLauncherFn retry_launcher;
 
-    struct SelSub { uint64_t id; std::string mod_id; SelectionChangedListener cb; };
-    struct LaunchSub { uint64_t id; std::string mod_id; BeforeLaunchListener cb; };
-    struct ResultSub { uint64_t id; std::string mod_id; PlayResultListener cb; };
-    struct IntroSub { uint64_t id; std::string mod_id; IntroCutsceneListener cb; };
+    struct SelSub { uint64_t id; std::string mod_id; SelectionChangedListener cb; core::OwnerToken activation = core::current_owner(); };
+    struct LaunchSub { uint64_t id; std::string mod_id; BeforeLaunchListener cb; core::OwnerToken activation = core::current_owner(); };
+    struct ResultSub { uint64_t id; std::string mod_id; PlayResultListener cb; core::OwnerToken activation = core::current_owner(); };
+    struct IntroSub { uint64_t id; std::string mod_id; IntroCutsceneListener cb; core::OwnerToken activation = core::current_owner(); };
     std::vector<SelSub> sel_subs;
     std::vector<LaunchSub> launch_subs;
     std::vector<ResultSub> result_subs;

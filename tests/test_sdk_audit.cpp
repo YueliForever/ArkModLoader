@@ -704,6 +704,7 @@ void test_tier2_extension_sandbox_and_boot_ordering() {
         auto* lua = host.lua_host();
         lua->set_mod_capabilities("audit.modes", ARK_CAP_TIMELINE_CONTROL | ARK_CAP_HUD_OVERLAY);
         std::string err;
+        host.main_thread()->bind_current_thread_as_main();
         ARK_CHECK(!mapi->set_modifier_enabled("ark:autoplay", true, false));
         ARK_CHECK(lua->execute_script("audit.modes", 10, R"LUA(
             assert(ark.modes.register_course({
@@ -804,10 +805,14 @@ void test_tier2_private_settings_and_zip_archive_security() {
 
         // Open private config modal -> unregister_mod must close modal, pop TouchRouter modal,
         // and preserve persisted values across hot-reload re-registration!
-        ARK_CHECK(injector.open_mod_config("audit.priv", root, "Audit Priv"));
+        {
+            std::lock_guard lock(lua.vm_mutex());
+            ark::runtime::LuaScriptHost::ScopedVm selected(lua, "audit.priv");
+            ARK_CHECK(selected.state());
+            ARK_CHECK(injector.open_mod_config("audit.priv", root, "Audit Priv"));
+        }
         ARK_CHECK(injector.is_mod_config_open() && touch.has_active_modal());
-        injector.unregister_mod("audit.priv");
-        reg.unregister_mod("audit.priv");
+        lua.remove_callbacks_for_mod("audit.priv");
         ARK_CHECK(!injector.is_mod_config_open() && !touch.has_active_modal());
         ARK_CHECK(!reg.has_mod_config("audit.priv"));
 
@@ -1035,7 +1040,12 @@ void test_longnote_judgement_and_extended_chart_rules() {
             ARK_CHECK(chart.run_aff_preprocessors("input", result, {.origin="native_parse", .parse_mode=mode}));
             ARK_CHECK(result == "input" + std::to_string(mode));
         }
-        ARK_CHECK(chart.unregister_mod("mod.source") == 1);
+        {
+            std::lock_guard lock(lua.vm_mutex());
+            ark::runtime::LuaScriptHost::ScopedVm selected(lua, "mod.source");
+            ARK_CHECK(selected.state());
+            ARK_CHECK(chart.unregister_mod("mod.source") == 1);
+        }
         ARK_CHECK(lua.execute_script("ark.extended_chart_rules", 50, src, &err));
         ARK_CHECK(!chart.active_extended_chart_rules().any());
         ARK_CHECK(!chart.is_extended_ast_mode_active());

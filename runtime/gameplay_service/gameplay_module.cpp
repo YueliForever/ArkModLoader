@@ -214,12 +214,6 @@ public:
             subs_.subscribe<SandboxChangedEvent>(*ctx.events, [this](const SandboxChangedEvent& ev) {
                 if (gameplay_ctx_) gameplay_ctx_->set_sandbox_mode(ev.mode);
             }, event_priority::kSandboxModule);
-            subs_.subscribe<ModUnloadEvent>(*ctx.events, [this](const ModUnloadEvent& ev) {
-                if (gameplay_ctx_) {
-                    gameplay_ctx_->remove_track_lanes_for_mod(ev.mod_id);
-                    gameplay_ctx_->remove_track_meshes_3d_for_mod(ev.mod_id);
-                }
-            }, ctx.mod_unload_priority());
         }
 
         return true;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ark/core/activation.hpp"
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -133,6 +135,11 @@ struct LuaChartBuildMutations {
  * All AST / LogicChart mutations automatically latch `OnlineSyncIsolator::latch_chart_not_saved`.
  */
 class ChartCompilationService : public IChartPipelinePort {
+    core::ResourceDomain ownership_;
+    bool track_owner(std::string_view owner) {
+        return ownership_.track(owner, [this](std::string_view id) { unregister_mod(id); }, 690);
+    }
+
 public:
     using LuaDirectiveFn = std::function<void(uintptr_t ast_token,
                                               std::string_view keyword,
@@ -324,6 +331,7 @@ private:
         std::string keyword;
         ArkNativeNoteParserFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
     struct DirectiveEntry {
         uint64_t handle = 0;
@@ -332,6 +340,7 @@ private:
         ArkNativeDirectiveFn native_fn = nullptr;
         void* user_data = nullptr;
         LuaDirectiveFn lua_fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct TimingGroupHookEntry {
         uint64_t handle = 0;
@@ -339,6 +348,7 @@ private:
         ArkTimingGroupAttrFn native_fn = nullptr;
         void* user_data = nullptr;
         LuaTimingGroupFn lua_fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct LogicPreEntry {
         uint64_t handle = 0;
@@ -346,6 +356,7 @@ private:
         int32_t priority = 0;
         ArkLogicPreBuildFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
     struct LogicPostEntry {
         uint64_t handle = 0;
@@ -354,35 +365,41 @@ private:
         ArkLogicPostBuildFn native_fn = nullptr;
         void* user_data = nullptr;
         LuaChartBuildFn lua_fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct SkyRangesEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
         ChartSkyRangesFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct AffPreprocessEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
         int32_t priority = 0;
         AffPreprocessFn fn;
+        core::OwnerToken activation = core::current_owner();
     };
     struct LifetimeEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
         ArkChartLifetimeFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
     struct RenderArcTapEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
         ArkRenderArcTapBuiltFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
     struct OpacityHookEntry {
         uint64_t handle = 0;
         std::string owner_mod_id;
         ArkNoteOpacityFn fn = nullptr;
         void* user_data = nullptr;
+        core::OwnerToken activation = core::current_owner();
     };
     struct ChartLowerHiddenRule {
         bool enabled = false;
